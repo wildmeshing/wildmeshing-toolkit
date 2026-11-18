@@ -6800,10 +6800,11 @@ double grid_polyline_distance(const Vector3d& p, const GridPolyline& poly)
 TEST_CASE("curve-offset-converges", "[offset][3d][.]")
 {
     // Hidden, for the runs before a merge: a curve offset run to convergence (the settle exit,
-    // throw_on_nonconvergence) on three curves no region surrounds -- a corner, three arms
-    // meeting out of a plane, and a line with a second edge tag held inside its band -- and every
-    // edge tag in its tube in the result. MEASURED (2026-11-05, exact rule, 1 thread, Release,
-    // laptop): resolved at turns 6, 5 and 11, 22 s, 21 s and 47 s.
+    // throw_on_nonconvergence) on two curves no region surrounds -- a corner, and three arms
+    // meeting out of a plane -- and every edge tag in its tube in the result. MEASURED
+    // (2026-11-05, exact rule, 1 thread, Release, laptop): resolved at turns 6 and 5, 22 s and
+    // 21 s. Its third case, a line with a second edge tag held inside its band, throws since the
+    // held objects' rule (curve-offset-held-curve-inside-the-band).
     struct Case
     {
         std::string name;
@@ -6817,10 +6818,6 @@ TEST_CASE("curve-offset-converges", "[offset][3d][.]")
           {"curve", {{{4, 4, 4}}, {{4, 6, 4}}}},
           {"curve", {{{4, 4, 4}}, {{4, 4, 6}}}}},
          0.2},
-        // the second line 0.25 from the first, inside its band at 0.3
-        {"held-inside-the-band",
-         {{"curve", {{{4, 4, 2}}, {{4, 4, 6}}}}, {"other", {{{5, 4, 2}}, {{5, 4, 6}}}}},
-         0.3},
     };
     for (const Case& c : cases) {
         INFO(c.name);
@@ -6858,6 +6855,29 @@ TEST_CASE("curve-offset-converges", "[offset][3d][.]")
     }
 }
 
+
+TEST_CASE("curve-offset-held-curve-inside-the-band", "[offset][3d][.]")
+{
+    // Hidden, and failing as the record of the case, as point-offset-held-point-inside-the-band:
+    // a line offset to 0.3 with a second edge tag held 0.25 from it, inside its band. MEASURED
+    // (2026-11-05): resolved at turn 11, 47 s, as the third case of curve-offset-converges. Since
+    // the held objects' rule (the label clean-up keeps the band off a held object it did not touch
+    // as constructed) the level set there is out of reach and the run throws at turn 2 (MEASURED
+    // 2026-11-17, the hidden run before #1180's merge: "the label clean-up keeps 12 non-band
+    // cell(s) wholly inside the level set out of the band, the first at a held curve"). Kept
+    // until a flag lets the front go beyond the throw.
+    const std::vector<std::pair<std::string, GridPolyline>> curves = {
+        {"curve", {{{4, 4, 2}}, {{4, 4, 6}}}},
+        {"other", {{{5, 4, 2}}, {{5, 4, 6}}}}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "curve"}, {"target_distance", 0.3}}})},
+        {"max_rounds", 15},
+        {"num_threads", 1},
+        {"throw_on_nonconvergence", true}};
+    REQUIRE_NOTHROW(
+        components::topological_offset::topological_offset(j, {{"m", curve_grid(curves)}}));
+}
 namespace {
 /// A grid point of curve_grid(), in its coordinates.
 Vector3d grid_point(const std::array<int, 3>& c)
