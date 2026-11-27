@@ -36,6 +36,7 @@ set(SRC_FILES
 
 	LabelChangeTest.hpp
 	LabelChangeMeshes.hpp
+	LabelChangeSlides.hpp
 )
 
 target_sources(wmtk_${COMPONENT_NAME} PRIVATE ${SRC_FILES})

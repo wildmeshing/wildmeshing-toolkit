@@ -1,4 +1,7 @@
 #include <wmtk/utils/AMIPS2D.h>
+#include "LabelChangeMeshes.hpp"
+#include "LabelChangeSlides.hpp"
+#include "LabelChangeTest.hpp"
 #include "TopoOffsetTriMesh.h"
 
 #include <wmtk/utils/Logger.hpp>
@@ -5518,75 +5521,7 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
         return true;
     };
 
-    // THE TOPOLOGY TEST, 3D's one dimension down. f = the edges of t shared with a triangle of
-    // the other label, the one t would take:
-    //   f = 0: refused (t would start a new piece, or the front would pinch at a vertex);
-    //   f = 1: refused if the corner opposite that edge is in a triangle of the other label;
-    //   f = 2: allowed (the third edge becomes front);
-    //   f = 3: refused (t is a whole piece by itself; the flip deletes it).
-    // An allowed flip has the other label meet t in exactly its f edges, an arc, so taking t in
-    // keeps that label's topology. 3D tests, for f = 1 and 2, the simplex of t off the other
-    // label's faces (the opposite corner, the edge joining the two opposite corners); in 2D only
-    // f = 1 has one, and f = 2 is 3D's f = 3. t's own label, which loses t, meets t in its 3 - f
-    // edges and also, for f = 2, in the common corner of the two other-label edges when that is
-    // in another triangle of t's label. Not tested: on a manifold front it cannot happen (a front
-    // vertex where t's label meets twice); such a flip throws (`odd`), and the component check
-    // below catches a split. Returns f.
-    const auto topology = [&](const size_t fid, bool& allow, bool& odd) {
-        const std::array<size_t, 3> vs = oriented_tri_vids(fid);
-        const int self = label_of(fid), other = self == 2 ? 0 : 2;
-        std::vector<size_t> opp_other, opp_self; // the corner opposite each edge, by its far side
-        for (int j = 0; j < 3; ++j) {
-            const Tuple e = tuple_from_edge(fid, size_t(j));
-            const std::array<size_t, 2> ev = get_edge_vids(e);
-            size_t opp = vs[0];
-            for (const size_t v : vs) {
-                if (v != ev[0] && v != ev[1]) opp = v;
-            }
-            const std::optional<Tuple> o = e.switch_face(*this);
-            (o && label_of(o->fid(*this)) == other ? opp_other : opp_self).push_back(opp);
-        }
-        const auto at_vertex = [&](const size_t v, const int l) {
-            for (const size_t s : get_one_ring_fids_for_vertex(v)) {
-                if (s != fid && label_of(s) == l) return true;
-            }
-            return false;
-        };
-        const int f = int(opp_other.size());
-        allow = false;
-        odd = false;
-        if (f == 1) allow = !at_vertex(opp_other[0], other);
-        if (f == 2) {
-            allow = true;
-            odd = at_vertex(opp_self[0], self);
-        }
-        return f;
-    };
 
-    // THE HELD OBJECTS' TEST, 3D's (2026-11-10) one dimension down. The invariant: the
-    // optimization keeps the topology the construction gave the band, the non-band AND every
-    // held object -- the input complex, the held points (anchors), the region boundaries and the
-    // curve group, the box -- as if the front moved by a deformation of the domain that maps each
-    // held object onto itself. The topology test above keeps the first two; this keeps the rest.
-    // A held simplex sigma of t's closure has CHAMBERS: the triangles around it, joined across
-    // the edges through sigma that are not held (a held edge's two sides are two chambers). Per
-    // chamber, sigma is touched by a label when the chamber has a triangle of it. Switching t from
-    // label s to o changes only the chamber holding t, for the held simplices of t's closure X:
-    // o touches each of them after, and s leaves those whose chamber had no other triangle of s.
-    // Allowed iff both changes are simple:
-    //   the set o touches grows by X attached along A, the part of X o touched before: allowed
-    //     iff A -> X is a homotopy equivalence (per component of X, A meets it, connected, with
-    //     the same Euler characteristic) -- a held point o did not touch, alone in X, fails;
-    //   the set s touches loses Y, the part of X only t gave it: allowed iff cl(Y) \ Y -> cl(Y)
-    //     is one -- a held point whose last triangle of s is t fails.
-    // X lies on t's boundary, a circle (3D: a sphere), so its parts are graphs, and for graphs
-    // components and Euler characteristic decide the homotopy type exactly. So a held point's
-    // chamber status never changes, a crossing of the front with a held curve or boundary moves
-    // along it but is never born or lost, and the front never newly touches a held object: it
-    // stops a layer of triangles short of one it did not touch as constructed. MEASURED in 3D
-    // before it (held point q 0.25 from p, target 0.3): turn 1's clean-up took 6 of q's 30 cells
-    // into the band, so q joined the front; under exact_swept turn 11 took q's last non-band cell
-    // and the band enclosed q.
     const auto held_face = [&](const Tuple& e) { return held_object_edge(e); };
     // The tag the flipped triangle takes, of the label it joins. The band: the one tag set of the
     // band triangles at t's corners (two pieces' bands, of two tag sets, refuse). The non-band:
@@ -5619,130 +5554,35 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
         tag = *found;
         return true;
     };
-    const auto edge_has = [](const std::array<size_t, 2>& ev, const size_t x) {
-        return ev[0] == x || ev[1] == x;
+    // THE LABEL-CHANGE TEST (2026-11-26; LabelChangeTest.hpp), 3D's one dimension down: a
+    // triangle's type is its label and tag set; proven to keep the band, the non-band, every tag
+    // set's region and every curve and point where they meet, and to leave every held object where
+    // it is. It replaces the topology test and the held objects' test (homotopy per chamber, which
+    // let the front run along a held edge: a point contact becoming a segment). Marks: every held
+    // edge and point, the box included.
+    struct CellType
+    {
+        int label;
+        CellTag tag;
+        bool operator==(const CellType& o) const { return label == o.label && tag == o.tag; }
     };
-    // The chamber of sigma holding t: whether it has a triangle of label o, and one of label s
-    // other than t.
-    const auto chamber = [&](const size_t fid,
-                             const std::vector<size_t>& sigma,
-                             const int s,
-                             const int o,
-                             bool& o_in,
-                             bool& s_other) {
-        o_in = s_other = false;
-        std::vector<size_t> seen{fid}, stack{fid};
-        while (!stack.empty()) {
-            const size_t c = stack.back();
-            stack.pop_back();
-            if (c != fid) {
-                o_in = o_in || label_of(c) == o;
-                s_other = s_other || label_of(c) == s;
-            }
-            for (int k = 0; k < 3; ++k) {
-                const Tuple e = tuple_from_edge(c, size_t(k));
-                const std::array<size_t, 2> ev = get_edge_vids(e);
-                if (!std::all_of(sigma.begin(), sigma.end(), [&](size_t x) {
-                        return edge_has(ev, x);
-                    })) {
-                    continue;
-                }
-                if (held_face(e)) continue;
-                const size_t n = e.switch_face(*this)->fid(*this);
-                if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
-                seen.push_back(n);
-                stack.push_back(n);
-            }
-        }
+    const label_change::TriView view{*this};
+    const auto type_of = [&](const size_t s) {
+        return CellType{label_of(s), m_face_attribute[s].tags};
     };
-    const auto held_allows = [&](const size_t fid) {
-        const std::array<size_t, 3> vs = oriented_tri_vids(fid);
-        const int s = label_of(fid), o = s == 2 ? 0 : 2;
-        // X: the held simplices of t's closure, each as the local indices (0..2) of its corners
-        // -- closed, as a held edge's corners are held.
-        std::vector<std::vector<int>> X;
-        for (int i = 0; i < 3; ++i) {
-            if (held_object_vertex(vs[size_t(i)])) X.push_back({i});
-        }
-        for (int k = 0; k < 3; ++k) {
-            const Tuple e = tuple_from_edge(fid, size_t(k));
-            if (!held_face(e)) continue;
-            const std::array<size_t, 2> ev = get_edge_vids(e);
-            std::vector<int> c;
-            for (int i = 0; i < 3; ++i) {
-                if (edge_has(ev, vs[size_t(i)])) c.push_back(i);
-            }
-            X.push_back(c);
-        }
-        if (X.empty()) return true;
-        std::vector<char> touched(X.size()), loses(X.size());
-        for (size_t x = 0; x < X.size(); ++x) {
-            std::vector<size_t> sigma;
-            for (const int i : X[x]) sigma.push_back(vs[size_t(i)]);
-            bool o_in = false, s_other = false;
-            chamber(fid, sigma, s, o, o_in, s_other);
-            touched[x] = o_in;
-            loses[x] = !s_other;
-        }
-        // Whether the closed part P of the closed set Q (flags over X) includes into Q as a
-        // homotopy equivalence: per component of Q, P meets it, is connected there, and has the
-        // same Euler characteristic.
-        const auto equivalent = [&](const std::vector<char>& inQ, const std::vector<char>& inP) {
-            const auto components = [&](const std::vector<char>& in) {
-                std::array<int, 3> r{{0, 1, 2}};
-                const auto root = [&r](int a) {
-                    while (r[size_t(a)] != a) a = r[size_t(a)];
-                    return a;
-                };
-                for (size_t x = 0; x < X.size(); ++x) {
-                    if (in[x] && X[x].size() == 2) r[size_t(root(X[x][0]))] = root(X[x][1]);
-                }
-                for (int a = 0; a < 3; ++a) r[size_t(a)] = root(a);
-                return r;
-            };
-            const std::array<int, 3> rq = components(inQ), rp = components(inP);
-            for (int c = 0; c < 3; ++c) {
-                bool is_root = false;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    is_root = is_root || (inQ[x] && X[x].size() == 1 && rq[size_t(X[x][0])] == c);
-                }
-                if (!is_root) continue;
-                int chi_q = 0, chi_p = 0, p_root = -1;
-                bool p_connected = true;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    if (!inQ[x] || rq[size_t(X[x][0])] != c) continue;
-                    const int sign = X[x].size() == 2 ? -1 : 1;
-                    chi_q += sign;
-                    if (!inP[x]) continue;
-                    chi_p += sign;
-                    if (X[x].size() == 1) {
-                        const int pr = rp[size_t(X[x][0])];
-                        if (p_root < 0) p_root = pr;
-                        p_connected = p_connected && pr == p_root;
-                    }
-                }
-                if (p_root < 0 || !p_connected || chi_p != chi_q) return false;
-            }
+    const auto mark_edge = [&](const size_t a, const size_t b) {
+        return held_object_edge(std::get<0>(tuple_from_edge({{a, b}})));
+    };
+    const auto mark_vertex = [&](const size_t v) { return held_object_vertex(v); };
+    // A vertex held by itself (an anchor, or on the input complex on no held edge), for the slide.
+    const auto held_point = [&](const size_t v) {
+        if (m_track_feature_points &&
+            m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT) {
             return true;
-        };
-        const std::vector<char> all(X.size(), 1);
-        if (std::find(touched.begin(), touched.end(), 0) != touched.end() &&
-            !equivalent(all, touched)) {
-            return false;
         }
-        if (std::find(loses.begin(), loses.end(), 1) != loses.end()) {
-            std::vector<char> closure(X.size(), 0), rest(X.size(), 0);
-            for (size_t y = 0; y < X.size(); ++y) {
-                if (!loses[y]) continue;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    const bool face_of_y = std::all_of(X[x].begin(), X[x].end(), [&](int i) {
-                        return std::find(X[y].begin(), X[y].end(), i) != X[y].end();
-                    });
-                    if (face_of_y) closure[x] = 1;
-                }
-            }
-            for (size_t x = 0; x < X.size(); ++x) rest[x] = closure[x] && !loses[x];
-            if (!equivalent(closure, rest)) return false;
+        if (!m_vertex_extra[v].m_is_on_input) return false;
+        for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
+            if (held_object_edge(e)) return false;
         }
         return true;
     };
@@ -5859,36 +5699,6 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
         }
     };
 
-    // THE CROSSING SLIDE. The held objects' test keeps what each label touches on every held
-    // simplex up to homotopy, which allows one more change at a crossing of the front with a held
-    // boundary (a corner v of t on both): t taking the other label along a held edge e = (v, w)
-    // whose far triangle n keeps t's label puts e between the two labels, so the front, which
-    // crossed the held boundary at v, would lie along e. The band's and the non-band's contact
-    // with each side of e stays homotopy equivalent (the test passes), but the front's contact
-    // with the held boundary changes from a point to an edge: refused. Instead t and n take the
-    // other label together, as one flip, when n passes every test t passed, read with t already
-    // flipped; then e is between two triangles of one label, never front, and the crossing moves
-    // from v to w, one point still. Refused when t has two such held edges, or when n has one
-    // other than e (the pair would put that one between the two labels). MEASURED (2026-11-12,
-    // two overlapping disks, tag_0 offset to 0.2, tag_1 held, 2D): with every crossing corner
-    // eligible and one-triangle flips only, turn 1's clean-up flipped such a t in both runs and
-    // the flip's guard threw. With the slide (throw_on_unreachable_level_set false, 60 turns):
-    // the region case converges at turn 8 (without it not in 200 turns, its two folds at the
-    // crossings throughout), the curve case keeps one fold of four, at a crossing vertex within
-    // front_conv of the level set; DEBUG_held_topology: no change in the held objects' contact
-    // topology in either run.
-    // Returns the far triangles of t's held edges that the flip would put between the two labels.
-    const auto held_edges_made_front = [&](const size_t fid) {
-        std::vector<size_t> far;
-        for (int j = 0; j < 3; ++j) {
-            const Tuple e = tuple_from_edge(fid, size_t(j));
-            if (!held_face(e)) continue;
-            const std::optional<Tuple> o = e.switch_face(*this);
-            if (!o) continue; // the mesh boundary: no triangle beyond, no front
-            if (label_of(o->fid(*this)) == label_of(fid)) far.push_back(o->fid(*this));
-        }
-        return far;
-    };
 
     // THE INVARIANT'S MEASURES: connected components of one label's triangles under edge
     // adjacency, and front vertices on more than two front edges (where the label changes more
@@ -5934,14 +5744,51 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
     const size_t band0 = label_components(2), non0 = label_components(0);
     const size_t nm0 = nonmanifold_front_vertices();
     std::vector<char> flipped(tri_capacity(), 0);
-    size_t to_band = 0, to_non = 0, n_odd = 0, n_slides = 0;
-    size_t n_single_held = 0; // one-triangle flips that make a held edge front (both), all passes
+    size_t to_band = 0, to_non = 0, n_slides = 0;
     int passes = 0;
     // The last pass's verdicts: that pass flips nothing, so they are what the clean-up leaves.
-    size_t n_cand = 0, n_want = 0, n_skip = 0, n_refused_held = 0, n_refused_tag = 0;
-    size_t n_unreachable = 0; // of n_refused_held: non-band and wholly inside the level set
+    size_t n_cand = 0, n_want = 0, n_skip = 0, n_refused_tag = 0;
+    size_t n_unreachable = 0; // of the held refusals: non-band and wholly inside the level set
     std::string unreachable_where;
-    std::array<size_t, 4> n_refused{}; // by f
+    std::array<size_t, 5> n_refused{}; // by label_change::Refusal
+    // The crossing slide's partner of a triangle refused for its one held edge e: n, the triangle
+    // across e, of t's type, eligible and not yet flipped, wanting the flip and taking t's tag
+    // with t already flipped, and the pair passing the slide's rule (LabelChangeSlides.hpp);
+    // size_t(-1) if any of this fails.
+    const auto slide_partner = [&](const size_t fid, const CellTag& tag) -> size_t {
+        std::vector<Tuple> held;
+        for (int j = 0; j < 3; ++j) {
+            const Tuple e = tuple_from_edge(fid, size_t(j));
+            if (held_face(e)) held.push_back(e);
+        }
+        if (held.size() != 1) return size_t(-1);
+        const std::optional<Tuple> o = held[0].switch_face(*this);
+        if (!o) return size_t(-1);
+        const size_t n = o->fid(*this);
+        if (!(type_of(n) == type_of(fid)) || flipped[n] || !eligible(n)) return size_t(-1);
+        const int l0 = m_face_extra[fid].label;
+        const CellTag tag0 = m_face_attribute[fid].tags;
+        m_face_extra[fid].label = l0 == 2 ? 0 : 2;
+        m_face_attribute[fid].tags = tag;
+        CellTag ntag;
+        const bool ok = wants_flip(n) && joined_tag(n, ntag) && ntag == tag;
+        m_face_extra[fid].label = l0;
+        m_face_attribute[fid].tags = tag0;
+        if (!ok) return size_t(-1);
+        const std::array<size_t, 2> ev = get_edge_vids(held[0]);
+        if (!label_change::pair_2d(
+                view,
+                fid,
+                ev[0],
+                ev[1],
+                CellType{l0 == 2 ? 0 : 2, tag},
+                type_of,
+                mark_edge,
+                held_point)) {
+            return size_t(-1);
+        }
+        return n;
+    };
     for (;;) {
         ++passes;
         std::vector<size_t> cands;
@@ -5952,14 +5799,12 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
         n_cand = cands.size();
         n_want = 0;
         n_skip = 0;
-        n_refused_held = 0;
         n_refused_tag = 0;
         n_unreachable = 0;
         unreachable_where.clear();
         n_refused.fill(0);
         size_t n_now = 0;
         const auto refuse_held = [&](const size_t fid) {
-            ++n_refused_held;
             if (!face_is_offset_band(fid) && inside_level_set(fid)) {
                 const auto [depth, at] = held_depth(fid);
                 const std::array<size_t, 3> vs = oriented_tri_vids(fid);
@@ -5977,50 +5822,33 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
                 ++n_skip;
                 continue;
             }
-            bool allow = false, odd = false;
-            const int f = topology(fid, allow, odd);
-            if (!allow) {
-                ++n_refused[size_t(f)];
-                continue;
-            }
-            if (!held_allows(fid)) {
-                refuse_held(fid);
-                continue;
-            }
             CellTag tag;
             if (!joined_tag(fid, tag)) {
                 ++n_refused_tag;
                 continue;
             }
-            // THE CROSSING SLIDE: the far triangle n of the one held edge t would put between the
-            // two labels passes every test t passed, read with t's label and tag set (eligibility
-            // before, as for t: its corners' front flags are not re-derived for the read).
             std::vector<std::pair<size_t, CellTag>> ts{{fid, tag}};
-            const std::vector<size_t> far = held_edges_made_front(fid);
-            if (!far.empty()) {
-                const size_t n = far[0];
-                bool ok = far.size() == 1 && !flipped[n] && eligible(n);
-                CellTag ntag;
-                if (ok) {
-                    const int l0 = m_face_extra[fid].label;
-                    const CellTag tag0 = m_face_attribute[fid].tags;
-                    m_face_extra[fid].label = l0 == 2 ? 0 : 2;
-                    m_face_attribute[fid].tags = tag;
-                    bool allow_n = false, odd_n = false;
-                    ok = wants_flip(n);
-                    if (ok) topology(n, allow_n, odd_n);
-                    ok = ok && allow_n && !odd_n && held_allows(n) && joined_tag(n, ntag) &&
-                         held_edges_made_front(n).empty();
-                    m_face_extra[fid].label = l0;
-                    m_face_attribute[fid].tags = tag0;
+            label_change::Refusal why = label_change::Refusal::None;
+            if (!label_change::keeps_topology_2d(
+                    view,
+                    fid,
+                    CellType{label_of(fid) == 2 ? 0 : 2, tag},
+                    type_of,
+                    mark_edge,
+                    mark_vertex,
+                    &why)) {
+                // THE CROSSING SLIDE (LabelChangeSlides.hpp, pair_2d): refused for its one held
+                // edge e, t takes the other label together with n, the triangle across e, when n is
+                // eligible and not yet flipped and, read with t already flipped, wants the flip and
+                // takes t's tag; the crossing then moves along the held curve from one end of e to
+                // the other, a point still.
+                const size_t n = slide_partner(fid, tag);
+                if (why != label_change::Refusal::Held || n == size_t(-1)) {
+                    ++n_refused[size_t(why)];
+                    if (why == label_change::Refusal::Held) refuse_held(fid);
+                    continue;
                 }
-                if (ok) {
-                    ts.emplace_back(n, ntag);
-                } else {
-                    // t alone: its held edge(s) become both held and front (see flip()). The held
-                    // objects' test allowed it; the pair is only preferred where it passes.
-                    ++n_single_held;
-                }
+                ts.emplace_back(n, tag);
             }
             if (flipped[fid]) {
                 log_and_throw_error(
@@ -6029,22 +5857,10 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
                     where,
                     fid);
             }
-            // The topology test reads the label the triangle joins only; on a manifold front the
-            // old label cannot meet the triangle again (as in 3D: throw rather than count it).
-            if (odd) {
-                log_and_throw_error(
-                    "[label cleanup] {}: triangle {} (f = {}) passes the topology test, but its "
-                    "old "
-                    "label meets it again at a front vertex, which the test does not read",
-                    where,
-                    fid,
-                    f);
-            }
             for (const auto& [s, tg] : ts) {
                 flipped[s] = 1;
                 ++(face_is_offset_band(s) ? to_non : to_band);
             }
-            n_odd += odd ? 1 : 0;
             n_slides += ts.size() == 2 ? 1 : 0;
             flip(ts);
             n_now += ts.size();
@@ -6071,31 +5887,26 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
     }
     logger().info(
         "\t[label cleanup] {}: {} | {} pass(es), flipped non-band -> band {}, band -> non-band {} "
-        "({} of them with f = 2 where the old label meets the triangle again, at a front vertex, "
-        "not tested) | left after the last pass: {} triangles with a front edge, {} on the other "
-        "side by the side test, of which {} skipped for eligibility, refused by topology f=0 {}, "
-        "f=1 {}, f=3 {}, by the held objects {} ({} wholly inside the level set), for no single "
-        "tag {} | crossing slides (two triangles across a held edge) {}, one-triangle flips "
-        "making a held edge front {} | E {:.9g} -> {:.9g} | components (edge adjacency) "
-        "band {} -> {}, non-band {} -> {} | non-manifold front vertices (on more than two front "
-        "edges) {} -> {}",
+        "| left after the last pass: {} triangles with a front edge, {} on the other side by the "
+        "side test, of which {} skipped for eligibility, refused for no single tag {}, by the "
+        "label-change test: no edge-neighbour of one of the two types {}, a corner {}, a held "
+        "object {} ({} wholly inside the level set) | crossing slides (two triangles across a held "
+        "edge) {} | E {:.9g} -> {:.9g} | components (edge adjacency) band {} -> {}, non-band {} -> "
+        "{} | non-manifold front vertices (on more than two front edges) {} -> {}",
         where,
         mode,
         passes,
         to_band,
         to_non,
-        n_odd,
         n_cand,
         n_want,
         n_skip,
-        n_refused[0],
-        n_refused[1],
-        n_refused[3],
-        n_refused_held,
-        n_unreachable,
         n_refused_tag,
+        n_refused[size_t(label_change::Refusal::Sides)],
+        n_refused[size_t(label_change::Refusal::Edge)],
+        n_refused[size_t(label_change::Refusal::Held)],
+        n_unreachable,
         n_slides,
-        n_single_held,
         e0,
         e1,
         band0,
@@ -6107,14 +5918,12 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
     if (band1 != band0 || non1 != non0) {
         log_and_throw_error(
             "[label cleanup] {}: the flips changed the topology -- band components {} -> {}, "
-            "non-band components {} -> {} -- which the topology test forbids, a bug ({} flips had "
-            "the old label meeting the triangle again, which the test does not read)",
+            "non-band components {} -> {} -- which the label-change test forbids, a bug",
             where,
             band0,
             band1,
             non0,
-            non1,
-            n_odd);
+            non1);
     }
 }
 

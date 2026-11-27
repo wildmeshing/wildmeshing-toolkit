@@ -674,3 +674,237 @@ TEST_CASE("label-change-test-2d", "[topological_offset][label_change]")
     // held points away from t (p, q) do not matter
     CHECK(lc::keeps_topology_2d(view, 0, 1, type_of, no_edge, vertex_in({3, 4})));
 }
+
+// THE SLIDES (LabelChangeSlides.hpp). 3D meshes: the suspension (apexes 0 and 4) of a triangulated
+// 2-sphere S, a closed 3-sphere. Face pair: H = 0123 + 4123 beside the held face 123; the cases of
+// the fourth verifier (A0 and B0 keep the topology, A1 -- the held fan at a moved corner through a
+// boundary edge of H -- and B1 -- the held fan along a type interface at a two-type corner --
+// change it).
+#include <wmtk/components/topological_offset/LabelChangeSlides.hpp>
+
+namespace {
+std::vector<std::array<size_t, 4>> suspension(const std::vector<std::array<size_t, 3>>& S)
+{
+    std::vector<std::array<size_t, 4>> c;
+    for (const auto& t : S) {
+        c.push_back({0, t[0], t[1], t[2]});
+        c.push_back({4, t[0], t[1], t[2]});
+    }
+    return c;
+}
+size_t cell_of(const std::vector<std::array<size_t, 4>>& cells, std::array<size_t, 4> x)
+{
+    std::sort(x.begin(), x.end());
+    for (size_t j = 0; j < cells.size(); ++j) {
+        auto y = cells[j];
+        std::sort(y.begin(), y.end());
+        if (x == y) return j;
+    }
+    return size_t(-1);
+}
+std::set<std::array<size_t, 3>> face_set(std::vector<std::array<size_t, 3>> fs)
+{
+    std::set<std::array<size_t, 3>> r;
+    for (auto f : fs) {
+        std::sort(f.begin(), f.end());
+        r.insert(f);
+    }
+    return r;
+}
+} // namespace
+
+TEST_CASE("label-change-slides-3d", "[topological_offset][label_change]")
+{
+    const int a = 0, b = 1, c = 2;
+    const auto run_face = [&](const std::vector<std::array<size_t, 4>>& cells,
+                              const std::vector<int>& ty,
+                              const std::set<std::array<size_t, 3>>& held) {
+        wmtk::TetMesh m;
+        m.init(9, cells);
+        const lc::TetView view{m};
+        const auto type_of = [&](size_t s) { return ty[s]; };
+        const auto hf = [&](const std::array<size_t, 3>& f) {
+            auto g = f;
+            std::sort(g.begin(), g.end());
+            return held.count(g) > 0;
+        };
+        return lc::face_pair_3d(
+            view,
+            cell_of(cells, {0, 1, 2, 3}),
+            {1, 2, 3},
+            b,
+            type_of,
+            hf,
+            no_edge,
+            no_vertex);
+    };
+    // A: the octahedron (1 and 5 opposite; equator 2, 3, 6, 7), pattern a a b | a a b
+    const auto A = suspension(
+        {{1, 2, 3}, {1, 3, 6}, {1, 6, 7}, {1, 7, 2}, {5, 2, 3}, {5, 3, 6}, {5, 6, 7}, {5, 7, 2}});
+    std::vector<int> tyA(A.size(), b);
+    for (const auto& x :
+         std::vector<std::array<size_t, 3>>{{1, 2, 7}, {1, 3, 6}, {1, 6, 7}, {1, 2, 3}}) {
+        for (const size_t ap : {size_t(0), size_t(4)}) tyA[cell_of(A, {ap, x[0], x[1], x[2]})] = a;
+    }
+    CHECK(run_face(A, tyA, face_set({{1, 2, 3}, {1, 2, 7}, {1, 6, 7}, {1, 3, 6}, {2, 3, 5}})));
+    CHECK_FALSE(run_face(
+        A,
+        tyA,
+        face_set({{1, 2, 3}, {1, 2, 7}, {0, 1, 7}, {0, 1, 6}, {1, 3, 6}, {2, 3, 5}})));
+    CHECK_FALSE(run_face(
+        A,
+        tyA,
+        face_set({{1, 2, 3}, {1, 2, 7}, {1, 6, 7}, {1, 3, 6}}))); // the surface ends at 23
+    // B: the bipyramid over the 5-cycle 1, 5, 6, 7, 3 (apexes 2, 8), pattern a b c | a b c
+    const auto B = suspension(
+        {{2, 1, 5},
+         {2, 5, 6},
+         {2, 6, 7},
+         {2, 7, 3},
+         {2, 3, 1},
+         {8, 1, 5},
+         {8, 5, 6},
+         {8, 6, 7},
+         {8, 7, 3},
+         {8, 3, 1}});
+    const auto tyB = [&](bool overlap) {
+        std::vector<int> ty(B.size(), a);
+        for (const size_t ap : {size_t(0), size_t(4)}) {
+            ty[cell_of(B, {ap, 1, 3, 8})] = b;
+            ty[cell_of(B, {ap, 2, 3, 7})] = c;
+            ty[cell_of(B, {ap, 2, 6, 7})] = c;
+            ty[cell_of(B, {ap, 3, 7, 8})] = b;
+            ty[cell_of(B, {ap, 6, 7, 8})] = c;
+        }
+        if (overlap) ty[cell_of(B, {4, 2, 5, 6})] = c;
+        return ty;
+    };
+    const auto heldB =
+        face_set({{1, 2, 3}, {1, 2, 5}, {2, 5, 6}, {2, 6, 7}, {2, 3, 7}, {1, 3, 8}, {3, 7, 8}});
+    CHECK(run_face(B, tyB(false), heldB));
+    CHECK_FALSE(run_face(B, tyB(true), heldB));
+
+    // C: a moved corner P where a and c meet. P's link is a 16-triangle sphere (vertices 1-10), the
+    // mesh its suspension (apexes P = 0, P' = 11); the pair P A q1 q2 + P N q1 q2 beside the held
+    // face P q1 q2. Around the edge P q1 outside the pair a, around P q2 c, around q1 q2 b. C0: the
+    // held surface crosses the a|c interface once, along the edge P z: keeps the topology. C2: plus
+    // the held face P w2 z, which lies on the a|c interface: the held surface branches along P z
+    // and the move changes the topology (the fourth verifier's case; a face held AND between two
+    // types was counted as one separator).
+    {
+        const size_t P = 0, A1 = 1, N = 2, q1 = 3, q2 = 4, z = 5, u1 = 6, u2 = 7, w1 = 8, w2 = 9,
+                     m1 = 10, P2 = 11;
+        using Tri = std::array<size_t, 3>;
+        const std::vector<Tri> upper = {
+            {A1, w1, q1},
+            {w1, w2, q1},
+            {w2, u1, q1},
+            {w2, z, u1},
+            {m1, q1, u1},
+            {m1, u1, z},
+            {N, q1, m1}};
+        const std::vector<Tri> lower = {
+            {A1, w1, q2},
+            {w1, w2, q2},
+            {w2, u2, q2},
+            {w2, z, u2},
+            {N, m1, q2},
+            {m1, u2, q2},
+            {m1, z, u2}};
+        const std::vector<Tri> pair = {{A1, q1, q2}, {N, q1, q2}};
+        std::vector<std::array<size_t, 4>> C;
+        std::vector<int> tyC;
+        for (const auto& [ts, x] : {std::pair{upper, a}, std::pair{lower, c}, std::pair{pair, a}}) {
+            for (const Tri& T : ts) {
+                C.push_back({P, T[0], T[1], T[2]});
+                tyC.push_back(x);
+                C.push_back({P2, T[0], T[1], T[2]});
+                tyC.push_back(b);
+            }
+        }
+        const auto run_c = [&](const std::set<Tri>& held) {
+            wmtk::TetMesh m;
+            m.init(12, C);
+            const lc::TetView view{m};
+            const auto type_of = [&](size_t s) { return tyC[s]; };
+            const auto hf = [&](const Tri& f) {
+                auto g = f;
+                std::sort(g.begin(), g.end());
+                return held.count(g) > 0;
+            };
+            return lc::face_pair_3d(
+                view,
+                cell_of(C, {P, A1, q1, q2}),
+                {P, q1, q2},
+                b,
+                type_of,
+                hf,
+                no_edge,
+                no_vertex);
+        };
+        const std::vector<Tri> base = {
+            {P, q1, q2},
+            {P, q1, u1},
+            {P, u1, z},
+            {P, z, u2},
+            {P, u2, q2},
+            {P2, q1, q2},
+            {P2, u2, q2}};
+        CHECK(run_c(face_set(base)));
+        auto c2 = base;
+        c2.push_back({P, w2, z});
+        CHECK_FALSE(run_c(face_set(c2)));
+    }
+
+    // Edge star: the four cells around the held edge 01 of the octahedron's suspension; around 0
+    // outside them a, around 1 outside them b; the held curve 5-0-1-4.
+    const auto run_edge = [&](const std::vector<int>& ty,
+                              std::set<std::pair<size_t, size_t>> curve) {
+        wmtk::TetMesh m;
+        m.init(9, A);
+        const lc::TetView view{m};
+        const auto type_of = [&](size_t s) { return ty[s]; };
+        const auto hc = [&](size_t x, size_t y) {
+            return curve.count({std::min(x, y), std::max(x, y)}) > 0;
+        };
+        const auto nf = [](const std::array<size_t, 3>&) { return false; };
+        return lc::edge_star_3d(view, 0, 1, b, type_of, nf, hc, no_vertex);
+    };
+    std::vector<int> tyE(A.size(), b);
+    for (size_t s = 0; s < A.size(); ++s) {
+        const auto& x = A[s];
+        const bool has0 = std::find(x.begin(), x.end(), size_t(0)) != x.end();
+        const bool has1 = std::find(x.begin(), x.end(), size_t(1)) != x.end();
+        if (has0) tyE[s] = a; // the group (0 and 1) and the cells around 0
+        if (!has0 && has1) tyE[s] = b;
+    }
+    CHECK(run_edge(tyE, {{0, 1}, {0, 5}, {1, 4}}));
+    CHECK_FALSE(run_edge(tyE, {{0, 1}, {1, 4}})); // the curve ends at 0
+    // the curve 5-2-0-1-4 goes on past 0 along the edge 02 of the group's boundary, which moves
+    // (the fourth verifier's case E1)
+    CHECK_FALSE(run_edge(tyE, {{0, 1}, {0, 2}, {2, 5}, {1, 4}}));
+    auto tyE2 = tyE;
+    tyE2[cell_of(A, {0, 5, 2, 3})] = c; // a third type around 0
+    CHECK_FALSE(run_edge(tyE2, {{0, 1}, {0, 5}, {1, 4}}));
+}
+
+// 2D pair: the octahedron's surface (0 = +z, 5 = -z, 1 = +x, 2 = +y, 3 = -x, 4 = -y); t = 012 and n
+// = 041 beside the held edge 01; around 0 outside them b, around 1 a; the held curve 3-0-1-5.
+TEST_CASE("label-change-slides-2d", "[topological_offset][label_change]")
+{
+    const std::vector<std::array<size_t, 3>> tris =
+        {{0, 1, 2}, {0, 2, 3}, {0, 3, 4}, {0, 4, 1}, {5, 1, 2}, {5, 2, 3}, {5, 3, 4}, {5, 4, 1}};
+    std::vector<int> ty = {0, 1, 1, 0, 0, 0, 0, 0};
+    wmtk::TriMesh m;
+    m.init(6, tris);
+    const lc::TriView view{m};
+    const auto type_of = [&](size_t s) { return ty[s]; };
+    const auto curve = [](std::set<std::pair<size_t, size_t>> c) {
+        return [c](size_t x, size_t y) { return c.count({std::min(x, y), std::max(x, y)}) > 0; };
+    };
+    CHECK(lc::pair_2d(view, 0, 0, 1, 1, type_of, curve({{0, 1}, {0, 3}, {1, 5}}), no_vertex));
+    CHECK_FALSE(
+        lc::pair_2d(view, 0, 0, 1, 1, type_of, curve({{0, 1}, {1, 5}}), no_vertex)); // ends at 0
+    ty[1] = 2; // a third type around 0
+    CHECK_FALSE(lc::pair_2d(view, 0, 0, 1, 1, type_of, curve({{0, 1}, {0, 3}, {1, 5}}), no_vertex));
+}

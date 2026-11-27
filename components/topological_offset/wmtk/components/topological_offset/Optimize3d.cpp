@@ -1,4 +1,5 @@
 #include "LabelChangeMeshes.hpp"
+#include "LabelChangeSlides.hpp"
 #include "LabelChangeTest.hpp"
 #include "TopoOffsetTetMesh.h"
 
@@ -6632,6 +6633,37 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     };
     const auto mark_edge = [&](const size_t a, const size_t b) { return held_object_edge(a, b); };
     const auto mark_vertex = [&](const size_t v) { return held_object_vertex(v); };
+    // The held objects by kind, for the slides: a held face (surface); an edge held by itself (a
+    // tagged curve, or an edge of the input complex on no held face); a vertex held by itself (an
+    // anchor, or a vertex of the input complex on no held edge).
+    const auto held_curve_edge = [&](const size_t a, const size_t b) {
+        const size_t eid = tuple_from_edge({{a, b}}).eid(*this);
+        if (m_track_feature_edges && m_feature_edge_attribute[eid].is_tagged()) return true;
+        if (m_edge_attribute[eid].label != 1) return false;
+        for (const size_t s : get_incident_tids_for_edge(a, b)) {
+            for (int k = 0; k < 4; ++k) {
+                const Tuple f = tuple_from_face(s, k);
+                const std::array<size_t, 3> fv = get_face_vids(f);
+                const bool has_a = fv[0] == a || fv[1] == a || fv[2] == a;
+                const bool has_b = fv[0] == b || fv[1] == b || fv[2] == b;
+                if (has_a && has_b && held_object_face(f)) return false;
+            }
+        }
+        return true;
+    };
+    const auto held_point = [&](const size_t v) {
+        if (m_track_feature_points &&
+            m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT) {
+            return true;
+        }
+        if (m_vertex_extra[v].label != 1) return false;
+        for (const size_t s : get_one_ring_tids_for_vertex(v)) {
+            for (const size_t w : oriented_tet_vids(s)) {
+                if (w != v && held_object_edge(v, w)) return false;
+            }
+        }
+        return true;
+    };
 
     // The one-sided side test's non-band half (wants_flip()): d < the piece's target on all of
     // t, so the band reaches the level set only through t. A cell held objects keep out, so,
@@ -6699,53 +6731,63 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
             return cell_is_offset_band(s);
         });
     };
-    const auto flip = [&](const size_t tid, const CellTag& tag) {
-        // A held face of t becoming front would be contact with a held surface the held objects'
-        // test forbids, and its class rewritten below: a bug, so it throws.
-        std::array<bool, 4> front_before{};
-        for (int j = 0; j < 4; ++j) {
-            front_before[size_t(j)] = face_is_offset_surface_live(tuple_from_face(tid, j));
-        }
-        m_tet_attribute[tid].label = label_of(tid) == 2 ? 0 : 2;
-        m_tet_attribute[tid].tag = tag;
-        for (int j = 0; j < 4; ++j) {
-            const Tuple f = tuple_from_face(tid, j);
-            const size_t fid = f.fid(*this);
-            if (!front_before[size_t(j)] && held_face(f) && face_is_offset_surface_live(f)) {
-                log_and_throw_error(
-                    "[label cleanup] {}: cell {} makes held face {} front, which the held objects' "
-                    "test forbids",
-                    where,
-                    tid,
-                    fid);
-            }
-            std::vector<size_t> sides{tid};
-            if (const std::optional<Tuple> o = f.switch_tetrahedron(*this)) {
-                sides.push_back(o->tid(*this));
-            }
-            int& lf = m_face_extra[fid].label;
-            if (lf != 1) lf = any_band(sides) ? 2 : 0;
-            if (face_is_offset_surface_live(f)) {
-                m_face_attribute[fid].m_is_surface_fs = true;
-                m_face_attribute[fid].m_surface_class = OFFSET_SURFACE_CLASS;
-            } else if (m_face_attribute[fid].m_surface_class == OFFSET_SURFACE_CLASS) {
-                m_face_attribute[fid].m_is_surface_fs = false;
-                m_face_attribute[fid].m_surface_class = 0; // left at 0 off the surface
+    // A group of cells (one cell, or a slide's group, LabelChangeSlides.hpp) takes the other label
+    // together: all labels and tags are set first, then the faces, edges and corners are
+    // re-derived, so a held face between two cells of the group is never front on the way.
+    const auto flip = [&](const std::vector<std::pair<size_t, CellTag>>& group) {
+        // A held face becoming front would be contact with a held surface the label-change test
+        // forbids, and its class rewritten below: a bug, so it throws.
+        std::map<size_t, bool> front_before;
+        for (const auto& [tid, tag] : group) {
+            for (int j = 0; j < 4; ++j) {
+                const Tuple f = tuple_from_face(tid, j);
+                front_before[f.fid(*this)] = face_is_offset_surface_live(f);
             }
         }
-        for (int j = 0; j < 6; ++j) {
-            const Tuple e = tuple_from_edge(tid, j);
-            int& le = m_edge_attribute[e.eid(*this)].label;
-            if (le != 1) {
-                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
-                le = any_band(get_incident_tids_for_edge(a, b)) ? 2 : 0;
-            }
+        for (const auto& [tid, tag] : group) {
+            m_tet_attribute[tid].label = label_of(tid) == 2 ? 0 : 2;
+            m_tet_attribute[tid].tag = tag;
         }
-        for (const size_t v : oriented_tet_vids(tid)) {
-            int& lv = m_vertex_extra[v].label;
-            if (lv != 1) lv = any_band(get_one_ring_tids_for_vertex(v)) ? 2 : 0;
-            refresh_offset_membership(v);
-            m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
+        for (const auto& [tid, tag] : group) {
+            for (int j = 0; j < 4; ++j) {
+                const Tuple f = tuple_from_face(tid, j);
+                const size_t fid = f.fid(*this);
+                if (!front_before.at(fid) && held_face(f) && face_is_offset_surface_live(f)) {
+                    log_and_throw_error(
+                        "[label cleanup] {}: cell {} makes held face {} front, which the "
+                        "label-change test forbids",
+                        where,
+                        tid,
+                        fid);
+                }
+                std::vector<size_t> sides{tid};
+                if (const std::optional<Tuple> o = f.switch_tetrahedron(*this)) {
+                    sides.push_back(o->tid(*this));
+                }
+                int& lf = m_face_extra[fid].label;
+                if (lf != 1) lf = any_band(sides) ? 2 : 0;
+                if (face_is_offset_surface_live(f)) {
+                    m_face_attribute[fid].m_is_surface_fs = true;
+                    m_face_attribute[fid].m_surface_class = OFFSET_SURFACE_CLASS;
+                } else if (m_face_attribute[fid].m_surface_class == OFFSET_SURFACE_CLASS) {
+                    m_face_attribute[fid].m_is_surface_fs = false;
+                    m_face_attribute[fid].m_surface_class = 0; // left at 0 off the surface
+                }
+            }
+            for (int j = 0; j < 6; ++j) {
+                const Tuple e = tuple_from_edge(tid, j);
+                int& le = m_edge_attribute[e.eid(*this)].label;
+                if (le != 1) {
+                    const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                    le = any_band(get_incident_tids_for_edge(a, b)) ? 2 : 0;
+                }
+            }
+            for (const size_t v : oriented_tet_vids(tid)) {
+                int& lv = m_vertex_extra[v].label;
+                if (lv != 1) lv = any_band(get_one_ring_tids_for_vertex(v)) ? 2 : 0;
+                refresh_offset_membership(v);
+                m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
+            }
         }
     };
 
@@ -6796,13 +6838,94 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     const size_t nm0 = nonmanifold_front_edges();
     std::vector<char> flipped(tet_capacity(), 0);
     std::vector<size_t> corners; // of the flipped cells
-    size_t to_band = 0, to_non = 0;
+    size_t to_band = 0, to_non = 0, n_slides_face = 0, n_slides_edge = 0;
     int passes = 0;
     // The last pass's verdicts: that pass flips nothing, so they are what the clean-up leaves.
     size_t n_cand = 0, n_want = 0, n_skip = 0, n_refused_tag = 0;
     size_t n_unreachable = 0; // of the held refusals: non-band and wholly inside the level set
     std::string unreachable_where;
     std::array<size_t, 5> n_refused{}; // by label_change::Refusal
+    // The slide group of a cell the label-change test refused for a held object: with its one
+    // held face, the cell across it; with no held face and one held curve edge, all cells around
+    // that edge. Every member has t's type, is eligible and not yet flipped, and -- read with the
+    // other members already flipped -- wants the flip and takes t's tag; then the slide's rule
+    // (LabelChangeSlides.hpp) decides. Empty if any of this fails.
+    const auto slide_group = [&](const size_t tid, const CellTag& tag) -> std::vector<size_t> {
+        const int to_label = label_of(tid) == 2 ? 0 : 2;
+        const CellType to{to_label, tag};
+        const std::array<size_t, 4> vs = oriented_tet_vids(tid);
+        std::vector<std::array<size_t, 3>> faces;
+        for (int j = 0; j < 4; ++j) {
+            const Tuple f = tuple_from_face(tid, j);
+            if (!held_object_face(f)) continue;
+            std::array<size_t, 3> fv = get_face_vids(f);
+            std::sort(fv.begin(), fv.end());
+            faces.push_back(fv);
+        }
+        std::vector<size_t> group;
+        std::array<size_t, 2> curve{};
+        if (faces.size() == 1) {
+            const std::optional<size_t> n = view.cell_across(tid, faces[0]);
+            if (!n) return {};
+            group = {tid, *n};
+        } else if (faces.empty()) {
+            int found = 0;
+            for (int i = 0; i < 4; ++i) {
+                for (int j = i + 1; j < 4; ++j) {
+                    if (held_curve_edge(vs[size_t(i)], vs[size_t(j)])) {
+                        curve = {vs[size_t(i)], vs[size_t(j)]};
+                        ++found;
+                    }
+                }
+            }
+            if (found != 1) return {};
+            group = get_incident_tids_for_edge(curve[0], curve[1]);
+        } else {
+            return {};
+        }
+        const CellType a = type_of(tid);
+        for (const size_t s : group) {
+            if (!(type_of(s) == a) || !eligible(s)) return {};
+            if (flipped[s] && !energy_decrease) return {};
+        }
+        std::vector<std::pair<int, CellTag>> saved;
+        for (const size_t s : group)
+            saved.emplace_back(m_tet_attribute[s].label, m_tet_attribute[s].tag);
+        bool ok = true;
+        for (size_t i = 0; i < group.size() && ok; ++i) {
+            for (size_t j = 0; j < group.size(); ++j) {
+                if (j == i) continue;
+                m_tet_attribute[group[j]].label = to_label;
+                m_tet_attribute[group[j]].tag = tag;
+            }
+            CellTag tg;
+            ok = (group[i] == tid || wants_flip(group[i])) && joined_tag(group[i], tg) && tg == tag;
+            for (size_t j = 0; j < group.size(); ++j) {
+                m_tet_attribute[group[j]].label = saved[j].first;
+                m_tet_attribute[group[j]].tag = saved[j].second;
+            }
+        }
+        if (!ok) return {};
+        const bool pass = faces.size() == 1 ? label_change::face_pair_3d(
+                                                  view,
+                                                  tid,
+                                                  faces[0],
+                                                  to,
+                                                  type_of,
+                                                  mark_face,
+                                                  held_curve_edge,
+                                                  held_point)
+                                            : label_change::edge_star_3d(
+                                                  view,
+                                                  curve[0],
+                                                  curve[1],
+                                                  to,
+                                                  type_of,
+                                                  mark_face,
+                                                  held_curve_edge,
+                                                  held_point);
+        return pass ? group : std::vector<size_t>{};
+    };
     for (;;) {
         ++passes;
         std::vector<size_t> cands;
@@ -6849,6 +6972,28 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
                     mark_edge,
                     mark_vertex,
                     &why)) {
+                // THE SLIDES (LabelChangeSlides.hpp): refused for a held object, the cell may still
+                // change together with the cells on the held object's other side -- the two cells
+                // beside its one held face, or all cells around its one held curve edge -- when
+                // each wants the flip and takes the same tag with the others already flipped.
+                if (why == label_change::Refusal::Held) {
+                    const std::vector<size_t> group = slide_group(tid, tag);
+                    if (!group.empty()) {
+                        std::vector<std::pair<size_t, CellTag>> gt;
+                        for (const size_t s : group) {
+                            flipped[s] = 1;
+                            ++(cell_is_offset_band(s) ? to_non : to_band);
+                            gt.emplace_back(s, tag);
+                        }
+                        ++(group.size() == 2 ? n_slides_face : n_slides_edge);
+                        flip(gt);
+                        for (const size_t s : group) {
+                            for (const size_t v : oriented_tet_vids(s)) corners.push_back(v);
+                        }
+                        n_now += group.size();
+                        continue;
+                    }
+                }
                 ++n_refused[size_t(why)];
                 if (why == label_change::Refusal::Held && !cell_is_offset_band(tid) &&
                     inside_level_set(tid)) {
@@ -6869,7 +7014,7 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
             }
             flipped[tid] = 1;
             ++(cell_is_offset_band(tid) ? to_non : to_band);
-            flip(tid, tag);
+            flip({{tid, tag}});
             for (const size_t v : oriented_tet_vids(tid)) corners.push_back(v);
             ++n_now;
         }
@@ -6914,7 +7059,8 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         "| left after the last pass: {} cells with a front face, {} on the other side by the side "
         "test, of which {} skipped for eligibility, refused for no single tag {}, by the "
         "label-change test: no face-neighbour of one of the two types {}, an edge {}, a vertex {}, "
-        "a held object {} ({} wholly inside the level set) | "
+        "a held object {} ({} wholly inside the level set); slides across a held face {}, around a "
+        "held curve edge {} | "
         "E {:.9g} -> {:.9g} | "
         "components (face adjacency) band {} -> {}, non-band {} -> {} | non-manifold front edges "
         "(on more than two front faces) {} -> {}",
@@ -6932,6 +7078,8 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         n_refused[size_t(label_change::Refusal::Vertex)],
         n_refused[size_t(label_change::Refusal::Held)],
         n_unreachable,
+        n_slides_face,
+        n_slides_edge,
         e0,
         e1,
         band0,
