@@ -7277,6 +7277,60 @@ TEST_CASE("label-cleanup-held-curves", "[offset][3d]" + release_only)
     }
 }
 
+TEST_CASE("label-cleanup-held-curve-contact-stays-points", "[offset][3d]" + release_only)
+{
+    // The fixture of label-cleanup-held-curves, the curve through p: the front meets the held
+    // curve at points, as constructed, and keeps meeting it at points. A curve edge with band and
+    // non-band cells around it is the front running along the curve -- a point of contact grown
+    // into a segment, which no homeomorphism of the domain gives. The label-change test refuses
+    // every one-cell change touching the curve, and the crossing moves along it only as a group
+    // move (LabelChangeSlides.hpp, edge_star_3d: all cells around a curve edge at once).
+    const std::string rule = GENERATE("exact", "exact_swept");
+    INFO("EXPERIMENTAL_band_volume_rule " << rule);
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.3}}})},
+        {"EXPERIMENTAL_band_volume_rule", rule},
+        {"max_rounds", 3},
+        {"throw_on_unreachable_level_set", false},
+        {"num_threads", 1},
+        {"throw_on_nonconvergence", false}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(
+        res = components::topological_offset::topological_offset(
+            j,
+            {{"m",
+              point_grid(
+                  {{"p", {{4, 4, 4}}}},
+                  {{"curve", GridPolyline{{{1, 4, 4}}, {{7, 4, 4}}}}})}}));
+    const MeshData& out = res.first.at("mesh");
+    const auto& tets = out.cells.at(CellType::Tetrahedron);
+    const auto& tags = tets.attributes.at("tags");
+    const Eigen::Index col = Eigen::Index(
+        std::find(tags.labels.begin(), tags.labels.end(), "newtag") - tags.labels.begin());
+    REQUIRE(col < Eigen::Index(tags.labels.size()));
+    const auto member = tags.integers();
+    const auto& edges = out.cells.at(CellType::Edge);
+    REQUIRE(edges.connectivity.rows() > 0);
+    for (Eigen::Index r = 0; r < edges.connectivity.rows(); ++r) {
+        const Eigen::Index a = edges.connectivity(r, 0), b = edges.connectivity(r, 1);
+        bool band = false, non = false;
+        for (Eigen::Index s = 0; s < tets.connectivity.rows(); ++s) {
+            bool has_a = false, has_b = false;
+            for (int c = 0; c < 4; ++c) {
+                has_a = has_a || tets.connectivity(s, c) == a;
+                has_b = has_b || tets.connectivity(s, c) == b;
+            }
+            if (!has_a || !has_b) continue;
+            (member(s, col) != 0 ? band : non) = true;
+        }
+        if (band && non) {
+            FAIL_CHECK(
+                "curve edge x = " << out.V(a, 0) << " to " << out.V(b, 0) << " on the front");
+        }
+    }
+}
+
 TEST_CASE("label-cleanup-held-surfaces", "[offset][3d]" + release_only)
 {
     // The construction's topology kept on held surfaces (the clean-up's held objects' test,
@@ -7707,6 +7761,49 @@ TEST_CASE("label-cleanup-held-curves-2d", "[offset][2d]")
         if (side < 0) CHECK(vs[n_touched - 1].first > 0.125);
     }
     CHECK(mesh->held_topology_signature() == signature0);
+}
+
+TEST_CASE("label-cleanup-held-contact-stays-points-2d", "[offset][2d]")
+{
+    // The fixture of label-cleanup-held-curves-2d: the front meets a held curve at points, as
+    // constructed, and the clean-up keeps it so. A held edge between a band and a non-band
+    // triangle is the front running along the curve -- a point of contact grown into a segment,
+    // which no homeomorphism of the domain gives. Before the label-change test the clean-up flipped
+    // a triangle alone where the crossing slide's partner failed, putting its held edge on the
+    // front. The label-change test refuses that; the crossing moves only as the pair
+    // (LabelChangeSlides.hpp, pair_2d).
+    const bool through = GENERATE(false, true);
+    INFO("curve " << (through ? "through p" : "off the band"));
+    Parameters param = cleanup_params_2d(0.3);
+    const GridPolyline2d curve =
+        through ? GridPolyline2d{{{1, 4}}, {{7, 4}}} : GridPolyline2d{{{2, 5}}, {{6, 5}}};
+    auto mesh = point_grid_2d(param, {{4, 4}}, curve);
+    const auto held_front = [&]() {
+        std::set<std::array<size_t, 2>> r;
+        for (const auto& f : mesh->get_faces()) {
+            const size_t fid = f.fid(*mesh);
+            if (!mesh->face_is_offset_band(fid)) continue;
+            for (size_t j = 0; j < 3; ++j) {
+                const auto e = mesh->tuple_from_edge(fid, j);
+                if (!mesh->held_object_edge(e)) continue;
+                const auto o = e.switch_face(*mesh);
+                if (!o || mesh->m_face_extra[o->fid(*mesh)].label != 0) continue;
+                std::array<size_t, 2> ev = mesh->get_edge_vids(e);
+                std::sort(ev.begin(), ev.end());
+                r.insert(ev);
+            }
+        }
+        return r;
+    };
+    const auto before = held_front();
+    mesh->label_cleanup("test");
+    for (const auto& ev : held_front()) {
+        INFO(
+            "held edge (" << mesh->m_vertex_attribute[ev[0]].m_posf.transpose() << ") - ("
+                          << mesh->m_vertex_attribute[ev[1]].m_posf.transpose()
+                          << ") on the front after the clean-up");
+        CHECK(before.count(ev) > 0);
+    }
 }
 
 TEST_CASE("label-cleanup-held-boundaries-2d", "[offset][2d]")
