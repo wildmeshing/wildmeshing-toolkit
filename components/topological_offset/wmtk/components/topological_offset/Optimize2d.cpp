@@ -5752,9 +5752,13 @@ std::string TopoOffsetTriMesh::held_object_inside_level_set() const
     };
     for (const Tuple& e : get_edges()) {
         if (!held_object_edge(e)) continue;
-        const size_t eid = e.eid(*this);
         const std::optional<Tuple> opp = e.switch_face(*this);
-        if (m_edge_extra[eid].label == 1 || m_face_extra[e.fid(*this)].label == 1 ||
+        // The input complex by its corners (m_is_on_input), not by m_edge_extra's label: a 2D
+        // edge's slot is 3 x its smaller face id + its local index (TriMesh::Tuple::eid), and the
+        // swaps and collapses that replace a face beside it copy no edge label into the new slot,
+        // so after the loop's first turn that label can be stale (2D carries vertex and face
+        // labels, not edge labels, through its operations).
+        if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
             (opp && m_face_extra[opp->fid(*this)].label == 1)) {
             continue;
         }
@@ -6144,7 +6148,9 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         const std::optional<Tuple> opp = e.switch_face(*this);
         if (!opp) return true; // the box
         const size_t eid = e.eid(*this);
-        if (m_edge_extra[eid].label == 1 || m_face_extra[e.fid(*this)].label == 1 ||
+        // The input complex by its corners, as held_object_inside_level_set() reads it (an edge
+        // label can be stale after a swap or collapse; growth runs before any, but one rule).
+        if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
             m_face_extra[opp->fid(*this)].label == 1) {
             return true;
         }
