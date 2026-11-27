@@ -862,9 +862,10 @@ public:
      * @name The held objects (2026-11-10)
      * The input complex (label 1), the held curves (tagged edges) and points (anchors), the
      * region boundaries and the box (the mesh boundary): the objects the optimization keeps the
-     * construction's topology on (label_cleanup()'s held objects' test). A held edge is tagged,
-     * of the input complex, or an edge of a held face; a held vertex is an anchor, of the input
-     * complex, or a corner of a held edge; so the held simplices are closed under taking faces.
+     * construction's topology on (label_cleanup()'s label-change test marks them). A held edge is
+     * tagged, of the input complex, or an edge of a held face; a held vertex is an anchor, of the
+     * input complex, or a corner of a held edge; so the held simplices are closed under taking
+     * faces.
      * @{
      */
     bool held_object_face(const Tuple& f) const;
@@ -872,7 +873,7 @@ public:
     bool held_object_vertex(size_t v) const;
     /// DEBUG_held_topology: per label, band then non-band, the number of connected components
     /// and the Euler characteristic of the held simplices it touches, one copy per chamber (the
-    /// cells around a simplex joined across faces that are not held; see label_cleanup()).
+    /// cells around a simplex joined across faces that are not held).
     /// With `vertex_touch`, also each held vertex's position and whether the band, the
     /// non-band, touches it in some chamber: what a change is located by.
     /// With `by_kind`, the same restricted to each kind of held object: the input complex, the

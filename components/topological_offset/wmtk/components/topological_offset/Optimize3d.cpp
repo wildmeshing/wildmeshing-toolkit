@@ -1,3 +1,5 @@
+#include "LabelChangeMeshes.hpp"
+#include "LabelChangeTest.hpp"
 #include "TopoOffsetTetMesh.h"
 
 #include <wmtk/optimization/AMIPSEnergy.hpp>
@@ -6571,87 +6573,6 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         return true;
     };
 
-    // THE TOPOLOGY TEST. f = the faces of t shared with a cell of the other label, the one t
-    // would take:
-    //   f = 0: refused (t would start a new piece, or the front would pinch at an edge or vertex);
-    //   f = 1: refused if the corner opposite that face is in a cell of the other label;
-    //   f = 2: the two faces share an edge; refused if the edge on neither face (the two corners
-    //          opposite them) is in a cell of the other label;
-    //   f = 3: allowed (the fourth face becomes front);
-    //   f = 4: refused (t is a whole piece by itself; the flip deletes it).
-    // An allowed flip has the other label meet t in exactly its f faces, a disk, so taking t in
-    // keeps that label's topology. t's own label, which loses t, meets t in its 4 - f faces and
-    // also, for f = 2, in the edge the two other-label faces share, for f = 3 in their common
-    // corner, when that is in another cell of t's label. Not tested: on a manifold front it
-    // cannot happen (it is a front edge on more than two front faces, or a front vertex where t's
-    // label meets twice); such flips are counted (`odd`), and the component check below catches a
-    // split. Returns f.
-    const auto topology = [&](const size_t tid, bool& allow, bool& odd) {
-        const std::array<size_t, 4> vs = oriented_tet_vids(tid);
-        const int self = label_of(tid), other = self == 2 ? 0 : 2;
-        std::vector<size_t> opp_other, opp_self; // the corner opposite each face, by its far side
-        for (int j = 0; j < 4; ++j) {
-            const Tuple f = tuple_from_face(tid, j);
-            const std::array<size_t, 3> fv = get_face_vids(f);
-            size_t opp = vs[0];
-            for (const size_t v : vs) {
-                if (std::find(fv.begin(), fv.end(), v) == fv.end()) opp = v;
-            }
-            const std::optional<Tuple> o = f.switch_tetrahedron(*this); // eligibility: present
-            (o && label_of(o->tid(*this)) == other ? opp_other : opp_self).push_back(opp);
-        }
-        const auto at_vertex = [&](const size_t v, const int l) {
-            for (const size_t s : get_one_ring_tids_for_vertex(v)) {
-                if (s != tid && label_of(s) == l) return true;
-            }
-            return false;
-        };
-        const auto at_edge = [&](const size_t a, const size_t b, const int l) {
-            for (const size_t s : get_incident_tids_for_edge(a, b)) {
-                if (s != tid && label_of(s) == l) return true;
-            }
-            return false;
-        };
-        const int f = int(opp_other.size());
-        allow = false;
-        odd = false;
-        if (f == 1) allow = !at_vertex(opp_other[0], other);
-        if (f == 2) {
-            allow = !at_edge(opp_other[0], opp_other[1], other);
-            odd = at_edge(opp_self[0], opp_self[1], self);
-        }
-        if (f == 3) {
-            allow = true;
-            odd = at_vertex(opp_self[0], self);
-        }
-        return f;
-    };
-
-    // THE HELD OBJECTS' TEST (2026-11-10). The invariant: the optimization keeps the topology the
-    // construction gave the band, the non-band AND every held object -- the input complex, the
-    // held curves (tagged edges) and points (anchors), and the held surfaces -- as if the front
-    // moved by a deformation of the domain that maps each held object onto itself. The topology
-    // test above keeps the first two; this keeps the rest. A held simplex sigma of t's closure
-    // has CHAMBERS: the cells around it, joined across the faces through sigma that are not held
-    // (a held face's two sides are two chambers). Per chamber, sigma is touched by a label when
-    // the chamber has a cell of it. Switching t from label s to o changes only the chamber
-    // holding t, for the held simplices of t's closure X: o touches each of them after, and s
-    // leaves those whose chamber had no other cell of s. Allowed iff both changes are simple:
-    //   the set o touches grows by X attached along A, the part of X o touched before: allowed
-    //     iff A -> X is a homotopy equivalence (per component of X, A meets it, connected, with
-    //     the same Euler characteristic) -- a held point o did not touch, alone in X, fails;
-    //   the set s touches loses Y, the part of X only t gave it: allowed iff cl(Y) \ Y -> cl(Y)
-    //     is one -- a held point whose last cell of s is t fails.
-    // So a held point's chamber status never changes, a crossing of the front with a held curve
-    // moves along it but is never born or lost, and the front never newly touches a held object.
-    // MEASURED before it (held point q 0.25 from p, target 0.3, frames, 2026-11-10): turn 1's
-    // clean-up took 6 of q's 30 cells into the band (all four corners inside the level set), so q
-    // joined the front and could not reach it (held 0.0035 from where it is, 1.67 bars short);
-    // the front folded around q every turn; under exact_swept turn 11 took q's last non-band cell
-    // and the band enclosed q. The held faces are the input complex's (label 1), the region
-    // boundaries (face_is_region()) and the mesh boundary, the box; t's own held faces count as
-    // simplices of X. So the front stops a layer of cells short of a held surface it did not
-    // touch as constructed, as of a held point or curve.
     const auto held_face = [&](const Tuple& f) { return held_object_face(f); };
     // The tag the flipped cell takes, of the label it joins. The band: the one tag of the band
     // cells at t's corners (two pieces' bands, of two tags, refuse). The non-band: that of t's
@@ -6685,143 +6606,32 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         tag = *found;
         return true;
     };
-    const auto face_has = [&](const std::array<size_t, 3>& fv, const size_t x) {
-        return fv[0] == x || fv[1] == x || fv[2] == x;
+    // THE LABEL-CHANGE TEST (2026-11-26; LabelChangeTest.hpp), the one test of a type change. A
+    // cell's type is its label and tag set; the test is proven to keep the topology of the band,
+    // the non-band, every tag set's region and every surface, curve and point where they meet, and
+    // to leave every held object where it is. It replaces the topology test (band / non-band only)
+    // and the held objects' test (homotopy per chamber), which let through changes that cut one tag
+    // set's non-band cells at a neck beside a held sphere (MEASURED 11-26, t126196_in 0.5d1, label
+    // growth: {body} non-band 5 pieces -> 9) or change how the types meet around an edge. Marks:
+    // every held face, edge and point, the box included (its outside is also a type of its own); a
+    // held object may not touch a simplex of the cell that changes, so the front never newly
+    // touches, slides along or leaves a held object (Uday 2026-11-26: strict; a crossing moves only
+    // by a group move; a stall is reported, not worked around).
+    struct CellType
+    {
+        int label;
+        CellTag tag;
+        bool operator==(const CellType& o) const { return label == o.label && tag == o.tag; }
     };
-    const auto held_edge = [&](const size_t a, const size_t b) { return held_object_edge(a, b); };
-    const auto held_vertex = [&](const size_t v) { return held_object_vertex(v); };
-    // The chamber of sigma holding t: whether it has a cell of label o, and one of label s other
-    // than t.
-    const auto chamber = [&](const size_t tid,
-                             const std::vector<size_t>& sigma,
-                             const int s,
-                             const int o,
-                             bool& o_in,
-                             bool& s_other) {
-        o_in = s_other = false;
-        std::vector<size_t> seen{tid}, stack{tid};
-        while (!stack.empty()) {
-            const size_t c = stack.back();
-            stack.pop_back();
-            if (c != tid) {
-                o_in = o_in || label_of(c) == o;
-                s_other = s_other || label_of(c) == s;
-            }
-            for (int k = 0; k < 4; ++k) {
-                const Tuple f = tuple_from_face(c, k);
-                const std::array<size_t, 3> fv = get_face_vids(f);
-                if (!std::all_of(sigma.begin(), sigma.end(), [&](size_t x) {
-                        return face_has(fv, x);
-                    })) {
-                    continue;
-                }
-                if (held_face(f)) continue;
-                const size_t n = f.switch_tetrahedron(*this)->tid(*this);
-                if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
-                seen.push_back(n);
-                stack.push_back(n);
-            }
-        }
+    const label_change::TetView view{*this};
+    const auto type_of = [&](const size_t s) {
+        return CellType{label_of(s), m_tet_attribute[s].tag};
     };
-    const auto held_allows = [&](const size_t tid) {
-        const std::array<size_t, 4> vs = oriented_tet_vids(tid);
-        const int s = label_of(tid), o = s == 2 ? 0 : 2;
-        // X: the held simplices of t's closure, each as the local indices (0..3) of its corners
-        // -- closed, as a held edge's corners and a held face's edges are held.
-        std::vector<std::vector<int>> X;
-        std::array<bool, 4> hv{};
-        for (int i = 0; i < 4; ++i) {
-            hv[size_t(i)] = held_vertex(vs[size_t(i)]);
-            if (hv[size_t(i)]) X.push_back({i});
-        }
-        for (int i = 0; i < 4; ++i) {
-            for (int j = i + 1; j < 4; ++j) {
-                if (hv[size_t(i)] && hv[size_t(j)] && held_edge(vs[size_t(i)], vs[size_t(j)]))
-                    X.push_back({i, j});
-            }
-        }
-        for (int k = 0; k < 4; ++k) {
-            const Tuple f = tuple_from_face(tid, k);
-            if (!held_face(f)) continue;
-            const std::array<size_t, 3> fv = get_face_vids(f);
-            std::vector<int> c;
-            for (int i = 0; i < 4; ++i) {
-                if (face_has(fv, vs[size_t(i)])) c.push_back(i);
-            }
-            X.push_back(c);
-        }
-        if (X.empty()) return true;
-        std::vector<char> touched(X.size()), loses(X.size());
-        for (size_t x = 0; x < X.size(); ++x) {
-            std::vector<size_t> sigma;
-            for (const int i : X[x]) sigma.push_back(vs[size_t(i)]);
-            bool o_in = false, s_other = false;
-            chamber(tid, sigma, s, o, o_in, s_other);
-            touched[x] = o_in;
-            loses[x] = !s_other;
-        }
-        // Whether the closed part P of the closed set Q (flags over X) includes into Q as a
-        // homotopy equivalence: per component of Q, P meets it, is connected there, and has the
-        // same Euler characteristic.
-        const auto equivalent = [&](const std::vector<char>& inQ, const std::vector<char>& inP) {
-            const auto components = [&](const std::vector<char>& in) {
-                std::array<int, 4> r{{0, 1, 2, 3}};
-                const auto root = [&r](int a) {
-                    while (r[size_t(a)] != a) a = r[size_t(a)];
-                    return a;
-                };
-                for (size_t x = 0; x < X.size(); ++x) {
-                    if (in[x] && X[x].size() == 2) r[size_t(root(X[x][0]))] = root(X[x][1]);
-                }
-                for (int a = 0; a < 4; ++a) r[size_t(a)] = root(a);
-                return r;
-            };
-            const std::array<int, 4> rq = components(inQ), rp = components(inP);
-            for (int c = 0; c < 4; ++c) {
-                bool is_root = false;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    is_root = is_root || (inQ[x] && X[x].size() == 1 && rq[size_t(X[x][0])] == c);
-                }
-                if (!is_root) continue;
-                int chi_q = 0, chi_p = 0, p_root = -1;
-                bool p_connected = true;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    if (!inQ[x] || rq[size_t(X[x][0])] != c) continue;
-                    const int sign = X[x].size() == 2 ? -1 : 1;
-                    chi_q += sign;
-                    if (!inP[x]) continue;
-                    chi_p += sign;
-                    if (X[x].size() == 1) {
-                        const int pr = rp[size_t(X[x][0])];
-                        if (p_root < 0) p_root = pr;
-                        p_connected = p_connected && pr == p_root;
-                    }
-                }
-                if (p_root < 0 || !p_connected || chi_p != chi_q) return false;
-            }
-            return true;
-        };
-        const std::vector<char> all(X.size(), 1);
-        if (std::find(touched.begin(), touched.end(), 0) != touched.end() &&
-            !equivalent(all, touched)) {
-            return false;
-        }
-        if (std::find(loses.begin(), loses.end(), 1) != loses.end()) {
-            std::vector<char> closure(X.size(), 0), rest(X.size(), 0);
-            for (size_t y = 0; y < X.size(); ++y) {
-                if (!loses[y]) continue;
-                for (size_t x = 0; x < X.size(); ++x) {
-                    const bool face_of_y = std::all_of(X[x].begin(), X[x].end(), [&](int i) {
-                        return std::find(X[y].begin(), X[y].end(), i) != X[y].end();
-                    });
-                    if (face_of_y) closure[x] = 1;
-                }
-            }
-            for (size_t x = 0; x < X.size(); ++x) rest[x] = closure[x] && !loses[x];
-            if (!equivalent(closure, rest)) return false;
-        }
-        return true;
+    const auto mark_face = [&](const std::array<size_t, 3>& fv) {
+        return held_object_face(std::get<0>(tuple_from_face(fv)));
     };
+    const auto mark_edge = [&](const size_t a, const size_t b) { return held_object_edge(a, b); };
+    const auto mark_vertex = [&](const size_t v) { return held_object_vertex(v); };
 
     // The one-sided side test's non-band half (wants_flip()): d < the piece's target on all of
     // t, so the band reaches the level set only through t. A cell held objects keep out, so,
@@ -6986,13 +6796,13 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     const size_t nm0 = nonmanifold_front_edges();
     std::vector<char> flipped(tet_capacity(), 0);
     std::vector<size_t> corners; // of the flipped cells
-    size_t to_band = 0, to_non = 0, n_odd = 0;
+    size_t to_band = 0, to_non = 0;
     int passes = 0;
     // The last pass's verdicts: that pass flips nothing, so they are what the clean-up leaves.
-    size_t n_cand = 0, n_want = 0, n_skip = 0, n_refused_held = 0, n_refused_tag = 0;
-    size_t n_unreachable = 0; // of n_refused_held: non-band and wholly inside the level set
+    size_t n_cand = 0, n_want = 0, n_skip = 0, n_refused_tag = 0;
+    size_t n_unreachable = 0; // of the held refusals: non-band and wholly inside the level set
     std::string unreachable_where;
-    std::array<size_t, 5> n_refused{}; // by f
+    std::array<size_t, 5> n_refused{}; // by label_change::Refusal
     for (;;) {
         ++passes;
         std::vector<size_t> cands;
@@ -7003,14 +6813,14 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         n_cand = cands.size();
         n_want = 0;
         n_skip = 0;
-        n_refused_held = 0;
         n_refused_tag = 0;
         n_unreachable = 0;
         unreachable_where.clear();
         n_refused.fill(0);
         size_t n_now = 0;
-        // The three tests are pure reads, so the order they are asked in decides only what is
-        // counted: the side test first, so that the counts are of cells on the other side.
+        // The tests are pure reads, so the order they are asked in decides only what is counted:
+        // the side test first, so that the counts are of cells on the other side; then the tag
+        // the cell would take, which the label-change test needs.
         for (const size_t tid : cands) {
             // EXPERIMENTAL_band_volume_rule "surface": the tip / at-target rule reads the faces'
             // term, which depends on the neighbours' labels, so a flip next door can ask a cell
@@ -7023,26 +6833,31 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
                 ++n_skip;
                 continue;
             }
-            bool allow = false, odd = false;
-            const int f = topology(tid, allow, odd);
-            if (!allow) {
-                ++n_refused[size_t(f)];
+            CellTag tag;
+            if (!joined_tag(tid, tag)) {
+                ++n_refused_tag;
                 continue;
             }
-            if (!held_allows(tid)) {
-                ++n_refused_held;
-                if (!cell_is_offset_band(tid) && inside_level_set(tid)) {
+            label_change::Refusal why = label_change::Refusal::None;
+            const CellType to{label_of(tid) == 2 ? 0 : 2, tag};
+            if (!label_change::keeps_topology_3d(
+                    view,
+                    tid,
+                    to,
+                    type_of,
+                    mark_face,
+                    mark_edge,
+                    mark_vertex,
+                    &why)) {
+                ++n_refused[size_t(why)];
+                if (why == label_change::Refusal::Held && !cell_is_offset_band(tid) &&
+                    inside_level_set(tid)) {
                     const auto [depth, where] = held_depth(tid);
                     if (depth > front_conv_of(place_piece(oriented_tet_vids(tid).data(), 4)) &&
                         n_unreachable++ == 0) {
                         unreachable_where = where;
                     }
                 }
-                continue;
-            }
-            CellTag tag;
-            if (!joined_tag(tid, tag)) {
-                ++n_refused_tag;
                 continue;
             }
             if (flipped[tid] && !energy_decrease) {
@@ -7052,21 +6867,8 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
                     where,
                     tid);
             }
-            // The topology test reads the label the cell joins only; on a manifold front the old
-            // label cannot meet the cell again (Uday 2026-10-26: throw rather than count it).
-            // MEASURED before the throw: 0 such flips in every run (cube_in 0.45, both modes).
-            if (odd) {
-                log_and_throw_error(
-                    "[label cleanup] {}: cell {} (f = {}) passes the topology test, but its old "
-                    "label meets it again at a front edge on more than two front faces or a front "
-                    "vertex, which the test does not read",
-                    where,
-                    tid,
-                    f);
-            }
             flipped[tid] = 1;
             ++(cell_is_offset_band(tid) ? to_non : to_band);
-            n_odd += odd ? 1 : 0;
             flip(tid, tag);
             for (const size_t v : oriented_tet_vids(tid)) corners.push_back(v);
             ++n_now;
@@ -7109,11 +6911,10 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     }
     logger().info(
         "\t[label cleanup] {}: {} | {} pass(es), flipped non-band -> band {}, band -> non-band {} "
-        "({} of them with f = 2 or 3 where the old label meets the cell again, at a front edge on "
-        "more than two front faces or a front vertex, not tested) | left after the last pass: {} "
-        "cells with a front face, {} on the other side by the side test, of which {} skipped for "
-        "eligibility, refused by topology f=0 {}, f=1 {}, f=2 {}, f=4 {}, by the held objects {} "
-        "({} wholly inside the level set), for no single tag {} | "
+        "| left after the last pass: {} cells with a front face, {} on the other side by the side "
+        "test, of which {} skipped for eligibility, refused for no single tag {}, by the "
+        "label-change test: no face-neighbour of one of the two types {}, an edge {}, a vertex {}, "
+        "a held object {} ({} wholly inside the level set) | "
         "E {:.9g} -> {:.9g} | "
         "components (face adjacency) band {} -> {}, non-band {} -> {} | non-manifold front edges "
         "(on more than two front faces) {} -> {}",
@@ -7122,17 +6923,15 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
         passes,
         to_band,
         to_non,
-        n_odd,
         n_cand,
         n_want,
         n_skip,
-        n_refused[0],
-        n_refused[1],
-        n_refused[2],
-        n_refused[4],
-        n_refused_held,
-        n_unreachable,
         n_refused_tag,
+        n_refused[size_t(label_change::Refusal::Sides)],
+        n_refused[size_t(label_change::Refusal::Edge)],
+        n_refused[size_t(label_change::Refusal::Vertex)],
+        n_refused[size_t(label_change::Refusal::Held)],
+        n_unreachable,
         e0,
         e1,
         band0,
@@ -7144,14 +6943,12 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     if (band1 != band0 || non1 != non0) {
         log_and_throw_error(
             "[label cleanup] {}: the flips changed the topology -- band components {} -> {}, "
-            "non-band components {} -> {} -- which the topology test forbids, a bug ({} flips had "
-            "the old label meeting the cell again, which the test does not read)",
+            "non-band components {} -> {} -- which the label-change test forbids, a bug",
             where,
             band0,
             band1,
             non0,
-            non1,
-            n_odd);
+            non1);
     }
 }
 
