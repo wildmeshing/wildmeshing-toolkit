@@ -12515,6 +12515,48 @@ std::vector<Vector3d> result_front_vertices_3d(
 }
 } // namespace
 
+TEST_CASE("label-growth-crossing-slide-2d", "[offset][2d]")
+{
+    // Growth's crossing slide (2026-11-25): p offset to 0.3 by
+    // growth alone with an edge-tag curve through it (the x axis, x in [-0.75, 0.75]), which the
+    // band crosses as constructed (the march traces to 0.125). The band's covered curve edges are
+    // released, so the curve's piece on each side ends at the crossing; growth's held objects'
+    // test refuses either triangle across the piece's next edge alone, and the pair moves the
+    // crossing along the curve: on each side the band touches a run of the curve from p out to
+    // the level set (0.3, to the trace's tolerance) and nothing beyond it. MEASURED before the
+    // slide (the double disk, tag_1 an edge tag, delta 0.1): the crossing stayed at the march's
+    // distance, the front up to 390 front_conv short there.
+    const MeshData input =
+        grid_2d({{"p", {{4, 4}}}}, {}, GridRegion2d(), {{"e", {{{1, 4}}, {{7, 4}}}}});
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.3}}})},
+        {"label_growth", true},
+        {"optimize_offset", false},
+        {"num_threads", 1}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(res = components::topological_offset::topological_offset(j, {{"m", input}}));
+    const MeshData& out = res.first.at("mesh");
+    const auto touched = band_touched_2d(out);
+    for (const int side : {-1, 1}) {
+        INFO("side " << side);
+        std::vector<std::pair<double, bool>> vs; // the curve's vertices on this side, nearest first
+        for (Eigen::Index v = 0; v < out.V.rows(); ++v) {
+            const double x = out.V(v, 0), y = out.V(v, 1);
+            if (y == 0. && x * side > 0. && std::abs(x) <= 0.75)
+                vs.emplace_back(std::abs(x), touched[size_t(v)] != 0);
+        }
+        std::sort(vs.begin(), vs.end());
+        REQUIRE(!vs.empty());
+        size_t n_touched = 0;
+        while (n_touched < vs.size() && vs[n_touched].second) ++n_touched;
+        for (size_t k = n_touched; k < vs.size(); ++k) CHECK(!vs[k].second);
+        REQUIRE(n_touched > 0);
+        CHECK(vs[n_touched - 1].first >= 0.3 * (1. - 0.01)); // the trace's tolerance
+        CHECK(vs[n_touched - 1].first <= 0.3);
+    }
+}
+
 TEST_CASE("label-growth-keeps-held-contact-2d", "[offset][2d]")
 {
     // The 2D twin of label-growth-keeps-held-contact-3d: p offset to 0.3 by growth alone with a

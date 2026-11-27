@@ -1409,23 +1409,27 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
             if (!pull) return smooth_vertex_under_energy(t, true);
             auto& va = m_vertex_attribute[vid];
             const Vector2d x0 = va.m_posf;
-            // The chart. B: the region side (build_region_sides(): B's input, as the boundary of
-            // the regions it bounds) nearest the vertex, within the pull envelope's width of it.
-            // The patch: its segments meeting the one-ring's box and joined through shared corners
-            // to the segment under the vertex (the one nearest its nearest point on B) -- every
-            // point of B inside the one-ring is on a segment meeting the box, and no position
-            // outside the one-ring keeps every ring triangle positive. A simple path (every corner
-            // on at most two of its segments, one corner more than segments) is laid out by arc
-            // length, one-to-one however B bends. No region side within reach, no segment under
-            // the vertex, a patch not a simple path, or a degenerate segment: no chart (counted by
-            // reason, m_crossing_chart_why).
+            // The chart. B: the held curve's input (m_chart_sources: a region side's segments, the
+            // curve group's or an edge tag's, as loaded) nearest the vertex, within the pull
+            // envelope's width of it. Region sides alone left a vertex held on the curve group or
+            // an edge tag without a chart (MEASURED 2026-11-25, double disk, tag_1 an edge tag:
+            // every crossing move took the engine's step, and 2 crossing vertices stayed 4.96
+            // front_conv off for 30 turns, at t0.2 front_conv_rel 0.002). The patch: its segments
+            // meeting the one-ring's box and joined through shared corners to the segment under the
+            // vertex (the one nearest its nearest point on B) -- every point of B inside the
+            // one-ring is on a segment meeting the box, and no position outside the one-ring keeps
+            // every ring triangle positive. A simple path (every corner on at most two of its
+            // segments, one corner more than segments) is laid out by arc length, one-to-one
+            // however B bends. No region side within reach, no segment under the vertex, a patch
+            // not a simple path, or a degenerate segment: no chart (counted by reason,
+            // m_crossing_chart_why).
             std::shared_ptr<ChartProblem1D> chart;
             Eigen::VectorXd uv = Eigen::VectorXd::Zero(1), uv0 = Eigen::VectorXd::Zero(1);
             [&]() {
-                const RegionSide* side = nullptr;
+                const ChartSource* side = nullptr;
                 double best = std::numeric_limits<double>::infinity();
                 Vector2d foot = x0;
-                for (const RegionSide& S : m_region_sides) {
+                for (const ChartSource& S : m_chart_sources) {
                     Vector2d f;
                     const double d2 = S.env->nearest_point(x0, f);
                     if (d2 < best) {
@@ -6443,6 +6447,60 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         }
         return true;
     };
+    // GROWTH'S CROSSING SLIDE (2026-11-25; the spec's label_growth says more): the triangle n
+    // across t's one held edge e = (v, w) of a held object no flip moves, when t and n may join
+    // the band together -- v the end of that curve's piece (e its one such edge there, the
+    // band's covered edges behind it released), the band touching v and not w, w on another of
+    // the piece's edges, neither an anchor, t's and n's third corners on no such held object, n
+    // outside the band with no such edge but e. Covering e moves the piece's end from v to w: the
+    // band's contact with it stays one point, the outside's one arc, where either flip alone
+    // leaves the outside touching the piece at v (through the other) and at w but not along e.
+    // The caller asks the rest (wanted, eligible, region test, tags) with t provisionally flipped.
+    const auto growth_slide_mate = [&](const size_t fid) -> std::optional<size_t> {
+        if (face_is_offset_band(fid)) return std::nullopt; // joining the band only
+        std::optional<Tuple> held_e;
+        int n_held = 0;
+        for (int j = 0; j < 3; ++j) {
+            const Tuple e = tuple_from_edge(fid, size_t(j));
+            if (fixed_edge(e)) {
+                held_e = e;
+                ++n_held;
+            }
+        }
+        if (n_held != 1) return std::nullopt;
+        const std::optional<Tuple> o = held_e->switch_face(*this);
+        if (!o) return std::nullopt;
+        const size_t n = o->fid(*this);
+        if (label_of(n) != label_of(fid)) return std::nullopt;
+        for (int j = 0; j < 3; ++j) {
+            const Tuple e = tuple_from_edge(n, size_t(j));
+            if (e.eid(*this) != held_e->eid(*this) && fixed_edge(e)) return std::nullopt;
+        }
+        const auto fixed_degree = [&](const size_t x) {
+            int k = 0;
+            for (const Tuple& e : get_one_ring_edges_for_vertex(x)) k += fixed_edge(e) ? 1 : 0;
+            return k;
+        };
+        const auto band_touches = [&](const size_t x) {
+            for (const size_t f : get_one_ring_fids_for_vertex(x))
+                if (face_is_offset_band(f)) return true;
+            return false;
+        };
+        const auto anchor = [&](const size_t x) {
+            return m_vertex_extra[x].m_is_on_input ||
+                   (m_track_feature_points &&
+                    m_feature_point_attribute[x].m_feature_point_id != NO_FEATURE_POINT);
+        };
+        const std::array<size_t, 2> ev = get_edge_vids(*held_e);
+        size_t v = ev[0], w = ev[1];
+        if (fixed_degree(v) != 1) std::swap(v, w);
+        if (fixed_degree(v) != 1 || fixed_degree(w) < 2) return std::nullopt;
+        if (anchor(v) || anchor(w) || !band_touches(v) || band_touches(w)) return std::nullopt;
+        for (const size_t f : {fid, n})
+            for (const size_t x : oriented_tri_vids(f))
+                if (x != v && x != w && fixed_vertex(x)) return std::nullopt;
+        return n;
+    };
 
     // The one-sided side test's non-band half (wants_flip()): d < the piece's target on all of
     // t, so the band reaches the level set only through t. A triangle held objects keep out, so,
@@ -6677,14 +6735,18 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
             }
             bool allow = false, odd = false;
             int f = 0;
+            std::optional<size_t> slide_mate;
             if (corners) {
                 if (!region_test(fid)) {
                     ++n_refused_region;
                     continue;
                 }
                 if (!held_allows(fid)) {
-                    refuse_held(fid);
-                    continue;
+                    slide_mate = growth_slide_mate(fid);
+                    if (!slide_mate) {
+                        refuse_held(fid);
+                        continue;
+                    }
                 }
             } else {
                 f = topology(fid, allow, odd);
@@ -6706,6 +6768,26 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
             // two labels passes every test t passed, read with t's label and tag set (eligibility
             // before, as for t: its corners' front flags are not re-derived for the read).
             std::vector<std::pair<size_t, CellTag>> ts{{fid, tag}};
+            if (slide_mate) {
+                // growth's crossing slide: n, read with t flipped, as the loop's slide reads it
+                const size_t n = *slide_mate;
+                bool ok = !flipped[n] && eligible(n);
+                CellTag ntag;
+                if (ok) {
+                    const int l0 = m_face_extra[fid].label;
+                    const CellTag tag0 = m_face_attribute[fid].tags;
+                    m_face_extra[fid].label = 2;
+                    m_face_attribute[fid].tags = tag;
+                    ok = wants_flip(n) && region_test(n) && joined_tag(n, ntag);
+                    m_face_extra[fid].label = l0;
+                    m_face_attribute[fid].tags = tag0;
+                }
+                if (!ok) {
+                    refuse_held(fid);
+                    continue;
+                }
+                ts.emplace_back(n, ntag);
+            }
             const std::vector<size_t> far =
                 corners ? std::vector<size_t>() : held_edges_made_front(fid);
             if (!far.empty()) {
@@ -7490,7 +7572,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         // inner cells and 5 real folds; the 10-26 batch: holding for every opposite pair held 4
         // runs to the turn cap on ridges of the level set). The counts are logged every turn, the
         // key on or off.
-        if (!m_region_sides.empty()) { // as 3D
+        if (!m_chart_sources.empty()) { // as 3D
             logger().info(
                 "\t[crossing step] turn {}: moves solved on a chart of the held curve so far {}, "
                 "by "

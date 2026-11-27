@@ -657,6 +657,16 @@ public:
         std::vector<Eigen::Vector2i> E;
     };
     std::vector<RegionSide> m_region_sides;
+    /// The crossing step's chart sources: the input segments of each held curve as loaded -- each
+    /// region side's, the curve group's, each edge tag's -- so a chart exists wherever a front
+    /// vertex is held on one, a region boundary or not. Built with the region sides.
+    struct ChartSource
+    {
+        std::shared_ptr<Envelope> env;
+        std::vector<Vector2d> V;
+        std::vector<Eigen::Vector2i> E;
+    };
+    std::vector<ChartSource> m_chart_sources;
     void build_region_sides();
     /// 3D's region_excess(): how far past its region's boundary, beyond envelope_size, front
     /// vertex vid at p takes the non-band triangles at it; 0 when none or without region sides.

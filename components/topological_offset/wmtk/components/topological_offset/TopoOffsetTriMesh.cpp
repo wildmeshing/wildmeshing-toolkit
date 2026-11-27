@@ -511,6 +511,38 @@ void TopoOffsetTriMesh::build_region_sides()
             R.E.size());
         m_region_sides.push_back(std::move(R));
     }
+    // The chart sources: each region side's segments, and those of the curve group and of each
+    // edge tag, which bound no region (a held curve with one tag set on both sides).
+    m_chart_sources.clear();
+    for (const RegionSide& R : m_region_sides) m_chart_sources.push_back({R.env, R.V, R.E});
+    std::map<int64_t, std::vector<std::array<size_t, 2>>> curves; // -1: the curve group
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (!m_edge_attribute[eid].m_is_surface_fs) continue;
+        if (m_edge_extra[eid].on_curve) curves[-1].push_back(get_edge_vids(e));
+        for (size_t j = 0; j < m_edge_tag_id.size(); ++j)
+            if (edge_has_tag(eid, int(j))) curves[int64_t(j)].push_back(get_edge_vids(e));
+    }
+    for (const auto& [key, es] : curves) {
+        ChartSource C;
+        std::map<size_t, int> local;
+        for (const auto& ev : es) {
+            Eigen::Vector2i seg;
+            for (int i = 0; i < 2; ++i) {
+                auto [it, fresh] = local.emplace(ev[size_t(i)], int(C.V.size()));
+                if (fresh) C.V.push_back(m_vertex_attribute[ev[size_t(i)]].m_posf);
+                seg[i] = it->second;
+            }
+            C.E.push_back(seg);
+        }
+        C.env = std::make_shared<Envelope>(/*exact=*/true);
+        C.env->init(C.V, C.E, m_envelope_eps);
+        logger().info(
+            "\t[chart sources] {}: {} segments",
+            key < 0 ? std::string("the curve group") : fmt::format("edge tag {}", key),
+            C.E.size());
+        m_chart_sources.push_back(std::move(C));
+    }
 }
 
 double TopoOffsetTriMesh::region_excess(const size_t vid, const Vector2d& p) const
