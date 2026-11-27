@@ -1032,6 +1032,63 @@ public:
     std::string m_unreachable_where;
     /// The last settle test's verdict (settle_refinement_turn()).
     bool m_turn_settled = false;
+    /**
+     * @brief The level set out of reach on a held surface's patch (2026-11-26): run once by the
+     * driver, after the construction and label growth, when the optimization follows.
+     *
+     * A PATCH is a connected part of a held surface off the input complex as the input has it:
+     * the input's held faces with one key (held_face_key()) joined across their shared edges,
+     * except along the curves where the surface meets another held surface or the input
+     * (held_face_parts()). The band's edge on a held surface cannot cross those curves without
+     * changing its topology there. An UNCOVERED PIECE is held_face_parts() of the held faces off
+     * the input complex with no band cell on either side, now. Out of reach, by either of:
+     *  - an uncovered piece lies on a patch whose every point is more than front_conv inside a
+     *    piece's level set, on the side its entry grows on: the band must end covering the patch,
+     *    and the uncovered piece cannot vanish;
+     *  - the band covers a patch that lies wholly more than front_conv beyond the level set of
+     *    every piece: the band cannot leave it without opening a hole.
+     * Every bound is conservative, so a reachable case never fires: d over a patch is bounded
+     * above by, per triangle, the least corner distance plus the longest edge (d is
+     * 1-Lipschitz), and below by min_triangle_distance(); both widened by the input's rounding
+     * allowance (m_input_complex_pad). A piece is put on a patch geometrically (the guard is in
+     * held_patch_out_of_reach()); a piece that cannot be put on one patch is skipped.
+     * check_held_patches_reachable() throws on either (warns under throw_on_unreachable_level_set
+     * false). MEASURED before it (prism_out_0.05D with one held sphere over it, target 0.173,
+     * 2026-11-26): the sphere pokes through one face of the prism in a cap whose top is 0.033
+     * from the body; after the march the cap's top was an uncovered piece of 75 faces, after
+     * growth 1 face 0.0325 from the body, and the run went 30 turns unresolved without
+     * check_level_set_reachable() firing: held_object_inside_level_set() skips a held object the
+     * band touches, and no non-band cell lay wholly inside the level set.
+     */
+    void check_held_patches_reachable();
+    /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
+    /// found, described.
+    std::string held_patch_out_of_reach() const;
+    /// The patches from the input as it is now (see check_held_patches_reachable()): called by
+    /// construct_offset() before the march, when the faces are the input's and the tags are the
+    /// input's (set_offset_tet_tags() retags the band, untrack_covered_boundaries() then drops
+    /// the faces the band covers from both sides). Stores each patch's key and its faces'
+    /// corner positions; d over them is asked by the check, of envelope_for(), which is never
+    /// rebuilt, so it is the input's d either way.
+    void record_held_patches();
+    /// The key of held face f off the input complex, as held_object_inside_level_set() forms it:
+    /// "box" (no cell beyond it), "sheet" (one tag set on both sides: the sheet or a face tag),
+    /// "region a|b" (the two tag sets, sorted).
+    std::string held_face_key(const Tuple& f) const;
+    /// The connected parts of `faces`: two of them sharing an edge are joined iff they are the
+    /// only two of `faces` at the edge, have one key (`keys`, per face; a negative key joins
+    /// nothing), and the edge is not of the input complex (label 1). So a part ends where its
+    /// surface meets the input or any other face of `faces`. Per face, its part, numbered
+    /// 0, 1, ... in the order of `faces`.
+    std::vector<size_t> held_face_parts(
+        const std::vector<Tuple>& faces,
+        const std::vector<int>& keys) const;
+    struct HeldPatch
+    {
+        std::string key; ///< held_face_key()
+        std::vector<std::array<Vector3d, 3>> tris; ///< the input's faces, by corner positions
+    };
+    std::vector<HeldPatch> m_held_patches;
     /** @} */
     /**
      * @name The held objects (2026-11-10)

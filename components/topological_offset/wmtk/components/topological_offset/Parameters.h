@@ -97,8 +97,9 @@ struct Parameters : public wmtk::OptimizerParameters
     // Integration tests set it true so a convergence regression fails rather than warns.
     bool throw_on_nonconvergence;
     /// 3D (2026-11-10), 2D (2026-11-11): throw when the level set is out of reach without the band
-    /// touching a held object (TopoOffsetTetMesh / TopoOffsetTriMesh::check_level_set_reachable());
-    /// false warns. See the spec.
+    /// touching a held object (TopoOffsetTetMesh / TopoOffsetTriMesh::check_level_set_reachable()),
+    /// or, 2026-11-26, without changing the band's topology on a held surface's patch, once after
+    /// the construction (check_held_patches_reachable()); false warns. See the spec.
     bool throw_on_unreachable_level_set = true;
     /// See the spec: false stops the run at the constructed offset, optimize_offset() is not
     /// called and the constructed band is written as the result.

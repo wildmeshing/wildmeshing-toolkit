@@ -2584,6 +2584,10 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     // THE envelope, once: the complex is labelled and embedded, and nothing has moved yet.
     build_envelopes();
     hold_curves_and_points();
+    // The held surfaces' patches, from the input's faces and tags, before the repulsion moves a
+    // vertex and the march retags (check_held_patches_reachable(), which only an optimized run
+    // asks).
+    if (m_offset_params.optimize_offset) record_held_patches();
 
 
     // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.

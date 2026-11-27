@@ -1739,6 +1739,8 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // 3D, after the envelopes (2D's built at load, init_surfaces_and_boundaries()) and before
     // the repulsion and the march.
     hold_curves_and_points();
+    // The held curves' patches, before the repulsion and the march. As in 3D.
+    if (m_offset_params.optimize_offset) record_held_patches();
 
     // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
     repulsion_smoothing();

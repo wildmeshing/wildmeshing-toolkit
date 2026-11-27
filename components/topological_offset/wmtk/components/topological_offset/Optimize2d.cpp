@@ -5890,6 +5890,396 @@ void TopoOffsetTriMesh::check_level_set_reachable(const std::string& when)
     logger().warn("\t{}", msg);
 }
 
+std::string TopoOffsetTriMesh::held_edge_key(const Tuple& e) const
+{
+    // See the declaration.
+    const std::optional<Tuple> opp = e.switch_face(*this);
+    if (!opp) return "box";
+    const auto tag_string = [](const CellTag& g) {
+        std::string r;
+        for (const int64_t x : g) r += std::to_string(x) + ",";
+        return r;
+    };
+    std::string a = tag_string(m_face_attribute[e.fid(*this)].tags);
+    std::string b = tag_string(m_face_attribute[opp->fid(*this)].tags);
+    if (a == b) return "curve";
+    if (b < a) std::swap(a, b);
+    return "region " + a + "|" + b;
+}
+
+std::vector<size_t> TopoOffsetTriMesh::held_edge_parts(
+    const std::vector<Tuple>& edges,
+    const std::vector<int>& keys) const
+{
+    // See the declaration; 3D's held_face_parts() one dimension down.
+    std::map<size_t, std::vector<size_t>> at_vertex;
+    for (size_t i = 0; i < edges.size(); ++i) {
+        for (const size_t v : get_edge_vids(edges[i])) at_vertex[v].push_back(i);
+    }
+    std::vector<size_t> parent(edges.size());
+    std::iota(parent.begin(), parent.end(), size_t(0));
+    const auto root = [&](size_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    for (const auto& [v, es] : at_vertex) {
+        if (es.size() != 2 || keys[es[0]] < 0 || keys[es[0]] != keys[es[1]]) continue;
+        if (m_vertex_extra[v].m_is_on_input) continue;
+        const size_t a = root(es[0]), b = root(es[1]);
+        if (a != b) parent[a] = b;
+    }
+    std::vector<size_t> part(edges.size());
+    std::map<size_t, size_t> number;
+    for (size_t i = 0; i < edges.size(); ++i) {
+        part[i] = number.emplace(root(i), number.size()).first->second;
+    }
+    return part;
+}
+
+void TopoOffsetTriMesh::record_held_patches()
+{
+    // See the declaration. The held edges off the input complex as held_object_inside_level_set()
+    // takes them.
+    std::vector<Tuple> edges;
+    std::vector<std::string> keys;
+    std::vector<int> key_ids;
+    std::map<std::string, int> ids;
+    for (const Tuple& e : get_edges()) {
+        if (!held_object_edge(e)) continue;
+        const std::optional<Tuple> opp = e.switch_face(*this);
+        if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
+            (opp && m_face_extra[opp->fid(*this)].label == 1)) {
+            continue;
+        }
+        edges.push_back(e);
+        keys.push_back(held_edge_key(e));
+        key_ids.push_back(ids.emplace(keys.back(), int(ids.size())).first->second);
+    }
+    const std::vector<size_t> part = held_edge_parts(edges, key_ids);
+    m_held_patches.clear();
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (part[i] >= m_held_patches.size()) m_held_patches.resize(part[i] + 1);
+        HeldPatch& P = m_held_patches[part[i]];
+        P.key = keys[i];
+        const auto ev = get_edge_vids(edges[i]);
+        P.segs.push_back({{m_vertex_attribute[ev[0]].m_posf, m_vertex_attribute[ev[1]].m_posf}});
+    }
+    logger().info(
+        "\t[held patches] {} held edges off the input complex in {} patch(es), the parts between "
+        "the points where a held curve meets another or the input",
+        edges.size(),
+        m_held_patches.size());
+}
+
+std::string TopoOffsetTriMesh::held_patch_out_of_reach() const
+{
+    // See the declaration; 3D's (TopoOffsetTetMesh::held_patch_out_of_reach()) one dimension
+    // down, comment for comment.
+    if (m_held_patches.empty()) return {};
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    const auto pos = [&](const size_t v) -> const Vector2d& {
+        return m_vertex_attribute[v].m_posf;
+    };
+    const auto kind_of = [](const std::string& key) {
+        return key == "box"     ? "the box"
+               : key == "curve" ? "a held curve (the curve group or an edge tag)"
+                                : "a region boundary";
+    };
+    // The held edges off the input complex now: an uncovered one under its key, a covered one
+    // under none.
+    std::vector<Tuple> edges;
+    std::vector<std::string> keys;
+    std::vector<int> key_ids;
+    std::map<std::string, int> ids;
+    for (const Tuple& e : get_edges()) {
+        if (!held_object_edge(e)) continue;
+        const std::optional<Tuple> o = e.switch_face(*this);
+        if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
+            (o && m_face_extra[o->fid(*this)].label == 1)) {
+            continue;
+        }
+        const bool covered =
+            face_is_offset_band(e.fid(*this)) || (o && face_is_offset_band(o->fid(*this)));
+        edges.push_back(e);
+        keys.push_back(covered ? std::string() : held_edge_key(e));
+        key_ids.push_back(covered ? -1 : ids.emplace(keys.back(), int(ids.size())).first->second);
+    }
+    const std::vector<size_t> part = held_edge_parts(edges, key_ids);
+    std::vector<std::vector<size_t>> uncovered;
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (key_ids[i] < 0) continue;
+        if (part[i] >= uncovered.size()) uncovered.resize(part[i] + 1);
+        uncovered[part[i]].push_back(i);
+    }
+    const auto midpoint = [&](const std::array<size_t, 2>& ev) {
+        return Vector2d((pos(ev[0]) + pos(ev[1])) / 2.);
+    };
+    // Every patch's segments in one query engine. 2D has no input envelope and so no input pad:
+    // `pad`, input_pad()'s allowance, of the patches and the input's vertices together, rounds
+    // both the box searches and the bounds on d.
+    std::vector<Eigen::Vector2d> V;
+    std::vector<Eigen::Vector2i> E;
+    std::vector<size_t> seg_patch;
+    Vector2d lo = Vector2d::Constant(inf), hi = Vector2d::Constant(-inf);
+    for (size_t p = 0; p < m_held_patches.size(); ++p) {
+        for (const auto& s : m_held_patches[p].segs) {
+            const int n = int(V.size());
+            for (const Vector2d& q : s) {
+                V.push_back(q);
+                lo = lo.cwiseMin(q);
+                hi = hi.cwiseMax(q);
+            }
+            E.emplace_back(n, n + 1);
+            seg_patch.push_back(p);
+        }
+    }
+    for (Eigen::Index r = 0; r < m_phi_V.rows(); ++r) {
+        const Vector2d q = m_phi_V.row(r).head<2>().transpose();
+        lo = lo.cwiseMin(q);
+        hi = hi.cwiseMax(q);
+    }
+    Envelope patches;
+    patches.use_exact = true;
+    patches.init(V, E, 0.);
+    const double pad = 1e-9 * std::max((hi - lo).norm(), 1e-300);
+    const double eps = m_envelope_eps;
+    const auto patches_near = [&](const Vector2d& c) {
+        std::map<size_t, double> near;
+        std::vector<int64_t> listed;
+        const Vector2d r = Vector2d::Constant(2. * eps + pad);
+        const Vector2d box_lo = c - r, box_hi = c + r;
+        patches.primitives_in_box(box_lo, box_hi, listed);
+        for (const int64_t t : listed) {
+            const double d = patches.primitive_distance(t, c);
+            const auto [it, fresh] = near.emplace(seg_patch[size_t(t)], d);
+            if (!fresh) it->second = std::min(it->second, d);
+        }
+        return near;
+    };
+    // THE GUARD, as in 3D: c (an edge's midpoint) is on patch p iff p is the nearest patch of
+    // `key` (any: null), within eps of c, and every other patch of that key is more than 2 eps
+    // from c; otherwise on none, and its piece is skipped.
+    const auto patch_at = [&](const Vector2d& c, const std::string* key) -> long {
+        const std::map<size_t, double> near = patches_near(c);
+        long best = -1;
+        double best_d = inf;
+        for (const auto& [p, d] : near) {
+            if (key && m_held_patches[p].key != *key) continue;
+            if (d < best_d) {
+                best = long(p);
+                best_d = d;
+            }
+        }
+        if (best < 0 || !(best_d <= eps)) return -1;
+        for (const auto& [p, d] : near) {
+            if (long(p) == best || (key && m_held_patches[p].key != *key)) continue;
+            if (!(d > 2. * eps)) return -1;
+        }
+        return best;
+    };
+    const bool several = m_offset_params.offsets.size() > 1;
+    const size_t n_pieces = several ? m_region_offset.size() : 1;
+    // Per patch and piece, an upper bound of d over the patch while it is below delta -
+    // front_conv, else infinity: per edge the smaller of the least end distance plus its length
+    // and ExactBandIntegral2D::distance_bound() (min over the primitives P of the max of d_P at the
+    // ends: d <= d_P, d_P convex), exact where one primitive is nearest along the edge. As 3D,
+    // whose measurement motivates the second.
+    std::map<std::pair<size_t, size_t>, double> upper;
+    const auto patch_upper = [&](const size_t p, const size_t i) {
+        const auto found = upper.find({p, i});
+        if (found != upper.end()) return found->second;
+        const int piece = several ? int(i) : -1;
+        const std::shared_ptr<const ExactBandIntegral2D>& be = band_exact_for(piece);
+        double u = be ? 0. : inf;
+        const double bar = region_delta(piece) - front_conv_of(piece);
+        for (const auto& s : m_held_patches[p].segs) {
+            if (!be) break;
+            const double least = std::min(be->distance(s[0]), be->distance(s[1]));
+            u = std::max(u, std::min(least + (s[1] - s[0]).norm(), be->distance_bound(s)) + pad);
+            if (!(u < bar)) {
+                u = inf;
+                break;
+            }
+        }
+        upper.emplace(std::make_pair(p, i), u);
+        return u;
+    };
+    double worst = 0.;
+    std::string where;
+    size_t n_on_patch = 0;
+    for (const std::vector<size_t>& U : uncovered) {
+        if (U.empty()) continue;
+        const std::string& key = keys[U[0]];
+        const Tuple& e0 = edges[U[0]];
+        const Vector2d c0 = midpoint(get_edge_vids(e0));
+        const long p = patch_at(c0, &key);
+        if (p < 0) continue;
+        ++n_on_patch;
+        const std::optional<Tuple> o0 = e0.switch_face(*this);
+        double depth = 0., depth_fc = 0., bound = 0., delta_at = 0., fc_at = 0.;
+        size_t at = 0;
+        for (size_t i = 0; i < n_pieces; ++i) {
+            const int piece = several ? int(i) : -1;
+            const double u = patch_upper(size_t(p), i);
+            if (!(u < inf)) continue;
+            if (face_off_offset_side(e0.fid(*this), piece) &&
+                (!o0 || face_off_offset_side(o0->fid(*this), piece))) {
+                continue;
+            }
+            const double delta = region_delta(piece), fc = front_conv_of(piece);
+            if (!((delta - u) / fc > depth_fc)) continue;
+            depth = delta - u;
+            depth_fc = depth / fc;
+            bound = u;
+            delta_at = delta;
+            fc_at = fc;
+            at = i;
+        }
+        if (!(depth_fc > worst)) continue;
+        if (!std::all_of(U.begin(), U.end(), [&](const size_t j) {
+                return patch_at(midpoint(get_edge_vids(edges[j])), &key) == p;
+            })) {
+            continue;
+        }
+        worst = depth_fc;
+        where = fmt::format(
+            "{} at ({:.4g}, {:.4g}) has a piece the band does not cover ({} edge(s) between two "
+            "non-band triangles) on a patch of it -- a part between the points where it meets "
+            "another held curve or the input -- that lies wholly more than front_conv {:.4g} "
+            "inside the level set{} (d at most {:.4g} on it, target {:.4g}): the band must cover "
+            "the patch, and the piece cannot vanish",
+            kind_of(key),
+            c0[0],
+            c0[1],
+            U.size(),
+            fc_at,
+            several ? fmt::format(" of offsets[{}]", m_region_offset[at]) : std::string(),
+            bound,
+            delta_at);
+    }
+    if (!where.empty()) return where;
+    // The mirror, as in 3D.
+    std::set<std::array<double, 2>> band_vertex;
+    for (const Tuple& t : get_faces()) {
+        const size_t fid = t.fid(*this);
+        if (!face_is_offset_band(fid)) continue;
+        for (const size_t v : oriented_tri_vids(fid)) band_vertex.insert({{pos(v)[0], pos(v)[1]}});
+    }
+    size_t n_beyond = 0;
+    for (size_t p = 0; p < m_held_patches.size(); ++p) {
+        const HeldPatch& P = m_held_patches[p];
+        bool all_band = true;
+        for (const auto& s : P.segs) {
+            for (const Vector2d& q : s) all_band = all_band && band_vertex.count({{q[0], q[1]}});
+        }
+        if (!all_band) continue;
+        bool beyond = true;
+        double margin = inf, dmin = 0., delta_at = 0., fc_at = 0.;
+        for (size_t i = 0; i < n_pieces && beyond; ++i) {
+            const int piece = several ? int(i) : -1;
+            const std::shared_ptr<const ExactBandIntegral2D>& be = band_exact_for(piece);
+            if (!be) {
+                beyond = false;
+                break;
+            }
+            const double delta = region_delta(piece), fc = front_conv_of(piece);
+            double lo_d = inf;
+            for (const auto& s : P.segs) {
+                lo_d = std::min(lo_d, be->min_distance(s) - pad);
+                if (!(lo_d - delta > fc)) break;
+            }
+            beyond = lo_d - delta > fc;
+            if (beyond && (lo_d - delta) / fc < margin) {
+                margin = (lo_d - delta) / fc;
+                dmin = lo_d;
+                delta_at = delta;
+                fc_at = fc;
+            }
+        }
+        if (!beyond) continue;
+        ++n_beyond;
+        Vector2d plo = Vector2d::Constant(inf), phi = Vector2d::Constant(-inf);
+        for (const auto& s : P.segs) {
+            for (const Vector2d& q : s) {
+                plo = plo.cwiseMin(q);
+                phi = phi.cwiseMax(q);
+            }
+        }
+        const Vector2d grow = Vector2d::Constant(2. * eps + pad);
+        plo -= grow;
+        phi += grow;
+        const auto in_box = [&](const Vector2d& c) {
+            return (c.array() >= plo.array()).all() && (c.array() <= phi.array()).all();
+        };
+        const auto within = [&](const Vector2d& c, const double r) {
+            const std::map<size_t, double> near = patches_near(c);
+            const auto it = near.find(p);
+            return it != near.end() && !(it->second > r);
+        };
+        bool open = false, held = false;
+        for (const Tuple& e : get_edges()) {
+            const auto ev = get_edge_vids(e);
+            const Vector2d c = midpoint(ev);
+            if (!in_box(c)) continue;
+            const std::optional<Tuple> o = e.switch_face(*this);
+            const bool a = face_is_offset_band(e.fid(*this));
+            const bool b = o && face_is_offset_band(o->fid(*this));
+            if (!a && !b) {
+                if (within(c, 2. * eps)) {
+                    open = true;
+                    break;
+                }
+                continue;
+            }
+            if (held || a == b) continue;
+            if (o && m_face_attribute[e.fid(*this)].tags == m_face_attribute[o->fid(*this)].tags) {
+                continue;
+            }
+            held = within(pos(ev[0]), eps) && within(pos(ev[1]), eps) &&
+                   patch_at(c, nullptr) == long(p);
+        }
+        if (open || !held) continue;
+        const Vector2d c = (P.segs[0][0] + P.segs[0][1]) / 2.;
+        return fmt::format(
+            "{} at ({:.4g}, {:.4g}) has a patch -- a part between the points where it meets "
+            "another held curve or the input -- that the band covers and that lies wholly more "
+            "than front_conv {:.4g} beyond the level set{} (d at least {:.4g} on it, target "
+            "{:.4g}): the band cannot leave it without opening a hole",
+            kind_of(P.key),
+            c[0],
+            c[1],
+            fc_at,
+            several ? " of every entry" : "",
+            dmin,
+            delta_at);
+    }
+    logger().info(
+        "\t[held patches] after construction: {} uncovered piece(s) of held curves, {} of them on "
+        "a patch, none on one wholly inside the level set; {} patch(es) wholly beyond it with "
+        "every vertex on the band, none covered",
+        std::count_if(
+            uncovered.begin(),
+            uncovered.end(),
+            [](const std::vector<size_t>& U) { return !U.empty(); }),
+        n_on_patch,
+        n_beyond);
+    return {};
+}
+
+void TopoOffsetTriMesh::check_held_patches_reachable()
+{
+    // See the declaration. As in 3D, word for word.
+    const std::string why = held_patch_out_of_reach();
+    if (why.empty()) return;
+    const std::string msg = fmt::format(
+        "[held objects] after construction: the level set is out of reach without changing the "
+        "band's topology on a held curve -- {} (throw_on_unreachable_level_set false warns and "
+        "goes on)",
+        why);
+    if (m_offset_params.throw_on_unreachable_level_set) log_and_throw_error("{}", msg);
+    logger().warn("\t{}", msg);
+}
+
 size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide side)
 {
     // EXPERIMENTAL_label_cleanup (see the spec and the declaration): the 2D twin of

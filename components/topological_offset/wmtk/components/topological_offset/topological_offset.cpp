@@ -324,6 +324,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. As in 3D. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
+            // The level set out of reach on a held curve's patch, once, as in 3D; after the
+            // potential, which builds the exact band integral it reads d through.
+            mesh.check_held_patches_reachable();
             mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);
@@ -646,6 +649,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
+            // The level set out of reach on a held surface's patch, once, on the offset as
+            // constructed and grown, before the loop spends its turns on it; after the potential,
+            // which builds the per-piece envelopes it reads. A construction-only run stays
+            // inspectable. As in 2D.
+            mesh.check_held_patches_reachable();
             mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);

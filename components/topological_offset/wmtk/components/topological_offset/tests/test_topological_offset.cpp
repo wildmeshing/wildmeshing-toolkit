@@ -12894,3 +12894,62 @@ TEST_CASE("label-growth-keeps-held-contact-3d", "[offset][3d]")
     }
     CHECK(n_held > 0);
 }
+
+TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]")
+{
+    // The level set out of reach on a held surface's patch (check_held_patches_reachable(),
+    // 2026-11-26): box a (x, y, z in [-0.25, 0.25]) offset outward, with region s one cube thick
+    // against a's face x = 0.25 (x in [0.25, 0.5]). s's boundary off a is one patch, its far face
+    // and the four sides that end on a. At target 0.7 the patch lies wholly more than front_conv
+    // (0.07) inside the level set even by the check's bound (on a far-face triangle the least
+    // corner distance, 0.25, plus the longest edge, 0.354); the march (to 0.125) and growth leave
+    // a piece of the far face uncovered, which cannot vanish without changing the band's topology
+    // on s's boundary: the run throws right after construction. At target 0.2 the far face lies
+    // beyond the level set (d = 0.25): not this condition. MEASURED before it (prism_out_0.05D
+    // with one held sphere over it, 2026-11-26): the sphere's cap left one uncovered face after
+    // growth, and the run went 30 turns unresolved without check_level_set_reachable() firing.
+    // The range: d's max over the patch is 0.25 (the far face), which min_max_corner_distance()
+    // bounds exactly here, so the condition holds iff 0.9 target > 0.25, target > 0.278.
+    const double target = GENERATE(0.2, 0.25, 0.27, 0.29, 0.35, 0.5, 0.7);
+    INFO("target " << target);
+    const MeshData input = box_grid({{"a", {{3, 4, 3, 4, 3, 4}}}, {"s", {{5, 5, 3, 4, 3, 4}}}});
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "a"}, {"target_distance", target}}})},
+        {"max_rounds", 1},
+        {"num_threads", 1},
+        {"throw_on_nonconvergence", false}};
+    if (0.9 * target > 0.25) {
+        REQUIRE_THROWS_WITH(
+            components::topological_offset::topological_offset(j, {{"m", input}}),
+            Catch::Matchers::ContainsSubstring(
+                "after construction: the level set is out of reach"));
+    } else {
+        REQUIRE_NOTHROW(components::topological_offset::topological_offset(j, {{"m", input}}));
+    }
+}
+
+TEST_CASE("held-patch-out-of-reach-2d", "[offset][2d]")
+{
+    // The 2D twin of held-patch-out-of-reach-3d: square a (x, y in [-0.25, 0.25]) offset outward,
+    // with region s one square thick against a's side x = 0.25. s's boundary off a is one patch,
+    // its far side and the two short sides that end on a. At target 0.6 it lies wholly more than
+    // front_conv (0.06) inside the level set: the run throws right after construction. At target
+    // 0.2 the far side is beyond it. The range: d's max over the patch is 0.25, which
+    // ExactBandIntegral2D::distance_bound() bounds exactly here, so the condition holds iff 0.9
+    // target > 0.25, target > 0.278.
+    const double target = GENERATE(0.2, 0.25, 0.27, 0.29, 0.35, 0.6);
+    INFO("target " << target);
+    const MeshData input = box_mesh_2d({{"a", {{3, 4, 3, 4}}}, {"s", {{5, 5, 3, 4}}}});
+    const nlohmann::json j = {
+        {"offsets", nlohmann::json::array({{{"selection", "a"}, {"target_distance", target}}})},
+        {"max_rounds", 1}};
+    if (0.9 * target > 0.25) {
+        REQUIRE_THROWS_WITH(
+            run_offsets_driver_2d(input, j),
+            Catch::Matchers::ContainsSubstring(
+                "after construction: the level set is out of reach"));
+    } else {
+        REQUIRE_NOTHROW(run_offsets_driver_2d(input, j));
+    }
+}

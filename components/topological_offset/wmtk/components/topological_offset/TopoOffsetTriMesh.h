@@ -864,6 +864,42 @@ public:
     std::string m_unreachable_where;
     /// The last settle test's verdict (settle_refinement_turn()).
     bool m_turn_settled = false;
+    /**
+     * @brief The level set out of reach on a held curve's patch (2026-11-26): the 2D twin of
+     * TopoOffsetTetMesh::check_held_patches_reachable() (see it), one dimension down. A patch is
+     * a connected part of a held curve off the input complex as the input has it -- the box, a
+     * region boundary, the curve group and the edge tags -- between the points where it meets
+     * another held curve or the input; an uncovered piece, held edges off the input complex
+     * between two non-band triangles (or a box edge of one), now. Out of reach: an uncovered
+     * piece on a patch wholly more than front_conv inside a piece's level set, on the side its
+     * entry grows on; or a patch the band covers wholly more than front_conv beyond every piece's
+     * level set. d through the exact band integral's distance() and min_distance(), as
+     * held_object_inside_level_set() reads it; a piece with no integral is not asked. Bounds as
+     * in 3D: per edge the least end distance plus its length above, the exact min below, both
+     * widened by a rounding allowance.
+     */
+    void check_held_patches_reachable();
+    /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
+    /// found, described.
+    std::string held_patch_out_of_reach() const;
+    /// The patches from the input as it is now, called by construct_offset() before the march:
+    /// TopoOffsetTetMesh::record_held_patches()'s twin.
+    void record_held_patches();
+    /// The key of held edge e off the input complex, as held_object_inside_level_set() forms it:
+    /// "box", "curve" (one tag set on both sides: the curve group or an edge tag), "region a|b".
+    std::string held_edge_key(const Tuple& e) const;
+    /// The connected parts of `edges`: two sharing a vertex are joined iff they are the only two
+    /// of `edges` at it, have one key (`keys`; a negative key joins nothing), and the vertex is
+    /// not on the input complex (m_is_on_input). TopoOffsetTetMesh::held_face_parts()'s twin.
+    std::vector<size_t> held_edge_parts(
+        const std::vector<Tuple>& edges,
+        const std::vector<int>& keys) const;
+    struct HeldPatch
+    {
+        std::string key; ///< held_edge_key()
+        std::vector<std::array<Vector2d, 2>> segs; ///< the input's edges, by end positions
+    };
+    std::vector<HeldPatch> m_held_patches;
     /** @} */
     /**
      * @name The held objects
