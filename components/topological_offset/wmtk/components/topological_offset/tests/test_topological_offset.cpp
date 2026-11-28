@@ -13050,3 +13050,93 @@ TEST_CASE("held-patch-out-of-reach-2d", "[offset][2d]")
         REQUIRE_NOTHROW(run_offsets_driver_2d(input, j));
     }
 }
+
+namespace {
+/// Appends tag column `name` to m's cells of `type`, set on the cells whose centroid `in` holds;
+/// their other tags stay: an overlay region, whose cells carry the region's tag too.
+template <typename In>
+void add_overlay_tag(MeshData& m, const CellType type, const std::string& name, In in)
+{
+    auto& block = m.cells.at(type);
+    MeshAttribute& a = block.attributes.at("tags");
+    const DataMatrix<int64_t> old = a.integers();
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(old.rows(), old.cols() + 1);
+    tags.leftCols(old.cols()) = old.cast<uint8_t>();
+    for (Eigen::Index r = 0; r < block.connectivity.rows(); ++r) {
+        Eigen::VectorXd c = Eigen::VectorXd::Zero(m.V.cols());
+        for (Eigen::Index k = 0; k < block.connectivity.cols(); ++k)
+            c += m.V.row(block.connectivity(r, k)).transpose();
+        if (in(c / double(block.connectivity.cols()))) tags(r, old.cols()) = 1;
+    }
+    std::vector<std::string> labels = a.labels;
+    labels.push_back(name);
+    a = {tags, labels};
+}
+} // namespace
+
+TEST_CASE("types-out-of-reach-3d", "[offset][3d]")
+{
+    // The level set out of reach without changing the types' topology
+    // (type_topology_out_of_reach(), 2026-11-28): box a (x, y, z in [-0.75, 0.75]) offset inward,
+    // with an overlay region s (cells of a that carry s too) from a's face x = -0.75 to x = 0.5,
+    // y in [-0.25, 0.25], z through a. The cells of a alone are one piece: the part above s and
+    // the part below it meet in the gap x in [0.5, 0.75] between s and a's face x = 0.75 (d at
+    // most 0.25 there). The gap lies wholly more than front_conv (0.1 target) inside the level set
+    // iff 0.9 target > 0.25, target > 0.278: there the level set asks a alone to fall in two
+    // pieces, which no label change that keeps the topology makes, and the run throws right after
+    // construction. Below, a sliver of a alone may stay in the gap within the bar. s's boundary
+    // off a reaches d = 0.5 (its faces y = +-0.25), so no patch of it lies wholly inside the level
+    // set at these targets: not held_patch_out_of_reach().
+    const double target = GENERATE(0.15, 0.2, 0.25, 0.27, 0.29, 0.35, 0.4);
+    INFO("target " << target);
+    MeshData input = box_grid({{"a", {{1, 6, 1, 6, 1, 6}}}});
+    add_overlay_tag(input, CellType::Tetrahedron, "s", [](const Eigen::VectorXd& c) {
+        return c[0] < 0.5 && std::abs(c[1]) < 0.25 && std::abs(c[0]) < 0.75 &&
+               std::abs(c[2]) < 0.75;
+    });
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets",
+         nlohmann::json::array(
+             {{{"selection", "a"}, {"direction", "in"}, {"target_distance", target}}})},
+        {"max_rounds", 1},
+        {"num_threads", 1},
+        {"throw_on_nonconvergence", false}};
+    if (0.9 * target > 0.25) {
+        REQUIRE_THROWS_WITH(
+            components::topological_offset::topological_offset(j, {{"m", input}}),
+            Catch::Matchers::ContainsSubstring(
+                "[types] after construction: the level set is out of reach without changing the "
+                "topology"));
+    } else {
+        REQUIRE_NOTHROW(components::topological_offset::topological_offset(j, {{"m", input}}));
+    }
+}
+
+TEST_CASE("types-out-of-reach-2d", "[offset][2d]")
+{
+    // The 2D twin of types-out-of-reach-3d: square a (x, y in [-0.75, 0.75]) offset inward, with
+    // an overlay region s from a's side x = -0.75 to x = 0.5, y in [-0.25, 0.25]. The faces of a
+    // alone above and below s meet in the gap x in [0.5, 0.75], wholly more than front_conv inside
+    // the level set iff 0.9 target > 0.25: the run throws right after construction.
+    const double target = GENERATE(0.15, 0.2, 0.25, 0.27, 0.29, 0.35, 0.4);
+    INFO("target " << target);
+    MeshData input = box_mesh_2d({{"a", {{1, 6, 1, 6}}}});
+    add_overlay_tag(input, CellType::Triangle, "s", [](const Eigen::VectorXd& c) {
+        return c[0] < 0.5 && std::abs(c[1]) < 0.25 && std::abs(c[0]) < 0.75;
+    });
+    const nlohmann::json j = {
+        {"offsets",
+         nlohmann::json::array(
+             {{{"selection", "a"}, {"direction", "in"}, {"target_distance", target}}})},
+        {"max_rounds", 1}};
+    if (0.9 * target > 0.25) {
+        REQUIRE_THROWS_WITH(
+            run_offsets_driver_2d(input, j),
+            Catch::Matchers::ContainsSubstring(
+                "[types] after construction: the level set is out of reach without changing the "
+                "topology"));
+    } else {
+        REQUIRE_NOTHROW(run_offsets_driver_2d(input, j));
+    }
+}

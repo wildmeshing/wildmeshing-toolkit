@@ -1052,18 +1052,52 @@ public:
      * 1-Lipschitz), and below by min_triangle_distance(); both widened by the input's rounding
      * allowance (m_input_complex_pad). A piece is put on a patch geometrically (the guard is in
      * held_patch_out_of_reach()); a piece that cannot be put on one patch is skipped.
-     * check_held_patches_reachable() throws on either (warns under throw_on_unreachable_level_set
-     * false). MEASURED before it (prism_out_0.05D with one held sphere over it, target 0.173,
-     * 2026-11-26): the sphere pokes through one face of the prism in a cap whose top is 0.033
-     * from the body; after the march the cap's top was an uncovered piece of 75 faces, after
-     * growth 1 face 0.0325 from the body, and the run went 30 turns unresolved without
-     * check_level_set_reachable() firing: held_object_inside_level_set() skips a held object the
-     * band touches, and no non-band cell lay wholly inside the level set.
+     * check_held_patches_reachable() throws on either, and on type_topology_out_of_reach() (warns
+     * under throw_on_unreachable_level_set false). MEASURED before it (prism_out_0.05D with one
+     * held sphere over it, target 0.173, 2026-11-26): the sphere pokes through one face of the
+     * prism in a cap whose top is 0.033 from the body; after the march the cap's top was an
+     * uncovered piece of 75 faces, after growth 1 face 0.0325 from the body, and the run went 30
+     * turns unresolved without check_level_set_reachable() firing: held_object_inside_level_set()
+     * skips a held object the band touches, and no non-band cell lay wholly inside the level set.
      */
     void check_held_patches_reachable();
     /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
     /// found, described.
     std::string held_patch_out_of_reach() const;
+    /**
+     * @brief The level set out of reach without changing the types' topology (2026-11-28), the
+     * other condition check_held_patches_reachable() throws on, asked after it.
+     *
+     * The construction is a topological offset: each type (a cell's label and tag set) has the
+     * topology the input complex gives it, and every later operation keeps it (the label-change
+     * test). The level set asks for the labeling its side test gives -- every non-band cell wholly
+     * more than front_conv inside it (the label clean-up's side test,
+     * ExactBandIntegral::distance_bound(), under the piece's target less front_conv: a cell within
+     * front_conv of the level set may stay out, the front passing it within the bar, as in
+     * held_patch_out_of_reach()) in the band, with the tags a band cell of its entry has beside
+     * its own protected ones. If that labeling gives some type another number of connected pieces
+     * (face adjacency) or another Euler characteristic (of the closure of its cells) than the mesh
+     * has, the level set is out of reach without changing the topology: the condition, described,
+     * with the deepest such cell. Empty if not, or if an entry's band tags are not one set (the
+     * condition then says nothing). The two counts are a sufficient test, not a complete one: two
+     * topologies with the same counts pass, and the loop then ends unresolved as before. PROVEN:
+     * different counts mean the two labelings give that type different topologies. MEASURED, not
+     * proven: that the side test's labeling, on the mesh growth leaves, stands for the level set's
+     * -- silent on all 16 double_sphere / screw / simwild cases and on every sphere-overlay run
+     * that converges (20 of 38, 2026-11-28).
+     * MEASURED before it (sphere overlays, 2026-11-28, e7f330ba50): the march fell back to 1.6-15%
+     * of the target in every run, and where the target's topology differs growth stops deep
+     * inside the level set and the loop ran 30 turns, its folds rising -- prism_in_0.05D (a held
+     * sphere 0.028 from the prism's 60-degree ridge: the body-only cells one piece, Euler
+     * characteristic 0 as constructed, the side test's labeling 2 pieces), screw15_in at 0.5
+     * (body-only 3 pieces, one of them a cell wholly inside the level set). It fired on the 3 runs
+     * that regressed and on 4 that failed before, and on none of 6 that converge, 4 of them with
+     * cells growth left inside the level set that the loop took in (measured without the front_conv
+     * allowance). MEASURED without it: held-patch-out-of-reach-3d at target 0.27 threw -- region
+     * s's last 2 cells, at its far face 0.25 from a, lay inside the level set but within front_conv
+     * (0.027) of it, where the test expects the run to go on.
+     */
+    std::string type_topology_out_of_reach() const;
     /// The patches from the input as it is now (see check_held_patches_reachable()): called by
     /// construct_offset() before the march, when the faces are the input's and the tags are the
     /// input's (set_offset_tet_tags() retags the band, untrack_covered_boundaries() then drops
