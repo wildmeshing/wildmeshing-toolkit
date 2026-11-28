@@ -1138,6 +1138,20 @@ public:
     /// EXPERIMENTAL_settle_mark "vertex_split": the front edges the last settled turn chose to
     /// split (settle_refinement_turn()); front_pocket_split() splits them and clears the list.
     std::vector<std::array<size_t, 2>> m_settle_split_edges;
+    /// HELD-FACE SPLIT: the crossing vertices whose crossing step was refused because a held face
+    /// at them left its envelope (smooth_after()'s crossing_step()), each as two positions: where
+    /// the step left the vertex, and the first refused try. By position, since the turn's
+    /// consolidation renumbers the vertices before the next smoothing pass; by the vertex alone,
+    /// since the next turn's collapse pass removes many of its neighbours (MEASURED, out 0.10:
+    /// about half the edges listed by both ends were gone by the split). front_pocket_split()
+    /// finds each vertex again, asks which of its held faces leave their envelope with it at the
+    /// refused try now (held_faces_outside_at()), splits their edges at it, and clears the list.
+    /// The 3D twin of 2D's held-segment split.
+    mutable std::vector<std::array<std::array<double, 3>, 2>> m_held_split_moves;
+    mutable std::mutex m_held_split_mutex;
+    /// The held faces at `vid` that leave their containment envelope with `vid` at `y` and their
+    /// other corners where they are, each as its three vertices (the held-face split).
+    std::vector<std::array<size_t, 3>> held_faces_outside_at(size_t vid, const Vector3d& y) const;
 
     /// init_optimize: optimize_offset() opens with a stencil_order loop
     /// without refinement. Set by marching_tets(), only when the target is beyond the maximum
@@ -3924,6 +3938,21 @@ public:
      * rebuilds its tubes from the tags (build_boundary_envelopes()).
      */
     void untrack_covered_boundaries();
+    /// Whether held face `f` still bounds two regions: the regions of its two cells differ -- a
+    /// cell's regions are its tags, a band cell's its protected tags alone, the band's own tags
+    /// having replaced the rest -- or it carries a sheet or a face tag. The wall bounds none.
+    /// untrack_covered_boundaries()' rule for region faces; at load (no band) it is
+    /// face_is_tag_boundary()'s.
+    bool face_bounds_regions(const Tuple& f) const;
+    /// Untracks the region faces among `faces` that no longer bound two regions
+    /// (face_bounds_regions()), the input complex's excepted, and refreshes their corners' region
+    /// and surface flags and their edges' order-2 tags; returns how many. Over every face after a
+    /// flip pass (untrack_covered_boundaries()), and over each flipped cell's faces at the flip
+    /// (label_cleanup()), so a held face is never stale between the two.
+    size_t untrack_unbounding(
+        const std::vector<Tuple>& faces,
+        size_t* n_off = nullptr,
+        size_t* n_order2 = nullptr);
     /// The faces the band covers (band cells on both sides), not of the input complex: their face
     /// tags and the sheet group give way unless protected_tags keeps them. set_offset_tet_tags()'s
     /// rule, also run by label growth after each flip pass, before untrack_covered_boundaries(),
@@ -3949,11 +3978,15 @@ public:
      * Point arrays are vert_capacity() rows, indexed by vid; see gather_vtu_frame() for what
      * each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag.
      */
+    /// Labels already named in the log's [frames] legend (held_by).
+    mutable std::set<size_t> m_frame_label_bits_logged;
     struct VtuFrame
     {
         std::string path;
         MatrixXd V;
         MatrixXi T, F_in, F_off, E;
+        // per held (_surf) face: the sum of 2^label over its labels, the envelope that holds it
+        VectorXd held_by;
         // per cell
         VectorXd amips, tet_e, amips_term, band_term, band_gap, plastic;
         std::vector<MatrixXd> tags;

@@ -2386,10 +2386,18 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // around the vertex (ChartProblem; Uday 2026-11-25), E's gradient and Hessian taken through the
     // chart, which is affine on each face (the chain rule). Then the engine's tries, from the
     // solved point back toward the start (t = 1, 1/2, ..., project_line_search_steps of them),
-    // each the chart's point, so on B: the first that inverts no cell and lowers E (the ring's
-    // AMIPS terms plus the exact swept band change, the rule every move answers to) is taken if it
-    // keeps the vertex's surface faces and tagged edges in their envelopes (containment of the
-    // chosen try alone, the engine's order); none, no move. The level set enters only through E.
+    // each the chart's point, so on B: the first that inverts no cell, lowers E (the ring's AMIPS
+    // terms plus the exact swept band change, the rule every move answers to) and keeps the
+    // vertex's surface faces and tagged edges in their envelopes is taken; none, no move. The
+    // level set enters only through E. Containment is asked of every try, as non-inversion is, the
+    // step going on to shorter ones, as 2D. Until 2026-11-27 it was asked of the chosen try alone
+    // (the engine's order), and a refused try refused the whole move. MEASURED (double_sphere in
+    // 0.15, tag_1 held, unprotected): a crossing vertex 1.9 front_conv inside the level set, the
+    // chart's point on it 0.0053 away along B; turns 3 to 15 every chosen try was refused because
+    // one held face (0.017 long, its edges at the sizing floor) left B's envelope (eps 5e-4)
+    // though its corners, edge midpoints and centroid lay within 3e-4 of B; the run did not
+    // converge in 15 turns. Asked of every try: in 0.15 converged at turn 6, in 0.1 at turn 7, no
+    // fold.
     // A vertex with no chart takes the engine's projected step. That step solves as if the vertex
     // were free and projects the result onto B, which is the wrong problem here: the free solve
     // heads off B toward the level set, and its nearest point on B keeps only part of the move
@@ -2665,6 +2673,33 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             }
             return !Envelope::any_outside(queries);
         };
+        // THE HELD-FACE SPLIT. A held face is flat and B is not, so where the vertex slides along
+        // B's input to its chart point the faces at it tilt about their far edges and leave B's
+        // envelope -- its corners on B, its middle off it -- and the step is refused there every
+        // turn. Halving the face's two edges at the vertex makes the faces that move with it a
+        // quarter the size, and the deviation of a flat face from B shrinks with its size, so the
+        // splits make the chart's point reachable: the vertex and its first try refused for a
+        // held face outside its envelope are listed, and front_pocket_split() splits the edges
+        // at the vertex of the faces outside there right before the next smoothing pass (split at
+        // the turn's end instead, the next collapse pass would undo them first, as measured for the
+        // settle splits). The edges are halved, so a vertex blocked every turn gets at most one
+        // split of each edge per turn. MEASURED
+        // before it (the 16 double_sphere / screw / simwild cases, eps 5e-4): the three cases not
+        // resolved each had one crossing vertex refused so every turn, a face 0.017 long at the
+        // sizing floor outside B's envelope with its corners, midpoints and centroid within 3e-4
+        // of B (in 0.15); asking containment of every try only moved the vertex to the
+        // envelope's wall and left it there (protected in 0.1, out 0.10). The 3D twin of 2D's
+        // held-segment split (2026-11-17 to 11-24, retired when 2D's chart step made its tries
+        // contained), which halved a segment bowing L^2 / 8R out of its tube.
+        bool blocked = false; // a held face left its envelope at a refused try
+        Vector3d y_blocked = x0; // the first such try
+        const auto list_blocked = [&]() {
+            if (!blocked) return;
+            const Vector3d& p = va.m_posf;
+            std::lock_guard<std::mutex> lock(m_held_split_mutex);
+            m_held_split_moves.push_back(
+                {{{{p[0], p[1], p[2]}}, {{y_blocked[0], y_blocked[1], y_blocked[2]}}}});
+        };
         for (int k = 0; k < std::max(1, m_params.project_line_search_steps); ++k) {
             Vector3d y;
             if (!try_at(k, y)) continue;
@@ -2675,8 +2710,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             va.set_pos_to_posf();
             bool inverted = false;
             for (const size_t tid : ring) inverted = inverted || is_inverted(tuple_from_tet(tid));
-            // containment of the try E chose only, below, as the engine asks it after its line
-            // search
+            // containment below, after E: the costlier query last
             if (inverted) continue;
             double dE = 0.;
             if (swept) {
@@ -2696,16 +2730,22 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
                      e_before;
             }
             if (dE < 0.) {
-                // the engine refuses the whole move when the chosen try is not contained; it does
-                // not look on along shorter tries
-                if (!contained()) break;
+                if (!contained()) {
+                    if (!blocked && !held_faces_outside_at(vid, va.m_posf).empty()) {
+                        blocked = true;
+                        y_blocked = va.m_posf;
+                    }
+                    continue; // a shorter try may be contained
+                }
                 for (const size_t tid : ring)
                     set_cell_quality(tid, get_quality(tuple_from_tet(tid)));
+                list_blocked();
                 return true;
             }
         }
         va.m_posf = x0;
         va.set_pos_to_posf();
+        list_blocked();
         return false;
     };
     // smoothing_mode "penalty": no projection, as for every other vertex on a surface -- the
@@ -6220,11 +6260,35 @@ void TopoOffsetTetMesh::loop_group(const std::array<int, 4>& ops, const std::str
     }
 }
 
+std::vector<std::array<size_t, 3>> TopoOffsetTetMesh::held_faces_outside_at(
+    const size_t vid,
+    const Vector3d& y) const
+{
+    // See the declaration.
+    std::vector<std::array<size_t, 3>> out;
+    const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid);
+    for (const simplex::Face& f : surf.faces()) {
+        const auto& fv = f.vertices();
+        const size_t fid = std::get<1>(tuple_from_face(fv));
+        const std::shared_ptr<Envelope> env =
+            smoothing_containment_envelope(vid, fv, m_face_attribute[fid]);
+        if (!env) continue;
+        std::array<Eigen::Vector3d, 3> tri;
+        for (size_t i = 0; i < 3; ++i) tri[i] = fv[i] == vid ? y : m_vertex_attribute[fv[i]].m_posf;
+        std::vector<Envelope::TriangleQuery> q{Envelope::TriangleQuery(env.get(), tri)};
+        if (Envelope::any_outside(q)) out.push_back({{fv[0], fv[1], fv[2]}});
+    }
+    return out;
+}
+
 void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
 {
     // loop_group() calls this only with the key on; the key is tested here too so that the slot
     // alone is a no-op with it off (the unit test drives the slot directly).
-    if (!m_offset_params.front_pocket_split || m_tetwild_pass) return;
+    if (!m_offset_params.front_pocket_split || m_tetwild_pass) {
+        m_held_split_moves.clear(); // the held-face split has no slot then
+        return;
+    }
     const auto len2 = [this](const std::array<size_t, 2>& e) {
         return (m_vertex_attribute[e[0]].m_posf - m_vertex_attribute[e[1]].m_posf).squaredNorm();
     };
@@ -6430,6 +6494,56 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
             n_done,
             n_gone,
             n_no);
+    }
+    // THE HELD-FACE SPLIT (m_held_split_moves, listed by the crossing step): each refused vertex
+    // found again by its position, the held faces at it that leave their envelope with it at its
+    // refused try asked again now, and their edges at it split here, so that the smoothing pass
+    // that follows can make the move. See smooth_after()'s crossing_step().
+    if (!m_held_split_moves.empty()) {
+        std::set<std::array<std::array<double, 3>, 2>> listed(
+            m_held_split_moves.begin(),
+            m_held_split_moves.end());
+        m_held_split_moves.clear();
+        std::map<std::array<double, 3>, size_t> at;
+        for (const Tuple& v : get_vertices()) {
+            const Vector3d& x = m_vertex_attribute[v.vid(*this)].m_posf;
+            at.emplace(std::array<double, 3>{{x[0], x[1], x[2]}}, v.vid(*this));
+        }
+        std::set<std::array<size_t, 2>> edges;
+        size_t n_gone = 0, n_now_inside = 0;
+        for (const auto& pm : listed) {
+            const auto a = at.find(pm[0]);
+            if (a == at.end()) {
+                ++n_gone;
+                continue;
+            }
+            const size_t v = a->second;
+            const std::vector<std::array<size_t, 3>> fs =
+                held_faces_outside_at(v, Vector3d(pm[1][0], pm[1][1], pm[1][2]));
+            if (fs.empty()) ++n_now_inside;
+            for (const std::array<size_t, 3>& f : fs)
+                for (const size_t u : f)
+                    if (u != v) edges.insert({{std::min(u, v), std::max(u, v)}});
+        }
+        size_t n_done = 0, n_no = 0, n_edge_gone = 0;
+        for (const std::array<size_t, 2>& e : edges) {
+            if (get_incident_tids_for_edge(e[0], e[1]).empty()) {
+                ++n_edge_gone; // split already by an earlier split of this pass
+                continue;
+            }
+            split_one(e) ? ++n_done : ++n_no;
+        }
+        logger().info(
+            "\t[held-face split] {}: {} crossing vertices refused for a held face outside its "
+            "envelope ({} gone since, {} whose faces fit there now); {} edges at them split, {} "
+            "refused by the split, {} split already in this pass",
+            where,
+            listed.size(),
+            n_gone,
+            n_now_inside,
+            n_done,
+            n_no,
+            n_edge_gone);
     }
     size_t n_band = 0, n_six = 0, four_face = 0;
     std::vector<Pinned> pinned = scan(four_face, &n_six, &n_band);
@@ -7969,7 +8083,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // growth it keeps its region class, and so its tube, and is front by the labels; counted,
     // n_single_held). A held face the label-change test was given becoming front is a bug: rule
     // M forbids it, so it throws.
-    size_t n_single_held = 0;
+    size_t n_single_held = 0, n_released = 0;
     const auto flip = [&](const std::vector<std::pair<size_t, CellTag>>& group) {
         std::map<size_t, bool> front_before;
         for (const auto& [tid, tag] : group) {
@@ -7981,6 +8095,18 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         for (const auto& [tid, tag] : group) {
             m_tet_attribute[tid].label = label_of(tid) == 2 ? 0 : 2;
             m_tet_attribute[tid].tag = tag;
+        }
+        // A held face of the group that no longer bounds two regions is released at the flip
+        // (untrack_unbounding()), not at the pass end: until 2026-11-27 it stayed held, in its
+        // region's envelope, while front, until growth's splits replaced it (MEASURED,
+        // prism_out_0.01D: the small cap's 57 top faces, front from growth's first flips, held
+        // to frame 13).
+        if (m_offset_params.label_growth) {
+            std::vector<Tuple> fs;
+            for (const auto& [tid, tag] : group) {
+                for (int j = 0; j < 4; ++j) fs.push_back(tuple_from_face(tid, j));
+            }
+            n_released += untrack_unbounding(fs);
         }
         for (const auto& [tid, tag] : group) {
             for (int j = 0; j < 4; ++j) {
@@ -9170,7 +9296,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         "label-change test: no face-neighbour of one of the two types {}, an edge {}, a vertex {}, "
         "a held object {} ({} wholly inside the level set); slides across a held face {}, around a "
         "held curve edge {}, across a protected boundary {} | flips making a region boundary "
-        "face front {} | "
+        "face front {}, held faces released at their flip (bounding no two regions) {} | "
         "E {:.9g} -> {:.9g} | "
         "components (face adjacency) band {} -> {}, non-band {} -> {} | non-manifold front edges "
         "(on more than two front faces) {} -> {}",
@@ -9192,6 +9318,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         n_slides_edge,
         n_slides_x,
         n_single_held,
+        n_released,
         e0,
         e1,
         band0,

@@ -420,13 +420,55 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
     // on uday/offset-curves merged with this, 2026-11-05): it threw so before this. The vertex
     // orders come later, from the faces as they are then (init_vertex_order() in
     // optimize_offset()).
+    std::vector<Tuple> all = get_faces();
+    size_t n_off = 0, n_order2 = 0;
+    const size_t n = untrack_unbounding(all, &n_off, &n_order2);
+    logger().info(
+        "\t[tracked faces] {} faces the band covered no longer bound regions (one tag set on both "
+        "sides after its retagging): untracked; {} of their corners on no region boundary now; {} "
+        "order-2 tags of their edges dropped",
+        n,
+        n_off,
+        n_order2);
+}
+
+bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
+{
+    // See the declaration. A cell's regions are its tags, a band cell's its protected tags alone:
+    // the band's own tags replaced the rest (set_offset_tags(), joined_tag()), so a face between a
+    // band cell and a cell of its old region's complement bounds nothing any more -- the front
+    // runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region, and
+    // the faces it uncovers are front, not that region's surface, from the flip on.
+    const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
+    if (opp) {
+        const auto regions = [&](const size_t t) {
+            const CellTag& g = m_tet_attribute[t].tag;
+            return cell_is_offset_band(t) ? m_offset_params.protected_kept(g) : g;
+        };
+        if (regions(f.tid(*this)) != regions(opp->tid(*this))) return true;
+    }
+    const size_t fid = f.fid(*this);
+    if (m_face_extra[fid].on_sheet) return true;
+    const size_t F = m_face_tag_names.size();
+    const LabelIds& set = m_face_attribute[fid].labels();
+    return !set.none() && size_t(set.lowest()) < F;
+}
+
+size_t TopoOffsetTetMesh::untrack_unbounding(
+    const std::vector<Tuple>& faces,
+    size_t* n_off,
+    size_t* n_order2)
+{
+    // See the declaration.
     size_t n = 0;
     std::vector<size_t> corners;
     std::vector<std::array<size_t, 2>> edges;
-    for (const Tuple& f : get_faces()) {
+    for (const Tuple& f : faces) {
         const size_t fid = f.fid(*this);
         FaceAttributes& attr = m_face_attribute[fid];
-        if (!attr.m_is_surface_fs || m_face_extra[fid].label == 1 || face_is_tag_boundary(f)) {
+        // The front's faces are flip()'s (as 2D's edge_is_offset() here): only region faces, the
+        // input complex's excepted, by the regions on their two sides.
+        if (!face_is_region(fid) || m_face_extra[fid].label == 1 || face_bounds_regions(f)) {
             continue;
         }
         attr.reset();
@@ -447,14 +489,14 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
     // topology change in the loop. MEASURED (the rod where three blocks meet, DEBUG_held_topology,
     // 2026-11-10): 8 stale tags after the construction, dropped by the collapses of the
     // construction pass and of turn 1.
-    size_t n_order2 = 0;
+    size_t n_order2_local = 0;
     if (m_track_feature_edges) {
         for (const std::array<size_t, 2>& e : edges) {
             FeatureEdgeAttributes& tags = m_feature_edge_attribute[tuple_from_edge(e).eid(*this)];
             if (tags.has(FeatureEdgeAttributes::order2) &&
                 !holds_order2_edge(get_num_surface_faces_for_edge(e))) {
                 tags.remove(FeatureEdgeAttributes::order2);
-                ++n_order2;
+                ++n_order2_local;
             }
         }
     }
@@ -466,7 +508,7 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
     // tag_0 offset to 0.2 across the held tag_1, growth alone): a vertex the front then passed was
     // left flagged on a region with no tracked face, and compute_vertex_order() threw ("Vertex
     // must have incindent surface faces").
-    size_t n_off = 0;
+    size_t n_off_local = 0;
     for (const size_t v : corners) {
         bool on = false, on_region = false;
         for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
@@ -481,17 +523,13 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
             }
             if (on_region) break;
         }
-        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off;
+        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off_local;
         m_vertex_extra[v].m_is_on_region = on_region;
         m_vertex_attribute[v].m_is_on_surface = on;
     }
-    logger().info(
-        "\t[tracked faces] {} faces the band covered no longer bound regions (one tag set on both "
-        "sides after its retagging): untracked; {} of their corners on no region boundary now; {} "
-        "order-2 tags of their edges dropped",
-        n,
-        n_off,
-        n_order2);
+    if (n_off) *n_off = n_off_local;
+    if (n_order2) *n_order2 = n_order2_local;
+    return n;
 }
 
 bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
@@ -3708,6 +3746,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     struct FaceBlock
     {
         std::vector<std::array<size_t, 3>> in, off;
+        std::vector<double> in_held_by; // per `in` face, its labels as a sum of 2^label
         std::vector<std::array<size_t, 2>> edges; // per surface face, its three edges
     };
     const size_t n_face_blocks = (tets.size() + kDiagnosticChunk - 1) / kDiagnosticChunk;
@@ -3725,14 +3764,23 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                     const FaceAttributes& fa = FA[fid];
                     const bool in =
                         fa.m_is_surface_fs && fa.m_surface_class != OFFSET_SURFACE_CLASS;
-                    const bool off =
-                        fa.m_is_surface_fs && fa.m_surface_class == OFFSET_SURFACE_CLASS;
+                    // The front by the labels (face_is_offset_surface_live()), not by the class:
+                    // a face both held and front keeps its held class (label_offset_boundary(),
+                    // flip()), and drawn by the class it went missing from the front frame
+                    // (MEASURED 2026-11-27, prism_out_0.01D: 57 such faces at growth's first
+                    // frame, the front drawn with holes). As 2D's frames.
+                    const bool off = face_is_offset_surface_live(f);
                     const bool surf = face_is_on_surface(fid);
                     if (!in && !off && !surf) continue;
                     const auto fv = get_face_vertices(f);
                     const std::array<size_t, 3> v{
                         {fv[0].vid(*this), fv[1].vid(*this), fv[2].vid(*this)}};
-                    if (in) blk.in.push_back(v);
+                    if (in) {
+                        blk.in.push_back(v);
+                        double mask = 0.;
+                        for (const LabelId b : fa.labels()) mask += std::ldexp(1., int(b));
+                        blk.in_held_by.push_back(mask);
+                    }
                     if (off) blk.off.push_back(v);
                     if (!surf) continue;
                     for (int i = 0; i < 3; ++i) {
@@ -3744,9 +3792,11 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         }
     });
     std::vector<std::array<size_t, 3>> faces_in, faces_off;
+    std::vector<double> held_by;
     std::vector<std::array<size_t, 2>> surface_edges;
     for (const FaceBlock& blk : face_blocks) {
         faces_in.insert(faces_in.end(), blk.in.begin(), blk.in.end());
+        held_by.insert(held_by.end(), blk.in_held_by.begin(), blk.in_held_by.end());
         faces_off.insert(faces_off.end(), blk.off.begin(), blk.off.end());
         surface_edges.insert(surface_edges.end(), blk.edges.begin(), blk.edges.end());
     }
@@ -3766,6 +3816,21 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     fr.V = MatrixXd::Zero(vert_capacity(), 3);
     fr.T = MatrixXi::Zero(tets.size(), 4);
     fr.F_in = MatrixXi::Zero(faces_in.size(), 3);
+    // Which envelope holds each held face (surface_envelope_for_face(): the containment of its
+    // labels), as the sum of 2^label over its labels, so a frame shows a face held by an
+    // envelope it no longer lies on. The names, once per label: the log's [frames] line.
+    fr.held_by = Eigen::Map<const VectorXd>(held_by.data(), Eigen::Index(held_by.size()));
+    for (const double m : held_by) {
+        for (size_t b = 0; b < 52; ++b) {
+            if (std::fmod(std::floor(m / std::ldexp(1., int(b))), 2.) == 0.) continue;
+            if (!m_frame_label_bits_logged.insert(b).second) continue;
+            logger().info(
+                "\t[frames] held_by on the _surf frames is the sum of 2^label over a held face's "
+                "labels (the envelope that holds it): label {} = {}",
+                b,
+                label_name(b));
+        }
+    }
     fr.F_off = MatrixXi::Zero(faces_off.size(), 3);
     fr.E = MatrixXi::Zero(edges.size(), 2);
 
@@ -4312,6 +4377,7 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         surf_writer.add_field("order", fr.order);
         surf_writer.add_field("vid", fr.vid);
         surf_writer.add_field("sizing_scalar", fr.sizing);
+        surf_writer.add_cell_field("held_by", fr.held_by);
         surf_writer
             .write_mesh_and_log(path + "_surf.vtu", fr.V, fr.F_in, paraviewo::CellType::Triangle);
     }

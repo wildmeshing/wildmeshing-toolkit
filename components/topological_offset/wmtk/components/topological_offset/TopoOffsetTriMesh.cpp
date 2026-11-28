@@ -2718,28 +2718,54 @@ void TopoOffsetTriMesh::untrack_covered_boundaries()
     // tracked too), on the surface iff any tracked edge does. Until 2026-11-20 2D kept every edge
     // of the input partition tracked for good, so a region boundary the band covered stayed held
     // inside the band (Uday, 2026-11-20: as in 3D).
+    size_t n_off = 0;
+    const size_t n = untrack_unbounding(get_edges(), &n_off);
+    logger().info(
+        "\t[tracked edges] {} edges the band covered no longer bound regions (one tag set on both "
+        "sides after its retagging): untracked; {} of their corners on no region boundary now",
+        n,
+        n_off);
+}
+
+bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
+{
+    // See the declaration; 3D's face_bounds_regions(), one dimension down. Released: the band on
+    // both sides with one tag set (the band covered it), or the band on one side only with its
+    // protected tags those of the other side's (the band's own tags replaced its region: the
+    // front runs there, not the region's boundary) -- each with no edge tag and off the curve
+    // group. Uday 2026-11-27, as 3D.
+    const size_t eid = e.eid(*this);
+    if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
+    const std::optional<Tuple> opp = e.switch_face(*this);
+    if (!opp) return true;
+    const size_t fa = e.fid(*this), fb = opp->fid(*this);
+    const bool ba = m_face_extra[fa].label == 2, bb = m_face_extra[fb].label == 2;
+    const CellTag& ta = m_face_attribute[fa].tags;
+    const CellTag& tb = m_face_attribute[fb].tags;
+    if (ba && bb) return ta != tb;
+    if (ba == bb) return true; // neither in the band: the construction's boundary, kept
+    const CellTag ra = ba ? m_offset_params.protected_kept(ta) : ta;
+    const CellTag rb = bb ? m_offset_params.protected_kept(tb) : tb;
+    return ra != rb;
+}
+
+size_t TopoOffsetTriMesh::untrack_unbounding(const std::vector<Tuple>& edges, size_t* n_off)
+{
+    // See the declaration.
     size_t n = 0;
     std::vector<size_t> corners;
-    for (const Tuple& e : get_edges()) {
+    for (const Tuple& e : edges) {
         const size_t eid = e.eid(*this);
         EdgeAttributes& attr = m_edge_attribute[eid];
         if (!attr.m_is_surface_fs || m_edge_extra[eid].label == 1 || edge_is_offset(eid)) continue;
-        const std::optional<Tuple> opp = e.switch_face(*this);
-        if (!opp || m_face_extra[e.fid(*this)].label != 2 ||
-            m_face_extra[opp->fid(*this)].label != 2) {
-            continue;
-        }
-        if (m_face_attribute[e.fid(*this)].tags != m_face_attribute[opp->fid(*this)].tags ||
-            m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) {
-            continue;
-        }
+        if (edge_bounds_regions(e)) continue;
         attr.reset();
         ++n;
         corners.push_back(e.vid(*this));
         corners.push_back(e.switch_vertex(*this).vid(*this));
     }
     wmtk::vector_unique(corners);
-    size_t n_off = 0;
+    size_t n_off_local = 0;
     for (const size_t v : corners) {
         bool on = false, on_region = false;
         for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
@@ -2748,15 +2774,12 @@ void TopoOffsetTriMesh::untrack_covered_boundaries()
             on = true;
             on_region = on_region || (edge_is_region(eid) && e.switch_face(*this).has_value());
         }
-        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off;
+        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off_local;
         m_vertex_extra[v].m_is_on_region = on_region;
         m_vertex_attribute[v].m_is_on_surface = on;
     }
-    logger().info(
-        "\t[tracked edges] {} edges the band covered no longer bound regions (one tag set on both "
-        "sides after its retagging): untracked; {} of their corners on no region boundary now",
-        n,
-        n_off);
+    if (n_off) *n_off = n_off_local;
+    return n;
 }
 
 bool TopoOffsetTriMesh::offset_is_manifold()

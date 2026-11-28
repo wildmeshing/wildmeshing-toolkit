@@ -776,6 +776,15 @@ public:
     /// split (settle_refinement_turn()); front_pocket_split() splits them and clears the list. As
     /// in 3D, whose list holds front edges of its faces.
     std::vector<std::array<size_t, 2>> m_settle_split_edges;
+    /// HELD-SEGMENT SPLIT: the crossing vertices whose crossing step was refused because a held
+    /// segment at them left its tube (smooth_after()'s crossing_step()), each as two positions:
+    /// where the step left the vertex, and the first refused try. front_pocket_split() finds each
+    /// vertex again, splits the held segments at it that leave their tube with it at that try now
+    /// (held_segments_outside_at()), and clears the list. As 3D's held-face split.
+    mutable std::vector<std::array<Vector2d, 2>> m_held_split_moves;
+    mutable std::mutex m_held_split_mutex;
+    /// The far ends of the held segments at `vid` that leave their tube with `vid` at `y`.
+    std::vector<size_t> held_segments_outside_at(size_t vid, const Vector2d& y) const;
     /**
      * @brief EXPERIMENTAL_label_cleanup (see the spec). The 2D twin of
      * TopoOffsetTetMesh::label_cleanup(), one dimension down: a cell is a triangle, its faces
@@ -3736,6 +3745,15 @@ public:
     /// the curve group, no longer bounds anything: untracked, its corners' region and surface
     /// flags re-derived. Run after release_covered_edge_tags(). 3D's untrack_covered_boundaries().
     void untrack_covered_boundaries();
+    /// Whether held edge `e` still bounds two regions; 3D's face_bounds_regions(), one dimension
+    /// down: on the curve group or with an edge tag, or its two triangles' regions differ -- a
+    /// triangle's regions its tags, a band triangle's its protected tags alone.
+    bool edge_bounds_regions(const Tuple& e) const;
+    /// Untracks the region edges among `edges` that no longer bound two regions
+    /// (edge_bounds_regions()), the input complex's excepted, and refreshes their corners' flags;
+    /// returns how many. After a flip pass over every edge, and at each flip over the flipped
+    /// triangles' edges (label_cleanup()). As 3D.
+    size_t untrack_unbounding(const std::vector<Tuple>& edges, size_t* n_off = nullptr);
 
     /**
      * @brief verify that the closed offset region (simplices labelled 1 or 2) form a manifold

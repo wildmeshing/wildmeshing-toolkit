@@ -1397,14 +1397,14 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
         // swept band change) is taken; none, no move. The level set enters only through E. A
         // vertex with no chart takes the engine's projected step. As 3D (Uday 2026-11-25: the
         // chart in 2D too), whose measurement motivates it; where 2D differs: no max_step (2D
-        // damps no step) and containment asked of every try, the step going on to shorter ones,
-        // where 3D asks it of the chosen try alone. Until 2026-11-25 the step went toward the
+        // damps no step). Containment is asked of every try, the step going on to shorter ones, as
+        // 3D since 2026-11-27. Until 2026-11-25 the step went toward the
         // curve's crossing point, its nearest point on B projected along grad d onto the level set
         // and back (MEASURED then, double disk, tag_1 held regions, tag_0 offset to 0.05 by label
         // growth, front_conv_rel 0.002, 2026-11-23: converged at turn 9 against the engine's
-        // step's 15). It also retired the held-segment split (2026-11-17 to 11-23), which split a
-        // held segment the projected step's move had pushed out of its tube: this step's tries
-        // are contained.
+        // step's 15). It also retired the held-segment split (2026-11-17 to 11-23), restored
+        // below on 2026-11-27 with 3D's held-face split: a try on B can still leave a segment out
+        // of its tube where B bends between its ends.
         const auto crossing_step = [&]() -> bool {
             const int piece = place_piece(&vid, 1);
             const std::shared_ptr<const ExactBandIntegral2D>& be = band_exact_for(piece);
@@ -1576,6 +1576,20 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                 }
                 return true;
             };
+            // THE HELD-SEGMENT SPLIT, 3D's held-face split one dimension down (see 3D's
+            // crossing_step()): the vertex and its first try that lowers E but leaves a held
+            // segment out of its tube are listed, and front_pocket_split() halves the segments
+            // outside there right before the next smoothing pass; halving a
+            // segment quarters its bow L^2 / 8R out of a curve of radius R. Retired 2026-11-24, when
+            // the chart step made 2D's tries contained in the cases then measured; restored with
+            // 3D's (2026-11-27), whose measurement motivates it, as the same rule in both.
+            bool blocked = false; // a held segment left its tube at a refused try
+            Vector2d y_blocked = x0; // the first such try
+            const auto list_blocked = [&]() {
+                if (!blocked) return;
+                std::lock_guard<std::mutex> lock(m_held_split_mutex);
+                m_held_split_moves.push_back({{va.m_posf, y_blocked}});
+            };
             for (int k = 0; k < std::max(1, m_params.project_line_search_steps); ++k) {
                 Vector2d y;
                 if (!try_at(k, y) || !((y - x0).norm() > 0.)) continue;
@@ -1583,7 +1597,7 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                 va.set_pos_to_posf();
                 bool inverted = false;
                 for (const size_t f : ring) inverted = inverted || is_inverted(f);
-                if (inverted || !contained()) continue;
+                if (inverted) continue;
                 double dE = 0.;
                 if (swept) {
                     const double dA = tri_energy_sum(ring, false) - amips_before;
@@ -1601,12 +1615,21 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                     dE = tri_energy_sum(ring) - e_before;
                 }
                 if (dE < 0.) {
+                    if (!contained()) {
+                        if (!blocked && !held_segments_outside_at(vid, va.m_posf).empty()) {
+                            blocked = true;
+                            y_blocked = va.m_posf;
+                        }
+                        continue; // a shorter try may be contained
+                    }
                     for (const size_t f : ring) m_face_attribute[f].m_quality = get_quality(f);
+                    list_blocked();
                     return true;
                 }
             }
             va.m_posf = x0;
             va.set_pos_to_posf();
+            list_blocked();
             return false;
         };
         // smoothing_mode "penalty": no projection, the vertex's energy holding both pulls, as 3D.
@@ -6642,10 +6665,21 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // the two labels becomes BOTH HELD AND FRONT: it keeps its region class, and so its tube, and
     // is front by the labels. Until 2026-11-17 that threw, the edge's one class having no way to
     // say both.
+    size_t n_released = 0;
     const auto flip = [&](const std::vector<std::pair<size_t, CellTag>>& ts) {
         for (const auto& [fid, tag] : ts) {
             m_face_extra[fid].label = label_of(fid) == 2 ? 0 : 2;
             m_face_attribute[fid].tags = tag;
+        }
+        // A held edge of the flipped triangles that no longer bounds two regions is released at
+        // the flip (untrack_unbounding()), not at the pass end. As 3D, whose measurement
+        // motivates it.
+        if (m_offset_params.label_growth) {
+            std::vector<Tuple> es;
+            for (const auto& [fid, tag] : ts) {
+                for (int j = 0; j < 3; ++j) es.push_back(tuple_from_edge(fid, size_t(j)));
+            }
+            n_released += untrack_unbounding(es);
         }
         for (size_t k = 0; k < ts.size(); ++k) {
             const size_t fid = ts[k].first;
@@ -6955,7 +6989,8 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         "side test, of which {} skipped for eligibility, refused for no single tag {}, by the "
         "label-change test: no edge-neighbour of one of the two types {}, a corner {}, a held "
         "object {} ({} wholly inside the level set) | crossing slides (two triangles across a held "
-        "edge) {}, of them across a protected boundary {} | E {:.9g} -> {:.9g} | components (edge "
+        "edge) {}, of them across a protected boundary {} | held edges released at their flip "
+        "(bounding no two regions) {} | E {:.9g} -> {:.9g} | components (edge "
         "adjacency) band {} -> {}, non-band {} -> "
         "{} | non-manifold front vertices (on more than two front edges) {} -> {}",
         where,
@@ -6973,6 +7008,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         n_unreachable,
         n_slides,
         n_slides_x,
+        n_released,
         e0,
         e1,
         band0,
@@ -7262,6 +7298,26 @@ void TopoOffsetTriMesh::loop_group(const std::array<int, 4>& ops, const std::str
     }
 }
 
+std::vector<size_t> TopoOffsetTriMesh::held_segments_outside_at(const size_t vid, const Vector2d& y)
+    const
+{
+    // See the declaration.
+    std::vector<size_t> out;
+    const simplex::SimplexCollection es = get_surface_edges_for_vertex(vid);
+    for (const simplex::Edge& e : es.edges()) {
+        const std::array<size_t, 2>& ev = e.vertices();
+        const size_t eid = std::get<1>(tuple_from_edge(ev));
+        const std::shared_ptr<Envelope> env =
+            smoothing_containment_envelope(vid, ev, m_edge_attribute[eid]);
+        if (!env) continue;
+        const size_t q = ev[0] != vid ? ev[0] : ev[1];
+        if (env->is_outside(std::array<Eigen::Vector2d, 2>{{y, m_vertex_attribute[q].m_posf}})) {
+            out.push_back(q);
+        }
+    }
+    return out;
+}
+
 void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
 {
     // See the declaration; TopoOffsetTetMesh::front_pocket_split() one dimension down, whose
@@ -7270,7 +7326,10 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
     // tested here too so that the slot alone is a no-op with it off (the unit test drives the
     // slot directly). Not in the final pass (m_freeze_front; 3D: a TetWild pass), which
     // loop_group() does not run anyway.
-    if (!m_offset_params.front_pocket_split || m_freeze_front) return;
+    if (!m_offset_params.front_pocket_split || m_freeze_front) {
+        m_held_split_moves.clear(); // the held-segment split has no slot then
+        return;
+    }
     const auto len2 = [this](const std::array<size_t, 2>& e) {
         return (m_vertex_attribute[e[0]].m_posf - m_vertex_attribute[e[1]].m_posf).squaredNorm();
     };
@@ -7405,6 +7464,53 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
             n_done,
             n_gone,
             n_no);
+    }
+    // THE HELD-SEGMENT SPLIT (m_held_split_moves, listed by the crossing step): each refused
+    // vertex found again by its position, its held segments that leave their tube with it at its
+    // refused try asked again now and split here. As 3D's held-face split.
+    if (!m_held_split_moves.empty()) {
+        std::set<std::array<double, 4>> listed;
+        for (const auto& pm : m_held_split_moves) {
+            listed.insert({{pm[0][0], pm[0][1], pm[1][0], pm[1][1]}});
+        }
+        m_held_split_moves.clear();
+        std::map<std::pair<double, double>, size_t> at;
+        for (const Tuple& v : get_vertices()) {
+            const Vector2d& x = m_vertex_attribute[v.vid(*this)].m_posf;
+            at.emplace(std::make_pair(x[0], x[1]), v.vid(*this));
+        }
+        std::set<std::array<size_t, 2>> edges;
+        size_t n_gone = 0, n_now_inside = 0;
+        for (const std::array<double, 4>& pm : listed) {
+            const auto a = at.find({pm[0], pm[1]});
+            if (a == at.end()) {
+                ++n_gone;
+                continue;
+            }
+            const size_t v = a->second;
+            const std::vector<size_t> qs = held_segments_outside_at(v, Vector2d(pm[2], pm[3]));
+            if (qs.empty()) ++n_now_inside;
+            for (const size_t u : qs) edges.insert({{std::min(u, v), std::max(u, v)}});
+        }
+        size_t n_done = 0, n_no = 0, n_edge_gone = 0;
+        for (const std::array<size_t, 2>& e : edges) {
+            if (get_incident_fids_for_edge(e[0], e[1]).empty()) {
+                ++n_edge_gone;
+                continue;
+            }
+            split_one(e) ? ++n_done : ++n_no;
+        }
+        logger().info(
+            "\t[held-segment split] {}: {} crossing vertices refused for a held segment outside "
+            "its tube ({} gone since, {} whose segments fit there now); {} segments split, {} "
+            "refused by the split, {} split already in this pass",
+            where,
+            listed.size(),
+            n_gone,
+            n_now_inside,
+            n_done,
+            n_no,
+            n_edge_gone);
     }
     size_t n_band = 0, all_front = 0;
     std::vector<Pinned> pinned = scan(all_front, &n_band);
