@@ -6100,6 +6100,12 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
     if (!m_params.output_enabled) return;
     const size_t idx = m_debug_seq++;
     append_frame_label(idx, label);
+    // The run's first frame empties <output>_energy.txt, as append_frame_label() empties
+    // _frames.txt, whether or not that frame writes a line: the frames before the offset potential
+    // exists write none. MEASURED 2026-11-29, sphere_convex_out_0.01D: the first line is frame 4,
+    // and emptying the file only with frame 0's line left a second run into the same output
+    // appending its lines to the first run's (42 lines, frames 4.. twice).
+    if (idx == 0) std::ofstream(m_offset_params.output_path + "_energy.txt", std::ios::trunc);
     if (m_offset_potential) {
         // E's two parts at this frame (see global_energy()), one line per frame. Each cell is
         // evaluated on the mesh's threads (diagnostic_parallel_for()) and the sums are taken in
@@ -6132,9 +6138,7 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
         }
         // EXPERIMENTAL_band_volume_rule "surface": the offset column is the face term.
         if (surface_energy()) vol = surface_term_total();
-        std::ofstream f(
-            m_offset_params.output_path + "_energy.txt",
-            idx == 0 ? std::ios::trunc : std::ios::app);
+        std::ofstream f(m_offset_params.output_path + "_energy.txt", std::ios::app);
         if (f) f << fmt::format("{:05d}\t{}\t{:.17g}\t{:.17g}\n", idx, label, vol, amips);
     }
     const std::string base = m_offset_params.output_path + fmt::format("_{:05d}", idx);
