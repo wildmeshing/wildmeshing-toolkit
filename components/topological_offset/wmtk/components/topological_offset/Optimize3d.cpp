@@ -7786,15 +7786,30 @@ void TopoOffsetTetMesh::check_held_patches_reachable()
             "warns and goes on)",
             why);
     } else {
-        why = type_topology_out_of_reach();
-        if (why.empty()) return;
-        msg = fmt::format(
-            "[types] after construction: the level set is out of reach without changing the "
-            "topology -- {} (throw_on_unreachable_level_set false warns and goes on)",
-            why);
+        check_types_reachable("after construction");
+        return;
     }
     if (m_offset_params.throw_on_unreachable_level_set) log_and_throw_error("{}", msg);
     logger().warn("\t{}", msg);
+}
+
+void TopoOffsetTetMesh::check_types_reachable(const std::string& when)
+{
+    // See the declaration.
+    if (m_types_unreachable_warned) return;
+    const std::string why = type_topology_out_of_reach();
+    if (why.empty()) return;
+    // A held object the band would have to touch is the more specific reason: its check speaks
+    // first (it throws, or warns and returns).
+    check_level_set_reachable(when);
+    const std::string msg = fmt::format(
+        "[types] {}: the level set is out of reach without changing the topology -- {} "
+        "(throw_on_unreachable_level_set false warns once and goes on)",
+        when,
+        why);
+    if (m_offset_params.throw_on_unreachable_level_set) log_and_throw_error("{}", msg);
+    logger().warn("\t{}", msg);
+    m_types_unreachable_warned = true;
 }
 
 size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide side)
@@ -10124,6 +10139,9 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         const bool settle_exit = settle && settle_refinement_turn(it + 1, settle_e_prev, refine);
         // At a settled turn the last clean-up's refusals are no longer the front on its way.
         if (settle && m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
+        // The types' topology, again at every turn's end: the cells the level set asks into the
+        // band are only decided once the loop has refined the cells that straddle its bar.
+        check_types_reachable(fmt::format("turn {}", it + 1));
         // The turn's "end" frame is written HERE, after the refinement, not before it: it is the
         // turn's final state, so what it carries is the sizing field the halving just lowered.
         // 3D ONLY; 2D still writes its end frame before the refinement. See .claude/CLAUDE.md.

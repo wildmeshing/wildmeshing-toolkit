@@ -896,6 +896,10 @@ public:
     /// twin, with faces for cells (pieces by edge adjacency, the Euler characteristic V - E + F of
     /// the closure).
     std::string type_topology_out_of_reach() const;
+    /// TopoOffsetTetMesh::check_types_reachable()'s twin (see it): after construction and at the
+    /// end of every turn.
+    void check_types_reachable(const std::string& when);
+    bool m_types_unreachable_warned = false;
     /// The patches from the input as it is now, called by construct_offset() before the march:
     /// TopoOffsetTetMesh::record_held_patches()'s twin.
     void record_held_patches();
