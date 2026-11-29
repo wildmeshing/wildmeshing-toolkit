@@ -1098,24 +1098,6 @@ public:
      * (0.027) of it, where the test expects the run to go on.
      */
     std::string type_topology_out_of_reach() const;
-    /**
-     * @brief Throws (warns once under throw_on_unreachable_level_set false) where
-     * type_topology_out_of_reach() finds the level set out of reach: right after construction and
-     * label growth (check_held_patches_reachable()), and at the end of every turn of the loop. The
-     * turns' check is the same condition on a finer mesh: a cell that straddles the bar after
-     * growth says nothing (it may stay out of the band), and the loop's splits decide it.
-     * MEASURED (sphere overlays, 2026-11-28, scratch logging at every turn): piece05_out at 0.25
-     * (the front's crossing of a held sphere stuck 8.8 front_conv inside, where a handle of the
-     * ambient passes through 6 cells spanning from deep inside to the bar) and prism_out_0.01D (the
-     * sphere's cap survives within the bar only under one input vertex) were silent after growth
-     * and fired at turn 1; 5 runs that converge (screw15_in, t100033_in, t126196_in at 0.25,
-     * piece23 in and out) were silent at every turn. About 1 s a turn on 300k cells. When it
-     * fires, check_level_set_reachable() is asked first: a held object the band would have to
-     * touch is the more specific reason (unreachable-level-set-throws-in-the-loop-2d, the box 0.25
-     * from p at 0.3: the types fired at an earlier turn than the settled one).
-     */
-    void check_types_reachable(const std::string& when);
-    bool m_types_unreachable_warned = false;
     /// The patches from the input as it is now (see check_held_patches_reachable()): called by
     /// construct_offset() before the march, when the faces are the input's and the tags are the
     /// input's (set_offset_tet_tags() retags the band, untrack_covered_boundaries() then drops
