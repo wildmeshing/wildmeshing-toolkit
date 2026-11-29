@@ -891,11 +891,6 @@ public:
     /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
     /// found, described.
     std::string held_patch_out_of_reach() const;
-    /// The level set out of reach without changing the types' topology, the other condition
-    /// check_held_patches_reachable() throws on: TopoOffsetTetMesh::type_topology_out_of_reach()'s
-    /// twin, with faces for cells (pieces by edge adjacency, the Euler characteristic V - E + F of
-    /// the closure).
-    std::string type_topology_out_of_reach() const;
     /// The patches from the input as it is now, called by construct_offset() before the march:
     /// TopoOffsetTetMesh::record_held_patches()'s twin.
     void record_held_patches();
