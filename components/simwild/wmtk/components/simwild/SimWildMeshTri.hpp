@@ -338,9 +338,22 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
+    /// As SimWildMesh::seal_connected_components, with triangles for tets.
     void seal_connected_components(
         const std::vector<CellTag>& tag_sets,
-        const std::vector<ConnectedComponent>& components);
+        const std::vector<ConnectedComponent>& components,
+        const std::string& op,
+        const CellTag& removed = {});
+
+    /// As SimWildMesh::seal_keep_manifold, with triangles for tets.
+    void seal_keep_manifold(
+        const std::vector<CellTag>& tag_sets,
+        const std::vector<SimpleBVH::BVH>& bvhs,
+        const std::vector<char>& original,
+        const CellTag& removed,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
 
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
@@ -404,8 +417,7 @@ private:
     // When set, split_adjust_position moves the new vertex to this function's zero on the edge,
     // by 20 bisection steps between the ends (which must have opposite signs); if that inverts a
     // child, the vertex goes back to the edge's midpoint. Set before split_edge(), cleared after,
-    // by seal_connected_components (tight_seal_topo, resolve_overlaps) and tight_seal_geom's
-    // march. m_edge_split_at takes precedence.
+    // by tight_seal_geom's march. m_edge_split_at takes precedence.
     std::function<double(const Vector2d&)> m_voronoi_split_fn = nullptr;
     // The vertex the calling thread's last split made, per thread as 3D's
     // SplitTagCache::v_new: every thread of the parallel split pass writes it, and the serial
@@ -461,20 +473,22 @@ private:
         size_t& n_failed) const;
     /// How many of `fids` have a vertex on the mesh's boundary, an edge with no face beyond it.
     size_t tight_seal_cells_on_boundary(const std::vector<size_t>& fids) const;
-    /// tight_seal_geom's fill of `components`, in 2D: as SimWildMesh::tight_seal_fill, with
-    /// faces for tets.
+    /// The fill of tight_seal_geom and seal_connected_components, in 2D: as
+    /// SimWildMesh::tight_seal_fill, with faces for tets.
     void tight_seal_fill(
         const std::vector<ConnectedComponent>& components,
         const std::vector<std::vector<size_t>>& components_colors,
         const std::vector<CellTag>& fill_tags,
         const std::vector<SimpleBVH::BVH>& color_bvhs,
         std::vector<char>& filled,
-        std::vector<CellTag>& tags_before);
-    /// tight_seal_geom's topology check, as SimWildMesh::tight_seal_topology_check, with faces
-    /// for tets and edges for faces (components through edges).
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+    /// The topology check after tight_seal_fill, as SimWildMesh::tight_seal_topology_check,
+    /// with faces for tets and edges for faces (components through edges).
     void tight_seal_topology_check(
         const std::vector<char>& filled,
-        const std::vector<CellTag>& tags_before) const;
+        const std::vector<CellTag>& tags_before,
+        const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a face is inverted, a filled
     /// face (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled faces,
     /// connected through edges, borders fewer than two colors (by color_of).

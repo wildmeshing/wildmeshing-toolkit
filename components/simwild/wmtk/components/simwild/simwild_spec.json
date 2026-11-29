@@ -621,7 +621,7 @@
     "pointer": "/tight_seal_tag_sets",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]."
+    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]. Each cell of a hole joins the set whose cells' boundary is nearer, as tight_seal_geom fills: the two distances are taken at the vertices and linear in each cell, the cells are cut where they are equal by exact edge splits, and each cell takes the side its corners share. Both regions stay manifold: where the cut would pinch one at a vertex (possible only at a vertex equally far from both), the filled cells around it take the sides that keep both manifold, after the edges from it to vertices on the other side are split at their midpoints; the operation throws if no choice of sides does."
   },
   {
     "pointer": "/tight_seal_tag_sets/*",
@@ -723,7 +723,7 @@
     "pointer": "/resolve_overlaps_tags",
     "type": "list",
     "default": [],
-    "doc": "Resolve intersections between tags by filling the areas with intersections with the nearest of the intersecting tags."
+    "doc": "Resolve intersections between tags by filling the areas with intersections with the nearest of the intersecting tags. The cells in both lose the tags of both expressions and are filled as tight_seal_topo fills a hole (see tight_seal_tag_sets), the regions kept manifold where they were before; the operation throws if one of the two has no cell outside the intersection, since its distance is then not defined."
   },
   {
     "pointer": "/resolve_overlaps_tags/*",
