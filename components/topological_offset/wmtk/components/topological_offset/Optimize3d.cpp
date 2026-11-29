@@ -6101,15 +6101,34 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
     const size_t idx = m_debug_seq++;
     append_frame_label(idx, label);
     if (m_offset_potential) {
-        // E's two parts at this frame (see global_energy()), one line per frame.
+        // E's two parts at this frame (see global_energy()), one line per frame. Each cell is
+        // evaluated on the mesh's threads (diagnostic_parallel_for()) and the sums are taken in
+        // get_tets() order on this thread, as energy_parts() does: the same additions in the same
+        // order whatever the thread count. MEASURED 2026-11-29, p70565 piece04 offset out by
+        // 0.25 dmax with held spheres overlaid, 8 threads: evaluated serially, this loop took
+        // 129 s per frame after construction and 968 s after the TetWild pass coarsened the band
+        // (30253 band cells, the slowest one 18 s), most of a 17-minute gap between frames; on
+        // the threads 16 s and 114 s, both sums bit-identical to the serial loop's in 6 frames.
+        const std::vector<Tuple> tets = get_tets();
+        std::vector<double> amips_k(tets.size(), 0.), vol_k(tets.size(), 0.);
+        std::vector<char> has_band(tets.size(), 0);
+        const bool surface = surface_energy();
+        diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t b, const size_t e) {
+            for (size_t k = b; k < e; ++k) {
+                const size_t tid = tets[k].tid(*this);
+                const auto vids = oriented_tet_vids(tid);
+                const double amips3 = get_quality(tets[k]);
+                amips_k[k] = amips3 >= MAX_ENERGY ? MAX_ENERGY
+                                                  : band_amips_weight() * vol_amips3(vids, amips3);
+                if (surface || !cell_is_offset_band(tid)) continue;
+                vol_k[k] = band_cell_term(vids);
+                has_band[k] = 1;
+            }
+        });
         double vol = 0., amips = 0.;
-        for (const Tuple& t : get_tets()) {
-            const size_t tid = t.tid(*this);
-            const auto vids = oriented_tet_vids(tid);
-            const double amips3 = get_quality(t);
-            amips +=
-                amips3 >= MAX_ENERGY ? MAX_ENERGY : band_amips_weight() * vol_amips3(vids, amips3);
-            if (!surface_energy() && cell_is_offset_band(tid)) vol += band_cell_term(vids);
+        for (size_t k = 0; k < tets.size(); ++k) {
+            amips += amips_k[k];
+            if (has_band[k]) vol += vol_k[k];
         }
         // EXPERIMENTAL_band_volume_rule "surface": the offset column is the face term.
         if (surface_energy()) vol = surface_term_total();
