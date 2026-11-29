@@ -497,8 +497,8 @@ void SimWildMeshTri::seal_keep_manifold(
     // instead. The non-manifold zeros joined by edges of filled triangles (a cluster: both ends of
     // an edge that is not manifold) are mended together: their filled triangles, in parts joined
     // through faces holding a zero of the cluster, each take one side, the one that leaves every
-    // zero of the cluster manifold and changes the fewest triangles; each edge from a zero of the
-    // cluster to a vertex outside it and not on its part's side is split at its midpoint, the one
+    // zero of the cluster and the midpoints below manifold and changes the fewest triangles; each
+    // edge from a zero of the cluster to a vertex outside it is split at its midpoint, the one
     // point of an edge that needs no parameter; and the triangles at the cluster's zeros take their
     // part's side. Every other triangle keeps its label, so a midpoint has one side on its zero's
     // end and the labels the edge had on the other. (Random seals of manifold regions on Delaunay
@@ -593,9 +593,87 @@ void SimWildMeshTri::seal_keep_manifold(
                 n_parts);
         }
 
+        // Each edge from a zero of the cluster to a vertex outside it is split at its midpoint,
+        // whatever side its part takes, so that the choice of sides is checked at the midpoints
+        // too: a midpoint has its zero's part's side on one half and the labels the edge had on
+        // the other, and two parts around one edge taking different sides can pinch it (review,
+        // 11-28).
+        std::set<std::pair<size_t, size_t>> to_split; // (zero, other end)
+        for (const auto& [fid, part] : part_of) {
+            for (const size_t v : oriented_tri_vids(fid)) {
+                if (in_cluster.count(v) == 0) {
+                    continue;
+                }
+                for (const size_t w : oriented_tri_vids(fid)) {
+                    if (w != v && in_cluster.count(w) == 0) {
+                        to_split.emplace(v, w);
+                    }
+                }
+            }
+        }
+        std::vector<size_t> to_check = cluster;
+        {
+            tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at};
+            std::unordered_set<size_t> unused;
+            std::vector<std::pair<size_t, size_t>> children;
+            for (const auto& [v, w] : to_split) {
+                // the parents' states first: a child may take its parent's id
+                std::map<size_t, std::pair<int, CellTag>> parents;
+                for (const size_t fid : get_incident_fids_for_edge(
+                         std::get<0>(tuple_from_edge(simplex::Edge(v, w).vertices())))) {
+                    const auto it = part_of.find(fid);
+                    parents[fid] = {
+                        it == part_of.end() ? -1 : it->second,
+                        is_filled(fid) ? tags_before[fid] : CellTag{}};
+                }
+                m_edge_split_at = EdgeSplitAt{v, Rational(0.5)};
+                const size_t mid =
+                    tight_seal_split_tracked(simplex::Edge(v, w), unused, filled, &children);
+                m_edge_split_at.reset();
+                if (mid == size_t(-1)) {
+                    log_and_throw_error(
+                        "{}: could not split the edge from the zero near ({}) to mend the tag "
+                        "regions there",
+                        op,
+                        m_vertex_attribute[v].m_posf.transpose());
+                }
+                midpoints.insert(mid);
+                to_check.push_back(mid);
+                ++n_split;
+                tags_before.resize(tri_capacity());
+                for (const auto& [parent, _] : parents) {
+                    part_of.erase(parent);
+                }
+                for (const auto& [parent, child] : children) {
+                    const auto& [part, before] = parents.at(parent);
+                    if (part >= 0) {
+                        part_of[child] = part;
+                    }
+                    if (filled[child]) {
+                        tags_before[child] = before;
+                    }
+                }
+            }
+        }
+        // the filled triangles at the zeros, which take their part's side; every other triangle
+        // keeps its label
+        std::map<size_t, int> at_zero;
+        for (const size_t v : cluster) {
+            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                if (const auto it = part_of.find(fid); it != part_of.end()) {
+                    at_zero.emplace(fid, it->second);
+                }
+            }
+        }
+
         // The side of each part: every assignment is tried; the valid one changing fewest
-        // triangles. Whole parts lose nothing: a part's link at the vertex is an arc of the circle
-        // around it, bordering at most one region at each end, and splitting it only adds ends.
+        // triangles. A part is taken whole. That has mended every tight_seal_topo seal tried,
+        // though a split of a part could in principle mend more (a part bordering one region in two
+        // arcs and the other in two, not alternating). Where it fails (random 3D resolve_overlaps,
+        // 11-28: 9 of 577 seals), a brute force over the overlap cells around the vertex found no
+        // labelling that keeps the vertex and its neighbours manifold (3 of 3 vertices checked):
+        // the two regions cross there. Neither parts per zero, nor parts cut where the fill's
+        // label changes, nor a search over single triangles did better.
         const auto tags_with = [&](const size_t fid, const int s) {
             CellTag tags = tags_before[fid];
             tags.insert(tag_set[s].begin(), tag_set[s].end());
@@ -606,7 +684,7 @@ void SimWildMeshTri::seal_keep_manifold(
         for (int assignment = 0; assignment < (1 << n_parts); ++assignment) {
             std::map<size_t, CellTag> with;
             size_t changes = 0;
-            for (const auto& [fid, part] : part_of) {
+            for (const auto& [fid, part] : at_zero) {
                 CellTag tags = tags_with(fid, (assignment >> part) & 1);
                 changes += tags != m_face_attribute[fid].tags ? 1 : 0;
                 with.emplace(fid, std::move(tags));
@@ -614,8 +692,8 @@ void SimWildMeshTri::seal_keep_manifold(
             if (changes >= best_changes) {
                 continue;
             }
-            if (std::all_of(cluster.begin(), cluster.end(), [&](const size_t v) {
-                    return manifold_or_was(v, &with);
+            if (std::all_of(to_check.begin(), to_check.end(), [&](const size_t x) {
+                    return manifold_or_was(x, &with);
                 })) {
                 best = assignment;
                 best_changes = changes;
@@ -624,82 +702,19 @@ void SimWildMeshTri::seal_keep_manifold(
         if (best < 0) {
             log_and_throw_error(
                 "{}: no side of each part of the filled triangles around the vertex near ({}) "
-                "keeps both tag regions manifold there",
+                "keeps "
+                "both tag regions manifold there",
                 op,
                 m_vertex_attribute[bad.front()].m_posf.transpose());
         }
-
-        // each edge from a zero to a vertex not on its part's side split at its midpoint
-        std::set<std::pair<size_t, size_t>> to_split; // (zero, other end)
-        for (const auto& [fid, part] : part_of) {
-            const int s = (best >> part) & 1;
-            for (const size_t v : oriented_tri_vids(fid)) {
-                if (in_cluster.count(v) == 0) {
-                    continue;
-                }
-                for (const size_t w : oriented_tri_vids(fid)) {
-                    if (w != v && in_cluster.count(w) == 0 && side(w) != s) {
-                        to_split.emplace(v, w);
-                    }
-                }
+        for (const auto& [fid, part] : at_zero) {
+            CellTag tags = tags_with(fid, (best >> part) & 1);
+            if (tags != m_face_attribute[fid].tags) {
+                m_face_attribute[fid].tags = std::move(tags);
+                ++n_relabelled;
             }
         }
-        tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at};
-        std::unordered_set<size_t> unused;
-        std::vector<std::pair<size_t, size_t>> children;
-        for (const auto& [v, w] : to_split) {
-            m_edge_split_at = EdgeSplitAt{v, Rational(0.5)};
-            // the parents' states first: a child may take its parent's id
-            std::map<size_t, std::pair<int, CellTag>> parents;
-            for (const size_t fid : get_incident_fids_for_edge(
-                     std::get<0>(tuple_from_edge(simplex::Edge(v, w).vertices())))) {
-                const auto it = part_of.find(fid);
-                parents[fid] = {
-                    it == part_of.end() ? -1 : it->second,
-                    is_filled(fid) ? tags_before[fid] : CellTag{}};
-            }
-            const size_t mid =
-                tight_seal_split_tracked(simplex::Edge(v, w), unused, filled, &children);
-            if (mid == size_t(-1)) {
-                log_and_throw_error(
-                    "{}: could not split the edge from the zero near ({}) to mend the tag "
-                    "regions there",
-                    op,
-                    m_vertex_attribute[v].m_posf.transpose());
-            }
-            m_edge_split_at.reset();
-            midpoints.insert(mid);
-            ++n_split;
-            tags_before.resize(tri_capacity());
-            for (const auto& [parent, _] : parents) {
-                part_of.erase(parent);
-            }
-            for (const auto& [parent, child] : children) {
-                const auto& [part, before] = parents.at(parent);
-                if (part >= 0) {
-                    part_of[child] = part;
-                }
-                if (filled[child]) {
-                    tags_before[child] = before;
-                }
-            }
-        }
-
-        // the triangles at the zeros take their part's side
-        for (const size_t v : cluster) {
-            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                const auto it = part_of.find(fid);
-                if (it == part_of.end()) {
-                    continue;
-                }
-                CellTag tags = tags_with(fid, (best >> it->second) & 1);
-                if (tags != m_face_attribute[fid].tags) {
-                    m_face_attribute[fid].tags = std::move(tags);
-                    ++n_relabelled;
-                }
-            }
-            repaired.insert(v);
-        }
+        repaired.insert(cluster.begin(), cluster.end());
         ++n_clusters;
     }
     if (n_clusters > 0) {
