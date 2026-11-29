@@ -342,6 +342,12 @@ void SimWildMesh::seal_connected_components(
     std::vector<CellTag> tags_before;
     tight_seal_fill(components, colors, tag_set, bvhs, filled, tags_before, op);
     seal_keep_manifold(tag_set, bvhs, original, removed, filled, tags_before, op);
+    // the per-tag check against the tags before the operation, the removed ones included
+    for (size_t id = 0; id < tags_before.size(); ++id) {
+        if (id < filled.size() && filled[id]) {
+            tags_before[id].insert(removed.begin(), removed.end());
+        }
+    }
     tight_seal_topology_check(filled, tags_before, op);
 }
 
@@ -392,12 +398,57 @@ void SimWildMesh::seal_keep_manifold(
             return set_includes(m_tet_attribute[id].tags, tag_set[k]);
         };
     };
-    // The edges at a vertex (of filled tets) not manifold in a region now but manifold before: a
-    // vertex already non-manifold before can still gain one, which the vertices alone would hide
-    // (random 3D seals, 11-28: the fill split a region around an edge at such a vertex, and the
-    // mending, blind to it, left a midpoint on that edge non-manifold).
+    // The groups, around v, of the tets in a region and of the others with the space outside the
+    // mesh, each joined through the faces at v.
+    const auto groups = [&](const size_t v, const wmtk::utils::CellTest& in) {
+        const std::vector<size_t> tets = get_one_ring_tids_for_vertex(v);
+        const size_t outside = size_t(-1);
+        std::map<size_t, size_t> root;
+        for (const size_t tid : tets) {
+            root[tid] = tid;
+        }
+        root[outside] = outside;
+        const auto find = [&](size_t x) {
+            while (root[x] != x) {
+                x = root[x] = root[root[x]];
+            }
+            return x;
+        };
+        for (const size_t tid : tets) {
+            for (int j = 0; j < 4; ++j) {
+                const Tuple f = tuple_from_face(tid, j);
+                const auto vs = get_face_vids(f);
+                if (std::find(vs.begin(), vs.end(), v) == vs.end()) {
+                    continue;
+                }
+                const auto opp = f.switch_tetrahedron(*this);
+                if (!opp) {
+                    if (!in(tid)) {
+                        root[find(tid)] = find(outside);
+                    }
+                } else if (in(opp->tid(*this)) == in(tid)) {
+                    root[find(tid)] = find(opp->tid(*this));
+                }
+            }
+        }
+        std::set<size_t> inside, others;
+        for (const size_t tid : tets) {
+            (in(tid) ? inside : others).insert(find(tid));
+        }
+        return std::array<size_t, 2>{{inside.size(), others.size()}};
+    };
+    // The far ends of the edges at v (of filled tets) not manifold in a region now but manifold
+    // before, and v itself if its groups grew in number: a vertex already non-manifold before can
+    // still gain a defect, which the vertices alone would hide (random 3D seals, 11-28: the fill
+    // split a region around an edge at such a vertex, and the mending, blind to it, left a
+    // midpoint on that edge non-manifold).
     const auto edges_made = [&](const size_t v, const size_t k, const wmtk::utils::CellTest& now) {
         std::vector<size_t> ends;
+        const auto g_now = groups(v, now);
+        const auto g_was = groups(v, region(k, true));
+        if (g_now[0] > g_was[0] || g_now[1] > g_was[1]) {
+            ends.push_back(v);
+        }
         std::set<size_t> others;
         for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
             if (!is_filled(tid)) {
@@ -457,7 +508,7 @@ void SimWildMesh::seal_keep_manifold(
         return out;
     };
     // Whether v is manifold in both regions, with the tags `with`, or was not before the operation
-    // and holds no edge made non-manifold.
+    // and gained no defect.
     const auto manifold_or_was = [&](const size_t v, const std::map<size_t, CellTag>* with) {
         const Tuple t = tuple_from_vertex(v);
         for (size_t k = 0; k < 2; ++k) {
@@ -578,10 +629,12 @@ void SimWildMesh::seal_keep_manifold(
         }
 
         // The side of each part: every assignment is tried; the valid one changing fewest tets.
-        // Whole parts lose nothing: if neither side works for a part, the part's link at the
-        // vertex (a disk on the sphere around it) borders one region in two or more arcs and the
-        // other in two or more, alternating, so a split of it would need two crossing strips, one
-        // joining each region's arcs.
+        // A part is taken whole, which has mended every tight_seal_topo seal tried; it is not
+        // always enough. Where a part borders one region in two arcs and the other in two, and
+        // the arcs do not alternate, only a split of it can mend the vertex (random 3D
+        // resolve_overlaps, 11-28: 4 of 289 seals threw here; at 2 of the 3 vertices checked, a
+        // labelling of the cells existed). Neither parts per zero, nor parts cut where the fill's
+        // label changes, did better: they threw on 5 of 283 3D tight_seal_topo seals.
         const auto tags_with = [&](const size_t tid, const int s) {
             CellTag tags = tags_before[tid];
             tags.insert(tag_set[s].begin(), tag_set[s].end());
@@ -609,9 +662,8 @@ void SimWildMesh::seal_keep_manifold(
         }
         if (best < 0) {
             log_and_throw_error(
-                "{}: no side of the filled tets at the vertex near ({}) keeps both tag regions "
-                "manifold there: around it the filled tets border each region in two places, "
-                "alternating",
+                "{}: no side of each part of the filled tets around the vertex near ({}) keeps "
+                "both tag regions manifold there",
                 op,
                 m_vertex_attribute[bad.front()].m_posf.transpose());
         }

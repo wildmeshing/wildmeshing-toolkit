@@ -336,6 +336,12 @@ void SimWildMeshTri::seal_connected_components(
     std::vector<CellTag> tags_before;
     tight_seal_fill(components, colors, tag_set, bvhs, filled, tags_before, op);
     seal_keep_manifold(tag_set, bvhs, original, removed, filled, tags_before, op);
+    // the per-tag check against the tags before the operation, the removed ones included
+    for (size_t id = 0; id < tags_before.size(); ++id) {
+        if (id < filled.size() && filled[id]) {
+            tags_before[id].insert(removed.begin(), removed.end());
+        }
+    }
     tight_seal_topology_check(filled, tags_before, op);
 }
 
@@ -617,8 +623,8 @@ void SimWildMeshTri::seal_keep_manifold(
         }
         if (best < 0) {
             log_and_throw_error(
-                "{}: no side of the filled triangles at the vertex near ({}) keeps both tag "
-                "regions manifold there",
+                "{}: no side of each part of the filled triangles around the vertex near ({}) "
+                "keeps both tag regions manifold there",
                 op,
                 m_vertex_attribute[bad.front()].m_posf.transpose());
         }

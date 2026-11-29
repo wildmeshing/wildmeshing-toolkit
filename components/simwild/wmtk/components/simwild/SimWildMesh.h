@@ -586,8 +586,9 @@ public:
         double threshold = std::numeric_limits<double>::infinity());
 
     /// Fills each of `components` with the two tag sets `tag_sets` by tight_seal_fill, each tet
-    /// taking the set whose tets' boundary is nearer (the distances linear in each tet), and
-    /// throws if a tag region it grew is left non-manifold at a vertex or an edge
+    /// taking the set whose tets' boundary is nearer (the distances linear in each tet), then
+    /// mends the vertices the fill left non-manifold in a region (seal_keep_manifold, which
+    /// throws if it cannot), then warns per tag as tight_seal_geom does
     /// (tight_seal_topology_check). `op`: the calling operation, for the log; `removed`: the tags
     /// the caller took off the components' tets before (resolve_overlaps), part of the regions
     /// before the operation.
@@ -598,11 +599,12 @@ public:
         const CellTag& removed = {});
 
     /// After seal_connected_components' fill: mends each vertex the fill left non-manifold in
-    /// region tag_sets[0] or tag_sets[1] (the tets including all of the set) and throws if one is
-    /// left. Such a vertex is an original vertex (`original`) where the two distances (to the
-    /// boundaries in `bvhs`) are equal; the filled tets around it take sides chosen for the
-    /// regions' topology, after the edges to vertices on the other side are split at their
-    /// midpoints. filled and tags_before as the fill leaves them, kept through the splits.
+    /// region tag_sets[0] or tag_sets[1] (the tets including all of the set; before the operation,
+    /// with the `removed` tags on the filled tets), and throws if one is left. Such a vertex is an
+    /// original vertex (`original`) where the two distances (to the boundaries in `bvhs`) are
+    /// equal; the filled tets around such vertices take, part by part, the sides that keep both
+    /// regions manifold, after the edges from them to vertices on the other side are split at
+    /// their midpoints. filled and tags_before as the fill leaves them, kept through the splits.
     void seal_keep_manifold(
         const std::vector<CellTag>& tag_sets,
         const std::vector<SimpleBVH::BVH>& bvhs,
