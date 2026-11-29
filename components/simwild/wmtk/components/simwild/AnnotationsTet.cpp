@@ -629,12 +629,13 @@ void SimWildMesh::seal_keep_manifold(
         }
 
         // The side of each part: every assignment is tried; the valid one changing fewest tets.
-        // A part is taken whole, which has mended every tight_seal_topo seal tried; it is not
-        // always enough. Where a part borders one region in two arcs and the other in two, and
-        // the arcs do not alternate, only a split of it can mend the vertex (random 3D
-        // resolve_overlaps, 11-28: 4 of 289 seals threw here; at 2 of the 3 vertices checked, a
-        // labelling of the cells existed). Neither parts per zero, nor parts cut where the fill's
-        // label changes, did better: they threw on 5 of 283 3D tight_seal_topo seals.
+        // A part is taken whole. That has mended every tight_seal_topo seal tried, though a split
+        // of a part could in principle mend more (a part bordering one region in two arcs and
+        // the other in two, not alternating). Where it fails (random 3D resolve_overlaps, 11-28:
+        // 9 of 577 seals), a brute force over the overlap cells around the vertex found no
+        // labelling that keeps the vertex and its neighbours manifold (3 of 3 vertices checked):
+        // the two regions cross there. Neither parts per zero, nor parts cut where the fill's
+        // label changes, nor a search over single tets did better.
         const auto tags_with = [&](const size_t tid, const int s) {
             CellTag tags = tags_before[tid];
             tags.insert(tag_set[s].begin(), tag_set[s].end());
