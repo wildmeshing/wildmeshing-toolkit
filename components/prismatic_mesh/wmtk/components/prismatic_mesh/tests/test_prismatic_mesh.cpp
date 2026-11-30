@@ -1,6 +1,7 @@
 #include <mshio/mshio.h>
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <chrono>
 #include <fstream>
 #include <wmtk/components/prismatic_mesh/junction_protection.hpp>
