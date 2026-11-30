@@ -97,6 +97,14 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                                : !envelope_selector.is_null()
                                    ? &component_io.mesh(envelope_selector)
                                    : nullptr;
+    // Exact positions are read on the tagged mesh alone (io::takes_exact_positions()): an envelope
+    // is read for its V, and none of simwild, topological_offset and manifold_extraction writes
+    // them on one. Refused rather than dropped.
+    if (component_io.memory() && envelope) {
+        io::refuse_exact_positions(
+            *envelope,
+            "topological_offset's envelope '" + envelope_selector.get<std::string>() + "'");
+    }
 
     // read input data, init params from bounding box
     InputData input_data = component_io.memory()

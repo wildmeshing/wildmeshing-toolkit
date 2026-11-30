@@ -13,6 +13,27 @@
 #include <wmtk/utils/resolve_path.hpp>
 
 namespace wmtk::io {
+// Exact vertex positions (MeshData::V_exact, Python's V_rational) pass only between simwild,
+// topological_offset and manifold_extraction, on the tagged mesh each reads (simwild's
+// read_mesh_data()): the only mesh any of them returns them on. Every other reader of a mesh
+// takes its V alone, so it refuses a mesh that has them rather than drop them without a word.
+inline bool takes_exact_positions(const std::string& component)
+{
+    return component == "simwild" || component == "topological_offset" ||
+           component == "manifold_extraction";
+}
+// Throws if `mesh` has exact vertex positions; `what` names it, e.g. "tetwild's input mesh 'm'".
+inline void refuse_exact_positions(const MeshData& mesh, const std::string& what)
+{
+    if (mesh.V_exact.empty()) return;
+    log_and_throw_error(
+        "{} has exact vertex positions (V_rational) on {} vertices: only simwild, "
+        "topological_offset and manifold_extraction take them, on their tagged mesh input. Pass "
+        "the mesh through one of them first; a result whose vertices are all rounded has none",
+        what,
+        mesh.V_exact.rows.size());
+}
+
 // Per-call state; no global mesh store, temporary files, or thread-local dispatch.
 class ComponentIO
 {
@@ -330,6 +351,12 @@ public:
     void prepare(nlohmann::json& j, const std::string& component) const
     {
         if (!memory()) return;
+        // Every mesh of the call, first thing: a component outside the three would drop exact
+        // positions (takes_exact_positions()), so it refuses them before reading anything.
+        if (!takes_exact_positions(component)) {
+            for (const auto& [name, data] : *inputs)
+                refuse_exact_positions(data, component + "'s input mesh '" + name + "'");
+        }
         if ((component == "simwild" || component == "tetwild" || component == "triwild") &&
             j.contains("input") && j["input"].is_string())
             j["input"] = nlohmann::json::array({j["input"]});

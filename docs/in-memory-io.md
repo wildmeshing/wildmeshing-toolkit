@@ -71,8 +71,8 @@ The dictionary mirrors the C++ data structure:
   `fractions.Fraction` (2D: third coordinate 0). Every other vertex is exactly its row of `V`.
   Input values may also be integers, floats or `"p/q"` strings, anything `Fraction()` takes.
 
-simwild's tag operations (tight_seal_geom among them) and manifold_extraction can end with such
-vertices: the run logs an error (`Not all vertices rounded!`), returns their exact positions in
+simwild's tag operations (tight_seal_geom among them), topological_offset and manifold_extraction
+can end with such vertices: the run logs an error (`Not all vertices rounded!`), returns their exact positions in
 `V_rational` and raises `wildmeshing.UnroundedVerticesWarning`; with `throw_on_fail` it throws
 instead. `V` then holds their rounding only, in which cells can be degenerate or inverted, so the
 result is guaranteed valid only as the input of a following memory call, mesh and `V_rational`
@@ -80,6 +80,17 @@ together: simwild (remeshing included), topological_offset and manifold_extracti
 exact positions, and remeshing rounds them. Neither `V` alone nor a file written from it (`.msh`
 holds no rationals; `write_mesh`, and `save` through it, warn) is guaranteed valid. On the file
 route the components log the same error, and the Python file call warns too.
+
+Only simwild, topological_offset and manifold_extraction take `V_rational`, and only on the mesh
+they remesh or offset (their tagged mesh `input`): the one mesh any of them returns it on.
+Anywhere else it is refused rather than dropped. Every other component (tetwild, triwild,
+isotropic_remeshing, qslim, shortest_edge_collapse, c1_simplification, prismatic_mesh and
+tracking) throws if any mesh of the call carries it; so do simwild's surface, curve and point
+inputs and the `envelope` of all three, which are read for their `V` alone. Two readers take a
+mesh with it and read its `V`, with a logged warning: simwild's `sizing_mesh` (a target length is
+approximate) and `VolumeTracking` (its input mesh is typically simwild's `history_input`, the
+embedding before optimization, exact wherever the input surfaces cross). Pass such a mesh through
+one of the three first; a result whose vertices are all rounded has no `V_rational`.
 
 For example, overlapping region memberships are represented as:
 

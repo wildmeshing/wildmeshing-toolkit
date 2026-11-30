@@ -15,6 +15,7 @@
 #include <utility>
 #include <wmtk/MeshData.hpp>
 #include <wmtk/envelope/Envelope.hpp>
+#include <wmtk/io/ComponentIO.hpp>
 #include <wmtk/io/mesh_io.hpp>
 #include <wmtk/io/tagged_mesh_data.hpp>
 #ifdef WMTK_TEST_qslim
@@ -4030,3 +4031,42 @@ TEST_CASE(
         {{"input", "m"}, {"max_iterations", 2}, {"num_threads", 1}});
 }
 #endif
+
+TEST_CASE(
+    "Only simwild, topological_offset and manifold_extraction take exact positions",
+    "[component_io][rational]")
+{
+    // Every mesh of a call is checked in prepare(), before a component reads anything: any other
+    // component would read V alone and drop the exact positions without a word.
+    MeshData exact = triangle();
+    exact.V_exact.rows = {0};
+    exact.V_exact.values = {"1/3", "0", "0"};
+    MeshMap inputs{{"clean", triangle()}, {"m", exact}};
+    const io::ComponentIO component_io(&inputs);
+    for (const std::string component :
+         {"tetwild",
+          "triwild",
+          "qslim",
+          "isotropic_remeshing",
+          "shortest_edge_collapse",
+          "c1_simplification",
+          "prismatic_mesh",
+          "tracking"}) {
+        nlohmann::json j = nlohmann::json::object();
+        REQUIRE_THROWS_WITH(
+            component_io.prepare(j, component),
+            Catch::Matchers::ContainsSubstring(
+                component + "'s input mesh 'm' has exact vertex positions"));
+    }
+    for (const std::string component : {"simwild", "topological_offset", "manifold_extraction"}) {
+        nlohmann::json j = nlohmann::json::object();
+        REQUIRE_NOTHROW(component_io.prepare(j, component));
+    }
+    // Without exact positions every component goes on, and the file route checks nothing.
+    MeshMap plain{{"m", triangle()}};
+    const io::ComponentIO plain_io(&plain);
+    nlohmann::json j = nlohmann::json::object();
+    REQUIRE_NOTHROW(plain_io.prepare(j, "tetwild"));
+    const io::ComponentIO file_io;
+    REQUIRE_NOTHROW(file_io.prepare(j, "tetwild"));
+}
