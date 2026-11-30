@@ -6070,26 +6070,26 @@ std::string TopoOffsetTriMesh::held_patch_out_of_reach() const
     const double pad = 1e-9 * std::max((hi - lo).norm(), 1e-300);
     const double eps = m_envelope_eps;
     const auto patches_near = [&](const Vector2d& c) {
-        std::map<size_t, double> near;
+        std::map<size_t, double> near_patches; // not `near`: <windows.h> defines it empty
         std::vector<int64_t> listed;
         const Vector2d r = Vector2d::Constant(2. * eps + pad);
         const Vector2d box_lo = c - r, box_hi = c + r;
         patches.primitives_in_box(box_lo, box_hi, listed);
         for (const int64_t t : listed) {
             const double d = patches.primitive_distance(t, c);
-            const auto [it, fresh] = near.emplace(seg_patch[size_t(t)], d);
+            const auto [it, fresh] = near_patches.emplace(seg_patch[size_t(t)], d);
             if (!fresh) it->second = std::min(it->second, d);
         }
-        return near;
+        return near_patches;
     };
     // THE GUARD, as in 3D: c (an edge's midpoint) is on patch p iff p is the nearest patch of
     // `key` (any: null), within eps of c, and every other patch of that key is more than 2 eps
     // from c; otherwise on none, and its piece is skipped.
     const auto patch_at = [&](const Vector2d& c, const std::string* key) -> long {
-        const std::map<size_t, double> near = patches_near(c);
+        const std::map<size_t, double> near_patches = patches_near(c);
         long best = -1;
         double best_d = inf;
-        for (const auto& [p, d] : near) {
+        for (const auto& [p, d] : near_patches) {
             if (key && m_held_patches[p].key != *key) continue;
             if (d < best_d) {
                 best = long(p);
@@ -6097,7 +6097,7 @@ std::string TopoOffsetTriMesh::held_patch_out_of_reach() const
             }
         }
         if (best < 0 || !(best_d <= eps)) return -1;
-        for (const auto& [p, d] : near) {
+        for (const auto& [p, d] : near_patches) {
             if (long(p) == best || (key && m_held_patches[p].key != *key)) continue;
             if (!(d > 2. * eps)) return -1;
         }
@@ -6238,9 +6238,9 @@ std::string TopoOffsetTriMesh::held_patch_out_of_reach() const
             return (c.array() >= plo.array()).all() && (c.array() <= phi.array()).all();
         };
         const auto within = [&](const Vector2d& c, const double r) {
-            const std::map<size_t, double> near = patches_near(c);
-            const auto it = near.find(p);
-            return it != near.end() && !(it->second > r);
+            const std::map<size_t, double> near_patches = patches_near(c);
+            const auto it = near_patches.find(p);
+            return it != near_patches.end() && !(it->second > r);
         };
         bool open = false, held = false;
         for (const Tuple& e : get_edges()) {

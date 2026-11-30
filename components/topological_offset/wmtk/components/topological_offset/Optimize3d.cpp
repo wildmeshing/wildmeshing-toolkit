@@ -7399,17 +7399,17 @@ std::string TopoOffsetTetMesh::held_patch_out_of_reach() const
     // Per patch within 2 eps of c, its distance from c: a triangle that near meets c's box grown
     // by 2 eps, padded for rounding, so every such patch is listed.
     const auto patches_near = [&](const Vector3d& c) {
-        std::map<size_t, double> near;
+        std::map<size_t, double> near_patches; // not `near`: <windows.h> defines it empty
         std::vector<int64_t> listed;
         const Vector3d r = Vector3d::Constant(2. * eps + pad);
         const Vector3d box_lo = c - r, box_hi = c + r;
         patches.primitives_in_box(box_lo, box_hi, listed);
         for (const int64_t t : listed) {
             const double d = patches.primitive_distance(t, c);
-            const auto [it, fresh] = near.emplace(tri_patch[size_t(t)], d);
+            const auto [it, fresh] = near_patches.emplace(tri_patch[size_t(t)], d);
             if (!fresh) it->second = std::min(it->second, d);
         }
-        return near;
+        return near_patches;
     };
     // THE GUARD: point c (a face's centroid) is on patch p iff p is the nearest patch of `key`
     // (of any key: null), within the envelope size eps of c, and every other patch of that key
@@ -7418,10 +7418,10 @@ std::string TopoOffsetTetMesh::held_patch_out_of_reach() const
     // means c is near the curve where two patches meet, or the two run that close, and which one
     // c is on is not decided by geometry: such a face, and its whole piece, is skipped (no fire).
     const auto patch_at = [&](const Vector3d& c, const std::string* key) -> long {
-        const std::map<size_t, double> near = patches_near(c);
+        const std::map<size_t, double> near_patches = patches_near(c);
         long best = -1;
         double best_d = inf;
-        for (const auto& [p, d] : near) {
+        for (const auto& [p, d] : near_patches) {
             if (key && m_held_patches[p].key != *key) continue;
             if (d < best_d) {
                 best = long(p);
@@ -7429,7 +7429,7 @@ std::string TopoOffsetTetMesh::held_patch_out_of_reach() const
             }
         }
         if (best < 0 || !(best_d <= eps)) return -1;
-        for (const auto& [p, d] : near) {
+        for (const auto& [p, d] : near_patches) {
             if (long(p) == best || (key && m_held_patches[p].key != *key)) continue;
             if (!(d > 2. * eps)) return -1;
         }
@@ -7589,9 +7589,9 @@ std::string TopoOffsetTetMesh::held_patch_out_of_reach() const
             return (c.array() >= plo.array()).all() && (c.array() <= phi.array()).all();
         };
         const auto within = [&](const Vector3d& c, const double r) {
-            const std::map<size_t, double> near = patches_near(c);
-            const auto it = near.find(p);
-            return it != near.end() && !(it->second > r);
+            const std::map<size_t, double> near_patches = patches_near(c);
+            const auto it = near_patches.find(p);
+            return it != near_patches.end() && !(it->second > r);
         };
         // Covered: no face with no band cell on either side within 2 eps of the patch, held or
         // not (a face the band left after covering it may have been untracked), and some face
