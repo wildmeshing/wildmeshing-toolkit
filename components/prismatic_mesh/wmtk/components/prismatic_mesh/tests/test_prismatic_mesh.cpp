@@ -85,6 +85,7 @@ TEST_CASE("rod joint quality options are read when shell quality improvement is 
     File file(fixture);
     File output("");
     nlohmann::json options = {
+        {"application", "prismatic_mesh"},
         {"input", file.path.string()},
         {"output", output.path.string()},
         {"iterations", 0},
