@@ -800,7 +800,8 @@ void SimWildMesh::seal_keep_manifold(
         }
         std::vector<size_t> to_check = cluster;
         {
-            tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at};
+            tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{
+                m_edge_split_at.local()};
             std::unordered_set<size_t> unused;
             std::vector<std::pair<size_t, size_t>> children;
             for (const auto& [v, w] : to_split) {
@@ -815,10 +816,10 @@ void SimWildMesh::seal_keep_manifold(
                         tid < cell_label.size() ? cell_label[tid] : -1,
                         tid < cell_component.size() ? cell_component[tid] : -1};
                 }
-                m_edge_split_at = EdgeSplitAt{v, Rational(0.5)};
+                m_edge_split_at.local() = EdgeSplitAt{v, Rational(0.5)};
                 const size_t mid =
                     tight_seal_split_tracked(simplex::Edge(v, w), unused, filled, &children);
-                m_edge_split_at.reset();
+                m_edge_split_at.local().reset();
                 if (mid == size_t(-1)) {
                     log_and_throw_error(
                         "{}: could not split the edge from the zero near ({}) to mend the tag "

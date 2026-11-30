@@ -166,8 +166,15 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
                         "${PROJECT_SOURCE_DIR}/tests/python/test_pipeline.py"
                         "${PROJECT_SOURCE_DIR}/tests/python/test_gui.py"
                         "${PROJECT_SOURCE_DIR}/tests/python/test_viewer.py")
+            # Exact positions (V_rational) between the memory calls: who takes them, who
+            # refuses them, and the chains that hand them on.
+            add_test(
+                NAME python_v_rational
+                COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                        "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                        "${PROJECT_SOURCE_DIR}/tests/python/test_v_rational.py")
         else()
-            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline is not registered")
+            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline and python_v_rational are not registered")
         endif()
     else()
         message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io and python_tracking are not registered")
