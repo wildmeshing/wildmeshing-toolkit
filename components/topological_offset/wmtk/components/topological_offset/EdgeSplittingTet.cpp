@@ -175,6 +175,8 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
     // the tolerance, and to the midpoint when the trace leaves the edge.
     if (m_edge_split_mode == EdgeSplitMode::Midpoint) {
         p_new = (p1 + p2) / 2.0;
+        cache.split_from = cache.v1_id;
+        cache.split_fraction = Rational(0.5);
     } else if (m_edge_split_mode == EdgeSplitMode::SphereTrace) {
         const bool in1 = m_vertex_extra[cache.v1_id].label != 0;
         const bool in2 = m_vertex_extra[cache.v2_id].label != 0;
@@ -186,8 +188,9 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
         const size_t k =
             in1 ? edge_entry(cache.v1_id, cache.v2_id) : edge_entry(cache.v2_id, cache.v1_id);
         if (in1 != in2 && k < m_construction_traced.size() && m_construction_traced[k]) {
-            on_level = in1 ? edge_split_sphere_trace(k, p1, p2, p_new, steps)
-                           : edge_split_sphere_trace(k, p2, p1, p_new, steps);
+            on_level = in1 ? edge_split_sphere_trace(k, p1, p2, p_new, steps, cache.split_fraction)
+                           : edge_split_sphere_trace(k, p2, p1, p_new, steps, cache.split_fraction);
+            if (on_level) cache.split_from = in1 ? cache.v1_id : cache.v2_id;
         }
         m_marching_trace_steps += steps;
         m_marching_trace_steps_max = std::max(m_marching_trace_steps_max, steps);
@@ -195,6 +198,8 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
             ++m_marching_root_splits;
         } else {
             p_new = (p1 + p2) / 2.0;
+            cache.split_from = cache.v1_id;
+            cache.split_fraction = Rational(0.5);
             ++m_marching_midpoint_splits;
         }
     } else {
@@ -278,7 +283,8 @@ bool TopoOffsetTetMesh::edge_split_sphere_trace(
     const Vector3d& p_in,
     const Vector3d& p_out,
     Vector3d& p_new,
-    size_t& steps) const
+    size_t& steps,
+    Rational& fraction) const
 {
     // The march's entry k: its distance (offset_distance()) to its traced distance.
     return sphere_trace_on_edge(
@@ -287,7 +293,8 @@ bool TopoOffsetTetMesh::edge_split_sphere_trace(
         p_in,
         p_out,
         p_new,
-        steps);
+        steps,
+        fraction);
 }
 
 bool TopoOffsetTetMesh::sphere_trace_on_edge(
@@ -296,7 +303,8 @@ bool TopoOffsetTetMesh::sphere_trace_on_edge(
     const Vector3d& p_in,
     const Vector3d& p_out,
     Vector3d& p_new,
-    size_t& steps) const
+    size_t& steps,
+    Rational& fraction) const
 {
     // Sphere tracing to D on d (the march: entry k's target_distance, or the construction_mode
     // fallback, on the distance to entry k's complex; label growth: a piece's target on the
@@ -318,6 +326,7 @@ bool TopoOffsetTetMesh::sphere_trace_on_edge(
         ++steps;
         if (std::abs(d - D) <= tol) {
             p_new = p;
+            fraction = Rational(t) / Rational(L);
             return true;
         }
         t += D - d;
@@ -364,20 +373,20 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
 
     const std::vector<Tuple> locs = get_one_ring_tets_for_vertex(t);
 
-    /// check inversion & rounding
-    set_vertex_position(
-        v_id,
-        (m_vertex_attribute[v1_id].m_posf + m_vertex_attribute[v2_id].m_posf) / 2);
-
-    for (const Tuple& tt : locs) {
-        if (is_inverted(tt)) {
-            return false;
-        }
-    }
-
     // vertex attribute
     m_vertex_extra[v_id] = cache.new_v_extra;
-    set_vertex_position(v_id, cache.new_v_pos);
+    // At the double point marching_split_edge_before() computed if it inverts no child, else at
+    // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
+    // handed on in V_rational can make the double one invert a child. Until 2026-11-25 the split
+    // was refused when the double MIDPOINT inverted a child, whatever point the trace found, and
+    // the march threw.
+    place_split_vertex_at(
+        v_id,
+        cache.split_from,
+        cache.split_from == v1_id ? v2_id : v1_id,
+        cache.split_fraction,
+        locs,
+        &cache.new_v_pos);
     m_vertex_extra[v_id].m_is_on_region = cache.is_edge_on_region;
     m_vertex_attribute[v_id].on_bbox_faces = wmtk::set_intersection(
         m_vertex_attribute[v1_id].on_bbox_faces,
@@ -587,12 +596,24 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
     size_t v3_id = cache.v3_id;
     std::array<size_t, 3> splitf_vids = {{v1_id, v2_id, v3_id}};
 
-    // new_vertex
-    set_vertex_position(
-        v_id,
-        (m_vertex_attribute[v1_id].m_posf + m_vertex_attribute[v2_id].m_posf +
-         m_vertex_attribute[v3_id].m_posf) /
-            3);
+    // new_vertex: at the double centroid of the corners' m_posf if it inverts no child, else at
+    // the face's exact centroid, un-rounded (place_split_vertex()), as the march places its edge
+    // splits. The exact centroid is inside the face, so it inverts no child of either tet; the
+    // double one can, next to a corner handed on in V_rational, and the embedding then refused
+    // the split and the run threw.
+    {
+        const Vector3d posf = (m_vertex_attribute[v1_id].m_posf + m_vertex_attribute[v2_id].m_posf +
+                               m_vertex_attribute[v3_id].m_posf) /
+                              3;
+        const Vector3r exact = (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos() +
+                                m_vertex_attribute[v3_id].pos()) /
+                               3;
+        place_split_vertex(
+            v_id,
+            exact,
+            get_one_ring_tets_for_vertex(t.switch_vertex(*this)),
+            &posf);
+    }
     m_vertex_extra[v_id].label = cache.splitf_label;
     // The sizing field at the centroid, as marching_split_edge_after() carries it along an edge.
     m_vertex_attribute[v_id].m_sizing_scalar =
@@ -739,12 +760,21 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
     // As in split_face_after().
     const size_t v_id = t.switch_vertex(*this).vid(*this);
 
-    // new vertex
-    set_vertex_position(
-        v_id,
-        (m_vertex_attribute[cache.v_ids[0]].m_posf + m_vertex_attribute[cache.v_ids[1]].m_posf +
-         m_vertex_attribute[cache.v_ids[2]].m_posf + m_vertex_attribute[cache.v_ids[3]].m_posf) /
-            4);
+    // new vertex: at the double centroid if it inverts no child, else at the exact centroid,
+    // un-rounded, as split_face_after() places its vertex.
+    {
+        const auto& VA = m_vertex_attribute;
+        const auto& c = cache.v_ids;
+        const Vector3d posf =
+            (VA[c[0]].m_posf + VA[c[1]].m_posf + VA[c[2]].m_posf + VA[c[3]].m_posf) / 4;
+        const Vector3r exact =
+            (VA[c[0]].pos() + VA[c[1]].pos() + VA[c[2]].pos() + VA[c[3]].pos()) / 4;
+        place_split_vertex(
+            v_id,
+            exact,
+            get_one_ring_tets_for_vertex(t.switch_vertex(*this)),
+            &posf);
+    }
     m_vertex_extra[v_id].label = tet_label;
     // The sizing field at the centroid, as marching_split_edge_after() carries it along an edge.
     m_vertex_attribute[v_id].m_sizing_scalar =
@@ -864,36 +894,12 @@ void TopoOffsetTetMesh::edge_label_assign(
 
 void TopoOffsetTetMesh::close_labels(const std::vector<size_t>& tids)
 {
-    // An In entry's complex, its selection's boundary, has no cell to close a face from: a face
-    // between a band cell of an In entry and a cell outside that entry's selection that is no
-    // band cell (or the outside of the mesh) is that boundary, label 1, as label_input_complex()
-    // labelled it. A face an operation makes there -- a flip on it, a piece of a split -- takes it
-    // here, and its edges and corners with it; from its cells alone it would take the band's 2,
-    // and its corners would read as off the input, its faces as the front. Cells off the band
-    // keep their own tags, so the selection reads them. MEASURED before (one box inward at 0.1,
-    // optimize_construction on, one turn): 7 input vertices on the box's edges and corner flagged
-    // on the front and pulled off it by up to 0.042, against an envelope of 0.0035.
-    bool any_in = false;
-    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k)
-        any_in = any_in || m_offset_params.direction(k) == Parameters::Offset::Direction::In;
-    const auto in_boundary = [&](const Tuple& f) {
-        const size_t t0 = f.tid(*this);
-        const std::optional<Tuple> o = f.switch_tetrahedron(*this);
-        const size_t t1 = o ? o->tid(*this) : size_t(-1);
-        const int l0 = m_tet_attribute[t0].label, l1 = o ? m_tet_attribute[t1].label : 0;
-        if ((l0 == 2) == (l1 == 2) || l0 == 1 || l1 == 1) return false;
-        const size_t band = l0 == 2 ? t0 : t1;
-        const size_t k = band_cell_entry(band);
-        if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) return false;
-        return !o || !cell_in_selection(k, l0 == 2 ? t1 : t0);
-    };
     for (const size_t tid : tids) {
         const int lt = m_tet_attribute[tid].label;
         for (int j = 0; j < 4; ++j) {
             const Tuple f = tuple_from_face(tid, j);
             int& lf = m_face_extra[f.fid(*this)].label;
             lf = closed_label(lf, lt);
-            if (any_in && lf != 1 && in_boundary(f)) lf = 1;
             // The face's three edges, as label_input_complex() walks them.
             for (const Tuple& e :
                  {f, f.switch_edge(*this), f.switch_vertex(*this).switch_edge(*this)}) {
