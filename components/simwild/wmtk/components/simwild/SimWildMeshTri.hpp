@@ -315,13 +315,15 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a tag.
+     * @brief Compute the boundary of a set of triangles: their edges shared with a triangle
+     * outside it (edges on the mesh boundary are left out).
      *
-     * @param tag A set of tags that must be present in a triangle for being considered as tagged.
-     * @param V Vertices of the tag boundary.
-     * @param E Edges of the tag boundary.
+     * @param in_set Whether a triangle (by id) is in the set.
+     * @param V Vertices of the boundary.
+     * @param E Edges of the boundary.
      */
-    void compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& E) const;
+    void compute_tag_boundary(const std::function<bool(size_t)>& in_set, MatrixXd& V, MatrixXi& E)
+        const;
 
     /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values, and
@@ -345,14 +347,29 @@ public:
         const std::string& op,
         const CellTag& removed = {});
 
+    /// As SimWildMesh::march_labels, with triangles for tets.
+    void march_labels(
+        const std::vector<ConnectedComponent>& domain,
+        const std::vector<std::vector<size_t>>& labels,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, const CellTag&)>& in_region,
+        const CellTag& removed,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+
     /// As SimWildMesh::seal_keep_manifold, with triangles for tets.
     void seal_keep_manifold(
-        const std::vector<CellTag>& tag_sets,
-        const std::vector<SimpleBVH::BVH>& bvhs,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, const CellTag&)>& in_region,
+        const std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
         const std::vector<char>& original,
         const CellTag& removed,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
+        std::vector<int>& cell_label,
+        std::vector<int>& cell_component,
         const std::string& op);
 
     void tight_seal_topo(
@@ -392,7 +409,12 @@ public:
      * where the distances to two of its colors, linear in each of its faces, are equal, until the
      * corners of each face share a nearest color; each face gets that color's tags,
      * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill;
-     * tight seal v2 note, section 4.2). No topology is checked.
+     * tight seal v2 note, section 4.2). Then each vertex where that leaves a color's region
+     * non-manifold, where it was manifold, is mended (for this, color k's region is the faces fill
+     * selection k holds for by their own tags, J's included, and the faces filled with k): the
+     * edges from it are split at their midpoints and the filled faces around it take, part by part,
+     * colors nearest there (march_labels); the operation throws where none keeps every color
+     * manifold.
      *
      * `sanity`: afterwards, throw if a face is inverted, a filled face holds none of the fill tag
      * sets, or a part of the filled faces borders fewer than two colors (a concave feature of one
@@ -479,9 +501,12 @@ private:
         const std::vector<ConnectedComponent>& components,
         const std::vector<std::vector<size_t>>& components_colors,
         const std::vector<CellTag>& fill_tags,
-        const std::vector<SimpleBVH::BVH>& color_bvhs,
+        const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
+        std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
+        std::vector<int>& cell_label,
+        std::vector<int>& cell_component,
         const std::string& op);
     /// The topology check after tight_seal_fill, as SimWildMesh::tight_seal_topology_check,
     /// with faces for tets and edges for faces (components through edges).

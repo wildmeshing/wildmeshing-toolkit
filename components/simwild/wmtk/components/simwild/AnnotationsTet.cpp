@@ -208,14 +208,17 @@ std::vector<ConnectedComponent> SimWildMesh::find_holes(const std::vector<CellTa
     return components;
 }
 
-void SimWildMesh::compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& F) const
+void SimWildMesh::compute_tag_boundary(
+    const std::function<bool(size_t)>& in_set,
+    MatrixXd& V,
+    MatrixXi& F) const
 {
     // extract boundary edges
     std::vector<Vector3i> faces;
     std::vector<Vector3d> vertices;
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
-        if (!set_includes(m_tet_attribute[tid].tags, tag)) {
+        if (!in_set(tid)) {
             continue;
         }
 
@@ -226,8 +229,7 @@ void SimWildMesh::compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi
                 continue; // boundary
             }
             const size_t nbr = t_opp->tid(*this);
-            const CellTag& ntag = m_tet_attribute[nbr].tags;
-            if (!set_includes(ntag, tag)) {
+            if (!in_set(nbr)) {
                 // found a component boundary, add to BVH
                 size_t v0 = edge_tup.vid(*this);
                 size_t v1 = edge_tup.switch_vertex(*this).vid(*this);
@@ -308,40 +310,137 @@ void SimWildMesh::seal_connected_components(
     const std::string& op,
     const CellTag& removed)
 {
-    // Each component is filled as tight_seal_geom fills its parts (tight_seal_fill): the
-    // distances to the boundaries of tag_set[0] and tag_set[1], linear in each tet, cut where
-    // they are equal by exact edge splits, and each tet labelled by the side its corners share.
-    // The fill used to label an unsplit tet by the sign of their difference at its centroid;
-    // that difference is not linear, so a tet with every corner on one side could get the other
-    // (Geneva, 11-25: a tet with corners 0, 0, +7.6e-4, +1.6e-3 got base at its centroid, -2.8e-4,
-    // and base and drive_arm alternated around an edge: both non-manifold there).
+    // The seal is the march (march_labels) with two labels, region k being the tets including
+    // all of tag_set[k] and a filled tet getting tag_set[k]. Every component may take either.
     if (tag_set.size() != 2) {
         log_and_throw_error("seal_connected_components needs two tag sets, got {}", tag_set.size());
     }
-    std::vector<SimpleBVH::BVH> bvhs(tag_set.size());
-    for (size_t k = 0; k < tag_set.size(); ++k) {
-        MatrixXd V;
-        MatrixXi F;
-        compute_tag_boundary(tag_set[k], V, F);
-        if (F.rows() == 0) {
+    for (const CellTag& tags : tag_set) {
+        if (tags.empty()) {
             log_and_throw_error(
-                "{}: no tet with tags {} is left outside the tets to fill: the distance to them, "
-                "which decides the fill, is not defined",
-                op,
-                tag_set[k]);
+                "{}: an empty tag set: every tet includes it, so its region is every tet outside "
+                "the tets to fill and tells no side apart",
+                op);
         }
-        bvhs[k].init(V, F, 0);
     }
-    // the vertices the mesh had before the fill, at which its functions are taken
+    const std::vector<std::vector<size_t>> labels(components.size(), {0, 1});
+    std::vector<char> filled(tet_capacity(), 0);
+    std::vector<CellTag> tags_before;
+    march_labels(
+        components,
+        labels,
+        tag_set,
+        [&](const size_t k, const CellTag& tags) { return set_includes(tags, tag_set[k]); },
+        removed,
+        {},
+        filled,
+        tags_before,
+        op);
+}
+
+void SimWildMesh::march_labels(
+    const std::vector<ConnectedComponent>& domain,
+    const std::vector<std::vector<size_t>>& labels,
+    const std::vector<CellTag>& label_tags,
+    const std::function<bool(size_t, const CellTag&)>& in_region,
+    const CellTag& removed,
+    const std::function<double(size_t, size_t)>& field,
+    std::vector<char>& filled,
+    std::vector<CellTag>& tags_before,
+    const std::string& op)
+{
+    // The one march of resolve_overlaps, tight_seal_topo and tight_seal_geom's fill. Its parts:
+    // the field (by default the distance to each label's region outside the domain), the
+    // implementation (tight_seal_fill, Spencer's PairFill, with its repair seal_keep_manifold),
+    // and the check (tight_seal_topology_check). Another implementation replaces the middle part
+    // only.
+    //
+    // The tets outside the domain are its boundary condition: their tags never change; they
+    // may be split (each child keeps its parent's tags) but no vertex moves. They enter the
+    // march through the field: the default field is 0 on region k's tets outside the domain, so the
+    // vertices the domain shares with region k take k or tie it.
+    //
+    // The fill used to label a tet by the sign of the distances' difference at its centroid;
+    // that difference is not linear, so a tet with every corner on one side could get the
+    // other (Geneva, 11-25: a tet with corners 0, 0, +7.6e-4, +1.6e-3 got base at its centroid,
+    // -2.8e-4, and base and drive_arm alternated around an edge: both non-manifold there).
+    filled.resize(tet_capacity(), 0);
+    std::function<double(size_t, size_t)> value = field;
+    std::vector<SimpleBVH::BVH> bvhs;
+    if (!value) {
+        // The default field: the distance to region k's tets outside the domain, through their
+        // faces that border another tet (compute_tag_boundary, as the seal always took
+        // it). Faces on the mesh boundary are left out: on a convex mesh the segment from a point
+        // of the domain to its nearest point of region k stays inside the mesh, so that point is
+        // on such a face too (in exact arithmetic).
+        std::vector<char> in_domain(tet_capacity(), 0);
+        for (const ConnectedComponent& comp : domain) {
+            for (const size_t id : comp.cells) {
+                in_domain[id] = 1;
+            }
+        }
+        std::vector<char> used(label_tags.size(), 0);
+        for (const std::vector<size_t>& ls : labels) {
+            for (const size_t k : ls) {
+                used[k] = 1;
+            }
+        }
+        bvhs.resize(label_tags.size());
+        for (size_t k = 0; k < label_tags.size(); ++k) {
+            if (!used[k]) {
+                continue;
+            }
+            MatrixXd V;
+            MatrixXi F;
+            compute_tag_boundary(
+                [&](const size_t id) {
+                    return !in_domain[id] && in_region(k, m_tet_attribute[id].tags);
+                },
+                V,
+                F);
+            if (F.rows() == 0) {
+                log_and_throw_error(
+                    "{}: no tet of label {} (tags {}) is left outside the tets to fill: "
+                    "the distance to them, which decides the fill, is not defined",
+                    op,
+                    k,
+                    label_tags[k]);
+            }
+            bvhs[k].init(V, F, 0);
+        }
+        value = [&](const size_t k, const size_t v) {
+            return tight_seal::bvh_distance(bvhs[k], m_vertex_attribute[v].m_posf);
+        };
+    }
+    // the vertices the mesh had before the fill, for the repair's log
     std::vector<char> original(vert_capacity(), 0);
     for (const Tuple& t : get_vertices()) {
         original[t.vid(*this)] = 1;
     }
-    const std::vector<std::vector<size_t>> colors(components.size(), {0, 1});
-    std::vector<char> filled(tet_capacity(), 0); // read at a split's parents before it grows
-    std::vector<CellTag> tags_before;
-    tight_seal_fill(components, colors, tag_set, bvhs, filled, tags_before, op);
-    seal_keep_manifold(tag_set, bvhs, original, removed, filled, tags_before, op);
+    std::vector<std::map<size_t, std::vector<size_t>>> nearest;
+    std::vector<int> cell_label, cell_component;
+    tight_seal_fill(
+        domain,
+        labels,
+        label_tags,
+        value,
+        filled,
+        tags_before,
+        nearest,
+        cell_label,
+        cell_component,
+        op);
+    seal_keep_manifold(
+        label_tags,
+        in_region,
+        nearest,
+        original,
+        removed,
+        filled,
+        tags_before,
+        cell_label,
+        cell_component,
+        op);
     // the per-tag check against the tags before the operation, the removed ones included
     for (size_t id = 0; id < tags_before.size(); ++id) {
         if (id < filled.size() && filled[id]) {
@@ -352,50 +451,65 @@ void SimWildMesh::seal_connected_components(
 }
 
 void SimWildMesh::seal_keep_manifold(
-    const std::vector<CellTag>& tag_set,
-    const std::vector<SimpleBVH::BVH>& bvhs,
+    const std::vector<CellTag>& label_tags,
+    const std::function<bool(size_t, const CellTag&)>& in_region,
+    const std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
     const std::vector<char>& original,
     const CellTag& removed,
     std::vector<char>& filled,
     std::vector<CellTag>& tags_before,
+    std::vector<int>& cell_label,
+    std::vector<int>& cell_component,
     const std::string& op)
 {
-    // The two distances at an original vertex, as the fill took them; side: 0 or 1, the nearer
-    // tag set, -1 at a tie or at a vertex the fill made (on its cut).
-    const auto distances = [&](const size_t v) {
-        const Vector3d& p = m_vertex_attribute[v].m_posf;
-        return std::array<double, 2>{
-            {tight_seal::bvh_distance(bvhs[0], p), tight_seal::bvh_distance(bvhs[1], p)}};
+    const size_t K = label_tags.size();
+    // The labels nearest at a vertex of the filled tets, per component whose tets it is on,
+    // as the fill took them (its label sets); a zero: a vertex where two labels or more are nearest
+    // in one component. A vertex the fill made for the pair (i, j) is one when i and j are nearest
+    // there, not when it lies on a cut between two labels above the nearest (three labels or
+    // more). The midpoints made below are none.
+    const auto nearest_at = [&](const size_t v) -> const std::map<size_t, std::vector<size_t>>& {
+        static const std::map<size_t, std::vector<size_t>> none;
+        return v < nearest.size() ? nearest[v] : none;
     };
-    const auto is_original = [&](const size_t v) { return v < original.size() && original[v]; };
-    const auto side = [&](const size_t v) {
-        if (!is_original(v)) {
-            return -1;
-        }
-        const auto d = distances(v);
-        return d[0] < d[1] ? 0 : d[1] < d[0] ? 1 : -1;
+    const auto is_zero = [&](const size_t v) {
+        const auto& sets = nearest_at(v);
+        return std::any_of(sets.begin(), sets.end(), [](const auto& set) {
+            return set.second.size() >= 2;
+        });
     };
-    const auto is_zero = [&](const size_t v) { return is_original(v) && side(v) < 0; };
     const auto is_filled = [&](const size_t id) { return id < filled.size() && filled[id]; };
-    // Region k (the tets including all of tag_set[k]), now or before the operation (before the
-    // fill, with the tags the caller removed from the filled tets); `with`, if given, overrides
-    // the tags of some filled tets.
+    // A filled tet's tags with label l: its tags before the fill and l's.
+    const auto tags_with = [&](const size_t id, const size_t l) {
+        CellTag tags = tags_before[id];
+        tags.insert(label_tags[l].begin(), label_tags[l].end());
+        return tags;
+    };
+    // Region k, now or before the operation. A tet outside the domain is in it when
+    // in_region(k, its tags) holds. A filled tet now, when its label is k or in_region(k, its
+    // tags) holds (it keeps a region its own tags give it); before, when in_region(k, its tags
+    // before the fill with the tags the caller removed) holds. `with`, if given, overrides the
+    // labels of some filled tets.
     const auto region = [&](const size_t k,
                             const bool before,
-                            const std::map<size_t, CellTag>* with =
+                            const std::map<size_t, size_t>* with =
                                 nullptr) -> wmtk::utils::CellTest {
         return [&, k, before, with](const size_t id) {
-            if (with) {
-                if (const auto it = with->find(id); it != with->end()) {
-                    return set_includes(it->second, tag_set[k]);
-                }
+            if (!is_filled(id)) {
+                return in_region(k, m_tet_attribute[id].tags);
             }
-            if (before && is_filled(id)) {
+            if (before) {
                 CellTag tags = tags_before[id];
                 tags.insert(removed.begin(), removed.end());
-                return set_includes(tags, tag_set[k]);
+                return in_region(k, tags);
             }
-            return set_includes(m_tet_attribute[id].tags, tag_set[k]);
+            if (with) {
+                if (const auto it = with->find(id); it != with->end()) {
+                    return it->second == k || in_region(k, tags_with(id, it->second));
+                }
+            }
+            return (id < cell_label.size() && cell_label[id] == int(k)) ||
+                   in_region(k, m_tet_attribute[id].tags);
         };
     };
     // The groups, around v, of the tets in a region and of the others with the space outside the
@@ -476,7 +590,7 @@ void SimWildMesh::seal_keep_manifold(
             }
         }
         std::vector<size_t> out;
-        for (size_t k = 0; k < 2; ++k) {
+        for (size_t k = 0; k < K; ++k) {
             const std::vector<size_t> now =
                 wmtk::utils::nonmanifold_vertices(*this, cells, region(k, false));
             const std::vector<size_t> was =
@@ -507,11 +621,11 @@ void SimWildMesh::seal_keep_manifold(
         vector_unique(out);
         return out;
     };
-    // Whether v is manifold in both regions, with the tags `with`, or was not before the operation
-    // and gained no defect.
-    const auto manifold_or_was = [&](const size_t v, const std::map<size_t, CellTag>* with) {
+    // Whether v is manifold in every region, with the labels `with`, or was not before the
+    // operation and gained no defect.
+    const auto manifold_or_was = [&](const size_t v, const std::map<size_t, size_t>* with) {
         const Tuple t = tuple_from_vertex(v);
-        for (size_t k = 0; k < 2; ++k) {
+        for (size_t k = 0; k < K; ++k) {
             if (wmtk::utils::vertex_is_manifold(*this, t, region(k, false, with))) {
                 continue;
             }
@@ -523,33 +637,47 @@ void SimWildMesh::seal_keep_manifold(
         return true;
     };
 
-    // The fill can leave a region non-manifold only at an original vertex where the two
-    // distances are equal (a zero): elsewhere every filled tet at a vertex takes the vertex's
-    // side, and the cut is the zero set of a function linear in each tet with no zero at a
-    // vertex. There the fill's sampling of the distances is unresolved at the scale of a tet, and
-    // the side of the filled tets around the vertex is chosen for the regions' topology instead.
+    // With two labels the fill can leave a region non-manifold only at an original vertex where the
+    // two distances are equal: elsewhere every filled tet at a vertex takes the vertex's label, and
+    // the cut is the zero set of a function linear in each tet with no zero at a vertex. With three
+    // or more, also at a vertex the fill made where three labels tie: on an edge (a, b) with label
+    // 2 nearest at a, label 1 at b and label 0 at the far corners of the cells on it, the level
+    // sets d_0 = d_1 and d_0 = d_2 can cross the edge at one point, and region 0 is then two cones
+    // meeting there (argued; not met: of the zeros mended in 50 random 3-color tight_seal_geom
+    // runs, 11-30, none was made by the fill). Both are zeros, vertices where two labels or more
+    // are nearest. There the fill's sampling of the distances is unresolved at the scale of a tet,
+    // and the label of the filled tets around the vertex is chosen for the regions' topology
+    // instead, among the labels nearest there. The argument takes every tet at the vertex outside
+    // the domain to be in a region, or in the regions before the operation (resolve_overlaps); a
+    // domain that also borders tets of no region (tight_seal_geom's join region can) may be pinched
+    // at a vertex with one nearest label, and there the repair throws (random tight_seal_geom runs
+    // with cells of no color in R, 11-30: 3 of 256 2D, 23 of 56 3D; their colors pinched before,
+    // with a warning only).
+    //
     // The non-manifold zeros joined by edges of filled tets (a cluster: both ends of an edge that
     // is not manifold) are mended together: their filled tets, in parts joined through faces
-    // holding a zero of the cluster, each take one side, the one that leaves every zero of the
-    // cluster and the midpoints below manifold and changes the fewest tets; each edge from a
-    // zero of the cluster to a vertex outside it is split at its midpoint, the one point of an
-    // edge that needs no parameter; and the tets at the cluster's zeros take their part's side.
-    // Every other tet keeps its label, so a midpoint has one side on its zero's end and the
-    // labels the edge had on the other. (Random seals of manifold regions on Delaunay meshes,
-    // 11-28: the fill alone left a vertex non-manifold in 24 of 1455 2D and 40 of 283 3D
-    // tight_seal_topo seals, each at a zero; mended, none.)
+    // holding a zero of the cluster, each take one label nearest at the cluster's zeros, the one
+    // that leaves every zero of the cluster and the midpoints below manifold and changes the fewest
+    // tets; each edge from a zero of the cluster to a vertex outside it is split at its midpoint,
+    // the one point of an edge that needs no parameter; and the tets at the cluster's zeros take
+    // their part's label. Every other tet keeps its label, so a midpoint has its zero's part's
+    // label on one half and the labels the edge had on the other.
+    //
+    // (Random seals of manifold regions on Delaunay meshes, 11-28: the fill alone left a vertex
+    // non-manifold in 24 of 1455 2D and 40 of 283 3D tight_seal_topo seals, each at a zero; mended,
+    // none.)
     std::set<size_t> repaired, midpoints;
     const auto describe = [&](const size_t v) {
         if (midpoints.count(v) > 0) {
             return std::string("a midpoint made to mend another vertex");
         }
-        if (!is_original(v)) {
-            return std::string("a vertex the fill made");
+        std::string sets;
+        for (const auto& [c, ls] : nearest_at(v)) {
+            sets += fmt::format("{}{} in component {}", sets.empty() ? "" : ", ", ls, c);
         }
-        const auto d = distances(v);
-        return fmt::format("a vertex the mesh had, at distances {} and {}", d[0], d[1]);
+        return fmt::format("a vertex where the labels nearest are {}", sets);
     };
-    size_t n_clusters = 0, n_split = 0, n_relabelled = 0;
+    size_t n_clusters = 0, n_split = 0, n_relabelled = 0, n_made = 0;
     for (std::vector<size_t> bad = made(); !bad.empty(); bad = made()) {
         for (const size_t v : bad) {
             if (!is_zero(v) || repaired.count(v) > 0) {
@@ -618,20 +746,44 @@ void SimWildMesh::seal_keep_manifold(
             }
             ++n_parts;
         }
-        if (n_parts > 12) {
+        // The labels each part may take: those nearest, in its component, at the cluster's zeros
+        // among its tets' corners (each zero's filled tets hold one of them, unless the fill fell
+        // back to a centroid). A part lies in one component: components share no face.
+        std::vector<std::vector<size_t>> candidates(n_parts);
+        for (const auto& [id, part] : part_of) {
+            for (const size_t v : oriented_tet_vids(id)) {
+                if (in_cluster.count(v) == 0) {
+                    continue;
+                }
+                const auto& sets = nearest_at(v);
+                if (const auto it = sets.find(size_t(cell_component[id])); it != sets.end()) {
+                    candidates[part].insert(
+                        candidates[part].end(),
+                        it->second.begin(),
+                        it->second.end());
+                }
+            }
+        }
+        size_t n_assignments = 1;
+        for (std::vector<size_t>& ls : candidates) {
+            vector_unique(ls);
+            n_assignments = std::min<size_t>(n_assignments * ls.size(), size_t(1) << 20);
+        }
+        if (n_assignments > 4096) {
             log_and_throw_error(
-                "{}: a zero cluster of {} vertices near ({}) has {} parts of filled tets, too many "
-                "to try every side of",
+                "{}: a zero cluster of {} vertices near ({}) has {} parts of filled tets "
+                "and {} or more ways to label them, too many to try",
                 op,
                 cluster.size(),
                 m_vertex_attribute[cluster.front()].m_posf.transpose(),
-                n_parts);
+                n_parts,
+                n_assignments);
         }
 
         // Each edge from a zero of the cluster to a vertex outside it is split at its midpoint,
-        // whatever side its part takes, so that the choice of sides is checked at the midpoints
-        // too: a midpoint has its zero's part's side on one half and the labels the edge had on
-        // the other, and two parts around one edge taking different sides can pinch it (review,
+        // whatever label its part takes, so that the choice of labels is checked at the midpoints
+        // too: a midpoint has its zero's part's label on one half and the labels the edge had on
+        // the other, and two parts around one edge taking different labels can pinch it (review,
         // 11-28).
         std::set<std::pair<size_t, size_t>> to_split; // (zero, other end)
         for (const auto& [tid, part] : part_of) {
@@ -653,13 +805,15 @@ void SimWildMesh::seal_keep_manifold(
             std::vector<std::pair<size_t, size_t>> children;
             for (const auto& [v, w] : to_split) {
                 // the parents' states first: a child may take its parent's id
-                std::map<size_t, std::pair<int, CellTag>> parents;
+                std::map<size_t, std::tuple<int, CellTag, int, int>> parents;
                 for (const size_t tid :
                      get_incident_tids_for_edge(tuple_from_edge(simplex::Edge(v, w).vertices()))) {
                     const auto it = part_of.find(tid);
                     parents[tid] = {
                         it == part_of.end() ? -1 : it->second,
-                        is_filled(tid) ? tags_before[tid] : CellTag{}};
+                        is_filled(tid) ? tags_before[tid] : CellTag{},
+                        tid < cell_label.size() ? cell_label[tid] : -1,
+                        tid < cell_component.size() ? cell_component[tid] : -1};
                 }
                 m_edge_split_at = EdgeSplitAt{v, Rational(0.5)};
                 const size_t mid =
@@ -676,21 +830,25 @@ void SimWildMesh::seal_keep_manifold(
                 to_check.push_back(mid);
                 ++n_split;
                 tags_before.resize(tet_capacity());
+                cell_label.resize(tet_capacity(), -1);
+                cell_component.resize(tet_capacity(), -1);
                 for (const auto& [parent, _] : parents) {
                     part_of.erase(parent);
                 }
                 for (const auto& [parent, child] : children) {
-                    const auto& [part, before] = parents.at(parent);
+                    const auto& [part, before, l, c] = parents.at(parent);
                     if (part >= 0) {
                         part_of[child] = part;
                     }
+                    cell_label[child] = l;
+                    cell_component[child] = c;
                     if (filled[child]) {
                         tags_before[child] = before;
                     }
                 }
             }
         }
-        // the filled tets at the zeros, which take their part's side; every other tet keeps its
+        // the filled tets at the zeros, which take their part's label; every other tet keeps its
         // label
         std::map<size_t, int> at_zero;
         for (const size_t v : cluster) {
@@ -701,28 +859,31 @@ void SimWildMesh::seal_keep_manifold(
             }
         }
 
-        // The side of each part: every assignment is tried; the valid one changing fewest tets.
-        // A part is taken whole. That has mended every tight_seal_topo seal tried, though a split
-        // of a part could in principle mend more (a part bordering one region in two arcs and
-        // the other in two, not alternating). Where it fails (random 3D resolve_overlaps, 11-28:
-        // 9 of 577 seals), a brute force over the overlap cells around the vertex found no
+        // The label of each part: every assignment is tried; the valid one changing the tags of
+        // fewest tets. A part is taken whole. That has mended every tight_seal_topo seal tried,
+        // though a split of a part could in principle mend more (a part bordering one region in two
+        // arcs and the other in two, not alternating). Where it fails (random 3D resolve_overlaps,
+        // 11-28: 9 of 577 seals), a brute force over the overlap cells around the vertex found no
         // labelling that keeps the vertex and its neighbours manifold (3 of 3 vertices checked):
         // the two regions cross there. Neither parts per zero, nor parts cut where the fill's
         // label changes, nor a search over single tets did better.
-        const auto tags_with = [&](const size_t tid, const int s) {
-            CellTag tags = tags_before[tid];
-            tags.insert(tag_set[s].begin(), tag_set[s].end());
-            return tags;
+        // assignment a gives part p its candidate (a / stride[p]) % candidates[p].size()
+        std::vector<size_t> stride(n_parts, 1);
+        for (int p = 1; p < n_parts; ++p) {
+            stride[p] = stride[p - 1] * candidates[p - 1].size();
+        }
+        const auto label_of = [&](const size_t assignment, const int part) {
+            return candidates[part][(assignment / stride[part]) % candidates[part].size()];
         };
-        int best = -1;
+        size_t best = n_assignments;
         size_t best_changes = std::numeric_limits<size_t>::max();
-        for (int assignment = 0; assignment < (1 << n_parts); ++assignment) {
-            std::map<size_t, CellTag> with;
+        for (size_t assignment = 0; assignment < n_assignments; ++assignment) {
+            std::map<size_t, size_t> with;
             size_t changes = 0;
             for (const auto& [tid, part] : at_zero) {
-                CellTag tags = tags_with(tid, (assignment >> part) & 1);
-                changes += tags != m_tet_attribute[tid].tags ? 1 : 0;
-                with.emplace(tid, std::move(tags));
+                const size_t l = label_of(assignment, part);
+                changes += tags_with(tid, l) != m_tet_attribute[tid].tags ? 1 : 0;
+                with.emplace(tid, l);
             }
             if (changes >= best_changes) {
                 continue;
@@ -734,32 +895,41 @@ void SimWildMesh::seal_keep_manifold(
                 best_changes = changes;
             }
         }
-        if (best < 0) {
+        if (best == n_assignments) {
             log_and_throw_error(
-                "{}: no side of each part of the filled tets around the vertex near ({}) keeps "
-                "both tag regions manifold there",
+                "{}: no label of each part of the filled tets around the vertex near ({}) "
+                "keeps every region manifold there",
                 op,
                 m_vertex_attribute[bad.front()].m_posf.transpose());
         }
         for (const auto& [tid, part] : at_zero) {
-            CellTag tags = tags_with(tid, (best >> part) & 1);
+            const size_t l = label_of(best, part);
+            CellTag tags = tags_with(tid, l);
             if (tags != m_tet_attribute[tid].tags) {
                 m_tet_attribute[tid].tags = std::move(tags);
                 ++n_relabelled;
             }
+            cell_label[tid] = int(l); // read by the regions of the next clusters
         }
         repaired.insert(cluster.begin(), cluster.end());
+        n_made += std::count_if(cluster.begin(), cluster.end(), [&](const size_t v) {
+            return v >= original.size() || !original[v];
+        });
         ++n_clusters;
     }
     if (n_clusters > 0) {
         logger().info(
-            "{}: the fill left the tag regions non-manifold at {} clusters of vertices where the "
-            "two distances are equal; mended by splitting {} edges at their midpoints and giving "
-            "{} tets the other side",
+            "{}: the fill left the tag regions non-manifold at {} clusters of vertices where two "
+            "labels or more are nearest ({} of their vertices made by the fill); mended by "
+            "splitting {} edges at their midpoints and giving {} tets another label",
             op,
             n_clusters,
+            n_made,
             n_split,
             n_relabelled);
+        if (m_params.debug_output) {
+            write_vtu(fmt::format("debug_{}", m_debug_print_counter++));
+        }
     }
 }
 
@@ -1356,23 +1526,27 @@ void SimWildMesh::tight_seal_geom(
         }
     }
 
-    // Each component is cut along the level sets where the distances to two of its colors are
-    // equal, until the corners of each tet share a nearest color, whose fill tags the tet then
-    // gets added to its own (tight_seal_fill; tight seal v2 note, section 4.2).
+    // The march (march_labels; tight seal v2 note, section 4.2): each component is cut along
+    // the level sets where the distances to two of its colors are equal, until the corners of
+    // each tet share a nearest color, whose fill tags the tet then gets added to its own.
+    // Color k's region: its tets by the fill selection, and the tets filled with it. The
+    // march mends the vertices where the fill leaves a region non-manifold and throws if it
+    // cannot; then it warns per tag the fill changed, before the fill and after it, if the tag
+    // gained or lost non-manifold vertices, or the fill made an island of it or merged two of
+    // its components, and separately if it split or removed one.
     std::vector<CellTag> tags_before_fill;
-    tight_seal_fill(
+    march_labels(
         components_seal,
         components_colors,
         fill_tags,
-        color_bvhs,
+        [&](const size_t k, const CellTag& tags) { return fill_selections[k]->eval(tags); },
+        {},
+        [&](const size_t k, const size_t v) {
+            return tight_seal::bvh_distance(color_bvhs[k], pos(v));
+        },
         filled,
         tags_before_fill,
         "tight_seal_geom");
-
-    // Topology check of every tag the fill changed, before the fill and after it: warns if a tag
-    // gained or lost non-manifold vertices, or the fill made an island of it or merged two of
-    // its components, and separately if it split or removed one.
-    tight_seal_topology_check(filled, tags_before_fill, "tight_seal_geom");
 
     // Sanity checks, on the output alone rather than on the components above: no tet is
     // inverted; each filled tet carries one of the fill tag sets; and each part of the filled

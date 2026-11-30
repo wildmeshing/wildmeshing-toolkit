@@ -4,9 +4,11 @@ The region given by tight_seal_geom_input_selection is closed; each part of the 
 borders enough colors (tight_seal_geom_fill_selections) is cut, by edge splits, along the level sets
 where the distances to two of its colors (linear in each of its cells) are equal, until the corners
 of each cell share a nearest color (tight seal v2 note, section 4.2). Each cell gets that color's
-tags (tight_seal_geom_fill_tags) added to its own, with no topology test. The operation throws if
-any cell of the mesh satisfies several fill selections, or if the join region touches the mesh
-boundary, even at a vertex.
+tags (tight_seal_geom_fill_tags) added to its own; where that leaves a color non-manifold at a
+vertex, the filled cells there take, part by part, colors nearest there that keep every color
+manifold. The operation throws if any cell of the mesh satisfies several fill selections, if the
+join region touches the mesh boundary, even at a vertex, or if no labelling keeps every color
+manifold.
 
 Needs the wildmeshing bindings; no external data."""
 import itertools

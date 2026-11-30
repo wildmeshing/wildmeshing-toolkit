@@ -419,9 +419,12 @@ void SimWildMeshTri::tight_seal_fill(
     const std::vector<ConnectedComponent>& components,
     const std::vector<std::vector<size_t>>& components_colors,
     const std::vector<CellTag>& fill_tags,
-    const std::vector<SimpleBVH::BVH>& color_bvhs,
+    const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
     std::vector<CellTag>& tags_before,
+    std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
+    std::vector<int>& cell_label,
+    std::vector<int>& cell_component,
     const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
@@ -434,16 +437,14 @@ void SimWildMeshTri::tight_seal_fill(
         cells.insert(comp_cells[c].begin(), comp_cells[c].end());
     }
 
-    // Component c's function k: the distance to its color k. Each split goes exactly where the
+    // Component c's function k: the field of its color k. Each split goes exactly where the
     // pair's difference, linear along the edge, vanishes: delta_a / (delta_a - delta_b) of the
     // way from a, exact for the doubles given (split_adjust_position).
     tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at};
     tight_seal::PairFill<3>::Mesh mesh;
     mesh.corners = [&](const size_t id) { return oriented_tri_vids(id); };
     mesh.value = [&](const size_t c, const size_t k, const size_t v) {
-        return tight_seal::bvh_distance(
-            color_bvhs[components_colors[c][k]],
-            m_vertex_attribute[v].m_posf);
+        return field(components_colors[c][k], v);
     };
     mesh.split = [&](const size_t a,
                      const size_t b,
@@ -462,6 +463,8 @@ void SimWildMeshTri::tight_seal_fill(
     // Each face of the components gets its label's color's fill tags added to its own.
     tags_before.resize(tri_capacity());
     filled.resize(tri_capacity(), 0);
+    cell_label.assign(tri_capacity(), -1);
+    cell_component.assign(tri_capacity(), -1);
     size_t n_filled = 0;
     for (const Tuple& t : get_faces()) {
         const size_t id = t.fid(*this);
@@ -478,7 +481,20 @@ void SimWildMeshTri::tight_seal_fill(
         tags_before[id] = tags;
         tags.insert(fill_tags[color].begin(), fill_tags[color].end());
         filled[id] = 1;
+        cell_label[id] = int(color);
+        cell_component[id] = c;
         ++n_filled;
+        for (const size_t v : oriented_tri_vids(id)) {
+            if (v >= nearest.size()) {
+                nearest.resize(vert_capacity());
+            }
+            std::vector<size_t>& colors = nearest[v][size_t(c)];
+            if (colors.empty()) {
+                for (const size_t l : fill.labels_at(size_t(c), v)) {
+                    colors.push_back(components_colors[size_t(c)][l]);
+                }
+            }
+        }
     }
 
     // The vertices left exact (their double point inverted a face), rounded where that inverts
@@ -827,9 +843,12 @@ void SimWildMesh::tight_seal_fill(
     const std::vector<ConnectedComponent>& components,
     const std::vector<std::vector<size_t>>& components_colors,
     const std::vector<CellTag>& fill_tags,
-    const std::vector<SimpleBVH::BVH>& color_bvhs,
+    const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
     std::vector<CellTag>& tags_before,
+    std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
+    std::vector<int>& cell_label,
+    std::vector<int>& cell_component,
     const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
@@ -842,16 +861,14 @@ void SimWildMesh::tight_seal_fill(
         cells.insert(comp_cells[c].begin(), comp_cells[c].end());
     }
 
-    // Component c's function k: the distance to its color k. Each split goes exactly where the
+    // Component c's function k: the field of its color k. Each split goes exactly where the
     // pair's difference, linear along the edge, vanishes: delta_a / (delta_a - delta_b) of the
     // way from a, exact for the doubles given (split_adjust_position).
     tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at};
     tight_seal::PairFill<4>::Mesh mesh;
     mesh.corners = [&](const size_t id) { return oriented_tet_vids(id); };
     mesh.value = [&](const size_t c, const size_t k, const size_t v) {
-        return tight_seal::bvh_distance(
-            color_bvhs[components_colors[c][k]],
-            m_vertex_attribute[v].m_posf);
+        return field(components_colors[c][k], v);
     };
     mesh.split = [&](const size_t a,
                      const size_t b,
@@ -870,6 +887,8 @@ void SimWildMesh::tight_seal_fill(
     // Each tet of the components gets its label's color's fill tags added to its own.
     tags_before.resize(tet_capacity());
     filled.resize(tet_capacity(), 0);
+    cell_label.assign(tet_capacity(), -1);
+    cell_component.assign(tet_capacity(), -1);
     size_t n_filled = 0;
     for (const Tuple& t : get_tets()) {
         const size_t id = t.tid(*this);
@@ -886,7 +905,20 @@ void SimWildMesh::tight_seal_fill(
         tags_before[id] = tags;
         tags.insert(fill_tags[color].begin(), fill_tags[color].end());
         filled[id] = 1;
+        cell_label[id] = int(color);
+        cell_component[id] = c;
         ++n_filled;
+        for (const size_t v : oriented_tet_vids(id)) {
+            if (v >= nearest.size()) {
+                nearest.resize(vert_capacity());
+            }
+            std::vector<size_t>& colors = nearest[v][size_t(c)];
+            if (colors.empty()) {
+                for (const size_t l : fill.labels_at(size_t(c), v)) {
+                    colors.push_back(components_colors[size_t(c)][l]);
+                }
+            }
+        }
     }
 
     // The vertices left exact (their double point inverted a tet), rounded where that inverts

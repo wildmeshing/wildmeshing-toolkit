@@ -374,21 +374,26 @@ private:
     /// The fill of tight_seal_geom and seal_connected_components (tight_seal_topo,
     /// resolve_overlaps) of `components` (tight seal v2 note, section 4.2; the algorithm is
     /// tight_seal::PairFill, TightSealPairFill.hpp). In each component the functions are the
-    /// distances to the colors it borders (`components_colors`, indices into `fill_tags` and
-    /// `color_bvhs`, the boundaries of the colors' tets), taken at its vertices and linear in each
+    /// fields of the colors it borders (`components_colors`, indices into `fill_tags`; field(k, v):
+    /// color k's at vertex v, as march_labels gives it), taken at its vertices and linear in each
     /// of its tets. Its tets are cut along the level sets d_i = d_j, by edge splits only, each at
     /// its exact point (rounded if that inverts no tet), until the corners of each tet share a
     /// smallest function, whose color's fill tags the tet then gets added to its own.
     /// tags_before[id] gets the tags of each tet it fills (filled[id] set) as they were before.
-    /// `filled` must hold tet_capacity() entries. `op` names the operation in the log. No
-    /// topology is checked.
+    /// `filled` must hold tet_capacity() entries. nearest[v][c]: the colors nearest at vertex v
+    /// in component c, for each vertex of the filled tets (its label set there); cell_label and
+    /// cell_component: per tet, its color and its component, -1 outside the components. `op` names
+    /// the operation in the log. No topology is checked.
     void tight_seal_fill(
         const std::vector<ConnectedComponent>& components,
         const std::vector<std::vector<size_t>>& components_colors,
         const std::vector<CellTag>& fill_tags,
-        const std::vector<SimpleBVH::BVH>& color_bvhs,
+        const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
+        std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
+        std::vector<int>& cell_label,
+        std::vector<int>& cell_component,
         const std::string& op);
     /// tight_seal_geom's topology check: for each tag the fill added to or took from a tet, warns
     /// if (change in non-manifold vertices, islands, merges) is not (0, 0, 0). The tag before the
@@ -561,14 +566,15 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a tag.
+     * @brief Compute the boundary of a set of tets: their faces shared with a tet outside it
+     * (faces on the mesh boundary are left out).
      *
-     * @param tag A set of tags that must be present in a tet for being considered as
-     * tagged.
-     * @param V Vertices of the tag boundary.
-     * @param F Faces of the tag boundary.
+     * @param in_set Whether a tet (by id) is in the set.
+     * @param V Vertices of the boundary.
+     * @param F Faces of the boundary.
      */
-    void compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& F) const;
+    void compute_tag_boundary(const std::function<bool(size_t)>& in_set, MatrixXd& V, MatrixXi& F)
+        const;
 
     /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values,
@@ -585,33 +591,60 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
-    /// Fills each of `components` with the two tag sets `tag_sets` by tight_seal_fill, each tet
-    /// taking the set whose tets' boundary is nearer (the distances linear in each tet), then
-    /// mends the vertices the fill left non-manifold in a region (seal_keep_manifold, which
-    /// throws if it cannot), then warns per tag as tight_seal_geom does
-    /// (tight_seal_topology_check). `op`: the calling operation, for the log; `removed`: the tags
-    /// the caller took off the components' tets before (resolve_overlaps), part of the regions
-    /// before the operation.
+    /// The march of resolve_overlaps and tight_seal_topo: march_labels with the two labels
+    /// `tag_sets`, region k being the tets including all of tag_sets[k]. `op`: the calling
+    /// operation, for the log; `removed`: the tags the caller took off the components' tets
+    /// before (resolve_overlaps), part of the regions before the operation.
     void seal_connected_components(
         const std::vector<CellTag>& tag_sets,
         const std::vector<ConnectedComponent>& components,
         const std::string& op,
         const CellTag& removed = {});
 
-    /// After seal_connected_components' fill: mends each vertex the fill left non-manifold in
-    /// region tag_sets[0] or tag_sets[1] (the tets including all of the set; before the operation,
-    /// with the `removed` tags on the filled tets), and throws if one is left. Such a vertex is an
-    /// original vertex (`original`) where the two distances (to the boundaries in `bvhs`) are
-    /// equal; the filled tets around such vertices take, part by part, the sides that keep both
-    /// regions manifold, after the edges from them to vertices on the other side are split at
-    /// their midpoints. filled and tags_before as the fill leaves them, kept through the splits.
+    /// The march, one for resolve_overlaps, tight_seal_topo and tight_seal_geom's fill: labels
+    /// each tet of the `domain` components with one of its component's `labels` (indices into
+    /// `label_tags`), adding that label's tags to its own, so that every region stays manifold.
+    /// Region k: the tets outside the domain for which in_region(k, tags) holds, which are fixed
+    /// (never relabelled, maybe split, never moved), and the domain tets labelled k or for which
+    /// in_region(k, tags) holds. `field(k, v)`: label k's value at vertex v, by default (empty) the distance to
+    /// region k's tets outside the domain; each tet takes the label smallest at all its corners
+    /// (tight_seal_fill), then seal_keep_manifold mends the vertices where that leaves a region
+    /// non-manifold, and throws if it cannot; then tight_seal_topology_check warns per tag.
+    /// `removed`: tags the caller took off the domain's tets; with them, in_region gives a domain
+    /// tet's regions before the operation. On return, filled and tags_before are as tight_seal_fill leaves them, kept through the repair's splits, and each filled tet's tags_before also holds `removed`; `op` names the
+    /// operation in the log.
+    void march_labels(
+        const std::vector<ConnectedComponent>& domain,
+        const std::vector<std::vector<size_t>>& labels,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, const CellTag&)>& in_region,
+        const CellTag& removed,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+
+    /// After march_labels' fill: mends each vertex the fill left non-manifold in a region (now
+    /// against before the operation, with the `removed` tags on the filled tets), and throws if
+    /// one is left. Such a vertex is a zero, where two labels or more are nearest in a component
+    /// (`nearest`, as tight_seal_fill gives it; `original`: the vertices the mesh had before the
+    /// fill, for the log), when every tet around it outside the domain is in a region or was before
+    /// the operation; a domain that also borders tets of no region (tight_seal_geom's join region)
+    /// can be left non-manifold at a vertex with one nearest label, and there it throws. The
+    /// filled tets around the zeros take, part by part, the labels
+    /// nearest there in their component that keep every region manifold, after the edges from
+    /// them to the vertices beyond are split at their midpoints. filled, tags_before, cell_label
+    /// and cell_component as the fill leaves them, kept through the splits.
     void seal_keep_manifold(
-        const std::vector<CellTag>& tag_sets,
-        const std::vector<SimpleBVH::BVH>& bvhs,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, const CellTag&)>& in_region,
+        const std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
         const std::vector<char>& original,
         const CellTag& removed,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
+        std::vector<int>& cell_label,
+        std::vector<int>& cell_component,
         const std::string& op);
 
     void tight_seal_topo(
@@ -652,7 +685,11 @@ public:
      * where the distances to two of its colors, linear in each of its tets, are equal, until the
      * corners of each tet share a nearest color; each tet gets that color's tags, `fill_tags[k]`
      * (as many as there are fill selections), added to its own (tight_seal_fill; tight seal v2
-     * note, section 4.2). No topology is checked.
+     * note, section 4.2). Then each vertex where that leaves a color's region non-manifold, where
+     * it was manifold, is mended (for this, color k's region is the tets fill selection k holds for
+     * by their own tags, J's included, and the tets filled with k): the edges from it are split
+     * at their midpoints and the filled tets around it take, part by part, colors nearest there
+     * (march_labels); the operation throws where none keeps every color manifold.
      *
      * `sanity`: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag
      * sets, or a part of the filled tets borders fewer than two colors (a concave feature of one
