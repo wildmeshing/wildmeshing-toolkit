@@ -79,6 +79,23 @@ TEST_CASE("input and shell export option writes both formats alongside the main 
     REQUIRE(msh.physical_groups.size() == 2);
 }
 
+TEST_CASE("rod joint quality options are read when shell quality improvement is disabled")
+{
+    File file(fixture);
+    File output("");
+    nlohmann::json options = {
+        {"input", file.path.string()},
+        {"output", output.path.string()},
+        {"iterations", 0},
+        {"quality_improvement", false},
+        {"quality_improvement_options", {{"smoothing_target", -1}}}};
+    // A shell-only run still ignores disabled quality options. Rod runs also use
+    // these options in their final joint stage, so they must read and validate them.
+    REQUIRE_NOTHROW(prismatic_mesh(options));
+    options["rod_mode"] = true;
+    REQUIRE_THROWS_WITH(prismatic_mesh(options), "Invalid quality improvement options.");
+}
+
 TEST_CASE("MSH output retains isolated input vertices and compacts unused other vertices")
 {
     auto content = replace(fixture, "-1 -1 -1 10 10", "-1 -1 -1 -1 10");

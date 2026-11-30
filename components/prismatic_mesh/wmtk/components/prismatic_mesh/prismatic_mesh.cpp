@@ -112,6 +112,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     background.max_operations = json_params["background_remeshing_max_operations"].get<int>();
     background.max_attempts = json_params["background_remeshing_max_attempts"].get<int>();
     const bool rod_mode = json_params["rod_mode"].get<bool>();
+    if (rod_mode && !quality_improvement)
+        quality_options =
+            QualityImprovementOptions::from_json(json_params["quality_improvement_options"]);
     if (json_params["rod_edge_based"].get<bool>() && !rod_mode)
         log_and_throw_error("rod_edge_based requires rod_mode.");
     if (json_params["rod_background_remeshing"].get<bool>() &&
@@ -243,7 +246,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                             : improve_prismatic_mesh_quality(input, *hybrid, quality_options);
         improved->report["construction"] = hybrid->report;
     } else if (rod_mode && hybrid && optimization.keep_background_mesh) {
-        auto candidate = finalize_staged_mixed_mesh(input, *hybrid, nullptr, true);
+        auto candidate = finalize_staged_mixed_mesh(input, *hybrid, nullptr, true, quality_options);
         const auto& background = candidate.report["background_relocation"];
         hybrid->report["background_relocation"] = background;
         hybrid->report["final_native_quality"] = candidate.report["final_quality"];
