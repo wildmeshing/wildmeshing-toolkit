@@ -74,7 +74,6 @@ $(function() {
 </div><!-- top -->
 <div class="header">
   <div class="summary">
-<a href="#nested-classes">Classes</a> &#124;
 <a href="#pub-types">Public Types</a> &#124;
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
@@ -97,11 +96,6 @@ Inheritance diagram for wmtk::components::simwild::tri::SimWildMeshTri:</div>
   </map>
 </div></div>
 <table class="memberdecls">
-<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="nested-classes" name="nested-classes"></a>
-Classes</h2></td></tr>
-<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri_1_1_edge_split_at.html">EdgeSplitAt</a></td></tr>
-<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
-</table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-types" name="pub-types"></a>
 Public Types</h2></td></tr>
 <tr class="memitem:ae9adefa5f23de5d8f2ae7b04e7d2271b" id="r_ae9adefa5f23de5d8f2ae7b04e7d2271b"><td class="memItemLeft" align="right" valign="top"><a id="ae9adefa5f23de5d8f2ae7b04e7d2271b" name="ae9adefa5f23de5d8f2ae7b04e7d2271b"></a>
@@ -1073,6 +1067,10 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_afte
 <tr class="separator:aabe8f5736003e3653b009347cf47abd7 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a7207100bb68a33e571df720ae0545bbd inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh" id="r_a7207100bb68a33e571df720ae0545bbd"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a7207100bb68a33e571df720ae0545bbd">swap_quality_allowed</a> (double after, double before, bool) const</td></tr>
 <tr class="separator:a7207100bb68a33e571df720ae0545bbd inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2507b1092db990a18ea1c738affb60f4 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh" id="r_a2507b1092db990a18ea1c738affb60f4"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a2507b1092db990a18ea1c738affb60f4">place_split_vertex</a> (size_t v_id, const Vector2r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector2d *posf=nullptr)</td></tr>
+<tr class="separator:a2507b1092db990a18ea1c738affb60f4 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8b860ca7c83bde78d7cf86e144ce8958 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh" id="r_a8b860ca7c83bde78d7cf86e144ce8958"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a8b860ca7c83bde78d7cf86e144ce8958">place_split_vertex_at</a> (size_t v_id, size_t from, size_t to, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;fraction, const std::vector&lt; <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector2d *posf=nullptr)</td></tr>
+<tr class="separator:a8b860ca7c83bde78d7cf86e144ce8958 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a19d53d1dc9738efde4715fefda30a4b3 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh" id="r_a19d53d1dc9738efde4715fefda30a4b3"><td class="memItemLeft" align="right" valign="top">std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a19d53d1dc9738efde4715fefda30a4b3">all_vertex_ids</a> () const override</td></tr>
 <tr class="memdesc:a19d53d1dc9738efde4715fefda30a4b3 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Every live vertex, in the mesh's own iteration order.  <br /></td></tr>
 <tr class="separator:a19d53d1dc9738efde4715fefda30a4b3 inherit pro_methods_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1115,9 +1113,6 @@ std::function&lt; double(const Vector2d &amp;)&gt;&#160;</td><td class="memItemR
 <tr class="memitem:ae38ac257f2e4cadbc4afeb633d8d8c9e" id="r_ae38ac257f2e4cadbc4afeb633d8d8c9e"><td class="memItemLeft" align="right" valign="top"><a id="ae38ac257f2e4cadbc4afeb633d8d8c9e" name="ae38ac257f2e4cadbc4afeb633d8d8c9e"></a>
 <a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_last_split_vertex</b></td></tr>
 <tr class="separator:ae38ac257f2e4cadbc4afeb633d8d8c9e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a129ce107e55f7454d29397b480c4615d" id="r_a129ce107e55f7454d29397b480c4615d"><td class="memItemLeft" align="right" valign="top"><a id="a129ce107e55f7454d29397b480c4615d" name="a129ce107e55f7454d29397b480c4615d"></a>
-std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri_1_1_edge_split_at.html">EdgeSplitAt</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_edge_split_at</b></td></tr>
-<tr class="separator:a129ce107e55f7454d29397b480c4615d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="inherited" name="inherited"></a>
 Additional Inherited Members</h2></td></tr>
@@ -1144,6 +1139,8 @@ static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>EDGES
 <tr class="inherit_header pro_attribs_classwmtk_1_1_tri_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_attribs_classwmtk_1_1_tri_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Protected Attributes inherited from <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html">wmtk::TriOptimizerMesh</a></td></tr>
 <tr class="memitem:af07922534cf731f10ac24c0824e26bdf inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_af07922534cf731f10ac24c0824e26bdf"><td class="memItemLeft" align="right" valign="top">uint32_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#af07922534cf731f10ac24c0824e26bdf">m_op_epoch</a> = 0</td></tr>
 <tr class="separator:af07922534cf731f10ac24c0824e26bdf inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a845e8f4a7ac550b7ff213f01349046f7 inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_a845e8f4a7ac550b7ff213f01349046f7"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; std::optional&lt; <a class="el" href="structwmtk_1_1_tri_optimizer_mesh_1_1_edge_split_at.html">EdgeSplitAt</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a845e8f4a7ac550b7ff213f01349046f7">m_edge_split_at</a></td></tr>
+<tr class="separator:a845e8f4a7ac550b7ff213f01349046f7 inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad605d5c8a7f4abcedabcf1893bf1589a inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_ad605d5c8a7f4abcedabcf1893bf1589a"><td class="memItemLeft" align="right" valign="top">
 <a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; <a class="el" href="structwmtk_1_1_tri_optimizer_mesh_1_1_split_info_cache.html">SplitInfoCache</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>split_cache</b></td></tr>
 <tr class="separator:ad605d5c8a7f4abcedabcf1893bf1589a inherit pro_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>

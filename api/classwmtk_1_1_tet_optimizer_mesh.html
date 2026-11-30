@@ -122,6 +122,8 @@ Classes</h2></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_collapse_info_cache.html">CollapseInfoCache</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_edge_split_at.html">EdgeSplitAt</a></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a></td></tr>
 <tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">Per-edge curve tags: which kinds of input curve this tet edge tiles.  <a href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html#details">More...</a><br /></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1403,6 +1405,10 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_afte
 <tr class="memitem:a427c093773eb892ab7c0f779bbba4650" id="r_a427c093773eb892ab7c0f779bbba4650"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a427c093773eb892ab7c0f779bbba4650">split_after_vertex</a> (size_t, bool)</td></tr>
 <tr class="memdesc:a427c093773eb892ab7c0f779bbba4650"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application metadata not represented by the shared vertex attributes.  <br /></td></tr>
 <tr class="separator:a427c093773eb892ab7c0f779bbba4650"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4aa100d65f89dc927d11e77c24e8c623" id="r_a4aa100d65f89dc927d11e77c24e8c623"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4aa100d65f89dc927d11e77c24e8c623">place_split_vertex</a> (size_t v_id, const Vector3r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
+<tr class="separator:a4aa100d65f89dc927d11e77c24e8c623"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1ab291ae1c46fdf59d4bc9ec366cabe5" id="r_a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1ab291ae1c46fdf59d4bc9ec366cabe5">place_split_vertex_at</a> (size_t v_id, size_t from, size_t to, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;fraction, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
+<tr class="separator:a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a72b0290e20868e5cb05bff7bc84103d3" id="r_a72b0290e20868e5cb05bff7bc84103d3"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a72b0290e20868e5cb05bff7bc84103d3">allow_surface_swap</a> () const =0</td></tr>
 <tr class="separator:a72b0290e20868e5cb05bff7bc84103d3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0d066549145211e831acece99fa44e2d" id="r_a0d066549145211e831acece99fa44e2d"><td class="memItemLeft" align="right" valign="top"><a id="a0d066549145211e831acece99fa44e2d" name="a0d066549145211e831acece99fa44e2d"></a>
@@ -1536,6 +1542,8 @@ static <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1e04b3d042d163
 Protected Attributes</h2></td></tr>
 <tr class="memitem:a928e9c3f7ca1270f4b4322362fd310b4" id="r_a928e9c3f7ca1270f4b4322362fd310b4"><td class="memItemLeft" align="right" valign="top">uint32_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a928e9c3f7ca1270f4b4322362fd310b4">m_op_epoch</a> = 0</td></tr>
 <tr class="separator:a928e9c3f7ca1270f4b4322362fd310b4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab2c2f37e26fe6136b9b385757a35f57a" id="r_ab2c2f37e26fe6136b9b385757a35f57a"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; std::optional&lt; <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_edge_split_at.html">EdgeSplitAt</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ab2c2f37e26fe6136b9b385757a35f57a">m_edge_split_at</a></td></tr>
+<tr class="separator:ab2c2f37e26fe6136b9b385757a35f57a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac51b8a468448e85c040e70ef65cb94bb" id="r_ac51b8a468448e85c040e70ef65cb94bb"><td class="memItemLeft" align="right" valign="top"><a id="ac51b8a468448e85c040e70ef65cb94bb" name="ac51b8a468448e85c040e70ef65cb94bb"></a>
 std::array&lt; std::atomic&lt; long &gt;, size_t(SwapReject::COUNT)&gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_swap_reject</b> {}</td></tr>
 <tr class="separator:ac51b8a468448e85c040e70ef65cb94bb"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -3552,6 +3560,116 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>A tracked face's corners in the order that orients it, for a surface history, given the face's tets (tets_of_face). As given, unless an application says otherwise. The tets are passed in so that a caller holding one corner can find them from its tets alone (faces_at_vertex). </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_mesh.html#ac20dad1b6a0bd61649a381711b40d21d">wmtk::TetMesh</a>.</p>
+
+</div>
+</div>
+<a id="a4aa100d65f89dc927d11e77c24e8c623" name="a4aa100d65f89dc927d11e77c24e8c623"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4aa100d65f89dc927d11e77c24e8c623">&#9670;&#160;</a></span>place_split_vertex()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::TetOptimizerMesh::place_split_vertex </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>v_id</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Vector3r &amp;&#160;</td>
+          <td class="paramname"><em>exact</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;&#160;</td>
+          <td class="paramname"><em>children</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Vector3d *&#160;</td>
+          <td class="paramname"><em>posf</em> = <code>nullptr</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Places split vertex v_id at the point <code>exact</code> of the cell it splits: at <code>posf</code> &ndash; by default the rounding of <code>exact</code> &ndash; if that inverts no child (is_inverted(): exact whenever a corner is un-rounded), else at <code>exact</code>, un-rounded, m_posf its rounding. A point of the split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that was not inverted already; if <code>exact</code> does, this throws. </p>
+
+</div>
+</div>
+<a id="a1ab291ae1c46fdf59d4bc9ec366cabe5" name="a1ab291ae1c46fdf59d4bc9ec366cabe5"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a1ab291ae1c46fdf59d4bc9ec366cabe5">&#9670;&#160;</a></span>place_split_vertex_at()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::TetOptimizerMesh::place_split_vertex_at </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>v_id</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>from</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>to</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;&#160;</td>
+          <td class="paramname"><em>fraction</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;&#160;</td>
+          <td class="paramname"><em>children</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Vector3d *&#160;</td>
+          <td class="paramname"><em>posf</em> = <code>nullptr</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4aa100d65f89dc927d11e77c24e8c623">place_split_vertex()</a> at <code>fraction</code> of the way from vertex <code>from</code> to vertex <code>to</code> (the split edge's ends). <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> calls it when m_edge_split_at is set; a split that does not go through <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> (topological_offset's march) calls it itself. </p>
 
 </div>
 </div>
@@ -5926,6 +6044,29 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>The 3D counterpart of <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a2b1df739b13ab6868264e8dc0ea3c09e" title="What p_edge_attrs points at, so a derived class can register more.">wmtk::TriOptimizerMesh::m_edge_attr_group</a>. Two owners keep a per-edge collection: the feature-edge tags (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aaaa78cb6f0e78ab754c535f96f7a6e0f" title="Turn on feature-edge tracking. The collection joins m_edge_attr_group beside whatever the application...">enable_feature_edge_tracking()</a>) and topological_offset, which labels each edge by which part of the construction produced it. With one p_edge_attrs slot only one of them could register, so feature tracking had to refuse to run in the offset; registered here, each is resized, moved, protected and rolled back with the others.</p>
 <p>Unlike the 2D group, which always holds the shared m_edge_attribute, this one starts EMPTY &ndash; the 3D base keeps no edge attribute of its own &ndash; so p_edge_attrs stays null until <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ab1db1ba92be70add6cabf88425d968d4" title="Register an edge collection with m_edge_attr_group and point p_edge_attrs at the group.">add_edge_attributes()</a> registers the first collection. <a class="el" href="classwmtk_1_1_tet_mesh.html">TetMesh</a> skips every per-edge step on a null p_edge_attrs (the owner migration in remove_tets_by_ids, the moves in consolidate_mesh, the protect/rollback forwarding); pointing it at an empty group would pay for all of them in the tetwild and simwild runs that track no edges.</p>
 <p>Same caveat as the 2D group: this moves the storage and nothing more. The shared operations maintain the VALUES of m_feature_edge_attribute only (the split and collapse restores); anything else registered here is its registering application's to maintain. </p>
+
+</div>
+</div>
+<a id="ab2c2f37e26fe6136b9b385757a35f57a" name="ab2c2f37e26fe6136b9b385757a35f57a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab2c2f37e26fe6136b9b385757a35f57a">&#9670;&#160;</a></span>m_edge_split_at</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt;std::optional&lt;<a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_edge_split_at.html">EdgeSplitAt</a>&gt; &gt; wmtk::TetOptimizerMesh::m_edge_split_at</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">protected</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Per thread: set on the thread that calls <a class="el" href="classwmtk_1_1_tet_mesh.html#a3370e6ce62801f96e8876661f498c890">split_edge()</a>, right before it, and cleared after; a split on any other thread does not see it. Unset: the midpoint. </p>
 
 </div>
 </div>

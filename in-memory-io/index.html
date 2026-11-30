@@ -3523,8 +3523,8 @@ component from <code>options["application"]</code>. Direct component calls do no
   Input values may also be integers, floats or <code>"p/q"</code> strings, anything <code>Fraction()</code> takes.</p>
 </li>
 </ul>
-<p>simwild's tag operations (tight_seal_geom among them) and manifold_extraction can end with such
-vertices: the run logs an error (<code>Not all vertices rounded!</code>), returns their exact positions in
+<p>simwild's tag operations (tight_seal_geom among them), topological_offset and manifold_extraction
+can end with such vertices: the run logs an error (<code>Not all vertices rounded!</code>), returns their exact positions in
 <code>V_rational</code> and raises <code>wildmeshing.UnroundedVerticesWarning</code>; with <code>throw_on_fail</code> it throws
 instead. <code>V</code> then holds their rounding only, in which cells can be degenerate or inverted, so the
 result is guaranteed valid only as the input of a following memory call, mesh and <code>V_rational</code>
@@ -3532,6 +3532,16 @@ together: simwild (remeshing included), topological_offset and manifold_extracti
 exact positions, and remeshing rounds them. Neither <code>V</code> alone nor a file written from it (<code>.msh</code>
 holds no rationals; <code>write_mesh</code>, and <code>save</code> through it, warn) is guaranteed valid. On the file
 route the components log the same error, and the Python file call warns too.</p>
+<p>Only simwild, topological_offset and manifold_extraction take <code>V_rational</code>, and only on the mesh
+they remesh or offset (their tagged mesh <code>input</code>): the one mesh any of them returns it on.
+Anywhere else it is refused rather than dropped. Every other component (tetwild, triwild,
+isotropic_remeshing, qslim, shortest_edge_collapse, c1_simplification, prismatic_mesh and
+tracking) throws if any mesh of the call carries it; so do simwild's surface, curve and point
+inputs and the <code>envelope</code> of all three, which are read for their <code>V</code> alone. Two readers take a
+mesh with it and read its <code>V</code>, with a logged warning: simwild's <code>sizing_mesh</code> (a target length is
+approximate) and <code>VolumeTracking</code> (its input mesh is typically simwild's <code>history_input</code>, the
+embedding before optimization, exact wherever the input surfaces cross). Pass such a mesh through
+one of the three first; a result whose vertices are all rounded has no <code>V_rational</code>.</p>
 <p>For example, overlapping region memberships are represented as:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">mesh</span><span class="p">[</span><span class="s2">"cells"</span><span class="p">][</span><span class="s2">"tetrahedron"</span><span class="p">][</span><span class="s2">"attributes"</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="s2">"tags"</span><span class="p">:</span> <span class="p">{</span>
