@@ -631,7 +631,11 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
 
         // new edge
         size_t glob_newe_id = tuple_from_edge({{v_id, opp_vid}}).eid(*this);
-        m_edge_attribute[glob_newe_id].label = pair.second.label;
+        // This interior edge is not a piece of an input curve. Its reused slot
+        // may carry feature_inputs before hold_curves_and_points() tags them.
+        EdgeAttributes new_edge;
+        new_edge.label = pair.second.label;
+        m_edge_attribute[glob_newe_id] = new_edge;
 
         // every pair of existing split face verts (every split face edge)
         for (int i = 0; i < 3; i++) {
@@ -738,7 +742,10 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
 
         // new edge (doesn't matter which vertex, will iterate through all 4)
         size_t glob_new_eid = tuple_from_edge({{v_id, v1}}).eid(*this);
-        m_edge_attribute[glob_new_eid].label = tet_label;
+        // Reset the whole record, as for a face split's new interior edge.
+        EdgeAttributes new_edge;
+        new_edge.label = tet_label;
+        m_edge_attribute[glob_new_eid] = new_edge;
 
         // retained face
         auto [_, glob_fid] = tuple_from_face({{v1, v2, v3}});

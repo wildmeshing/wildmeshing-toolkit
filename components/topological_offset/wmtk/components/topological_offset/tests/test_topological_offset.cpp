@@ -43,6 +43,8 @@ using namespace components::topological_offset;
 using namespace components::simwild::expression_parser;
 
 namespace {
+MeshData rod_grid();
+
 /// Select `selection` as the one offset, as topological_offset.cpp parses an entry's selection:
 /// into the entry the json gave (its output tags and distance kept), or into one added for a
 /// Parameters built by hand, which offsets at the run's target_distance with no output tag; and
@@ -560,6 +562,113 @@ TEST_CASE("split_new_interior_faces_untracked_3d", "[split_op][3d]")
     }
 }
 
+
+TEST_CASE("construction-splits-carry-feature-inputs", "[split_op][3d]")
+{
+    // Before hold_curves_and_points(), edge tags live in feature_inputs. Splitting
+    // a face or tet can reuse a tagged edge's slot for a new interior edge; that
+    // edge must start untagged. Retained edges and an edge split's halves keep
+    // their original tags, so the later curve-tube check sees only actual curves.
+    using Tuple = TetMesh::Tuple;
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(4, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1;
+    Eigen::MatrixXi T(1, 4);
+    T << 0, 1, 2, 3;
+    MatrixSi tags(1, 1);
+    tags.coeffRef(0, 0) = 0;
+    Parameters param;
+    TopoOffsetTetMesh mesh(param, 0);
+    mesh.init_from_image(V, T, tags, MatrixXd(), MatrixXi(), {"ambient"});
+
+    std::map<std::array<size_t, 2>, LabelIds> original;
+    LabelId bit = 0;
+    for (const Tuple& edge : mesh.get_edges()) {
+        std::array<size_t, 2> key = {{edge.vid(mesh), edge.switch_vertex(mesh).vid(mesh)}};
+        std::sort(key.begin(), key.end());
+        auto& labels = mesh.m_edge_attribute[edge.eid(mesh)].feature_inputs;
+        labels.insert(bit++);
+        original.emplace(key, labels);
+    }
+    std::vector<Tuple> garbage;
+    bool edge_split = false;
+    SECTION("edge split")
+    {
+        edge_split = true;
+        REQUIRE(mesh.split_edge(mesh.tuple_from_edge({{1, 2}}), garbage));
+    }
+    SECTION("face split")
+    {
+        REQUIRE(mesh.split_face(std::get<0>(mesh.tuple_from_face({{1, 2, 3}})), garbage));
+    }
+    SECTION("tet split")
+    {
+        REQUIRE(mesh.split_tet(mesh.tuple_from_tet(0), garbage));
+    }
+    for (const Tuple& edge : mesh.get_edges()) {
+        std::array<size_t, 2> key = {{edge.vid(mesh), edge.switch_vertex(mesh).vid(mesh)}};
+        std::sort(key.begin(), key.end());
+        LabelIds expected;
+        if (const auto it = original.find(key); it != original.end())
+            expected = it->second;
+        else if (edge_split && key[1] == 4 && (key[0] == 1 || key[0] == 2))
+            expected = original.at({{1, 2}});
+        INFO("edge " << key[0] << ", " << key[1]);
+        CHECK(mesh.m_edge_attribute[edge.eid(mesh)].feature_inputs == expected);
+    }
+}
+
+TEST_CASE("curve-offset-after-simplicial-face-split", "[offset][3d][split_op]")
+{
+    // Rod edges surround the faces of an interior tet, but none of those faces
+    // is part of the rod. Simplicial embedding inserts their centroids. A new
+    // edge from a centroid to an opposite vertex must not inherit a rod tag:
+    // it is off every input segment and hold_curves_and_points() would throw.
+    MeshData input = rod_grid();
+    const MatrixXd& V = input.V;
+    const DataMatrix<uint8_t> ambient =
+        DataMatrix<uint8_t>::Ones(input.cells.at(CellType::Tetrahedron).connectivity.rows(), 1);
+    input.cells.at(CellType::Tetrahedron).attributes["tags"] = {ambient, {"ambient"}};
+    auto& edges = input.cells[CellType::Edge];
+    edges.connectivity.resize(6, 2);
+    // rod_grid() has a 5 x 5 x 5 vertex grid; these are one interior tet's edges.
+    edges.connectivity << 31, 32, 31, 37, 31, 62, 32, 37, 32, 62, 37, 62;
+    const DataMatrix<uint8_t> rod = DataMatrix<uint8_t>::Ones(6, 1);
+    edges.attributes["tags"] = {rod, {"rod"}};
+    const nlohmann::json options = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "rod"}, {"target_distance", 0.05}}})},
+        {"offset_field", "euclidean"},
+        {"construction_mode", "max_marchable_fallback"},
+        {"optimize_offset", false},
+        {"repulsion_smoothing_passes", 0},
+        {"save_offset_correspondence", true},
+        {"num_threads", 1}};
+    ComponentResult result;
+    REQUIRE_NOTHROW(
+        result = components::topological_offset::topological_offset(options, {{"m", input}}));
+    const auto& output = result.first.at("mesh");
+    REQUIRE(output.cells.count(CellType::Edge) == 1);
+    const auto& curves = output.cells.at(CellType::Edge);
+    REQUIRE(curves.attributes.at("tags").labels == std::vector<std::string>{"rod"});
+    REQUIRE(curves.connectivity.rows() == edges.connectivity.rows());
+    std::set<std::pair<size_t, size_t>> original_edges, actual_edges;
+    for (Eigen::Index r = 0; r < edges.connectivity.rows(); ++r)
+        original_edges.insert(
+            std::minmax(size_t(edges.connectivity(r, 0)), size_t(edges.connectivity(r, 1))));
+    for (Eigen::Index r = 0; r < curves.connectivity.rows(); ++r) {
+        std::array<size_t, 2> original_vertices;
+        for (size_t j = 0; j < 2; ++j) {
+            const Vector3d point = output.V.row(curves.connectivity(r, j)).transpose();
+            size_t match = size_t(V.rows());
+            for (Eigen::Index v = 0; v < V.rows(); ++v)
+                if ((point - V.row(v).transpose()).norm() < 1e-12) match = size_t(v);
+            REQUIRE(match < size_t(V.rows()));
+            original_vertices[j] = match;
+        }
+        actual_edges.insert(std::minmax(original_vertices[0], original_vertices[1]));
+    }
+    CHECK(actual_edges == original_edges);
+}
 
 TEST_CASE("invariant_3d", "[3d]")
 {

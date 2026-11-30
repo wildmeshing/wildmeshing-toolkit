@@ -577,6 +577,14 @@ TEST_CASE(
     REQUIRE(configuration["thickness_tolerance"] == .05);
     REQUIRE(configuration["thickness_feature_angle"] == 30);
     REQUIRE(configuration["preserve_open_boundary"] == false);
+    REQUIRE(configuration["rod_tet_remeshing"]["enabled"] == true);
+    REQUIRE(configuration["rod_tet_remeshing"]["split_budget"] == 6000);
+    auto disabled_rod_options = options;
+    disabled_rod_options["quality_improvement_options"]["rod_tet_remeshing"] = {{"enabled", false}};
+    const auto disabled_rod = prismatic_mesh(disabled_rod_options, meshes);
+    REQUIRE(
+        disabled_rod.second["hybrid"]["quality_improvement"]["configuration"]["rod_tet_remeshing"]
+                           ["enabled"] == false);
     REQUIRE(
         result.second["hybrid"]["quality_improvement"]["open_boundary_features"]["status"] ==
         "disabled");

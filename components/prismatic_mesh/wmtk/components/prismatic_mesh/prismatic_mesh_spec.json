@@ -351,7 +351,7 @@
         "pointer": "/quality_improvement",
         "type": "bool",
         "default": false,
-        "doc": "Enable post-build region remeshing and native AMIPS-plus-thickness smoothing. Requires prism_dominant and a positive target thickness for the shell stage. With rod_mode, reserve rod tets/frames during shell optimization, then run dedicated rod geometry and construction while completed shell cells remain fixed. Replaces the separate Jacobian/background quality stages and transition/thickness smoothing. False disables this postprocess; there is no legacy relocation fallback. Nonzero min_tet_volume or relative_tet_volume_floor are rejected: this stage enforces strict positivity of actual cells."
+        "doc": "Enable post-build shell region remeshing and native AMIPS-plus-thickness smoothing. Requires prism_dominant and a positive target thickness for the shell stage. With rod_mode, reserve rod tets/frames during shell optimization, then run dedicated rod geometry and construction while completed shell cells remain fixed. Replaces the separate Jacobian/background quality stages and transition/thickness smoothing. Final rod joint/background cleanup and quality_improvement_options.rod_tet_remeshing also run with rod_mode and kept background when this flag is false. Nonzero min_tet_volume or relative_tet_volume_floor are rejected: shell quality improvement enforces strict positivity of actual cells."
     },
     {
         "pointer": "/quality_improvement_options",
@@ -374,9 +374,10 @@
             "thickness_tolerance",
             "thickness_feature_angle",
             "topology_enabled",
-            "preserve_open_boundary"
+            "preserve_open_boundary",
+            "rod_tet_remeshing"
         ],
-        "doc": "Options for quality_improvement. Final output selects the valid stage with the lowest combined AMIPS, point-height and neighbor-height energy. Convergence requires both the quality and enabled thickness criteria; finite budgets do not guarantee these targets. Non-box exterior domains retain fixed source triangulation, including offset boundaries if background was removed."
+        "doc": "Options for shell quality_improvement and final rod cleanup. Shell output selects the valid stage with the lowest combined AMIPS, point-height and neighbor-height energy. Convergence requires both the quality and enabled thickness criteria; finite budgets do not guarantee these targets. Non-box exterior domains retain fixed source triangulation, including offset boundaries if background was removed. rod_tet_remeshing controls an independent post-build rod/BG stage."
     },
     {
         "pointer": "/quality_improvement_options/cycles",
@@ -479,5 +480,60 @@
         "type": "bool",
         "default": false,
         "doc": "Constrain referenced open sheet rims to immutable input curves and their two target-thickness translations during shell quality improvement and final native joint smoothing. True enables safe initial fitting and curve projections; infeasible projections retain reported residuals. False disables only these curve constraints and leaves quality improvement, thickness energies, and joint smoothing enabled."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing",
+        "type": "object",
+        "default": {},
+        "optional": ["enabled", "bad_quality_threshold", "target_length_ratio", "background_rings", "passes", "smoothing_sweeps", "split_budget", "time_limit"],
+        "doc": "Final local rod tet plus background remeshing after native reconstruction and background relocation. Requires rod_mode and kept background; also runs when shell quality_improvement is false. Completed shell cells, prisms/pyramids, input centerline edges and the patch cut boundary stay fixed. Rod/BG tet interfaces may split, collapse, swap and move while retaining region topology. Uses AMIPS smoothing without a thickness penalty and a sizing transition at fixed boundaries. Returns an improving valid checkpoint or keeps the original mesh; finite budgets do not guarantee quality or sizing convergence. topology_enabled=false disables this stage."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/enabled",
+        "type": "bool",
+        "default": true,
+        "doc": "Enable final rod/BG tet remeshing. Cases without bad rod tets are unchanged."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/bad_quality_threshold",
+        "type": "float",
+        "default": 100.0,
+        "doc": "Finite raw AMIPS activation threshold greater than 3. Select complete rod tet face-connected components containing a tet above this threshold."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/target_length_ratio",
+        "type": "float",
+        "default": 0.25,
+        "doc": "Positive multiplier of the configured rod radius for the interior target edge length. Fixed-interface and cut-boundary sizes are raised to match immutable edges, then graded toward this interior target."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/background_rings",
+        "type": "int",
+        "default": 2,
+        "doc": "Number of shared-vertex tet neighborhood expansions, in [1,10]. Includes nearby rod and BG tets while excluding completed shell and input-volume cells."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/passes",
+        "type": "int",
+        "default": 4,
+        "doc": "Number of split/collapse/swap/smoothing passes after an unrestricted-length collapse/swap warm-up, in [0,100]. Zero disables the stage."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/smoothing_sweeps",
+        "type": "int",
+        "default": 1,
+        "doc": "AMIPS smoothing sweeps per pass, in [0,100]. Input and fixed native/cut interfaces cannot move; zero disables smoothing."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/split_budget",
+        "type": "int",
+        "default": 6000,
+        "doc": "Nonnegative total committed edge-split budget shared by all passes, not a per-pass budget."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/time_limit",
+        "type": "float",
+        "default": 60.0,
+        "doc": "Positive soft time limit in seconds for selection, sizing and optimization. Checked between operations; final validation and export may extend beyond it."
     }
 ]

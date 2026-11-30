@@ -5,6 +5,7 @@
 #include "quality/native_junction.hpp"
 #include "quality/prism_region.hpp"
 #include "quality/region_state.hpp"
+#include "quality/rod_tet_remeshing.hpp"
 #include "rod_mesh.hpp"
 
 #include <cmath>
@@ -73,6 +74,8 @@ QualityImprovementOptions QualityImprovementOptions::from_json(const nlohmann::j
     QUALITY_OPTION(topology_enabled);
     QUALITY_OPTION(preserve_open_boundary);
 #undef QUALITY_OPTION
+    if (j.contains("rod_tet_remeshing"))
+        o.rod_tet_remeshing = RodTetRemeshingOptions::from_json(j.at("rod_tet_remeshing"));
     // Read operation budgets as signed values first: negative JSON integers must
     // not silently wrap to essentially unlimited size_t budgets.
     for (const char* name :
@@ -106,11 +109,13 @@ nlohmann::json QualityImprovementOptions::json() const
         {"thickness_tolerance", thickness_tolerance},
         {"thickness_feature_angle", thickness_feature_angle},
         {"topology_enabled", topology_enabled},
-        {"preserve_open_boundary", preserve_open_boundary}};
+        {"preserve_open_boundary", preserve_open_boundary},
+        {"rod_tet_remeshing", rod_tet_remeshing.json()}};
 }
 
 void QualityImprovementOptions::validate() const
 {
+    rod_tet_remeshing.validate();
     if (cycles < 0 || cycles > 100 || mixed_smoothing_sweeps < 0 ||
         mixed_smoothing_sweeps > 10000 || volume_passes < 0 || volume_passes > 100 ||
         !(time_limit > 0) || !std::isfinite(time_limit) || !(initial_sizing_factor > 0) ||
@@ -838,6 +843,21 @@ ImprovedHybridMesh finalize_staged_mixed_mesh(
     if (!boundary_report.is_null())
         result.report["final_open_boundary_features"] = std::move(boundary_report);
     result.report["open_boundary_reference_curves"] = boundary_curves;
+    auto tet_options = quality_options.rod_tet_remeshing;
+    if (!quality_options.topology_enabled) tet_options.enabled = false;
+    if (improve_background) {
+        auto joints = input.rod_state->joints;
+        joints.insert(
+            input.rod_state->interface_vertices.begin(),
+            input.rod_state->interface_vertices.end());
+        result.report["rod_tet_remeshing"] =
+            q::remesh_rod_tet_regions(result, input.rod_state->radius, tet_options, joints);
+    } else {
+        result.report["rod_tet_remeshing"] = {
+            {"applied", false},
+            {"status", "requires_background"},
+            {"configuration", tet_options.json()}};
+    }
     return result;
 }
 } // namespace wmtk::components::prismatic_mesh

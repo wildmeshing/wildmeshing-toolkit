@@ -8,6 +8,22 @@ namespace quality {
 struct BoundaryFeatures;
 }
 
+struct RodTetRemeshingOptions
+{
+    bool enabled = true;
+    double bad_quality_threshold = 100;
+    double target_length_ratio = 0.25;
+    int background_rings = 2;
+    int passes = 4;
+    int smoothing_sweeps = 1;
+    size_t split_budget = 6000;
+    double time_limit = 60;
+
+    static RodTetRemeshingOptions from_json(const nlohmann::json& options);
+    nlohmann::json json() const;
+    void validate() const;
+};
+
 struct QualityImprovementOptions
 {
     int cycles = 4;
@@ -27,6 +43,7 @@ struct QualityImprovementOptions
     double thickness_feature_angle = 30;
     bool topology_enabled = true;
     bool preserve_open_boundary = false;
+    RodTetRemeshingOptions rod_tet_remeshing;
 
     static QualityImprovementOptions from_json(const nlohmann::json& options);
     nlohmann::json json() const;

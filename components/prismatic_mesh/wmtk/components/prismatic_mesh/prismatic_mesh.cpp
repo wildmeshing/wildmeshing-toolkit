@@ -248,7 +248,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     } else if (rod_mode && hybrid && optimization.keep_background_mesh) {
         auto candidate = finalize_staged_mixed_mesh(input, *hybrid, nullptr, true, quality_options);
         const auto& background = candidate.report["background_relocation"];
+        const auto& rod_tets = candidate.report["rod_tet_remeshing"];
         hybrid->report["background_relocation"] = background;
+        hybrid->report["rod_tet_remeshing"] = rod_tets;
         hybrid->report["final_native_quality"] = candidate.report["final_quality"];
         hybrid->report["final_domain_volume"] = candidate.report["final_domain_volume"];
         hybrid->report["final_material_topology"] = candidate.report["final_material_topology"];
@@ -259,7 +261,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             junction.value("accepted", size_t(0)) > 0 ||
             junction.value("boundary_fit", nlohmann::json::object()).value("accepted", size_t(0)) >
                 0;
-        if (background.value("accepted", size_t(0)) > 0 || junction_moved)
+        if (background.value("accepted", size_t(0)) > 0 || junction_moved ||
+            rod_tets.value("applied", false))
             improved = std::move(candidate);
     }
     const auto write_result = [&](const std::filesystem::path& destination,
