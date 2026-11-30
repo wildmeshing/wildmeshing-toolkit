@@ -238,3 +238,113 @@ def test_invalid_v_rational_is_refused(bad):
     rounded, _, _ = _mesh(2)
     with pytest.raises((RuntimeError, ValueError)):
         _remesh(dict(rounded, V_rational=bad))
+
+
+# Exact positions pass only between simwild, topological_offset and manifold_extraction, on the
+# tagged mesh each reads; every other component, and every other input of those three, refuses
+# them rather than drop them (io::takes_exact_positions(), io::refuse_exact_positions()).
+
+def _with_rational(mesh):
+    """`mesh` with its first vertex's exact position given (its own V row, exactly)."""
+    return dict(mesh, V_rational={
+        "rows": np.array([0], dtype=np.int64),
+        "values": np.array([[Fraction(float(x)) for x in mesh["V"][0]]], dtype=object)})
+
+
+def _tetrahedron_surface():
+    """The boundary of the unit corner tet, outward oriented."""
+    return {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64),
+            "cells": {"triangle": {"connectivity": np.array(
+                [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]], dtype=np.int64)}}}
+
+
+def _curve(points):
+    """A polyline through `points`, closed."""
+    V = np.array(points, dtype=np.float64)
+    n = len(V)
+    return {"V": V, "cells": {"edge": {"connectivity": np.array(
+        [[i, (i + 1) % n] for i in range(n)], dtype=np.int64)}}}
+
+
+OTHER_COMPONENTS = [("shortest_edge_collapse", "input"), ("isotropic_remeshing", "input"),
+                    ("qslim", "input"), ("tetwild", "input"), ("triwild", "input"),
+                    ("c1_simplification", "surface_mesh"), ("prismatic_mesh", "input"),
+                    ("tracking", "input")]
+
+
+@pytest.mark.parametrize("component, slot", OTHER_COMPONENTS, ids=[c for c, _ in OTHER_COMPONENTS])
+def test_other_components_refuse_exact_positions(component, slot):
+    _, with_exact, _ = _mesh(2)
+    with pytest.raises(RuntimeError,
+                       match=f"{component}'s input mesh 'm' has exact vertex positions"):
+        getattr(wm, component)({slot: "m"}, {"m": with_exact})
+
+
+def test_other_components_refuse_exact_positions_on_any_mesh_of_the_call():
+    # tetwild's input is clean; its sizing mesh carries them
+    _, with_exact, _ = _mesh(2)
+    with pytest.raises(RuntimeError, match="tetwild's input mesh 'sz' has exact vertex positions"):
+        wm.tetwild({"input": ["s"], "sizing_mesh": "sz"},
+                   {"s": _tetrahedron_surface(), "sz": with_exact})
+
+
+def test_volume_tracking_ignores_exact_positions_with_a_warning(capfd):
+    # Its input_mesh is typically simwild's history_input, the embedding before optimization,
+    # which has exact vertices wherever the input surfaces cross: read, with a warning.
+    tets, report = wm.tetwild(
+        {"input": "s", "filter": "input", "max_iterations": 1, "write_vtu": False,
+         "history_output": "x", "volume_history_output": "y"},
+        {"s": _tetrahedron_surface()})
+    t = wm.VolumeTracking(report["history"], report["volume_history"],
+                          _with_rational(tets["history_input"]), tets["history_output"])
+    assert t.regions
+    captured = capfd.readouterr()
+    assert ("VolumeTracking's input_mesh: its exact vertex positions (V_rational, 1 vertices) are "
+            "not read") in captured.out + captured.err
+
+
+@pytest.mark.parametrize("kind, options, meshes", [
+    ("surface", {"input": ["s"]}, {"s": _with_rational(_tetrahedron_surface())}),
+    ("curve", {"input": ["c"]},  # 2D: a curve network to insert
+     {"c": _with_rational(_curve([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]))}),
+    ("curve", {"input": ["s", "c"]},  # 3D: a feature curve
+     {"s": _tetrahedron_surface(),
+      "c": _with_rational(_curve([(0.1, 0.1, 0.1), (0.2, 0.1, 0.1), (0.1, 0.2, 0.1)]))}),
+    ("point", {"input": ["s", "c"]},
+     {"s": _tetrahedron_surface(),
+      "c": _with_rational({"V": np.array([[0.1, 0.1, 0.1]]),
+                           "cells": {"point": {"connectivity": np.array([[0]], dtype=np.int64)}}})}),
+], ids=["surface", "curve_network_2d", "feature_curve_3d", "points"])
+def test_simwild_refuses_exact_positions_on_inputs_it_inserts(kind, options, meshes):
+    name = options["input"][-1]
+    with pytest.raises(RuntimeError,
+                       match=f"simwild's {kind} input '{name}' has exact vertex positions"):
+        wm.simwild(options, meshes)
+
+
+@pytest.mark.parametrize("component", ["simwild", "topological_offset", "manifold_extraction"])
+def test_an_envelope_with_exact_positions_is_refused(component):
+    _, with_exact, _ = _mesh(2)
+    envelope = _with_rational(_curve([(0, 0, 0), (3, 0, 0), (3, 3, 0), (0, 3, 0)]))
+    options = {"simwild": {"operation": "remeshing", "input": ["m"]},
+               "topological_offset": {"input": "m", "offsets": [{"selection": "a"}]},
+               "manifold_extraction": {"input": "m", "tag_selection": "a"}}[component]
+    with pytest.raises(RuntimeError,
+                       match=f"{component}'s envelope 'e' has exact vertex positions"):
+        getattr(wm, component)({**options, "envelope": "e"}, {"m": with_exact, "e": envelope})
+
+
+def test_simwild_ignores_a_sizing_meshs_exact_positions_with_a_warning(capfd):
+    _, with_exact, _ = _mesh(2)
+    sizing = {"V": with_exact["V"],
+              "cells": {"triangle": {"connectivity":
+                                     with_exact["cells"]["triangle"]["connectivity"]}},
+              "vertex_attributes": {"target_length": np.full((len(with_exact["V"]), 1), 0.5)},
+              "V_rational": with_exact["V_rational"]}
+    (outputs, report), _ = _call(lambda: wm.simwild(
+        {"operation": "remeshing", "input": ["m"], "sizing_mesh": "sz"},
+        {"m": with_exact, "sz": sizing}))
+    assert "mesh" in outputs
+    captured = capfd.readouterr()
+    assert "sizing_mesh 'sz': its exact vertex positions (V_rational, 1 vertices) are not read" \
+        in captured.out + captured.err

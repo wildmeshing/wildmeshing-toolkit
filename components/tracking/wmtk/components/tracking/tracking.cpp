@@ -322,6 +322,19 @@ VolumeTracking::VolumeTracking(
     const VolumeMapOptions& options)
     : VolumeTracking(surface, std::move(volume), options)
 {
+    // Exact positions are not read: the map works on V. Warned, not refused as by the components
+    // outside simwild, topological_offset and manifold_extraction (io::takes_exact_positions()):
+    // input_mesh is typically simwild's history_input, the embedding before optimization, whose
+    // vertices where the input surfaces cross are exact.
+    for (const auto& [mesh, what] :
+         {std::pair{&input_mesh, "input_mesh"}, std::pair{&output_mesh, "output_mesh"}}) {
+        if (mesh->V_exact.empty()) continue;
+        logger().warn(
+            "VolumeTracking's {}: its exact vertex positions (V_rational, {} vertices) are not "
+            "read; the map works on V, their rounding",
+            what,
+            mesh->V_exact.rows.size());
+    }
     m_in.emplace(std::make_shared<const TetMeshData>(tet_mesh_data(input_mesh)));
     m_out.emplace(std::make_shared<const TetMeshData>(tet_mesh_data(output_mesh)));
 }
