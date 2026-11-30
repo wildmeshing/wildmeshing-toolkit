@@ -68,6 +68,8 @@ struct RodMeshState
     RodOptions options;
     double radius = 0;
     std::vector<std::array<size_t, 2>> input_edges;
+    // Source faces/solids own these edges even when both ends are rod attachment points.
+    std::set<std::array<size_t, 2>> surface_edges;
     // Indexed like input_edges, directed along the containing rod's traversal.
     std::vector<std::array<size_t, 2>> directed_input_edges;
     std::vector<RodEdgeFrame> edge_frames;

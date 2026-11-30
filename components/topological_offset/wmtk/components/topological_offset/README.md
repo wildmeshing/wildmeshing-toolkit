@@ -13,8 +13,20 @@ Once the offset is created, two parameters control what tags exist in the offset
 ## Respected topologies
 Once the input simplicial complex is initialized, the offset is initialized around it. The topology of the offset region is *always* respected during offset growth toward the target distance.
 
+## Construction of connected sheets and rods (3D)
+For one construction-only mixed selection, `construction_curve_target_distance` can set a
+separate radius for maximal curves and isolated points. `target_distance` remains the surface
+offset distance. The construction queries the weighted union of those targets, including shared
+attachments, and preserves `corr_input_vid` when `save_offset_correspondence` is enabled.
+`construction_mode: "per_edge_target"` attempts the requested level independently on every
+marched edge. An edge on which no root is found uses its own midpoint; one short edge therefore
+does not shrink the whole model. The log reports both root and fallback counts. This is an
+initial construction, not an optimized offset: inspect the fallback vertices before treating
+the target thickness as achieved everywhere. These two options require `optimize_offset: false`
+and are 3D only. The default construction mode and uniform-distance behavior are unchanged.
+
 ## One pipeline, two dimensions
-The 2D (```TopoOffsetTriMesh```) and 3D (```TopoOffsetTetMesh```) meshes run the same algorithm one dimension apart, and are kept in lock step file for file: ```TopoOffsetTriMesh.cpp``` / ```TopoOffsetTetMesh.cpp``` (construction and I/O), ```Optimize2d.cpp``` / ```Optimize3d.cpp``` (the optimization loop, criteria and diagnostics), ```FrontSmooth2d.cpp``` / ```FrontSmooth3d.cpp``` (the front placement), with the dimension-specific operation hooks in ```EdgeSplittingTri.cpp``` and ```EdgeSplittingTet.cpp``` / ```Collapse.cpp``` / ```Swap.cpp``` / ```Smooth.cpp```. Every key in ```topological_offset_spec.json``` means the same thing in both, and the console logs are the same lines (edges in 2D, faces in 3D). A stage of the run, in order:
+The 2D (```TopoOffsetTriMesh```) and 3D (```TopoOffsetTetMesh```) meshes run the same algorithm one dimension apart, and are kept in lock step file for file: ```TopoOffsetTriMesh.cpp``` / ```TopoOffsetTetMesh.cpp``` (construction and I/O), ```Optimize2d.cpp``` / ```Optimize3d.cpp``` (the optimization loop, criteria and diagnostics), ```FrontSmooth2d.cpp``` / ```FrontSmooth3d.cpp``` (the front placement), with the dimension-specific operation hooks in ```EdgeSplittingTri.cpp``` and ```EdgeSplittingTet.cpp``` / ```Collapse.cpp``` / ```Swap.cpp``` / ```Smooth.cpp```. Unless marked 3D-only, keys in ```topological_offset_spec.json``` mean the same thing in both, and the console logs are the same lines (edges in 2D, faces in 3D). A stage of the run, in order:
 
 1. Construction, on the input mesh AS GIVEN: simplicial embedding, marching (```construction_mode```: sphere tracing to the target, or when the target is not below the maximum marchable distance to half of it / edge midpoints), the band one cell thick. There is no pre-optimization pass -- the input's quality and resolution decide the constructed offset directly, and supplying a mesh good enough for that is the caller's job.
 2. The smooth offset potential (or the euclidean distance) over the complex as loaded, one field per connected piece of the complex.

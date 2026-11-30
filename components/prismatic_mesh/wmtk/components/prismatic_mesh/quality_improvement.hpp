@@ -4,6 +4,10 @@
 
 namespace wmtk::components::prismatic_mesh {
 
+namespace quality {
+struct BoundaryFeatures;
+}
+
 struct QualityImprovementOptions
 {
     int cycles = 4;
@@ -22,6 +26,7 @@ struct QualityImprovementOptions
     double thickness_tolerance = 0.05;
     double thickness_feature_angle = 30;
     bool topology_enabled = true;
+    bool preserve_open_boundary = false;
 
     static QualityImprovementOptions from_json(const nlohmann::json& options);
     nlohmann::json json() const;
@@ -40,6 +45,10 @@ struct ImprovedHybridCell
 // tetrahedra describe the construction, not this result, and are left untouched.
 struct ImprovedHybridMesh
 {
+    std::shared_ptr<const quality::BoundaryFeatures> boundary_features;
+    std::vector<int> open_boundary_side; // 0 none, 1 input curve, 2/3 translated skin curves
+    std::vector<double> open_boundary_error;
+    MatrixXd open_boundary_target;
     MatrixXd vertices;
     std::vector<ImprovedHybridCell> cells;
     std::vector<int64_t> source_vertex_ids;
@@ -66,7 +75,8 @@ ImprovedHybridMesh finalize_staged_mixed_mesh(
     const PrismaticMeshInput& input,
     const PrismDominantMesh& hybrid,
     const ImprovedHybridMesh* shell_stage = nullptr,
-    bool improve_background = false);
+    bool improve_background = false,
+    const QualityImprovementOptions& quality_options = {});
 
 void write_improved_prismatic_mesh(
     const ImprovedHybridMesh& mesh,

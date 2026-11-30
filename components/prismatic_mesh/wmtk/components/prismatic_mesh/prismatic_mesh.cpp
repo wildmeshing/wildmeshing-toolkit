@@ -96,6 +96,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     optimization.smoothing_max_backtracks = json_params["smoothing_max_backtracks"].get<int>();
     optimization.relative_tet_volume_floor = json_params["relative_tet_volume_floor"].get<double>();
     input.relative_tet_volume_floor = optimization.relative_tet_volume_floor;
+    input.target_thickness_override = json_params["shell_target_thickness"].get<double>();
+    if (!std::isfinite(input.target_thickness_override) || input.target_thickness_override < 0)
+        log_and_throw_error("shell_target_thickness must be finite and nonnegative.");
     auto& jacobian = optimization.jacobian_smoothing;
     jacobian.iterations = json_params["jacobian_smoothing_iterations"].get<int>();
     jacobian.target = json_params["jacobian_target"].get<double>();
@@ -235,7 +238,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                                   input,
                                   *hybrid,
                                   shell_improved ? &*shell_improved : nullptr,
-                                  optimization.keep_background_mesh)
+                                  optimization.keep_background_mesh,
+                                  quality_options)
                             : improve_prismatic_mesh_quality(input, *hybrid, quality_options);
         improved->report["construction"] = hybrid->report;
     } else if (rod_mode && hybrid && optimization.keep_background_mesh) {
@@ -245,7 +249,15 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         hybrid->report["final_native_quality"] = candidate.report["final_quality"];
         hybrid->report["final_domain_volume"] = candidate.report["final_domain_volume"];
         hybrid->report["final_material_topology"] = candidate.report["final_material_topology"];
-        if (background.value("accepted", size_t(0)) > 0) improved = std::move(candidate);
+        const auto junction =
+            candidate.report.value("native_joint_optimization", nlohmann::json::object());
+        if (!junction.empty()) hybrid->report["native_joint_optimization"] = junction;
+        const bool junction_moved =
+            junction.value("accepted", size_t(0)) > 0 ||
+            junction.value("boundary_fit", nlohmann::json::object()).value("accepted", size_t(0)) >
+                0;
+        if (background.value("accepted", size_t(0)) > 0 || junction_moved)
+            improved = std::move(candidate);
     }
     const auto write_result = [&](const std::filesystem::path& destination,
                                   bool background,

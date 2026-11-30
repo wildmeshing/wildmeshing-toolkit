@@ -11,6 +11,7 @@
         "optional": [
             "input_dir",
             "thicknessratio",
+            "shell_target_thickness",
             "rod_mode",
             "rod_edge_based",
             "rod_position_iterations",
@@ -217,7 +218,14 @@
         "pointer": "/thicknessratio",
         "type": "float",
         "default": 0.1,
-        "doc": "Positive target thickness relative to the mean length of unique input surface edges."
+        "doc": "Positive target thickness relative to the mean length of unique input surface edges. Used when shell_target_thickness is zero."
+    },
+    {
+        "pointer": "/shell_target_thickness",
+        "type": "float",
+        "default": 0.0,
+        "min": 0.0,
+        "doc": "Absolute target normal distance from input to offset for each side of the shell. Positive values keep this target fixed through construction and shell/rod reconstruction instead of recomputing it from changing edge lengths. Zero uses thicknessratio times the current mean input surface edge length. Independent of rod_radius."
     },
     {
         "pointer": "/iterations",
@@ -365,7 +373,8 @@
             "thickness_smoothing_weight",
             "thickness_tolerance",
             "thickness_feature_angle",
-            "topology_enabled"
+            "topology_enabled",
+            "preserve_open_boundary"
         ],
         "doc": "Options for quality_improvement. Final output selects the valid stage with the lowest combined AMIPS, point-height and neighbor-height energy. Convergence requires both the quality and enabled thickness criteria; finite budgets do not guarantee these targets. Non-box exterior domains retain fixed source triangulation, including offset boundaries if background was removed."
     },
@@ -464,5 +473,11 @@
         "type": "bool",
         "default": true,
         "doc": "Enable native/surface and bulk tetrahedral topology operations; false runs the mixed smoothing stages alone."
+    },
+    {
+        "pointer": "/quality_improvement_options/preserve_open_boundary",
+        "type": "bool",
+        "default": false,
+        "doc": "Constrain referenced open sheet rims to immutable input curves and their two target-thickness translations during shell quality improvement and final native joint smoothing. True enables safe initial fitting and curve projections; infeasible projections retain reported residuals. False disables only these curve constraints and leaves quality improvement, thickness energies, and joint smoothing enabled."
     }
 ]

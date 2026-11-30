@@ -621,6 +621,74 @@ TEST_CASE(
     validate_prism_dominant_mesh(input, hybrid, 0);
 }
 
+TEST_CASE("Shell corners shared by rods retain their shell column", "[rod][edge_based][mixed]")
+{
+    PrismaticMeshInput input;
+    input.vertices.resize(6, 3);
+    input.vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, .2, 1, 0, .2, 0, 1, .2;
+    input.vertex_tags = {1, 1, 1, 2, 2, 2};
+    input.input_vertices = {0, 1, 2};
+    input.offset_vertices = {3, 4, 5};
+    input.corr_input_vertex = {-1, -1, -1, 0, 1, 2};
+    input.corr_input_vid = {-1, -1, -1, 100, 107, 114};
+    input.source_vertex_ids = {100, 107, 114, 121, 128, 135};
+    input.source_faces = {{0, 1, 2}};
+    std::vector<Tet> cells{{0, 1, 2, 5}, {0, 1, 5, 4}, {0, 3, 4, 5}};
+    const auto shell_cells = cells;
+    // A separate rod ends at each input triangle corner. All three parents are rod vertices,
+    // but the triangle and its three offset tets still belong to the shell.
+    for (size_t attachment = 0; attachment < 3; ++attachment) {
+        auto rod = tube(2, 3);
+        std::vector<size_t> map(rod.vertices.rows());
+        map[4] = attachment;
+        const Vector3d base = input.vertices.row(attachment).transpose();
+        for (size_t v = 0; v < size_t(rod.vertices.rows()); ++v) {
+            if (v == 4) continue;
+            map[v] = input.vertices.rows();
+            input.vertices.conservativeResize(map[v] + 1, 3);
+            input.vertices.row(map[v]) =
+                rod.vertices.row(v) + (base - Vector3d(0, 0, 1)).transpose();
+            input.vertex_tags.push_back(rod.vertex_tags[v]);
+            input.source_vertex_ids.push_back(input.source_vertex_ids.back() + 7);
+            input.corr_input_vertex.push_back(-1);
+            input.corr_input_vid.push_back(-1);
+            if (rod.vertex_tags[v] == 1)
+                input.input_vertices.push_back(map[v]);
+            else
+                input.offset_vertices.push_back(map[v]);
+        }
+        for (size_t v = 0; v < map.size(); ++v) {
+            const int64_t parent = rod.corr_input_vertex[v];
+            if (parent < 0) continue;
+            input.corr_input_vertex[map[v]] = map[size_t(parent)];
+            input.corr_input_vid[map[v]] = input.source_vertex_ids[map[size_t(parent)]];
+        }
+        input.source_edges.push_back({map[0], map[4]});
+        for (Eigen::Index tid = 0; tid < rod.tetrahedra.rows(); ++tid) {
+            Tet t;
+            for (int j = 0; j < 4; ++j) t[size_t(j)] = map[size_t(rod.tetrahedra(tid, j))];
+            cells.push_back(t);
+        }
+    }
+    input.input_to_offset_vertices.resize(input.vertices.rows());
+    for (size_t v : input.offset_vertices)
+        input.input_to_offset_vertices[size_t(input.corr_input_vertex[v])].push_back(v);
+    input.input_cells.assign(cells.size(), 0);
+    input.offset_tet_tags.assign(cells.size(), 1);
+    rebuild_fixture(input, cells);
+    auto opt = options();
+    opt.edge_based = true;
+    opt.iterations = 0;
+    REQUIRE_NOTHROW(preprocess_rod_mesh(input, opt));
+    for (size_t v = 3; v < 6; ++v) CHECK(input.corr_input_vertex[v] == int64_t(v - 3));
+    for (size_t tid = 0; tid < shell_cells.size(); ++tid) {
+        CHECK_FALSE(is_rod_band_tet(input, tid));
+        for (int j = 0; j < 4; ++j)
+            CHECK(input.tetrahedra(tid, j) == int64_t(shell_cells[tid][size_t(j)]));
+    }
+    CHECK(input.mesh->check_mesh_connectivity_validity());
+}
+
 TEST_CASE("Edge-based rod attachment preserves shell-owned offsets", "[rod][edge_based][mixed]")
 {
     auto input = tube(4);

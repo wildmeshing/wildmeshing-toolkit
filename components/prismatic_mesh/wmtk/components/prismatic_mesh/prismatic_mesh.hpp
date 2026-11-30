@@ -129,6 +129,7 @@ struct PrismaticMeshInput
     MatrixXd target_positions; // singular/non-offset entries retain current positions
     double input_average_edge_length = 0; // unique edges of the input surface in the band
     double target_thickness = 0;
+    double target_thickness_override = 0; // positive: fixed absolute shell normal distance
     double relative_tet_volume_floor = 0;
     std::vector<OptimizationIteration> optimization_iterations;
     nlohmann::json jacobian_smoothing_report;

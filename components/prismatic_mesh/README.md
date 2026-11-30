@@ -1,5 +1,11 @@
 # Prismatic mesh input
 
+`thicknessratio` sets the shell target from the current mean input surface edge length.
+To retain a previously constructed offset's target through reconstruction, set the optional
+`shell_target_thickness` to its absolute single-side normal distance. Zero (the default) uses
+`thicknessratio`; a positive value fixes the shell target independently of edge-length changes.
+`rod_radius` remains the separate absolute rod target radius.
+
 ## Region quality improvement after hybrid construction
 
 Enable the mixed-cell remeshing pipeline with `quality_improvement: true`:
@@ -24,7 +30,8 @@ Enable the mixed-cell remeshing pipeline with `quality_improvement: true`:
     "thickness_weight": 100,
     "thickness_smoothing_weight": 10,
     "thickness_tolerance": 0.05,
-    "thickness_feature_angle": 30
+    "thickness_feature_angle": 30,
+    "preserve_open_boundary": false
   }
 }
 ```
@@ -73,6 +80,26 @@ individual cell qualities may worsen. Projection uses a slab whose relative widt
 is `max(0.25, current_error)`. The height direction is the original optimal normal,
 or the initial column direction if unavailable. It is not nearest-surface distance
 or every incident input face's normal thickness.
+
+`quality_improvement_options.preserve_open_boundary` (default `false`) controls
+open sheet rim curve constraints independently of quality improvement and joint
+smoothing. Set it to `true` to enable the following fitting and projection rules;
+`false` skips curve fitting and curve projections in both the shell and final
+native joint stages, while retaining AMIPS and thickness optimization.
+
+When enabled, open sheet rims use immutable input polylines and their two normal translations
+at the target thickness. Referenced skin vertices slide along these curves;
+feature corners above 30 degrees retain one pinned skin vertex per side, while
+uncollapsed duplicates can slide on the adjacent segments. Skin identification
+requires an offset triangle whose three distinct parents form an input face;
+sharing a rim anchor or normal alone is insufficient. Interior cap points
+at intermediate heights do not bind to a full-height skin curve. Splits propagate
+the references. Initial fitting backtracks to retain positive native cells and
+keeps each cell below the larger of 100 and its pre-fit AMIPS;
+unresolved distances remain explicit in `final_open_boundary_features`. Exports
+include `open_boundary_side`, `open_boundary_target` and
+`open_boundary_curve_distance`; reference segments are recorded in
+`open_boundary_reference_curves` for independent checking.
 
 Thickness error also activates vertices whose incident cells already meet the
 AMIPS target. `thickness_tolerance` defaults to a relative error of `0.05` (5%).
@@ -300,7 +327,20 @@ the original rod vertex rows and mapping. If no compatible handoff exists, the
 shell quality checkpoint is rejected and the valid shell construction is retained;
 the report records the reason. During rod geometry, swaps, local BG remeshing and
 pyramid reconstruction, completed shell cells and their BG pyramid bodies remain
-fixed. The final mesh is validated together. Mixed quality exports retain
+fixed. After native reconstruction, enabled joint smoothing also releases local
+shell/rod surface attachments and neighboring background interior points. This
+pass scores actual native prisms, pyramids and tets with AMIPS, reference-height
+and surface Laplace energy. Input, exterior and distant points stay fixed, as does
+all connectivity. Each move lowers combined energy and retains positive incident
+native cells. When `preserve_open_boundary` is enabled, its curve constraints also
+remain active in this pass. The existing
+`rod_joint_smoothing_iterations` and `rod_joint_smoothing_weight` control this pass,
+with the quality options supplying the AMIPS target and thickness weight.
+With background retained, background-only relocation also runs before this pass
+to reduce extreme transition cells before they dominate its gradient. The
+report records this as `background_before_joints`.
+`native_joint_optimization` records its accepted moves and energy history. The
+final mesh is validated together. Mixed quality exports retain
 `construction_region`, `rod_region`, `joint_one_ring`, and native AMIPS fields.
 
 `rod_background_remeshing` (default false) optionally remeshes pure background
@@ -654,9 +694,15 @@ The open-boundary exclusion applies only to shell-curve endpoints.
 
 `initialize_junction_protection()` captures each connection point's band-tet one-ring
 before rod preprocessing or open-boundary trimming. Collapse cannot remove an offset
-vertex belonging to those original cells; unlock and rod preprocessing cannot split or
-collapse a cell containing a protected center. A check after shared optimization verifies
-that every original protected tet's connectivity survives. This is a no-collapse rule,
+vertex belonging to those cells. Collapse/unlock retain the current protected reference;
+explicit conforming rod refinement may replace it. Shell reconstruction and shell-to-rod
+handoff also refresh the reference after validating their positive, conforming partition,
+unchanged source connections and protected geometry, domain volume, and the topology of
+each connection point's complete and per-material links. The protected vertex set follows
+the accepted current star, including inserted offset vertices. Nonplanar exterior quad
+diagonals remain fixed during handoff. `validated_reconstruction_updates` records these
+accepted reference updates. Subsequent collapse/unlock checks still require every tet in
+the accepted protected reference to survive. This is a no-collapse rule,
 not a blanket freeze of all nonmanifold vertices or of all vertices with the same parent.
 During collapse and target smoothing, protected offset vertices retain their distinct original
 positions instead of following a shared component target that assumes they can collapse.
@@ -666,7 +712,7 @@ AMIPS/thickness passes may relocate no-collapse junction offsets without changin
 or removing vertices. Their incident-cell validity and energy checks still apply. Existing
 rod-attachment/joint and fixed-background position constraints apply separately.
 The hybrid report's `junction_protection` records the two kinds of centers, original
-protected-cell count, no-collapse offset vertices and connectivity verification result.
+current protected-cell count, no-collapse offset vertices and connectivity verification result.
 Output fields `connection_kind` (1 protected rod attachment/joint, 2 off-boundary shell-curve end, 3 both),
 `no_collapse` and `connection_one_ring` make the protected region inspectable.
 

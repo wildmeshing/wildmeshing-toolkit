@@ -294,7 +294,9 @@ bool TopoOffsetTetMesh::edge_split_sphere_trace(
             p_new = p;
             return true;
         }
-        t += D - d;
+        // The weighted mixed union min(d_surface, h/r * d_curve) is max(1,h/r)-Lipschitz.
+        // Dividing the safe step preserves the no-overshoot argument for unequal targets.
+        t += (D - d) / m_construction_distance_lipschitz;
         // Past (or at) the far endpoint: the level set is not on this edge. Behind the near
         // endpoint: d(p_in) is already beyond the target, the same conclusion.
         if (t >= L || t < 0.) return false;

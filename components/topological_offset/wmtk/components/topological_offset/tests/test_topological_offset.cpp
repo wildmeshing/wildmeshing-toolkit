@@ -10330,10 +10330,156 @@ TEST_CASE("several-offsets-solid-and-curve", "[offset][3d]")
     CHECK(
         cells_tagged(joint, "rod_band") ==
         cells_tagged(construct_offsets(m, nlohmann::json::array({r})), "rod_band"));
-    // A tag expression may not mix the kinds within one entry.
+    // An optimized field may not mix the kinds within one entry.
     REQUIRE_THROWS_WITH(
-        construct_offsets(m, nlohmann::json::array({{{"selection", "a | rod"}}})),
+        components::topological_offset::topological_offset(
+            {{"input", "m"},
+             {"offsets", nlohmann::json::array({{{"selection", "a | rod"}}})},
+             {"optimize_offset", true},
+             {"num_threads", 1}},
+            {{"m", m}}),
         Catch::Matchers::ContainsSubstring("mixes primitive kinds"));
+}
+
+TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
+{
+    // One connected complex: a wire runs from a solid's face to an open sheet. Its regular
+    // neighbourhood must be constructed in one march, with distance to all three inputs.
+    const std::array<int, 6> box = {{1, 2, 1, 2, 1, 2}};
+    const GridPolyline rod = {{{3, 2, 2}}, {{4, 2, 2}}, {{5, 2, 2}}};
+    MeshData m = curve_grid({{"rod", rod}});
+    m.cells.at(CellType::Tetrahedron).attributes["tags"] =
+        box_grid({{"solid", box}}).cells.at(CellType::Tetrahedron).attributes.at("tags");
+    std::set<std::array<int64_t, 3>> sheet;
+    const auto& tets = m.cells.at(CellType::Tetrahedron).connectivity;
+    for (Eigen::Index r = 0; r < tets.rows(); ++r) {
+        for (int omitted = 0; omitted < 4; ++omitted) {
+            std::array<int64_t, 3> face;
+            int n = 0;
+            for (int j = 0; j < 4; ++j) {
+                if (j == omitted) continue;
+                face[size_t(n++)] = tets(r, j);
+            }
+            bool on = true;
+            for (const auto v : face) {
+                on = on && m.V(v, 0) == 0.25 && m.V(v, 1) >= -0.5 && m.V(v, 1) <= -0.25 &&
+                     m.V(v, 2) >= -0.5 && m.V(v, 2) <= -0.25;
+            }
+            if (on) {
+                std::sort(face.begin(), face.end());
+                sheet.insert(face);
+            }
+        }
+    }
+    REQUIRE(sheet.size() == 2);
+    auto& block = m.cells[CellType::Triangle];
+    block.connectivity.resize(Eigen::Index(sheet.size()), 3);
+    Eigen::Index r = 0;
+    for (const auto& face : sheet) {
+        for (int j = 0; j < 3; ++j) block.connectivity(r, j) = face[size_t(j)];
+        ++r;
+    }
+    const DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Ones(sheet.size(), 1);
+    block.attributes["tags"] = {member, {"sheet"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets",
+         nlohmann::json::array(
+             {{{"selection", "solid | sheet | rod"},
+               {"output_tags", {"band"}},
+               {"target_distance", 0.05}}})},
+        {"optimize_offset", false},
+        {"save_offset_correspondence", true},
+        {"num_threads", 1}};
+    ComponentResult result;
+    REQUIRE_NOTHROW(result = components::topological_offset::topological_offset(j, {{"m", m}}));
+    size_t front_corners = 0, wire_front_corners = 0;
+    for (const CellCorners& c : cells_tagged(result.first.at("mesh"), "band")) {
+        for (const auto& q : c) {
+            const Vector3d p(q[0], q[1], q[2]);
+            const double y = std::clamp(p[1], -0.5, -0.25);
+            const double z = std::clamp(p[2], -0.5, -0.25);
+            const double wire = grid_polyline_distance(p, rod);
+            const double other = std::min(box_distance(p, box), (p - Vector3d(0.25, y, z)).norm());
+            const double d = std::min(wire, other);
+            if (d < 1e-12) continue;
+            ++front_corners;
+            if (wire < other) ++wire_front_corners;
+            CHECK(std::abs(d - 0.05) <= 0.0005);
+        }
+    }
+    CHECK(front_corners > 0);
+    CHECK(wire_front_corners > 0);
+    auto repulsion = j;
+    repulsion["repulsion_smoothing_passes"] = 1;
+    CHECK_THROWS_WITH(
+        components::topological_offset::topological_offset(repulsion, {{"m", m}}),
+        Catch::Matchers::ContainsSubstring("mixes primitive kinds"));
+
+    // A connected sheet/solid and wire may request different distances without losing their
+    // common attachment. A short background layer must affect only its own marched edges.
+    for (const bool narrow_layer : {false, true}) {
+        INFO("narrow background layer: " << narrow_layer);
+        MeshData input = m;
+        const double sheet_y_max = narrow_layer ? -0.4999 : -0.25;
+        if (narrow_layer)
+            for (Eigen::Index v = 0; v < input.V.rows(); ++v)
+                if (input.V(v, 1) == -0.25) input.V(v, 1) = sheet_y_max;
+        auto local = j;
+        local["construction_mode"] = "per_edge_target";
+        local["construction_curve_target_distance"] = 0.025;
+        local["sphere_trace_target_rel_tol"] = 1e-6;
+        const MeshData out =
+            components::topological_offset::topological_offset(local, {{"m", input}})
+                .first.at("mesh");
+        size_t on_target = 0, wire_on_target = 0, short_fallbacks = 0;
+        for (const auto& pair : correspondence_pairs(out)) {
+            const Vector3d p(pair[0], pair[1], pair[2]);
+            const double y = std::clamp(p[1], -0.5, sheet_y_max);
+            const double z = std::clamp(p[2], -0.5, -0.25);
+            const double wire = grid_polyline_distance(p, rod) / 0.025;
+            const double surface =
+                std::min(box_distance(p, box), (p - Vector3d(0.25, y, z)).norm()) / 0.05;
+            const double normalized = std::min(wire, surface);
+            CHECK(normalized <= 1.00001);
+            if (std::abs(normalized - 1.) <= 0.00001) {
+                ++on_target;
+                wire_on_target += wire < surface;
+            } else {
+                ++short_fallbacks;
+            }
+            // The saved correspondence still terminates on the unchanged input complex.
+            const Vector3d parent(pair[3], pair[4], pair[5]);
+            const Vector3d foot(
+                0.25,
+                std::clamp(parent[1], -0.5, sheet_y_max),
+                std::clamp(parent[2], -0.5, -0.25));
+            CHECK(
+                std::min(
+                    {grid_polyline_distance(parent, rod),
+                     box_distance(parent, box),
+                     (parent - foot).norm()}) < 1e-12);
+        }
+        CHECK(on_target > 0);
+        CHECK(wire_on_target > 0);
+        if (narrow_layer)
+            CHECK(short_fallbacks > 0);
+        else
+            CHECK(short_fallbacks == 0);
+        const auto& cells = out.cells.at(CellType::Tetrahedron).connectivity;
+        for (Eigen::Index t = 0; t < cells.rows(); ++t) {
+            const Vector3d a = out.V.row(cells(t, 0));
+            const Vector3d b = out.V.row(cells(t, 1));
+            const Vector3d c = out.V.row(cells(t, 2));
+            const Vector3d d = out.V.row(cells(t, 3));
+            CHECK((b - a).dot((c - a).cross(d - a)) > 0.);
+        }
+        std::set<std::array<double, 3>> points;
+        for (Eigen::Index v = 0; v < out.V.rows(); ++v)
+            points.insert({out.V(v, 0), out.V(v, 1), out.V(v, 2)});
+        for (Eigen::Index v = 0; v < input.V.rows(); ++v)
+            CHECK(points.count({input.V(v, 0), input.V(v, 1), input.V(v, 2)}) == 1);
+    }
 }
 
 TEST_CASE("several-offsets-solid-and-curve-optimize", "[offset][3d]" + release_only)

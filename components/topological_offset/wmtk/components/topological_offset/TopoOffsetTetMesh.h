@@ -44,6 +44,8 @@ class WindingNumberHierarchy;
 
 namespace wmtk::components::topological_offset {
 
+class SimplicialComplexBVH;
+
 const int64_t TEMP_OFFSET_TET_TAG = -1;
 const CellTag TEMP_OFFSET_TET_TAG_SET{TEMP_OFFSET_TET_TAG};
 
@@ -391,10 +393,11 @@ public:
     /**
      * @brief The input complex as loaded, as an envelope of its primitives (the rows of m_phi_F,
      * or of m_phi_E and m_phi_P): built once, by init_input_complex_bvh(), never rebuilt. Every
-     * 3D distance to the input reads it: the euclidean field (m_offset_potential), the repulsion
-     * pass, the band term's searches (OffsetPotential.hpp), the exact integral's box queries
-     * (m_band_exact), the march and the diagnostics (with input_complex_distance()'s inside test
-     * where a distance must be 0 inside the solid).
+     * optimized 3D distance to the input reads it: the euclidean field (m_offset_potential), the
+     * repulsion pass, the band term's searches (OffsetPotential.hpp), the exact integral's box
+     * queries (m_band_exact), the march and the diagnostics (with input_complex_distance()'s inside
+     * test where a distance must be 0 inside the solid). A construction-only mixed union instead
+     * queries m_mixed_construction_bvh so its wires and points are included beside the triangles.
      *
      * init_input_complex_bvh() has one call site, before construct_offset() runs, so this holds
      * the original geometry however the elements representing the complex are later remeshed.
@@ -412,6 +415,13 @@ public:
      * queries throw.
      */
     std::shared_ptr<Envelope> m_input_complex_envelope;
+    /// Construction-only unions of triangles, wires and points. The optimizer's envelope
+    /// accepts one primitive kind; the march instead queries this complete captured complex.
+    std::shared_ptr<SimplicialComplexBVH> m_mixed_construction_bvh;
+    std::shared_ptr<SimplicialComplexBVH> m_construction_surface_bvh;
+    std::shared_ptr<SimplicialComplexBVH> m_construction_curve_bvh;
+    double m_construction_curve_scale = 1.;
+    double m_construction_distance_lipschitz = 1.;
     /// input_pad() of m_phi_V, computed once beside m_input_complex_envelope: the rounding
     /// allowance of the band term's box searches on it (OffsetPotential.hpp).
     double m_input_complex_pad = 0.;
