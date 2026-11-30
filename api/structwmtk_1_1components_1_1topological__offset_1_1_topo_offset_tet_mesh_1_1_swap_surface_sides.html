@@ -97,6 +97,11 @@ std::map&lt; size_t, std::pair&lt; CellTag, int &gt; &gt;&#160;</td><td class="m
 int&#160;</td><td class="memItemRight" valign="bottom"><b>kind</b> = 0</td></tr>
 <tr class="memdesc:a4e530055f97b0dbd975a9249edc004c0"><td class="mdescLeft">&#160;</td><td class="mdescRight">tids.size() as swap_before_surface() saw it: 3, 4 or 5, i.e. which swap this is. <br /></td></tr>
 <tr class="separator:a4e530055f97b0dbd975a9249edc004c0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a98c6ee788e11a2c9b1aab3f4bf0a6a03" id="r_a98c6ee788e11a2c9b1aab3f4bf0a6a03"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_swap_surface_sides.html#a98c6ee788e11a2c9b1aab3f4bf0a6a03">on_complex</a> = false</td></tr>
+<tr class="separator:a98c6ee788e11a2c9b1aab3f4bf0a6a03"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6a9ba4db8762112abfb829405d6ef9cb" id="r_a6a9ba4db8762112abfb829405d6ef9cb"><td class="memItemLeft" align="right" valign="top"><a id="a6a9ba4db8762112abfb829405d6ef9cb" name="a6a9ba4db8762112abfb829405d6ef9cb"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>on_sheet</b> = false</td></tr>
+<tr class="separator:a6a9ba4db8762112abfb829405d6ef9cb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>SURFACE flips: the two old surface faces split the edge ring into two arcs, each homogeneous in tag and label, and the flip keeps both &ndash; it only moves the diagonal between them. A ring vertex strictly inside an arc identifies that arc's side; the flip's four named vertices a, b, c, d do not, because a and b are the flipped edge and c and d sit on the interface between the arcs. So each remaining ring vertex is mapped to the (tag, label) of the cells it belongs to, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae6356112261645497a046a09f3f5d151" title="Propagate application data to the cells made by a successful topological swap.">swap_after_cells()</a> stamps each new cell from a ring vertex it contains. Mirrors SimWildMesh::swap_before_surface(), which solves the same problem for its tags; the offsets carry a construction label too, so both travel.</p>
@@ -129,6 +134,21 @@ int&#160;</td><td class="memItemRight" valign="bottom"><b>kind</b> = 0</td></tr>
       </table>
 </div><div class="memdoc">
 <p>[flip funnel]: the case search's score of the current cells (op_case 0), which every scored case of this flip has to beat. Written by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa9ab79d53db0c6984ecadf27ad2f47d0" title="The 4-4 / 5-6 case search&#39;s score, on the energy (under TetWild&#39;s rules, m_op_rules,...">swap_edge_44_energy()</a> / <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a12ae3242eaa931d5bd8d45ee81bce9b3" title="User specified energy to decide which of the 5 possible orientations should be chosen.">swap_edge_56_energy()</a>. </p>
+
+</div>
+</div>
+<a id="a98c6ee788e11a2c9b1aab3f4bf0a6a03" name="a98c6ee788e11a2c9b1aab3f4bf0a6a03"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a98c6ee788e11a2c9b1aab3f4bf0a6a03">&#9670;&#160;</a></span>on_complex</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::TopoOffsetTetMesh::SwapSurfaceSides::on_complex = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The two faces the flip replaces are faces of the input complex (label 1), and whether either lies on the envelope surface group (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_face_extra.html#a8836b69b09aa0fa9a19a71328f1f0a95">FaceExtra::on_sheet</a>): what <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae6356112261645497a046a09f3f5d151" title="Propagate application data to the cells made by a successful topological swap.">swap_after_cells()</a> gives the two new faces, which <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aec33c6d90b3362b154475de44ffb74ed" title="Every face of tids: its captured value when it was captured, else reset.">face_extra_assign()</a> resets. Set by swap_before_surface(). </p>
 
 </div>
 </div>
