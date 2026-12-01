@@ -339,6 +339,85 @@ TEST_CASE("Tag labels are unique and empty results are tagged", "[component_io]"
     io::collect_tags(mesh, empty, CellType::Tetrahedron, std::vector<int>{}, tags);
     REQUIRE_NOTHROW(empty.at("mesh").validate());
 }
+TEST_CASE("The background is every cell with no tag but overlays", "[component_io]")
+{
+    // Six of the cube's tets: a body, the box over it, the box over the background, the background.
+    const std::vector<int> cells = {0, 1, 2, 3, 4, 5};
+    const std::vector<std::set<int64_t>> sets = {{0}, {0, 1}, {1}, {}, {}, {1}};
+    const auto tags = [&](int c) { return sets[size_t(c)]; };
+    struct Tagged
+    {
+        size_t m_tags_count = 2;
+        std::map<int64_t, std::string> m_tag_id_to_name{{0, "body"}, {1, "box"}};
+    } mesh;
+    MeshMap outputs{{"mesh", cube_tets()}};
+    io::collect_tags(mesh, outputs, CellType::Tetrahedron, cells, tags, {1});
+    REQUIRE_NOTHROW(outputs.at("mesh").validate());
+    const auto& block = outputs.at("mesh").cell(CellType::Tetrahedron);
+    const auto& field = block.attributes.at("tags");
+    REQUIRE(field.labels == std::vector<std::string>{"body", "box", "ambient"});
+    REQUIRE(field.overlays == std::vector<std::string>{"box"});
+    DataMatrix<int64_t> expected(6, 3);
+    expected << 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1;
+    REQUIRE(field.integers() == expected);
+
+    // Read back: the background apart, the rest as written.
+    const auto read = io::read_cell_tags(block, "test");
+    REQUIRE(read.labels == std::vector<std::string>{"body", "box"});
+    REQUIRE(read.overlays == std::vector<std::string>{"box"});
+    REQUIRE(read.member.cast<int64_t>() == expected.leftCols(2));
+    // No tags at all: every cell is the background.
+    CellData untagged = block;
+    untagged.attributes.erase("tags");
+    REQUIRE(io::read_cell_tags(untagged, "test").member.cols() == 0);
+    // A row in neither a body nor ambient, or in ambient beside a body, breaks the contract.
+    CellData neither = block;
+    std::get<DataMatrix<uint8_t>>(neither.attributes.at("tags").values)(3, 2) = 0;
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(neither, "test"),
+        Catch::Matchers::ContainsSubstring("1 cells carry neither"));
+    CellData both = block;
+    std::get<DataMatrix<uint8_t>>(both.attributes.at("tags").values)(0, 2) = 1;
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(both, "test"),
+        Catch::Matchers::ContainsSubstring("1 cells carry 'ambient' beside a body tag"));
+    // A mesh without an ambient column (an older file, another tool's) labels no background, and
+    // its cells with no body tag throw like any row in neither (until 2026-11-30 they were the
+    // background): only a block without tags is all background.
+    CellData unlabelled = block;
+    MeshAttribute& old = unlabelled.attributes.at("tags");
+    old.values = DataMatrix<uint8_t>(std::get<DataMatrix<uint8_t>>(old.values).leftCols(2));
+    old.labels = {"body", "box"};
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(unlabelled, "test"),
+        Catch::Matchers::ContainsSubstring("4 cells carry neither"));
+
+    // A component that keeps the background as a tag of its own (the offset's tag 0) must agree
+    // with the rule on the way out.
+    struct Stored
+    {
+        size_t m_tags_count = 2;
+        std::map<int64_t, std::string> m_tag_id_to_name{{0, "ambient"}, {1, "body"}};
+    } stored;
+    const std::vector<std::set<int64_t>> good = {{0}, {1}, {0}, {1}, {0}, {1}};
+    MeshMap ok{{"mesh", cube_tets()}};
+    io::collect_tags(stored, ok, CellType::Tetrahedron, cells, [&](int c) {
+        return good[size_t(c)];
+    });
+    REQUIRE(
+        ok.at("mesh").cell(CellType::Tetrahedron).attributes.at("tags").labels ==
+        std::vector<std::string>{"ambient", "body"});
+    const std::vector<std::set<int64_t>> bad = {{0, 1}, {1}, {}, {1}, {0}, {1}};
+    MeshMap wrong{{"mesh", cube_tets()}};
+    REQUIRE_THROWS_WITH(
+        io::collect_tags(
+            stored,
+            wrong,
+            CellType::Tetrahedron,
+            cells,
+            [&](int c) { return bad[size_t(c)]; }),
+        Catch::Matchers::ContainsSubstring("2 cells disagree with their 'ambient' tag"));
+}
 TEST_CASE("Surface components operate on named meshes without files", "[component_io]")
 {
     WorkingDirectory cwd;
@@ -567,9 +646,11 @@ TEST_CASE(
     }
     const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
     const CellType face = is_3d ? CellType::Triangle : CellType::Edge;
-    DataMatrix<uint8_t> tags(member.size(), 2);
-    for (size_t i = 0; i < member.size(); ++i) tags.row(i) << member[i][0], member[i][1];
-    data.cells.at(top).attributes["tags"] = {tags, {"tag_0", "tag_1"}};
+    // The cell in neither is the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> tags(member.size(), 3);
+    for (size_t i = 0; i < member.size(); ++i)
+        tags.row(i) << member[i][0], member[i][1], uint8_t(!member[i][0] && !member[i][1]);
+    data.cells.at(top).attributes["tags"] = {tags, {"tag_0", "tag_1", "ambient"}};
 
     const nlohmann::json remeshing = {
         {"input", "tagged"},
@@ -864,9 +945,12 @@ TEST_CASE("SimWild keeps a tagged mesh's curves on both routes", "[component_io]
     }
     auto& cells = data.cells.at(is_3d ? CellType::Tetrahedron : CellType::Triangle);
     const Eigen::Index n_cells = cells.connectivity.rows();
-    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(n_cells, 1);
+    // The other cells are the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(n_cells, 2);
+    first.col(1).setOnes();
     first(0, 0) = 1;
-    cells.attributes["tags"] = {first, {"tag_0"}};
+    first(0, 1) = 0;
+    cells.attributes["tags"] = {first, {"tag_0", "ambient"}};
     const std::string label = is_3d ? "feature_0" : "curve";
     auto& edges = data.cells[CellType::Edge];
     edges.connectivity.resize(1, 2);
@@ -1511,7 +1595,7 @@ TEST_CASE(
         {{"operation", "replace_tags"},
          {"input", {"m"}},
          {"replace_tags_in", {"a"}},
-         {"replace_tags_out", {"_"}},
+         {"replace_tags_out", {"ambient"}},
          {"num_threads", 1}},
         {{"m", after}});
     check(removed);
@@ -1917,7 +2001,7 @@ TEST_CASE(
         {"input", "m"},
         {"envelope", "e"},
         {"tag_selection", "a | b"},
-        {"fill_tags", nlohmann::json::array()}};
+        {"fill_tags", nlohmann::json::array({"ambient"})}};
     const MeshMap inputs{{"m", tags_only(meshed.first.at("mesh"))}, {"e", reference}};
     const auto repaired = manifold_extraction::manifold_extraction(extraction, inputs);
     check(repaired);
@@ -1958,7 +2042,7 @@ TEST_CASE(
     compare_routes(
         [](auto&&... args) { return manifold_extraction::manifold_extraction(args...); },
         "manifold_extraction",
-        {{"tag_selection", "tag_0 | tag_1"}, {"fill_tags", nlohmann::json::array()}},
+        {{"tag_selection", "tag_0 | tag_1"}, {"fill_tags", nlohmann::json::array({"ambient"})}},
         path,
         "tagged",
         {{"tagged", io::read_mesh(path)}});
@@ -3831,9 +3915,12 @@ TEST_CASE("SimWild drops a field it does not read, on both routes", "[component_
     }
     const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
     auto& cells = data.cells.at(top);
-    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(cells.connectivity.rows(), 1);
+    // The other cells are the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(cells.connectivity.rows(), 2);
+    first.col(1).setOnes();
     first(0, 0) = 1;
-    cells.attributes["tags"] = {first, {"tag_0"}};
+    first(0, 1) = 0;
+    cells.attributes["tags"] = {first, {"tag_0", "ambient"}};
     auto& edges = data.cells[CellType::Edge];
     edges.connectivity.resize(1, 2);
     if (is_3d) {

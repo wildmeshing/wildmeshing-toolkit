@@ -6,10 +6,12 @@ file, its stage keys and cache) and wildmeshing.viewer (the view of each stage).
 
 The "pipeline" window lists the inputs first, a table: name (editable; every reference follows a
 rename), file path ("..." for the system's file dialog; a 2D polyline .txt is read as its
-curves), "move", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and "+ cube" (a
-surface) write a unit primitive next to the pipeline file and add it. "move" puts a gizmo on the
-input in the view; let go, the placement is written into input_transform of the simwild stages
-that read it, the only option that places an input (a 2D input's 3x3, in its plane). Then the
+curves), "move", "overlay", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and
+"+ cube" (a surface) write a unit primitive next to the pipeline file and add it, an overlay by
+default. "move" puts a gizmo on the input in the view; let go, the placement is written into
+input_transform of the simwild stages that read it, the only option that places an input (a 2D
+input's 3x3, in its plane). "overlay" puts its tag in overlay_tags of those stages: laid over what
+is there, the background or a body, instead of displacing it. Then the
 stages in run order, each with where its last result came from (memory, cache, save, run),
 "edited" once it or a stage it reads has changed since, or "failed". A new stage is named
 <n>_<component> until typed over, and reads the stage before it: its input that stage's mesh, its
@@ -293,6 +295,9 @@ class Gui:
         self.specs = {}
         self.filters = {}  # stage -> the filter of its other options
         self.renaming = {}  # input -> the name being typed over it
+        # The inputs "+ box", "+ circle", "+ cube" added this session: overlays by default, in a
+        # simwild stage chained onto the inputs (_chained) or reading them when added
+        self.primitives = set()
         self.column = RIGHT  # the right column's width, as the pipeline window is dragged
         self.viewer = self.ps = self.psim = None  # set by run_window()
 
@@ -350,6 +355,8 @@ class Gui:
         inputs = self.pipeline.inputs
         if old in inputs:
             self.pipeline.inputs = {new if k == old else k: v for k, v in inputs.items()}
+            if old in self.primitives:
+                self.primitives = {new if k == old else k for k in self.primitives}
         else:
             self.stage(old)["name"] = new
         for s in self.pipeline.stages:
@@ -406,6 +413,9 @@ class Gui:
                 out["input"] = [{"from": n, "output": "mesh"} for n in inputs]
                 if "/input_names" in rules:
                     out["input_names"] = list(inputs)
+                overlays = [n for n in inputs if n in self.primitives]
+                if "/overlay_tags" in rules and "/input_names" in rules and overlays:
+                    out["overlay_tags"] = overlays
             else:
                 out["input"] = {"from": inputs[-1], "output": "mesh"}
         result = results.get(before)
@@ -1095,6 +1105,33 @@ class Gui:
                 psim.TreePop()
         psim.TreePop()
 
+    def overlay_tags(self, name):
+        """The input `name`'s tag in each simwild stage reading it: [(stage, tag)], tag its
+        input_names entry, else simwild's own tag_<j>."""
+        found = []
+        for stage, j in self.placers(name):
+            names = self.stage(stage)["options"].get("input_names", [])
+            found.append((stage, names[j] if j < len(names) and names[j] else f"tag_{j}"))
+        return found
+
+    def is_overlay(self, name):
+        """Whether the input `name` is an overlay: its tag in overlay_tags of its first simwild
+        reader (set_overlay() writes them all)."""
+        for stage, tag in self.overlay_tags(name)[:1]:
+            return tag in self.stage(stage)["options"].get("overlay_tags", [])
+        return False
+
+    def set_overlay(self, name, on):
+        """Put the input `name`'s tag in, or take it out of, overlay_tags of every simwild stage
+        reading it: an overlay lies over what is there, the background or a body, instead of
+        displacing it. ValueError where overlay_tags is a reference."""
+        for stage, tag in self.overlay_tags(name):
+            given = self.stage(stage)["options"].get("overlay_tags", [])
+            if not isinstance(given, list):
+                raise ValueError(f"{stage}: overlay_tags is a reference: not changed")
+            given = [t for t in given if t != tag] + ([tag] if on else [])
+            self.set_option(stage, "overlay_tags", given)
+
     def placers(self, name):
         """The simwild stages that read the input `name`: [(stage, j)], j the index of their
         `input` entry naming it."""
@@ -1212,6 +1249,11 @@ class Gui:
         with open(os.path.join(self.pipeline.root, f"{stem}.obj"), "x") as f:
             f.write(_primitive(kind))
         self.add_input(stem, f"{stem}.obj")
+        # An overlay by default: laid over what is there, the background or a body (simwild's
+        # overlay_tags), until its row's "overlay" is unticked.
+        self.primitives.add(stem)
+        if self.placers(stem):
+            self.set_overlay(stem, True)
 
     def _write(self, save, path, overwrite):
         """save(path, overwrite); the message says it saved `path`, or why not."""
@@ -1284,6 +1326,16 @@ class Gui:
                             "input_transform places one.")
         psim.EndDisabled()
         psim.TableSetColumnIndex(3)
+        psim.BeginDisabled(not readers)
+        c, on = psim.Checkbox(f"##overlay{name}", self.is_overlay(name))
+        if c:
+            self._try(self.set_overlay, name, on)
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("An overlay: laid over what is there (the background or a body)\n"
+                            "instead of displacing it; overlay_tags of the simwild stages\n"
+                            "reading it." if readers else "No simwild stage reads this input.")
+        psim.EndDisabled()
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton(f"x##remove{name}"):
             self._try(self.remove, name)
 
@@ -1308,7 +1360,7 @@ class Gui:
         psim.SameLine()
         if psim.SmallButton("...##picknew"):
             self.pick_file("new")
-        psim.TableSetColumnIndex(3)
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton("+##addinput"):
             if self._try(self.add_input, new["name"], new["file"]):
                 self.new_input = {"name": "", "file": ""}
@@ -1432,10 +1484,11 @@ class Gui:
             psim.TextWrapped(self.message)
         psim.Separator()
         psim.BeginDisabled(busy)
-        if psim.BeginTable("inputs", 4):
+        if psim.BeginTable("inputs", 5):
             psim.TableSetupColumn("input name", psim.ImGuiTableColumnFlags_WidthFixed, 90)
             psim.TableSetupColumn("file path", psim.ImGuiTableColumnFlags_WidthStretch)
             psim.TableSetupColumn("move", psim.ImGuiTableColumnFlags_WidthFixed, 36)
+            psim.TableSetupColumn("overlay", psim.ImGuiTableColumnFlags_WidthFixed, 48)
             psim.TableSetupColumn("", psim.ImGuiTableColumnFlags_WidthFixed, 20)
             psim.TableHeadersRow()
             for name, file in list(self.pipeline.inputs.items()):

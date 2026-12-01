@@ -43,7 +43,8 @@ struct Parameters : public wmtk::OptimizerParameters
         double target_distance_rel = 0.01;
     };
     std::vector<Offset> offsets;
-    /// Every entry's output_tags: the tags the run adds to the mesh (init_from_image()).
+    /// Every entry's output_tags but ambient, the mesh's tag 0 already: the tags the run adds to
+    /// the mesh (init_from_image()).
     std::set<std::string> offset_output_tag;
     /// The tag expression of what the offset does not overwrite, as the json gives it; empty:
     /// nothing. The run parses it into `protected_expression` against the mesh's tags, as each
@@ -435,15 +436,19 @@ struct Parameters : public wmtk::OptimizerParameters
         for (const nlohmann::json& o : json_params["offsets"]) {
             Offset& entry = offsets.emplace_back();
             entry.selection = o["selection"];
+            // The band's tags, named in full: "ambient" for the background (the mesh's tag 0), or
+            // the body tags it takes. An empty list names nothing and is refused (until 2026-11 it
+            // meant ambient); init_from_image() checks the list against the mesh's overlays: the
+            // background or bodies, never both, and no overlay (a band keeps those it covers).
+            if (o["output_tags"].empty()) {
+                log_and_throw_error(
+                    "offsets[{}]: output_tags is empty; name the band's tags, [\"ambient\"] for "
+                    "the background",
+                    offsets.size() - 1);
+            }
             for (const std::string& tag : o["output_tags"]) {
-                if (tag == "ambient") {
-                    logger().warn(
-                        "'ambient' tag cannot be given explicitly to output_tags, ignoring. To "
-                        "set an offset to 'ambient', pass output_tags=[].");
-                    continue;
-                }
                 entry.output_tags.insert(tag);
-                offset_output_tag.insert(tag);
+                if (tag != "ambient") offset_output_tag.insert(tag);
             }
             entry.target_distance = o["target_distance"];
             entry.target_distance_rel = o["target_distance_rel"];

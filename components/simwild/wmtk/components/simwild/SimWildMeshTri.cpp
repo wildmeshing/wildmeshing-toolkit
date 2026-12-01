@@ -520,6 +520,11 @@ CellTag SimWildMeshTri::string_set_to_cell_tag(const std::set<std::string>& str_
 {
     CellTag cell_tag;
     for (const auto& str : str_set) {
+        // The background is no tag of its own here: an operation writing it (TagSets.hpp).
+        if (str == "ambient") {
+            cell_tag.insert(kAmbient);
+            continue;
+        }
         const auto it = m_tag_name_to_id.find(str);
         if (it != m_tag_name_to_id.end()) {
             cell_tag.insert(it->second);
@@ -548,7 +553,7 @@ void SimWildMeshTri::set_sizing_field(const nlohmann::json& sizing_field_json)
         }
         const std::string tags_str_set = region_json["tags"];
         auto& [expr, length] = m_sizing_field.emplace_back();
-        expr = expression_parser::parse(tags_str_set, m_tag_name_to_id);
+        expr = expression_parser::parse(tags_str_set, m_tag_name_to_id, m_overlay_tag_ids);
 
         length = region_json["length"];
         double length_rel = region_json["length_rel"];
@@ -642,7 +647,7 @@ void SimWildMeshTri::set_quality_field(const nlohmann::json& quality_field_json)
         }
         const std::string tags_str_set = region_json["tags"];
         auto& [expr, quality] = m_quality_field.emplace_back();
-        expr = expression_parser::parse(tags_str_set, m_tag_name_to_id);
+        expr = expression_parser::parse(tags_str_set, m_tag_name_to_id, m_overlay_tag_ids);
 
         quality = region_json["quality"];
 

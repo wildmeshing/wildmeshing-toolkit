@@ -471,7 +471,7 @@ void SimWildMeshTri::tight_seal_fill(
         const size_t color = components_colors[size_t(c)][size_t(label)];
         CellTag& tags = m_face_attribute[id].tags;
         tags_before[id] = tags;
-        tags.insert(fill_tags[color].begin(), fill_tags[color].end());
+        add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
         ++n_filled;
     }
@@ -574,7 +574,7 @@ void SimWildMeshTri::tight_seal_geom_sanity(
         const CellTag& tag = m_face_attribute[fid].tags;
         const bool holds_a_set =
             std::any_of(fill_tags.begin(), fill_tags.end(), [&](const CellTag& set) {
-                return std::includes(tag.begin(), tag.end(), set.begin(), set.end());
+                return has_tags(tag, set, m_overlay_tag_ids); // ambient: the background (TagSets)
             });
         if (!holds_a_set) {
             log_and_throw_error(
@@ -873,7 +873,7 @@ void SimWildMesh::tight_seal_fill(
         const size_t color = components_colors[size_t(c)][size_t(label)];
         CellTag& tags = m_tet_attribute[id].tags;
         tags_before[id] = tags;
-        tags.insert(fill_tags[color].begin(), fill_tags[color].end());
+        add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
         ++n_filled;
     }
@@ -976,7 +976,7 @@ void SimWildMesh::tight_seal_geom_sanity(
         const CellTag& tag = m_tet_attribute[tid].tags;
         const bool holds_a_set =
             std::any_of(fill_tags.begin(), fill_tags.end(), [&](const CellTag& set) {
-                return std::includes(tag.begin(), tag.end(), set.begin(), set.end());
+                return has_tags(tag, set, m_overlay_tag_ids); // ambient: the background (TagSets)
             });
         if (!holds_a_set) {
             log_and_throw_error(

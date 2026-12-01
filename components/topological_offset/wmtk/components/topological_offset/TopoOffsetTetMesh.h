@@ -326,6 +326,22 @@ public:
     /// close_labels() then labelled front faces as the complex, and the first swap pass threw
     /// "a tracked simplex has an empty input set".
     std::map<CellTag, size_t> m_band_tags_entry;
+    /// `tags` without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath
+    /// the overlays laid over it. A band cell keeps its overlays (set_offset_tet_tags()), and so
+    /// does a cell the clean-up flips, so its entry and its region are read without them.
+    CellTag without_overlays(CellTag tags) const
+    {
+        for (const int64_t t : m_overlay_tag_ids) tags.erase(t);
+        return tags;
+    }
+    /// `tags` with the overlays `own` carries: a cell's overlays are its own, laid over whatever it
+    /// is or becomes.
+    CellTag with_overlays_of(CellTag tags, const CellTag& own) const
+    {
+        for (const int64_t t : own)
+            if (m_overlay_tag_ids.count(t)) tags.insert(t);
+        return tags;
+    }
     /// offset_distance() off its one side: +infinity where an In entry is 0 (outside its
     /// selection), so that the union of entries (input_complex_distance()) is not 0 there.
     double side_distance(size_t k, const Vector3d& p) const;
@@ -1008,6 +1024,11 @@ public:
     // tag name maps
     std::map<std::string, int64_t> m_tag_name_to_id;
     std::map<int64_t, std::string> m_tag_id_to_name;
+    /// The input's overlay tags by name (InputData::overlay_names), set before init_from_image(),
+    /// which turns them into ids. A cell is the background (tag 0) iff it carries no tag but
+    /// overlays; the run keeps that, and collect_tags() checks it on the way out.
+    std::vector<std::string> m_overlay_tag_names;
+    std::set<int64_t> m_overlay_tag_ids;
     /// Per entry: it selects an edge tag (a curve offset), whose segments the input's edge tags
     /// already hold (hold_curves_and_points()).
     std::vector<bool> m_offset_edge_tag;
@@ -3615,6 +3636,12 @@ public:
 
     /// check that the ambient tag does not overlap with any other tags
     bool ambient_assert();
+    /// Whether the tags hold a body: a tag but ambient (0) and the overlays.
+    bool has_body(const CellTag& tag) const;
+    /// m_overlay_tag_ids from m_overlay_tag_names, and each entry's output tags checked against
+    /// them: the background or bodies, never both nor neither. In init_from_image(), once the tag
+    /// maps hold the output tags.
+    void init_overlays();
 
     /// Label the input complex: the union of the complexes of Parameters::offsets, each entry's
     /// vertices carrying its index (VertexExtra::offset). An entry's complex is its selection S

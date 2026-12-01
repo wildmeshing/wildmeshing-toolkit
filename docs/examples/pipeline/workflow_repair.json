@@ -9,7 +9,7 @@
       "options": {
         "input": {"from": "spheres", "output": "mesh"},
         "tag_selection": "tag_0 | tag_1",
-        "fill_tags": []
+        "fill_tags": ["ambient"]
       }
     },
     {
