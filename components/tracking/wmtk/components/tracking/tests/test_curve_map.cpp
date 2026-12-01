@@ -526,3 +526,28 @@ TEST_CASE("curve-map-maps-from-several-threads", "[tracking][curves]")
         for (size_t k = 0; k < t; ++k) CHECK(there[t][pts.size() + k].segment == kNoVertex);
     }
 }
+
+TEST_CASE("curve-map-embed-of-a-segment-of-no-length-takes-the-nearest", "[tracking][curves]")
+{
+    // A segment of no length (at x = 1) whose pieces after an embed are no path -- two disjoint
+    // segments, each also on a neighbour -- is projected, and no piece projects onto a segment
+    // of no length: the nearest piece takes its point, not the segment of the same id after.
+    CurveHistory h = polyline({0, 1, 1, 2});
+    CurveHistory next;
+    next.vertices = {
+        Eigen::Vector3d(0, 0, 0),
+        Eigen::Vector3d(1, 0, 0),
+        Eigen::Vector3d(1, 0, 0),
+        Eigen::Vector3d(2, 0, 0)};
+    next.vertex_alive.assign(4, 1);
+    next.faces = {{{0, 1}}, {{2, 3}}};
+    next.face_alive.assign(2, 1);
+    history::append_embedded(h, next, {{0, 1}, {1, 2}});
+    const CurveMap map(h);
+    const auto q = map.to_output({{1, Eigen::Vector2d(0.5, 0.5)}})[0];
+    REQUIRE(q.segment < map.output_segments().size());
+    INFO("segment " << q.segment << " bary " << q.bary.transpose());
+    CHECK(
+        (at(q, map.output_vertices(), map.output_segments()) - Eigen::Vector3d(1, 0, 0)).norm() <
+        1e-15);
+}

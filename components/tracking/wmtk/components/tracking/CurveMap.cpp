@@ -744,6 +744,7 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
         const Vector3dd db = b1 - b0;
         const Vector3dd x = b0 + Vector3dd(db * dd::sum(p.bary[1], p.lo[1]));
         dd best(std::numeric_limits<double>::infinity());
+        bool placed = false;
         for (const uint64_t g : s.to_after[f]) {
             const Vector3dd a0 = end_dd(s.after, s.after_lo, g, 0);
             const Vector3dd a1 = end_dd(s.after, s.after_lo, g, 1);
@@ -753,9 +754,30 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
             const dd out = wmtk::max(-t, t - dd(1.));
             if (isfinite(out) && out < best) {
                 best = out;
+                placed = true;
                 const dd tc = wmtk::min(dd(1.), wmtk::max(dd(0.), t));
                 const dd c0 = dd(1.) - tc;
                 p = {g, Eigen::Vector2d(c0.hi, tc.hi), Eigen::Vector2d(c0.lo, tc.lo)};
+            }
+        }
+        if (!placed) {
+            // No segment after projects onto this one (it has no length, or every candidate is
+            // square to it): the nearest takes the point, as it did in doubles. Otherwise the
+            // point would keep its segment of before the embed, read as one after it.
+            dd nearest(std::numeric_limits<double>::infinity());
+            for (const uint64_t g : s.to_after[f]) {
+                const Vector3dd a0 = end_dd(s.after, s.after_lo, g, 0);
+                const Vector3dd a1 = end_dd(s.after, s.after_lo, g, 1);
+                const Vector3dd da = a1 - a0;
+                const dd l2 = da.dot(da);
+                dd t = l2.hi > 0 ? (x - a0).dot(da) / l2 : dd(0.5);
+                t = wmtk::min(dd(1.), wmtk::max(dd(0.), t));
+                const Vector3dd y = a0 + Vector3dd(da * t);
+                const dd d = (y - x).dot(y - x);
+                if (!(d < nearest)) continue;
+                nearest = d;
+                const dd c0 = dd(1.) - t;
+                p = {g, Eigen::Vector2d(c0.hi, t.hi), Eigen::Vector2d(c0.lo, t.lo)};
             }
         }
         return true;
