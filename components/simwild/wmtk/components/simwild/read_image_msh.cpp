@@ -831,10 +831,16 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
             out.tag_names.push_back(cell_tags.labels[j]);
         }
     out.overlay_names = cell_tags.overlays;
-    out.T_input_tag.resize(tags.rows(), columns.size());
+    // Built at once from its entries: the sparse matrix stores column by column, so inserting the
+    // entries row by row put each into an earlier column and moved everything stored after it.
+    // On a 5.1M-tet mesh with 7 tags (knee, 2026-12-01) that took 235-275 s, all in memmove;
+    // built at once, 0.2 s.
+    std::vector<Eigen::Triplet<int>> entries;
     for (int i = 0; i < tags.rows(); ++i)
         for (size_t j = 0; j < columns.size(); ++j)
-            if (tags(i, columns[j])) out.T_input_tag.coeffRef(i, j) = 1;
+            if (tags(i, columns[j])) entries.emplace_back(i, int(j), 1);
+    out.T_input_tag.resize(tags.rows(), columns.size());
+    out.T_input_tag.setFromTriplets(entries.begin(), entries.end());
     // A lower block's tags. The column labelled EnvelopeSurface, simwild's envelope group (a
     // reserved name, like ambient), marks the envelope's rows; every other label is a tag, one bit
     // of a row's labels, so at most max_labels. Every row needs a label. `what` names the rows.
