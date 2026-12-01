@@ -250,6 +250,23 @@ py::array bary_array(const std::vector<Point>& points, const std::vector<uint8_t
     return out;
 }
 
+/// The low parts of the coordinates (InputPoint::lo, OutputPoint::lo, InputCurvePoint::lo,
+/// OutputCurvePoint::lo, TetPoint::lo), as bary_array.
+template <typename Point>
+py::array lo_array(const std::vector<Point>& points, const std::vector<uint8_t>& found)
+{
+    constexpr py::ssize_t K = decltype(Point::lo)::RowsAtCompileTime;
+    py::array_t<double> out({py::ssize_t(points.size()), K});
+    auto a = out.mutable_unchecked<2>();
+    for (size_t i = 0; i < points.size(); ++i) {
+        for (py::ssize_t k = 0; k < K; ++k) {
+            a(py::ssize_t(i), k) =
+                found[i] ? points[i].lo[k] : std::numeric_limits<double>::quiet_NaN();
+        }
+    }
+    return out;
+}
+
 py::tuple result(py::array ids, py::array bary, const bool warnings, const nlohmann::json& report)
 {
     if (!warnings) return py::make_tuple(ids, bary);
@@ -272,11 +289,24 @@ constexpr const char* kIds =
     "warnings=True, (ids, bary, warnings), what this call found where the map is not a "
     "bijection. The GIL is released while mapping: several threads may map through one object.";
 
+constexpr const char* kLo =
+    " bary_lo: float64 (n, 3) or None, the low parts of bary: a point is bary + bary_lo in "
+    "double-double (106 bits), as a point mapped with with_lo=True comes back. A point on a face "
+    "of a tet mesh's insertion 1e-18 wide is placed there only so. with_lo=True: returns (ids, "
+    "bary, bary_lo) -- (ids, bary, bary_lo, warnings) with warnings=True -- bary_lo zero where "
+    "the doubles of bary are the point.";
+
 /// Surface points either way: `forward` from the input to the output, else back. A side names
 /// its points by faces, or by three vertices of a tet mesh (input_by_vertices,
 /// output_by_vertices); InputPoint and OutputPoint hold both.
 template <bool forward>
-py::tuple surface_points(const Tracking& t, py::handle ids, py::handle bary, const bool warnings)
+py::tuple surface_points(
+    const Tracking& t,
+    py::handle ids,
+    py::handle bary,
+    const bool warnings,
+    py::object bary_lo,
+    const bool with_lo)
 {
     using From = std::conditional_t<forward, InputPoint, OutputPoint>;
     using To = std::conditional_t<forward, OutputPoint, InputPoint>;
@@ -290,6 +320,8 @@ py::tuple surface_points(const Tracking& t, py::handle ids, py::handle bary, con
                                : "this history names output points by triangles of its output");
     const DataMatrix<int64_t> I = read_ids(ids, by_vertices ? 3 : 0, naming);
     const DataMatrix<double> B = read_bary(bary, I.rows(), 3);
+    const bool given_lo = !bary_lo.is_none();
+    const DataMatrix<double> L = given_lo ? read_bary(bary_lo, I.rows(), 3) : DataMatrix<double>();
     std::vector<From> pts(size_t(I.rows()));
     for (Eigen::Index i = 0; i < I.rows(); ++i) {
         if (by_vertices) {
@@ -298,6 +330,7 @@ py::tuple surface_points(const Tracking& t, py::handle ids, py::handle bary, con
             pts[i].face = id_of(I(i, 0));
         }
         pts[i].bary = B.row(i).transpose();
+        if (given_lo) pts[i].lo = L.row(i).transpose();
     }
     std::vector<To> out;
     MapWarnings w;
@@ -317,6 +350,19 @@ py::tuple surface_points(const Tracking& t, py::handle ids, py::handle bary, con
         found[i] = named[i][0] != kNoId;
         if (!found[i]) named[i] = {{kNoId, kNoId, kNoId}};
     }
+    if (with_lo) {
+        if (!warnings) {
+            return py::make_tuple(
+                ids_array(named, !out_vertices),
+                bary_array(out, found),
+                lo_array(out, found));
+        }
+        return py::make_tuple(
+            ids_array(named, !out_vertices),
+            bary_array(out, found),
+            lo_array(out, found),
+            pyjson::from_json(components::tracking::warnings_report(w)));
+    }
     return result(
         ids_array(named, !out_vertices),
         bary_array(out, found),
@@ -324,16 +370,24 @@ py::tuple surface_points(const Tracking& t, py::handle ids, py::handle bary, con
         components::tracking::warnings_report(w));
 }
 
-py::tuple
-curve_to_output(const CurveTracking& t, py::handle ids, py::handle bary, const bool warnings)
+py::tuple curve_to_output(
+    const CurveTracking& t,
+    py::handle ids,
+    py::handle bary,
+    const bool warnings,
+    py::object bary_lo,
+    const bool with_lo)
 {
     const DataMatrix<int64_t> I =
         read_ids(ids, 0, "input points are named by segments of the input curve files");
     const DataMatrix<double> B = read_bary(bary, I.rows(), 2);
+    const bool given_lo = !bary_lo.is_none();
+    const DataMatrix<double> L = given_lo ? read_bary(bary_lo, I.rows(), 2) : DataMatrix<double>();
     std::vector<InputCurvePoint> pts(size_t(I.rows()));
     for (Eigen::Index i = 0; i < I.rows(); ++i) {
         pts[i].segment = id_of(I(i, 0));
         pts[i].bary = B.row(i).transpose();
+        if (given_lo) pts[i].lo = L.row(i).transpose();
     }
     std::vector<OutputCurvePoint> out;
     CurveMapWarnings w;
@@ -349,6 +403,19 @@ curve_to_output(const CurveTracking& t, py::handle ids, py::handle bary, const b
         found[i] = named[i][0] != kNoId;
         if (!found[i]) named[i] = {{kNoId, kNoId}};
     }
+    if (with_lo) {
+        if (!warnings) {
+            return py::make_tuple(
+                ids_array(named, !out_vertices),
+                bary_array(out, found),
+                lo_array(out, found));
+        }
+        return py::make_tuple(
+            ids_array(named, !out_vertices),
+            bary_array(out, found),
+            lo_array(out, found),
+            pyjson::from_json(components::tracking::warnings_report(w)));
+    }
     return result(
         ids_array(named, !out_vertices),
         bary_array(out, found),
@@ -356,8 +423,13 @@ curve_to_output(const CurveTracking& t, py::handle ids, py::handle bary, const b
         components::tracking::warnings_report(w));
 }
 
-py::tuple
-curve_to_input(const CurveTracking& t, py::handle ids, py::handle bary, const bool warnings)
+py::tuple curve_to_input(
+    const CurveTracking& t,
+    py::handle ids,
+    py::handle bary,
+    const bool warnings,
+    py::object bary_lo,
+    const bool with_lo)
 {
     const bool by_vertices = t.output_by_vertices();
     const DataMatrix<int64_t> I = read_ids(
@@ -367,6 +439,8 @@ curve_to_input(const CurveTracking& t, py::handle ids, py::handle bary, const bo
                       "(output_by_vertices)"
                     : "this history names output points by segments of its output");
     const DataMatrix<double> B = read_bary(bary, I.rows(), 2);
+    const bool given_lo = !bary_lo.is_none();
+    const DataMatrix<double> L = given_lo ? read_bary(bary_lo, I.rows(), 2) : DataMatrix<double>();
     std::vector<OutputCurvePoint> pts(size_t(I.rows()));
     for (Eigen::Index i = 0; i < I.rows(); ++i) {
         if (by_vertices) {
@@ -375,6 +449,7 @@ curve_to_input(const CurveTracking& t, py::handle ids, py::handle bary, const bo
             pts[i].segment = id_of(I(i, 0));
         }
         pts[i].bary = B.row(i).transpose();
+        if (given_lo) pts[i].lo = L.row(i).transpose();
     }
     std::vector<InputCurvePoint> out;
     CurveMapWarnings w;
@@ -388,6 +463,19 @@ curve_to_input(const CurveTracking& t, py::handle ids, py::handle bary, const bo
         named[i] = {{out[i].segment}};
         found[i] = out[i].segment != kNoId;
     }
+    if (with_lo) {
+        if (!warnings) {
+            return py::make_tuple(
+                ids_array(named, true),
+                bary_array(out, found),
+                lo_array(out, found));
+        }
+        return py::make_tuple(
+            ids_array(named, true),
+            bary_array(out, found),
+            lo_array(out, found),
+            pyjson::from_json(components::tracking::warnings_report(w)));
+    }
     return result(
         ids_array(named, true),
         bary_array(out, found),
@@ -396,10 +484,18 @@ curve_to_input(const CurveTracking& t, py::handle ids, py::handle bary, const bo
 }
 
 /// Tet points either way: tets int64 (n,), -1 for none, and bary float64 (n, 4).
-py::tuple volume_tets(const VolumeTracking& t, py::handle tets, py::handle bary, const bool forward)
+py::tuple volume_tets(
+    const VolumeTracking& t,
+    py::handle tets,
+    py::handle bary,
+    const bool forward,
+    py::object bary_lo,
+    const bool with_lo)
 {
     const DataMatrix<int64_t> I = read_ids(tets, 0, "a tet per point");
     const DataMatrix<double> B = read_bary(bary, I.rows(), 4);
+    const bool given_lo = !bary_lo.is_none();
+    const DataMatrix<double> L = given_lo ? read_bary(bary_lo, I.rows(), 4) : DataMatrix<double>();
     if (!t.has_meshes()) {
         throw py::value_error(
             "this VolumeTracking was built without the meshes, which tets are of: build it with "
@@ -409,6 +505,7 @@ py::tuple volume_tets(const VolumeTracking& t, py::handle tets, py::handle bary,
     for (Eigen::Index i = 0; i < I.rows(); ++i) {
         pts[i].tet = id_of(I(i, 0));
         pts[i].bary = B.row(i).transpose();
+        if (given_lo) pts[i].lo = L.row(i).transpose();
     }
     std::vector<TetPoint> out;
     {
@@ -421,6 +518,12 @@ py::tuple volume_tets(const VolumeTracking& t, py::handle tets, py::handle bary,
         named[i] = {{out[i].tet}};
         found[i] = out[i].tet != kNoId;
     }
+    if (with_lo) {
+        return py::make_tuple(
+            ids_array(named, true),
+            bary_array(out, found),
+            lo_array(out, found));
+    }
     return py::make_tuple(ids_array(named, true), bary_array(out, found));
 }
 
@@ -429,7 +532,9 @@ py::tuple volume_positions(
     const VolumeTracking& t,
     py::handle xyz,
     const std::string& direction,
-    py::handle regions)
+    py::handle regions,
+    py::object xyz_lo,
+    const bool with_lo)
 {
     if (direction != "to_output" && direction != "to_input") {
         throw py::value_error("direction is 'to_output' or 'to_input', not '" + direction + "'");
@@ -448,6 +553,12 @@ py::tuple volume_positions(
     const DataMatrix<double> X = matrix<double>(a);
     std::vector<Eigen::Vector3d> positions(size_t(X.rows()));
     for (Eigen::Index i = 0; i < X.rows(); ++i) positions[i] = X.row(i).transpose();
+    std::vector<Eigen::Vector3d> positions_lo;
+    if (!xyz_lo.is_none()) {
+        const DataMatrix<double> L = read_bary(xyz_lo, X.rows(), 3);
+        positions_lo.resize(size_t(X.rows()));
+        for (Eigen::Index i = 0; i < X.rows(); ++i) positions_lo[i] = L.row(i).transpose();
+    }
     std::vector<uint32_t> given;
     if (!regions.is_none()) {
         const DataMatrix<int64_t> R =
@@ -470,7 +581,7 @@ py::tuple volume_positions(
     std::vector<VolumePoint> out;
     {
         py::gil_scoped_release release;
-        out = t.map_positions(positions, direction == "to_output", given);
+        out = t.map_positions(positions, direction == "to_output", given, positions_lo);
     }
     py::array_t<double> moved(std::vector<py::ssize_t>{py::ssize_t(out.size()), 3});
     py::array_t<int64_t> region(std::vector<py::ssize_t>{py::ssize_t(out.size())});
@@ -479,6 +590,14 @@ py::tuple volume_positions(
     for (size_t i = 0; i < out.size(); ++i) {
         for (int k = 0; k < 3; ++k) m[3 * i + k] = out[i].position[k];
         r[i] = out[i].region == VolumePoint::kAnyRegion ? -1 : int64_t(out[i].region);
+    }
+    if (with_lo) {
+        py::array_t<double> moved_lo(std::vector<py::ssize_t>{py::ssize_t(out.size()), 3});
+        double* ml = moved_lo.mutable_data();
+        for (size_t i = 0; i < out.size(); ++i) {
+            for (int k = 0; k < 3; ++k) ml[3 * i + k] = out[i].lo[k];
+        }
+        return py::make_tuple(moved, region, moved_lo);
     }
     return py::make_tuple(moved, region);
 }
@@ -545,17 +664,21 @@ void bind_tracking(py::module_& module)
             "ids"_a,
             "bary"_a,
             "warnings"_a = false,
-            (std::string("Points on the input, to the output. ") + kIds).c_str())
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
+            (std::string("Points on the input, to the output. ") + kIds + kLo).c_str())
         .def(
             "to_input",
             &surface_points<false>,
             "ids"_a,
             "bary"_a,
             "warnings"_a = false,
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
             (std::string(
                  "Points on the output, to the input: the inverse map. Vertices may be "
                  "given in any order, the coordinates following them. ") +
-             kIds)
+             kIds + kLo)
                 .c_str())
         .def_property_readonly(
             "output_by_vertices",
@@ -633,18 +756,27 @@ void bind_tracking(py::module_& module)
             "ids"_a,
             "bary"_a,
             "warnings"_a = false,
-            (std::string("Points on the input curves, to the output. ") + kIds).c_str())
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
+            (std::string("Points on the input curves, to the output. ") + kIds +
+             " bary_lo: float64 (n, 2) or None, the low parts of bary in double-double. "
+             "with_lo=True: returns (ids, bary, bary_lo), or with warnings appended.")
+                .c_str())
         .def(
             "to_input",
             &curve_to_input,
             "ids"_a,
             "bary"_a,
             "warnings"_a = false,
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
             (std::string(
                  "Points on the output curves, to the input: the inverse map. The two "
                  "vertices may be given in either order, the coordinates following "
                  "them. ") +
-             kIds)
+             kIds +
+             " bary_lo: float64 (n, 2) or None, the low parts of bary in double-double. "
+             "with_lo=True: returns (ids, bary, bary_lo), or with warnings appended.")
                 .c_str())
         .def_property_readonly(
             "output_by_vertices",
@@ -770,23 +902,36 @@ void bind_tracking(py::module_& module)
             "<output>_history_output.msh).")
         .def(
             "to_output",
-            [](const VolumeTracking& t, py::handle tets, py::handle bary) {
-                return volume_tets(t, tets, bary, true);
+            [](const VolumeTracking& t,
+               py::handle tets,
+               py::handle bary,
+               py::object bary_lo,
+               const bool with_lo) {
+                return volume_tets(t, tets, bary, true, std::move(bary_lo), with_lo);
             },
             "tets"_a,
             "bary"_a,
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
             "Points of the input mesh to the output mesh. tets: int64 (n,), a row of the input "
             "mesh's tets per point, -1 for none; bary: float64 (n, 4), barycentric coordinates in "
-            "the order of its corners. Returns (tets, bary) in the output mesh, a tet of the "
-            "point's own region, -1 and NaN for a point with no tet there (outside the mesh, "
-            "or no point: no tet, coordinates that are not numbers).")
+            "the order of its corners; bary_lo: float64 (n, 4) or None, the low parts of bary in "
+            "double-double. Returns (tets, bary) -- or (tets, bary, bary_lo) with with_lo=True -- "
+            "in the output mesh, a tet of the point's own region, -1 and NaN for a point with no "
+            "tet there (outside the mesh, or no point: no tet, coordinates that are not numbers).")
         .def(
             "to_input",
-            [](const VolumeTracking& t, py::handle tets, py::handle bary) {
-                return volume_tets(t, tets, bary, false);
+            [](const VolumeTracking& t,
+               py::handle tets,
+               py::handle bary,
+               py::object bary_lo,
+               const bool with_lo) {
+                return volume_tets(t, tets, bary, false, std::move(bary_lo), with_lo);
             },
             "tets"_a,
             "bary"_a,
+            "bary_lo"_a = py::none(),
+            "with_lo"_a = false,
             "Points of the output mesh to the input mesh, the inverse map; as to_output.")
         .def(
             "map_positions",
@@ -794,12 +939,16 @@ void bind_tracking(py::module_& module)
             "xyz"_a,
             "direction"_a = "to_output",
             "regions"_a = py::none(),
+            "xyz_lo"_a = py::none(),
+            "with_lo"_a = false,
             "Positions where the volume history starts to where it ends (direction 'to_output'), "
-            "or back ('to_input'). xyz: float64 (n, 3). regions: int64 (n,), each position's "
-            "region (an index into regions) as a call the other way returned it, -1 for the "
-            "region of the tet an operation first finds it in -- the default for all. Returns "
-            "(xyz, region): where they end and the region each ends in, -1 for a position no "
-            "operation took. A position that is not a number comes back as it is.")
+            "or back ('to_input'). xyz: float64 (n, 3); xyz_lo: float64 (n, 3) or None, the low "
+            "parts of xyz in double-double. regions: int64 (n,), each position's region (an index "
+            "into regions) as a call the other way returned it, -1 for the region of the tet an "
+            "operation first finds it in -- the default for all. Returns (xyz, region) -- or "
+            "(xyz, region, xyz_lo) with with_lo=True -- where they end and the region each ends "
+            "in, -1 for a position no operation took. A position that is not a number comes back "
+            "as it is.")
         .def_property_readonly(
             "has_meshes",
             &VolumeTracking::has_meshes,

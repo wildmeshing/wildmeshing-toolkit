@@ -160,6 +160,8 @@ struct InputCurvePoint
 {
     uint64_t segment = kNoId;
     Eigen::Vector2d bary = Eigen::Vector2d::Constant(0.5);
+    /// The low part of bary (CurvePoint::lo): the coordinate is bary + lo in double-double.
+    Eigen::Vector2d lo = Eigen::Vector2d::Zero();
 };
 
 /**
@@ -177,6 +179,8 @@ struct OutputCurvePoint
     /// Mesh outputs: the output's vertices at the ends of the tracked edge holding it.
     std::array<uint64_t, 2> vertices = {{kNoId, kNoId}};
     Eigen::Vector2d bary = Eigen::Vector2d::Constant(0.5);
+    /// The low part of bary (CurvePoint::lo): the coordinate is bary + lo in double-double.
+    Eigen::Vector2d lo = Eigen::Vector2d::Zero();
 };
 
 /// A feature point of an application's input -- an end or a junction of its curves, or a point of
@@ -253,6 +257,8 @@ struct TetPoint
 {
     uint64_t tet = kNoId;
     Eigen::Vector4d bary = Eigen::Vector4d::Constant(0.25);
+    /// The low part of bary: the coordinate is bary + lo in double-double.
+    Eigen::Vector4d lo = Eigen::Vector4d::Zero();
 };
 
 /**
@@ -314,7 +320,8 @@ public:
     std::vector<VolumePoint> map_positions(
         const std::vector<Eigen::Vector3d>& positions,
         bool forward,
-        const std::vector<uint32_t>& regions = {}) const;
+        const std::vector<uint32_t>& regions = {},
+        const std::vector<Eigen::Vector3d>& positions_lo = {}) const;
 
     const VolumeMap& map() const { return *m_map; }
     /// The meshes; they throw without them.

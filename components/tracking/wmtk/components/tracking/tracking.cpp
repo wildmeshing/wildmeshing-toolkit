@@ -201,7 +201,7 @@ std::vector<OutputCurvePoint> CurveTracking::to_output(
 {
     std::vector<CurvePoint> pts;
     pts.reserve(points.size());
-    for (const InputCurvePoint& p : points) pts.push_back({p.segment, p.bary});
+    for (const InputCurvePoint& p : points) pts.push_back({p.segment, p.bary, p.lo});
     const std::vector<CurvePoint> mapped = m_map.to_output(std::move(pts), warnings);
     const auto& segments = m_map.output_segments();
     const auto& alive = m_map.output_segment_alive();
@@ -210,6 +210,7 @@ std::vector<OutputCurvePoint> CurveTracking::to_output(
         const CurvePoint& p = mapped[i];
         if (p.segment >= segments.size() || !alive[p.segment]) continue;
         out[i].bary = p.bary;
+        out[i].lo = p.lo;
         if (!output_by_vertices()) {
             out[i].segment = p.segment;
             continue;
@@ -243,7 +244,9 @@ std::vector<InputCurvePoint> CurveTracking::to_input(
     for (size_t i = 0; i < points.size(); ++i) {
         const OutputCurvePoint& p = points[i];
         if (!output_by_vertices()) {
-            if (p.segment < segments.size() && alive[p.segment]) pts[i] = {p.segment, p.bary};
+            if (p.segment < segments.size() && alive[p.segment]) {
+                pts[i] = {p.segment, p.bary, p.lo};
+            }
             continue;
         }
         const auto i0 = m_history_vertex.find(p.vertices[0]);
@@ -253,13 +256,16 @@ std::vector<InputCurvePoint> CurveTracking::to_input(
         const auto it = segment_of.find({{a, b}});
         if (it == segment_of.end()) continue;
         const bool same_order = segments[it->second][0] == i0->second;
-        pts[i] = {it->second, same_order ? p.bary : Eigen::Vector2d(p.bary[1], p.bary[0])};
+        pts[i] = {
+            it->second,
+            same_order ? p.bary : Eigen::Vector2d(p.bary[1], p.bary[0]),
+            same_order ? p.lo : Eigen::Vector2d(p.lo[1], p.lo[0])};
     }
     const std::vector<CurvePoint> mapped = m_map.to_input(std::move(pts), warnings);
     std::vector<InputCurvePoint> out(mapped.size());
     for (size_t i = 0; i < mapped.size(); ++i) {
         if (mapped[i].segment < m_map.input_segments().size()) {
-            out[i] = {mapped[i].segment, mapped[i].bary};
+            out[i] = {mapped[i].segment, mapped[i].bary, mapped[i].lo};
         }
     }
     return out;
@@ -378,7 +384,8 @@ const TetMeshData& VolumeTracking::output_mesh() const
 std::vector<VolumePoint> VolumeTracking::map_positions(
     const std::vector<Eigen::Vector3d>& positions,
     const bool forward,
-    const std::vector<uint32_t>& regions) const
+    const std::vector<uint32_t>& regions,
+    const std::vector<Eigen::Vector3d>& positions_lo) const
 {
     if (!regions.empty() && regions.size() != positions.size()) {
         log_and_throw_error(
@@ -386,10 +393,17 @@ std::vector<VolumePoint> VolumeTracking::map_positions(
             regions.size(),
             positions.size());
     }
+    if (!positions_lo.empty() && positions_lo.size() != positions.size()) {
+        log_and_throw_error(
+            "VolumeTracking::map_positions: {} low parts for {} positions",
+            positions_lo.size(),
+            positions.size());
+    }
     std::vector<VolumePoint> pts(positions.size());
     for (size_t i = 0; i < positions.size(); ++i) {
         pts[i].position = positions[i];
         if (!regions.empty()) pts[i].region = regions[i];
+        if (!positions_lo.empty()) pts[i].lo = positions_lo[i];
     }
     return forward ? m_map->to_output(std::move(pts)) : m_map->to_input(std::move(pts));
 }
@@ -419,15 +433,26 @@ std::vector<TetPoint> VolumeTracking::map_points(
     // A point of no tet, or with coordinates that are not numbers, is left without a position,
     // which the map passes by, and comes back with no tet.
     const auto valid = [&](const TetPoint& p) {
-        return p.tet < from.tets.size() && p.bary.allFinite();
+        return p.tet < from.tets.size() && p.bary.allFinite() && p.lo.allFinite();
     };
     std::vector<VolumePoint> pts(points.size());
     for (size_t i = 0; i < points.size(); ++i) {
         if (!valid(points[i])) continue;
         const auto& t = from.tets[points[i].tet];
-        Eigen::Vector3d x = Eigen::Vector3d::Zero();
-        for (int k = 0; k < 4; ++k) x += points[i].bary[k] * from.vertices[t[k]];
-        pts[i].position = x;
+        if ((points[i].lo.array() != 0).any()) {
+            Vector3dd x = Vector3dd::Constant(dd(0.));
+            for (int k = 0; k < 4; ++k) {
+                const dd w = dd::sum(points[i].bary[k], points[i].lo[k]);
+                const Vector3dd v = to_dd(from.vertices[t[k]]);
+                for (int d = 0; d < 3; ++d) x[d] += w * v[d];
+            }
+            pts[i].position = hi_of(x);
+            pts[i].lo = lo_of(x);
+        } else {
+            Eigen::Vector3d x = Eigen::Vector3d::Zero();
+            for (int k = 0; k < 4; ++k) x += points[i].bary[k] * from.vertices[t[k]];
+            pts[i].position = x;
+        }
         // its region, by the labels of the groups the file lists its tet in; else the region
         // of the tet the map finds it in
         const auto r = m_map->region_of_groups(from.group_sets[from.groups[points[i].tet]]);
@@ -439,6 +464,10 @@ std::vector<TetPoint> VolumeTracking::map_points(
     for (const auto& g : to.group_sets) {
         region_of_set.push_back(m_map->region_of_groups(g).value_or(VolumePoint::kAnyRegion));
     }
+    const auto tet_volume_dd =
+        [](const Vector3dd& a, const Vector3dd& b, const Vector3dd& c, const Vector3dd& d) {
+            return (b - a).cross(Vector3dd(c - a)).dot(Vector3dd(d - a));
+        };
     std::vector<TetPoint> out(points.size());
     for (size_t i = 0; i < points.size(); ++i) {
         if (!valid(points[i])) continue;
@@ -457,6 +486,41 @@ std::vector<TetPoint> VolumeTracking::map_points(
         const auto [t, b] =
             g ? locate.locate(there[i].position, *g) : locate.locate(there[i].position);
         if (t < 0) continue;
+        if ((there[i].lo.array() != 0).any()) {
+            const auto& tet = to.tets[size_t(t)];
+            std::array<Vector3dd, 4> v;
+            for (int c = 0; c < 4; ++c) v[c] = to_dd(to.vertices[tet[c]]);
+            const dd whole = tet_volume_dd(v[0], v[1], v[2], v[3]);
+            if (whole.hi != 0 && isfinite(whole)) {
+                const Vector3dd q = to_dd(there[i].position, there[i].lo);
+                std::array<dd, 4> l;
+                dd sum(0.);
+                bool ok = true;
+                for (int c = 0; c < 4; ++c) {
+                    std::array<Vector3dd, 4> w = v;
+                    w[c] = q;
+                    l[c] = tet_volume_dd(w[0], w[1], w[2], w[3]) / whole;
+                    if (!isfinite(l[c]) || l[c].hi < -1e-9 || l[c].hi > 1. + 1e-9) {
+                        ok = false;
+                        break;
+                    }
+                    l[c] = wmtk::max(l[c], dd(0.));
+                    sum += l[c];
+                }
+                if (ok && sum.hi > 0) {
+                    Eigen::Vector4d bhi, blo;
+                    for (int c = 0; c < 4; ++c) {
+                        l[c] /= sum;
+                        bhi[c] = l[c].hi;
+                        blo[c] = l[c].lo;
+                    }
+                    if ((bhi - b).lpNorm<Eigen::Infinity>() < 1e-6) {
+                        out[i] = {uint64_t(t), bhi, blo};
+                        continue;
+                    }
+                }
+            }
+        }
         out[i] = {uint64_t(t), b};
     }
     return out;
