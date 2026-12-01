@@ -122,8 +122,9 @@ public:
  * Mirrors TopoOffsetTetMesh: the construction phase is entirely its own, and the optimization
  * phase that follows is wmtk::TriOptimizerMesh's.
  *
- * Two surfaces are tracked. Every tag-region boundary (input complex and domain wall included)
- * keeps the primary class 0 and is held in its tags' envelopes, as triwild holds its input; the
+ * Two surfaces are tracked. Every tag-region boundary (input complex included) keeps the primary
+ * class 0 and is held in its tags' envelopes, as triwild holds its input; the domain wall is no
+ * tracked edge, held by the box rule as in triwild and simwild (as in 3D); the
  * offset boundary is OFFSET_SURFACE_CLASS, in 2D exactly the edges across which the incident face
  * labels differ, so label_offset_boundary() derives it rather than storing it. Class-0 edges may
  * move within their tubes; only the offset one is driven toward target_distance.
@@ -616,10 +617,10 @@ public:
     std::string envelope_key_name(int64_t tag) const;
     /**
      * @brief Build every region-class tube and every vertex's boundary mask from the mesh as it
-     * stands: one exact tube per input tag around that tag's boundary segments, the domain wall in
-     * the tags of its wall faces. A vertex carries the bit of every tube it lies on and is
-     * contained in their intersection, so every region boundary -- the input complex and the wall
-     * included -- is held.
+     * stands: one exact tube per input tag around that tag's boundary segments. A vertex carries
+     * the bit of every tube it lies on and is contained in their intersection, so every region
+     * boundary -- the input complex included -- is held. The domain wall is in none: the box rule
+     * holds it.
      *
      * Called at load, before the complex is labelled; not at the final pass, which holds the
      * region boundaries where the load did, as 3D's. The offset tube is separate and unchanged.
@@ -1796,19 +1797,11 @@ public:
     /**
      * @brief Identification only -- no operation refuses the domain wall through these.
      *
-     * The wall is a tracked region boundary like every other one: init_surfaces_and_boundaries()
-     * tags its edges m_is_surface_fs, masks its vertices with ambient's bit and puts its segments
-     * in ambient's envelope, so refinement, coarsening, flips and smoothing are governed by the
-     * same containment, merge rules and link conditions that govern the input complex. As in 3D,
-     * the hooks carry no categorical wall refusal of their own.
-     *
-     * What still reads these two:
-     *  - band_vertex_is_reachable(): a wall-clipped offset vertex is booked pinned for the
-     *    convergence criterion, since gating on it would deadlock the run.
-     *  - the base's own wall rules, which stand apart from the component: the collapse
-     *    on_bbox_faces subset rule and the smoothing wall freeze -- which the component's
-     *    smooth_before() deliberately bypasses in favour of envelope containment.
-     *  - diagnostics.
+     * The wall is no tracked edge (init_surfaces_and_boundaries()): the box rule holds it, as in
+     * triwild and simwild -- a vertex on it is not smoothed (smooth_before()), collapses only
+     * along its lines, and a split of an edge on it stays on the lines both ends share. As in 3D.
+     * band_vertex_is_reachable() reads it too: a wall-clipped offset vertex is booked pinned for
+     * the convergence criterion, since gating on it would deadlock the run.
      */
     bool vertex_is_on_domain_boundary(const size_t vid) const
     {
@@ -2152,8 +2145,8 @@ public:
     std::vector<std::array<size_t, 2>> offset_surface_edges() const;
     /// Whether ANY live offset-boundary edge is incident to vid; reads only vid's own faces.
     bool vertex_has_live_offset_edge(size_t vid) const;
-    /// Whether ANY tracked edge (m_is_surface_fs: a region boundary, the wall or the offset
-    /// boundary) is incident to vid: what the base's m_is_on_surface says, exactly. The label
+    /// Whether ANY tracked edge (m_is_surface_fs: a region boundary or the offset boundary) is
+    /// incident to vid: what the base's m_is_on_surface says, exactly. The label
     /// clean-up re-derives the flag from it for the corners of a triangle it flips, and
     /// check_offset_membership() compares the two.
     bool vertex_has_tracked_edge(size_t vid) const;

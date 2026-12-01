@@ -48,9 +48,10 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             is_marched_edge(t.vid(*this), t.switch_vertex(*this).vid(*this))) {
             return false;
         }
-        // No edge class is refused here, the domain wall included: a wall edge is a tracked
-        // region boundary like any other, so the envelopes hold it. Do not re-add a wall
-        // refusal; measured worse -- see git history of this file.
+        // No edge class is refused here, the domain wall included: a wall edge splits, and the
+        // base's split_edge_after() keeps the new vertex on the walls both ends share (the box
+        // rule; the wall is no tracked edge). Do not re-add a wall refusal: with the wall frozen
+        // and its edges unsplittable a cell resting on the box degenerates (3D, 2026-08).
 
         // The shared split propagates FaceAttributes but not the construction label, and
         // offset_is_manifold() is built from that label: without this the new faces default to

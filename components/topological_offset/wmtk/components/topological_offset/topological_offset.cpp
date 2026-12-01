@@ -192,10 +192,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             input_data.F_orientation,
             input_data.input_point_vids,
             input_data.V_input_r);
-        // 3D refuses a mesh that does not fill its box here (require_box_boundary()), its wall
-        // never tracked (114b283134). The 2D offset still tracks its wall and holds it in the
-        // tube of its region's tag (init_surfaces_and_boundaries()), so every 2D boundary edge is
-        // tracked and the check would refuse every input: it comes with that port.
+        // The domain is the mesh's box, its wall held by the box rule as in triwild and simwild
+        // and never tracked: a mesh that does not fill its box -- a filtered mesh, its boundary
+        // its tracked edges -- is refused (require_box_boundary()). As in 3D; until 2026-11-30
+        // the 2D offset tracked its wall and held it in an envelope.
+        mesh.require_box_boundary("topological_offset");
 
         // The per-tag containment envelopes must be captured in init_from_image(), while the
         // region tags are still the input's own: construct_offset() replaces the tags of every face

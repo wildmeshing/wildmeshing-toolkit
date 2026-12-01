@@ -1481,6 +1481,124 @@ TEST_CASE("Offset accepts named tagged meshes", "[component_io]")
     // The mesh alone, no envelope given: no `surface`, `edges` or `offset`.
     CHECK(output_names(result.first) == std::set<std::string>{"mesh"});
 }
+TEST_CASE("Offset refuses a tagged mesh that does not fill its box", "[component_io][tagged]")
+{
+    // One tagged triangle (3D: tet): its slanted edge (face) is a boundary edge on no line (plane)
+    // of the box, which nothing would hold (require_box_boundary()). The unit square in two
+    // triangles (the cube in six tets) fills its box and is taken. The 2D offset refuses so since
+    // 2026-11-30, as 3D since 2026-11-05: until then it tracked its wall and held it in an
+    // envelope.
+    WorkingDirectory cwd;
+    const bool is_3d = GENERATE(false, true);
+    INFO((is_3d ? "3D" : "2D"));
+    const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
+    const nlohmann::json options = {
+        {"input", "tagged"},
+        {"offsets", nlohmann::json::array({{{"selection", "tag_0 & !tag_0"}}})},
+        {"optimize_offset", false},
+        {"num_threads", 1}};
+    MeshData filling = is_3d ? cube_tets() : square_triangles();
+    add_tags(filling, top);
+    CHECK_NOTHROW(topological_offset::topological_offset(options, {{"tagged", filling}}));
+    MeshData single = is_3d ? tet() : triangle();
+    add_tags(single, top);
+    REQUIRE_THROWS_WITH(
+        topological_offset::topological_offset(options, {{"tagged", single}}),
+        Catch::Matchers::ContainsSubstring(
+            is_3d ? "1 untracked boundary faces in no plane of its bounding box"
+                  : "1 untracked boundary edges on no line of its bounding box"));
+}
+#endif
+#if defined(WMTK_TEST_simwild) && defined(WMTK_TEST_topological_offset)
+TEST_CASE(
+    "A 2D offset's output goes back into simwild",
+    "[component_io][memory_pipeline]" + release_only)
+{
+    // simwild meshes two circles, the 2D offset grows a band on both sides of the curve between
+    // `a` and the ambient, and simwild takes the offset's output again: image-simulation's
+    // bunny-teapot chain. simwild takes a mesh that fills its box, every boundary edge exactly on
+    // a line of it (require_box_boundary()). Until 2026-11-30 the 2D offset smoothed the wall's
+    // vertices inside an envelope, left some an ulp off the box, and simwild refused the output.
+    WorkingDirectory cwd;
+    const auto ring = [](const int n, const double r, const double cx) {
+        MeshData data;
+        data.V = DataMatrix<double>::Zero(n, 3);
+        auto& E = data.cells[CellType::Edge].connectivity;
+        E.resize(n, 2);
+        for (int i = 0; i < n; ++i) {
+            const double angle = 2 * std::acos(-1.0) * i / n;
+            data.V(i, 0) = cx + r * std::cos(angle);
+            data.V(i, 1) = r * std::sin(angle);
+            E(i, 0) = i;
+            E(i, 1) = (i + 1) % n;
+        }
+        return data;
+    };
+    const auto meshed = simwild::simwild(
+        {{"input", {"a", "b"}},
+         {"input_names", {"a", "b"}},
+         {"max_iterations", 3},
+         {"num_threads", 1}},
+        {{"a", ring(32, 1, 0)}, {"b", ring(32, 0.5, 2.5)}});
+    check(meshed);
+    const MeshData& before = meshed.first.at("mesh");
+    const auto offset = topological_offset::topological_offset(
+        {{"input", "m"},
+         {"envelope_size", 1e-3},
+         {"offsets",
+          nlohmann::json::array(
+              {{{"selection", "a & ambient"},
+                {"direction", "both"},
+                {"output_tags", {"rim"}},
+                {"target_distance", 0.1}}})},
+         {"num_threads", 1}},
+        {{"m", before}});
+    check(offset);
+    const MeshData& after = offset.first.at("mesh");
+
+    // The box is the input's, and every boundary edge lies on one of its lines, exactly.
+    const auto box = [](const MeshData& m) {
+        return std::array<double, 4>{
+            {m.V.col(0).minCoeff(),
+             m.V.col(1).minCoeff(),
+             m.V.col(0).maxCoeff(),
+             m.V.col(1).maxCoeff()}};
+    };
+    const std::array<double, 4> lines = box(after);
+    REQUIRE(lines == box(before));
+    const auto& T = after.cells.at(CellType::Triangle).connectivity;
+    std::map<std::pair<int64_t, int64_t>, int> uses;
+    for (Eigen::Index r = 0; r < T.rows(); ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const int64_t a = T(r, c), b = T(r, (c + 1) % 3);
+            ++uses[{std::min(a, b), std::max(a, b)}];
+        }
+    }
+    size_t n_wall = 0, n_off = 0;
+    for (const auto& [e, k] : uses) {
+        if (k != 1) continue;
+        ++n_wall;
+        bool on = false;
+        for (int axis = 0; axis < 2; ++axis) {
+            for (const double w : {lines[size_t(axis)], lines[size_t(axis) + 2]}) {
+                on = on || (after.V(e.first, axis) == w && after.V(e.second, axis) == w);
+            }
+        }
+        n_off += !on;
+    }
+    REQUIRE(n_wall > 0);
+    CHECK(n_off == 0);
+
+    // ... so simwild takes it: the teapot's step 4, the tag removed.
+    const auto removed = simwild::simwild(
+        {{"operation", "replace_tags"},
+         {"input", {"m"}},
+         {"replace_tags_in", {"a"}},
+         {"replace_tags_out", {"_"}},
+         {"num_threads", 1}},
+        {{"m", after}});
+    check(removed);
+}
 #endif
 #ifdef WMTK_TEST_manifold_extraction
 TEST_CASE("Manifold extraction accepts named tagged meshes", "[component_io]")
