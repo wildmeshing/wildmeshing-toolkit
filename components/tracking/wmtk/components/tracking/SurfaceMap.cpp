@@ -1027,7 +1027,9 @@ struct CellGeometry
     /// point is kept (sensitivity()), nothing else. Not finite where a piece is flat in doubles.
     const Eigen::Matrix3d& back(const size_t sigma, const size_t tau) const
     {
-        const auto [slot, fresh] = backs.try_emplace(uint64_t(sigma) * 65536 + tau);
+        // Both indices in one key, 32 bits each: sigma * 65536 + tau collided once a cell had
+        // 65536 pieces.
+        const auto [slot, fresh] = backs.try_emplace(uint64_t(sigma) << 32 | uint64_t(tau));
         if (fresh) {
             const auto lifted = [](const SurfaceMap::Face& f) {
                 Eigen::Matrix3d T;
@@ -1873,6 +1875,10 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     const bool towards_prev = prev == first ? towards_first : !towards_first;
                     const double f_old = prev == first ? from_first_old : 1 - from_first_old;
                     const double f_new = prev == first ? from_first_new : 1 - from_first_new;
+                    // Measured from the other end, 1 - from_first rounds to 1 once from_first is
+                    // below 2^-54: the splits below would divide 0 by 0 (a NaN, which the clamp
+                    // keeps). Such a move is not mapped this way, as one that leaves (0, 1).
+                    if (!(f_old > 0 && f_old < 1 && f_new > 0 && f_new < 1)) return false;
                     // Kept off the edge's ends, as a collapse's: a split there would be a piece
                     // flat in the face but not in the domain, which the map could not invert. The
                     // bounds are symmetric, so the other side of the curve, measuring from its
@@ -3193,7 +3199,9 @@ std::vector<std::vector<SurfaceCurve>> SurfaceMap::map_curves_once(
             // agrees.
             std::unordered_map<uint64_t, Hom> version;
             const auto version_of = [&](const size_t n, const size_t t) -> Hom& {
-                const auto [slot, fresh] = version.try_emplace(uint64_t(n) * 4096 + t);
+                // Node and piece in one key, 32 bits each (n * 4096 + t collided in a cell of
+                // 4096 pieces or more).
+                const auto [slot, fresh] = version.try_emplace(uint64_t(n) << 32 | uint64_t(t));
                 if (fresh) {
                     const auto l = carry(g->to_uv[nodes[n].tri], nodes[n].h, g->to_uv[t]);
                     slot->second = in_face(to[t], l ? *l : nodes[n].h);
