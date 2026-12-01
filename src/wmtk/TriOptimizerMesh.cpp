@@ -649,6 +649,15 @@ void TriOptimizerMesh::record_curve_history(
         const Vector2d& p = m_vertex_attribute.at(v).m_posf;
         return Eigen::Vector3d(p[0], p[1], 0);
     });
+    // The low part of a vertex not rounded yet: its exact position minus m_posf, rounded.
+    m_recorded_curves->set_low([this](size_t v) {
+        const auto& a = m_vertex_attribute.at(v);
+        Eigen::Vector3d lo = Eigen::Vector3d::Zero();
+        if (!a.m_exact.stored()) return lo;
+        const Vector2r p = a.pos();
+        for (int k = 0; k < 2; ++k) lo[k] = (p[k] - Rational(a.m_posf[k])).to_double();
+        return lo;
+    });
     m_recorded_curves->history().metadata = metadata;
     m_recorded_curve_sources.clear();
     if (sources.empty()) return;

@@ -667,8 +667,16 @@ public:
      */
     std::shared_ptr<history::VolumeRecorder> start_volume_history(
         std::function<Eigen::Vector3d(size_t)> position);
+    /// The low part of each position the volume history records (history::VertexMove::lo):
+    /// `low(v)` is called as `position(v)` is. Call it right after start_volume_history().
+    void set_volume_history_low(std::function<Eigen::Vector3d(size_t)> low);
     /// Stop recording the volume. The recorder keeps what it has.
     void stop_volume_history();
+    /// Vertices `vids` moved outside any operation (a rounding sweep, say): the surface and curve
+    /// histories being recorded take their new positions as a move (of those on the complex
+    /// whose position or low part changed). The volume history needs none: each of its edits
+    /// holds the positions it was made at.
+    void history_record_moves(const std::vector<size_t>& vids);
     /// The tags of tet `tid`, for a volume history: tets with the same tags form a region,
     /// which the volume map keeps. None, unless an application says otherwise.
     virtual std::vector<int64_t> tet_tags(size_t tid) const { return {}; }

@@ -1,4 +1,5 @@
 #include <wmtk/TriMesh.h>
+#include <wmtk/history/BinaryIO.hpp>
 #include <wmtk/history/History.hpp>
 #include <wmtk/history/InputHistory.hpp>
 #include <wmtk/history/Replay.hpp>
@@ -303,7 +304,7 @@ TEST_CASE("history-bytes-are-the-file", "[history]")
 
 TEST_CASE("history-file-header", "[history]")
 {
-    // "WMTKHIST", the version, then the corners of a face: version 7 and 3 for a surface. A file
+    // "WMTKHIST", the version, then the corners of a face: version 8 and 3 for a surface. A file
     // of the development version 6, which had no corner count, is refused with what to do.
     TriMesh m;
     const auto pos = make_grid(m, 3, 3);
@@ -319,7 +320,7 @@ TEST_CASE("history-file-header", "[history]")
     }
     REQUIRE(bytes.size() > 13);
     CHECK(bytes.substr(0, 8) == "WMTKHIST");
-    CHECK(bytes.substr(8, 5) == std::string("\x07\0\0\0\x03", 5));
+    CHECK(bytes.substr(8, 5) == std::string("\x08\0\0\0\x03", 5));
 
     bytes[8] = 6;
     {
@@ -328,8 +329,8 @@ TEST_CASE("history-file-header", "[history]")
     }
     CHECK_THROWS_WITH(
         history::SurfaceHistory::load(path),
-        Catch::Matchers::ContainsSubstring("has version 6; this build reads version 7 only"));
-    bytes[8] = 7;
+        Catch::Matchers::ContainsSubstring("has version 6; this build reads versions 7 to 8 only"));
+    bytes[8] = 8;
     bytes[12] = 2;
     {
         std::ofstream o(path, std::ios::binary | std::ios::trunc);
@@ -520,4 +521,94 @@ TEST_CASE("curve-history-from-3d-feature-files", "[history][curves]")
     CHECK(r.vertices()[2] == Eigen::Vector3d(1, 0, 1));
     CHECK(r.vertices()[7] == Eigen::Vector3d(0.5, 0.5, 0.25));
     CHECK(r.faces_of(2).size() == 2); // a's 1-2 and b's first segment
+}
+
+TEST_CASE("history-low-parts", "[history]")
+{
+    // Version 8: a position may carry a low part (VertexMove::lo, History::vertices_lo), the
+    // exact position of a vertex not rounded yet to 106 bits. A split's new vertex at the
+    // double-double midpoint of its edge is written as a flag, low part included; at the double
+    // midpoint (low part zero), as a flag too.
+    history::SurfaceHistory h;
+    h.vertices = {Eigen::Vector3d(0, 0, 0), Eigen::Vector3d(1, 0, 0), Eigen::Vector3d(0, 1, 0)};
+    h.vertices_lo = {
+        Eigen::Vector3d::Zero(),
+        Eigen::Vector3d(1e-17, 0, 0),
+        Eigen::Vector3d(0, -3e-18, 0)};
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{0, 1, 2}};
+    h.face_alive = {1};
+    history::Edit split{history::EditKind::split_edge, {1, 2, 3}, {0, 1}, {}};
+    // The double-double midpoint of (1 + 1e-17, 0, 0) and (0, 1 - 3e-18, 0).
+    split.moves.push_back(
+        {3, Eigen::Vector3d(0.5, 0.5, 0), Eigen::Vector3d(5e-18, -1.5e-18, 0)});
+    h.edits.push_back(split);
+    history::Edit move{history::EditKind::move_vertices, {}, {}, {}};
+    move.moves.push_back({0, Eigen::Vector3d(0.25, 0.25, 0), Eigen::Vector3d(1e-18, 2e-18, 0)});
+    move.moves.push_back({2, Eigen::Vector3d(0, 1, 0), Eigen::Vector3d::Zero()});
+    h.edits.push_back(move);
+    const auto bytes = h.to_bytes();
+    const auto g = history::SurfaceHistory::from_bytes(bytes);
+    REQUIRE(g.vertices_lo.size() == 3);
+    for (int v = 0; v < 3; ++v) CHECK(g.vertices_lo[v] == h.vertices_lo[v]);
+    REQUIRE(g.edits.size() == 2);
+    for (size_t e = 0; e < 2; ++e) {
+        REQUIRE(g.edits[e].moves.size() == h.edits[e].moves.size());
+        for (size_t m = 0; m < h.edits[e].moves.size(); ++m) {
+            CHECK(g.edits[e].moves[m].vid == h.edits[e].moves[m].vid);
+            CHECK(g.edits[e].moves[m].pos == h.edits[e].moves[m].pos);
+            CHECK(g.edits[e].moves[m].lo == h.edits[e].moves[m].lo);
+        }
+    }
+    // The replay carries the low parts.
+    history::Replay r(g);
+    r.apply_all(g);
+    CHECK(r.vertices_lo()[3] == Eigen::Vector3d(5e-18, -1.5e-18, 0));
+    CHECK(r.vertices_lo()[0] == Eigen::Vector3d(1e-18, 2e-18, 0));
+    // Written without the low parts, the history takes 3 x 3 doubles less for the snapshot, and
+    // as many for the move of vertex 0; the split's midpoint is a flag either way.
+    history::SurfaceHistory plain = h;
+    plain.vertices_lo.clear();
+    plain.edits[0].moves[0].lo.setZero();
+    plain.edits[1].moves[0].lo.setZero();
+    CHECK(bytes.size() == plain.to_bytes().size() + 2 * 3 * 8 + 3 * 8);
+}
+
+TEST_CASE("history-reads-version-7", "[history]")
+{
+    // A history of version 7, the format before low parts: one triangle, an edge split at the
+    // midpoint, flagged.
+    std::vector<uint8_t> bytes;
+    history::detail::Writer w(bytes);
+    w.bytes("WMTKHIST", 8);
+    w.put(uint32_t(7));
+    w.put(uint8_t(3));
+    w.varint(3);
+    for (const Eigen::Vector3d p :
+         {Eigen::Vector3d(0, 0, 0), Eigen::Vector3d(1, 0, 0), Eigen::Vector3d(0, 1, 0)}) {
+        w.put(uint8_t(1));
+        w.position(p);
+    }
+    w.varint(1);
+    w.put(uint8_t(1));
+    for (const uint64_t v : {0, 1, 2}) w.varint(v);
+    w.varint(0); // features
+    w.varint(1); // edits
+    w.put(uint8_t(history::EditKind::split_edge));
+    for (const uint64_t v : {1, 2, 3}) w.varint(v);
+    w.varint(1);
+    w.varint(0);
+    w.varint(1);
+    w.varint(1); // one move
+    w.varint(3 << 1 | 1); // vertex 3, at the midpoint
+    w.varint(0); // metadata
+    w.varint(0);
+    w.varint(0);
+    const auto h = history::SurfaceHistory::from_bytes(bytes);
+    REQUIRE(h.edits.size() == 1);
+    REQUIRE(h.edits[0].moves.size() == 1);
+    CHECK(h.edits[0].moves[0].vid == 3);
+    CHECK(h.edits[0].moves[0].pos == Eigen::Vector3d(0.5, 0.5, 0));
+    CHECK(h.edits[0].moves[0].lo == Eigen::Vector3d::Zero());
+    CHECK(h.vertices_lo.empty());
 }

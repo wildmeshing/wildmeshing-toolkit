@@ -66,6 +66,10 @@ protected:
     /// Try to replace this vertex's exact position with its rounded one; false if that would
     /// invert an incident cell, in which case nothing is changed.
     virtual bool round_vertex(const size_t vid) = 0;
+    /// The vertices round_all_vertices() rounded, outside any operation: a history being
+    /// recorded takes their new positions (their low parts gone, history::VertexMove::lo) as a
+    /// move. Nothing by default.
+    virtual void rounded_outside_operations(const std::vector<size_t>& vids) { (void)vids; }
 
     /**
      * @brief True when every vertex is known to be rounded.

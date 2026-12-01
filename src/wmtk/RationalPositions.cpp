@@ -14,17 +14,20 @@ size_t RationalPositions::round_all_vertices()
     }
 
     size_t reclaimed = 0, still_unrounded = 0;
+    std::vector<size_t> rounded;
     for (const size_t vid : all_vertex_ids()) {
         if (vertex_is_rounded(vid)) {
             continue;
         }
         if (round_vertex(vid)) {
             ++reclaimed;
+            rounded.push_back(vid);
         } else {
             ++still_unrounded;
         }
     }
 
+    if (!rounded.empty()) rounded_outside_operations(rounded);
     if (still_unrounded == 0) {
         m_all_rounded.store(true, std::memory_order_relaxed);
     }

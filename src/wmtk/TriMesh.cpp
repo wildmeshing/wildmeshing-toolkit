@@ -2025,6 +2025,15 @@ std::shared_ptr<history::TrackedCurveRecorder> TriMesh::start_curve_history(
     return m_curve_history;
 }
 
+void TriMesh::history_record_moves(const std::vector<size_t>& vids)
+{
+    if (!m_curve_history) return;
+    history::TrackedCurveRecorder::Change c;
+    c.kind = history::EditKind::move_vertices;
+    c.written = vids;
+    m_curve_history->commit(std::move(c));
+}
+
 void TriMesh::stop_curve_history()
 {
     m_curve_history.reset();
