@@ -520,8 +520,10 @@ def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
              if str(tag) in amips_weights_cfg
              else amips_weights_cfg.get(tag,
                   amips_weights_cfg.get(name) if name else None))
+        # The reduced mesh's material tags are 1 (ambient) and 2 (body): ambient by name.
+        is_ambient = name == "ambient"
         if w is None:
-            w = OPT_DEFAULTS["amips_weight_bg"] if tag == 0 else OPT_DEFAULTS["amips_weight_body"]
+            w = OPT_DEFAULTS["amips_weight_bg"] if is_ambient else OPT_DEFAULTS["amips_weight_body"]
         vol_solver = tag_to_volume.get(int(tag), 0.0) * scale ** mesh_dim
         if amips_norm_by_volume:
             if vol_solver > 0:
@@ -538,7 +540,7 @@ def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
         # Ambient always stays AMIPS — its job is only to remain well-shaped
         # while it absorbs the motion; making it elastic would fight the
         # separation itself.
-        if use_nh_body and tag != 0:
+        if use_nh_body and not is_ambient:
             E = nh_youngs
             if amips_norm_by_volume and vol_solver > 0:
                 E = E / vol_solver      # same currency as the other penalties
