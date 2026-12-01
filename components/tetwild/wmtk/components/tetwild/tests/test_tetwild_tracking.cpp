@@ -946,3 +946,82 @@ TEST_CASE("tetwild-near-axis-aligned-cube-fine-round-trip", "[tetwild][tracking]
         CHECK(r.worst < 1e-6);
     }
 }
+
+TEST_CASE("tetwild-surface-curve-round-trip-stays-on-segment", "[tetwild][tracking]" + release_only)
+{
+    // Every piece end of a straight segment mapped to the output and back lies on the segment,
+    // not only its two ends: the embed's walk must leave each triangle through its exit edge.
+    for (const bool jitter : {false, true}) {
+        MeshData cube;
+        cube.V.resize(8, 3);
+        cube.V << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+        auto& F = cube.cells[CellType::Triangle].connectivity;
+        F.resize(12, 3);
+        F << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6,
+            5, 3, 0, 4, 3, 4, 7;
+        nlohmann::json options = {
+            {"input", {"cube"}},
+            {"eps_rel", 1e-3},
+            {"length_rel", 0.08},
+            {"simplify", false},
+            {"preserve_topology", true},
+            {"check_surface_folds", true},
+            {"filter", "tracked"},
+            {"lattice_jitter", jitter},
+            {"num_threads", 1},
+            {"write_vtu", false},
+            {"history_output", "recorded"}};
+        const auto [outputs, report] = tetwild::tetwild(options, {{"cube", cube}});
+        const auto hist = history::SurfaceHistory::from_bytes(report.at("history").get_binary());
+        const tracking::SurfaceMap map(hist);
+        std::vector<tracking::SurfaceCurve> curves;
+        for (uint64_t f = 0; f < 12; ++f) {
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.8, 0.1, 0.1), Eigen::Vector3d(0.1, 0.8, 0.1)}}});
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.1, 0.8, 0.1), Eigen::Vector3d(0.1, 0.1, 0.8)}}});
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.1, 0.1, 0.8), Eigen::Vector3d(0.8, 0.1, 0.1)}}});
+        }
+        const auto out_parts = map.curves_to_output(curves);
+        std::vector<tracking::SurfaceCurve> out_curves;
+        size_t out_pieces = 0;
+        for (const auto& parts : out_parts) {
+            out_curves.push_back(parts.at(0));
+            out_pieces += parts.at(0).size();
+        }
+        const auto back_parts = map.curves_to_input(out_curves);
+        const auto& V = map.input_vertices();
+        const auto& Fi = map.input_faces();
+        const auto at = [&](const uint64_t f, const Eigen::Vector3d& b) {
+            Eigen::Vector3d p = Eigen::Vector3d::Zero();
+            for (int k = 0; k < 3; ++k) p += b[k] * V[Fi[f][k]];
+            return Eigen::Vector3d(p / b.sum());
+        };
+        size_t ends = 0, off = 0, back_pieces = 0;
+        double worst = 0;
+        for (size_t c = 0; c < curves.size(); ++c) {
+            const Eigen::Vector3d A = at(curves[c][0].face, curves[c][0].bary[0]);
+            const Eigen::Vector3d B = at(curves[c][0].face, curves[c][0].bary[1]);
+            const Eigen::Vector3d d = (B - A).normalized();
+            for (const auto& s : back_parts[c].at(0)) {
+                ++back_pieces;
+                for (int j = 0; j < 2; ++j) {
+                    const Eigen::Vector3d P = at(s.face, s.bary[j]);
+                    const double dist = ((P - A) - (P - A).dot(d) * d).norm();
+                    ++ends;
+                    worst = std::max(worst, dist);
+                    if (dist > 1e-9) ++off;
+                }
+            }
+        }
+        INFO(
+            "jitter " << jitter << ": " << curves.size() << " curves, " << out_pieces
+                      << " output pieces, " << back_pieces << " pieces back, " << off << " of "
+                      << ends << " piece ends off the segment by > 1e-9, worst " << worst);
+        CHECK(off == 0);
+    }
+}

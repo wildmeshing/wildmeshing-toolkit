@@ -659,16 +659,17 @@ struct EmbedMeshDD
             for (int m = 0; m < 3; ++m) s[m] = int(orient2d(q0, q1, t[m]));
 
             // 1. Strict interior edge crossing: q1 is across edge e and the ray passes strictly
-            //    between corner e (left) and corner e+1 (right).
+            //    between corner e (right of the ray) and corner e+1 (left), as segment_walk.cpp's
+            //    walk leaves a triangle.
             bool advanced = false;
             for (int e = 0; e < 3; ++e) {
                 const int e1 = (e + 1) % 3;
                 if (orient2d(t[e], t[e1], q1) != Orientation::NEGATIVE) continue;
-                if (s[e] > 0 && s[e1] < 0) {
+                if (s[e] < 0 && s[e1] > 0) {
                     const dd da = cross2d_dd(dir, t[e] - q0);
                     const dd db = cross2d_dd(dir, q0 - t[e1]);
-                    const dd den = da + db;
-                    dd u = den.hi > 0 ? da / den : dd(0.5);
+                    const dd den = da + db; // negative: da < 0 and db < 0 on an exit edge
+                    dd u = (den.hi != 0 || den.lo != 0) ? da / den : dd(0.5);
                     u = wmtk::min(dd(1.), wmtk::max(dd(0.), u));
                     Vector3dd exit_l(dd(0.), dd(0.), dd(0.));
                     exit_l[e] = dd(1.) - u;
