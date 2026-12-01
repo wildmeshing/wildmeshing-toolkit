@@ -5182,7 +5182,9 @@ std::array<int64_t, 4> TopoOffsetTriMesh::held_topology_signature(
         const size_t fid = f.fid(*this);
         for (int k = 0; k < 3; ++k) {
             const Tuple e = tuple_from_edge(fid, size_t(k));
-            if (!held_object_edge(e)) continue;
+            // protected_free_topology: an edge whose sides differ only in protected
+            // tags is no held object here, as in the label-change types
+            if (!held_object_edge(e) || protected_only_boundary(e)) continue;
             const std::array<size_t, 2> ev = get_edge_vids(e);
             const std::optional<Tuple> o = e.switch_face(*this);
             const uint8_t kind =
@@ -5231,7 +5233,7 @@ std::array<int64_t, 4> TopoOffsetTriMesh::held_topology_signature(
                     const bool through = std::all_of(sigma.begin(), sigma.end(), [&](size_t x) {
                         return ev[0] == x || ev[1] == x;
                     });
-                    if (!through || held_object_edge(e)) continue;
+                    if (!through || (held_object_edge(e) && !protected_only_boundary(e))) continue;
                     const size_t n = e.switch_face(*this)->fid(*this);
                     if (chamber_of[i].emplace(n, k).second) stack.push_back(n);
                 }
@@ -5480,7 +5482,7 @@ std::string TopoOffsetTriMesh::held_object_inside_level_set() const
         // so after the loop's first turn that label can be stale (2D carries vertex and face
         // labels, not edge labels, through its operations).
         if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
-            (opp && m_face_extra[opp->fid(*this)].label == 1)) {
+            (opp && m_face_extra[opp->fid(*this)].label == 1) || protected_only_boundary(e)) {
             continue;
         }
         const std::array<size_t, 2> ev = get_edge_vids(e);
@@ -5611,6 +5613,17 @@ void TopoOffsetTriMesh::check_level_set_reachable(const std::string& when)
     logger().warn("\t{}", msg);
 }
 
+bool TopoOffsetTriMesh::protected_only_boundary(const Tuple& e) const
+{
+    // See the declaration; 3D's one dimension down.
+    if (!m_offset_params.protected_free_topology) return false;
+    const std::optional<Tuple> o = e.switch_face(*this);
+    if (!o) return false;
+    const CellTag& a = m_face_attribute[e.fid(*this)].tags;
+    const CellTag& b = m_face_attribute[o->fid(*this)].tags;
+    return a != b && m_offset_params.topology_tags(a) == m_offset_params.topology_tags(b);
+}
+
 std::string TopoOffsetTriMesh::held_edge_key(const Tuple& e) const
 {
     // See the declaration.
@@ -5669,7 +5682,7 @@ void TopoOffsetTriMesh::record_held_patches()
         if (!held_object_edge(e)) continue;
         const std::optional<Tuple> opp = e.switch_face(*this);
         if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
-            (opp && m_face_extra[opp->fid(*this)].label == 1)) {
+            (opp && m_face_extra[opp->fid(*this)].label == 1) || protected_only_boundary(e)) {
             continue;
         }
         edges.push_back(e);
@@ -5716,7 +5729,7 @@ std::string TopoOffsetTriMesh::held_patch_out_of_reach() const
         if (!held_object_edge(e)) continue;
         const std::optional<Tuple> o = e.switch_face(*this);
         if (edge_on_input_complex(get_edge_vids(e)) || m_face_extra[e.fid(*this)].label == 1 ||
-            (o && m_face_extra[o->fid(*this)].label == 1)) {
+            (o && m_face_extra[o->fid(*this)].label == 1) || protected_only_boundary(e)) {
             continue;
         }
         const bool covered =
@@ -6257,7 +6270,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     };
     const label_change::TriView view{*this};
     const auto type_of = [&](const size_t s) {
-        return CellType{label_of(s), m_face_attribute[s].tags};
+        return CellType{label_of(s), m_offset_params.topology_tags(m_face_attribute[s].tags)};
     };
     const bool types_keep_regions = m_offset_params.label_growth;
     const auto mark_edge_t = [&](const Tuple& e) {
@@ -6365,9 +6378,17 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // never front, not even between the two labels. A held edge a one-triangle flip puts between
     // the two labels becomes BOTH HELD AND FRONT: it keeps its region class, and so its tube, and
     // is front by the labels. Until 2026-11-17 that threw, the edge's one class having no way to
-    // say both.
-    size_t n_released = 0;
+    // say both. Counted (n_single_held); a held edge the label-change test was given (marked)
+    // becoming front is a bug: rule M forbids it, so it throws. As 3D.
+    size_t n_released = 0, n_single_held = 0;
     const auto flip = [&](const std::vector<std::pair<size_t, CellTag>>& ts) {
+        std::map<size_t, bool> front_before;
+        for (const auto& [fid, tag] : ts) {
+            for (int j = 0; j < 3; ++j) {
+                const Tuple e = tuple_from_edge(fid, size_t(j));
+                front_before[e.eid(*this)] = edge_is_offset_surface_live(e);
+            }
+        }
         for (const auto& [fid, tag] : ts) {
             m_face_extra[fid].label = label_of(fid) == 2 ? 0 : 2;
             m_face_attribute[fid].tags = tag;
@@ -6387,6 +6408,17 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
             for (int j = 0; j < 3; ++j) {
                 const Tuple e = tuple_from_edge(fid, size_t(j));
                 const size_t eid = e.eid(*this);
+                if (!front_before.at(eid) && held_face(e) && edge_is_offset_surface_live(e)) {
+                    if (mark_edge_t(e)) {
+                        log_and_throw_error(
+                            "[label cleanup] {}: triangle {} makes held edge {} front, which the "
+                            "label-change test forbids",
+                            where,
+                            fid,
+                            eid);
+                    }
+                    ++n_single_held;
+                }
                 int& le = m_edge_extra[eid].label;
                 if (le != 1) {
                     const std::array<size_t, 2> ev = get_edge_vids(e);
@@ -6496,7 +6528,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
                 fid,
                 ev[0],
                 ev[1],
-                CellType{l0 == 2 ? 0 : 2, tag},
+                CellType{l0 == 2 ? 0 : 2, m_offset_params.topology_tags(tag)},
                 type_of,
                 mark_edge,
                 held_point)) {
@@ -6626,7 +6658,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
             if (!label_change::keeps_topology_2d(
                     view,
                     fid,
-                    CellType{label_of(fid) == 2 ? 0 : 2, tag},
+                    CellType{label_of(fid) == 2 ? 0 : 2, m_offset_params.topology_tags(tag)},
                     type_of,
                     mark_edge,
                     mark_vertex,
@@ -6690,8 +6722,9 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         "side test, of which {} skipped for eligibility, refused for no single tag {}, by the "
         "label-change test: no edge-neighbour of one of the two types {}, a corner {}, a held "
         "object {} ({} wholly inside the level set) | crossing slides (two triangles across a held "
-        "edge) {}, of them across a protected boundary {} | held edges released at their flip "
-        "(bounding no two regions) {} | E {:.9g} -> {:.9g} | components (edge "
+        "edge) {}, of them across a protected boundary {} | flips making a region boundary edge "
+        "front {}, held edges released at their flip (bounding no two regions) {} | E {:.9g} -> "
+        "{:.9g} | components (edge "
         "adjacency) band {} -> {}, non-band {} -> "
         "{} | non-manifold front vertices (on more than two front edges) {} -> {}",
         where,
@@ -6709,6 +6742,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         n_unreachable,
         n_slides,
         n_slides_x,
+        n_single_held,
         n_released,
         e0,
         e1,
@@ -6981,7 +7015,11 @@ void TopoOffsetTriMesh::loop_group(const std::array<int, 4>& ops, const std::str
     // or 2 faces) leaves the triangle with all three corners on the front -- a pinned cell, which
     // those splits handle -- and a triangle flipped with f = 2 (3D's f = 3) was a pinned cell
     // before its flip; the smoothing pass then moves the new front in the same turn. Under
-    // interleaved_smoothing this is once per group, else once per turn. As in 3D.
+    // interleaved_smoothing this is once per group, else once per turn. As in 3D. 3D's star
+    // rounds that follow (EXPERIMENTAL_star_retreat: retreat splits, the surface cut, the
+    // whole-star retreat) have no 2D twin: MEASURED, the 2D twins of the eight double-sphere
+    // cases (in and out, tag_1 protected or not) resolve without them, 24 of 24, the protected
+    // ones moving the crossing by pair slides; in 3D the key carries 8 of 8 (2 of 8 without).
     if (m_offset_params.label_cleanup != "off" && (ops[0] > 0 || ops[1] > 0 || ops[2] > 0)) {
         label_cleanup(where);
         held_topology_check("label_cleanup");

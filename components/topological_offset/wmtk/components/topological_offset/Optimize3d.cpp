@@ -2469,8 +2469,8 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // (the free solve's point projected onto the curve, alternating projections onto B and along
     // grad d onto the level set, the step until then: 7 to 12). Splits stay the base's: a new
     // crossing vertex at the midpoint is placed by the next smoothing pass. Under every band rule:
-    // E's change as that rule reads it. 2D's twin (a vertex on the front and a held curve) still
-    // steps toward the curve's crossing point.
+    // E's change as that rule reads it. 2D's twin (a vertex on the front and a held curve)
+    // minimises over arc length on the held curve's input (ChartProblem1D).
     const auto crossing_step = [&]() -> bool {
         const int piece = place_piece(&vid, 1);
         const std::shared_ptr<const ExactBandIntegral>& be = band_exact_for(piece);
@@ -6894,7 +6894,9 @@ std::array<int64_t, 4> TopoOffsetTetMesh::held_topology_signature(
         const size_t tid = t.tid(*this);
         for (int k = 0; k < 4; ++k) {
             const Tuple f = tuple_from_face(tid, k);
-            if (!held_object_face(f)) continue;
+            // protected_free_topology: a face whose sides differ only in protected
+            // tags is no held object here, as in the label-change types
+            if (!held_object_face(f) || protected_only_boundary(f)) continue;
             const std::array<size_t, 3> fv = get_face_vids(f);
             const uint8_t kind = !f.switch_tetrahedron(*this)            ? 8
                                  : m_face_extra[f.fid(*this)].label == 1 ? 1
@@ -6964,7 +6966,7 @@ std::array<int64_t, 4> TopoOffsetTetMesh::held_topology_signature(
                     const bool through = std::all_of(sigma.begin(), sigma.end(), [&](size_t x) {
                         return fv[0] == x || fv[1] == x || fv[2] == x;
                     });
-                    if (!through || held_object_face(f)) continue;
+                    if (!through || (held_object_face(f) && !protected_only_boundary(f))) continue;
                     const size_t n = f.switch_tetrahedron(*this)->tid(*this);
                     if (chamber_of[i].emplace(n, k).second) stack.push_back(n);
                 }
@@ -7227,7 +7229,7 @@ std::string TopoOffsetTetMesh::held_object_inside_level_set() const
     for (const Tuple& f : get_faces()) {
         if (!held_object_face(f)) continue;
         const size_t fid = f.fid(*this);
-        if (m_face_extra[fid].label == 1) continue;
+        if (m_face_extra[fid].label == 1 || protected_only_boundary(f)) continue;
         const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
         const auto fv = get_face_vids(f);
         if (!opp) {
@@ -7387,6 +7389,17 @@ void TopoOffsetTetMesh::check_level_set_reachable(const std::string& when)
     logger().warn("\t{}", msg);
 }
 
+bool TopoOffsetTetMesh::protected_only_boundary(const Tuple& f) const
+{
+    // See the declaration.
+    if (!m_offset_params.protected_free_topology) return false;
+    const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+    if (!o) return false;
+    const CellTag& a = m_tet_attribute[f.tid(*this)].tag;
+    const CellTag& b = m_tet_attribute[o->tid(*this)].tag;
+    return a != b && m_offset_params.topology_tags(a) == m_offset_params.topology_tags(b);
+}
+
 std::string TopoOffsetTetMesh::held_face_key(const Tuple& f) const
 {
     // See the declaration.
@@ -7446,7 +7459,9 @@ void TopoOffsetTetMesh::record_held_patches()
     std::vector<int> key_ids;
     std::map<std::string, int> ids;
     for (const Tuple& f : get_faces()) {
-        if (!held_object_face(f) || m_face_extra[f.fid(*this)].label == 1) continue;
+        if (!held_object_face(f) || m_face_extra[f.fid(*this)].label == 1 ||
+            protected_only_boundary(f))
+            continue;
         faces.push_back(f);
         keys.push_back(held_face_key(f));
         key_ids.push_back(ids.emplace(keys.back(), int(ids.size())).first->second);
@@ -7491,7 +7506,9 @@ std::string TopoOffsetTetMesh::held_patch_out_of_reach() const
     std::vector<int> key_ids;
     std::map<std::string, int> ids;
     for (const Tuple& f : get_faces()) {
-        if (!held_object_face(f) || m_face_extra[f.fid(*this)].label == 1) continue;
+        if (!held_object_face(f) || m_face_extra[f.fid(*this)].label == 1 ||
+            protected_only_boundary(f))
+            continue;
         const std::optional<Tuple> o = f.switch_tetrahedron(*this);
         const bool covered =
             cell_is_offset_band(f.tid(*this)) || (o && cell_is_offset_band(o->tid(*this)));
@@ -8106,7 +8123,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     };
     const label_change::TetView view{*this};
     const auto type_of = [&](const size_t s) {
-        return CellType{label_of(s), m_tet_attribute[s].tag};
+        return CellType{label_of(s), m_offset_params.topology_tags(m_tet_attribute[s].tag)};
     };
     const bool types_keep_regions = m_offset_params.label_growth;
     const auto mark_face_t = [&](const Tuple& f) {
@@ -8378,7 +8395,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // (LabelChangeSlides.hpp) decides. Empty if any of this fails.
     const auto slide_group = [&](const size_t tid, const CellTag& tag) -> std::vector<size_t> {
         const int to_label = label_of(tid) == 2 ? 0 : 2;
-        const CellType to{to_label, tag};
+        const CellType to{to_label, m_offset_params.topology_tags(tag)};
         const std::array<size_t, 4> vs = oriented_tet_vids(tid);
         std::vector<std::array<size_t, 3>> faces;
         for (int j = 0; j < 4; ++j) {
@@ -8582,7 +8599,9 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             progress = false;
             for (const size_t t : std::vector<size_t>(left.begin(), left.end())) {
                 if (!left.count(t)) continue;
-                const CellType tt{label_of(t) == 2 ? 0 : 2, to.at(t)};
+                const CellType tt{
+                    label_of(t) == 2 ? 0 : 2,
+                    m_offset_params.topology_tags(to.at(t))};
                 if (label_change::keeps_topology_3d(
                         view,
                         t,
@@ -8657,7 +8676,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             if (!label_change::keeps_topology_3d(
                     view,
                     tid,
-                    CellType{label_of(tid) == 2 ? 0 : 2, tag},
+                    CellType{label_of(tid) == 2 ? 0 : 2, m_offset_params.topology_tags(tag)},
                     type_of,
                     mark_face,
                     mark_edge,
@@ -8777,7 +8796,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         std::vector<std::pair<CellType, std::vector<size_t>>> parts; // by new type
         std::vector<CellType> from;
         for (const auto& [t, g] : group) {
-            const CellType to{label_of(t) == 2 ? 0 : 2, g};
+            const CellType to{label_of(t) == 2 ? 0 : 2, m_offset_params.topology_tags(g)};
             const CellType fr = type_of(t);
             size_t k = 0;
             while (k < parts.size() && !(parts[k].first == to && from[k] == fr)) ++k;

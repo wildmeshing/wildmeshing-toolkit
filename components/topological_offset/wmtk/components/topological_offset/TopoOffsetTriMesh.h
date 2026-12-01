@@ -872,6 +872,9 @@ public:
     /// The key of held edge e off the input complex, as held_object_inside_level_set() forms it:
     /// "box", "curve" (one tag set on both sides: the curve group or an edge tag), "region a|b".
     std::string held_edge_key(const Tuple& e) const;
+    /// protected_free_topology: held edge e bounds two tag sets that differ in
+    /// protected tags only; 3D's protected_only_boundary() one dimension down.
+    bool protected_only_boundary(const Tuple& e) const;
     /// The connected parts of `edges`: two sharing a vertex are joined iff they are the only two
     /// of `edges` at it, have one key (`keys`; a negative key joins nothing), and the vertex is
     /// not on the input complex (m_is_on_input). TopoOffsetTetMesh::held_face_parts()'s twin.
@@ -3631,7 +3634,8 @@ public:
     void untrack_covered_boundaries();
     /// Whether held edge `e` still bounds two regions; 3D's face_bounds_regions(), one dimension
     /// down: on the curve group or with an edge tag, or its two triangles' regions differ -- a
-    /// triangle's regions its tags, a band triangle's its protected tags alone.
+    /// triangle's regions its tags, a band triangle's its protected tags alone. The wall bounds
+    /// none.
     bool edge_bounds_regions(const Tuple& e) const;
     /// Untracks the region edges among `edges` that no longer bound two regions
     /// (edge_bounds_regions()), the input complex's excepted, and refreshes their corners' flags;

@@ -2689,24 +2689,22 @@ void TopoOffsetTriMesh::untrack_covered_boundaries()
 
 bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
 {
-    // See the declaration; 3D's face_bounds_regions(), one dimension down. Released: the band on
-    // both sides with one tag set (the band covered it), or the band on one side only with its
-    // protected tags those of the other side's (the band's own tags replaced its region: the
-    // front runs there, not the region's boundary) -- each with no edge tag and off the curve
-    // group. Uday 2026-11-27, as 3D.
+    // See the declaration; 3D's face_bounds_regions(), one dimension down. A triangle's regions
+    // are its tags, a band triangle's its protected tags alone: the band's own tags replaced the
+    // rest, so an edge between a band triangle and one of its old region's complement bounds
+    // nothing any more -- the front runs there, and only there. Uday 2026-11-27, as 3D. Until
+    // 2026-12-01 two cases kept the edge held where 3D releases the face, with no reason stated:
+    // band triangles of two entries on its two sides (their band tags differ), and two non-band
+    // triangles with one tag set (always kept).
     const size_t eid = e.eid(*this);
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
-    if (!opp) return true;
-    const size_t fa = e.fid(*this), fb = opp->fid(*this);
-    const bool ba = m_face_extra[fa].label == 2, bb = m_face_extra[fb].label == 2;
-    const CellTag& ta = m_face_attribute[fa].tags;
-    const CellTag& tb = m_face_attribute[fb].tags;
-    if (ba && bb) return ta != tb;
-    if (ba == bb) return true; // neither in the band: the construction's boundary, kept
-    const CellTag ra = ba ? m_offset_params.protected_kept(ta) : ta;
-    const CellTag rb = bb ? m_offset_params.protected_kept(tb) : tb;
-    return ra != rb;
+    if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
+    const auto regions = [&](const size_t f) {
+        const CellTag& g = m_face_attribute[f].tags;
+        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
+    };
+    return regions(e.fid(*this)) != regions(opp->fid(*this));
 }
 
 size_t TopoOffsetTriMesh::untrack_unbounding(const std::vector<Tuple>& edges, size_t* n_off)

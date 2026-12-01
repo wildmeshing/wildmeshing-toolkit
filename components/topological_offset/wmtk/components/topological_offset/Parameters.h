@@ -347,12 +347,31 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_resolve_crossing (see the spec), 3D, under label_growth: before growth, held
     /// surfaces resolve the level set to front_conv near it (vanilla midpoint splits).
     bool resolve_crossing = false;
-    /// EXPERIMENTAL_star_retreat (see the spec), 3D, under label_growth: after the loop's label
-    /// clean-up, the march's retreat splits at held front vertices beyond the level set and the
-    /// whole-star retreat; where the non-band across a star carries two tag sets, the surface cut;
-    /// and the region sides (TopoOffsetTetMesh::region_excess()). On by default since 2026-11-25
-    /// (Uday).
+    /// EXPERIMENTAL_star_retreat (see the spec). 2D and 3D, whatever label_growth says: the
+    /// region sides (region_excess()) and with them the crossing step's chart. 3D only, under
+    /// label_growth: after the loop's label clean-up, the march's retreat splits at held front
+    /// vertices beyond the level set and the whole-star retreat; where the non-band across a star
+    /// carries two tag sets, the surface cut. On by default since 2026-11-25 (Uday).
     bool star_retreat = true;
+    /// protected_free_topology (see the spec), under label_growth: protected surfaces stay held,
+    /// the band's contact with them may change topology. On by default since 2026-12-01 (Uday:
+    /// "overlay surfaces held, but two crossings could merge into one").
+    bool protected_free_topology = true;
+    /// The tags the label-change test reads for a cell (or a held face's side) whose own tags are
+    /// `tags`: `tags` itself, or under protected_free_topology those without the protected tags it
+    /// keeps (protected_kept()), ambient (0) when nothing else is left -- a cell inside a
+    /// protected region only is, for the test, the ambient around it. With no protected_tags,
+    /// `tags` itself: the key changes nothing there.
+    std::set<int64_t> topology_tags(const std::set<int64_t>& tags) const
+    {
+        if (!protected_free_topology || !protected_expression) return tags;
+        const std::set<int64_t> kept = protected_kept(tags);
+        std::set<int64_t> rest;
+        for (const int64_t t : tags)
+            if (!kept.count(t)) rest.insert(t);
+        if (rest.empty()) rest.insert(0);
+        return rest;
+    }
     /// Not a key (a caller's): whether an input block the band covers -- a face tag or the sheet
     /// (3D), an edge tag or the curve group (2D) -- gives way unless protected
     /// (release_covered_face_tags(), release_covered_edge_tags()). True for the offset, whose band
@@ -735,6 +754,7 @@ struct Parameters : public wmtk::OptimizerParameters
             json_params["EXPERIMENTAL_construction_pass_before_growth"];
         resolve_crossing = json_params["EXPERIMENTAL_resolve_crossing"];
         star_retreat = json_params["EXPERIMENTAL_star_retreat"];
+        protected_free_topology = json_params["protected_free_topology"];
         label_cleanup = json_params["EXPERIMENTAL_label_cleanup"];
         if (label_cleanup != "off" && label_cleanup != "one_sided" &&
             label_cleanup != "one_sided_tips" && label_cleanup != "one_sided_at_target" &&

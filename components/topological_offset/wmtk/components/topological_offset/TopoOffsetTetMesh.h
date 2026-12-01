@@ -1108,6 +1108,11 @@ public:
     /// "box" (no cell beyond it), "sheet" (one tag set on both sides: the sheet or a face tag),
     /// "region a|b" (the two tag sets, sorted).
     std::string held_face_key(const Tuple& f) const;
+    /// protected_free_topology: held face f bounds two tag sets that differ in
+    /// protected tags only (Parameters::topology_tags() of both sides equal): a protected
+    /// surface, held, whose contact with the band may change topology, so the held-patch and
+    /// held-object checks skip it. False with the key off.
+    bool protected_only_boundary(const Tuple& f) const;
     /// The connected parts of `faces`: two of them sharing an edge are joined iff they are the
     /// only two of `faces` at the edge, have one key (`keys`, per face; a negative key joins
     /// nothing), and the edge is not of the input complex (label 1). So a part ends where its

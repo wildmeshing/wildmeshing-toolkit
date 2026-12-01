@@ -11390,6 +11390,44 @@ TEST_CASE("several-offsets-own-band-2d", "[offset][2d]" + release_only)
     CHECK(n_b > 0);
 }
 
+TEST_CASE("label-growth-two-bands-2d", "[offset][2d]")
+{
+    // The 2D twin of label-growth-two-bands-3d: two offsets whose level sets overlap, squares a
+    // and b 0.5 apart, each offset to delta by label growth alone (no loop). Each band is a
+    // region of its own, so growth keeps them apart as the march made them: no vertex in both
+    // bands, and every corner of a band within its own level set, up to the march's placement
+    // tolerance (1%). Since 2026-12-01 an edge between two band triangles of different entries
+    // is released as in 3D (edge_bounds_regions(): a band triangle's regions are its protected
+    // tags alone); this checks the bands stay apart under that rule.
+    const double delta = GENERATE(0.2, 0.3, 0.4);
+    INFO("delta " << delta);
+    const Box2d a = {{2, 2, 3, 4}}, b = {{5, 5, 3, 4}};
+    const auto mesh = run_offsets_2d(
+        box_grid_2d({{"a", a}, {"b", b}}),
+        {{"offsets",
+          nlohmann::json::array({offset_entry_2d("a", delta), offset_entry_2d("b", delta)})},
+         {"label_growth", true},
+         {"num_threads", 1}},
+        false);
+    std::set<std::array<double, 2>> corners_a;
+    for (const FaceCorners2d& f : faces_tagged_2d(*mesh, "a_band")) {
+        for (const auto& q : f) {
+            corners_a.insert(q);
+            CHECK(box_distance_2d(Vector2d(q[0], q[1]), a) < 1.01 * delta);
+        }
+    }
+    size_t n_b = 0;
+    for (const FaceCorners2d& f : faces_tagged_2d(*mesh, "b_band")) {
+        ++n_b;
+        for (const auto& q : f) {
+            CHECK(corners_a.count(q) == 0);
+            CHECK(box_distance_2d(Vector2d(q[0], q[1]), b) < 1.01 * delta);
+        }
+    }
+    CHECK(!corners_a.empty());
+    CHECK(n_b > 0);
+}
+
 TEST_CASE("several-offsets-absolute-front-conv-2d", "[offset][2d]")
 {
     // The 2D twin of several-offsets-absolute-front-conv, on a 2D box: an absolute front_conv is
