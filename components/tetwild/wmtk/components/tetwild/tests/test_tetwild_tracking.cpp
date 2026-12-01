@@ -1025,3 +1025,56 @@ TEST_CASE("tetwild-surface-curve-round-trip-stays-on-segment", "[tetwild][tracki
         CHECK(off == 0);
     }
 }
+
+TEST_CASE("tetwild-tracking-vertex-named-points-keep-their-low-parts", "[tetwild][tracking]")
+{
+    // A point named by three output vertices, given as bary + lo (OutputPoint::lo), maps back as
+    // the same point given as their sum: the low parts follow the corners into the history's
+    // face order, as bary does. lo is large here (1e-3) so that a dropped one cannot hide below
+    // the map's tolerance.
+    MeshData cube;
+    cube.V.resize(8, 3);
+    cube.V << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+    auto& F = cube.cells[CellType::Triangle].connectivity;
+    F.resize(12, 3);
+    F << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5,
+        3, 0, 4, 3, 4, 7;
+    nlohmann::json options = {
+        {"input", {"cube"}},
+        {"eps_rel", 1e-3},
+        {"length_rel", 0.1},
+        {"num_threads", 1},
+        {"write_vtu", false},
+        {"history_output", "recorded"}};
+    const auto [outputs, report] = tetwild::tetwild(options, {{"cube", cube}});
+    const Tracking tracking(history::SurfaceHistory::from_bytes(report.at("history").get_binary()));
+    REQUIRE(tracking.output_by_vertices());
+    const auto tris = tracking.output_triangles();
+    REQUIRE(!tris.empty());
+
+    const Eigen::Vector3d bary(0.2, 0.3, 0.5), lo(1e-3, -1e-3, 0);
+    std::vector<OutputPoint> split, summed;
+    for (size_t t = 0; t < tris.size(); t += 7) {
+        // Corners in a rotated order, so the low parts must be permuted with bary.
+        OutputPoint p;
+        p.vertices = {{tris[t][1], tris[t][2], tris[t][0]}};
+        p.bary = bary;
+        p.lo = lo;
+        split.push_back(p);
+        p.bary = bary + lo;
+        p.lo.setZero();
+        summed.push_back(p);
+    }
+    const auto a = tracking.to_input(split), b = tracking.to_input(summed);
+    size_t compared = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        REQUIRE(a[i].face == b[i].face);
+        if (a[i].face == kNoId) continue;
+        ++compared;
+        const Eigen::Vector3d pa = (a[i].bary + a[i].lo) / (a[i].bary + a[i].lo).sum();
+        const Eigen::Vector3d pb = (b[i].bary + b[i].lo) / (b[i].bary + b[i].lo).sum();
+        INFO("point " << i << ": " << pa.transpose() << " against " << pb.transpose());
+        CHECK((pa - pb).norm() < 1e-12);
+    }
+    CHECK(compared > 0);
+}

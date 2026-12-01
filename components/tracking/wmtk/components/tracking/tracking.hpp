@@ -43,8 +43,8 @@ struct InputPoint
     /// Histories from a tet mesh: its vertices at the corners of the tracked face holding the
     /// point. Last, so that {face, bary} still names a point on input files.
     std::array<uint64_t, 3> vertices = {{kNoId, kNoId, kNoId}};
-    /// A further term of bary (SurfacePoint::lo): given, for a point named by a face and known
-    /// more precisely than doubles hold; returned, where the map is too ill-conditioned for the
+    /// A further term of bary (SurfacePoint::lo), in the order of bary: given, for a point named
+    /// by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the
     /// doubles of bary to tell which point of the other mesh this one stands for.
     Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
@@ -65,8 +65,8 @@ struct OutputPoint
     /// Tet outputs: the output's vertices at the corners of the tracked face holding the point.
     std::array<uint64_t, 3> vertices = {{kNoId, kNoId, kNoId}};
     Eigen::Vector3d bary = Eigen::Vector3d::Constant(1. / 3);
-    /// A further term of bary (SurfacePoint::lo): given, for a point named by a face and known
-    /// more precisely than doubles hold; returned, where the map is too ill-conditioned for the
+    /// A further term of bary (SurfacePoint::lo), in the order of bary: given, for a point named
+    /// by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the
     /// doubles of bary to tell which point of the other mesh this one stands for.
     Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
@@ -127,13 +127,15 @@ private:
         std::map<uint64_t, uint64_t> history_vertex;
     };
     /// A point named by vertices, as a point of `faces`: the live face with those corners, the
-    /// coordinates in its corner order. No face if none has them.
+    /// coordinates and their low parts (SurfacePoint::lo) in its corner order. No face if none
+    /// has them.
     static SurfacePoint by_vertices(
         const Naming& naming,
         const std::vector<std::array<uint64_t, 3>>& faces,
         const std::map<std::array<uint64_t, 3>, uint64_t>& face_of,
         const std::array<uint64_t, 3>& vertices,
-        const Eigen::Vector3d& bary);
+        const Eigen::Vector3d& bary,
+        const Eigen::Vector3d& lo);
     /// The live faces by their sorted corners.
     static std::map<std::array<uint64_t, 3>, uint64_t> faces_by_corners(
         const std::vector<std::array<uint64_t, 3>>& faces,

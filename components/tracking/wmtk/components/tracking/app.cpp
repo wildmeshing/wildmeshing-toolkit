@@ -273,6 +273,7 @@ void map_points(
             if (tracking.input_by_vertices()) {
                 p.vertices = {{id_of(r[0]), id_of(r[1]), id_of(r[2])}};
                 p.bary = Eigen::Vector3d(r[3], r[4], r[5]);
+                p.lo = low(pts.size());
             } else {
                 p.face = id_of(r[0]);
                 p.bary = Eigen::Vector3d(r[1], r[2], r[3]);
@@ -300,6 +301,7 @@ void map_points(
             if (tracking.output_by_vertices()) {
                 p.vertices = {{id_of(r[0]), id_of(r[1]), id_of(r[2])}};
                 p.bary = Eigen::Vector3d(r[3], r[4], r[5]);
+                p.lo = low(pts.size());
             } else {
                 p.face = id_of(r[0]);
                 p.bary = Eigen::Vector3d(r[1], r[2], r[3]);

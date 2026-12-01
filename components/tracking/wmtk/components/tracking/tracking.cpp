@@ -65,7 +65,8 @@ SurfacePoint Tracking::by_vertices(
     const std::vector<std::array<uint64_t, 3>>& faces,
     const std::map<std::array<uint64_t, 3>, uint64_t>& face_of,
     const std::array<uint64_t, 3>& vertices,
-    const Eigen::Vector3d& bary)
+    const Eigen::Vector3d& bary,
+    const Eigen::Vector3d& lo)
 {
     // The face of the history with those corners, the coordinates put in its corner order.
     std::array<uint64_t, 3> h;
@@ -78,13 +79,16 @@ SurfacePoint Tracking::by_vertices(
     std::sort(key.begin(), key.end());
     const auto it = face_of.find(key);
     if (it == face_of.end()) return {kNoId, Eigen::Vector3d::Zero()};
-    Eigen::Vector3d b = Eigen::Vector3d::Zero();
+    Eigen::Vector3d b = Eigen::Vector3d::Zero(), b_lo = Eigen::Vector3d::Zero();
     for (int c = 0; c < 3; ++c) {
         for (int k = 0; k < 3; ++k) {
-            if (faces[it->second][c] == h[k]) b[c] = bary[k];
+            if (faces[it->second][c] == h[k]) {
+                b[c] = bary[k];
+                b_lo[c] = lo[k];
+            }
         }
     }
-    return {it->second, b};
+    return {it->second, b, b_lo};
 }
 
 std::vector<std::array<uint64_t, 3>> Tracking::output_triangles() const
@@ -105,9 +109,14 @@ std::vector<OutputPoint> Tracking::to_output(
     pts.reserve(points.size());
     for (const InputPoint& p : points) {
         pts.push_back(
-            input_by_vertices()
-                ? by_vertices(m_input, m_map.input_faces(), m_input_face_of, p.vertices, p.bary)
-                : SurfacePoint{p.face, p.bary, p.lo});
+            input_by_vertices() ? by_vertices(
+                                      m_input,
+                                      m_map.input_faces(),
+                                      m_input_face_of,
+                                      p.vertices,
+                                      p.bary,
+                                      p.lo)
+                                : SurfacePoint{p.face, p.bary, p.lo});
     }
     const std::vector<SurfacePoint> mapped = m_map.to_output(std::move(pts), warnings);
     const auto& faces = m_map.output_faces();
@@ -140,7 +149,7 @@ std::vector<InputPoint> Tracking::to_input(
     for (size_t i = 0; i < points.size(); ++i) {
         const OutputPoint& p = points[i];
         if (output_by_vertices()) {
-            pts[i] = by_vertices(m_output, faces, m_output_face_of, p.vertices, p.bary);
+            pts[i] = by_vertices(m_output, faces, m_output_face_of, p.vertices, p.bary, p.lo);
         } else if (p.face < faces.size() && alive[p.face]) {
             pts[i] = {p.face, p.bary, p.lo};
         }
