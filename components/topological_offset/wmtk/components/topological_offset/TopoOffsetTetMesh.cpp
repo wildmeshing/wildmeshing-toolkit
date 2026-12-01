@@ -163,6 +163,7 @@ void TopoOffsetTetMesh::init_from_image(
             m_tags_count++;
         }
     }
+    init_overlays();
 
     // The envelope surface group is registered as a tag so an OPEN sheet can be selected as the
     // input complex; a selection (offsets) is otherwise an expression over tet tags. Membership is
@@ -293,9 +294,9 @@ void TopoOffsetTetMesh::init_from_image(
                 m_tet_attribute[t_id].tag.insert(j + 1);
             }
         }
-        if (m_tet_attribute[t_id].tag.size() == 0) { // tet is ambient
-            m_tet_attribute[t_id].tag.insert(0);
-        }
+        // The background: a tet with no tag but overlays (the input's own ambient column was
+        // dropped by the reader, io::read_cell_tags()).
+        if (!has_body(m_tet_attribute[t_id].tag)) m_tet_attribute[t_id].tag.insert(0);
     }
 
     assert(ambient_assert());
@@ -1063,20 +1064,58 @@ void TopoOffsetTetMesh::mark_input_complex_vertices()
 
 bool TopoOffsetTetMesh::ambient_assert()
 {
-    auto tets = get_tets();
-    for (const Tuple& t : tets) {
-        size_t t_id = t.tid(*this);
-        bool has_ambient = (m_tet_attribute[t_id].tag.count(0) != 0);
-        if (has_ambient && (m_tet_attribute[t_id].tag.size() != 1)) {
+    // A tet carries ambient (tag 0) iff it carries no body tag: no tag but overlays.
+    for (const Tuple& t : get_tets()) {
+        const CellTag& tag = m_tet_attribute[t.tid(*this)].tag;
+        if ((tag.count(0) != 0) == has_body(tag)) {
             std::string err_str = "";
-            for (int64_t tag : m_tet_attribute[t_id].tag) {
-                err_str = err_str + " " + std::to_string(tag);
-            }
+            for (int64_t id : tag) err_str = err_str + " " + std::to_string(id);
             logger().info(err_str);
             return false;
         }
     }
     return true;
+}
+
+bool TopoOffsetTetMesh::has_body(const CellTag& tag) const
+{
+    for (const int64_t id : tag)
+        if (id != 0 && !m_overlay_tag_ids.count(id)) return true;
+    return false;
+}
+
+void TopoOffsetTetMesh::init_overlays()
+{
+    m_overlay_tag_ids.clear();
+    for (const std::string& name : m_overlay_tag_names) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end() || name == "ambient")
+            log_and_throw_error("overlay tag {} is no tag of the mesh's cells", name);
+        m_overlay_tag_ids.insert(it->second);
+    }
+    // Read by protected_kept(): an overlay is a protected tag wherever the offset reads those.
+    m_offset_params.overlay_tag_ids = m_overlay_tag_ids;
+    // Each entry's output tags name the background (ambient) or bodies, never both, and no
+    // overlay: a band keeps the overlays of the cells it covers (set_offset_tet_tags()), so that
+    // it keeps the rule. None: a Parameters built by hand: ambient.
+    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+        const std::set<std::string>& names = m_offset_params.offsets[k].output_tags;
+        if (names.empty()) continue;
+        for (const std::string& name : names)
+            if (name != "ambient" && m_overlay_tag_ids.count(m_tag_name_to_id.at(name)))
+                log_and_throw_error(
+                    "offsets[{}]: output_tags {} name the overlay {}; a band keeps the overlays "
+                    "of the cells it covers, so name the background (ambient) or bodies",
+                    k,
+                    names,
+                    name);
+        if (names.count("ambient") != 0 && names.size() > 1)
+            log_and_throw_error(
+                "offsets[{}]: output_tags {} name ambient beside a body tag; the background "
+                "carries no tag but overlays",
+                k,
+                names);
+    }
 }
 
 void TopoOffsetTetMesh::classify_sheet_faces()
@@ -3444,7 +3483,7 @@ size_t TopoOffsetTetMesh::band_cell_entry(const size_t tid) const
     // or Both candidate is taken as it is (no entry shares its boundary). None: any In entry
     // whose selection holds the cell.
     if (m_offset_params.offsets.size() <= 1) return 0;
-    if (const auto it = m_band_tags_entry.find(m_tet_attribute[tid].tag);
+    if (const auto it = m_band_tags_entry.find(without_overlays(m_tet_attribute[tid].tag));
         it != m_band_tags_entry.end())
         return it->second;
     using Direction = Parameters::Offset::Direction;
@@ -3515,6 +3554,10 @@ void TopoOffsetTetMesh::set_offset_tet_tags()
                     new_tag.insert(tag);
                 }
             }
+            // ... beneath the cell's overlays, which a band keeps (output_tags names no overlay,
+            // init_overlays()); the output tags name ambient or bodies, so ambient stays iff no
+            // body.
+            new_tag = with_overlays_of(new_tag, m_tet_attribute[t_id].tag);
 
             m_tet_attribute[t_id].tag = new_tag;
         }

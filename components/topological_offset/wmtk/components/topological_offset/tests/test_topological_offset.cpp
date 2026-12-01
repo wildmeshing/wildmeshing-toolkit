@@ -10499,9 +10499,9 @@ TEST_CASE("offset-several-in-crease", "[offset][3d]" + release_only)
 {
     // Two In bodies whose contact has creases, as Geneva's base and cross at the pin: b fills a
     // corner notch of a, its three inner faces the contact, both inward at one target, their
-    // output tags shared ([]), as Geneva's. A band cell's piece is its own body's, a function of
-    // the cell alone (cell_piece()): the In entry whose selection holds its centroid, whatever
-    // the order of its corners and whatever the regions of the cells around it.
+    // output tags shared (["ambient"]), as Geneva's. A band cell's piece is its own body's, a
+    // function of the cell alone (cell_piece()): the In entry whose selection holds its centroid,
+    // whatever the order of its corners and whatever the regions of the cells around it.
     // MEASURED before (2026-11-26, 1 thread): turn 7's swap pass never returned -- a cell with no
     // corner of one piece read its piece from the regions of the cells around it, b's when a swap
     // made it and a's when the next swap removed it (a's one-sided integral is 0 in b), and three
@@ -10514,7 +10514,7 @@ TEST_CASE("offset-several-in-crease", "[offset][3d]" + release_only)
         return nlohmann::json{
             {"selection", s},
             {"direction", "in"},
-            {"output_tags", nlohmann::json::array()},
+            {"output_tags", nlohmann::json::array({"ambient"})},
             {"target_distance", 0.1}};
     };
     const auto mesh = run_offsets_3d(

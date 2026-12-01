@@ -2,6 +2,7 @@
 #include <set>
 #include <unordered_map>
 #include <wmtk/io/ComponentIO.hpp>
+#include <wmtk/io/tagged_mesh_data.hpp>
 #include "prismatic_mesh.hpp"
 #include "read_mesh.hpp"
 
@@ -51,6 +52,9 @@ PrismaticMeshInput load_prismatic_data(const MeshData& data)
          offset = column(block.attributes, "offset_tag", m, -1);
     const auto tags_it = block.attributes.find("tags");
     if (tags_it != block.attributes.end()) {
+        // The contract a tagged mesh keeps (io::read_cell_tags()): every tet the background or a
+        // body's, never both. The regions are then read from their columns as before.
+        io::read_cell_tags(block, "prismatic_mesh");
         const auto& a = tags_it->second;
         const auto tags = a.integers();
         require(a.labels.size() == size_t(tags.cols()), "tags need labels");

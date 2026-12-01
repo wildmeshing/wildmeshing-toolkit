@@ -36,8 +36,9 @@ public:
     bool eval(const std::set<std::string>& tags) const
     {
         // Names outside known_names still count toward the tag set (they can
-        // never satisfy a name atom, but `_` = emptiness must see them) —
-        // mirrors SimWildMesh::string_set_to_cell_tag assigning fresh ids.
+        // never satisfy a name atom, but `ambient`, the background where no tag
+        // of that name is known, must see them) — mirrors
+        // SimWildMesh::string_set_to_cell_tag assigning fresh ids.
         wmtk::components::simwild::CellTag ct;
         int64_t fresh = static_cast<int64_t>(m_name_to_id.size());
         for (const auto& t : tags) {

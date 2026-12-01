@@ -2,6 +2,7 @@
 #include "volume_geometry.hpp"
 
 #include <wmtk/io/mesh_io.hpp>
+#include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <Eigen/Dense>
@@ -49,6 +50,9 @@ TetMeshData tet_mesh_data(const MeshData& msh)
     DataMatrix<int64_t> member;
     std::vector<std::string> labels;
     if (tags != block->second.attributes.end()) {
+        // The contract a tagged mesh keeps (io::read_cell_tags()): every tet the background or
+        // a body's, never both. The groups themselves are read as they are.
+        io::read_cell_tags(block->second, "volume tracking");
         member = tags->second.integers();
         labels = tags->second.labels;
         if (member.rows() != T.rows() || member.cols() != Eigen::Index(labels.size())) {

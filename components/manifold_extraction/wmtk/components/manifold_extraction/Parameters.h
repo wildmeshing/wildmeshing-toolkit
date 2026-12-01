@@ -31,15 +31,14 @@ struct Parameters
 
     Parameters(const nlohmann::json& json_params)
     {
-        for (const std::string& tag : json_params["fill_tags"]) {
-            if (tag == "ambient") {
-                logger().warn(
-                    "'ambient' tag cannot be given explicitly to fill_tags, ignoring. To "
-                    "set offset to 'ambient', pass fill_tags=[].");
-                continue;
-            }
-            fill_tags.insert(tag);
-        }
+        // Named in full, as the offset's output_tags: "ambient" for the background (the offset's
+        // tag 0), the default, or body tags. An empty list names nothing and is refused (until
+        // 2026-11 it meant the background, and "ambient" was ignored with a warning).
+        if (json_params["fill_tags"].empty())
+            log_and_throw_error(
+                "manifold_extraction: fill_tags is empty; name the fill, [\"ambient\"] for the "
+                "background");
+        for (const std::string& tag : json_params["fill_tags"]) fill_tags.insert(tag);
         radius_rel = json_params["radius_rel"];
         radius = json_params["radius"];
         output_path = json_params["output"];
@@ -79,6 +78,7 @@ struct Parameters
         ret_params.target_distance = radius;
         ret_params.target_distance_rel = radius_rel;
         ret_params.offset_output_tag = fill_tags;
+        ret_params.offset_output_tag.erase("ambient"); // the mesh's tag 0, no tag to add
         ret_params.offsets[0].output_tags = fill_tags;
         ret_params.offsets[0].target_distance = radius;
         ret_params.offsets[0].target_distance_rel = radius_rel;

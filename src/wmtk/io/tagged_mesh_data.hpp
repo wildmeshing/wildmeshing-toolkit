@@ -382,8 +382,19 @@ inline std::vector<std::string> input_labels(
         names[int64_t(i)] = input_names[i];
     return tag_labels(names, n_inputs);
 }
+// The cells' tags as the `type` block's `tags` of outputs["mesh"]: one column per tag (labelled by
+// tag_labels()), the tags `overlay_ids` names marked overlays, and an `ambient` column for the
+// background -- the cells that carry no tag but overlays. A component that keeps the background
+// as a tag of its own, labelled "ambient" (the offset's tag 0), has that column already; it must
+// agree with the rule, or this throws.
 template <typename Mesh, typename TupleRange, typename Tags>
-void collect_tags(Mesh& mesh, MeshMap& outputs, CellType type, const TupleRange& cells, Tags tags)
+void collect_tags(
+    Mesh& mesh,
+    MeshMap& outputs,
+    CellType type,
+    const TupleRange& cells,
+    Tags tags,
+    const std::set<int64_t>& overlay_ids = {})
 {
     // A result without cells has no block yet: the exporter only creates the ones it fills.
     auto& block = outputs.at("mesh").cells[type];
@@ -397,17 +408,38 @@ void collect_tags(Mesh& mesh, MeshMap& outputs, CellType type, const TupleRange&
         block.attributes.erase(labels[j]);
         block.attributes.erase("tag_" + std::to_string(j));
     }
-    // Cells without a tag are the background the component built. They are labelled
-    // explicitly: the IO infers nothing from an empty row.
-    if (std::find(labels.begin(), labels.end(), "ambient") == labels.end()) {
-        const auto empty = (values.template cast<int>().rowwise().sum().array() == 0).eval();
-        if (labels.empty() || empty.any()) {
-            values.conservativeResize(Eigen::NoChange, values.cols() + 1);
-            values.col(values.cols() - 1) = empty.template cast<uint8_t>();
-            labels.push_back("ambient");
+    // Cells without a body tag -- none at all, or overlays only -- are the background the
+    // component built. They are labelled explicitly: the IO infers nothing from a row.
+    std::vector<std::string> overlays;
+    Eigen::Array<int, Eigen::Dynamic, 1> bodies =
+        Eigen::Array<int, Eigen::Dynamic, 1>::Zero(values.rows());
+    const auto ambient = std::find(labels.begin(), labels.end(), "ambient");
+    for (size_t j = 0; j < labels.size(); ++j) {
+        if (overlay_ids.count(int64_t(j))) {
+            overlays.push_back(labels[j]);
+        } else if (labels.begin() + j != ambient) {
+            bodies += values.col(j).template cast<int>().array();
         }
     }
-    block.attributes["tags"] = {std::move(values), std::move(labels)};
+    const auto background = (bodies == 0).eval();
+    if (ambient == labels.end()) {
+        if (labels.empty() || background.any()) {
+            values.conservativeResize(Eigen::NoChange, values.cols() + 1);
+            values.col(values.cols() - 1) = background.template cast<uint8_t>();
+            labels.push_back("ambient");
+        }
+    } else {
+        const auto stored = (values.col(ambient - labels.begin()).array() != 0).eval();
+        const Eigen::Index wrong = (stored != background).count();
+        if (wrong > 0)
+            throw std::runtime_error(
+                "collect_tags: " + std::to_string(wrong) +
+                " cells disagree with their 'ambient' tag: a cell is the background iff it "
+                "carries no tag but overlays");
+    }
+    MeshAttribute attribute{std::move(values), std::move(labels)};
+    attribute.overlays = std::move(overlays);
+    block.attributes["tags"] = std::move(attribute);
 }
 // The tracked simplices -- `type` Triangle: a tet mesh's faces; Edge: a triangle mesh's edges --
 // whose input set is not empty, as the `type` block of outputs["mesh"]: rows of its V (the
@@ -572,6 +604,66 @@ void collect_point_tags(const Mesh& mesh, MeshMap& outputs, const std::vector<st
         ++i;
     }
     block.attributes["tags"] = {std::move(member), names};
+}
+// A cell block's tags as a component reads them, the background apart: the body and overlay
+// labels (`ambient` not among them), which of them are overlays, and each cell's membership in
+// them, a cell with no body tag being the background. The contract it checks, which
+// collect_tags() keeps on the way out: `tags` is a binary UInt8 matrix, a label per column, every
+// cell a body or `ambient` -- the background, every cell with no tag but overlays, labelled -- and
+// `ambient` never beside a body tag. A row in neither throws, an `ambient` column or none: a
+// tagged mesh labels its background (until 2026-11 such a row was the background, and older files
+// that leave it unlabelled are refused now). A block without `tags` -- tetwild's output, which
+// tags no cell -- is all background.
+struct CellTags
+{
+    std::vector<std::string> labels;
+    std::vector<std::string> overlays;
+    DataMatrix<uint8_t> member;
+};
+inline CellTags read_cell_tags(const CellData& block, const std::string& what)
+{
+    CellTags out;
+    const Eigen::Index n = block.connectivity.rows();
+    out.member.resize(n, 0);
+    const auto tags = block.attributes.find("tags");
+    if (tags == block.attributes.end()) return out;
+    const MeshAttribute& field = tags->second;
+    if (!std::holds_alternative<DataMatrix<uint8_t>>(field.values) ||
+        field.labels.size() != size_t(field.cols()))
+        throw std::runtime_error("tags must be a UInt8 membership matrix with column labels");
+    const auto& member = std::get<DataMatrix<uint8_t>>(field.values);
+    if ((member.array() > 1).any()) throw std::runtime_error("tags must be binary");
+    Eigen::Array<int, Eigen::Dynamic, 1> bodies = Eigen::Array<int, Eigen::Dynamic, 1>::Zero(n);
+    Eigen::Array<bool, Eigen::Dynamic, 1> ambient = Eigen::Array<bool, Eigen::Dynamic, 1>::Zero(n);
+    std::vector<Eigen::Index> kept;
+    for (size_t j = 0; j < field.labels.size(); ++j) {
+        const auto& label = field.labels[j];
+        if (label == "ambient") {
+            ambient = member.col(j).array() != 0;
+            continue;
+        }
+        kept.push_back(Eigen::Index(j));
+        out.labels.push_back(label);
+        const bool overlay =
+            std::find(field.overlays.begin(), field.overlays.end(), label) != field.overlays.end();
+        if (overlay)
+            out.overlays.push_back(label);
+        else
+            bodies += member.col(j).cast<int>().array();
+    }
+    const Eigen::Index neither = ((bodies == 0) && !ambient).count();
+    const Eigen::Index both = ((bodies > 0) && ambient).count();
+    if (neither > 0)
+        throw std::runtime_error(
+            what + ": " + std::to_string(neither) +
+            " cells carry neither a body tag nor 'ambient'; a tagged mesh labels its background");
+    if (both > 0)
+        throw std::runtime_error(
+            what + ": " + std::to_string(both) +
+            " cells carry 'ambient' beside a body tag; the background carries no tag but overlays");
+    out.member.resize(n, Eigen::Index(kept.size()));
+    for (size_t k = 0; k < kept.size(); ++k) out.member.col(Eigen::Index(k)) = member.col(kept[k]);
+    return out;
 }
 // A tagged mesh's point block, as collect_point_tags() writes it: its labels, and one point per
 // row and label -- as an edge is read once per row and label -- with its row of mesh.V and its

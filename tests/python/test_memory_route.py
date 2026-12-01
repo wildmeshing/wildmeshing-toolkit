@@ -173,7 +173,7 @@ def test_manifold_extraction_same_as_file_route(work):
             _box_obj(work / "ec.obj", (1, 1, 0), (2, 2, 1))]
     wm.simwild({"input": objs, "input_names": ["a", "c"], "output": str(work / "e1"),
                 "input_dir": str(work), **S2T})
-    options = {"tag_selection": "a | c", "fill_tags": []}
+    options = {"tag_selection": "a | c", "fill_tags": ["ambient"]}
     wm.manifold_extraction({"input": str(work / "e1.msh"), "output": str(work / "f_me"),
                             "input_dir": str(work), **options})
     out, _ = wm.manifold_extraction({"input": "m", **options},

@@ -2,6 +2,7 @@
 
 #include <gmp.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -25,6 +26,13 @@ void validate_attributes(const MeshAttributes& attributes, Eigen::Index rows)
         require(
             std::set<std::string>(a.labels.begin(), a.labels.end()).size() == a.labels.size(),
             "duplicate labels for " + name);
+        std::vector<std::string> in_order;
+        for (const auto& label : a.labels)
+            if (std::find(a.overlays.begin(), a.overlays.end(), label) != a.overlays.end())
+                in_order.push_back(label);
+        require(
+            in_order == a.overlays,
+            "the overlays of " + name + " must be some of its labels, once each, in their order");
     }
 }
 } // namespace

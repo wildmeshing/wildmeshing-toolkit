@@ -74,6 +74,7 @@ void TopoOffsetTriMesh::init_from_image(
             m_tags_count++;
         }
     }
+    init_overlays();
 
     // The curve group is registered as a tag so an OPEN curve can be selected as the input
     // complex; a selection (offsets) is otherwise an expression over face tags. Membership is
@@ -90,11 +91,6 @@ void TopoOffsetTriMesh::init_from_image(
         m_tag_name_to_id[name] = m_curve_tag;
         m_tags_count++;
     }
-    // collect int ids for offset output
-    for (const std::string& name : m_offset_params.offset_output_tag) {
-        m_offset_output_tag_ids.insert(m_tag_name_to_id[name]);
-    }
-
     // Edge tags (a triangle mesh's edge block): each a tag id past every other, with a boundary
     // label and a tube of its own (build_boundary_envelopes()), as the curve group's -- the 2D twin
     // of 3D's face tags (TopoOffsetTetMesh::init_from_image()), held as every tracked boundary is
@@ -138,9 +134,9 @@ void TopoOffsetTriMesh::init_from_image(
                 m_face_attribute[f_id].tags.insert(j + 1);
             }
         }
-        if (m_face_attribute[f_id].tags.size() == 0) { // tri is ambient
-            m_face_attribute[f_id].tags.insert(0);
-        }
+        // The background: a triangle with no tag but overlays (the input's own ambient column was
+        // dropped by the reader, io::read_cell_tags()). As in 3D.
+        if (!has_body(m_face_attribute[f_id].tags)) m_face_attribute[f_id].tags.insert(0);
     }
 
     // check for no ambient overlap
@@ -363,12 +359,17 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
                 tag1.end(),
                 std::inserter(keys, keys.begin()));
         }
-        // The band's output tags are not region boundaries: the front is the offset tube's.
-        for (const int64_t t : m_offset_output_tag_ids) keys.erase(t);
+        // An output tag keeps its tube like any tag: the tubes are built once, before the band
+        // exists, and the front is skipped above. Until 2026-11-30 the output tags were dropped
+        // here (from the late rebuild of bd4f1a492d, since removed), so an input tag the band also
+        // writes -- an overlay box the dragon's band writes -- had its boundary held by nothing.
         const size_t v1 = e.vid(*this);
         const size_t v2 = e.switch_vertex(*this).vid(*this);
         const LabelIds labels = tag_label_set(keys);
         for (const size_t v : {v1, v2}) m_vertex_extra[v].m_boundary_labels.merge(labels);
+        // ... and the edge's own, which hold it (surface_envelope_for_edge()): the operations
+        // carry them with the rest of its attributes, as 3D's face labels (assign_face_labels()).
+        set_held_labels(m_edge_attribute[eid], labels);
         for (const int64_t t : keys) buckets[t].emplace_back(int(v1), int(v2));
     }
 
@@ -563,15 +564,51 @@ void TopoOffsetTriMesh::mark_input_complex_vertices()
 
 bool TopoOffsetTriMesh::ambient_assert()
 {
-    auto faces = get_faces();
-    for (const Tuple& f : faces) {
-        size_t f_id = f.fid(*this);
-        bool has_ambient = (m_face_attribute[f_id].tags.count(0) != 0);
-        if (has_ambient && (m_face_attribute[f_id].tags.size() != 1)) {
-            return false;
-        }
+    // A triangle carries ambient (tag 0) iff it carries no body tag: no tag but overlays.
+    for (const Tuple& f : get_faces()) {
+        const CellTag& tags = m_face_attribute[f.fid(*this)].tags;
+        if ((tags.count(0) != 0) == has_body(tags)) return false;
     }
     return true;
+}
+
+bool TopoOffsetTriMesh::has_body(const CellTag& tag) const
+{
+    for (const int64_t id : tag)
+        if (id != 0 && !m_overlay_tag_ids.count(id)) return true;
+    return false;
+}
+
+void TopoOffsetTriMesh::init_overlays()
+{
+    // As in 3D (TopoOffsetTetMesh::init_overlays()).
+    m_overlay_tag_ids.clear();
+    for (const std::string& name : m_overlay_tag_names) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end() || name == "ambient")
+            log_and_throw_error("overlay tag {} is no tag of the mesh's cells", name);
+        m_overlay_tag_ids.insert(it->second);
+    }
+    // Read by protected_kept(): an overlay is a protected tag wherever the offset reads those.
+    m_offset_params.overlay_tag_ids = m_overlay_tag_ids;
+    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+        const std::set<std::string>& names = m_offset_params.offsets[k].output_tags;
+        if (names.empty()) continue;
+        for (const std::string& name : names)
+            if (name != "ambient" && m_overlay_tag_ids.count(m_tag_name_to_id.at(name)))
+                log_and_throw_error(
+                    "offsets[{}]: output_tags {} name the overlay {}; a band keeps the overlays "
+                    "of the cells it covers, so name the background (ambient) or bodies",
+                    k,
+                    names,
+                    name);
+        if (names.count("ambient") != 0 && names.size() > 1)
+            log_and_throw_error(
+                "offsets[{}]: output_tags {} name ambient beside a body tag; the background "
+                "carries no tag but overlays",
+                k,
+                names);
+    }
 }
 
 
@@ -2543,7 +2580,7 @@ size_t TopoOffsetTriMesh::band_face_entry(const size_t fid) const
     // or Both candidate is taken as it is (no entry shares its boundary). None: any In entry
     // whose selection holds the face. As TopoOffsetTetMesh::band_cell_entry().
     if (m_offset_params.offsets.size() <= 1) return 0;
-    if (const auto it = m_band_tags_entry.find(m_face_attribute[fid].tags);
+    if (const auto it = m_band_tags_entry.find(without_overlays(m_face_attribute[fid].tags));
         it != m_band_tags_entry.end())
         return it->second;
     using Direction = Parameters::Offset::Direction;
@@ -2607,16 +2644,18 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D.
             const size_t k = band_face_entry(f_id);
-            const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag();
-            if (ids.size() == 0) {
-                if (new_tag.size() == 0) { // no protected tags, should be ambient
-                    new_tag.insert(0);
-                }
-            } else {
-                for (const int64_t& tag : ids) {
-                    new_tag.insert(tag);
-                }
-            }
+            const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
+            new_tag.insert(ids.begin(), ids.end());
+            // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid
+            // over whatever it writes beneath (output_tags names no overlay, init_overlays()).
+            new_tag = with_overlays_of(new_tag, m_face_attribute[f_id].tags);
+            // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's
+            // ambient, as an empty output list wrote ambient only on a face with no protected tag
+            // until 2026-11.
+            if (has_body(new_tag))
+                new_tag.erase(0);
+            else
+                new_tag.insert(0);
 
             m_face_attribute[f_id].tags = new_tag;
         }

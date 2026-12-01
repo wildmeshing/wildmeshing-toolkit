@@ -176,6 +176,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // which it makes selectable and which the anchors keep
         // (TopoOffsetTriMesh::hold_curves_and_points()). As in 3D.
         mesh.m_point_names = input_data.point_names;
+        mesh.m_overlay_tag_names = input_data.overlay_names;
         mesh.m_input_point_labels = input_data.input_point_labels;
         mesh.init_from_image(
             input_data.V_input,
@@ -478,6 +479,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // Before init_from_image(): the input points' labels, as simwild sets them, which it makes
         // tags of and which the anchors keep (TopoOffsetTetMesh::hold_curves_and_points()).
         mesh.m_point_names = input_data.point_names;
+        mesh.m_overlay_tag_names = input_data.overlay_names;
         mesh.m_input_point_labels = input_data.input_point_labels;
         mesh.init_from_image(
             input_data.V_input,

@@ -218,6 +218,67 @@ def test_nested_values_follow_the_spec(tmp_path, monkeypatch):
     assert not clicks
 
 
+def test_the_widgets_of_a_list_entry_have_ids_of_their_own(tmp_path, monkeypatch):
+    """Every widget drawn for a list's entries -- here sizing_field's: an item's label option, its
+    dropdown of labels, its "x", the item's "+" -- has an ImGui ID of its own. Dear ImGui hashes
+    only what follows the last "###" of a label, and until 2026-12-01 an entry's label began with
+    "##", which every label built on it after its own "##" turned into "####": a field's text box,
+    its dropdown and its "x" hashed alike, and ImGui reported conflicting IDs."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    b.set_option("fix", "input", [{"from": "mesh", "output": "mesh"}])
+    b.set_option("fix", "sizing_field", [{"tags": "box", "length_rel": 0.1}])
+    b.pipeline.results["mesh"] = {"key": "k", "report": {}, "outputs": {"mesh": {"cells": {
+        "tetrahedron": {"attributes": {"tags": {"values": [[1, 0]],
+                                                "labels": ["box", "ambient"]}}}}}}}
+
+    labels = set()
+    imgui = pytest.importorskip("polyscope.imgui")
+    for widget in ["InputText", "Combo", "SmallButton", "Checkbox", "InputInt", "InputDouble"]:
+        draw = getattr(imgui, widget)
+        monkeypatch.setattr(imgui, widget, lambda label, *a, draw=draw, **k: (
+            labels.add(label), draw(label, *a, **k))[1])
+    gui.run_window(b, "mock")
+
+    def imgui_id(label):  # the text Dear ImGui hashes into the widget's ID
+        return label[label.rfind("###"):] if "###" in label else label
+
+    entry = {label for label in labels if "sizing_field/0" in label}
+    # The entry's tags: its text box and its dropdown of labels; length_rel and its "x".
+    assert any(label.startswith("##labels") for label in entry) and len(entry) >= 4
+    assert len({imgui_id(label) for label in entry}) == len(entry)
+
+
+def test_the_view_numbers_a_stage_as_the_pipeline_does(tmp_path, monkeypatch):
+    """A stage's row in the view shows its number in the pipeline, whatever its place in the
+    view, and an input's row no number. Until 2026-12-01 the view numbered its rows by their place
+    in its own list, the inputs' included: the first stage after three inputs showed as "4."."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    for name in ["a", "b", "c"]:
+        b.add_input(name, "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    gui.run_window(b, "mock")
+    mesh = pipeline.read_input(str(tmp_path / "box.obj"))
+    for name in ["a", "b", "c", "fix", "mesh"]:  # "fix" shown first, as if it had run alone
+        b.viewer.set_stage(name, {"mesh": mesh}, {}, folder=b._folder(name))
+
+    rows = []
+    node = viewer._node
+    monkeypatch.setattr(viewer, "_node", lambda psim, label: (rows.append(label),
+                                                              node(psim, label))[1])
+    polyscope.show(1)
+    # The view's rows: "##stage" ids; the pipeline panel's are "###stage" ids.
+    assert {row.split("##")[0] for row in rows if "##stage" in row and "###" not in row} == {
+        "a", "b", "c", "1. mesh", "2. fix"}
+
+
 def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_path, monkeypatch):
     """With PolyFEM built in, "new stage" lists the PolyFEM operations; a selection is a label
     expression or a region and filter with their dropdowns, as its rule's types allow; a section
@@ -581,6 +642,24 @@ def test_a_2d_input_is_placed_in_its_plane(tmp_path):
     in_plane = np.eye(4)
     in_plane[0, 3] = 0.1
     assert np.allclose(layer.get_transform(), in_plane @ T0, atol=1e-6)  # shown as written
+
+
+def test_a_primitive_is_an_overlay_until_unticked(tmp_path):
+    """"+ box" adds an overlay: the simwild stage chained onto the inputs lists its tag in
+    overlay_tags, a file input's not; "overlay" on its row takes it out and puts it back."""
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("body", "box.obj")
+    b.add_primitive("box")  # box.obj taken: box_2
+    assert not b.is_overlay("box_2")  # no simwild stage reads it yet
+    b.add_stage("m1", "simwild")
+    options = b.stage("m1")["options"]
+    assert options["input_names"] == ["body", "box_2"] and options["overlay_tags"] == ["box_2"]
+    assert b.is_overlay("box_2") and not b.is_overlay("body")
+    b.set_overlay("box_2", False)
+    assert b.stage("m1")["options"]["overlay_tags"] == [] and not b.is_overlay("box_2")
+    b.set_overlay("box_2", True)
+    assert b.is_overlay("box_2")
 
 
 def test_a_primitive_is_written_next_to_the_pipeline_and_added(tmp_path):

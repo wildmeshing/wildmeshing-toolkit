@@ -129,8 +129,8 @@ overlap was; its boundary is manifold, and so is `tag_1`'s. Only their union is 
 ### What fills the cut: `fill_tags`
 
 [`fill_tags`](../reference/manifold_extraction.md#fill_tags) are the tags given to every carved
-cell, replacing the tags it had. The default, `[]`, is the background: `ambient` cannot be named
-here (the component ignores it, with a warning). On the two spheres, the carved tube is 886 tets:
+cell, replacing the tags it had but its overlays. The default, `["ambient"]`, is the background;
+the list is never empty. On the two spheres, the carved tube is 886 tets:
 
 ```python
 --8<-- "docs/examples/python/manifold_extraction.py:fill"
@@ -138,7 +138,7 @@ here (the component ignores it, with a warning). On the two spheres, the carved 
 
 | `fill_tags` | `tag_0` tets | `tag_1` tets | boundary of the union |
 |---|---|---|---|
-| `[]` | 1,637 | 1,574 | 1,284 triangles, two closed surfaces |
+| `["ambient"]` | 1,637 | 1,574 | 1,284 triangles, two closed surfaces |
 | `["tag_0"]` | 2,523 | 1,574 | 1,568 triangles, an outer surface and the cavity |
 
 With the background, the parts come apart. With a selected tag, the tube joins them, and the

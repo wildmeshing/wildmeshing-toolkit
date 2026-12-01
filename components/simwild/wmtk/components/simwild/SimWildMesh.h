@@ -68,6 +68,9 @@ public:
     size_t m_tags_count = 0;
     std::map<int64_t, std::string> m_tag_id_to_name;
     std::map<std::string, int64_t> m_tag_name_to_id;
+    /// The tags that are overlays (overlay_tags): laid over the background or a body. A cell with
+    /// no tag but overlays is the background (TagSets.hpp).
+    std::set<int64_t> m_overlay_tag_ids;
     /// Names of the face tags: bit i of a face's input set is m_face_tag_names[i].
     std::vector<std::string> m_face_tag_names;
     // The names of the feature curves' inputs are the base's m_feature_edge_names, set by the

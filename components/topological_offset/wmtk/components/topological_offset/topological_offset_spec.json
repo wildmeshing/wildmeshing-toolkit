@@ -181,7 +181,7 @@
     "default": [
       "newtag"
     ],
-    "doc": "Tags the cells of this offset's band take; none: ambient."
+    "doc": "Tags the cells of this offset's band take, named in full: [\"ambient\"] for the background, or body tags; never both, never empty (until 2026-11, [] meant ambient), and no overlay tag: a band cell keeps the overlays it carries (simwild's overlay_tags), laid over what it takes here. A name the mesh lacks becomes a new body tag."
   },
   {
     "pointer": "/offsets/*/output_tags/*",

@@ -43,7 +43,8 @@ struct Parameters : public wmtk::OptimizerParameters
         double target_distance_rel = 0.01;
     };
     std::vector<Offset> offsets;
-    /// Every entry's output_tags: the tags the run adds to the mesh (init_from_image()).
+    /// Every entry's output_tags but ambient, the mesh's tag 0 already: the tags the run adds to
+    /// the mesh (init_from_image()).
     std::set<std::string> offset_output_tag;
     /// The tag expression of what the offset does not overwrite, as the json gives it; empty:
     /// nothing. The run parses it into `protected_expression` against the mesh's tags, as each
@@ -69,12 +70,20 @@ struct Parameters : public wmtk::OptimizerParameters
     {
         return protected_expression && protected_expression->eval(tags);
     }
-    /// The tags of `tags` (a simplex's own) the offset keeps where it covers that simplex: none
-    /// unless the simplex is protected, and then those protected_tags names. With the names of a
-    /// list joined by '|' this is a list's rule until 2026-11: each protected name it carries.
+    /// The input's overlay tags (the mesh's m_overlay_tag_ids, copied by init_overlays()): laid
+    /// over a cell, neither a band's nor a region's. Empty in a Parameters built by hand.
+    std::set<int64_t> overlay_tag_ids;
+    /// The tags of `tags` (a simplex's own) the offset keeps where it covers that simplex: its
+    /// overlays, and, when the simplex is protected, those protected_tags names. With the names
+    /// of a list joined by '|' this is a list's rule until 2026-11: each protected name it
+    /// carries. An overlay is a protected tag wherever this is read (Uday 2026-12-01): a band
+    /// cell keeps it, its surface stays held inside the band, and under keep_protected_crossings
+    /// false the front's crossings with it may merge or split.
     std::set<int64_t> protected_kept(const std::set<int64_t>& tags) const
     {
         std::set<int64_t> kept;
+        for (const int64_t t : tags)
+            if (overlay_tag_ids.count(t)) kept.insert(t);
         if (!is_protected(tags)) return kept;
         const std::set<int64_t> named = protected_expression->tags_involved();
         for (const int64_t t : tags)
@@ -361,11 +370,12 @@ struct Parameters : public wmtk::OptimizerParameters
     /// The tags the label-change test reads for a cell (or a held face's side) whose own tags are
     /// `tags`: `tags` itself under keep_protected_crossings, else those without the protected tags
     /// it keeps (protected_kept()), ambient (0) when nothing else is left -- a cell inside a
-    /// protected region only is, for the test, the ambient around it. With no protected_tags,
-    /// `tags` itself: the key changes nothing there.
+    /// protected region only is, for the test, the ambient around it. With no protected_tags and
+    /// no overlay, `tags` itself: the key changes nothing there.
     std::set<int64_t> topology_tags(const std::set<int64_t>& tags) const
     {
-        if (keep_protected_crossings || !protected_expression) return tags;
+        if (keep_protected_crossings || (!protected_expression && overlay_tag_ids.empty()))
+            return tags;
         const std::set<int64_t> kept = protected_kept(tags);
         std::set<int64_t> rest;
         for (const int64_t t : tags)
@@ -489,15 +499,19 @@ struct Parameters : public wmtk::OptimizerParameters
         for (const nlohmann::json& o : json_params["offsets"]) {
             Offset& entry = offsets.emplace_back();
             entry.selection = o["selection"];
+            // The band's tags, named in full: "ambient" for the background (the mesh's tag 0), or
+            // the body tags it takes. An empty list names nothing and is refused (until 2026-11 it
+            // meant ambient); init_from_image() checks the list against the mesh's overlays: the
+            // background or bodies, never both, and no overlay (a band keeps those it covers).
+            if (o["output_tags"].empty()) {
+                log_and_throw_error(
+                    "offsets[{}]: output_tags is empty; name the band's tags, [\"ambient\"] for "
+                    "the background",
+                    offsets.size() - 1);
+            }
             for (const std::string& tag : o["output_tags"]) {
-                if (tag == "ambient") {
-                    logger().warn(
-                        "'ambient' tag cannot be given explicitly to output_tags, ignoring. To "
-                        "set an offset to 'ambient', pass output_tags=[].");
-                    continue;
-                }
                 entry.output_tags.insert(tag);
-                offset_output_tag.insert(tag);
+                if (tag != "ambient") offset_output_tag.insert(tag);
             }
             entry.target_distance = o["target_distance"];
             entry.target_distance_rel = o["target_distance_rel"];

@@ -4363,7 +4363,8 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
     }
     int own = -1;
     if (tag) {
-        if (const auto it = m_band_tags_entry.find(*tag); it != m_band_tags_entry.end())
+        if (const auto it = m_band_tags_entry.find(without_overlays(*tag));
+            it != m_band_tags_entry.end())
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply: (d_k - delta_k) / delta_k least,
