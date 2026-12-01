@@ -243,33 +243,35 @@ void TopoOffsetTriMesh::init_surfaces_and_boundaries()
     logger().info("E = {}", edges.size());
 
     // Which edges are tracked region boundaries: an interior edge whose two faces carry different
-    // tag sets, an edge on the curve group or of an edge tag, or a wall edge (no opposite face: the
-    // ambient region against the unmeshed outside). These flags are topology the operations
-    // maintain. Which tube holds an edge, and the vertex masks, are build_boundary_envelopes()'s.
-    size_t n_edges_tracked = 0;
+    // tag sets, or an edge on the curve group or of an edge tag. Not the wall (no opposite face):
+    // the box rule holds it, as in triwild and simwild, and the driver refuses a mesh whose
+    // boundary is not the box's (require_box_boundary()). As 3D's face_is_tag_boundary(). These
+    // flags are topology the operations maintain. Which tube holds an edge, and the vertex masks,
+    // are build_boundary_envelopes()'s.
     for (const Tuple& e : edges) {
         const size_t eid = e.eid(*this);
         const bool on_curve = m_edge_extra[eid].on_curve || edge_has_any_tag(eid);
         const std::optional<Tuple> f_opp = e.switch_face(*this);
-        if (f_opp) {
-            const auto& tag0 = m_face_attribute[e.fid(*this)].tags;
-            const auto& tag1 = m_face_attribute[f_opp->fid(*this)].tags;
-            if (tag0 == tag1 && !on_curve) continue;
-        }
+        // The wall bounds no second region.
+        const bool tag_boundary = f_opp && m_face_attribute[e.fid(*this)].tags !=
+                                               m_face_attribute[f_opp->fid(*this)].tags;
+        if (!tag_boundary && !on_curve) continue;
         m_edge_attribute[eid].m_is_surface_fs = true;
-        ++n_edges_tracked;
         const size_t v1 = e.vid(*this);
         const size_t v2 = e.switch_vertex(*this).vid(*this);
-        if (f_opp) {
-            for (const size_t v : {v1, v2}) m_vertex_extra[v].m_is_on_region = true;
-        }
+        // Every tracked edge is a region boundary, the wall being none: until 2026-11-30 a wall
+        // edge was tracked too, and its vertices were kept off m_is_on_region here. As in 3D.
+        for (const size_t v : {v1, v2}) m_vertex_extra[v].m_is_on_region = true;
         m_vertex_attribute[v1].m_is_on_surface = true;
         m_vertex_attribute[v2].m_is_on_surface = true;
     }
-    if (n_edges_tracked > 0) build_boundary_envelopes("load");
+    // Always, as 3D's build_envelopes(), even with no region boundary to hold: it also sets the
+    // envelope eps, which the anchors of the input points and curve ends are sized by. Until
+    // 2026-11-30 the tracked wall meant there always was a tracked edge.
+    build_boundary_envelopes("load");
     // The region sides from the input partition as loaded, before the march, as 3D builds them
     // in build_envelopes().
-    if (n_edges_tracked > 0 && m_offset_params.star_retreat) build_region_sides();
+    if (m_offset_params.star_retreat) build_region_sides();
 
     // track bounding box. box_min/box_max are only set by Parameters::init(), which a mesh built
     // from a default-constructed Parameters never calls -- skip rather than index out of bounds.
@@ -333,7 +335,7 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     for (const Tuple& v : get_vertices()) m_vertex_extra[v.vid(*this)].m_boundary_labels.clear();
 
     std::map<int64_t, std::vector<Eigen::Vector2i>> buckets;
-    size_t n_tracked = 0, n_wall = 0;
+    size_t n_tracked = 0;
     for (const Tuple& e : get_edges()) {
         const size_t eid = e.eid(*this);
         // Region-class tracked edges only: the front has its own tube.
@@ -342,9 +344,11 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
         const std::optional<Tuple> f_opp = e.switch_face(*this);
         CellTag keys;
         // Whose boundary this edge is. Interior edge: every tag on exactly one side (the
-        // symmetric difference; a tag present on both sides has no boundary here). Wall edge:
-        // every tag of its one face, which is how ambient's tube comes to hold the box. The
-        // curve group's edges are in its tube too, and an edge tag's in its own.
+        // symmetric difference; a tag present on both sides has no boundary here). The curve
+        // group's edges are in its tube too, and an edge tag's in its own. An edge without a
+        // second face bounds no region: the wall is the box rule's and never tracked, and a
+        // tracked one -- a curve or edge tag on the boundary -- the driver refuses
+        // (require_box_boundary()). As 3D's build_envelopes().
         if (m_edge_extra[eid].on_curve) keys.insert(m_curve_tag);
         for (size_t j = 0; j < m_edge_tag_id.size(); ++j) {
             if (edge_has_tag(eid, int(j))) keys.insert(m_edge_tag_id[j]);
@@ -358,9 +362,6 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
                 tag1.begin(),
                 tag1.end(),
                 std::inserter(keys, keys.begin()));
-        } else {
-            keys = m_face_attribute[e.fid(*this)].tags;
-            ++n_wall;
         }
         // The band's output tags are not region boundaries: the front is the offset tube's.
         for (const int64_t t : m_offset_output_tag_ids) keys.erase(t);
@@ -405,11 +406,9 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     m_envelope = members.empty() ? nullptr : std::make_shared<UnionEnvelope>(std::move(members));
 
     logger().info(
-        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked ({} on the wall), eps "
-        "{:.6g}, EXACT |{}",
+        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked, eps {:.6g}, EXACT |{}",
         when,
         n_tracked,
-        n_wall,
         m_envelope_eps,
         per_tag_log);
 }
