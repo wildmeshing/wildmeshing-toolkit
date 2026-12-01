@@ -147,6 +147,14 @@ def _one_line(rules, pointer):
         and rules.get(pointer + "/*", {}).get("type") in SCALARS
 
 
+def _id(label):
+    """`label` as the part of another widget's label after its "##": its own "##" made "/". Dear
+    ImGui hashes only what follows the last "###" of a label, and a list entry's label begins
+    with "##" (no text shown), so "##" + it would read "####": until 2026-12-01 a field of an entry,
+    its dropdown of labels and its "x" hashed alike, and ImGui reported conflicting IDs."""
+    return label.replace("##", "/")
+
+
 def _colored(raw):
     """A log line without its ANSI codes, and its colour (LEVELS, SGR; None: the theme's)."""
     text = ANSI.sub("", raw)
@@ -308,6 +316,13 @@ class Gui:
 
     def stage(self, name):
         return next(s for s in self.pipeline.stages if s["name"] == name)
+
+    def number(self, name):
+        """The stage `name`'s number in the pipeline panel (the first stage's 1), which its row in
+        the view shows too; None for an input, which has none. Until 2026-12-01 the view numbered
+        its rows by their place in its own list, the inputs' rows included."""
+        return next((i + 1 for i, s in enumerate(self.pipeline.stages) if s["name"] == name),
+                    None)
 
     def names(self):
         """The inputs' and the stages' names: one set, each a name a reference can give."""
@@ -743,7 +758,7 @@ class Gui:
         kinds = ["output", "report", "option"]
         kind = next(k for k in kinds if k in ref)
         psim.PushItemWidth(110)
-        c_from, k = psim.Combo(f"##from{label}", above.index(ref["from"]), above)
+        c_from, k = psim.Combo(f"##from{_id(label)}", above.index(ref["from"]), above)
         source = above[k]
         if source in self.pipeline.inputs:  # one output, its mesh: nothing to choose
             psim.PopItemWidth()
@@ -751,7 +766,7 @@ class Gui:
             psim.TextUnformatted(label.split("##")[0])
             return c_from, {"from": source, "output": "mesh"}
         psim.SameLine()
-        c_kind, j = psim.Combo(f"##kind{label}", kinds.index(kind), kinds)
+        c_kind, j = psim.Combo(f"##kind{_id(label)}", kinds.index(kind), kinds)
         kind = kinds[j]
         psim.SameLine()
         if kind == "option":  # known without a run: the options it sets first, then the rest
@@ -787,7 +802,7 @@ class Gui:
             psim.PopItemWidth()
             psim.SameLine()
             psim.PushItemWidth(arrow)
-            chosen, k = psim.Combo(f"##labels{label}", -1, labels)
+            chosen, k = psim.Combo(f"##labels{_id(label)}", -1, labels)
             psim.PopItemWidth()
             if chosen:
                 join = rule["labels"] == "expression" and value.strip()
@@ -866,7 +881,7 @@ class Gui:
                 psim.TextDisabled(str(j))
                 if removable:
                     psim.SameLine()
-                    if psim.SmallButton(f"x##{label}/remove{j}"):
+                    if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                         del out[j]
                         changed = True
                         break
@@ -875,7 +890,7 @@ class Gui:
             narrowed = inline and removable and item.get("type") not in SCALARS
             if narrowed:
                 psim.PushItemWidth(psim.CalcItemWidth() - self._button_width("x"))
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             if narrowed:
                 psim.PopItemWidth()
             changed |= c
@@ -883,18 +898,18 @@ class Gui:
                 psim.Unindent()
             elif removable:
                 psim.SameLine()
-                if psim.SmallButton(f"x##{label}/remove{j}"):
+                if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                     del out[j]
                     changed = True
                     break
         if len(value) < rule.get("max", float("inf")):
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
             above = self.above(name)
             if above and item.get("type") in SCALARS:
                 psim.SameLine()
-                if psim.SmallButton(f"+ ref##{label}/append_ref"):
+                if psim.SmallButton(f"+ ref##{_id(label)}/append_ref"):
                     out.append({"from": above[-1], "output": "mesh"})
                     changed = True
         psim.Unindent()
@@ -917,7 +932,7 @@ class Gui:
         if unset is None:
             return False
         psim.SameLine()
-        if psim.SmallButton(f"x##unset{label}"):
+        if psim.SmallButton(f"x##unset{_id(label)}"):
             unset()
             return True
         return False
@@ -944,23 +959,23 @@ class Gui:
             if j:
                 psim.SameLine()
             psim.PushItemWidth(width)
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             psim.PopItemWidth()
             changed |= c
         if len(value) > rule.get("min", 0):
             psim.SameLine()
-            if psim.SmallButton(f"x##{label}/remove"):
+            if psim.SmallButton(f"x##{_id(label)}/remove"):
                 out.pop()
                 changed = True
         if len(value) < rule["max"]:
             if value:
                 psim.SameLine()
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
         return changed, out
@@ -978,7 +993,7 @@ class Gui:
         psim.Indent()
         for key in value:
             drop = None if key in required else lambda key=key: removed.append(key)
-            c, v = self._value(name, f"{key}##{label}/{key}", value[key], f"{pointer}/{key}",
+            c, v = self._value(name, f"{key}##{_id(label)}/{key}", value[key], f"{pointer}/{key}",
                                rules, drop)
             if c:
                 out[key], changed = v, True
@@ -988,7 +1003,7 @@ class Gui:
         missing = [k for k in required + rule.get("optional", []) if k not in value]
         if missing:
             psim.PushItemWidth(110)
-            chosen, k = psim.Combo(f"+##{label}/add", -1, missing)
+            chosen, k = psim.Combo(f"+##{_id(label)}/add", -1, missing)
             psim.PopItemWidth()
             if chosen:
                 out[missing[k]] = _new(rules, f"{pointer}/{missing[k]}")
@@ -1031,13 +1046,13 @@ class Gui:
         above = self.above(name)
         if kind in SCALARS and above and not pointer.endswith("/*"):  # a list item: see _list
             psim.SameLine()
-            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{label}"):
+            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{_id(label)}"):
                 value = _new(rules, pointer) if _is_ref(value) else \
                     {"from": above[-1], "output": "mesh"}
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
         return changed, value
@@ -1570,7 +1585,7 @@ def run_window(gui, screenshots=None):
     ps.set_open_imgui_window_for_user_callback(False)  # the GUI places its own windows
     gui.ps, gui.psim, gui.implot = ps, psim, implot
     if gui.viewer is None:
-        gui.viewer = _viewer.Viewer(ps, psim)
+        gui.viewer = _viewer.Viewer(ps, psim, number=gui.number)
     ps.set_user_callback(gui.panel)
     ps.show(3 if mode == "mock" else None)
 
