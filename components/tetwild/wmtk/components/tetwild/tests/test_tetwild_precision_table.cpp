@@ -20,10 +20,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
-#include <tuple>
 #include <map>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace wmtk;
@@ -237,8 +237,7 @@ Row round_trip(const std::map<std::string, MeshData>& meshes, const bool lattice
         return x;
     };
     tracking::MapWarnings w_in, w_out;
-    const std::vector<OutputPoint> back =
-        tracking.to_output(tracking.to_input(pts, &w_in), &w_out);
+    const std::vector<OutputPoint> back = tracking.to_output(tracking.to_input(pts, &w_in), &w_out);
     if (std::getenv("PRECISION_TABLE_VERBOSE") != nullptr) {
         std::printf(
             "  warnings to input %s, back %s\n",

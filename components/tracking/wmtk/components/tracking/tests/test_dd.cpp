@@ -5,8 +5,8 @@
 #include <wmtk/utils/dd.hpp>
 #include <wmtk/utils/predicates.hpp>
 
-#include <catch2/catch_test_macros.hpp>
 #include <gmp.h>
+#include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <random>
@@ -243,14 +243,16 @@ TEST_CASE("dd-predicates-against-gmp", "[tracking][dd][predicates]")
         if (want == 0) ++ties2;
     }
 
-    // Adversarial 3D: exact coplanar + ~2^-105 near-coplanar perturbations that force exact fallback.
+    // Adversarial 3D: exact coplanar + ~2^-105 near-coplanar perturbations that force exact
+    // fallback.
     for (int i = 0; i < 1000; ++i) {
         Vector3dd a(random_dd(rng), random_dd(rng), random_dd(rng));
         Vector3dd b(random_dd(rng), random_dd(rng), random_dd(rng));
         Vector3dd c(random_dd(rng), random_dd(rng), random_dd(rng));
         Vector3dd d;
         if (i % 5 == 0) {
-            // Exact coplanar in a tilted plane z = x + y (constructed with non-overlapping dd bits).
+            // Exact coplanar in a tilted plane z = x + y (constructed with non-overlapping dd
+            // bits).
             const auto pt = [&]() {
                 const double xh = std::ldexp(double(int(rng() % 1024) - 512), -5);
                 const double xl = std::ldexp(double(int(rng() % 1024) - 512), -65);
@@ -265,10 +267,7 @@ TEST_CASE("dd-predicates-against-gmp", "[tracking][dd][predicates]")
             d = pt();
         } else if (i % 5 == 1) {
             // Near-coplanar: rounded dd midpoint of a and b (off the plane by ~2^-106).
-            d = Vector3dd(
-                ldexp(a[0] + b[0], -1),
-                ldexp(a[1] + b[1], -1),
-                ldexp(a[2] + b[2], -1));
+            d = Vector3dd(ldexp(a[0] + b[0], -1), ldexp(a[1] + b[1], -1), ldexp(a[2] + b[2], -1));
             ++near3;
         } else if (i % 5 == 2) {
             // Perturbed off the plane by ~2^-105 (forces exact fallback).

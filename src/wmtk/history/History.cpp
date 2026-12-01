@@ -271,8 +271,8 @@ void BasicRecorder<N>::append(Edit&& e)
             m_known_valid.resize(m.vid + 1, 0);
         }
         if (m.vid >= m_known_lo.size()) m_known_lo.resize(m.vid + 1, Eigen::Vector3d::Zero());
-        const bool unchanged = m.vid != fresh && m_known_valid[m.vid] &&
-                               m_known[m.vid] == m.pos && m_known_lo[m.vid] == m.lo;
+        const bool unchanged = m.vid != fresh && m_known_valid[m.vid] && m_known[m.vid] == m.pos &&
+                               m_known_lo[m.vid] == m.lo;
         m_known[m.vid] = m.pos;
         m_known_lo[m.vid] = m.lo;
         m_known_valid[m.vid] = 1;

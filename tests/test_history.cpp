@@ -540,8 +540,7 @@ TEST_CASE("history-low-parts", "[history]")
     h.face_alive = {1};
     history::Edit split{history::EditKind::split_edge, {1, 2, 3}, {0, 1}, {}};
     // The double-double midpoint of (1 + 1e-17, 0, 0) and (0, 1 - 3e-18, 0).
-    split.moves.push_back(
-        {3, Eigen::Vector3d(0.5, 0.5, 0), Eigen::Vector3d(5e-18, -1.5e-18, 0)});
+    split.moves.push_back({3, Eigen::Vector3d(0.5, 0.5, 0), Eigen::Vector3d(5e-18, -1.5e-18, 0)});
     h.edits.push_back(split);
     history::Edit move{history::EditKind::move_vertices, {}, {}, {}};
     move.moves.push_back({0, Eigen::Vector3d(0.25, 0.25, 0), Eigen::Vector3d(1e-18, 2e-18, 0)});

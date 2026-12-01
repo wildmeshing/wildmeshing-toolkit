@@ -270,11 +270,8 @@ void encode(
     }
 }
 
-VolumeEdit decode(
-    Reader& r,
-    std::vector<Known>& known,
-    const size_t n_regions,
-    const uint32_t version)
+VolumeEdit
+decode(Reader& r, std::vector<Known>& known, const size_t n_regions, const uint32_t version)
 {
     const bool lows = version >= 3;
     bool any_low = false;
@@ -466,8 +463,7 @@ VolumeHistory parse(const std::vector<uint8_t>& bytes, const std::string& name)
         h.tag_names[t] = r.string(r.count());
     }
     const uint64_t n = r.count(4);
-    h.edits =
-        decode_all(r.at(), bytes.data() + bytes.size(), n, h.regions.size(), name, version);
+    h.edits = decode_all(r.at(), bytes.data() + bytes.size(), n, h.regions.size(), name, version);
     return h;
 }
 

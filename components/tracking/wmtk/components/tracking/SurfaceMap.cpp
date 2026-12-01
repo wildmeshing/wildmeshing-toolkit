@@ -592,8 +592,11 @@ struct EmbedMeshDD
 
     /// Walk the straight segment from (start_tri, start_l) to (end_tri, end_l) using exact DD
     /// orient2d predicates.
-    std::optional<std::vector<PieceDD>>
-    walk(const size_t start_tri, const Vector3dd& start_l, const size_t end_tri, const Vector3dd& end_l) const
+    std::optional<std::vector<PieceDD>> walk(
+        const size_t start_tri,
+        const Vector3dd& start_l,
+        const size_t end_tri,
+        const Vector3dd& end_l) const
     {
         using utils::predicates::orient2d;
         using utils::predicates::Orientation;
@@ -728,11 +731,9 @@ struct EmbedMeshDD
                     int rank = -1;
                     if (ob > 0 && oc > 0) {
                         rank = nt == end_tri ? 4 : 3;
-                    } else if (
-                        ob == 0 && oc >= 0 && (B - A).dot(q1 - A).hi > 0) {
+                    } else if (ob == 0 && oc >= 0 && (B - A).dot(q1 - A).hi > 0) {
                         rank = nt == end_tri ? 4 : 2;
-                    } else if (
-                        oc == 0 && ob >= 0 && (C - A).dot(q1 - A).hi > 0) {
+                    } else if (oc == 0 && ob >= 0 && (C - A).dot(q1 - A).hi > 0) {
                         rank = nt == end_tri ? 4 : 1;
                     }
                     if (rank > best_rank) {
@@ -2163,9 +2164,8 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             Embedding& em = step.embedding;
             const auto& P = r.vertices();
             const auto& PL = r.vertices_lo();
-            const bool before_low = std::any_of(PL.begin(), PL.end(), [](const auto& l) {
-                return !l.isZero(0);
-            });
+            const bool before_low =
+                std::any_of(PL.begin(), PL.end(), [](const auto& l) { return !l.isZero(0); });
             em.before.resize(r.faces().size());
             if (before_low) em.before_lo.resize(r.faces().size());
             em.to_after.assign(r.faces().size(), {});

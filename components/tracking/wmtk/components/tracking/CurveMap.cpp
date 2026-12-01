@@ -557,8 +557,9 @@ void CurveMap::build_renumbering(CurveReplay& r, const Edit& e, Step& step)
 
 void CurveMap::build_embed(CurveReplay& r, const Edit& e, Step& step)
 {
-    const auto positions = [&r](std::vector<std::array<Eigen::Vector3d, 2>>& out,
-                                std::vector<std::array<Eigen::Vector3d, 2>>& out_lo) {
+    const auto positions = [&r](
+                               std::vector<std::array<Eigen::Vector3d, 2>>& out,
+                               std::vector<std::array<Eigen::Vector3d, 2>>& out_lo) {
         out.assign(r.faces().size(), {});
         out_lo.assign(r.faces().size(), {{Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()}});
         bool low = false;
@@ -698,8 +699,7 @@ CurvePoint CurveMap::along(
 {
     // In double-double: a segment 1e-18 long has a stretch of the chain no double can resolve.
     const dd u = from.forward[i] ? dd::sum(bary[1], lo[1]) : dd::sum(bary[0], lo[0]);
-    const dd s =
-        from.total.hi > 0 ? (from.start[i] + dd(from.length[i]) * u) / from.total : dd(0.);
+    const dd s = from.total.hi > 0 ? (from.start[i] + dd(from.length[i]) * u) / from.total : dd(0.);
     const dd x = s * to.total;
     // The last segment starting at or before x -- of positive length, if there is one there.
     size_t j = size_t(std::upper_bound(to.start.begin(), to.start.end(), x) - to.start.begin());

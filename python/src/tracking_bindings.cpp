@@ -519,10 +519,7 @@ py::tuple volume_tets(
         found[i] = out[i].tet != kNoId;
     }
     if (with_lo) {
-        return py::make_tuple(
-            ids_array(named, true),
-            bary_array(out, found),
-            lo_array(out, found));
+        return py::make_tuple(ids_array(named, true), bary_array(out, found), lo_array(out, found));
     }
     return py::make_tuple(ids_array(named, true), bary_array(out, found));
 }

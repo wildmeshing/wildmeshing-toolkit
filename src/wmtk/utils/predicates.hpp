@@ -114,13 +114,8 @@ inline Orientation orient2d(
     if constexpr (
         std::is_same_v<typename D0::Scalar, dd> || std::is_same_v<typename D1::Scalar, dd> ||
         std::is_same_v<typename D2::Scalar, dd>) {
-        return detail::from_sign(detail::orient2d_dd_sign(
-            dd(a[0]),
-            dd(a[1]),
-            dd(b[0]),
-            dd(b[1]),
-            dd(c[0]),
-            dd(c[1])));
+        return detail::from_sign(
+            detail::orient2d_dd_sign(dd(a[0]), dd(a[1]), dd(b[0]), dd(b[1]), dd(c[0]), dd(c[1])));
     } else {
         return detail::from_sign(detail::orient2d_sign(a[0], a[1], b[0], b[1], c[0], c[1]));
     }
@@ -148,19 +143,20 @@ inline Orientation orient3d(
     if constexpr (
         std::is_same_v<typename D0::Scalar, dd> || std::is_same_v<typename D1::Scalar, dd> ||
         std::is_same_v<typename D2::Scalar, dd> || std::is_same_v<typename D3::Scalar, dd>) {
-        return detail::from_sign(detail::orient3d_dd_sign(
-            dd(a[0]),
-            dd(a[1]),
-            dd(a[2]),
-            dd(b[0]),
-            dd(b[1]),
-            dd(b[2]),
-            dd(c[0]),
-            dd(c[1]),
-            dd(c[2]),
-            dd(d[0]),
-            dd(d[1]),
-            dd(d[2])));
+        return detail::from_sign(
+            detail::orient3d_dd_sign(
+                dd(a[0]),
+                dd(a[1]),
+                dd(a[2]),
+                dd(b[0]),
+                dd(b[1]),
+                dd(b[2]),
+                dd(c[0]),
+                dd(c[1]),
+                dd(c[2]),
+                dd(d[0]),
+                dd(d[1]),
+                dd(d[2])));
     } else {
         return detail::from_sign(
             detail::orient3d_sign(
@@ -197,9 +193,15 @@ inline bool is_degenerate(
             dd,
             double>;
         for (int dim = 0; dim < 3; ++dim) {
-            const Eigen::Matrix<S, 2, 1> p0{static_cast<S>(v0[dim]), static_cast<S>(v0[(dim + 1) % 3])};
-            const Eigen::Matrix<S, 2, 1> p1{static_cast<S>(v1[dim]), static_cast<S>(v1[(dim + 1) % 3])};
-            const Eigen::Matrix<S, 2, 1> p2{static_cast<S>(v2[dim]), static_cast<S>(v2[(dim + 1) % 3])};
+            const Eigen::Matrix<S, 2, 1> p0{
+                static_cast<S>(v0[dim]),
+                static_cast<S>(v0[(dim + 1) % 3])};
+            const Eigen::Matrix<S, 2, 1> p1{
+                static_cast<S>(v1[dim]),
+                static_cast<S>(v1[(dim + 1) % 3])};
+            const Eigen::Matrix<S, 2, 1> p2{
+                static_cast<S>(v2[dim]),
+                static_cast<S>(v2[(dim + 1) % 3])};
             if (orient2d(p0, p1, p2) != Orientation::COLLINEAR) {
                 return false;
             }

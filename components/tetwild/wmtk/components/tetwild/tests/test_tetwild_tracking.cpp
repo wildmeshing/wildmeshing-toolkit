@@ -875,12 +875,15 @@ TEST_CASE("tetwild-surface-curves-no-jitter-cube", "[tetwild][tracking]" + relea
     // Map 3 curves per input face (medians across all 12 triangles = 36 curves) forward and back.
     std::vector<tracking::SurfaceCurve> curves;
     for (uint64_t f = 0; f < 12; ++f) {
-        curves.push_back(
-            {tracking::SurfaceSegment{f, {Eigen::Vector3d(0.8, 0.1, 0.1), Eigen::Vector3d(0.1, 0.8, 0.1)}}});
-        curves.push_back(
-            {tracking::SurfaceSegment{f, {Eigen::Vector3d(0.1, 0.8, 0.1), Eigen::Vector3d(0.1, 0.1, 0.8)}}});
-        curves.push_back(
-            {tracking::SurfaceSegment{f, {Eigen::Vector3d(0.1, 0.1, 0.8), Eigen::Vector3d(0.8, 0.1, 0.1)}}});
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.8, 0.1, 0.1), Eigen::Vector3d(0.1, 0.8, 0.1)}}});
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.1, 0.8, 0.1), Eigen::Vector3d(0.1, 0.1, 0.8)}}});
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.1, 0.1, 0.8), Eigen::Vector3d(0.8, 0.1, 0.1)}}});
     }
     tracking::MapWarnings fw_w, bw_w;
     const auto out_parts = map.curves_to_output(curves, &fw_w);

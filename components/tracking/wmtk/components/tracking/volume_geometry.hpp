@@ -153,12 +153,10 @@ std::optional<Location> locate_in_dd(
         for (int c = 0; c < 4; ++c) v[c] = to_dd(X[t[c]], XL[t[c]]);
         // Cramer's rule: the coordinate of corner c is the volume of the tet with p in its
         // place over the tet's.
-        const auto volume = [](const Vector3dd& a,
-                               const Vector3dd& b,
-                               const Vector3dd& c,
-                               const Vector3dd& d) {
-            return (b - a).cross(Vector3dd(c - a)).dot(Vector3dd(d - a));
-        };
+        const auto volume =
+            [](const Vector3dd& a, const Vector3dd& b, const Vector3dd& c, const Vector3dd& d) {
+                return (b - a).cross(Vector3dd(c - a)).dot(Vector3dd(d - a));
+            };
         const dd whole = volume(v[0], v[1], v[2], v[3]);
         if (!(whole.hi != 0)) continue;
         Eigen::Vector4d b;

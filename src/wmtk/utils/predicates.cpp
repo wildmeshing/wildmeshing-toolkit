@@ -96,8 +96,7 @@ int orient2d_dd_sign(
     const dd detright = ady * bdx;
     const dd det = detleft - detright;
     const double perm = std::abs(detleft.hi) + std::abs(detright.hi);
-    if (std::isfinite(perm) && std::isfinite(det.hi) &&
-        std::abs(det.hi) > 1e-28 * perm + 1e-280) {
+    if (std::isfinite(perm) && std::isfinite(det.hi) && std::abs(det.hi) > 1e-28 * perm + 1e-280) {
         return (det.hi > 0.0) - (det.hi < 0.0);
     }
 
@@ -138,13 +137,12 @@ int orient3d_dd_sign(
     const dd bdz_cdx = bdz * cdx, bdx_cdz = bdx * cdz;
     const dd bdx_cdy = bdx * cdy, bdy_cdx = bdy * cdx;
 
-    const dd det = adx * (bdy_cdz - bdz_cdy) + ady * (bdz_cdx - bdx_cdz) +
-                   adz * (bdx_cdy - bdy_cdx);
+    const dd det =
+        adx * (bdy_cdz - bdz_cdy) + ady * (bdz_cdx - bdx_cdz) + adz * (bdx_cdy - bdy_cdx);
     const double perm = std::abs(adx.hi) * (std::abs(bdy_cdz.hi) + std::abs(bdz_cdy.hi)) +
                         std::abs(ady.hi) * (std::abs(bdz_cdx.hi) + std::abs(bdx_cdz.hi)) +
                         std::abs(adz.hi) * (std::abs(bdx_cdy.hi) + std::abs(bdy_cdx.hi));
-    if (std::isfinite(perm) && std::isfinite(det.hi) &&
-        std::abs(det.hi) > 1e-27 * perm + 1e-270) {
+    if (std::isfinite(perm) && std::isfinite(det.hi) && std::abs(det.hi) > 1e-27 * perm + 1e-270) {
         return (det.hi > 0.0) - (det.hi < 0.0);
     }
 

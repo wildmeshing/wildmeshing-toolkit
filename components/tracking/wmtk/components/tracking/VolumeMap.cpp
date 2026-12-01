@@ -1582,15 +1582,14 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     for (size_t n = 0; n < pts.size(); ++n) {
         if (inside(pts[n].position)) grid[key(pts[n].position)].push_back(n);
     }
-    const auto move_point = [&](const size_t n,
-                                const Eigen::Vector3d& to,
-                                const Eigen::Vector3d& lo) {
-        auto& cell = grid[key(pts[n].position)];
-        cell.erase(std::find(cell.begin(), cell.end(), n));
-        pts[n].position = to;
-        pts[n].lo = lo;
-        if (inside(to)) grid[key(to)].push_back(n);
-    };
+    const auto move_point =
+        [&](const size_t n, const Eigen::Vector3d& to, const Eigen::Vector3d& lo) {
+            auto& cell = grid[key(pts[n].position)];
+            cell.erase(std::find(cell.begin(), cell.end(), n));
+            pts[n].position = to;
+            pts[n].lo = lo;
+            if (inside(to)) grid[key(to)].push_back(n);
+        };
 
     // this call's points' stats, added to the map's at its end
     VolumeMapStats seen;
@@ -1645,9 +1644,8 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
             const bool any = pts[n].region == VolumePoint::kAnyRegion;
             const auto accept = [&](size_t t) { return any || R1[t] == pts[n].region; };
             const bool dd_point = lows || !pts[n].lo.isZero(0);
-            const auto loc =
-                dd_point ? locate_in_dd(T1, X1, L1, pts[n].position, pts[n].lo, accept)
-                         : locate_in(T1, X1, pts[n].position, accept);
+            const auto loc = dd_point ? locate_in_dd(T1, X1, L1, pts[n].position, pts[n].lo, accept)
+                                      : locate_in(T1, X1, pts[n].position, accept);
             if (!loc) continue;
             const size_t bt = loc->tet;
             const double best = loc->min_coordinate;
