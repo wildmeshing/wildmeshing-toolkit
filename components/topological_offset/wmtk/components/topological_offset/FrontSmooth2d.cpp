@@ -73,10 +73,11 @@ double TopoOffsetTriMesh::front_move_alignment(const size_t vid) const
 
 Vector2d TopoOffsetTriMesh::front_vertex_move_direction(const size_t vid) const
 {
-    // A front vertex held by an input envelope (it sits on a tag-region boundary or the domain
-    // wall) may only move ALONG that boundary: its direction is the boundary's tangent, the mean
-    // of its region-class surface edges' unit directions. Every other front vertex moves along
-    // the field normal. Zero when neither is defined.
+    // A front vertex held by an input envelope (it sits on a tag-region boundary) may only move
+    // ALONG that boundary: its direction is the boundary's tangent, the mean of its region-class
+    // surface edges' unit directions. Every other front vertex moves along the field normal. Zero
+    // when neither is defined. A front vertex on the domain wall does not move at all: the box
+    // rule holds the wall (smooth_before()).
     if (smoothing_containment_envelope(vid)) {
         const Vector2d x = m_vertex_attribute[vid].m_posf;
         Vector2d t = Vector2d::Zero();
@@ -114,12 +115,10 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::front_objectiv
     const size_t vid) const
 {
     // smoothing_extra_energy() at a front vertex that carries the offset term, with the offset
-    // term included unconditionally: the AMIPS term over the one-ring, the plastic faces'
-    // rest-shape AMIPS, and the band term (front_energy()). As in 3D, whose plastic cells are in
-    // its AMIPS term.
+    // term included unconditionally: the AMIPS term over the one-ring and the band term
+    // (front_energy()). As in 3D.
     auto sum = std::make_shared<optimization::EnergySum>();
     sum->add_energy(amips3_energy(vid));
-    if (const auto rest = rest_energy_for_vertex(vid)) sum->add_energy(rest);
     sum->add_energy(front_energy(vid));
     return sum;
 }

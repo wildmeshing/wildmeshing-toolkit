@@ -947,6 +947,31 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         input_paths,
         json_params,
         component_io.memory() ? &component_io : nullptr);
+    // Exact positions are read on a tagged mesh alone (read_mesh_data()), the only mesh simwild,
+    // topological_offset and manifold_extraction return them on (io::takes_exact_positions()):
+    // a surface, curve or point input is read for its V, and so is an envelope, which none of
+    // them writes them on. Refused before anything is read, rather than dropped.
+    if (component_io.memory()) {
+        if (dimension != 0) {
+            for (const std::string& path : input_paths) {
+                const auto kind = component_io.input_kind(path);
+                io::refuse_exact_positions(
+                    component_io.mesh(path),
+                    fmt::format(
+                        "simwild's {} input '{}'",
+                        kind == io::ComponentIO::InputKind::surface ? "surface"
+                        : kind == io::ComponentIO::InputKind::curve ? "curve"
+                                                                    : "point",
+                        path));
+            }
+        }
+        if (envelope_selector.is_string() && !envelope_selector.get<std::string>().empty()) {
+            const std::string name = envelope_selector.get<std::string>();
+            io::refuse_exact_positions(
+                component_io.mesh(name),
+                "simwild's envelope '" + name + "'");
+        }
+    }
     // The `envelope` input: a mesh of the call on the memory route, a mesh file on the file
     // route (relative to input_dir), read by the shared reader. Surface and curve inputs build
     // their envelope from the input itself.
@@ -989,6 +1014,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     if (!sizing_selector.empty() && !tag_operation) {
         if (component_io.memory()) {
             sizing_data = &component_io.mesh(sizing_selector);
+            // Taken, unlike an envelope: a sizing mesh may be an earlier result with a
+            // target_length field added, exact positions and all. A target length is approximate,
+            // so its rounding serves.
+            if (!sizing_data->V_exact.empty()) {
+                logger().warn(
+                    "sizing_mesh '{}': its exact vertex positions (V_rational, {} vertices) "
+                    "are not read; the target length is interpolated on V, their rounding",
+                    sizing_selector,
+                    sizing_data->V_exact.rows.size());
+            }
         } else {
             sizing_file = io::read_mesh(resolve_path(root, sizing_selector));
             sizing_data = &*sizing_file;
