@@ -26,6 +26,11 @@ struct VolumePoint
     static constexpr uint32_t kAnyRegion = uint32_t(-1);
     Eigen::Vector3d position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
     uint32_t region = kAnyRegion;
+    /// The low part of the position: it is position + lo in double-double, as the map carries
+    /// a point between operations whose positions have low parts (history::VolumeEdit::
+    /// positions_lo). Zero for a point given as doubles. Last, so {position, region} still
+    /// initialises a point.
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
 
 /// What building and using a volume map found.

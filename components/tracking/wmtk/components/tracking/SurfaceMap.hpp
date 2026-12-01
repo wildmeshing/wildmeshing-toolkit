@@ -288,6 +288,9 @@ private:
     struct Embedding
     {
         std::vector<std::array<Eigen::Vector3d, 3>> before, after;
+        /// The low parts of the corners (history::VertexMove::lo): a corner is before + before_lo
+        /// in double-double. Empty when every low part is zero.
+        std::vector<std::array<Eigen::Vector3d, 3>> before_lo, after_lo;
         std::vector<std::vector<uint64_t>> to_after, to_before;
     };
     struct Step

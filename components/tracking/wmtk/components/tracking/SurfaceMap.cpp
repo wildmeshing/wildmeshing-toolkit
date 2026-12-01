@@ -5,6 +5,7 @@
 #include "slim2d.hpp"
 
 #include <wmtk/history/Replay.hpp>
+#include <wmtk/utils/dd.hpp>
 #include <wmtk/utils/predicates.hpp>
 
 #include <Eigen/Dense>
@@ -320,6 +321,465 @@ Eigen::Matrix3d barycentric_gradient(const std::array<Eigen::Vector3d, 3>& t)
     }
     return G;
 }
+
+/// A triangle's corners in double-double: `t` plus its low parts, if any.
+using TriangleDD = std::array<Vector3dd, 3>;
+TriangleDD triangle_dd(
+    const std::vector<std::array<Eigen::Vector3d, 3>>& hi,
+    const std::vector<std::array<Eigen::Vector3d, 3>>& lo,
+    const uint64_t f)
+{
+    TriangleDD t;
+    for (int k = 0; k < 3; ++k) {
+        t[k] = f < lo.size() ? to_dd(hi[f][k], lo[f][k]) : to_dd(hi[f][k]);
+    }
+    return t;
+}
+
+/// The point with coordinates bary + lo (double-double) on triangle t, in space.
+Vector3dd point_dd(const TriangleDD& t, const Eigen::Vector3d& bary, const Eigen::Vector3d& lo)
+{
+    Vector3dd p = Vector3dd::Constant(dd(0.));
+    for (int k = 0; k < 3; ++k) {
+        const dd b = dd::sum(bary[k], lo[k]);
+        for (int d = 0; d < 3; ++d) p[d] += b * t[k][d];
+    }
+    return p;
+}
+
+/// barycentric3 in double-double: the coordinates of p projected onto the plane of t, and the
+/// linear part of that map (a displacement in space to the change of the coordinates), rounded.
+/// A triangle 1e-18 wide, which has no area once its corners are rounded to doubles, has its
+/// own here. Not finite only if t has no area even in double-double.
+std::pair<Vector3dd, Eigen::Matrix3d> barycentric3_dd(const Vector3dd& p, const TriangleDD& t)
+{
+    const Vector3dd e0 = t[1] - t[0], e1 = t[2] - t[0], ep = p - t[0];
+    const Vector3dd n = e0.cross(e1);
+    const dd nn = n.dot(n);
+    const dd l1 = ep.cross(e1).dot(n) / nn, l2 = e0.cross(ep).dot(n) / nn;
+    Vector3dd l(dd(1.) - l1 - l2, l1, l2);
+    // (ep x e1) . n = ep . (e1 x n), and (e0 x ep) . n = ep . (n x e0).
+    const Vector3dd g1 = e1.cross(n), g2 = n.cross(e0);
+    Eigen::Matrix3d G;
+    for (int j = 0; j < 3; ++j) {
+        G(1, j) = (g1[j] / nn).to_double();
+        G(2, j) = (g2[j] / nn).to_double();
+        G(0, j) = -(G(1, j) + G(2, j));
+    }
+    return {l, G};
+}
+
+/// The barycentric coordinates on triangle t of a point projected onto t's plane along `dir`
+/// (t's own normal if none), in double-double, for many points: coordinates 1 and 2 are
+/// (p - origin) . a1 and (p - origin) . a2. Projected along the normal of the face of the input
+/// both ways, an embed's map from that face onto the faces lying on it is the exact inverse of
+/// the one back, even where they are coplanar with it only up to rounding.
+struct BarycentricDD
+{
+    Vector3dd origin, a1, a2;
+    bool finite = false;
+    explicit BarycentricDD(const TriangleDD& t, const Vector3dd* dir = nullptr)
+        : origin(t[0])
+    {
+        const Vector3dd e0 = t[1] - t[0], e1 = t[2] - t[0];
+        const Vector3dd n = dir ? *dir : Vector3dd(e0.cross(e1));
+        // Negative where t faces against `dir` (a face of an insertion oriented against the
+        // input triangle it lies on): the coordinates are the same formulas.
+        const dd nn = e0.cross(e1).dot(n);
+        finite = nn.hi != 0 && isfinite(nn);
+        if (!finite) return;
+        a1 = e1.cross(n);
+        a2 = n.cross(e0);
+        for (int d = 0; d < 3; ++d) {
+            a1[d] /= nn;
+            a2[d] /= nn;
+        }
+    }
+    Vector3dd operator()(const Vector3dd& p) const
+    {
+        const Vector3dd ep = p - origin;
+        const dd l1 = ep.dot(a1), l2 = ep.dot(a2);
+        return Vector3dd(dd(1.) - l1 - l2, l1, l2);
+    }
+};
+
+/// The minimum of v.
+dd min_coeff(const Vector3dd& v)
+{
+    return wmtk::min(v[0], wmtk::min(v[1], v[2]));
+}
+
+/// Clamp barycentric coordinates onto the triangle and normalize to sum 1 in double-double.
+Vector3dd clamp_bary_dd(Vector3dd l)
+{
+    dd sum(0.);
+    for (int k = 0; k < 3; ++k) {
+        l[k] = wmtk::max(l[k], dd(0.));
+        sum += l[k];
+    }
+    if (sum.hi > 0) {
+        for (int k = 0; k < 3; ++k) l[k] /= sum;
+        return l;
+    }
+    return Vector3dd(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+}
+
+/// 2D cross product a_x b_y - a_y b_x in double-double.
+dd cross2d_dd(const Vector2dd& a, const Vector2dd& b)
+{
+    return a[0] * b[1] - a[1] * b[0];
+}
+
+/// 2D barycentric coordinates of q in triangle t in double-double.
+Vector3dd bary2d_dd(const Vector2dd& q, const std::array<Vector2dd, 3>& t)
+{
+    const Vector2dd e0 = t[1] - t[0], e1 = t[2] - t[0], ep = q - t[0];
+    const dd area = cross2d_dd(e0, e1);
+    if (area.hi == 0 && area.lo == 0) return Vector3dd(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+    const dd l1 = cross2d_dd(ep, e1) / area;
+    const dd l2 = cross2d_dd(e0, ep) / area;
+    return Vector3dd(dd(1.) - l1 - l2, l1, l2);
+}
+
+/// Point on a 2D double-double triangle from its barycentric coordinates.
+Vector2dd point2d_dd(const std::array<Vector2dd, 3>& t, const Vector3dd& l)
+{
+    return Vector2dd(
+        l[0] * t[0][0] + l[1] * t[1][0] + l[2] * t[2][0],
+        l[0] * t[0][1] + l[1] * t[1][1] + l[2] * t[2][1]);
+}
+
+/// A 2D triangulation in double-double coordinates, for walking segments across an embed's
+/// faces (including 1e-18 slivers invisible in doubles). Every triangle is positively oriented
+/// under exact DD orient2d; shared corners are matched bit-for-bit.
+struct EmbedMeshDD
+{
+    using Tri2DD = std::array<Vector2dd, 3>;
+    struct Key
+    {
+        std::array<uint64_t, 4> bits;
+        bool operator==(const Key& o) const { return bits == o.bits; }
+    };
+    struct KeyHash
+    {
+        size_t operator()(const Key& k) const noexcept
+        {
+            size_t h = 0;
+            for (const uint64_t b : k.bits) {
+                h ^= std::hash<uint64_t>{}(b) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            }
+            return h;
+        }
+    };
+    struct EdgeKey
+    {
+        size_t a, b;
+        bool operator==(const EdgeKey& o) const { return a == o.a && b == o.b; }
+    };
+    struct EdgeKeyHash
+    {
+        size_t operator()(const EdgeKey& e) const noexcept
+        {
+            return std::hash<size_t>{}(e.a) ^ (std::hash<size_t>{}(e.b) * 0x9e3779b97f4a7c15ULL);
+        }
+    };
+    static constexpr size_t kNoTri = std::numeric_limits<size_t>::max();
+
+    std::vector<Tri2DD> tris;
+    std::vector<uint64_t> faces;
+    std::vector<uint8_t> flipped;
+    std::vector<BarycentricDD> maps;
+    std::vector<std::array<size_t, 3>> vid;
+    std::vector<std::array<size_t, 3>> nbr;
+    std::vector<std::vector<std::pair<size_t, int>>> vertex_tris;
+
+    static Key key_of(const Vector2dd& p)
+    {
+        const auto bits = [](double x) {
+            if (x == 0.0) x = 0.0; // normalize -0.0
+            uint64_t u = 0;
+            std::memcpy(&u, &x, sizeof(u));
+            return u;
+        };
+        return {{{bits(p[0].hi), bits(p[0].lo), bits(p[1].hi), bits(p[1].lo)}}};
+    }
+
+    void build_adjacency()
+    {
+        const size_t n = tris.size();
+        vid.resize(n);
+        nbr.assign(n, {{kNoTri, kNoTri, kNoTri}});
+        std::unordered_map<Key, size_t, KeyHash> vmap;
+        std::unordered_map<EdgeKey, std::pair<size_t, int>, EdgeKeyHash> emap;
+        for (size_t k = 0; k < n; ++k) {
+            for (int m = 0; m < 3; ++m) {
+                const auto [it, added] = vmap.emplace(key_of(tris[k][m]), vertex_tris.size());
+                if (added) vertex_tris.emplace_back();
+                vid[k][m] = it->second;
+                vertex_tris[it->second].push_back({k, m});
+            }
+            for (int e = 0; e < 3; ++e) {
+                const size_t a = vid[k][e], b = vid[k][(e + 1) % 3];
+                const auto it = emap.find({b, a});
+                if (it != emap.end()) {
+                    nbr[k][e] = it->second.first;
+                    nbr[it->second.first][it->second.second] = k;
+                } else {
+                    emap.emplace(EdgeKey{a, b}, std::pair{k, e});
+                }
+            }
+        }
+    }
+
+    /// Flip barycentric coordinates back to the original face corner order if the triangle was
+    /// reversed to make it positively oriented in 2D.
+    Vector3dd unflip(const size_t tri, Vector3dd l) const
+    {
+        if (flipped[tri]) std::swap(l[1], l[2]);
+        return l;
+    }
+
+    /// Locate a 3D point p (and its 2D projection q) on the triangulation.
+    std::optional<std::pair<size_t, Vector3dd>> locate(const Vector3dd& p, const Vector2dd& q) const
+    {
+        if (tris.empty()) return std::nullopt;
+        using utils::predicates::orient2d;
+        using utils::predicates::Orientation;
+        // Exact 2D containment first (handles 1e-18 slivers without rounding loss).
+        size_t best_in = kNoTri;
+        dd best_in_m(-std::numeric_limits<double>::infinity());
+        Vector3dd best_in_l(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+        for (size_t k = 0; k < tris.size(); ++k) {
+            const auto& t = tris[k];
+            if (orient2d(t[0], t[1], q) != Orientation::NEGATIVE &&
+                orient2d(t[1], t[2], q) != Orientation::NEGATIVE &&
+                orient2d(t[2], t[0], q) != Orientation::NEGATIVE) {
+                const Vector3dd l = clamp_bary_dd(bary2d_dd(q, t));
+                const dd m = min_coeff(l);
+                if (best_in == kNoTri || m > best_in_m) {
+                    best_in = k;
+                    best_in_m = m;
+                    best_in_l = l;
+                }
+            }
+        }
+        if (best_in != kNoTri) return std::pair{best_in, best_in_l};
+
+        // Fallback: closest candidate by 3D DD barycentric coordinates (matches map_raw).
+        size_t best_k = kNoTri;
+        dd best_m(-std::numeric_limits<double>::infinity());
+        Vector3dd best_l(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+        for (size_t k = 0; k < tris.size(); ++k) {
+            if (!maps[k].finite) continue;
+            Vector3dd l = maps[k](p);
+            if (flipped[k]) std::swap(l[1], l[2]);
+            const dd m = min_coeff(l);
+            if (isfinite(m) && (best_k == kNoTri || m > best_m)) {
+                best_k = k;
+                best_m = m;
+                best_l = l;
+            }
+        }
+        if (best_k == kNoTri) return std::nullopt;
+        return std::pair{best_k, clamp_bary_dd(best_l)};
+    }
+
+    struct PieceDD
+    {
+        size_t tri;
+        Vector3dd l0, l1;
+    };
+
+    /// Walk the straight segment from (start_tri, start_l) to (end_tri, end_l) using exact DD
+    /// orient2d predicates.
+    std::optional<std::vector<PieceDD>>
+    walk(const size_t start_tri, const Vector3dd& start_l, const size_t end_tri, const Vector3dd& end_l) const
+    {
+        using utils::predicates::orient2d;
+        using utils::predicates::Orientation;
+
+        std::vector<PieceDD> pieces;
+        if (start_tri == end_tri) {
+            pieces.push_back({start_tri, start_l, end_l});
+            return pieces;
+        }
+        const Vector2dd q0 = point2d_dd(tris[start_tri], start_l);
+        const Vector2dd q1 = point2d_dd(tris[end_tri], end_l);
+        if (q0[0] == q1[0] && q0[1] == q1[1]) {
+            pieces.push_back({start_tri, start_l, start_l});
+            return pieces;
+        }
+        const Vector2dd dir = q1 - q0;
+        const auto same_bary = [](const Vector3dd& a, const Vector3dd& b) {
+            return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+        };
+        const auto corner_l = [](const int m) {
+            Vector3dd l(dd(0.), dd(0.), dd(0.));
+            l[m] = dd(1.);
+            return l;
+        };
+        const auto carry_edge =
+            [&](const size_t from_t, const int from_e, const Vector3dd& exit_l, const size_t to_t) {
+                const size_t va = vid[from_t][from_e], vb = vid[from_t][(from_e + 1) % 3];
+                Vector3dd out(dd(0.), dd(0.), dd(0.));
+                for (int m = 0; m < 3; ++m) {
+                    if (vid[to_t][m] == va) out[m] = exit_l[from_e];
+                    if (vid[to_t][m] == vb) out[m] = exit_l[(from_e + 1) % 3];
+                }
+                return out;
+            };
+
+        std::vector<uint8_t> visited(tris.size(), 0);
+        size_t cur_tri = start_tri;
+        Vector3dd cur_l = start_l;
+        const size_t max_steps = 4 * tris.size() + 16;
+
+        for (size_t step = 0; step < max_steps; ++step) {
+            if (cur_tri == end_tri) {
+                if (!same_bary(cur_l, end_l)) pieces.push_back({cur_tri, cur_l, end_l});
+                if (pieces.empty()) pieces.push_back({start_tri, start_l, start_l});
+                return pieces;
+            }
+            const auto& t = tris[cur_tri];
+            // Stop as soon as q1 lies inside or on cur_tri.
+            if (orient2d(t[0], t[1], q1) != Orientation::NEGATIVE &&
+                orient2d(t[1], t[2], q1) != Orientation::NEGATIVE &&
+                orient2d(t[2], t[0], q1) != Orientation::NEGATIVE) {
+                const Vector3dd l_end = clamp_bary_dd(bary2d_dd(q1, t));
+                if (!same_bary(cur_l, l_end)) pieces.push_back({cur_tri, cur_l, l_end});
+                if (pieces.empty()) pieces.push_back({start_tri, start_l, start_l});
+                return pieces;
+            }
+            visited[cur_tri] = 1;
+
+            int s[3];
+            for (int m = 0; m < 3; ++m) s[m] = int(orient2d(q0, q1, t[m]));
+
+            // 1. Strict interior edge crossing: q1 is across edge e and the ray passes strictly
+            //    between corner e (left) and corner e+1 (right).
+            bool advanced = false;
+            for (int e = 0; e < 3; ++e) {
+                const int e1 = (e + 1) % 3;
+                if (orient2d(t[e], t[e1], q1) != Orientation::NEGATIVE) continue;
+                if (s[e] > 0 && s[e1] < 0) {
+                    const dd da = cross2d_dd(dir, t[e] - q0);
+                    const dd db = cross2d_dd(dir, q0 - t[e1]);
+                    const dd den = da + db;
+                    dd u = den.hi > 0 ? da / den : dd(0.5);
+                    u = wmtk::min(dd(1.), wmtk::max(dd(0.), u));
+                    Vector3dd exit_l(dd(0.), dd(0.), dd(0.));
+                    exit_l[e] = dd(1.) - u;
+                    exit_l[e1] = u;
+                    if (!same_bary(cur_l, exit_l)) pieces.push_back({cur_tri, cur_l, exit_l});
+                    const size_t next = nbr[cur_tri][e];
+                    if (next == kNoTri || visited[next]) return std::nullopt;
+                    cur_l = carry_edge(cur_tri, e, exit_l, next);
+                    cur_tri = next;
+                    advanced = true;
+                    break;
+                }
+            }
+            if (advanced) continue;
+
+            // 2. Currently on the interior of an edge facing q1: step straight across it.
+            for (int e = 0; e < 3; ++e) {
+                const int e1 = (e + 1) % 3, opp = (e + 2) % 3;
+                if (cur_l[opp].hi == 0 && cur_l[opp].lo == 0 && cur_l[e].hi > 0 &&
+                    cur_l[e1].hi > 0 && orient2d(t[e], t[e1], q1) == Orientation::NEGATIVE) {
+                    const size_t next = nbr[cur_tri][e];
+                    if (next != kNoTri && !visited[next]) {
+                        cur_l = carry_edge(cur_tri, e, cur_l, next);
+                        cur_tri = next;
+                        advanced = true;
+                        break;
+                    }
+                }
+            }
+            if (advanced) continue;
+
+            // 3. Ray passes through (or starts at) a corner m of cur_tri: advance to corner m and
+            //    pivot around that vertex to the incident triangle containing the ray to q1.
+            const Vector2dd cur_q = point2d_dd(t, cur_l);
+            const dd cur_proj = (cur_q - q0).dot(dir);
+            int hit_m = -1;
+            dd best_proj(-std::numeric_limits<double>::infinity());
+            for (int m = 0; m < 3; ++m) {
+                if (s[m] != 0) continue;
+                const dd pr = (t[m] - q0).dot(dir);
+                const bool at_m = cur_l[m].hi == 1.0 && cur_l[m].lo == 0.0;
+                if ((at_m || pr >= cur_proj) && pr > best_proj) {
+                    best_proj = pr;
+                    hit_m = m;
+                }
+            }
+            if (hit_m >= 0) {
+                const Vector3dd em = corner_l(hit_m);
+                if (!same_bary(cur_l, em)) pieces.push_back({cur_tri, cur_l, em});
+                const size_t v_id = vid[cur_tri][hit_m];
+                size_t best_nt = kNoTri;
+                int best_nm = -1, best_rank = -1;
+                for (const auto& [nt, nm] : vertex_tris[v_id]) {
+                    if (visited[nt]) continue;
+                    const Vector2dd& A = tris[nt][nm];
+                    const Vector2dd& B = tris[nt][(nm + 1) % 3];
+                    const Vector2dd& C = tris[nt][(nm + 2) % 3];
+                    const int ob = int(orient2d(A, B, q1));
+                    const int oc = int(orient2d(C, A, q1));
+                    int rank = -1;
+                    if (ob > 0 && oc > 0) {
+                        rank = nt == end_tri ? 4 : 3;
+                    } else if (
+                        ob == 0 && oc >= 0 && (B - A).dot(q1 - A).hi > 0) {
+                        rank = nt == end_tri ? 4 : 2;
+                    } else if (
+                        oc == 0 && ob >= 0 && (C - A).dot(q1 - A).hi > 0) {
+                        rank = nt == end_tri ? 4 : 1;
+                    }
+                    if (rank > best_rank) {
+                        best_rank = rank;
+                        best_nt = nt;
+                        best_nm = nm;
+                    }
+                }
+                if (best_nt != kNoTri) {
+                    cur_tri = best_nt;
+                    cur_l = corner_l(best_nm);
+                    continue;
+                }
+            }
+
+            // 4. Fallback for near-collinear start/exit within dd rounding: cross an unvisited
+            //    edge facing q1.
+            for (int e = 0; e < 3; ++e) {
+                const int e1 = (e + 1) % 3;
+                if (orient2d(t[e], t[e1], q1) != Orientation::NEGATIVE) continue;
+                const size_t next = nbr[cur_tri][e];
+                if (next == kNoTri || visited[next]) continue;
+                const dd da = cross2d_dd(dir, t[e] - q0);
+                const dd db = cross2d_dd(dir, q0 - t[e1]);
+                const dd den = da + db;
+                dd u(0.5);
+                if (den.hi != 0 || den.lo != 0) {
+                    u = wmtk::min(dd(1.), wmtk::max(dd(0.), da / den));
+                } else {
+                    const dd d0 = (t[e] - q1).dot(t[e] - q1);
+                    const dd d1 = (t[e1] - q1).dot(t[e1] - q1);
+                    u = d1 < d0 ? dd(1.) : dd(0.);
+                }
+                Vector3dd exit_l(dd(0.), dd(0.), dd(0.));
+                exit_l[e] = dd(1.) - u;
+                exit_l[e1] = u;
+                if (!same_bary(cur_l, exit_l)) pieces.push_back({cur_tri, cur_l, exit_l});
+                cur_l = carry_edge(cur_tri, e, exit_l, next);
+                cur_tri = next;
+                advanced = true;
+                break;
+            }
+            if (!advanced) return std::nullopt;
+        }
+        return std::nullopt;
+    }
+};
 
 /// h with its exact coordinates, if any, as double-doubles and the rest of them in the bound: what
 /// exact::normalized divides by its sum at double-double precision (exact coordinates it only
@@ -1461,10 +1921,19 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         switch (e.kind) {
         case EditKind::split_edge: {
             const uint64_t v0 = e.v[0], v1 = e.v[1], vn = e.v[2];
-            const Eigen::Vector3d p0 = r.vertices()[v0], p1 = r.vertices()[v1];
-            const Eigen::Vector3d pn = position_after(e, vn, (p0 + p1) / 2);
-            const double l2 = (p1 - p0).squaredNorm();
-            const double t = l2 > 0 ? std::clamp((pn - p0).dot(p1 - p0) / l2, 1e-9, 1 - 1e-9) : 0.5;
+            // The parameter of the new vertex along the edge, in double-double from the
+            // positions with their low parts: on an edge 1e-18 long, as an insertion leaves, the
+            // doubles alone would not place it.
+            const Vector3dd p0 = to_dd(r.vertices()[v0], r.vertices_lo()[v0]);
+            const Vector3dd p1 = to_dd(r.vertices()[v1], r.vertices_lo()[v1]);
+            Vector3dd pn = p0 + p1;
+            for (int k = 0; k < 3; ++k) pn[k] = ldexp(pn[k], -1);
+            for (const auto& m : e.moves) {
+                if (m.vid == vn) pn = to_dd(m.pos, m.lo);
+            }
+            const dd l2 = (p1 - p0).dot(p1 - p0);
+            const double along = l2.hi > 0 ? ((pn - p0).dot(p1 - p0) / l2).to_double() : 0.5;
+            const double t = std::clamp(along, 1e-9, 1 - 1e-9);
             // The new vertex at t0 v0 + t1 v1 with t0 + t1 = 1 exactly (Sterbenz: one of 1 - t and
             // 1 - t0 is exact), so in every layout below -- corners at 0 and 1 -- it is exactly on
             // the edge, and both faces of the edge put it at the same place along it.
@@ -1693,22 +2162,40 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         case EditKind::embed: {
             Embedding& em = step.embedding;
             const auto& P = r.vertices();
+            const auto& PL = r.vertices_lo();
+            const bool before_low = std::any_of(PL.begin(), PL.end(), [](const auto& l) {
+                return !l.isZero(0);
+            });
             em.before.resize(r.faces().size());
+            if (before_low) em.before_lo.resize(r.faces().size());
             em.to_after.assign(r.faces().size(), {});
             for (uint64_t f = 0; f < r.faces().size(); ++f) {
                 if (!r.face_alive()[f]) continue;
                 for (int k = 0; k < 3; ++k) em.before[f][k] = P[r.faces()[f][k]];
+                if (before_low) {
+                    for (int k = 0; k < 3; ++k) em.before_lo[f][k] = PL[r.faces()[f][k]];
+                }
             }
-            std::vector<Eigen::Vector3d> Q;
+            std::vector<Eigen::Vector3d> Q, QL;
+            bool after_low = false;
             for (const auto& m : e.moves) {
-                if (m.vid >= Q.size()) Q.resize(m.vid + 1, Eigen::Vector3d::Zero());
+                if (m.vid >= Q.size()) {
+                    Q.resize(m.vid + 1, Eigen::Vector3d::Zero());
+                    QL.resize(m.vid + 1, Eigen::Vector3d::Zero());
+                }
                 Q[m.vid] = m.pos;
+                QL[m.vid] = m.lo;
+                after_low = after_low || !m.lo.isZero(0);
             }
             const size_t nf = e.v.size() / 3;
             em.after.resize(nf);
+            if (after_low) em.after_lo.resize(nf);
             em.to_before.resize(nf);
             for (size_t f = 0, i = 0; f < nf; ++f) {
                 for (int k = 0; k < 3; ++k) em.after[f][k] = Q[e.v[3 * f + k]];
+                if (after_low) {
+                    for (int k = 0; k < 3; ++k) em.after_lo[f][k] = QL[e.v[3 * f + k]];
+                }
                 const uint64_t n = e.faces[i++];
                 for (uint64_t j = 0; j < n; ++j) {
                     const uint64_t g = e.faces[i++];
@@ -1859,43 +2346,104 @@ SurfaceMap::Raw SurfaceMap::map_raw(
         if (s.kind == EditKind::embed) {
             // Each point stays where it is in space, on whichever face of the other side that
             // lies on its own holds it best.
+            // In double-double, corners with their low parts: the faces of an insertion can be
+            // 1e-18 wide, with no area once rounded to doubles, and a point on one is placed
+            // there only by the exact positions' 106 bits.
             const Embedding& em = s.embedding;
             const auto& from = forward ? em.before : em.after;
+            const auto& from_lo = forward ? em.before_lo : em.after_lo;
             const auto& to = forward ? em.after : em.before;
+            const auto& to_lo = forward ? em.after_lo : em.before_lo;
             const auto& candidates = forward ? em.to_after : em.to_before;
             std::unordered_map<uint64_t, std::vector<size_t>> moved;
+            // Each candidate's map, computed once for all the points of this call (forward, for
+            // all those of one input face: see nf below).
+            std::unordered_map<uint64_t, BarycentricDD> maps;
+            Vector3dd nf;
+            const auto map_of = [&](const uint64_t g) -> const BarycentricDD& {
+                auto it = maps.find(g);
+                if (it == maps.end()) {
+                    const TriangleDD t = triangle_dd(to, to_lo, g);
+                    it = maps.emplace(g, BarycentricDD(t, forward ? &nf : nullptr)).first;
+                }
+                return it->second;
+            };
+            // The candidates a point tries in double-double, in turn (see below).
+            std::vector<uint64_t> order;
             for (auto& [f, on] : on_face) {
-                for (const size_t i : on) {
-                    if (f >= candidates.size() || candidates[f].empty()) {
+                if (f >= candidates.size() || candidates[f].empty()) {
+                    for (const size_t i : on) {
                         ++w.unlocated;
                         pts[i].face = kNone;
-                        continue;
                     }
-                    const auto& c = from[f];
-                    const Eigen::Vector3d p =
-                        pts[i].bary[0] * c[0] + pts[i].bary[1] * c[1] + pts[i].bary[2] * c[2];
-                    double best = -std::numeric_limits<double>::infinity();
-                    uint64_t best_g = candidates[f].front();
-                    Eigen::Vector3d best_l(1. / 3, 1. / 3, 1. / 3);
+                    continue;
+                }
+                const TriangleDD c = triangle_dd(from, from_lo, f);
+                const Eigen::Matrix3d Gc = barycentric3_dd(c[0], c).second;
+                // Forward, onto the faces lying on input face f: along f's normal, as the map
+                // back projects onto f. Those maps depend on f, so they are cached per f.
+                nf = (c[1] - c[0]).cross(c[2] - c[0]);
+                if (forward) maps.clear();
+                for (const size_t i : on) {
+                    const Vector3dd p = point_dd(c, pts[i].bary, lo[i]);
+                    const Eigen::Vector3d pd = to_double(p);
+                    // The candidate the doubles rank best, then those with no area in doubles (a
+                    // face of the insertion 1e-18 wide): the first that holds the point in
+                    // double-double takes it. Should none, every candidate is tried, and the one
+                    // the point is least far out of takes it.
+                    order.clear();
+                    double top = -std::numeric_limits<double>::infinity();
+                    uint64_t top_g = kNone;
                     for (const uint64_t g : candidates[f]) {
-                        const Eigen::Vector3d l = barycentric3(p, to[g]);
-                        if (std::isfinite(l.minCoeff()) && l.minCoeff() > best) {
-                            best = l.minCoeff();
+                        const double m = barycentric3(pd, to[g]).minCoeff();
+                        if (!std::isfinite(m)) {
+                            order.push_back(g); // thin in doubles: always tried
+                        } else if (m > top || top_g == kNone) {
+                            top = m;
+                            top_g = g;
+                        }
+                    }
+                    if (top_g != kNone) order.insert(order.begin(), top_g);
+                    dd best(-std::numeric_limits<double>::infinity());
+                    uint64_t best_g = candidates[f].front();
+                    Vector3dd best_l(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+                    const auto consider = [&](const uint64_t g) {
+                        const BarycentricDD& bg = map_of(g);
+                        if (!bg.finite) return;
+                        const Vector3dd l = bg(p);
+                        const dd m = min_coeff(l);
+                        if (isfinite(m) && m > best) {
+                            best = m;
                             best_g = g;
                             best_l = l;
                         }
+                    };
+                    for (const uint64_t g : order) {
+                        consider(g);
+                        if (best >= dd(0.)) break;
                     }
-                    if (!(best >= -1e-9)) ++w.unlocated;
-                    best_l = best_l.cwiseMax(0.);
-                    best_l = best_l.sum() > 0 ? Eigen::Vector3d(best_l / best_l.sum())
-                                              : Eigen::Vector3d(1. / 3, 1. / 3, 1. / 3);
+                    if (!(best >= dd(0.))) {
+                        for (const uint64_t g : candidates[f]) consider(g);
+                    }
+                    if (!(best.hi >= -1e-9)) ++w.unlocated;
+                    // Clamped onto the face (only a point outside every candidate is moved).
+                    dd sum(0.);
+                    for (int k = 0; k < 3; ++k) {
+                        best_l[k] = wmtk::max(best_l[k], dd(0.));
+                        sum += best_l[k];
+                    }
+                    if (sum.hi > 0) {
+                        for (int k = 0; k < 3; ++k) best_l[k] /= sum;
+                    } else {
+                        best_l = Vector3dd(dd(1. / 3), dd(1. / 3), dd(1. / 3));
+                    }
                     // The point keeps its place in space: coordinates after, to space, to
                     // coordinates before.
                     Eigen::Matrix3d after;
                     for (int k = 0; k < 3; ++k) after.col(k) = to[best_g][k];
-                    K[i] = K[i] * barycentric_gradient(c) * after;
-                    pts[i] = {best_g, best_l};
-                    lo[i].setZero();
+                    K[i] = K[i] * Gc * after;
+                    pts[i] = {best_g, hi_of(best_l)};
+                    lo[i] = lo_of(best_l);
                     computed[i] = 1;
                     moved[best_g].push_back(i);
                 }
@@ -2346,59 +2894,140 @@ std::vector<std::vector<SurfaceCurve>> SurfaceMap::map_curves_once(
         landed.clear();
         if (s.kind == EditKind::embed) {
             // A segment keeps its place in space: it is walked over the faces lying on its face,
-            // laid out in that face's plane.
+            // in double-double along the input triangle's normal (matching map_raw) so 1e-18
+            // slivers and oppositely-oriented cut faces are preserved.
             const Embedding& em = s.embedding;
             const auto& from = forward ? em.before : em.after;
+            const auto& from_lo = forward ? em.before_lo : em.after_lo;
             const auto& to = forward ? em.after : em.before;
+            const auto& to_lo = forward ? em.after_lo : em.before_lo;
             const auto& candidates = forward ? em.to_after : em.to_before;
+            const auto seg_point_dd =
+                [](const TriangleDD& t, const SurfaceSegment& seg, const int k) -> Vector3dd {
+                // Between cell steps a segment's barycentric coordinates can be homogeneous
+                // (scaled by a power of two, sum != 1): normalize them in double-double before
+                // forming the affine combination of the triangle's corners.
+                Vector3dd w(dd(seg.bary[k][0]), dd(seg.bary[k][1]), dd(seg.bary[k][2]));
+                if (seg.tail) {
+                    for (const Eigen::Vector3d& term : (*seg.tail)[k]) {
+                        for (int c = 0; c < 3; ++c) w[c] += dd(term[c]);
+                    }
+                }
+                const dd s = w[0] + w[1] + w[2];
+                if (s.hi > 0) {
+                    for (int c = 0; c < 3; ++c) w[c] /= s;
+                }
+                Vector3dd p = Vector3dd::Constant(dd(0.));
+                for (int c = 0; c < 3; ++c) {
+                    for (int d = 0; d < 3; ++d) p[d] += w[c] * t[c][d];
+                }
+                return p;
+            };
+            const auto make_segment =
+                [](const uint64_t face, const Vector3dd& l0, const Vector3dd& l1) {
+                    SurfaceSegment seg;
+                    seg.face = face;
+                    seg.bary[0] = hi_of(l0);
+                    seg.bary[1] = hi_of(l1);
+                    const Eigen::Vector3d lo0 = lo_of(l0), lo1 = lo_of(l1);
+                    if ((lo0.array() != 0).any() || (lo1.array() != 0).any()) {
+                        auto tail = std::make_shared<std::array<BaryTail, 2>>();
+                        if ((lo0.array() != 0).any()) (*tail)[0].push_back(lo0);
+                        if ((lo1.array() != 0).any()) (*tail)[1].push_back(lo1);
+                        seg.tail = std::move(tail);
+                    }
+                    return seg;
+                };
             for (auto& [f, on] : on_face) {
                 if (f >= candidates.size() || candidates[f].empty()) {
                     for (const size_t id : on) drop(id);
                     continue;
                 }
-                const auto& c = from[f];
-                const Eigen::Vector3d x = (c[1] - c[0]).normalized();
-                const Eigen::Vector3d n = (c[1] - c[0]).cross(c[2] - c[0]).normalized();
-                const Eigen::Vector3d y = n.cross(x);
-                const auto flat = [&](const Eigen::Vector3d& p) {
-                    return Eigen::Vector2d((p - c[0]).dot(x), (p - c[0]).dot(y));
-                };
-                std::vector<Triangle2> tris;
-                std::vector<uint64_t> faces;
-                for (const uint64_t g : candidates[f]) {
-                    const Triangle2 t = {{flat(to[g][0]), flat(to[g][1]), flat(to[g][2])}};
-                    if (!positive(t[0], t[1], t[2])) continue;
-                    tris.push_back(t);
-                    faces.push_back(g);
+                const TriangleDD c = triangle_dd(from, from_lo, f);
+                const Vector3dd nf = (c[1] - c[0]).cross(c[2] - c[0]);
+
+                // Single candidate (the common backward case from an insertion face, including a
+                // 1e-18 sliver, onto its parent input triangle): map endpoints directly without
+                // ever needing from[f]'s normal.
+                if (candidates[f].size() == 1) {
+                    const uint64_t g = candidates[f].front();
+                    const BarycentricDD bg(triangle_dd(to, to_lo, g), forward ? &nf : nullptr);
+                    if (!bg.finite) {
+                        for (const size_t id : on) drop(id);
+                        continue;
+                    }
+                    for (const size_t id : on) {
+                        const SurfaceSegment& seg = links[id].s;
+                        const Vector3dd p0 = seg_point_dd(c, seg, 0);
+                        const Vector3dd p1 = seg_point_dd(c, seg, 1);
+                        const Vector3dd l0 = clamp_bary_dd(bg(p0));
+                        const Vector3dd l1 = clamp_bary_dd(bg(p1));
+                        replace(id, {make_segment(g, l0, l1)});
+                    }
+                    continue;
                 }
-                const auto end = [&](const Eigen::Vector3d& b) -> std::optional<WalkPoint> {
-                    const Eigen::Vector3d p = b[0] * c[0] + b[1] * c[1] + b[2] * c[2];
-                    double best = -std::numeric_limits<double>::infinity();
-                    std::optional<WalkPoint> at;
-                    for (size_t k = 0; k < faces.size(); ++k) {
-                        const Eigen::Vector3d l = barycentric3(p, to[faces[k]]);
-                        if (std::isfinite(l.minCoeff()) && l.minCoeff() > best) {
-                            best = l.minCoeff();
-                            at = WalkPoint{k, l};
+
+                // Multi-candidate embed: project candidates into the 2D barycentric frame of the
+                // projection plane (forward: input face c; backward: c if non-degenerate in DD,
+                // else the first non-degenerate candidate) and walk in exact DD orient2d.
+                BarycentricDD proj(c);
+                if (!proj.finite) {
+                    for (const uint64_t g : candidates[f]) {
+                        const BarycentricDD cand(triangle_dd(to, to_lo, g));
+                        if (cand.finite) {
+                            proj = cand;
+                            break;
                         }
                     }
-                    if (at) {
-                        at->bary = at->bary.cwiseMax(0.);
-                        at->bary /= at->bary.sum();
+                }
+                if (!proj.finite) {
+                    for (const size_t id : on) drop(id);
+                    continue;
+                }
+                EmbedMeshDD mesh;
+                for (const uint64_t g : candidates[f]) {
+                    const TriangleDD tg = triangle_dd(to, to_lo, g);
+                    EmbedMeshDD::Tri2DD u;
+                    for (int m = 0; m < 3; ++m) {
+                        const Vector3dd b = proj(tg[m]);
+                        u[m] = Vector2dd(b[1], b[2]);
                     }
-                    return at;
-                };
+                    const auto ori = utils::predicates::orient2d(u[0], u[1], u[2]);
+                    if (ori == utils::predicates::Orientation::COLLINEAR) continue;
+                    const bool is_flipped = ori == utils::predicates::Orientation::NEGATIVE;
+                    if (is_flipped) std::swap(u[1], u[2]);
+                    mesh.tris.push_back(u);
+                    mesh.faces.push_back(g);
+                    mesh.flipped.push_back(uint8_t(is_flipped));
+                    mesh.maps.emplace_back(tg, forward ? &nf : nullptr);
+                }
+                mesh.build_adjacency();
+
                 for (const size_t id : on) {
                     const SurfaceSegment seg = links[id].s;
-                    const auto a = end(seg.bary[0]), b = end(seg.bary[1]);
-                    const auto walked = a && b ? walk_segment(tris, *a, *b) : std::nullopt;
+                    const Vector3dd p0 = seg_point_dd(c, seg, 0);
+                    const Vector3dd p1 = seg_point_dd(c, seg, 1);
+                    const Vector3dd b0 = proj(p0), b1 = proj(p1);
+                    const Vector2dd q0(b0[1], b0[2]), q1(b1[1], b1[2]);
+                    const auto a = mesh.locate(p0, q0), b = mesh.locate(p1, q1);
+                    const auto walked =
+                        a && b ? mesh.walk(a->first, a->second, b->first, b->second) : std::nullopt;
                     if (!walked) {
                         drop(id);
                         continue;
                     }
                     std::vector<SurfaceSegment> pieces;
-                    for (const WalkPiece& p : *walked) pieces.push_back({faces[p.tri], p.bary});
-                    if (pieces.empty()) pieces.push_back({faces[a->tri], {a->bary, a->bary}});
+                    pieces.reserve(walked->size());
+                    for (const auto& pc : *walked) {
+                        pieces.push_back(make_segment(
+                            mesh.faces[pc.tri],
+                            mesh.unflip(pc.tri, pc.l0),
+                            mesh.unflip(pc.tri, pc.l1)));
+                    }
+                    if (pieces.empty()) {
+                        const Vector3dd lu = mesh.unflip(a->first, a->second);
+                        pieces.push_back(make_segment(mesh.faces[a->first], lu, lu));
+                    }
                     replace(id, pieces);
                 }
             }
