@@ -365,6 +365,9 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
         const size_t v2 = e.switch_vertex(*this).vid(*this);
         const LabelIds labels = tag_label_set(keys);
         for (const size_t v : {v1, v2}) m_vertex_extra[v].m_boundary_labels.merge(labels);
+        // ... and the edge's own, which hold it (surface_envelope_for_edge()): the operations
+        // carry them with the rest of its attributes, as 3D's face labels (assign_face_labels()).
+        set_held_labels(m_edge_attribute[eid], labels);
         for (const int64_t t : keys) buckets[t].emplace_back(int(v1), int(v2));
     }
 

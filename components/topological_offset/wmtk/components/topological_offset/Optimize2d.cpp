@@ -669,8 +669,8 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
     m_vertex_extra[v_id].m_is_on_region =
         e.m_is_surface_fs && e.m_surface_class != OFFSET_SURFACE_CLASS;
     // Assigned, not OR'd -- v_id may be a recycled slot carrying a dead vertex's bits. The bits
-    // are the endpoints' mask AND, captured in split_edge_before(); the class gate right above is
-    // what keeps a chord's midpoint maskless, and the mask is inert on a vertex with no region.
+    // are the split edge's own labels, captured in split_edge_before(); the class gate right above
+    // keeps a chord's midpoint maskless, and the mask is inert on a vertex with no region.
     m_vertex_extra[v_id].m_boundary_labels =
         m_vertex_extra[v_id].m_is_on_region ? c.edge_labels : LabelIds{};
 
@@ -1287,7 +1287,7 @@ void TopoOffsetTriMesh::audit_surface_containment(const std::string& when) const
         // so no attribute slot is mid-write. Classifying by region labels instead repeats the
         // endpoint-AND over-claim and files offset edges under "region".
         const bool is_offset = edge_is_offset(eid);
-        const LabelIds labels = is_offset ? LabelIds{} : edge_boundary_labels(vids);
+        const LabelIds labels = is_offset ? LabelIds{} : held_labels(m_edge_attribute[eid]);
         if (is_offset)
             ++n_offset_class;
         else if (!labels.none())
@@ -1427,8 +1427,8 @@ void TopoOffsetTriMesh::audit_surface_containment(const std::string& when) const
 void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) const
 {
     // Two counts, one invariant and one expectation. The invariant is on the stored labels: every
-    // tracked region edge must dispatch to an envelope, so edge_boundary_labels() of its
-    // endpoints -- the expression surface_envelope_for_edge() uses -- must be non-empty, and an
+    // tracked region edge must dispatch to an envelope, so its own labels (held_labels()) -- what
+    // surface_envelope_for_edge() uses -- must be non-empty, and an
     // empty set is a propagation hole. The expectation is that the LIVE labels go quiet: the band
     // replaces the tags of every face it grows through, which is why the labels must be
     // propagated, not rederived.
@@ -1442,7 +1442,7 @@ void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) con
         if (!e.switch_face(*this)) ++n_wall;
         if (edge_face_boundary_labels(e).none()) ++n_live_dead;
         const size_t va = e.vid(*this), vb = e.switch_vertex(*this).vid(*this);
-        if (!edge_boundary_labels({va, vb}).none()) continue;
+        if (!held_labels(m_edge_attribute[eid]).none()) continue;
         // A quiet edge bounds nothing any more: the band retagged both its sides, so there is no
         // boundary left to hold and a zero mask on it is moot, not a violation.
         if (edge_face_boundary_labels(e).none()) continue;
@@ -1542,7 +1542,7 @@ void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) con
     if (n_unmasked > 0) {
         logger().warn(
             "\t[envelope health @ {}] {} of {} tracked region-boundary edges ({:.1f}%) are "
-            "contained by NOTHING: their endpoints' stored masks AND to zero, so "
+            "contained by NOTHING: they carry no label, so "
             "surface_envelope_for_edge() has no envelope to hold them to: a propagation hole.",
             when,
             n_unmasked,
