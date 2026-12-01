@@ -79,11 +79,6 @@ $(function() {
   <div class="headertitle"><div class="title">wmtk::components::topological_offset::TopoOffsetTetMesh::VtuFrame Struct Reference</div></div>
 </div><!--header-->
 <div class="contents">
-
-<p>Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag.  
- <a href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_vtu_frame.html#details">More...</a></p>
-
-<p><code>#include &lt;<a class="el" href="_topo_offset_tet_mesh_8h_source.html">TopoOffsetTetMesh.h</a>&gt;</code></p>
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
@@ -105,6 +100,9 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>F_off</b></td></t
 <tr class="memitem:a0364ed8aa351e0492e32f36dc4a285e0" id="r_a0364ed8aa351e0492e32f36dc4a285e0"><td class="memItemLeft" align="right" valign="top"><a id="a0364ed8aa351e0492e32f36dc4a285e0" name="a0364ed8aa351e0492e32f36dc4a285e0"></a>
 MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>E</b></td></tr>
 <tr class="separator:a0364ed8aa351e0492e32f36dc4a285e0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a881d855045b97bd793aa40c52716b9c9" id="r_a881d855045b97bd793aa40c52716b9c9"><td class="memItemLeft" align="right" valign="top"><a id="a881d855045b97bd793aa40c52716b9c9" name="a881d855045b97bd793aa40c52716b9c9"></a>
+VectorXd&#160;</td><td class="memItemRight" valign="bottom"><b>held_by</b></td></tr>
+<tr class="separator:a881d855045b97bd793aa40c52716b9c9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a08886ed4057bccf8244a50615085d5ae" id="r_a08886ed4057bccf8244a50615085d5ae"><td class="memItemLeft" align="right" valign="top"><a id="a08886ed4057bccf8244a50615085d5ae" name="a08886ed4057bccf8244a50615085d5ae"></a>
 VectorXd&#160;</td><td class="memItemRight" valign="bottom"><b>amips</b></td></tr>
 <tr class="separator:a08886ed4057bccf8244a50615085d5ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -208,9 +206,7 @@ VectorXd&#160;</td><td class="memItemRight" valign="bottom"><b>s_face</b></td></
 VectorXd&#160;</td><td class="memItemRight" valign="bottom"><b>s_point</b></td></tr>
 <tr class="separator:a25a2ab0c3d1878032077aeaf8b7b1ca4"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
-<a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_topo_offset_tet_mesh_8h_source.html">TopoOffsetTetMesh.h</a></li>
 </ul>
 </div><!-- contents -->

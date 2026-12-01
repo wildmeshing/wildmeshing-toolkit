@@ -111,6 +111,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_is_on_region</b> = 
 <tr class="separator:a764f7be80c160a2e04bd511e835a165e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abdaefaa15d22a786870d69afc35022d2" id="r_abdaefaa15d22a786870d69afc35022d2"><td class="memItemLeft" align="right" valign="top">uint32_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html#abdaefaa15d22a786870d69afc35022d2">m_born_epoch</a> = 0</td></tr>
 <tr class="separator:abdaefaa15d22a786870d69afc35022d2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aba36e338666c88ca9e40da319dc6ddb2" id="r_aba36e338666c88ca9e40da319dc6ddb2"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html#aba36e338666c88ca9e40da319dc6ddb2">m_growth_split_point</a> = false</td></tr>
+<tr class="separator:aba36e338666c88ca9e40da319dc6ddb2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Per-vertex data the shared 2D optimizer knows nothing about. </p>
@@ -190,6 +192,21 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_is_on_region</b> = 
       </table>
 </div><div class="memdoc">
 <p>The input-complex vertex this offset vertex was split off from by marching_tris(): the marched edge's endpoint on the complex. -1 for every vertex the march did not make. Written into the output .msh by save_offset_correspondence; not maintained by the optimization. The 3D twin is <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#a076486a398d36991eb95b48c78435d26">VertexExtra::m_corr_input_vid</a>. </p>
+
+</div>
+</div>
+<a id="aba36e338666c88ca9e40da319dc6ddb2" name="aba36e338666c88ca9e40da319dc6ddb2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aba36e338666c88ca9e40da319dc6ddb2">&#9670;&#160;</a></span>m_growth_split_point</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::VertexExtra2d::m_growth_split_point = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Placed by a label growth split (growth_splits()): at the level set to the last double, so never split again. Read by growth only. As 3D. </p>
 
 </div>
 </div>

@@ -109,6 +109,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_is_on_region</b> = 
 <tr class="separator:a3f9ecca2703424e40ed700803dd61398"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3376f4ffa03654803d0315b16ce9a3b4" id="r_a3376f4ffa03654803d0315b16ce9a3b4"><td class="memItemLeft" align="right" valign="top">uint32_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#a3376f4ffa03654803d0315b16ce9a3b4">m_born_epoch</a> = 0</td></tr>
 <tr class="separator:a3376f4ffa03654803d0315b16ce9a3b4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aeac38839ca7e96635e08d2650c617ec7" id="r_aeac38839ca7e96635e08d2650c617ec7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#aeac38839ca7e96635e08d2650c617ec7">m_growth_split_point</a> = false</td></tr>
+<tr class="separator:aeac38839ca7e96635e08d2650c617ec7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad65c2d84a31f30aa547e32627afb2785" id="r_ad65c2d84a31f30aa547e32627afb2785"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ad65c2d84a31f30aa547e32627afb2785">m_front_change</a> = 0.</td></tr>
 <tr class="separator:ad65c2d84a31f30aa547e32627afb2785"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af2e47dde1768630c621d0146894e1c0f" id="r_af2e47dde1768630c621d0146894e1c0f"><td class="memItemLeft" align="right" valign="top"><a id="af2e47dde1768630c621d0146894e1c0f" name="af2e47dde1768630c621d0146894e1c0f"></a>
@@ -176,6 +178,21 @@ int&#160;</td><td class="memItemRight" valign="bottom"><b>m_front_change_group</
       </table>
 </div><div class="memdoc">
 <p>How much the vertex's latest front solve changed its own error, |r(after) - r(before)| / front_conv_frac() (r = relative_residual()), in bars &ndash; 0 for a move that was refused and rolled back &ndash; and the operation group that solve ran in (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aeb83e425a7206b93729971f2fd98ed37">TopoOffsetTetMesh::m_smooth_group</a>; -1 = none yet). The debug frames' front_last_change. </p>
+
+</div>
+</div>
+<a id="aeac38839ca7e96635e08d2650c617ec7" name="aeac38839ca7e96635e08d2650c617ec7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aeac38839ca7e96635e08d2650c617ec7">&#9670;&#160;</a></span>m_growth_split_point</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::VertexExtra::m_growth_split_point = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Placed by a label growth split (growth_splits()): at the level set to the last double, so never split again. Read by growth only. </p>
 
 </div>
 </div>

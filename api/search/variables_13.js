@@ -16,6 +16,7 @@ var searchData=
   ['topology_13',['topology',['../structwmtk_1_1components_1_1tracking_1_1_curve_map_warnings.html#ad0296187654c11eb9fe65afa7fef0304',1,'wmtk::components::tracking::CurveMapWarnings']]],
   ['triangle_5fgroup_14',['triangle_group',['../structwmtk_1_1utils_1_1_embed_triangles_provenance.html#aac4b3b16d2f3921e1a95a208a1e22c64',1,'wmtk::utils::EmbedTrianglesProvenance']]],
   ['triangle_5finput_15',['triangle_input',['../structwmtk_1_1utils_1_1_embed_triangles_options.html#a359ae61a5905c24fb1e6fff1938297f5',1,'wmtk::utils::EmbedTrianglesOptions']]],
-  ['turn_16',['turn',['../structwmtk_1_1utils_1_1_orientation_repair.html#a9f78e95107b1e99290c52938db331ffb',1,'wmtk::utils::OrientationRepair']]],
-  ['two_5fstage_17',['two_stage',['../structwmtk_1_1optimization_1_1_smooth_vertex_options.html#adc4ff773ab354c4a2496e67fb7341cde',1,'wmtk::optimization::SmoothVertexOptions']]]
+  ['tris_16',['tris',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_held_patch.html#abd2e92c7b8f38015d7cf44e59d220c14',1,'wmtk::components::topological_offset::TopoOffsetTetMesh::HeldPatch']]],
+  ['turn_17',['turn',['../structwmtk_1_1utils_1_1_orientation_repair.html#a9f78e95107b1e99290c52938db331ffb',1,'wmtk::utils::OrientationRepair']]],
+  ['two_5fstage_18',['two_stage',['../structwmtk_1_1optimization_1_1_smooth_vertex_options.html#adc4ff773ab354c4a2496e67fb7341cde',1,'wmtk::optimization::SmoothVertexOptions']]]
 ];
