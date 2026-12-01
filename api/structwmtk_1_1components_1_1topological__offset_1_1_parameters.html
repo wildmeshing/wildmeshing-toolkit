@@ -133,9 +133,7 @@ Public Attributes</h2></td></tr>
 <tr class="memitem:a72b203af970e63068f528bd797f0da94" id="r_a72b203af970e63068f528bd797f0da94"><td class="memItemLeft" align="right" valign="top"><a id="a72b203af970e63068f528bd797f0da94" name="a72b203af970e63068f528bd797f0da94"></a>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters_1_1_offset.html">Offset</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>offsets</b></td></tr>
 <tr class="separator:a72b203af970e63068f528bd797f0da94"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:abcc63869fafbc1211292929c88d641e3" id="r_abcc63869fafbc1211292929c88d641e3"><td class="memItemLeft" align="right" valign="top"><a id="abcc63869fafbc1211292929c88d641e3" name="abcc63869fafbc1211292929c88d641e3"></a>
-std::set&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>offset_output_tag</b></td></tr>
-<tr class="memdesc:abcc63869fafbc1211292929c88d641e3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Every entry's output_tags: the tags the run adds to the mesh (init_from_image()). <br /></td></tr>
+<tr class="memitem:abcc63869fafbc1211292929c88d641e3" id="r_abcc63869fafbc1211292929c88d641e3"><td class="memItemLeft" align="right" valign="top">std::set&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#abcc63869fafbc1211292929c88d641e3">offset_output_tag</a></td></tr>
 <tr class="separator:abcc63869fafbc1211292929c88d641e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abf8e4ae87faf97f36ab79e2dee64a397" id="r_abf8e4ae87faf97f36ab79e2dee64a397"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#abf8e4ae87faf97f36ab79e2dee64a397">protected_tags</a></td></tr>
 <tr class="separator:abf8e4ae87faf97f36ab79e2dee64a397"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -876,6 +874,21 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
       </table>
 </div><div class="memdoc">
 <p>The weight w of AMIPS in the per-cell energy: the energy's AMIPS term, in 3D (w / stop_energy^3) vol AMIPS^3 (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaea0c67f3cf1b4322dbd4ef1b1b691a4">TopoOffsetTetMesh::cell_energy()</a>), in 2D (w / stop_energy^3) area AMIPS^3 (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a70056db5d3f021dccebe1c97d6abb2dd" title="One face&#39;s energy from its corners, its AMIPS and its band label; see tri_energy().">TopoOffsetTriMesh::cell_energy()</a>). See the spec. </p>
+
+</div>
+</div>
+<a id="abcc63869fafbc1211292929c88d641e3" name="abcc63869fafbc1211292929c88d641e3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abcc63869fafbc1211292929c88d641e3">&#9670;&#160;</a></span>offset_output_tag</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::set&lt;std::string&gt; wmtk::components::topological_offset::Parameters::offset_output_tag</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Every entry's output_tags but ambient, the mesh's tag 0 already: the tags the run adds to the mesh (init_from_image()). </p>
 
 </div>
 </div>

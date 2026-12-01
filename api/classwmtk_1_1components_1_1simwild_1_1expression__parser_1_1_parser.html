@@ -83,9 +83,9 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-methods" name="pub-methods"></a>
 Public Member Functions</h2></td></tr>
-<tr class="memitem:a27f77ed4e0ebde1bda8c653688b6939e" id="r_a27f77ed4e0ebde1bda8c653688b6939e"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_parser.html#a27f77ed4e0ebde1bda8c653688b6939e">Parser</a> (const std::string &amp;input, const std::map&lt; std::string, int64_t &gt; &amp;tag_name_to_id)</td></tr>
-<tr class="memdesc:a27f77ed4e0ebde1bda8c653688b6939e"><td class="mdescLeft">&#160;</td><td class="mdescRight">Constructs a new <a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_parser.html">Parser</a> object.  <br /></td></tr>
-<tr class="separator:a27f77ed4e0ebde1bda8c653688b6939e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab0e73520b678198002d489d72489c5e3" id="r_ab0e73520b678198002d489d72489c5e3"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_parser.html#ab0e73520b678198002d489d72489c5e3">Parser</a> (const std::string &amp;input, const std::map&lt; std::string, int64_t &gt; &amp;tag_name_to_id, const std::set&lt; int64_t &gt; &amp;overlay_ids={})</td></tr>
+<tr class="memdesc:ab0e73520b678198002d489d72489c5e3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Constructs a new <a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_parser.html">Parser</a> object.  <br /></td></tr>
+<tr class="separator:ab0e73520b678198002d489d72489c5e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaba02e4fb4af504d54d6699913fa17b4" id="r_aaba02e4fb4af504d54d6699913fa17b4"><td class="memItemLeft" align="right" valign="top">ExpressionPtr&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_parser.html#aaba02e4fb4af504d54d6699913fa17b4">parse</a> ()</td></tr>
 <tr class="memdesc:aaba02e4fb4af504d54d6699913fa17b4"><td class="mdescLeft">&#160;</td><td class="mdescRight">Parses the input string into a boolean expression tree.  <br /></td></tr>
 <tr class="separator:aaba02e4fb4af504d54d6699913fa17b4"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -123,10 +123,13 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_pos</b> = 0</td><
 <tr class="memitem:a16f4c2583d8537e1eec31b656b9eb80a" id="r_a16f4c2583d8537e1eec31b656b9eb80a"><td class="memItemLeft" align="right" valign="top"><a id="a16f4c2583d8537e1eec31b656b9eb80a" name="a16f4c2583d8537e1eec31b656b9eb80a"></a>
 std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_name_to_id</b></td></tr>
 <tr class="separator:a16f4c2583d8537e1eec31b656b9eb80a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a11e3d7c1e7309a1e29bda38caec07117" id="r_a11e3d7c1e7309a1e29bda38caec07117"><td class="memItemLeft" align="right" valign="top"><a id="a11e3d7c1e7309a1e29bda38caec07117" name="a11e3d7c1e7309a1e29bda38caec07117"></a>
+std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_overlay_ids</b></td></tr>
+<tr class="separator:a11e3d7c1e7309a1e29bda38caec07117"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <h2 class="groupheader">Constructor &amp; Destructor Documentation</h2>
-<a id="a27f77ed4e0ebde1bda8c653688b6939e" name="a27f77ed4e0ebde1bda8c653688b6939e"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a27f77ed4e0ebde1bda8c653688b6939e">&#9670;&#160;</a></span>Parser()</h2>
+<a id="ab0e73520b678198002d489d72489c5e3" name="ab0e73520b678198002d489d72489c5e3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab0e73520b678198002d489d72489c5e3">&#9670;&#160;</a></span>Parser()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -144,7 +147,13 @@ std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const std::map&lt; std::string, int64_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>tag_name_to_id</em>&#160;</td>
+          <td class="paramname"><em>tag_name_to_id</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::set&lt; int64_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>overlay_ids</em> = <code>{}</code>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -164,6 +173,7 @@ std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign
   <table class="params">
     <tr><td class="paramname">input</td><td>The input string containing the expression to parse. </td></tr>
     <tr><td class="paramname">tag_name_to_id</td><td>A map from tag names to their respective IDs. </td></tr>
+    <tr><td class="paramname">overlay_ids</td><td>The overlay tags, which a background cell may carry (<a class="el" href="classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_ambient_expr.html">AmbientExpr</a>). </td></tr>
   </table>
   </dd>
 </dl>

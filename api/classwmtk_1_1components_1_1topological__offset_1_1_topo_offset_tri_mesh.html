@@ -228,6 +228,10 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a1572d6d4ef0342c68ab83893f55e73d9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a456780980cfc225aeaab94089d43f80f" id="r_a456780980cfc225aeaab94089d43f80f"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a456780980cfc225aeaab94089d43f80f">band_face_entry</a> (size_t fid) const</td></tr>
 <tr class="separator:a456780980cfc225aeaab94089d43f80f"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adfe6d7872387197dbfe09e5144946702" id="r_adfe6d7872387197dbfe09e5144946702"><td class="memItemLeft" align="right" valign="top">CellTag&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adfe6d7872387197dbfe09e5144946702">without_overlays</a> (CellTag tags) const</td></tr>
+<tr class="separator:adfe6d7872387197dbfe09e5144946702"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9be41b1301fda932001d87fbaccc399e" id="r_a9be41b1301fda932001d87fbaccc399e"><td class="memItemLeft" align="right" valign="top">CellTag&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a9be41b1301fda932001d87fbaccc399e">with_overlays_of</a> (CellTag tags, const CellTag &amp;own) const</td></tr>
+<tr class="separator:a9be41b1301fda932001d87fbaccc399e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abfcd2061d0200021a1ce3dd4b8dc9003" id="r_abfcd2061d0200021a1ce3dd4b8dc9003"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#abfcd2061d0200021a1ce3dd4b8dc9003">edge_on_input_complex</a> (const std::array&lt; size_t, 2 &gt; &amp;vids) const</td></tr>
 <tr class="separator:abfcd2061d0200021a1ce3dd4b8dc9003"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a125168256e0dcacbeb7c0a0c69d29060" id="r_a125168256e0dcacbeb7c0a0c69d29060"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a125168256e0dcacbeb7c0a0c69d29060">band_edge_on_in_complex</a> (const size_t band, const size_t other, const std::array&lt; size_t, 2 &gt; &amp;vids) const</td></tr>
@@ -617,15 +621,22 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>log_smooth_trace</b> 
 <tr class="separator:a40d67f1fe90a9569208b3fb6a4256b1e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1d48c8f7877d6696c213e3de588db9fe" id="r_a1d48c8f7877d6696c213e3de588db9fe"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1d48c8f7877d6696c213e3de588db9fe">edge_boundary_labels</a> (const std::array&lt; size_t, 2 &gt; &amp;vids) const</td></tr>
 <tr class="separator:a1d48c8f7877d6696c213e3de588db9fe"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adf03d3ad0fd4183c5fd582fab3173771" id="r_adf03d3ad0fd4183c5fd582fab3173771"><td class="memItemLeft" align="right" valign="top"><a id="adf03d3ad0fd4183c5fd582fab3173771" name="adf03d3ad0fd4183c5fd582fab3173771"></a>
+<a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><b>held_labels</b> (const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a> &amp;attr) const</td></tr>
+<tr class="memdesc:adf03d3ad0fd4183c5fd582fab3173771"><td class="mdescLeft">&#160;</td><td class="mdescRight">The boundaries a tracked edge lies on, its labels (m_tag_label's): stored in its input set past the edge tags' bits, label l as bit m_edge_tag_names.size() + l, as simwild stores its region labels (io::collect_input_set_tags() writes only the names' bits). Written once, at load (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ae826b53f82295856f8a48c6ac4e2e609" title="Build every region-class tube and every vertex&#39;s boundary mask from the mesh as it stands: one exact ...">build_boundary_envelopes()</a>), and carried by the operations with the rest of the attributes: a split's halves copy them, a collapse merging two edges unites them &ndash; as 3D's face labels (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac201fb46150e9c4b66ccdb2496f74650">TopoOffsetTetMesh::assign_face_labels()</a>). What holds the edge (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a>) and what a split's midpoint lies on. Not the endpoints' intersection (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1d48c8f7877d6696c213e3de588db9fe">edge_boundary_labels()</a>), which over-claims between two junctions sharing a label the edge between them does not lie along. <br /></td></tr>
+<tr class="separator:adf03d3ad0fd4183c5fd582fab3173771"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a44addbcf27fb2458868e55a73f9d64a8" id="r_a44addbcf27fb2458868e55a73f9d64a8"><td class="memItemLeft" align="right" valign="top"><a id="a44addbcf27fb2458868e55a73f9d64a8" name="a44addbcf27fb2458868e55a73f9d64a8"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>set_held_labels</b> (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a> &amp;attr, const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;labels) const</td></tr>
+<tr class="separator:a44addbcf27fb2458868e55a73f9d64a8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a82f73ec66c526c9b6479b741747645d0" id="r_a82f73ec66c526c9b6479b741747645d0"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82f73ec66c526c9b6479b741747645d0">edge_face_boundary_labels</a> (const <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> &amp;e) const</td></tr>
 <tr class="memdesc:a82f73ec66c526c9b6479b741747645d0"><td class="mdescLeft">&#160;</td><td class="mdescRight">Diagnostic only: which tag boundaries the incident faces say this edge lies on right now &ndash; the same symmetric difference <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adcf5a59758fd47fda26157e9bcb0dc90" title="Classify every region boundary, build the per-tag containment envelopes, and tag the domain wall – on...">init_surfaces_and_boundaries()</a> classified by.  <br /></td></tr>
 <tr class="separator:a82f73ec66c526c9b6479b741747645d0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a36abd2506a3636abb71af79f01898605" id="r_a36abd2506a3636abb71af79f01898605"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a36abd2506a3636abb71af79f01898605">envelope_for_labels</a> (const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;labels) const</td></tr>
 <tr class="memdesc:a36abd2506a3636abb71af79f01898605"><td class="mdescLeft">&#160;</td><td class="mdescRight">The envelope a simplex with these boundary labels is contained in, or null.  <br /></td></tr>
 <tr class="separator:a36abd2506a3636abb71af79f01898605"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a82d475052c6b723f631b881f0d57bc86" id="r_a82d475052c6b723f631b881f0d57bc86"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86">surface_envelope_for_edge</a> (const std::array&lt; size_t, 2 &gt; &amp;vids, const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a> &amp;) const override</td></tr>
-<tr class="memdesc:a82d475052c6b723f631b881f0d57bc86"><td class="mdescLeft">&#160;</td><td class="mdescRight">Class-0 segments &ndash; every region boundary, the input complex and the domain wall included &ndash; carry a containment requirement, and so does the offset boundary in the frozen-front final pass: m_offset_envelope holds it where the loop left it (see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1531a7e72a301e719d0f912ea00423a8" title="The containment a simplex with these region labels, on/off the offset front, must satisfy – the inter...">containment_for()</a>).  <br /></td></tr>
-<tr class="separator:a82d475052c6b723f631b881f0d57bc86"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a10845078ffcf888276b366719fc690f3" id="r_a10845078ffcf888276b366719fc690f3"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3">surface_envelope_for_edge</a> (const std::array&lt; size_t, 2 &gt; &amp;vids, const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a> &amp;attr) const override</td></tr>
+<tr class="memdesc:a10845078ffcf888276b366719fc690f3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Class-0 segments &ndash; every region boundary, the input complex and the domain wall included &ndash; carry a containment requirement, and so does the offset boundary in the frozen-front final pass: m_offset_envelope holds it where the loop left it (see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1531a7e72a301e719d0f912ea00423a8" title="The containment a simplex with these region labels, on/off the offset front, must satisfy – the inter...">containment_for()</a>).  <br /></td></tr>
+<tr class="separator:a10845078ffcf888276b366719fc690f3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af7d24138d8269113c17e05dfd65e817f" id="r_af7d24138d8269113c17e05dfd65e817f"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#af7d24138d8269113c17e05dfd65e817f">smoothing_energy_envelope</a> (const size_t vid) const override</td></tr>
 <tr class="memdesc:af7d24138d8269113c17e05dfd65e817f"><td class="mdescLeft">&#160;</td><td class="mdescRight">The offset boundary is the one tracked surface with no envelope, in either role.  <br /></td></tr>
 <tr class="separator:af7d24138d8269113c17e05dfd65e817f"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -783,6 +794,12 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>write_debug_frame</b>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>ambient_assert</b> ()</td></tr>
 <tr class="memdesc:ae5d6e6ce51a4fed24491a9078509db62"><td class="mdescLeft">&#160;</td><td class="mdescRight">ensure ambient tag does not overlap any other tags in mesh. <br /></td></tr>
 <tr class="separator:ae5d6e6ce51a4fed24491a9078509db62"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a94f546c1864bcac2f7af1c418e9c3eea" id="r_a94f546c1864bcac2f7af1c418e9c3eea"><td class="memItemLeft" align="right" valign="top"><a id="a94f546c1864bcac2f7af1c418e9c3eea" name="a94f546c1864bcac2f7af1c418e9c3eea"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_body</b> (const CellTag &amp;tag) const</td></tr>
+<tr class="memdesc:a94f546c1864bcac2f7af1c418e9c3eea"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the tags hold a body: a tag but ambient (0) and the overlays. <br /></td></tr>
+<tr class="separator:a94f546c1864bcac2f7af1c418e9c3eea"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a33560f1389a1f65fd5c8b0b3eea850ca" id="r_a33560f1389a1f65fd5c8b0b3eea850ca"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a33560f1389a1f65fd5c8b0b3eea850ca">init_overlays</a> ()</td></tr>
+<tr class="separator:a33560f1389a1f65fd5c8b0b3eea850ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0c0888f13524e6cbc0b9f2a817ea4c0f" id="r_a0c0888f13524e6cbc0b9f2a817ea4c0f"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a0c0888f13524e6cbc0b9f2a817ea4c0f">label_input_complex</a> ()</td></tr>
 <tr class="separator:a0c0888f13524e6cbc0b9f2a817ea4c0f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4557f2c477ed2346a63bc90d37fc9639" id="r_a4557f2c477ed2346a63bc90d37fc9639"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a4557f2c477ed2346a63bc90d37fc9639">label_offset</a> (size_t k)</td></tr>
@@ -1593,9 +1610,8 @@ std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign
 <tr class="memitem:ac0f73ba36069e593db7710d581129bf3" id="r_ac0f73ba36069e593db7710d581129bf3"><td class="memItemLeft" align="right" valign="top"><a id="ac0f73ba36069e593db7710d581129bf3" name="ac0f73ba36069e593db7710d581129bf3"></a>
 std::map&lt; int64_t, std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_id_to_name</b></td></tr>
 <tr class="separator:ac0f73ba36069e593db7710d581129bf3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af73e84785ab5b77c05584e82517f516d" id="r_af73e84785ab5b77c05584e82517f516d"><td class="memItemLeft" align="right" valign="top"><a id="af73e84785ab5b77c05584e82517f516d" name="af73e84785ab5b77c05584e82517f516d"></a>
-CellTag&#160;</td><td class="memItemRight" valign="bottom"><b>m_offset_output_tag_ids</b></td></tr>
-<tr class="separator:af73e84785ab5b77c05584e82517f516d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad0a6d3c7d1bdf7704dd4f68d4640ebc3" id="r_ad0a6d3c7d1bdf7704dd4f68d4640ebc3"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad0a6d3c7d1bdf7704dd4f68d4640ebc3">m_overlay_tag_names</a></td></tr>
+<tr class="separator:ad0a6d3c7d1bdf7704dd4f68d4640ebc3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a032a76e0a71392a42194843ba478526e" id="r_a032a76e0a71392a42194843ba478526e"><td class="memItemLeft" align="right" valign="top"><a id="a032a76e0a71392a42194843ba478526e" name="a032a76e0a71392a42194843ba478526e"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_singlebody</b> = false</td></tr>
 <tr class="separator:a032a76e0a71392a42194843ba478526e"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1949,6 +1965,8 @@ std::map&lt; int64_t, std::string &gt;&#160;</td><td class="memItemRight" valign
 <tr class="memitem:aa7476624369fc5dc1c21ec0e657362a1 inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_aa7476624369fc5dc1c21ec0e657362a1"><td class="memItemLeft" align="right" valign="top">
 std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_name_to_id</b></td></tr>
 <tr class="separator:aa7476624369fc5dc1c21ec0e657362a1 inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae689b9901c207406effbfd4ef730a35c inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_ae689b9901c207406effbfd4ef730a35c"><td class="memItemLeft" align="right" valign="top">std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ae689b9901c207406effbfd4ef730a35c">m_overlay_tag_ids</a></td></tr>
+<tr class="separator:ae689b9901c207406effbfd4ef730a35c inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1a0058550dabe1c3b523068dd5918b73 inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh" id="r_a1a0058550dabe1c3b523068dd5918b73"><td class="memItemLeft" align="right" valign="top">
 std::shared_ptr&lt; const <a class="el" href="classwmtk_1_1_sizing_mesh.html">SizingMesh</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_sizing_mesh</b></td></tr>
 <tr class="memdesc:a1a0058550dabe1c3b523068dd5918b73 inherit pub_attribs_classwmtk_1_1_tri_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">A target edge length that varies over the plane (a component's sizing_mesh), or none. Set it with <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a112bd4a6cdb8b971374675e3bf971006" title="Takes sizing (a Planar SizingMesh) and sets the sizing scalar of the vertices it covers from it: appl...">set_sizing_mesh()</a>. Without one, nothing below runs. <br /></td></tr>
@@ -3286,7 +3304,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div><div class="memdoc">
 
 <p>The containment a simplex with these region labels, on/off the offset front, must satisfy &ndash; the intersection of everything that holds it, or null if nothing does. </p>
-<p>The single place the two containment families are composed. <code>region_labels</code> dispatches through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a36abd2506a3636abb71af79f01898605" title="The envelope a simplex with these boundary labels is contained in, or null.">envelope_for_labels()</a> (itself an intersection for several labels, which is what pins a junction to the junction); <code>on_offset</code> adds m_offset_envelope, in the frozen-front final pass only. Every operation's containment check reaches this through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a>, so in the final pass split, collapse and swap hold the offset boundary to its tube; in the loop they do not. The smoother asks with <code>on_offset</code> false (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa78128046e4640ca32bbf0d719172b0f">smoothing_containment_envelope()</a>): placing the front is what moves the offset boundary, and a tube around where it currently sits would cap how far it can travel. As in 3D. </p>
+<p>The single place the two containment families are composed. <code>region_labels</code> dispatches through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a36abd2506a3636abb71af79f01898605" title="The envelope a simplex with these boundary labels is contained in, or null.">envelope_for_labels()</a> (itself an intersection for several labels, which is what pins a junction to the junction); <code>on_offset</code> adds m_offset_envelope, in the frozen-front final pass only. Every operation's containment check reaches this through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a>, so in the final pass split, collapse and swap hold the offset boundary to its tube; in the loop they do not. The smoother asks with <code>on_offset</code> false (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa78128046e4640ca32bbf0d719172b0f">smoothing_containment_envelope()</a>): placing the front is what moves the offset boundary, and a tube around where it currently sits would cap how far it can travel. As in 3D. </p>
 
 </div>
 </div>
@@ -3414,7 +3432,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div><div class="memdoc">
 
 <p>Diagnostic only: which tag boundaries the incident faces say this edge lies on right now &ndash; the same symmetric difference <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adcf5a59758fd47fda26157e9bcb0dc90" title="Classify every region boundary, build the per-tag containment envelopes, and tag the domain wall – on...">init_surfaces_and_boundaries()</a> classified by. </p>
-<p>Nothing dispatches or propagates from this. It is only trustworthy while the face tags are still the input's own: <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a3c61bbb074954306ce03ffe218e86924">construct_offset()</a> replaces the tags of every face the band grows through, after which this is empty across every region edge the band swallowed, so deriving split labels from it mints uncontained region vertices (log_region_edge_mask_health counts the divergence). New vertices take the endpoints' label intersection behind the parent edge's class gate instead &ndash; 3D's rule at both of its split sites &ndash; which is what stops a chord, not being a region-class edge, from over-claiming a tube a full target_distance away. </p>
+<p>Nothing dispatches or propagates from this. It is only trustworthy while the face tags are still the input's own: <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a3c61bbb074954306ce03ffe218e86924">construct_offset()</a> replaces the tags of every face the band grows through, after which this is empty across every region edge the band swallowed, so deriving split labels from it mints uncontained region vertices (log_region_edge_mask_health counts the divergence). New vertices take the split edge's own labels (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adf03d3ad0fd4183c5fd582fab3173771" title="The boundaries a tracked edge lies on, its labels (m_tag_label&#39;s): stored in its input set past the e...">held_labels()</a>) behind its class gate instead, which is what stops a chord, not being a region-class edge, from over-claiming a tube a full target_distance away. </p>
 
 </div>
 </div>
@@ -4697,6 +4715,24 @@ template&lt;typename Visit &gt; </div>
 
 </div>
 </div>
+<a id="a33560f1389a1f65fd5c8b0b3eea850ca" name="a33560f1389a1f65fd5c8b0b3eea850ca"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a33560f1389a1f65fd5c8b0b3eea850ca">&#9670;&#160;</a></span>init_overlays()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::topological_offset::TopoOffsetTriMesh::init_overlays </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>m_overlay_tag_ids from m_overlay_tag_names, and each entry's output tags checked against them: the background or bodies, never both nor neither. In <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a48884f348d587d05bb2d9db334e7820d" title="initialize TriMesh from vertex, face, tag data">init_from_image()</a>, once the tag maps hold the output tags. </p>
+
+</div>
+</div>
 <a id="adcf5a59758fd47fda26157e9bcb0dc90" name="adcf5a59758fd47fda26157e9bcb0dc90"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#adcf5a59758fd47fda26157e9bcb0dc90">&#9670;&#160;</a></span>init_surfaces_and_boundaries()</h2>
 
@@ -5052,7 +5088,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
 <p>Two shortcuts, both stated so the output is not over-read:</p>
 <ul>
 <li>the midpoint cannot invert a healthy parent: each child has exactly half the parent's signed area, so the base's exact inversion check can only fire on an already-inverted parent. The census reports the parent's own inversion instead of probing.</li>
-<li>the envelope of a child segment is the parent's: surface_envelope_for_edge dispatches on <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1d48c8f7877d6696c213e3de588db9fe">edge_boundary_labels()</a>, and the midpoint's labels are themselves the intersection of the parent's endpoints', so labels(a,m) == labels(m,b) == labels(a,b) and one dispatch serves both halves. Same reasoning split_adjust_position relies on.</li>
+<li>the envelope of a child segment is the parent's: surface_envelope_for_edge dispatches on the segment's own labels (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adf03d3ad0fd4183c5fd582fab3173771" title="The boundaries a tracked edge lies on, its labels (m_tag_label&#39;s): stored in its input set past the e...">held_labels()</a>), which the halves copy from the parent, so one dispatch serves both halves.</li>
 </ul>
 <p>Each bad face is also located: centroid, distance to the input complex, and Phi/c there, which separates a collided corridor between two fronts from somewhere in the background.</p>
 <p>Diagnostic only: reads the mesh, writes only the log. </p>
@@ -6385,7 +6421,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
   </tr>
 </table>
 </div><div class="memdoc">
-<p>... and it is not contained by the offset tube either: placing the front is what moves the offset boundary, so the smoother asks for the region tubes alone. The operations hold the offset boundary to its tube through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> in the final pass; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1531a7e72a301e719d0f912ea00423a8" title="The containment a simplex with these region labels, on/off the offset front, must satisfy – the inter...">containment_for()</a>. As in 3D. </p>
+<p>... and it is not contained by the offset tube either: placing the front is what moves the offset boundary, so the smoother asks for the region tubes alone. The operations hold the offset boundary to its tube through <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> in the final pass; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1531a7e72a301e719d0f912ea00423a8" title="The containment a simplex with these region labels, on/off the offset front, must satisfy – the inter...">containment_for()</a>. As in 3D. </p>
 
 </div>
 </div>
@@ -6428,7 +6464,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The smoother holds each tracked segment at a vertex to its own containment, the base's per-segment answer (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> above): a held segment to its labels' tubes, a front segment to none in the loop. As 3D's per-face answer since 2fa364b98c (2026-11-03). Until 2026-11-12 every tracked segment at a held vertex was held to that vertex's envelope, front segments included, so at a crossing of the front with a held boundary &ndash; where the front edges leave the held tube &ndash; every move of the crossing vertex was refused. MEASURED (two overlapping disks, the curves, tag_0 offset to 0.2, tag_1 held): the crossing vertex's solve moved it 0.021 along tag_1, lowering E, and the containment refused it on every turn from 7 to 200, its front edge to a vertex 0.0076 off tag_1 being outside the 0.0034 tube. </p>
+<p>The smoother holds each tracked segment at a vertex to its own containment, the base's per-segment answer (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> above): a held segment to its labels' tubes, a front segment to none in the loop. As 3D's per-face answer since 2fa364b98c (2026-11-03). Until 2026-11-12 every tracked segment at a held vertex was held to that vertex's envelope, front segments included, so at a crossing of the front with a held boundary &ndash; where the front edges leave the held tube &ndash; every move of the crossing vertex was refused. MEASURED (two overlapping disks, the curves, tag_0 offset to 0.2, tag_1 held): the crossing vertex's solve moved it 0.021 along tag_1, lowering E, and the containment refused it on every turn from 7 to 200, its front edge to a vertex 0.0076 off tag_1 being outside the 0.0034 tube. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ad8f627ba175a2718f23db4ad8fce646f">wmtk::TriOptimizerMesh</a>.</p>
 
@@ -6588,7 +6624,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
 </div><div class="memdoc">
 
 <p>Carry each parent's region label onto the two children it became. </p>
-<p>Bookkeeping, not positioning, and it lives here because of when the base calls the hooks: the containment check inside <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a69203c47154411d70120dfb9c59afc2a" title="User specified modifications and desideratas after an edge split.">split_edge_after()</a> runs on both new segments and so reaches <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> and the endpoints' boundary masks. split_after_vertex() runs after that check; this hook is the last one the base offers before it.</p>
+<p>Bookkeeping, not positioning, and it lives here because of when the base calls the hooks: the containment check inside <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a69203c47154411d70120dfb9c59afc2a" title="User specified modifications and desideratas after an edge split.">split_edge_after()</a> runs on both new segments and so reaches <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3" title="Class-0 segments – every region boundary, the input complex and the domain wall included – carry a co...">surface_envelope_for_edge()</a> and the endpoints' boundary masks. split_after_vertex() runs after that check; this hook is the last one the base offers before it.</p>
 <p>Getting it wrong is silent in the dangerous direction: children still holding whatever occupied their recycled fid slots classify as "not a region boundary", which yields a null envelope, and a null envelope makes <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a1416f740c1ba881a31844dd52ed8efde">surface_segment_is_outside()</a> return false &ndash; containment skipped rather than failed, so the offset polyline decays unchecked.</p>
 <p>Position is left entirely to the base; this always returns its result unchanged. </p>
 
@@ -6798,8 +6834,8 @@ stopping the mesh from fixing them", the question that matters when the final pa
 
 </div>
 </div>
-<a id="a82d475052c6b723f631b881f0d57bc86" name="a82d475052c6b723f631b881f0d57bc86"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a82d475052c6b723f631b881f0d57bc86">&#9670;&#160;</a></span>surface_envelope_for_edge()</h2>
+<a id="a10845078ffcf888276b366719fc690f3" name="a10845078ffcf888276b366719fc690f3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a10845078ffcf888276b366719fc690f3">&#9670;&#160;</a></span>surface_envelope_for_edge()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -6817,7 +6853,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a> &amp;&#160;</td>
-          <td class="paramname">&#160;</td>
+          <td class="paramname"><em>attr</em>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -7206,7 +7242,7 @@ the stored AMIPS^3") is constant there and no barrier; p = 3 grows like A^2 (3D'
 </div><div class="memdoc">
 
 <p>The tag boundaries this vertex lies on &ndash; the raw labels gated on the vertex still being region geometry at all. </p>
-<p>The gate is not redundant, it is what keeps the labels honest. m_boundary_labels propagate by a bare intersection of a split's endpoints', which over-claims: an edge whose two ends happen to share a label hands it to its midpoint even when the edge is a chord through the interior, and the offset front is built by splitting precisely such edges. So the labels say which boundaries and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa466dbc392325f0f3c6271d6fd4b4e63" title="Is this vertex on a region boundary – a tag boundary, or the domain wall.">vertex_is_on_region()</a> says whether the vertex is on one at all. </p>
+<p>The gate is not redundant, it is what keeps the labels honest. Until 2026-11-30 m_boundary_labels propagated by a bare intersection of a split's endpoints', which over-claims: an edge whose two ends happen to share a label hands it to its midpoint even when the edge is a chord through the interior, and the offset front is built by splitting precisely such edges. So the labels say which boundaries and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa466dbc392325f0f3c6271d6fd4b4e63" title="Is this vertex on a region boundary – a tag boundary, or the domain wall.">vertex_is_on_region()</a> says whether the vertex is on one at all. </p>
 
 </div>
 </div>
@@ -7477,6 +7513,70 @@ the stored AMIPS^3") is constant there and no barrier; p = 3 grows like A^2 (3D'
 <p>Warn if the offset band has grown into the domain boundary. </p>
 <p>When target_distance exceeds the clearance between the input complex and the bounding box, construction runs out of room and the band's outer boundary becomes the box itself.</p>
 <p>Two things then go wrong invisibly: those vertices are on the bbox and cannot be moved, so the target distance is unreachable there, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a05db3574fb4cc9faca744b216b5e30ef" title="How far the offset boundary is from where it should be: {max, avg} over vertices.">compute_distance_deviation()</a> cannot even see them &ndash; it skips edges with no opposite face, which is what a band edge on the domain boundary is, so the clipped stretch enters neither max_dist_err nor avg_dist_err. The run then looks like a near-miss and is a structural failure, hence a warning, not a debug line. </p>
+
+</div>
+</div>
+<a id="a9be41b1301fda932001d87fbaccc399e" name="a9be41b1301fda932001d87fbaccc399e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9be41b1301fda932001d87fbaccc399e">&#9670;&#160;</a></span>with_overlays_of()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">CellTag wmtk::components::topological_offset::TopoOffsetTriMesh::with_overlays_of </td>
+          <td>(</td>
+          <td class="paramtype">CellTag&#160;</td>
+          <td class="paramname"><em>tags</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const CellTag &amp;&#160;</td>
+          <td class="paramname"><em>own</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><code>tags</code> with the overlays <code>own</code> carries: a cell's overlays are its own, laid over whatever it is or becomes. </p>
+
+</div>
+</div>
+<a id="adfe6d7872387197dbfe09e5144946702" name="adfe6d7872387197dbfe09e5144946702"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adfe6d7872387197dbfe09e5144946702">&#9670;&#160;</a></span>without_overlays()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">CellTag wmtk::components::topological_offset::TopoOffsetTriMesh::without_overlays </td>
+          <td>(</td>
+          <td class="paramtype">CellTag&#160;</td>
+          <td class="paramname"><em>tags</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><code>tags</code> without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath the overlays laid over it. A band cell keeps its overlays (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a22c2c56b12efefeb7cc67ef7d89f40e0" title="update &#39;tags&#39; data for triangles in the offset region (tris labelled 2) based on the given offset tag...">set_offset_tri_tags()</a>), and so does a cell the clean-up flips, so its entry and its region are read without them. </p>
 
 </div>
 </div>
@@ -8292,6 +8392,21 @@ false) - amips_before) plus <a class="el" href="classwmtk_1_1components_1_1topol
       </table>
 </div><div class="memdoc">
 <p><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad98eb03157a551a4ee76fe3dc3e052dd">offset_distance()</a>'s engine for each entry, built by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a42e2f9ce5d18df257bec140417e7b0f5" title="Build the input complex&#39;s BVH and its smooth offset potential, from one extraction.">init_input_complex_bvh()</a> only when there are several: a BVH over the entry's rows of m_phi_* (its faces, segments and points); null for an entry that selects nothing. 3D's OffsetQuery holds an envelope and a winding number hierarchy for the inside test; 2D's BVH answers the inside of an Out entry's faces (0 inside a face of the complex), as m_input_complex_bvh does for the whole complex, and an In entry's inside is m_selection_winding_E's. </p>
+
+</div>
+</div>
+<a id="ad0a6d3c7d1bdf7704dd4f68d4640ebc3" name="ad0a6d3c7d1bdf7704dd4f68d4640ebc3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ad0a6d3c7d1bdf7704dd4f68d4640ebc3">&#9670;&#160;</a></span>m_overlay_tag_names</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::string&gt; wmtk::components::topological_offset::TopoOffsetTriMesh::m_overlay_tag_names</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The input's overlay tags by name (InputData::overlay_names), set before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a48884f348d587d05bb2d9db334e7820d" title="initialize TriMesh from vertex, face, tag data">init_from_image()</a>, which turns them into ids. A cell is the background (tag 0) iff it carries no tag but overlays; the run keeps that, and collect_tags() checks it on the way out. </p>
 
 </div>
 </div>

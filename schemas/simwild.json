@@ -37,6 +37,15 @@
         "description": "Name for one input mesh."
       }
     },
+    "overlay_tags": {
+      "type": "array",
+      "description": "Tags that are overlays: laid over what is there instead of displacing it. An overlay input's cells keep the background or the body they are in, plus its tag: a box over the background gives cells that are both the background (ambient) and the box, over a body cells of both. A cell with no tag but overlays is the background. Named by tag (input_names), not by position; a volume input's tag, or a tag of a tagged mesh input, whose own overlays it adds to. The kind travels with the mesh, in memory and in its .msh: a later stage needs no overlay_tags for it. 'ambient' is no tag to name.",
+      "default": [],
+      "items": {
+        "type": "string",
+        "description": "The tag of one overlay."
+      }
+    },
     "input_type": {
       "type": "array",
       "description": "One entry per input, saying what its tag marks. 'volume': the input encloses a volume (in 2D, a region), and the tets (in 2D, the triangles) inside it get its name as a tag. 'surface' (3D only): the input stays a surface, and the embedded faces on it get its name as a face tag. 'curve': in 2D the input stays a curve, open or closed, and the arrangement's edges on it get its name as an edge tag, written as the edge block of the output mesh; in 3D a curve input is a feature curve, and 'curve' is the only entry it takes. 'point': a point input, the only entry it takes. An entry the input's content contradicts is refused. 'surface' and 'curve' (2D) need tag_from_winding_number, and 'surface' needs split_connected_components off. Empty (the default): every surface (2D: curve) is a volume, every other input what its content makes it. Applies to surface and curve inputs, not to a tagged mesh input.",
@@ -478,7 +487,7 @@
     },
     "tight_seal_geom_input_selection": {
       "type": "string",
-      "description": "For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (`_` is a cell with no tag, ambient), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty.",
+      "description": "For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (`ambient` is the background: a cell with no tag but overlays), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty.",
       "default": ""
     },
     "tight_seal_geom_fill_selections": {

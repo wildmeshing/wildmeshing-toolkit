@@ -769,6 +769,8 @@ std::map&lt; int64_t, std::string &gt;&#160;</td><td class="memItemRight" valign
 <tr class="memitem:aa7476624369fc5dc1c21ec0e657362a1" id="r_aa7476624369fc5dc1c21ec0e657362a1"><td class="memItemLeft" align="right" valign="top"><a id="aa7476624369fc5dc1c21ec0e657362a1" name="aa7476624369fc5dc1c21ec0e657362a1"></a>
 std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_name_to_id</b></td></tr>
 <tr class="separator:aa7476624369fc5dc1c21ec0e657362a1"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae689b9901c207406effbfd4ef730a35c" id="r_ae689b9901c207406effbfd4ef730a35c"><td class="memItemLeft" align="right" valign="top">std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ae689b9901c207406effbfd4ef730a35c">m_overlay_tag_ids</a></td></tr>
+<tr class="separator:ae689b9901c207406effbfd4ef730a35c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1a0058550dabe1c3b523068dd5918b73" id="r_a1a0058550dabe1c3b523068dd5918b73"><td class="memItemLeft" align="right" valign="top"><a id="a1a0058550dabe1c3b523068dd5918b73" name="a1a0058550dabe1c3b523068dd5918b73"></a>
 std::shared_ptr&lt; const <a class="el" href="classwmtk_1_1_sizing_mesh.html">SizingMesh</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_sizing_mesh</b></td></tr>
 <tr class="memdesc:a1a0058550dabe1c3b523068dd5918b73"><td class="mdescLeft">&#160;</td><td class="mdescRight">A target edge length that varies over the plane (a component's sizing_mesh), or none. Set it with <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a112bd4a6cdb8b971374675e3bf971006" title="Takes sizing (a Planar SizingMesh) and sets the sizing scalar of the vertices it covers from it: appl...">set_sizing_mesh()</a>. Without one, nothing below runs. <br /></td></tr>
@@ -2847,7 +2849,7 @@ static <a class="el" href="structwmtk_1_1_tri_mesh_1_1_slot_usage.html">SlotUsag
 <p>A segment that is not tracked covers no input &ndash; the collapse's test of the collapsing edge asks about one (<a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#aeb199d4e0cf5bd0bedc5cb4e78d8ef55" title="User specified preparations and desideratas for an edge collapse including the link check as collapse...">TriOptimizerMesh::collapse_edge_before()</a>) &ndash; and is held to the union, m_envelope. A tracked segment with an empty input set throws (<a class="el" href="classwmtk_1_1_input_envelopes.html" title="One envelope per input, and the containment and the pull of an INPUT SET (bit i = input i; see Surfac...">InputEnvelopes</a>): it is an insertion or propagation defect.</p>
 <p>Keyed on the vertex ids rather than the eid because every caller is a topological operation asking about segments it is ABOUT to create or has just created; the attributes come from the caller for the same reason (see the 3D twin). </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a82d475052c6b723f631b881f0d57bc86">wmtk::components::topological_offset::TopoOffsetTriMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a10845078ffcf888276b366719fc690f3">wmtk::components::topological_offset::TopoOffsetTriMesh</a>.</p>
 
 </div>
 </div>
@@ -3404,6 +3406,21 @@ static <a class="el" href="structwmtk_1_1_tri_mesh_1_1_slot_usage.html">SlotUsag
 </table>
 </div><div class="memdoc">
 <p>CHURN INSTRUMENTATION. Bumped at the start of every split pass in local_operations(), so the pass a vertex was born in can be compared against the pass a collapse removes it in. Zero until the first split pass runs, which is what lets a construction-era vertex be told apart from an optimization-split one. Never reset &ndash; only differences mean anything. The 3D twin is <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a928e9c3f7ca1270f4b4322362fd310b4">wmtk::TetOptimizerMesh::m_op_epoch</a>. </p>
+
+</div>
+</div>
+<a id="ae689b9901c207406effbfd4ef730a35c" name="ae689b9901c207406effbfd4ef730a35c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae689b9901c207406effbfd4ef730a35c">&#9670;&#160;</a></span>m_overlay_tag_ids</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::set&lt;int64_t&gt; wmtk::TriOptimizerMesh::m_overlay_tag_ids</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tags that are overlays (simwild's overlay_tags): laid over the background or a body, so that a cell with no tag but overlays is the background. </p>
 
 </div>
 </div>

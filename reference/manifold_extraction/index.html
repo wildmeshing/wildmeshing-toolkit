@@ -3806,8 +3806,8 @@
 <p><strong>string</strong> · default <code>"tag_0"</code></p>
 <p>Tag selection, the boundary of which is taken to be the input surface to make manifold. An expression of tags: names, &amp;, |, ! and parentheses.</p>
 <h3 id="fill_tags"><code>fill_tags</code><a class="headerlink" href="#fill_tags" title="Permanent link">&para;</a></h3>
-<p><strong>list of string</strong> · default <code>[]</code></p>
-<p>Tag set to fill non-manifold offsets with. [] for ambient.</p>
+<p><strong>list of string</strong> · default <code>["ambient"]</code></p>
+<p>Tags to fill the carved cells with, named in full as the offset's output_tags: ["ambient"] for the background, the default, or body tags; never both, never empty (until 2026-11, [] meant the background), and no overlay tag: a filled cell keeps the overlays it carries.</p>
 <p>Each entry: A tag.</p>
 <h3 id="radius_rel"><code>radius_rel</code><a class="headerlink" href="#radius_rel" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>0.01</code></p>

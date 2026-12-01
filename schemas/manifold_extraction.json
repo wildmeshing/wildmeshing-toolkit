@@ -30,8 +30,10 @@
     },
     "fill_tags": {
       "type": "array",
-      "description": "Tag set to fill non-manifold offsets with. [] for ambient.",
-      "default": [],
+      "description": "Tags to fill the carved cells with, named in full as the offset's output_tags: [\"ambient\"] for the background, the default, or body tags; never both, never empty (until 2026-11, [] meant the background), and no overlay tag: a filled cell keeps the overlays it carries.",
+      "default": [
+        "ambient"
+      ],
       "items": {
         "type": "string",
         "description": "A tag."

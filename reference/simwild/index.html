@@ -2461,6 +2461,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#overlay_tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        overlay_tags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lattice_jitter" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4608,6 +4619,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#overlay_tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        overlay_tags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#lattice_jitter" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5553,6 +5575,10 @@
 <p><strong>int</strong> · default <code>0</code></p>
 <p>Number of threads. 0 runs sequentially and gives the same result on every run; with more threads the order of the operations depends on the schedule, and the result can change slightly from run to run.</p>
 <h2 id="other-options">Other options<a class="headerlink" href="#other-options" title="Permanent link">&para;</a></h2>
+<h3 id="overlay_tags"><code>overlay_tags</code><a class="headerlink" href="#overlay_tags" title="Permanent link">&para;</a></h3>
+<p><strong>list of string</strong> · default <code>[]</code></p>
+<p>Tags that are overlays: laid over what is there instead of displacing it. An overlay input's cells keep the background or the body they are in, plus its tag: a box over the background gives cells that are both the background (ambient) and the box, over a body cells of both. A cell with no tag but overlays is the background. Named by tag (input_names), not by position; a volume input's tag, or a tag of a tagged mesh input, whose own overlays it adds to. The kind travels with the mesh, in memory and in its .msh: a later stage needs no overlay_tags for it. 'ambient' is no tag to name.</p>
+<p>Each entry: The tag of one overlay.</p>
 <h3 id="lattice_jitter"><code>lattice_jitter</code><a class="headerlink" href="#lattice_jitter" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>true</code></p>
 <p>Move each point of the background lattice, strictly inside its box, by up to 1e-3 of a voxel along each axis, by a hash of its grid index: the same on every platform. The regular lattice is symmetric about an axis-aligned input in exact arithmetic but not in doubles, so its Delaunay faces and edges miss the input's edges by an ulp, and the insertion leaves facets that thin: on the unit cube 408 of 7,320 tracked facets, 1e-18 wide, with no area once rounded. The surface map from history_output cannot lay them out, and the volume map finds tets inverted at the recorded positions. With the jitter the cube has none. Changes the output mesh; false is the regular lattice, as before. Surface inputs only: a .msh input is not inserted.</p>
@@ -5704,7 +5730,7 @@
 <p>For tight_seal_topo: only fill a hole cluster if its total size (area in 2D, volume in 3D, in model units) is less than this threshold. Negative value means no threshold.</p>
 <h3 id="tight_seal_geom_input_selection"><code>tight_seal_geom_input_selection</code><a class="headerlink" href="#tight_seal_geom_input_selection" title="Permanent link">&para;</a></h3>
 <p><strong>string</strong> · default <code>""</code></p>
-<p>For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (<code>_</code> is a cell with no tag, ambient), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty.</p>
+<p>For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (<code>ambient</code> is the background: a cell with no tag but overlays), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty.</p>
 <h3 id="tight_seal_geom_fill_selections"><code>tight_seal_geom_fill_selections</code><a class="headerlink" href="#tight_seal_geom_fill_selections" title="Permanent link">&para;</a></h3>
 <p><strong>list of string</strong> · default <code>[]</code></p>
 <p>For tight_seal_geom: the colors of the fill, two or more Boolean expressions on tags, as in resolve_overlaps_tags; a cell outside the parts to fill that satisfies expression k has color k, whether it is in the closed region or not (a cell of a part has no color, whatever its tags). A part borders a color if one of its cells shares a facet (an edge in 2D, a face in 3D) with a cell of that color, and is filled if it borders tight_seal_geom_min_regions colors or more, with those it borders. The expressions may not overlap: the operation throws, before changing anything, if any cell of the mesh satisfies more than one of them, so that each color's distance is defined over cells no other color shares. A part is filled thus (tight seal v2 note, section 4.2). Its functions are the distances to the colors it borders, taken at its vertices and linear in each of its cells. In each cell, a function another is strictly smaller than at all its corners is left out; for each pair of the others in turn, every edge of the cell's pieces whose ends lie on opposite sides of the level set where the two are equal is split there, exactly, the new vertex's values interpolated along the edge and the pair counted as equal at it (as is every pair equal at both ends of its edge). A cell is labelled once the label sets of its corners (the functions smallest at each, a pair counted as equal tying) share a color, the first if several; by linearity that color is the nearest on the whole cell. A cell still without one at the end (possible only after a refused split) takes the color nearest its centroid, with a warning. It gets that color's tags (tight_seal_geom_fill_tags) added to its own. No topology is checked.</p>

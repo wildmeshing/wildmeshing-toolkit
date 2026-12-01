@@ -303,6 +303,10 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_sheet_tag</b> (int
 <tr class="separator:a1e25764dc8971c8669ee944307bfc056"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9bcaf4eee0ef1f53f137cb8041902850" id="r_a9bcaf4eee0ef1f53f137cb8041902850"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9bcaf4eee0ef1f53f137cb8041902850">band_cell_entry</a> (size_t tid) const</td></tr>
 <tr class="separator:a9bcaf4eee0ef1f53f137cb8041902850"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab115e6c5d079f24c5e9e527072e4b2f6" id="r_ab115e6c5d079f24c5e9e527072e4b2f6"><td class="memItemLeft" align="right" valign="top">CellTag&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ab115e6c5d079f24c5e9e527072e4b2f6">without_overlays</a> (CellTag tags) const</td></tr>
+<tr class="separator:ab115e6c5d079f24c5e9e527072e4b2f6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a20ca93a1c766bdd5baaf85ce77c6cee5" id="r_a20ca93a1c766bdd5baaf85ce77c6cee5"><td class="memItemLeft" align="right" valign="top">CellTag&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a20ca93a1c766bdd5baaf85ce77c6cee5">with_overlays_of</a> (CellTag tags, const CellTag &amp;own) const</td></tr>
+<tr class="separator:a20ca93a1c766bdd5baaf85ce77c6cee5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a45678146a5a5541a5a000e1eff32d6f2" id="r_a45678146a5a5541a5a000e1eff32d6f2"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a45678146a5a5541a5a000e1eff32d6f2">side_distance</a> (size_t k, const Vector3d &amp;p) const</td></tr>
 <tr class="separator:a45678146a5a5541a5a000e1eff32d6f2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:adcf62994f3451b43b563923051913968" id="r_adcf62994f3451b43b563923051913968"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#adcf62994f3451b43b563923051913968">inside_selection</a> (size_t k, const Vector3d &amp;p) const</td></tr>
@@ -997,6 +1001,12 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>write_debug_frame</b>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>ambient_assert</b> ()</td></tr>
 <tr class="memdesc:a51d702db14d25696845238ff4170d348"><td class="mdescLeft">&#160;</td><td class="mdescRight">check that the ambient tag does not overlap with any other tags <br /></td></tr>
 <tr class="separator:a51d702db14d25696845238ff4170d348"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1761513399d57ab806d5a8efd7d610a6" id="r_a1761513399d57ab806d5a8efd7d610a6"><td class="memItemLeft" align="right" valign="top"><a id="a1761513399d57ab806d5a8efd7d610a6" name="a1761513399d57ab806d5a8efd7d610a6"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_body</b> (const CellTag &amp;tag) const</td></tr>
+<tr class="memdesc:a1761513399d57ab806d5a8efd7d610a6"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the tags hold a body: a tag but ambient (0) and the overlays. <br /></td></tr>
+<tr class="separator:a1761513399d57ab806d5a8efd7d610a6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae2787d62a5f792591bade21e9ef82a15" id="r_ae2787d62a5f792591bade21e9ef82a15"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae2787d62a5f792591bade21e9ef82a15">init_overlays</a> ()</td></tr>
+<tr class="separator:ae2787d62a5f792591bade21e9ef82a15"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaed4f7af1b15e9fc3d7c0cfb9afaeb8c" id="r_aaed4f7af1b15e9fc3d7c0cfb9afaeb8c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaed4f7af1b15e9fc3d7c0cfb9afaeb8c">label_input_complex</a> ()</td></tr>
 <tr class="separator:aaed4f7af1b15e9fc3d7c0cfb9afaeb8c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac174dd4973aeb2a08762e7a5df6c26f0" id="r_ac174dd4973aeb2a08762e7a5df6c26f0"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac174dd4973aeb2a08762e7a5df6c26f0">label_offset</a> (size_t k)</td></tr>
@@ -2030,6 +2040,11 @@ std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign
 <tr class="memitem:ad0ead6a2d18535b804aabe72486dbdea" id="r_ad0ead6a2d18535b804aabe72486dbdea"><td class="memItemLeft" align="right" valign="top"><a id="ad0ead6a2d18535b804aabe72486dbdea" name="ad0ead6a2d18535b804aabe72486dbdea"></a>
 std::map&lt; int64_t, std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_id_to_name</b></td></tr>
 <tr class="separator:ad0ead6a2d18535b804aabe72486dbdea"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7a3e891c750d723a96f24cc5e013c530" id="r_a7a3e891c750d723a96f24cc5e013c530"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a7a3e891c750d723a96f24cc5e013c530">m_overlay_tag_names</a></td></tr>
+<tr class="separator:a7a3e891c750d723a96f24cc5e013c530"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa7a1b81d2f29302199f7a3a8489a78c2" id="r_aa7a1b81d2f29302199f7a3a8489a78c2"><td class="memItemLeft" align="right" valign="top"><a id="aa7a1b81d2f29302199f7a3a8489a78c2" name="aa7a1b81d2f29302199f7a3a8489a78c2"></a>
+std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_overlay_tag_ids</b></td></tr>
+<tr class="separator:aa7a1b81d2f29302199f7a3a8489a78c2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac8b3207e191cfbd80a673668c1c54621" id="r_ac8b3207e191cfbd80a673668c1c54621"><td class="memItemLeft" align="right" valign="top">std::vector&lt; bool &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac8b3207e191cfbd80a673668c1c54621">m_offset_edge_tag</a></td></tr>
 <tr class="separator:ac8b3207e191cfbd80a673668c1c54621"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5bc2dbc55f2798308f3ce9784c02cf0c" id="r_a5bc2dbc55f2798308f3ce9784c02cf0c"><td class="memItemLeft" align="right" valign="top"><a id="a5bc2dbc55f2798308f3ce9784c02cf0c" name="a5bc2dbc55f2798308f3ce9784c02cf0c"></a>
@@ -6129,6 +6144,24 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
+<a id="ae2787d62a5f792591bade21e9ef82a15" name="ae2787d62a5f792591bade21e9ef82a15"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae2787d62a5f792591bade21e9ef82a15">&#9670;&#160;</a></span>init_overlays()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::topological_offset::TopoOffsetTetMesh::init_overlays </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>m_overlay_tag_ids from m_overlay_tag_names, and each entry's output tags checked against them: the background or bodies, never both nor neither. In <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a50594051712273abea2de9774749acac" title="initialize TetMesh from vertex, tet, and tag data">init_from_image()</a>, once the tag maps hold the output tags. </p>
+
+</div>
+</div>
 <a id="a3bd3085e6f49e487df90a99448731614" name="a3bd3085e6f49e487df90a99448731614"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3bd3085e6f49e487df90a99448731614">&#9670;&#160;</a></span>input_complex_distance()</h2>
 
@@ -9713,6 +9746,70 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 
 </div>
 </div>
+<a id="a20ca93a1c766bdd5baaf85ce77c6cee5" name="a20ca93a1c766bdd5baaf85ce77c6cee5"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a20ca93a1c766bdd5baaf85ce77c6cee5">&#9670;&#160;</a></span>with_overlays_of()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">CellTag wmtk::components::topological_offset::TopoOffsetTetMesh::with_overlays_of </td>
+          <td>(</td>
+          <td class="paramtype">CellTag&#160;</td>
+          <td class="paramname"><em>tags</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const CellTag &amp;&#160;</td>
+          <td class="paramname"><em>own</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><code>tags</code> with the overlays <code>own</code> carries: a cell's overlays are its own, laid over whatever it is or becomes. </p>
+
+</div>
+</div>
+<a id="ab115e6c5d079f24c5e9e527072e4b2f6" name="ab115e6c5d079f24c5e9e527072e4b2f6"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab115e6c5d079f24c5e9e527072e4b2f6">&#9670;&#160;</a></span>without_overlays()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">CellTag wmtk::components::topological_offset::TopoOffsetTetMesh::without_overlays </td>
+          <td>(</td>
+          <td class="paramtype">CellTag&#160;</td>
+          <td class="paramname"><em>tags</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><code>tags</code> without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath the overlays laid over it. A band cell keeps its overlays (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>), and so does a cell the clean-up flips, so its entry and its region are read without them. </p>
+
+</div>
+</div>
 <a id="ae423d5b6274facd94f2d21ababf4bd3a" name="ae423d5b6274facd94f2d21ababf4bd3a"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ae423d5b6274facd94f2d21ababf4bd3a">&#9670;&#160;</a></span>write_debug_pvd()</h2>
 
@@ -10747,6 +10844,21 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 
 <p>The smooth offset potential, and with it the definition of the offset itself. </p>
 <p>The offset surface is the level set Phi = c. Built from the same extraction as m_input_complex_envelope, so the two describe the same geometry and the same never-rebuilt rule applies. See <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_offset_potential.html" title="The offset potential: the scalar field on space whose level set the front is placed on.">OffsetPotential</a> for what Phi is. shared_ptr because OffsetEnergy3D holds one per smoothing call. </p>
+
+</div>
+</div>
+<a id="a7a3e891c750d723a96f24cc5e013c530" name="a7a3e891c750d723a96f24cc5e013c530"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7a3e891c750d723a96f24cc5e013c530">&#9670;&#160;</a></span>m_overlay_tag_names</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::string&gt; wmtk::components::topological_offset::TopoOffsetTetMesh::m_overlay_tag_names</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The input's overlay tags by name (InputData::overlay_names), set before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a50594051712273abea2de9774749acac" title="initialize TetMesh from vertex, tet, and tag data">init_from_image()</a>, which turns them into ids. A cell is the background (tag 0) iff it carries no tag but overlays; the run keeps that, and collect_tags() checks it on the way out. </p>
 
 </div>
 </div>

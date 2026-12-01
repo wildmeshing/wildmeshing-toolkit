@@ -159,7 +159,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_is_on_region</b> = 
 </div><div class="memdoc">
 
 <p>Which tag boundaries this vertex lies on &ndash; one label per input tag, ambient included (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a74d6301ab7e5e7d7bf6e7d0079f9bcac">TopoOffsetTriMesh::m_tag_label</a>). See <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ac0645d9701278346c59ff42a5efa1330" title="One containment envelope per input tag, ambient included. Both phases.">TopoOffsetTriMesh::m_tag_envelopes</a> for what the labels dispatch to. </p>
-<p>Seeded in init_surfaces_and_boundaries() from the input partition, then propagated by the operations: a split's new vertex takes the intersection of its endpoints' (it lies on a boundary only if the whole edge did), a collapse's survivor the union (it carries both vertices' geometry). Until 2026-11 a 64-bit mask, one bit per tag, which refused more than 62 input tags. </p>
+<p>Seeded in init_surfaces_and_boundaries() from the input partition, then propagated by the operations: a split's new vertex takes the split edge's own (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adf03d3ad0fd4183c5fd582fab3173771" title="The boundaries a tracked edge lies on, its labels (m_tag_label&#39;s): stored in its input set past the e...">TopoOffsetTriMesh::held_labels()</a>: it lies on the boundaries the edge does), a collapse's survivor the union (it carries both vertices' geometry). Until 2026-11 a 64-bit mask, one bit per tag, which refused more than 62 input tags. </p>
 
 </div>
 </div>

@@ -1167,6 +1167,8 @@ std::map&lt; int64_t, std::string &gt;&#160;</td><td class="memItemRight" valign
 <tr class="memitem:a99b734682e733cd4a95640377d73ea6a" id="r_a99b734682e733cd4a95640377d73ea6a"><td class="memItemLeft" align="right" valign="top"><a id="a99b734682e733cd4a95640377d73ea6a" name="a99b734682e733cd4a95640377d73ea6a"></a>
 std::map&lt; std::string, int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_tag_name_to_id</b></td></tr>
 <tr class="separator:a99b734682e733cd4a95640377d73ea6a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa230e282d3ce205340ea33218357c878" id="r_aa230e282d3ce205340ea33218357c878"><td class="memItemLeft" align="right" valign="top">std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#aa230e282d3ce205340ea33218357c878">m_overlay_tag_ids</a></td></tr>
+<tr class="separator:aa230e282d3ce205340ea33218357c878"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a04e6a745845ff1379cdb664df7e9f031" id="r_a04e6a745845ff1379cdb664df7e9f031"><td class="memItemLeft" align="right" valign="top"><a id="a04e6a745845ff1379cdb664df7e9f031" name="a04e6a745845ff1379cdb664df7e9f031"></a>
 std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_face_tag_names</b></td></tr>
 <tr class="memdesc:a04e6a745845ff1379cdb664df7e9f031"><td class="mdescLeft">&#160;</td><td class="mdescRight">Names of the face tags: bit i of a face's input set is m_face_tag_names[i]. <br /></td></tr>
@@ -3571,6 +3573,21 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
       </table>
 </div><div class="memdoc">
 <p>Per row of m_F_envelope: its label bits, when m_F_envelope is the inputs' triangles (<a class="el" href="structwmtk_1_1components_1_1simwild_1_1_input_data.html#a0f8df21fb2068b002c93a43b6380cb0d">InputData::F_envelope_labels</a>) or the mesh's own surface faces at load (<a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a3ed09bfe86676cf3e5755f30c68d688a">init_surfaces_and_boundaries()</a>: each face's input set); empty once <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#ae1e683f32589e3f37c3f2fc4361cd75b">simplify()</a> rebuilds m_F_envelope around the simplified faces. <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a19187c82a62adb534757f6edf46ac597" title="(Re)build the base&#39;s m_input_envelopes: one envelope per label, and each surface face held by those o...">init_label_envelopes()</a> reads an empty one as "around the mesh's faces as they are then": at load that left the per-label envelopes to follow the faces, so after the simplification under envelope_reference "input" they were rebuilt around the simplified faces while the union was rebuilt around the input. </p>
+
+</div>
+</div>
+<a id="aa230e282d3ce205340ea33218357c878" name="aa230e282d3ce205340ea33218357c878"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa230e282d3ce205340ea33218357c878">&#9670;&#160;</a></span>m_overlay_tag_ids</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::set&lt;int64_t&gt; wmtk::components::simwild::SimWildMesh::m_overlay_tag_ids</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tags that are overlays (overlay_tags): laid over the background or a body. A cell with no tag but overlays is the background (<a class="el" href="_tag_sets_8hpp_source.html">TagSets.hpp</a>). </p>
 
 </div>
 </div>

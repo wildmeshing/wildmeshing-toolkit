@@ -3475,11 +3475,11 @@ the ids of its regions, and the mesh maps names to ids.</p>
 <td>in <code>a</code> or <code>b</code>, and not in <code>c</code></td>
 </tr>
 <tr>
-<td><code>_</code></td>
-<td>in no region</td>
+<td><code>ambient</code></td>
+<td>the background: in no region, or in overlays only</td>
 </tr>
 <tr>
-<td><code>!_</code></td>
+<td><code>!ambient</code></td>
 <td>in at least one region</td>
 </tr>
 </tbody>
@@ -3489,9 +3489,11 @@ digits, <code>_</code> and <code>-</code>. In a selection, a name the mesh does 
 in <code>replace_tags_out</code> and <code>tag_priority</code>, a new name creates the region.
 The parser is in
 <a href="https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/simwild/wmtk/components/simwild/expression_parser/Parser.cpp"><code>components/simwild/wmtk/components/simwild/expression_parser/</code></a>.</p>
-<p>The background depends on the component. simwild reads the <code>ambient</code> column as no region at all,
-so its background is <code>_</code>. topological_offset and manifold_extraction give the background a region
-of its own, named <code>ambient</code>, so there it is selected by that name.</p>
+<p>The background is written <code>ambient</code> in every component; <code>_</code>, its old spelling, is refused. A cell is
+the background when it carries no tag but overlays (simwild's <code>overlay_tags</code>): a box laid over
+empty space gives cells that are both the background and the box. simwild keeps the background as
+no region of its own; topological_offset and manifold_extraction keep it as a region named
+<code>ambient</code>; files carry it as a column named <code>ambient</code>.</p>
 <h2 id="how-components-use-them">How components use them<a class="headerlink" href="#how-components-use-them" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
