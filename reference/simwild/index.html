@@ -5570,7 +5570,7 @@
 <p>Preserve topology of input.</p>
 <h3 id="simplify"><code>simplify</code><a class="headerlink" href="#simplify" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>true</code></p>
-<p>If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference). The 2D route has no simplification after insertion.</p>
+<p>If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference); in 2D, the triangle mesh after insertion under the same condition.</p>
 <h3 id="num_threads"><code>num_threads</code><a class="headerlink" href="#num_threads" title="Permanent link">&para;</a></h3>
 <p><strong>int</strong> · default <code>0</code></p>
 <p>Number of threads. 0 runs sequentially and gives the same result on every run; with more threads the order of the operations depends on the schedule, and the result can change slightly from run to run.</p>
