@@ -217,7 +217,7 @@
     "pointer": "/simplify",
     "type": "bool",
     "default": true,
-    "doc": "If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference). The 2D route has no simplification after insertion."
+    "doc": "If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference); in 2D, the triangle mesh after insertion under the same condition."
   },
   {
     "pointer": "/lattice_jitter",
