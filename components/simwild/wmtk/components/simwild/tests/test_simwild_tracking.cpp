@@ -457,8 +457,7 @@ TEST_CASE("tracking-example-simwild-volume", "[simwild][tracking]" + release_onl
     for (const auto* m : {&in, &out}) {
         for (const auto& g : m->group_sets) CHECK(tracking.map().region_of_groups(g));
     }
-    CHECK(
-        std::count(in.group_sets.begin(), in.group_sets.end(), std::set<std::string>{"a_"}));
+    CHECK(std::count(in.group_sets.begin(), in.group_sets.end(), std::set<std::string>{"a_"}));
 
     // 3. Points of the input -- a tet of the file and barycentric coordinates -- in the
     // spheres' boxes, where the operations are: each lands in a tet of the output of its own

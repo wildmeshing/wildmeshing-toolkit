@@ -404,8 +404,9 @@ TEST_CASE("The background is every cell with no tag but overlays", "[component_i
     io::collect_tags(stored, ok, CellType::Tetrahedron, cells, [&](int c) {
         return good[size_t(c)];
     });
-    REQUIRE(ok.at("mesh").cell(CellType::Tetrahedron).attributes.at("tags").labels ==
-            std::vector<std::string>{"ambient", "body"});
+    REQUIRE(
+        ok.at("mesh").cell(CellType::Tetrahedron).attributes.at("tags").labels ==
+        std::vector<std::string>{"ambient", "body"});
     const std::vector<std::set<int64_t>> bad = {{0, 1}, {1}, {}, {1}, {0}, {1}};
     MeshMap wrong{{"mesh", cube_tets()}};
     REQUIRE_THROWS_WITH(

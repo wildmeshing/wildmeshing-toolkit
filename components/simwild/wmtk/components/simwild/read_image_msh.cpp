@@ -930,7 +930,8 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
         const LowerTags ft = lower_tags(faces, "face");
         for (const auto& name : ft.names) {
             if (name == "ambient")
-                throw std::runtime_error("A face tag cannot be named ambient, the background's name");
+                throw std::runtime_error(
+                    "A face tag cannot be named ambient, the background's name");
             if (std::count(cell_tags.labels.begin(), cell_tags.labels.end(), name))
                 throw std::runtime_error("Tag " + name + " names both tets and faces");
         }

@@ -411,8 +411,8 @@ void collect_tags(
     // Cells without a body tag -- none at all, or overlays only -- are the background the
     // component built. They are labelled explicitly: the IO infers nothing from a row.
     std::vector<std::string> overlays;
-    Eigen::Array<int, Eigen::Dynamic, 1> bodies = Eigen::Array<int, Eigen::Dynamic, 1>::Zero(
-        values.rows());
+    Eigen::Array<int, Eigen::Dynamic, 1> bodies =
+        Eigen::Array<int, Eigen::Dynamic, 1>::Zero(values.rows());
     const auto ambient = std::find(labels.begin(), labels.end(), "ambient");
     for (size_t j = 0; j < labels.size(); ++j) {
         if (overlay_ids.count(int64_t(j))) {

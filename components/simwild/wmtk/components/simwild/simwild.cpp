@@ -49,7 +49,8 @@ void set_overlays(MeshT& mesh, const InputData& input_data, const nlohmann::json
             std::vector<std::string> tags;
             for (const auto& [tag, id] : mesh.m_tag_name_to_id) tags.push_back(tag);
             log_and_throw_error(
-                "overlay_tags: {} is no tag of the mesh's cells (a volume input's name, or a tag of "
+                "overlay_tags: {} is no tag of the mesh's cells (a volume input's name, or a tag "
+                "of "
                 "a tagged mesh); its tags: {}",
                 name,
                 tags);
@@ -104,7 +105,10 @@ void apply_operation(
         std::vector<CellTag> fill_holes_tags;
         for (const auto& tag_set_names : fill_holes_tags_names) {
             // fill_holes_tags.push_back(mesh.string_set_to_cell_tag(tag_set_names));
-            const auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+            const auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed fill_holes_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in fill_holes_tags expression.");
@@ -123,7 +127,10 @@ void apply_operation(
         for (const auto& tag_set_names_vec : tag_sets_names) {
             std::vector<CellTag> tag_set_vec;
             for (const auto& tag_set_names : tag_set_names_vec) {
-                auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+                auto expr = expression_parser::parse(
+                    tag_set_names,
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
                 logger().info("Parsed tight_seal_tag_sets expression: {}", expr->to_string());
                 if (!expr->contains_only_and()) {
                     log_and_throw_error(
@@ -146,7 +153,8 @@ void apply_operation(
                 "tight_seal_geom needs tight_seal_geom_input_selection, a tag expression for the "
                 "region to close");
         }
-        const ExprPtr input_selection = expression_parser::parse(input, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+        const ExprPtr input_selection =
+            expression_parser::parse(input, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
         const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
         const std::vector<std::vector<std::string>> fill_tag_names =
             json_params["tight_seal_geom_fill_tags"];
@@ -164,7 +172,8 @@ void apply_operation(
         }
         std::vector<ExprPtr> fill_selections;
         for (const std::string& name : fill_names) {
-            fill_selections.push_back(expression_parser::parse(name, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids));
+            fill_selections.push_back(
+                expression_parser::parse(name, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids));
         }
         // a name the mesh lacks becomes a new tag; ambient makes the filled part the background,
         // its body tags gone and its overlays kept (add_tags())
@@ -185,7 +194,10 @@ void apply_operation(
         const std::vector<std::string> lcc_tags_names = json_params["keep_lcc_tags"];
         std::vector<CellTag> lcc_tags;
         for (const auto& tag_set_names : lcc_tags_names) {
-            auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+            auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed keep_lcc_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in keep_lcc_tags expression.");
@@ -215,7 +227,10 @@ void apply_operation(
             }
             std::array<ExprPtr, 2> tags_expr;
             for (size_t i = 0; i < 2; ++i) {
-                tags_expr[i] = expression_parser::parse(tag_set_names[i], mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+                tags_expr[i] = expression_parser::parse(
+                    tag_set_names[i],
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
                 if (tags_expr[i]->tag_names_involved().count("ambient")) {
                     log_and_throw_error(
                         "resolve_overlaps_tags {}: the background never overlaps a body, so "
@@ -235,7 +250,10 @@ void apply_operation(
         }
         std::vector<CellTag> tags_in;
         for (const auto& tag_set_names : tags_in_names) {
-            const auto expr_in = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+            const auto expr_in = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed tags_in expression: {}", expr_in->to_string());
             if (!expr_in->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in replace_tags_in expression.");
@@ -244,7 +262,10 @@ void apply_operation(
         }
         std::vector<CellTag> tags_out;
         for (const auto& tag_out_name : tag_out_names) {
-            const auto expr_out = expression_parser::parse(tag_out_name, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+            const auto expr_out = expression_parser::parse(
+                tag_out_name,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed replace_tags_out expression: {}", expr_out->to_string());
             if (!expr_out->contains_only_and()) {
                 log_and_throw_error(

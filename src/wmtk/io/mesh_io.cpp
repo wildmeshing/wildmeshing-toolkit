@@ -396,8 +396,9 @@ mshio::MshSpec to_msh(const MeshData& mesh)
                 // Each column names only itself, so the header does not grow with the labels.
                 if (!a.labels.empty()) meta["label"] = a.labels[col];
                 // An overlay column says so in its own header too (MeshAttribute::overlays).
-                if (!a.labels.empty() && std::find(a.overlays.begin(), a.overlays.end(),
-                                                   a.labels[col]) != a.overlays.end())
+                if (!a.labels.empty() &&
+                    std::find(a.overlays.begin(), a.overlays.end(), a.labels[col]) !=
+                        a.overlays.end())
                     meta["overlay"] = true;
                 // gmsh reads the second string tag as an interpolation scheme name and refuses
                 // the file if no such scheme exists, so it stays empty and the metadata is third.

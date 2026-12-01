@@ -179,9 +179,8 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     // recomputed from the incident faces, whose tags construct_offset() replaces as the band
     // grows.
     cache.new_v_extra.m_is_on_region = edge_is_region(e_id);
-    cache.new_v_extra.m_boundary_labels = cache.new_v_extra.m_is_on_region
-                                              ? held_labels(m_edge_attribute[e_id])
-                                              : LabelIds{};
+    cache.new_v_extra.m_boundary_labels =
+        cache.new_v_extra.m_is_on_region ? held_labels(m_edge_attribute[e_id]) : LabelIds{};
 
     // split edge attribute
     cache.split_eattr = edge_snapshot(e_id);
