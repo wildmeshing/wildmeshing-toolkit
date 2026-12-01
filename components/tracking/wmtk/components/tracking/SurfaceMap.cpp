@@ -3038,6 +3038,78 @@ std::vector<std::vector<SurfaceCurve>> SurfaceMap::map_curves_once(
                     replace(id, pieces);
                 }
             }
+            // A joint of two segments of a curve was landed twice, once from each segment's
+            // face, each in its own projection: the copies can differ in their last terms
+            // (about 1e-33), and later steps then keep them apart. The next segment starts where
+            // the previous one ends, term for term, in its own face's corner order: corners are
+            // matched by position (faces of the complex after share them exactly). A weight on a
+            // corner the other face lacks is the copies' noise -- below 2^-90 of the point's sum
+            // -- and is dropped from both; a larger one leaves the joint as it is.
+            const auto corner_terms = [](const SurfaceSegment& seg, const int end) {
+                std::array<std::vector<double>, 3> t;
+                for (int k = 0; k < 3; ++k) t[k].push_back(seg.bary[end][k]);
+                if (seg.tail) {
+                    for (const Eigen::Vector3d& term : (*seg.tail)[end]) {
+                        for (int k = 0; k < 3; ++k) t[k].push_back(term[k]);
+                    }
+                }
+                return t;
+            };
+            const auto same_corner = [](const Vector3dd& x, const Vector3dd& y) {
+                for (int d = 0; d < 3; ++d) {
+                    if (x[d].hi != y[d].hi || x[d].lo != y[d].lo) return false;
+                }
+                return true;
+            };
+            for (size_t id = 0; id < links.size(); ++id) {
+                const size_t nx = links[id].next;
+                if (nx == kEnd || links[id].origin == links[nx].origin) continue;
+                const SurfaceSegment& a = links[id].s;
+                SurfaceSegment& b = links[nx].s;
+                if (a.face == kNone || b.face == kNone) continue;
+                const TriangleDD ta = triangle_dd(to, to_lo, a.face);
+                const TriangleDD tb = triangle_dd(to, to_lo, b.face);
+                const auto at = corner_terms(a, 1);
+                double sum = 0;
+                for (int k = 0; k < 3; ++k) sum += std::abs(at[k][0]);
+                std::array<std::vector<double>, 3> bt;
+                bool ok = sum > 0;
+                for (int k = 0; k < 3 && ok; ++k) {
+                    int match = -1;
+                    for (int j = 0; j < 3; ++j) {
+                        if (same_corner(ta[k], tb[j])) match = j;
+                    }
+                    if (match >= 0) {
+                        bt[match] = at[k];
+                        continue;
+                    }
+                    double w = 0;
+                    for (const double x : at[k]) w += std::abs(x);
+                    ok = w <= 0x1p-90 * sum;
+                }
+                if (!ok) continue;
+                size_t n_terms = 0;
+                for (int j = 0; j < 3; ++j) {
+                    if (bt[j].empty()) bt[j].push_back(0.);
+                    n_terms = std::max(n_terms, bt[j].size());
+                }
+                auto tail = std::make_shared<std::array<BaryTail, 2>>();
+                if (b.tail) (*tail)[1] = (*b.tail)[1];
+                for (size_t i = 0; i < n_terms; ++i) {
+                    Eigen::Vector3d term;
+                    for (int j = 0; j < 3; ++j) term[j] = i < bt[j].size() ? bt[j][i] : 0.;
+                    if (i == 0) {
+                        b.bary[0] = term;
+                    } else if ((term.array() != 0).any()) {
+                        (*tail)[0].push_back(term);
+                    }
+                }
+                if ((*tail)[0].empty() && (*tail)[1].empty()) {
+                    b.tail = nullptr;
+                } else {
+                    b.tail = std::move(tail);
+                }
+            }
             on_face.clear();
             for (const auto& [f, id] : landed) on_face[f].push_back(id);
             return;
