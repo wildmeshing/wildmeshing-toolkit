@@ -1595,7 +1595,7 @@ TEST_CASE(
         {{"operation", "replace_tags"},
          {"input", {"m"}},
          {"replace_tags_in", {"a"}},
-         {"replace_tags_out", {"_"}},
+         {"replace_tags_out", {"ambient"}},
          {"num_threads", 1}},
         {{"m", after}});
     check(removed);
