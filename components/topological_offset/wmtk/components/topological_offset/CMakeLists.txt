@@ -33,6 +33,11 @@ set(SRC_FILES
 
 	topological_offset.hpp
 	topological_offset.cpp
+
+	LabelChangeTest.hpp
+	LabelChangeMeshes.hpp
+	LabelChangeSlides.hpp
+	LabelChangeBall.hpp
 )
 
 target_sources(wmtk_${COMPONENT_NAME} PRIVATE ${SRC_FILES})
