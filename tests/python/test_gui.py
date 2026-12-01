@@ -253,6 +253,32 @@ def test_the_widgets_of_a_list_entry_have_ids_of_their_own(tmp_path, monkeypatch
     assert len({imgui_id(label) for label in entry}) == len(entry)
 
 
+def test_the_view_numbers_a_stage_as_the_pipeline_does(tmp_path, monkeypatch):
+    """A stage's row in the view shows its number in the pipeline, whatever its place in the
+    view, and an input's row no number. Until 2026-12-01 the view numbered its rows by their place
+    in its own list, the inputs' included: the first stage after three inputs showed as "4."."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    for name in ["a", "b", "c"]:
+        b.add_input(name, "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    gui.run_window(b, "mock")
+    mesh = pipeline.read_input(str(tmp_path / "box.obj"))
+    for name in ["a", "b", "c", "fix", "mesh"]:  # "fix" shown first, as if it had run alone
+        b.viewer.set_stage(name, {"mesh": mesh}, {}, folder=b._folder(name))
+
+    rows = []
+    node = viewer._node
+    monkeypatch.setattr(viewer, "_node", lambda psim, label: (rows.append(label),
+                                                              node(psim, label))[1])
+    polyscope.show(1)
+    # The view's rows: "##stage" ids; the pipeline panel's are "###stage" ids.
+    assert {row.split("##")[0] for row in rows if "##stage" in row and "###" not in row} == {
+        "a", "b", "c", "1. mesh", "2. fix"}
+
+
 def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_path, monkeypatch):
     """With PolyFEM built in, "new stage" lists the PolyFEM operations; a selection is a label
     expression or a region and filter with their dropdowns, as its rule's types allow; a section

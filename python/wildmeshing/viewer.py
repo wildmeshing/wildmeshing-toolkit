@@ -458,8 +458,12 @@ class Viewer:
     sets each stage as it runs. Every stage is moved and scaled by one transform -- the first
     stage's, unless one is given."""
 
-    def __init__(self, ps, psim, transform=None):
+    def __init__(self, ps, psim, transform=None, number=None):
         self.ps, self.psim, self.transform = ps, psim, transform
+        # The number a stage's row shows before its name: number(name), None for none (the
+        # pipeline GUI's: its number in the pipeline, none for an input); without it, the row's
+        # place in the panel.
+        self.number = number
         self.stages = []
         # The slice plane off at start: on, it hides half of every volume until moved.
         self.gizmos = {"slice": False, "transform": False}
@@ -621,7 +625,9 @@ class Viewer:
         if changed:
             self._show(stage, shown)
         psim.SameLine()
-        if not _node(psim, f"{i + 1}. {name}##stage{name}"):
+        number = i + 1 if self.number is None else self.number(name)
+        title = name if number is None else f"{number}. {name}"
+        if not _node(psim, f"{title}##stage{name}"):
             return changed
         for group, group_items in stage["items"].items():
             if not group_items or not _node(psim, f"{group}##{name}"):

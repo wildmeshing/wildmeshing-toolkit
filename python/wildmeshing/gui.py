@@ -312,6 +312,13 @@ class Gui:
     def stage(self, name):
         return next(s for s in self.pipeline.stages if s["name"] == name)
 
+    def number(self, name):
+        """The stage `name`'s number in the pipeline panel (the first stage's 1), which its row in
+        the view shows too; None for an input, which has none. Until 2026-12-01 the view numbered
+        its rows by their place in its own list, the inputs' rows included."""
+        return next((i + 1 for i, s in enumerate(self.pipeline.stages) if s["name"] == name),
+                    None)
+
     def names(self):
         """The inputs' and the stages' names: one set, each a name a reference can give."""
         return list(self.pipeline.inputs) + [s["name"] for s in self.pipeline.stages]
@@ -1525,7 +1532,7 @@ def run_window(gui, screenshots=None):
     ps.set_open_imgui_window_for_user_callback(False)  # the GUI places its own windows
     gui.ps, gui.psim, gui.implot = ps, psim, implot
     if gui.viewer is None:
-        gui.viewer = _viewer.Viewer(ps, psim)
+        gui.viewer = _viewer.Viewer(ps, psim, number=gui.number)
     ps.set_user_callback(gui.panel)
     ps.show(3 if mode == "mock" else None)
 
