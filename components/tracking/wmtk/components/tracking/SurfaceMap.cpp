@@ -1185,7 +1185,7 @@ struct CellGeometry
             } else {
                 h.x = std::make_shared<const exact::Exact3>(std::move(out));
             }
-            return HWalkPoint{m, h};
+            return HWalkPoint{m, h, true};
         }
         return std::nullopt;
     }
@@ -2487,7 +2487,7 @@ SurfaceMap::Raw SurfaceMap::map_raw(
                                 (share ? (*share)[i] : 1.) * kStepShare *
                                     source_tolerance(sensitivity(Kn), m_source_accuracy * scale));
                             Eigen::Vector3d v = h.v, low = h.lo;
-                            fresh = !h.stored;
+                            fresh = !h.stored || at.rescale;
                             if (h.x) {
                                 for (int k = 0; k < 3; ++k) {
                                     v[k] = (*h.x)[k].to_double();

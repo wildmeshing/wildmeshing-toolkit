@@ -169,6 +169,9 @@ struct HWalkPoint
 {
     size_t tri;
     exact::Hom bary;
+    /// The weights are new and not scaled to sum 1 (an edge split's rule): a point that lands
+    /// so has been computed, and is rescaled at the end, though `bary` is Hom::stored.
+    bool rescale = false;
 };
 /// The part of a segment on one triangle.
 struct HWalkPiece
