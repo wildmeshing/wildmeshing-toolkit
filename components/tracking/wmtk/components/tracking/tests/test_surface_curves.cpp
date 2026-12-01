@@ -675,3 +675,101 @@ TEST_CASE("surface-map-certified-precision", "[tracking][surfaces]" + release_on
     CHECK(with_tail > 0);
     CHECK(off_edge <= 0x1p-62 * diagonal);
 }
+
+TEST_CASE("surface-curves-through-thin-embed", "[tracking][curves][dd]")
+{
+    // One input triangle (0,0,0), (1,0,0), (0,1,0) embedded into 3 cut triangles around a vertex
+    // at (0.5, 1e-18, 0): face 0 is 1e-18 wide (zero area in doubles) and face 1 has opposite
+    // orientation (as simwild insertions can produce).
+    history::SurfaceHistory h;
+    h.vertices = {
+        Eigen::Vector3d(0, 0, 0),
+        Eigen::Vector3d(1, 0, 0),
+        Eigen::Vector3d(0, 1, 0),
+    };
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{{0, 1, 2}}};
+    h.face_alive = {1};
+
+    history::Edit emb;
+    emb.kind = history::EditKind::embed;
+    // 3 faces after:
+    //   0: (0, 1, 3) -- 1e-18 sliver
+    //   1: (1, 3, 2) -- oppositely oriented!
+    //   2: (2, 0, 3) -- normal
+    emb.v = {0, 1, 3, 1, 3, 2, 2, 0, 3};
+    emb.faces = {1, 0, 1, 0, 1, 0}; // each new face comes from input face 0
+    emb.moves = {
+        {0, Eigen::Vector3d(0, 0, 0), Eigen::Vector3d::Zero()},
+        {1, Eigen::Vector3d(1, 0, 0), Eigen::Vector3d::Zero()},
+        {2, Eigen::Vector3d(0, 1, 0), Eigen::Vector3d::Zero()},
+        {3, Eigen::Vector3d(0.5, 0, 0), Eigen::Vector3d(0, 1e-18, 0)},
+    };
+    h.edits.push_back(emb);
+
+    // Round-trip the history through version 8 serialization to verify low parts survive.
+    const auto reloaded = history::SurfaceHistory::from_bytes(h.to_bytes());
+    const SurfaceMap map(reloaded);
+    CHECK(map.build_warnings().total() == 0);
+
+    // 1. Curve on the input crossing from (0.2, 0.3) down to (0.6, 0.0) -- crosses the opposite-
+    //    oriented face 1 and enters the 1e-18 sliver face 0!
+    //    And a second curve running along the bottom edge from (0.1, 0) to (0.9, 0) inside face 0.
+    //    And a third curve crossing from (0.15, 0.4) to (0.75, 0.15) across faces 2 and 1.
+    const std::vector<SurfaceCurve> input_curves = {
+        {SurfaceSegment{0, {Eigen::Vector3d(0.5, 0.2, 0.3), Eigen::Vector3d(0.4, 0.6, 0.0)}}},
+        {SurfaceSegment{0, {Eigen::Vector3d(0.9, 0.1, 0.0), Eigen::Vector3d(0.1, 0.9, 0.0)}}},
+        {SurfaceSegment{0, {Eigen::Vector3d(0.45, 0.15, 0.4), Eigen::Vector3d(0.1, 0.75, 0.15)}}},
+    };
+    tracking::MapWarnings fw_w, bw_w;
+    const auto out_parts = map.curves_to_output(input_curves, &fw_w);
+    CHECK(fw_w.total() == 0);
+    REQUIRE(out_parts.size() == input_curves.size());
+
+    bool hit_sliver = false, hit_flipped = false;
+    std::vector<SurfaceCurve> mapped_out;
+    for (size_t c = 0; c < out_parts.size(); ++c) {
+        REQUIRE(out_parts[c].size() == 1);
+        REQUIRE_FALSE(out_parts[c][0].empty());
+        for (const SurfaceSegment& seg : out_parts[c][0]) {
+            if (seg.face == 0) hit_sliver = true;
+            if (seg.face == 1) hit_flipped = true;
+        }
+        mapped_out.push_back(out_parts[c][0]);
+    }
+    CHECK(hit_sliver);
+    CHECK(hit_flipped);
+
+    // Map all output curves back to the input and verify endpoints match the original segments.
+    const auto back_parts = map.curves_to_input(mapped_out, &bw_w);
+    CHECK(bw_w.total() == 0);
+    REQUIRE(back_parts.size() == input_curves.size());
+    for (size_t c = 0; c < input_curves.size(); ++c) {
+        REQUIRE(back_parts[c].size() == 1);
+        const auto& chain = back_parts[c][0];
+        REQUIRE_FALSE(chain.empty());
+        CHECK((chain.front().bary[0] - input_curves[c].front().bary[0]).norm() < 1e-14);
+        CHECK((chain.back().bary[1] - input_curves[c].back().bary[1]).norm() < 1e-14);
+    }
+
+    // 2. A curve strictly inside the 1e-18 sliver (face 0), mapped backward to input and forward
+    //    back into face 0: tail preserves the 1e-18 offset through the input face!
+    const SurfaceCurve in_sliver = {
+        SurfaceSegment{0, {Eigen::Vector3d(0.5, 0.25, 0.25), Eigen::Vector3d(0.25, 0.5, 0.25)}}};
+    tracking::MapWarnings sw_bw, sw_fw;
+    const auto sliver_to_in = map.curves_to_input({in_sliver}, &sw_bw);
+    CHECK(sw_bw.total() == 0);
+    REQUIRE(sliver_to_in.size() == 1);
+    REQUIRE(sliver_to_in[0].size() == 1);
+    REQUIRE(sliver_to_in[0][0].size() == 1);
+    CHECK(sliver_to_in[0][0][0].tail != nullptr); // carries 2.5e-19 low part!
+
+    const auto sliver_back = map.curves_to_output({sliver_to_in[0][0]}, &sw_fw);
+    CHECK(sw_fw.total() == 0);
+    REQUIRE(sliver_back.size() == 1);
+    REQUIRE(sliver_back[0].size() == 1);
+    REQUIRE(sliver_back[0][0].size() == 1);
+    CHECK(sliver_back[0][0][0].face == 0);
+    CHECK((sliver_back[0][0][0].bary[0] - in_sliver[0].bary[0]).norm() < 1e-12);
+    CHECK((sliver_back[0][0][0].bary[1] - in_sliver[0].bary[1]).norm() < 1e-12);
+}
