@@ -760,13 +760,18 @@ corners, no "small enough to ignore". Only how precisely a value is computed and
   2^-20 of the shortest piece it ends and of its distance to the nearest other curve in the face,
   and below 2^-44 absolute, so no piece turns over, vanishes or swaps with a neighbour. Between
   steps a point is carried as a double-double.
-- **Certified (`certify`, default on).** Every mapped point, and every node of a mapped curve,
-  is mapped back and compared exactly with where it started: it must return to within
-  `source_accuracy` (default 2^-50) of the starting mesh's bounding-box diagonal. One that does
+- **Certified (`certify`, default on; off for histories with an embed).** Every mapped point,
+  and every node of a mapped curve, is mapped back and compared exactly with where it started:
+  it must return to within `source_accuracy` (default 2^-50) of the starting mesh's
+  bounding-box diagonal. One that does
   not is computed again with a smaller share of the accuracy, for up to six rounds; one still
   off counts as `MapWarnings::imprecise`. The estimate of how precisely to keep a point is right
   on the local maps it went through but not on their neighbours (a curve along an edge has another
   face on its other side, mapped otherwise), which is why it is checked.
+  A history with an embed -- every tetwild and simwild history -- is not certified: an embed
+  maps through space, a bijection only as far as the faces before and after it are coplanar,
+  and the retries through one have not been checked, so there `certify` is ignored and
+  `imprecise` is always 0.
 - **Across a split edge** a point maps by the edge's parameters alone, exactly, so both faces of
   the edge give it the same terms; a corner is always (1, 0, 0). The parameter of the new vertex
   along the edge is computed in double-double from the positions with their low parts.
@@ -789,8 +794,9 @@ corners, no "small enough to ignore". Only how precisely a value is computed and
   doubles: a face 1e-18 wide still gets a full share of its layout at the start, and SLIM gives
   it no weight. The map stays a bijection, but stretches by up to 1e8 or more there: on the
   cube without jitter the worst round trip is 1.8e-8 of the diagonal (every other case of the
-  table: 3e-16), because certification checks each way's backward error, which such a stretch
-  multiplies. Faces thinner than about 1e-32 of their patch are no better in double-double than
+  table: 3e-16): each way keeps a point to its estimate of the map's conditioning, and such a
+  stretch multiplies the error left in the other way (a tetwild history is not certified, see
+  *Certified* above). Faces thinner than about 1e-32 of their patch are no better in double-double than
   1e-18 ones are in doubles.
 
 Measured on 42 Thingi10K models and the bunny, isotropic remeshing, both directions (the

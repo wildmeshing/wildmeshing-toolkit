@@ -2260,9 +2260,11 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
     m_out_faces = r.faces();
     m_out_face_alive = r.face_alive();
     m_out_features = r.features();
-    // An embed maps through space: a bijection only as far as the faces before and after are
-    // coplanar, and computed in doubles. A point through one need not come back to where it
-    // started, whatever its precision, so there is nothing to certify it against.
+    // An embed maps through space, in double-double: a bijection only as far as the faces
+    // before and after are coplanar (to about 1e-32, as the exact arrangement made them), and the
+    // retries of certification through one have not been checked. So histories with an embed --
+    // every tetwild and simwild history -- are not certified: certify is off for them, and
+    // MapWarnings::imprecise stays 0.
     m_source_accuracy = options.source_accuracy;
     m_certify = options.certify && std::none_of(m_steps.begin(), m_steps.end(), [](const Step& s) {
                     return s.kind == EditKind::embed;

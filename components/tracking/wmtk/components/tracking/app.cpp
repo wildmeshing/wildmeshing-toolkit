@@ -397,6 +397,14 @@ void map_surface_curves(
     const std::string points_path = resolve_path(root, json_params["points"]).string();
     std::vector<std::pair<size_t, size_t>> order; // curve and place of each line
     for (const auto& r : read_points(points_path, 8)) {
+        // A curve id is a non-negative integer, one of the curves' own (not a count to allocate).
+        if (!(r[0] >= 0 && r[0] < 1e9 && r[0] == std::floor(r[0]))) {
+            log_and_throw_error(
+                "{}: segment {} (from 1): curve id {} is not a non-negative integer below 1e9",
+                points_path,
+                order.size() + 1,
+                r[0]);
+        }
         const size_t c = size_t(r[0]);
         if (c >= curves.size()) curves.resize(c + 1);
         order.emplace_back(c, curves[c].size());

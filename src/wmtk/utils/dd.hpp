@@ -6,7 +6,7 @@
 // 2017), which have proven relative error bounds (u = 2^-53):
 //   +, -  AccurateDWPlusDW (Alg. 6)   3u^2 + 13u^3
 //   *     DWTimesDW3 with FMA (Alg. 12) 4u^2
-//   /     DWDivDW3 (Alg. 18)         9.8u^2
+//   /     DWDivDW2 (Alg. 17)         15u^2 + 56u^3
 //   * double  DWTimesFP3 (Alg. 9)    2u^2
 //   sqrt  one Newton step from the double square root, about 3u^2 (not in the paper).
 // Shaped after Kairn's Expansion<double, 2>, so it can be swapped for it once Kairn has

@@ -899,8 +899,15 @@ TEST_CASE("tetwild-surface-curves-no-jitter-cube", "[tetwild][tracking]" + relea
     const auto back_parts = map.curves_to_input(out_curves, &bw_w);
     CHECK(bw_w.broken_segments == 0);
     CHECK(bw_w.unlocated == 0);
-    CHECK(fw_w.imprecise == 0);
-    CHECK(bw_w.imprecise == 0);
+    // (No imprecise check: a history with an embed is not certified, so it is always 0.)
+    // A segment's ends are homogeneous (their sum need not be 1) and may carry further terms.
+    const auto end_of = [](const tracking::SurfaceSegment& seg, const int k) {
+        Eigen::Vector3d w = seg.bary[k];
+        if (seg.tail) {
+            for (const Eigen::Vector3d& t : (*seg.tail)[k]) w += t;
+        }
+        return Eigen::Vector3d(w / w.sum());
+    };
     double worst = 0;
     for (size_t c = 0; c < curves.size(); ++c) {
         REQUIRE(back_parts[c].size() == 1);
@@ -908,8 +915,8 @@ TEST_CASE("tetwild-surface-curves-no-jitter-cube", "[tetwild][tracking]" + relea
         REQUIRE_FALSE(chain.empty());
         CHECK(chain.front().face == curves[c].front().face);
         CHECK(chain.back().face == curves[c].back().face);
-        const double e0 = (chain.front().bary[0] - curves[c].front().bary[0]).norm();
-        const double e1 = (chain.back().bary[1] - curves[c].back().bary[1]).norm();
+        const double e0 = (end_of(chain.front(), 0) - curves[c].front().bary[0]).norm();
+        const double e1 = (end_of(chain.back(), 1) - curves[c].back().bary[1]).norm();
         worst = std::max(worst, std::max(e0, e1));
     }
     INFO("worst curve round-trip barycentric error: " << worst);

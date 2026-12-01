@@ -1,6 +1,7 @@
 #include "segment_walk.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <limits>
@@ -32,7 +33,8 @@ constexpr double kEta = 0x1p-1074;
 
 thread_local Level t_level = kDouble;
 thread_local bool t_undecided = false;
-size_t g_exact = 0;
+// Counted from every thread that maps (the bindings release the GIL), so atomic.
+std::atomic<size_t> g_exact{0};
 
 /// A bound computed in doubles, made safe against its own rounding.
 double up(const double b)
@@ -337,7 +339,7 @@ int evaluate(const Point& a, const Point& b, const Point& c, Value* value)
         if (value) *value = Value{};
         return 0;
     }
-    ++g_exact;
+    g_exact.fetch_add(1, std::memory_order_relaxed);
     const Dyadic r = exact_det(a, b, c);
     if (value) *value = of_exact(r);
     return r.sign();
@@ -559,7 +561,7 @@ Value lin2(const Value& a, const double b, const Value& c, const double d)
         give_up();
         return Value{};
     }
-    ++g_exact;
+    g_exact.fetch_add(1, std::memory_order_relaxed);
     return of_exact(a.value() * Dyadic(b) - c.value() * Dyadic(d));
 }
 
@@ -599,7 +601,7 @@ Value muladd(const Value& a, const Value& b, const double c)
 
 size_t exact_evaluations()
 {
-    return g_exact;
+    return g_exact.load(std::memory_order_relaxed);
 }
 
 } // namespace exact
