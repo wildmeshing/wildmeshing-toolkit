@@ -304,7 +304,7 @@ std::string&#160;</td><td class="memItemRight" valign="bottom"><b>envelope_key_n
 <tr class="memdesc:a0d25e7d38bd631a659fc99ac3b9d2b00"><td class="mdescLeft">&#160;</td><td class="mdescRight">The name a tag prints under. <br /></td></tr>
 <tr class="separator:a0d25e7d38bd631a659fc99ac3b9d2b00"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae826b53f82295856f8a48c6ac4e2e609" id="r_ae826b53f82295856f8a48c6ac4e2e609"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ae826b53f82295856f8a48c6ac4e2e609">build_boundary_envelopes</a> (const char *when)</td></tr>
-<tr class="memdesc:ae826b53f82295856f8a48c6ac4e2e609"><td class="mdescLeft">&#160;</td><td class="mdescRight">Build every region-class tube and every vertex's boundary mask from the mesh as it stands: one exact tube per input tag around that tag's boundary segments, the domain wall in the tags of its wall faces. A vertex carries the bit of every tube it lies on and is contained in their intersection, so every region boundary &ndash; the input complex and the wall included &ndash; is held.  <br /></td></tr>
+<tr class="memdesc:ae826b53f82295856f8a48c6ac4e2e609"><td class="mdescLeft">&#160;</td><td class="mdescRight">Build every region-class tube and every vertex's boundary mask from the mesh as it stands: one exact tube per input tag around that tag's boundary segments. A vertex carries the bit of every tube it lies on and is contained in their intersection, so every region boundary &ndash; the input complex included &ndash; is held. The domain wall is in none: the box rule holds it.  <br /></td></tr>
 <tr class="separator:ae826b53f82295856f8a48c6ac4e2e609"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a052c0d400d7d553206550104e8bcfd11" id="r_a052c0d400d7d553206550104e8bcfd11"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a052c0d400d7d553206550104e8bcfd11">rebuild_offset_envelope</a> ()</td></tr>
 <tr class="separator:a052c0d400d7d553206550104e8bcfd11"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -2204,7 +2204,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>The offset's 2D mesh, on the shared 2D optimizer. </p>
 <p>Mirrors <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html" title="The offset&#39;s tet mesh, on the shared 3D optimizer.">TopoOffsetTetMesh</a>: the construction phase is entirely its own, and the optimization phase that follows is <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html" title="What triwild and simwild&#39;s 2D mesh share.">wmtk::TriOptimizerMesh</a>'s.</p>
-<p>Two surfaces are tracked. Every tag-region boundary (input complex and domain wall included) keeps the primary class 0 and is held in its tags' envelopes, as triwild holds its input; the offset boundary is OFFSET_SURFACE_CLASS, in 2D exactly the edges across which the incident face labels differ, so <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ab7a739e54ba112508dcdd6a00fee1ef8" title="Tag the two tracked surfaces for the optimization phase.">label_offset_boundary()</a> derives it rather than storing it. Class-0 edges may move within their tubes; only the offset one is driven toward target_distance. </p>
+<p>Two surfaces are tracked. Every tag-region boundary (input complex included) keeps the primary class 0 and is held in its tags' envelopes, as triwild holds its input; the domain wall is no tracked edge, held by the box rule as in triwild and simwild (as in 3D); the offset boundary is OFFSET_SURFACE_CLASS, in 2D exactly the edges across which the incident face labels differ, so <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ab7a739e54ba112508dcdd6a00fee1ef8" title="Tag the two tracked surfaces for the optimization phase.">label_offset_boundary()</a> derives it rather than storing it. Class-0 edges may move within their tubes; only the offset one is driven toward target_distance. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
 <a id="a03fe4dfd1916c7b7aef7880d42aa0689" name="a03fe4dfd1916c7b7aef7880d42aa0689"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a03fe4dfd1916c7b7aef7880d42aa0689">&#9670;&#160;</a></span>amips3_energy()</h2>
@@ -2889,7 +2889,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
       </table>
 </div><div class="memdoc">
 
-<p>Build every region-class tube and every vertex's boundary mask from the mesh as it stands: one exact tube per input tag around that tag's boundary segments, the domain wall in the tags of its wall faces. A vertex carries the bit of every tube it lies on and is contained in their intersection, so every region boundary &ndash; the input complex and the wall included &ndash; is held. </p>
+<p>Build every region-class tube and every vertex's boundary mask from the mesh as it stands: one exact tube per input tag around that tag's boundary segments. A vertex carries the bit of every tube it lies on and is contained in their intersection, so every region boundary &ndash; the input complex included &ndash; is held. The domain wall is in none: the box rule holds it. </p>
 <p>Called at load, before the complex is labelled; not at the final pass, which holds the region boundaries where the load did, as 3D's. The offset tube is separate and unchanged. The tracked-edge flags are left alone: they are the topology the operations maintain. <code>when</code> labels the log line. </p>
 
 </div>
@@ -7302,7 +7302,7 @@ the stored AMIPS^3") is constant there and no barrier; p = 3 grows like A^2 (3D'
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Whether ANY tracked edge (m_is_surface_fs: a region boundary, the wall or the offset boundary) is incident to vid: what the base's m_is_on_surface says, exactly. The label clean-up re-derives the flag from it for the corners of a triangle it flips, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a7073b273c608c93610f1e2eb5534876a">check_offset_membership()</a> compares the two. </p>
+<p>Whether ANY tracked edge (m_is_surface_fs: a region boundary or the offset boundary) is incident to vid: what the base's m_is_on_surface says, exactly. The label clean-up re-derives the flag from it for the corners of a triangle it flips, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a7073b273c608c93610f1e2eb5534876a">check_offset_membership()</a> compares the two. </p>
 
 </div>
 </div>
@@ -7395,12 +7395,7 @@ the stored AMIPS^3") is constant there and no barrier; p = 3 grows like A^2 (3D'
 </div><div class="memdoc">
 
 <p>Identification only &ndash; no operation refuses the domain wall through these. </p>
-<p>The wall is a tracked region boundary like every other one: <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adcf5a59758fd47fda26157e9bcb0dc90" title="Classify every region boundary, build the per-tag containment envelopes, and tag the domain wall – on...">init_surfaces_and_boundaries()</a> tags its edges m_is_surface_fs, masks its vertices with ambient's bit and puts its segments in ambient's envelope, so refinement, coarsening, flips and smoothing are governed by the same containment, merge rules and link conditions that govern the input complex. As in 3D, the hooks carry no categorical wall refusal of their own.</p>
-<p>What still reads these two:</p><ul>
-<li><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a297f4c5d253bc5d66a3aa9347007979d">band_vertex_is_reachable()</a>: a wall-clipped offset vertex is booked pinned for the convergence criterion, since gating on it would deadlock the run.</li>
-<li>the base's own wall rules, which stand apart from the component: the collapse on_bbox_faces subset rule and the smoothing wall freeze &ndash; which the component's <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a857f472b0f93529a3c47e6e91f20cd02" title="User specified preparations and desideratas for an edge smooth.">smooth_before()</a> deliberately bypasses in favour of envelope containment.</li>
-<li>diagnostics. </li>
-</ul>
+<p>The wall is no tracked edge (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#adcf5a59758fd47fda26157e9bcb0dc90" title="Classify every region boundary, build the per-tag containment envelopes, and tag the domain wall – on...">init_surfaces_and_boundaries()</a>): the box rule holds it, as in triwild and simwild &ndash; a vertex on it is not smoothed (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a857f472b0f93529a3c47e6e91f20cd02" title="User specified preparations and desideratas for an edge smooth.">smooth_before()</a>), collapses only along its lines, and a split of an edge on it stays on the lines both ends share. As in 3D. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a297f4c5d253bc5d66a3aa9347007979d">band_vertex_is_reachable()</a> reads it too: a wall-clipped offset vertex is booked pinned for the convergence criterion, since gating on it would deadlock the run. </p>
 
 </div>
 </div>
