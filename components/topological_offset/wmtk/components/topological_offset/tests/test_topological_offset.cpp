@@ -280,6 +280,86 @@ TEST_CASE("held_faces_and_their_envelopes", "[3d][envelope]")
 }
 
 
+TEST_CASE("held_edges_and_their_envelopes_2d", "[2d][envelope]")
+{
+    // The 2D twin of held_faces_and_their_envelopes. A 2 x 2 grid of squares on [0, 2]^2, the
+    // left column tagged a and the right b: the two edges on x = 1 are the a/b boundary, the
+    // eight outer edges the domain wall. Only the a/b boundary is tracked and held in an
+    // envelope: the wall never is, the box rule holding it, as in triwild, simwild and the 3D
+    // offset -- its vertices are not smoothed. Until 2026-11-30 the 2D offset tracked the wall,
+    // held it in its region's envelope and smoothed its vertices inside it, which left them up to
+    // an ulp off the box, and simwild refused the output.
+    Eigen::MatrixXd V(9, 2);
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            V(i + 3 * j, 0) = i;
+            V(i + 3 * j, 1) = j;
+        }
+    }
+    Eigen::MatrixXi F(8, 3);
+    F << 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7;
+    MatrixSi Tags(8, 2);
+    for (const int f : {0, 1, 4, 5}) Tags.coeffRef(f, 0) = 1; // a: x in [0, 1]
+    for (const int f : {2, 3, 6, 7}) Tags.coeffRef(f, 1) = 1; // b: x in [1, 2]
+    std::vector<std::string> tag_names = {"a", "b"};
+
+    Parameters param;
+    param.envelope_size = 1e-3; // tests skip Parameters::init(); give the build a real eps,
+    param.box_min = Eigen::Vector2d(0., 0.); // and the box init() takes from the input
+    param.box_max = Eigen::Vector2d(2., 2.);
+    TopoOffsetTriMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi E_env_dummy;
+    mesh.init_from_image(V, F, Tags, V_env_dummy, E_env_dummy, tag_names);
+
+    // Tracked: the two a/b edges and nothing else. Every wall edge lies on a line of the box.
+    const auto on_ab = [](const size_t a, const size_t b) {
+        const size_t lo = std::min(a, b), hi = std::max(a, b);
+        return (lo == 1 && hi == 4) || (lo == 4 && hi == 7);
+    };
+    size_t n_wall = 0;
+    for (const auto& e : mesh.get_edges()) {
+        const size_t a = e.vid(mesh), b = e.switch_vertex(mesh).vid(mesh);
+        const auto& attr = mesh.m_edge_attribute[e.eid(mesh)];
+        CHECK(attr.m_is_surface_fs == on_ab(a, b));
+        if (!e.switch_face(mesh)) {
+            ++n_wall;
+            CHECK(attr.m_is_bbox_fs >= 0);
+        }
+    }
+    REQUIRE(n_wall == 8);
+    // On a region boundary, with labels, and on the base's union flag: the a/b vertices only.
+    for (size_t v = 0; v < 9; ++v) {
+        const bool ab = (v == 1 || v == 4 || v == 7);
+        CHECK(mesh.m_vertex_extra[v].m_is_on_region == ab);
+        CHECK(mesh.m_vertex_attribute[v].m_is_on_surface == ab);
+        CHECK(mesh.m_vertex_extra[v].m_boundary_labels.none() == !ab);
+        CHECK(mesh.vertex_is_on_domain_boundary(v) == (v != 4));
+    }
+
+    // Held in the envelopes of a and b, the a/b boundary alone: a point on the wall is in none.
+    REQUIRE(mesh.m_envelope != nullptr);
+    CHECK(!mesh.m_envelope->is_outside(Eigen::Vector2d(1., 0.5)));
+    CHECK(mesh.m_envelope->is_outside(Eigen::Vector2d(0., 0.5)));
+    CHECK(mesh.m_envelope->is_outside(Eigen::Vector2d(2., 1.5)));
+    REQUIRE(mesh.m_tag_envelopes.size() == 2);
+    for (const auto& [tag, env] : mesh.m_tag_envelopes) {
+        CHECK(!env->is_outside(Eigen::Vector2d(1., 1.5)));
+        CHECK(env->is_outside(Eigen::Vector2d(0., 1.)));
+        CHECK(env->is_outside(Eigen::Vector2d(0.5, 2.)));
+        CHECK(env->is_outside(Eigen::Vector2d(1.5, 0.)));
+    }
+
+    // Smoothing: a vertex on the wall is not smoothed, the a/b boundary's end on it included; the
+    // centre vertex is.
+    const size_t refused = mesh.m_smooth_trace.before_bbox.load();
+    CHECK(!mesh.smooth_before(mesh.tuple_from_vertex(3))); // on x = 0
+    CHECK(!mesh.smooth_before(mesh.tuple_from_vertex(1))); // the a/b boundary meeting y = 0
+    CHECK(mesh.m_smooth_trace.before_bbox.load() == refused + 2);
+    CHECK(mesh.smooth_before(mesh.tuple_from_vertex(4)));
+}
+
+
 TEST_CASE("face_split_3d", "[split_op][3d]")
 {
     Eigen::Matrix<double, Eigen::Dynamic, 3> V(4, 3);
@@ -10276,9 +10356,9 @@ TEST_CASE("offset-several-in-crease", "[offset][3d]" + release_only)
 {
     // Two In bodies whose contact has creases, as Geneva's base and cross at the pin: b fills a
     // corner notch of a, its three inner faces the contact, both inward at one target, their
-    // output tags shared ([]), as Geneva's. A band cell's piece is its own body's, a function of
-    // the cell alone (cell_piece()): the In entry whose selection holds its centroid, whatever
-    // the order of its corners and whatever the regions of the cells around it.
+    // output tags shared (["ambient"]), as Geneva's. A band cell's piece is its own body's, a
+    // function of the cell alone (cell_piece()): the In entry whose selection holds its centroid,
+    // whatever the order of its corners and whatever the regions of the cells around it.
     // MEASURED before (2026-11-26, 1 thread): turn 7's swap pass never returned -- a cell with no
     // corner of one piece read its piece from the regions of the cells around it, b's when a swap
     // made it and a's when the next swap removed it (a's one-sided integral is 0 in b), and three
@@ -10291,7 +10371,7 @@ TEST_CASE("offset-several-in-crease", "[offset][3d]" + release_only)
         return nlohmann::json{
             {"selection", s},
             {"direction", "in"},
-            {"output_tags", nlohmann::json::array()},
+            {"output_tags", nlohmann::json::array({"ambient"})},
             {"target_distance", 0.1}};
     };
     const auto mesh = run_offsets_3d(

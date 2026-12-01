@@ -1442,15 +1442,18 @@ std::optional<uint32_t> VolumeMap::region_of(std::vector<int64_t> tags) const
 
 std::optional<uint32_t> VolumeMap::region_of_groups(const std::set<std::string>& names) const
 {
-    // io::collect_tags lists the tets with no tag in a group "ambient", unless a tag has that
-    // label: then they are in none
+    // io::collect_tags lists the background in a group "ambient": the tets with no tag but
+    // overlays. An application that keeps the background as no tag of its own (simwild) recorded
+    // those tets' regions without it -- {} or the overlays alone -- so "ambient" is dropped before
+    // matching; one that keeps it as a tag of its own, labelled "ambient" (the offset's tag 0),
+    // recorded it, and the group is that tag.
     const bool ambient_tag =
         std::any_of(m_volume.tag_names.begin(), m_volume.tag_names.end(), [](const auto& kv) {
             return kv.second == "ambient";
         });
-    if (!ambient_tag && names == std::set<std::string>{"ambient"}) return region_of({});
     std::vector<int64_t> tags;
     for (const std::string& n : names) {
+        if (!ambient_tag && n == "ambient") continue;
         const auto it = std::find_if(
             m_volume.tag_names.begin(),
             m_volume.tag_names.end(),

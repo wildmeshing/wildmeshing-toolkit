@@ -69,10 +69,10 @@ void TopoOffsetTriMesh::label_offset_boundary()
 {
     // Runs once at the top of the optimization, never again -- as in 3D. It only upgrades the
     // offset boundary to its own class: the face labels are construction data the optimization
-    // does not propagate, and init_surfaces_and_boundaries() classifies the region boundaries and
-    // the wall once from the input partition, which is what the per-tag envelopes are keyed on.
-    // Region and input edges keep class 0 and are envelope-checked by the shared operations
-    // exactly as in triwild and simwild.
+    // does not propagate, and init_surfaces_and_boundaries() classifies the region boundaries
+    // once from the input partition, which is what the per-tag envelopes are keyed on. Region and
+    // input edges keep class 0 and are envelope-checked by the shared operations exactly as in
+    // triwild and simwild; the wall is no tracked edge, the box rule holds it.
 
     // Face quality, which the shared operations read and keep up to date from here on.
     for (const Tuple& f : get_faces()) {
@@ -89,8 +89,8 @@ void TopoOffsetTriMesh::label_offset_boundary()
         const std::optional<Tuple> opp = e.switch_face(*this);
         if (!opp) {
             // The band ran into the domain wall. With no second face this cannot be classified
-            // as offset boundary -- and must not be, or the wall segment would lose the per-tag
-            // containment that keeps the box a box.
+            // as offset surface -- and must not be: the wall is no tracked edge, and the box rule
+            // keeps the box a box. As in 3D.
             ++n_wall_band;
             continue;
         }
@@ -142,9 +142,7 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
         return false;
     }
 
-    // A wall edge needs no special case: it is m_is_surface_fs-tracked (the base refuses those),
-    // has no second face (the `!opp` test below), and its endpoints' mask differs from any
-    // interior apex pair (the junction rule at the bottom).
+    // A wall edge needs no special case: it has no second face (the `!opp` test below).
 
     // The flip replaces (a,b) with (c,d), the two apexes of the incident triangles.
     const std::optional<Tuple> opp = t.switch_face(*this);
@@ -484,11 +482,11 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
     const auto& VE = m_vertex_extra;
 
     // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
-    // vertex on any tracked boundary -- input complex, region boundary, domain wall alike -- may
-    // be removed provided it merges onto a vertex of the same class (the per-class rules below;
-    // the base's on_bbox_faces subset rule for the wall), the result stays inside its tags'
-    // envelopes, and the substructure link condition survives. That is TriWild's rule for its
-    // input surface, applied uniformly; the wall gets no special refusal.
+    // vertex on any tracked boundary -- input complex or region boundary -- may be removed
+    // provided it merges onto a vertex of the same class (the per-class rules below), the result
+    // stays inside its tags' envelopes, and the substructure link condition survives. That is
+    // TriWild's rule for its input surface, applied uniformly. The wall is the box rule's: the
+    // base's on_bbox_faces subset rule lets a wall vertex merge only along the walls it is on.
 
     // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
     // and is asked to sit at target_distance from it at once. Refused here, and asserted
@@ -669,8 +667,8 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
     m_vertex_extra[v_id].m_is_on_region =
         e.m_is_surface_fs && e.m_surface_class != OFFSET_SURFACE_CLASS;
     // Assigned, not OR'd -- v_id may be a recycled slot carrying a dead vertex's bits. The bits
-    // are the endpoints' mask AND, captured in split_edge_before(); the class gate right above is
-    // what keeps a chord's midpoint maskless, and the mask is inert on a vertex with no region.
+    // are the split edge's own labels, captured in split_edge_before(); the class gate right above
+    // keeps a chord's midpoint maskless, and the mask is inert on a vertex with no region.
     m_vertex_extra[v_id].m_boundary_labels =
         m_vertex_extra[v_id].m_is_on_region ? c.edge_labels : LabelIds{};
 
@@ -740,15 +738,20 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     pre = {ring_max_quality(vid), m_vertex_attribute[vid].m_posf};
     if (pre.first >= kNeedleQuality) ++m_needle_smooth_offered;
 
-    // The base's smooth_before minus its bounding-box refusal, which is why this does not call
-    // it: the base freezes every vertex on the domain wall. Here the wall is a region boundary
-    // held in ambient's tag envelope like any other, so its vertices are smoothed and the
-    // containment check decides whether the move survives. As in 3D.
-    //
-    // Rounding still has to happen, and its failure still refuses the move.
+    // The base's smooth_before, counted: rounding has to happen, and its failure refuses the
+    // move; a vertex on the domain wall is not smoothed, the box rule holding the wall as in
+    // triwild and simwild. As in 3D. Until 2026-11-30 the wall was a region boundary held in
+    // ambient's tag envelope and its vertices were smoothed inside it, which left them up to an
+    // ulp off the box: simwild, which takes a mesh that fills its box, then refused the output.
+    // Wall edges still split (the base's split_edge_after() keeps the new vertex on the walls
+    // both ends share).
     const bool rounded_now = round(t);
     if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
         ++m_smooth_trace.before_unrounded;
+        return false;
+    }
+    if (!m_vertex_attribute[vid].on_bbox_faces.empty()) {
+        ++m_smooth_trace.before_bbox;
         return false;
     }
 
@@ -1287,7 +1290,7 @@ void TopoOffsetTriMesh::audit_surface_containment(const std::string& when) const
         // so no attribute slot is mid-write. Classifying by region labels instead repeats the
         // endpoint-AND over-claim and files offset edges under "region".
         const bool is_offset = edge_is_offset(eid);
-        const LabelIds labels = is_offset ? LabelIds{} : edge_boundary_labels(vids);
+        const LabelIds labels = is_offset ? LabelIds{} : held_labels(m_edge_attribute[eid]);
         if (is_offset)
             ++n_offset_class;
         else if (!labels.none())
@@ -1427,22 +1430,21 @@ void TopoOffsetTriMesh::audit_surface_containment(const std::string& when) const
 void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) const
 {
     // Two counts, one invariant and one expectation. The invariant is on the stored labels: every
-    // tracked region edge must dispatch to an envelope, so edge_boundary_labels() of its
-    // endpoints -- the expression surface_envelope_for_edge() uses -- must be non-empty, and an
+    // tracked region edge must dispatch to an envelope, so its own labels (held_labels()) -- what
+    // surface_envelope_for_edge() uses -- must be non-empty, and an
     // empty set is a propagation hole. The expectation is that the LIVE labels go quiet: the band
     // replaces the tags of every face it grows through, which is why the labels must be
     // propagated, not rederived.
-    int n_region = 0, n_unmasked = 0, n_live_dead = 0, n_wall = 0;
+    int n_region = 0, n_unmasked = 0, n_live_dead = 0;
     int n_band = 0, n_outside = 0, n_mixed = 0, n_ends_offset = 0, n_ends_input = 0;
     size_t worst = size_t(-1);
     for (const Tuple& e : get_edges()) {
         const size_t eid = e.eid(*this);
         if (!edge_is_region(eid)) continue;
         ++n_region;
-        if (!e.switch_face(*this)) ++n_wall;
         if (edge_face_boundary_labels(e).none()) ++n_live_dead;
         const size_t va = e.vid(*this), vb = e.switch_vertex(*this).vid(*this);
-        if (!edge_boundary_labels({va, vb}).none()) continue;
+        if (!held_labels(m_edge_attribute[eid]).none()) continue;
         // A quiet edge bounds nothing any more: the band retagged both its sides, so there is no
         // boundary left to hold and a zero mask on it is moot, not a violation.
         if (edge_face_boundary_labels(e).none()) continue;
@@ -1497,12 +1499,11 @@ void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) con
         if (m_vertex_extra[a].m_is_on_input && m_vertex_extra[b].m_is_on_input) ++n_ends_input;
     }
     logger().info(
-        "\t[envelope health @ {}] {} region-boundary edges tracked ({} on the wall) | {} with a "
-        "ZERO stored mask (the invariant; must be 0) | {} with quiet LIVE bits (expected once the "
-        "band retags the faces it grew through)",
+        "\t[envelope health @ {}] {} region-boundary edges tracked | {} with a ZERO stored mask "
+        "(the invariant; must be 0) | {} with quiet LIVE bits (expected once the band retags the "
+        "faces it grew through)",
         when,
         n_region,
-        n_wall,
         n_unmasked,
         n_live_dead);
 
@@ -1542,7 +1543,7 @@ void TopoOffsetTriMesh::log_region_edge_mask_health(const std::string& when) con
     if (n_unmasked > 0) {
         logger().warn(
             "\t[envelope health @ {}] {} of {} tracked region-boundary edges ({:.1f}%) are "
-            "contained by NOTHING: their endpoints' stored masks AND to zero, so "
+            "contained by NOTHING: they carry no label, so "
             "surface_envelope_for_edge() has no envelope to hold them to: a propagation hole.",
             when,
             n_unmasked,
@@ -3134,7 +3135,8 @@ int TopoOffsetTriMesh::face_piece(const size_t* vids, const CellTag* tag) const
     }
     int own = -1;
     if (tag) {
-        if (const auto it = m_band_tags_entry.find(*tag); it != m_band_tags_entry.end())
+        if (const auto it = m_band_tags_entry.find(without_overlays(*tag));
+            it != m_band_tags_entry.end())
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply, as 3D's cell_piece(): only
@@ -5137,16 +5139,18 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
     // band triangles at t's corners (two pieces' bands, of two tag sets, refuse). The non-band:
     // that of t's non-band edge neighbours across edges that are not held (a held edge's far side
     // is another region); they must agree, and there must be one. As in 3D.
+    // Overlays aside: a triangle keeps its own whichever label it joins (they are laid over it,
+    // neither the band's nor the region's), so its neighbours are compared without theirs.
     const auto joined_tag = [&](const size_t fid, CellTag& tag) {
         const int o = label_of(fid) == 2 ? 0 : 2;
-        const CellTag* found = nullptr;
+        std::optional<CellTag> found;
         if (o == 2) {
             for (const size_t v : oriented_tri_vids(fid)) {
                 for (const size_t s : get_one_ring_fids_for_vertex(v)) {
                     if (label_of(s) != 2) continue;
-                    const CellTag& tg = m_face_attribute[s].tags;
+                    CellTag tg = without_overlays(m_face_attribute[s].tags);
                     if (found && *found != tg) return false;
-                    found = &tg;
+                    found = std::move(tg);
                 }
             }
         } else {
@@ -5155,13 +5159,13 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
                 if (held_object_edge(e)) continue;
                 const size_t n = e.switch_face(*this)->fid(*this);
                 if (label_of(n) != o) continue;
-                const CellTag& tg = m_face_attribute[n].tags;
+                CellTag tg = without_overlays(m_face_attribute[n].tags);
                 if (found && *found != tg) return false;
-                found = &tg;
+                found = std::move(tg);
             }
         }
         if (!found) return false;
-        tag = *found;
+        tag = with_overlays_of(*found, m_face_attribute[fid].tags);
         return true;
     };
 

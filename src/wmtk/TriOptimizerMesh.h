@@ -281,6 +281,9 @@ public:
     size_t m_tags_count = 0;
     std::map<int64_t, std::string> m_tag_id_to_name;
     std::map<std::string, int64_t> m_tag_name_to_id;
+    /// The tags that are overlays (simwild's overlay_tags): laid over the background or a body,
+    /// so that a cell with no tag but overlays is the background.
+    std::set<int64_t> m_overlay_tag_ids;
 
     /**
      * @name Feature-point anchors

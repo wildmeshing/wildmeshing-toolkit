@@ -36,7 +36,7 @@ print("input: non-manifold edges", nonmanifold_edges(spheres, "tag_0", "tag_1"))
 
 # 1. Carve a thin tube of background around the circle where the spheres touch.
 repaired, _ = wm.manifold_extraction(
-    {"input": "spheres", "tag_selection": "tag_0 | tag_1", "fill_tags": []},
+    {"input": "spheres", "tag_selection": "tag_0 | tag_1", "fill_tags": ["ambient"]},
     {"spheres": spheres})
 print("repaired: non-manifold edges", nonmanifold_edges(repaired["mesh"], "tag_0", "tag_1"))
 

@@ -337,37 +337,36 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
         const auto [_1, eid1] = tuple_from_edge(edge1.vertices());
         const auto [_2, eid2] = tuple_from_edge(edge2.vertices());
 
-        // Containment: the two new constrained segments must stay inside the envelope.
+        // Containment: the two new constrained segments must stay inside the envelope. Checked
+        // with the parent's attributes, which the halves get below: their own slots are not
+        // written yet.
         //
-        // Collapse tests this (EdgeCollapsing.cpp) and split did not --- this file had no
-        // envelope query at all, despite the comment below claiming otherwise. It matters
-        // because split is the operation that CREATES curve vertices, and it puts the new one
-        // at the chord midpoint, which on a curved region lies off the curve by about L^2/8R.
-        // Nothing afterwards is obliged to bring it back, so the tracked curve walks outward
-        // one subdivision at a time.
+        // A split never refuses here: it throws. The halves are parts of the parent and are held
+        // to the parent's envelope, so if the parent is inside it so are they, and a failure means
+        // containment was broken before this split -- by an operation that let a segment out, or
+        // by a dispatch holding a segment to a tube it does not lie in. A refusal hid that, and
+        // need not end: the pass retries the edge after every change around it, and beside a
+        // flat face each split of the face's other edges makes another long edge to the far
+        // corner. MEASURED (topological_offset 2D, the dragon, 2026-11-30): a segment held to a
+        // tube it did not lie in, refused 600k times over 3.5 h. The one failure with the parent
+        // inside is rounding: the double midpoint of a parent lying within rounding of the
+        // envelope's boundary. It throws too, and says so.
         //
-        // The 3D counterpart of this hole put 19 of 24702 surface vertices outside the exact
-        // envelope on Thingi10K 243014, while the end-of-run Hausdorff check still reported
-        // "inside the envelope (as expected)" --- that check samples by AREA and cannot see
-        // violations that live on vanishingly small elements.
-        //
-        // Checked with the parent's attributes, which the halves get below: their own slots are
-        // not written yet.
-        if (cache.old_e_attrs.m_is_surface_fs) {
-            if (surface_segment_is_outside(v1_id, v_id, cache.old_e_attrs)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
-                    v1_id,
-                    v2_id);
-                return false;
-            }
-            if (surface_segment_is_outside(v_id, v2_id, cache.old_e_attrs)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
-                    v1_id,
-                    v2_id);
-                return false;
-            }
+        // Until 2026-12 this was a refusal. The check came in after the 3D counterpart measured
+        // 19 of 24702 surface vertices outside the exact envelope on Thingi10K 243014, while the
+        // end-of-run Hausdorff check still reported "inside the envelope (as expected)" -- that
+        // check samples by AREA and cannot see violations that live on vanishingly small
+        // elements.
+        if (cache.old_e_attrs.m_is_surface_fs &&
+            (surface_segment_is_outside(v1_id, v_id, cache.old_e_attrs) ||
+             surface_segment_is_outside(v_id, v2_id, cache.old_e_attrs))) {
+            log_and_throw_error(
+                "split of ({},{}) produced a surface segment outside the envelope: {}",
+                v1_id,
+                v2_id,
+                surface_segment_is_outside(v1_id, v2_id, cache.old_e_attrs)
+                    ? "the edge is itself outside it, so containment was broken before this split"
+                    : "the edge is inside it, so its rounded midpoint is off by rounding");
         }
 
         m_edge_attribute[eid1] = cache.old_e_attrs;

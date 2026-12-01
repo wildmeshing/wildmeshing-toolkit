@@ -24,7 +24,7 @@ int main()
     auto [repaired, repair_report] = components::manifold_extraction::manifold_extraction(
         {{"input", "spheres"},
          {"tag_selection", "tag_0 | tag_1"},
-         {"fill_tags", nlohmann::json::array()}},
+         {"fill_tags", nlohmann::json::array({"ambient"})}},
         meshes);
 
     // 2. Remesh for quality; the regions keep their topology.

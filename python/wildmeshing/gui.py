@@ -6,10 +6,12 @@ file, its stage keys and cache) and wildmeshing.viewer (the view of each stage).
 
 The "pipeline" window lists the inputs first, a table: name (editable; every reference follows a
 rename), file path ("..." for the system's file dialog; a 2D polyline .txt is read as its
-curves), "move", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and "+ cube" (a
-surface) write a unit primitive next to the pipeline file and add it. "move" puts a gizmo on the
-input in the view; let go, the placement is written into input_transform of the simwild stages
-that read it, the only option that places an input (a 2D input's 3x3, in its plane). Then the
+curves), "move", "overlay", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and
+"+ cube" (a surface) write a unit primitive next to the pipeline file and add it, an overlay by
+default. "move" puts a gizmo on the input in the view; let go, the placement is written into
+input_transform of the simwild stages that read it, the only option that places an input (a 2D
+input's 3x3, in its plane). "overlay" puts its tag in overlay_tags of those stages: laid over what
+is there, the background or a body, instead of displacing it. Then the
 stages in run order, each with where its last result came from (memory, cache, save, run),
 "edited" once it or a stage it reads has changed since, or "failed". A new stage is named
 <n>_<component> until typed over, and reads the stage before it: its input that stage's mesh, its
@@ -143,6 +145,14 @@ def _one_line(rules, pointer):
     rule = rules.get(pointer, {})
     return rule.get("type") == "list" and "max" in rule \
         and rules.get(pointer + "/*", {}).get("type") in SCALARS
+
+
+def _id(label):
+    """`label` as the part of another widget's label after its "##": its own "##" made "/". Dear
+    ImGui hashes only what follows the last "###" of a label, and a list entry's label begins
+    with "##" (no text shown), so "##" + it would read "####": until 2026-12-01 a field of an entry,
+    its dropdown of labels and its "x" hashed alike, and ImGui reported conflicting IDs."""
+    return label.replace("##", "/")
 
 
 def _colored(raw):
@@ -285,6 +295,9 @@ class Gui:
         self.specs = {}
         self.filters = {}  # stage -> the filter of its other options
         self.renaming = {}  # input -> the name being typed over it
+        # The inputs "+ box", "+ circle", "+ cube" added this session: overlays by default, in a
+        # simwild stage chained onto the inputs (_chained) or reading them when added
+        self.primitives = set()
         self.column = RIGHT  # the right column's width, as the pipeline window is dragged
         self.viewer = self.ps = self.psim = None  # set by run_window()
 
@@ -303,6 +316,13 @@ class Gui:
 
     def stage(self, name):
         return next(s for s in self.pipeline.stages if s["name"] == name)
+
+    def number(self, name):
+        """The stage `name`'s number in the pipeline panel (the first stage's 1), which its row in
+        the view shows too; None for an input, which has none. Until 2026-12-01 the view numbered
+        its rows by their place in its own list, the inputs' rows included."""
+        return next((i + 1 for i, s in enumerate(self.pipeline.stages) if s["name"] == name),
+                    None)
 
     def names(self):
         """The inputs' and the stages' names: one set, each a name a reference can give."""
@@ -335,6 +355,8 @@ class Gui:
         inputs = self.pipeline.inputs
         if old in inputs:
             self.pipeline.inputs = {new if k == old else k: v for k, v in inputs.items()}
+            if old in self.primitives:
+                self.primitives = {new if k == old else k for k in self.primitives}
         else:
             self.stage(old)["name"] = new
         for s in self.pipeline.stages:
@@ -391,6 +413,9 @@ class Gui:
                 out["input"] = [{"from": n, "output": "mesh"} for n in inputs]
                 if "/input_names" in rules:
                     out["input_names"] = list(inputs)
+                overlays = [n for n in inputs if n in self.primitives]
+                if "/overlay_tags" in rules and "/input_names" in rules and overlays:
+                    out["overlay_tags"] = overlays
             else:
                 out["input"] = {"from": inputs[-1], "output": "mesh"}
         result = results.get(before)
@@ -733,7 +758,7 @@ class Gui:
         kinds = ["output", "report", "option"]
         kind = next(k for k in kinds if k in ref)
         psim.PushItemWidth(110)
-        c_from, k = psim.Combo(f"##from{label}", above.index(ref["from"]), above)
+        c_from, k = psim.Combo(f"##from{_id(label)}", above.index(ref["from"]), above)
         source = above[k]
         if source in self.pipeline.inputs:  # one output, its mesh: nothing to choose
             psim.PopItemWidth()
@@ -741,7 +766,7 @@ class Gui:
             psim.TextUnformatted(label.split("##")[0])
             return c_from, {"from": source, "output": "mesh"}
         psim.SameLine()
-        c_kind, j = psim.Combo(f"##kind{label}", kinds.index(kind), kinds)
+        c_kind, j = psim.Combo(f"##kind{_id(label)}", kinds.index(kind), kinds)
         kind = kinds[j]
         psim.SameLine()
         if kind == "option":  # known without a run: the options it sets first, then the rest
@@ -777,7 +802,7 @@ class Gui:
             psim.PopItemWidth()
             psim.SameLine()
             psim.PushItemWidth(arrow)
-            chosen, k = psim.Combo(f"##labels{label}", -1, labels)
+            chosen, k = psim.Combo(f"##labels{_id(label)}", -1, labels)
             psim.PopItemWidth()
             if chosen:
                 join = rule["labels"] == "expression" and value.strip()
@@ -856,7 +881,7 @@ class Gui:
                 psim.TextDisabled(str(j))
                 if removable:
                     psim.SameLine()
-                    if psim.SmallButton(f"x##{label}/remove{j}"):
+                    if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                         del out[j]
                         changed = True
                         break
@@ -865,7 +890,7 @@ class Gui:
             narrowed = inline and removable and item.get("type") not in SCALARS
             if narrowed:
                 psim.PushItemWidth(psim.CalcItemWidth() - self._button_width("x"))
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             if narrowed:
                 psim.PopItemWidth()
             changed |= c
@@ -873,18 +898,18 @@ class Gui:
                 psim.Unindent()
             elif removable:
                 psim.SameLine()
-                if psim.SmallButton(f"x##{label}/remove{j}"):
+                if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                     del out[j]
                     changed = True
                     break
         if len(value) < rule.get("max", float("inf")):
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
             above = self.above(name)
             if above and item.get("type") in SCALARS:
                 psim.SameLine()
-                if psim.SmallButton(f"+ ref##{label}/append_ref"):
+                if psim.SmallButton(f"+ ref##{_id(label)}/append_ref"):
                     out.append({"from": above[-1], "output": "mesh"})
                     changed = True
         psim.Unindent()
@@ -907,7 +932,7 @@ class Gui:
         if unset is None:
             return False
         psim.SameLine()
-        if psim.SmallButton(f"x##unset{label}"):
+        if psim.SmallButton(f"x##unset{_id(label)}"):
             unset()
             return True
         return False
@@ -934,23 +959,23 @@ class Gui:
             if j:
                 psim.SameLine()
             psim.PushItemWidth(width)
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             psim.PopItemWidth()
             changed |= c
         if len(value) > rule.get("min", 0):
             psim.SameLine()
-            if psim.SmallButton(f"x##{label}/remove"):
+            if psim.SmallButton(f"x##{_id(label)}/remove"):
                 out.pop()
                 changed = True
         if len(value) < rule["max"]:
             if value:
                 psim.SameLine()
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
         return changed, out
@@ -968,7 +993,7 @@ class Gui:
         psim.Indent()
         for key in value:
             drop = None if key in required else lambda key=key: removed.append(key)
-            c, v = self._value(name, f"{key}##{label}/{key}", value[key], f"{pointer}/{key}",
+            c, v = self._value(name, f"{key}##{_id(label)}/{key}", value[key], f"{pointer}/{key}",
                                rules, drop)
             if c:
                 out[key], changed = v, True
@@ -978,7 +1003,7 @@ class Gui:
         missing = [k for k in required + rule.get("optional", []) if k not in value]
         if missing:
             psim.PushItemWidth(110)
-            chosen, k = psim.Combo(f"+##{label}/add", -1, missing)
+            chosen, k = psim.Combo(f"+##{_id(label)}/add", -1, missing)
             psim.PopItemWidth()
             if chosen:
                 out[missing[k]] = _new(rules, f"{pointer}/{missing[k]}")
@@ -1021,13 +1046,13 @@ class Gui:
         above = self.above(name)
         if kind in SCALARS and above and not pointer.endswith("/*"):  # a list item: see _list
             psim.SameLine()
-            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{label}"):
+            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{_id(label)}"):
                 value = _new(rules, pointer) if _is_ref(value) else \
                     {"from": above[-1], "output": "mesh"}
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
         return changed, value
@@ -1079,6 +1104,33 @@ class Gui:
             if group:
                 psim.TreePop()
         psim.TreePop()
+
+    def overlay_tags(self, name):
+        """The input `name`'s tag in each simwild stage reading it: [(stage, tag)], tag its
+        input_names entry, else simwild's own tag_<j>."""
+        found = []
+        for stage, j in self.placers(name):
+            names = self.stage(stage)["options"].get("input_names", [])
+            found.append((stage, names[j] if j < len(names) and names[j] else f"tag_{j}"))
+        return found
+
+    def is_overlay(self, name):
+        """Whether the input `name` is an overlay: its tag in overlay_tags of its first simwild
+        reader (set_overlay() writes them all)."""
+        for stage, tag in self.overlay_tags(name)[:1]:
+            return tag in self.stage(stage)["options"].get("overlay_tags", [])
+        return False
+
+    def set_overlay(self, name, on):
+        """Put the input `name`'s tag in, or take it out of, overlay_tags of every simwild stage
+        reading it: an overlay lies over what is there, the background or a body, instead of
+        displacing it. ValueError where overlay_tags is a reference."""
+        for stage, tag in self.overlay_tags(name):
+            given = self.stage(stage)["options"].get("overlay_tags", [])
+            if not isinstance(given, list):
+                raise ValueError(f"{stage}: overlay_tags is a reference: not changed")
+            given = [t for t in given if t != tag] + ([tag] if on else [])
+            self.set_option(stage, "overlay_tags", given)
 
     def placers(self, name):
         """The simwild stages that read the input `name`: [(stage, j)], j the index of their
@@ -1197,6 +1249,11 @@ class Gui:
         with open(os.path.join(self.pipeline.root, f"{stem}.obj"), "x") as f:
             f.write(_primitive(kind))
         self.add_input(stem, f"{stem}.obj")
+        # An overlay by default: laid over what is there, the background or a body (simwild's
+        # overlay_tags), until its row's "overlay" is unticked.
+        self.primitives.add(stem)
+        if self.placers(stem):
+            self.set_overlay(stem, True)
 
     def _write(self, save, path, overwrite):
         """save(path, overwrite); the message says it saved `path`, or why not."""
@@ -1269,6 +1326,16 @@ class Gui:
                             "input_transform places one.")
         psim.EndDisabled()
         psim.TableSetColumnIndex(3)
+        psim.BeginDisabled(not readers)
+        c, on = psim.Checkbox(f"##overlay{name}", self.is_overlay(name))
+        if c:
+            self._try(self.set_overlay, name, on)
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("An overlay: laid over what is there (the background or a body)\n"
+                            "instead of displacing it; overlay_tags of the simwild stages\n"
+                            "reading it." if readers else "No simwild stage reads this input.")
+        psim.EndDisabled()
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton(f"x##remove{name}"):
             self._try(self.remove, name)
 
@@ -1293,7 +1360,7 @@ class Gui:
         psim.SameLine()
         if psim.SmallButton("...##picknew"):
             self.pick_file("new")
-        psim.TableSetColumnIndex(3)
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton("+##addinput"):
             if self._try(self.add_input, new["name"], new["file"]):
                 self.new_input = {"name": "", "file": ""}
@@ -1417,10 +1484,11 @@ class Gui:
             psim.TextWrapped(self.message)
         psim.Separator()
         psim.BeginDisabled(busy)
-        if psim.BeginTable("inputs", 4):
+        if psim.BeginTable("inputs", 5):
             psim.TableSetupColumn("input name", psim.ImGuiTableColumnFlags_WidthFixed, 90)
             psim.TableSetupColumn("file path", psim.ImGuiTableColumnFlags_WidthStretch)
             psim.TableSetupColumn("move", psim.ImGuiTableColumnFlags_WidthFixed, 36)
+            psim.TableSetupColumn("overlay", psim.ImGuiTableColumnFlags_WidthFixed, 48)
             psim.TableSetupColumn("", psim.ImGuiTableColumnFlags_WidthFixed, 20)
             psim.TableHeadersRow()
             for name, file in list(self.pipeline.inputs.items()):
@@ -1517,7 +1585,7 @@ def run_window(gui, screenshots=None):
     ps.set_open_imgui_window_for_user_callback(False)  # the GUI places its own windows
     gui.ps, gui.psim, gui.implot = ps, psim, implot
     if gui.viewer is None:
-        gui.viewer = _viewer.Viewer(ps, psim)
+        gui.viewer = _viewer.Viewer(ps, psim, number=gui.number)
     ps.set_user_callback(gui.panel)
     ps.show(3 if mode == "mock" else None)
 

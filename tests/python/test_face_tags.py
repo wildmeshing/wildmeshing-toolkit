@@ -513,7 +513,7 @@ def test_manifold_extraction_carries_tagged_faces():
     """red's boundary is manifold, so nothing is carved: the yellow and blue faces come back as
     they went in. Refused until 2026-11."""
     m = tagged_grid()
-    r = wm.manifold_extraction({"input": "m", "tag_selection": "red", "fill_tags": []}, {"m": m})[0]["mesh"]
+    r = wm.manifold_extraction({"input": "m", "tag_selection": "red", "fill_tags": ["ambient"]}, {"m": m})[0]["mesh"]
     key = lambda M, F: sorted(tuple(sorted(map(tuple, M["V"][f]))) for f in F)
     for label in ["yellow", "blue"]:
         assert key(r, rows(r, "triangle", label)) == key(m, rows(m, "triangle", label))

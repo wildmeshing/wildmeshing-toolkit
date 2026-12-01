@@ -73,10 +73,11 @@ double TopoOffsetTriMesh::front_move_alignment(const size_t vid) const
 
 Vector2d TopoOffsetTriMesh::front_vertex_move_direction(const size_t vid) const
 {
-    // A front vertex held by an input envelope (it sits on a tag-region boundary or the domain
-    // wall) may only move ALONG that boundary: its direction is the boundary's tangent, the mean
-    // of its region-class surface edges' unit directions. Every other front vertex moves along
-    // the field normal. Zero when neither is defined.
+    // A front vertex held by an input envelope (it sits on a tag-region boundary) may only move
+    // ALONG that boundary: its direction is the boundary's tangent, the mean of its region-class
+    // surface edges' unit directions. Every other front vertex moves along the field normal. Zero
+    // when neither is defined. A front vertex on the domain wall does not move at all: the box
+    // rule holds the wall (smooth_before()).
     if (smoothing_containment_envelope(vid)) {
         const Vector2d x = m_vertex_attribute[vid].m_posf;
         Vector2d t = Vector2d::Zero();

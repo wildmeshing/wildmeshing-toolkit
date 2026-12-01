@@ -874,16 +874,21 @@ TEST_CASE("volume-region-labels", "[volume_map]")
         CHECK(map.region_of_groups({}) == 0u);
     }
 
-    // The tets above the square tagged with the tag labelled "ambient": a point there keeps its
-    // region, follows the corner that moves, and lands in a tet of the tag.
+    // The tets above the square tagged with the tag labelled "ambient" (an application that keeps
+    // the background as a tag of its own, the offset's tag 0), those below with a body b: a point
+    // above keeps its region, follows the corner that moves, and lands in a tet of the tag. (Until
+    // 2026-11 the tets below carried no tag, which a mesh labelling its background may not.)
     v = square_volume(h);
-    v.regions = {{}, {0}};
-    v.tag_names = {{0, "ambient"}};
+    v.regions = {{1}, {0}};
+    v.tag_names = {{0, "ambient"}, {1, "b"}};
     std::array<MeshData, 2> meshes = {square_mesh(v, false), square_mesh(v, true)};
     for (MeshData& m : meshes) {
-        DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(4, 1);
-        for (int t = 0; t < 4; ++t) tags(t, 0) = v.edits[0].regions[size_t(t)] == 1;
-        m.cells[CellType::Tetrahedron].attributes["tags"] = {tags, {"ambient"}};
+        DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(4, 2);
+        for (int t = 0; t < 4; ++t) {
+            tags(t, 0) = v.edits[0].regions[size_t(t)] == 1;
+            tags(t, 1) = v.edits[0].regions[size_t(t)] == 0;
+        }
+        m.cells[CellType::Tetrahedron].attributes["tags"] = {tags, {"ambient", "b"}};
     }
     const VolumeTracking tracking(h, v, meshes[0], meshes[1]);
     const TetPoint p{0, Eigen::Vector4d(0.1, 0.6, 0.2, 0.1)}; // near corner 1, above
@@ -1154,11 +1159,12 @@ TEST_CASE("volume-read-tet-msh", "[volume_map]")
     T.row(T.rows() - 1) = T.row(3); // a tet twice: two rows, two tets
     SECTION("io::write_mesh, groups in tags columns (simwild)")
     {
-        // two tags, the untagged tets "ambient", as io::collect_tags labels them
+        // two tags, the untagged tets "ambient", as io::collect_tags labels them: some tets in
+        // both tags, none in ambient beside a tag (the contract io::read_cell_tags checks)
         DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(T.rows(), 3);
         for (Eigen::Index r = 0; r < T.rows(); ++r) {
             tags(r, r % 3) = 1;
-            if (r % 5 == 0) tags(r, 1) = 1;
+            if (r % 5 == 0 && r % 3 != 2) tags(r, 1) = 1;
         }
         m.cells[CellType::Tetrahedron].attributes["tags"] = {tags, {"tag_0", "tag_1", "ambient"}};
         const std::string path = temp_path("write_mesh") + ".msh";

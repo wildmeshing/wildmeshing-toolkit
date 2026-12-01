@@ -172,8 +172,8 @@ to run, from thousands to about a million in ours; after the remeshing it is bel
   without meshes, reading and writing `.msh` files, which keep the regions. The envelope does not
   travel that way: the `.msh` simwild writes holds the mesh only.
 - **Names.** The regions keep the names given in step 1 throughout, and every option selects them
-  by name: `a & b` in step 2, `a` in step 3. The background is `_` in simwild's expressions and
-  `ambient` in topological offset's (see [Regions](../../concepts/regions.md)).
+  by name: `a & b` in step 2, `a` in step 3. The background is `ambient` in every
+  component's expressions (see [Regions](../../concepts/regions.md)).
 
 ## See also
 

@@ -141,8 +141,13 @@ ExternalProject_Add(
     # explicit tests' models, tight_seal_geom_bars_2d.msh and double_sphere.msh: lego_separated
     # and tight_seal_geom_bars_3d make vertices the rounding check refuses until positions can
     # be kept rational. tight_seal_geom_bars_3d.msh is removed.
+    # At 2a569d1 (2026-12-01, branch uday/explicit-ambient off 662e200) five configs name the
+    # background: simwild_double_sphere_3d's quality field and the two detected tight_seal_geom
+    # cases' input selection spell it "ambient", as the expression parser now requires ("_" is
+    # refused), and the two manifold_extraction cases pass fill_tags ["ambient"], which an empty
+    # list used to mean and which is now refused.
     #
-    GIT_TAG 662e2003523420056b025feebaf0e7d60963cb09
+    GIT_TAG 2a569d19219d6a4e08da991a6b0f164dafed603f
 
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""

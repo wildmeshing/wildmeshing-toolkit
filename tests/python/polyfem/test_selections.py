@@ -19,9 +19,13 @@ def test_expression_grammar_matches_cpp_cases():
     assert _ev(e, {"A", "B"}) and not _ev(e, {"A", "C"}) and _ev(e, {"A", "B", "C"})
     e = "A & B & C"
     assert not _ev(e, {"A", "B"}) and _ev(e, {"A", "B", "C"})
-    assert _ev("_", set()) and not _ev("_", {"A"})
-    e = "!(_ | C)"
-    assert _ev(e, {"A"}) and not _ev(e, {"C"}) and not _ev(e, set())
+    # The background is the label ambient here, a tag like any other: the polyfem readers see the
+    # column the components write (io::collect_tags). '_', the empty set, is refused.
+    assert _ev("ambient", {"ambient"}) and not _ev("ambient", {"A"})
+    e = "!(ambient | C)"
+    assert _ev(e, {"A"}) and not _ev(e, {"C"}) and not _ev(e, {"ambient"})
+    with pytest.raises(ValueError):
+        parse_expression("_")
     e = "A | B & C"          # precedence: A | (B & C)
     assert _ev(e, {"A"}) and not _ev(e, {"B"}) and _ev(e, {"B", "C"})
 
