@@ -872,7 +872,7 @@ public:
     /// The key of held edge e off the input complex, as held_object_inside_level_set() forms it:
     /// "box", "curve" (one tag set on both sides: the curve group or an edge tag), "region a|b".
     std::string held_edge_key(const Tuple& e) const;
-    /// protected_free_topology: held edge e bounds two tag sets that differ in
+    /// keep_protected_crossings false: held edge e bounds two tag sets that differ in
     /// protected tags only; 3D's protected_only_boundary() one dimension down.
     bool protected_only_boundary(const Tuple& e) const;
     /// The connected parts of `edges`: two sharing a vertex are joined iff they are the only two

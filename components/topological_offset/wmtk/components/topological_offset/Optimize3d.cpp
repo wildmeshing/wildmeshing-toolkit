@@ -6894,7 +6894,7 @@ std::array<int64_t, 4> TopoOffsetTetMesh::held_topology_signature(
         const size_t tid = t.tid(*this);
         for (int k = 0; k < 4; ++k) {
             const Tuple f = tuple_from_face(tid, k);
-            // protected_free_topology: a face whose sides differ only in protected
+            // keep_protected_crossings false: a face whose sides differ only in protected
             // tags is no held object here, as in the label-change types
             if (!held_object_face(f) || protected_only_boundary(f)) continue;
             const std::array<size_t, 3> fv = get_face_vids(f);
@@ -7392,7 +7392,7 @@ void TopoOffsetTetMesh::check_level_set_reachable(const std::string& when)
 bool TopoOffsetTetMesh::protected_only_boundary(const Tuple& f) const
 {
     // See the declaration.
-    if (!m_offset_params.protected_free_topology) return false;
+    if (m_offset_params.keep_protected_crossings) return false;
     const std::optional<Tuple> o = f.switch_tetrahedron(*this);
     if (!o) return false;
     const CellTag& a = m_tet_attribute[f.tid(*this)].tag;

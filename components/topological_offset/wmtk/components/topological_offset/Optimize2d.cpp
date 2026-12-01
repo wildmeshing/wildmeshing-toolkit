@@ -5182,7 +5182,7 @@ std::array<int64_t, 4> TopoOffsetTriMesh::held_topology_signature(
         const size_t fid = f.fid(*this);
         for (int k = 0; k < 3; ++k) {
             const Tuple e = tuple_from_edge(fid, size_t(k));
-            // protected_free_topology: an edge whose sides differ only in protected
+            // keep_protected_crossings false: an edge whose sides differ only in protected
             // tags is no held object here, as in the label-change types
             if (!held_object_edge(e) || protected_only_boundary(e)) continue;
             const std::array<size_t, 2> ev = get_edge_vids(e);
@@ -5616,7 +5616,7 @@ void TopoOffsetTriMesh::check_level_set_reachable(const std::string& when)
 bool TopoOffsetTriMesh::protected_only_boundary(const Tuple& e) const
 {
     // See the declaration; 3D's one dimension down.
-    if (!m_offset_params.protected_free_topology) return false;
+    if (m_offset_params.keep_protected_crossings) return false;
     const std::optional<Tuple> o = e.switch_face(*this);
     if (!o) return false;
     const CellTag& a = m_face_attribute[e.fid(*this)].tags;
