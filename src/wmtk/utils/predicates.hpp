@@ -2,6 +2,12 @@
 
 #include <Eigen/Core>
 
+#include <type_traits>
+
+namespace wmtk {
+class dd;
+}
+
 namespace wmtk::utils::predicates {
 
 /**
@@ -55,6 +61,26 @@ int orient3d_sign(
     double dx,
     double dy,
     double dz);
+int orient2d_dd_sign(
+    const dd& ax,
+    const dd& ay,
+    const dd& bx,
+    const dd& by,
+    const dd& cx,
+    const dd& cy);
+int orient3d_dd_sign(
+    const dd& ax,
+    const dd& ay,
+    const dd& az,
+    const dd& bx,
+    const dd& by,
+    const dd& bz,
+    const dd& cx,
+    const dd& cy,
+    const dd& cz,
+    const dd& dx,
+    const dd& dy,
+    const dd& dz);
 
 inline Orientation from_sign(const int s)
 {
@@ -85,7 +111,19 @@ inline Orientation orient2d(
     const Eigen::MatrixBase<D1>& b,
     const Eigen::MatrixBase<D2>& c)
 {
-    return detail::from_sign(detail::orient2d_sign(a[0], a[1], b[0], b[1], c[0], c[1]));
+    if constexpr (
+        std::is_same_v<typename D0::Scalar, dd> || std::is_same_v<typename D1::Scalar, dd> ||
+        std::is_same_v<typename D2::Scalar, dd>) {
+        return detail::from_sign(detail::orient2d_dd_sign(
+            dd(a[0]),
+            dd(a[1]),
+            dd(b[0]),
+            dd(b[1]),
+            dd(c[0]),
+            dd(c[1])));
+    } else {
+        return detail::from_sign(detail::orient2d_sign(a[0], a[1], b[0], b[1], c[0], c[1]));
+    }
 }
 
 /**
@@ -107,9 +145,38 @@ inline Orientation orient3d(
     const Eigen::MatrixBase<D2>& c,
     const Eigen::MatrixBase<D3>& d)
 {
-    return detail::from_sign(
-        detail::
-            orient3d_sign(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]));
+    if constexpr (
+        std::is_same_v<typename D0::Scalar, dd> || std::is_same_v<typename D1::Scalar, dd> ||
+        std::is_same_v<typename D2::Scalar, dd> || std::is_same_v<typename D3::Scalar, dd>) {
+        return detail::from_sign(detail::orient3d_dd_sign(
+            dd(a[0]),
+            dd(a[1]),
+            dd(a[2]),
+            dd(b[0]),
+            dd(b[1]),
+            dd(b[2]),
+            dd(c[0]),
+            dd(c[1]),
+            dd(c[2]),
+            dd(d[0]),
+            dd(d[1]),
+            dd(d[2])));
+    } else {
+        return detail::from_sign(
+            detail::orient3d_sign(
+                a[0],
+                a[1],
+                a[2],
+                b[0],
+                b[1],
+                b[2],
+                c[0],
+                c[1],
+                c[2],
+                d[0],
+                d[1],
+                d[2]));
+    }
 }
 
 /**
@@ -124,10 +191,15 @@ inline bool is_degenerate(
     if constexpr (Eigen::MatrixBase<D0>::RowsAtCompileTime == 3) {
         // Three points in 3D are collinear only if they are collinear in all three
         // coordinate-plane projections; any one projection can flatten a real triangle.
+        using S = std::conditional_t<
+            std::is_same_v<typename D0::Scalar, dd> || std::is_same_v<typename D1::Scalar, dd> ||
+                std::is_same_v<typename D2::Scalar, dd>,
+            dd,
+            double>;
         for (int dim = 0; dim < 3; ++dim) {
-            const Eigen::Vector2d p0(v0[dim], v0[(dim + 1) % 3]);
-            const Eigen::Vector2d p1(v1[dim], v1[(dim + 1) % 3]);
-            const Eigen::Vector2d p2(v2[dim], v2[(dim + 1) % 3]);
+            const Eigen::Matrix<S, 2, 1> p0{static_cast<S>(v0[dim]), static_cast<S>(v0[(dim + 1) % 3])};
+            const Eigen::Matrix<S, 2, 1> p1{static_cast<S>(v1[dim]), static_cast<S>(v1[(dim + 1) % 3])};
+            const Eigen::Matrix<S, 2, 1> p2{static_cast<S>(v2[dim]), static_cast<S>(v2[(dim + 1) % 3])};
             if (orient2d(p0, p1, p2) != Orientation::COLLINEAR) {
                 return false;
             }
