@@ -130,6 +130,10 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
         OUTPUT_QUIET ERROR_QUIET)
     if(WMTK_PYTHON_NUMPY_RESULT EQUAL 0)
         add_test(
+            NAME python_rod_dataset
+            COMMAND "${Python_EXECUTABLE}" -m unittest discover
+                    -s "${PROJECT_SOURCE_DIR}/tests/python" -p "test_rod_dataset.py")
+        add_test(
             NAME python_memory_io
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                     "${Python_EXECUTABLE}" -m unittest discover
