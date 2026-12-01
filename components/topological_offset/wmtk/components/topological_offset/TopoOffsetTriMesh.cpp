@@ -90,11 +90,6 @@ void TopoOffsetTriMesh::init_from_image(
         m_tag_name_to_id[name] = m_curve_tag;
         m_tags_count++;
     }
-    // collect int ids for offset output
-    for (const std::string& name : m_offset_params.offset_output_tag) {
-        m_offset_output_tag_ids.insert(m_tag_name_to_id[name]);
-    }
-
     // Edge tags (a triangle mesh's edge block): each a tag id past every other, with a boundary
     // label and a tube of its own (build_boundary_envelopes()), as the curve group's -- the 2D twin
     // of 3D's face tags (TopoOffsetTetMesh::init_from_image()), held as every tracked boundary is
@@ -359,8 +354,10 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
             keys = m_face_attribute[e.fid(*this)].tags;
             ++n_wall;
         }
-        // The band's output tags are not region boundaries: the front is the offset tube's.
-        for (const int64_t t : m_offset_output_tag_ids) keys.erase(t);
+        // An output tag keeps its tube like any tag: the tubes are built once, before the band
+        // exists, and the front is skipped above. Until 2026-11-30 the output tags were dropped
+        // here (from the late rebuild of bd4f1a492d, since removed), so an input tag the band also
+        // writes -- an overlay box the dragon's band writes -- had its boundary held by nothing.
         const size_t v1 = e.vid(*this);
         const size_t v2 = e.switch_vertex(*this).vid(*this);
         const LabelIds labels = tag_label_set(keys);
