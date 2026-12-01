@@ -136,7 +136,9 @@ void tags_from_label_images(MeshData& mesh, const std::string& what)
 {
     // A 2D mesh without regions may carry label images instead: integer cell fields tag_<k>
     // whose value v > 0 puts a cell in region v of image k (img_to_msh_2d.py writes these).
-    // Regions are numbered across the images in k order and named tag_0, tag_1, ...
+    // Regions are numbered across the images in k order and named tag_0, tag_1, ... A cell at 0
+    // in every image is the background, labelled ambient as a tagged mesh labels it
+    // (io::read_cell_tags()).
     const auto top =
         mesh.cells.count(CellType::Tetrahedron) ? CellType::Tetrahedron : CellType::Triangle;
     if (auto block = mesh.cells.find(top);
@@ -157,10 +159,14 @@ void tags_from_label_images(MeshData& mesh, const std::string& what)
             }
         if (!images.empty()) {
             const auto rows = block->second.connectivity.rows();
-            DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Zero(rows, columns.size());
-            for (Eigen::Index i = 0; i < rows; ++i)
+            DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Zero(rows, columns.size() + 1);
+            for (Eigen::Index i = 0; i < rows; ++i) {
                 for (size_t j = 0; j < columns.size(); ++j)
                     member(i, j) = int(images.at(columns[j].first)(i, 0)) == columns[j].second;
+                member(i, Eigen::Index(columns.size())) =
+                    member.row(i).head(Eigen::Index(columns.size())).sum() == 0;
+            }
+            labels.push_back("ambient");
             block->second.attributes["tags"] = {std::move(member), std::move(labels)};
             for (const auto& [k, img] : images)
                 block->second.attributes.erase("tag_" + std::to_string(k));
@@ -746,18 +752,11 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
     const auto curves =
         type == CellType::Tetrahedron ? mesh.cells.find(CellType::Edge) : mesh.cells.end();
     const bool has_curves = curves != mesh.cells.end() && curves->second.connectivity.rows();
-    // Cells without a tag are the background; a mesh without a tags field is all background.
-    const auto found = block.attributes.find("tags");
-    const bool tagged = found != block.attributes.end();
-    const MeshAttribute untagged{
-        DataMatrix<uint8_t>::Zero(block.connectivity.rows(), 0).eval(),
-        {}};
-    const auto& a = tagged ? found->second : untagged;
-    if (!std::holds_alternative<DataMatrix<uint8_t>>(a.values) ||
-        a.labels.size() != size_t(a.cols()))
-        throw std::runtime_error("tags must be a UInt8 membership matrix with column labels");
-    const auto& tags = std::get<DataMatrix<uint8_t>>(a.values);
-    if ((tags.array() > 1).any()) throw std::runtime_error("tags must be binary");
+    // The cells' tags, the background apart (io::read_cell_tags(), which checks the contract): a
+    // cell with no body tag is the background, which simwild keeps as no tag of its own; a mesh
+    // without a tags field is all background.
+    const io::CellTags cell_tags = io::read_cell_tags(block, "simwild's tagged mesh");
+    const auto& tags = cell_tags.member;
     InputData out;
     const int dim = type == CellType::Tetrahedron ? 3 : 2;
     // The vertices of `cells` only, renumbered in order, so an embedded envelope's vertices do
@@ -827,10 +826,11 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
     if (dim == 2) positive_orientation_2D(out.V_input, out.T_input, out.V_input_r);
     std::vector<int> columns;
     for (int j = 0; j < tags.cols(); ++j)
-        if (a.labels[j] != "ambient" && a.labels[j] != "ImageVolume") {
+        if (cell_tags.labels[j] != "ImageVolume") {
             columns.push_back(j);
-            out.tag_names.push_back(a.labels[j]);
+            out.tag_names.push_back(cell_tags.labels[j]);
         }
+    out.overlay_names = cell_tags.overlays;
     out.T_input_tag.resize(tags.rows(), columns.size());
     for (int i = 0; i < tags.rows(); ++i)
         for (size_t j = 0; j < columns.size(); ++j)
@@ -928,9 +928,12 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
         // never both.
         const auto& faces = lower->second;
         const LowerTags ft = lower_tags(faces, "face");
-        for (const auto& name : ft.names)
-            if (std::count(a.labels.begin(), a.labels.end(), name))
+        for (const auto& name : ft.names) {
+            if (name == "ambient")
+                throw std::runtime_error("A face tag cannot be named ambient, the background's name");
+            if (std::count(cell_tags.labels.begin(), cell_tags.labels.end(), name))
                 throw std::runtime_error("Tag " + name + " names both tets and faces");
+        }
         out.face_tag_names = ft.names;
         if (!ft.envelope_rows.empty()) envelope_from(faces, ft.envelope_rows);
         place_tagged(faces, ft, out.F_tagged, out.F_tags, "face", &out.F_orientation);

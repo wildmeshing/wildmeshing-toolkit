@@ -157,6 +157,11 @@ MeshAttribute typed_attribute(DataMatrix<double> values, const nlohmann::json& m
     MeshAttribute a;
     a.values = std::move(values);
     if (meta.contains("labels")) a.labels = meta["labels"].get<std::vector<std::string>>();
+    // The overlay columns, in the labels' order (validate() requires it).
+    if (meta.contains("overlay_columns"))
+        for (const auto& label : a.labels)
+            for (const auto& [col, name] : meta["overlay_columns"].items())
+                if (name == label) a.overlays.push_back(label);
     if (meta.value("type", 0) == 1) a.values = a.integers();
     if (meta.value("type", 0) == 2) {
         auto m = a.integers();
@@ -281,6 +286,9 @@ MeshData from_msh(const mshio::MshSpec& s)
         for (size_t i = 0; i < rows.size(); ++i)
             for (size_t j = 0; j < a.labels.size(); ++j) values(i, j) = rows[i].count(a.labels[j]);
         a.values = std::move(values);
+        // The groups' `tags`, for a file from gmsh or another tool. A file of ours also has
+        // `tags` as element data, read below over this one: it carries each column's overlay flag,
+        // which a group cannot, so a file with groups alone reads every tag as a body.
         out.cells[type].attributes["tags"] = std::move(a);
     }
     auto read_fields = [&](const auto& data, bool vertex) {
@@ -321,6 +329,8 @@ MeshData from_msh(const mshio::MshSpec& s)
                     f.second = meta;
                 }
                 if (meta.contains("label")) f.second["labels"][col] = meta["label"];
+                if (meta.contains("label") && meta.value("overlay", false))
+                    f.second["overlay_columns"][std::to_string(col)] = meta["label"];
                 require(f.first.cols() == width, "inconsistent field width");
                 for (size_t j = 0; j < e.data.size(); ++j) f.first(r, col + j) = e.data[j];
                 // Older files store a non-finite value as 0 and list it in the metadata.
@@ -385,6 +395,10 @@ mshio::MshSpec to_msh(const MeshData& mesh)
                     {"type", a.values.index()}};
                 // Each column names only itself, so the header does not grow with the labels.
                 if (!a.labels.empty()) meta["label"] = a.labels[col];
+                // An overlay column says so in its own header too (MeshAttribute::overlays).
+                if (!a.labels.empty() && std::find(a.overlays.begin(), a.overlays.end(),
+                                                   a.labels[col]) != a.overlays.end())
+                    meta["overlay"] = true;
                 // gmsh reads the second string tag as an interpolation scheme name and refuses
                 // the file if no such scheme exists, so it stays empty and the metadata is third.
                 d.header.string_tags = {
@@ -471,6 +485,9 @@ mshio::MshSpec to_msh(const MeshData& mesh)
             }
             s.elements.entity_blocks.push_back(std::move(b));
         }
+        // Every attribute goes out as element data, `tags` too, on purpose: the physical groups
+        // above are what gmsh and PolyFEM read, and the element data keeps what groups cannot,
+        // each column's overlay flag. from_msh() reads the element data over the groups.
         fields(c.attributes, tags, s.element_data);
     }
     s.elements.num_entity_blocks = s.elements.entity_blocks.size();

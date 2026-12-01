@@ -29,6 +29,10 @@ struct MeshAttribute
     AttributeValues values = DataMatrix<double>();
     // Optional labels for columns, e.g. the names of overlapping material tags.
     std::vector<std::string> labels;
+    // The labels among `labels` that are overlays, in their order: tags laid over what is there,
+    // the background or a body, instead of displacing it (simwild's overlay_tags). Only a cell
+    // block's `tags` has them; a cell is the background iff it carries no tag but overlays.
+    std::vector<std::string> overlays;
 
     Eigen::Index rows() const;
     Eigen::Index cols() const;

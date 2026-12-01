@@ -668,32 +668,23 @@ def _write_deformed_msh(msh_path: str, deformed: np.ndarray,
 # Polyfem mesh reduction (used by both run() and run_smoothing())
 # ---------------------------------------------------------------------------
 
-_RED = "\033[31m"
-_RESET = "\033[0m"
 
 
 def _reduce_prims(prim_tags: dict, prim_nodes: dict, ambient_like_tags=()) -> tuple:
     """Split a multi-tag mesh's prims ({key: tag names}, {key: vertex tuple})
     into the 2-body polyfem mesh's (ambient prims, body prims), as
-    _write_polyfem_reduced_msh classifies them."""
-    ambient_like = set(ambient_like_tags) | {"ambient"}
+    _write_polyfem_reduced_msh classifies them. A prim carrying 'ambient' is
+    the background, overlays over it or not (a tagged mesh's contract, which
+    its reader checks: ambient never beside a body); so is one whose tags are
+    all ambient_like_tags. Every other prim with tags is a body."""
+    ambient_like = set(ambient_like_tags)
     ambient_prims: list = []
     body_prims: list = []
     for key, tags in prim_tags.items():
         ordered = prim_nodes[key]
-        has_ambient = "ambient" in tags
-        non_ambient = tags - ambient_like
-        if has_ambient and non_ambient:
-            msg = (
-                f"Element with vertices {sorted(ordered)} has both 'ambient' "
-                f"and non-ambient tags {sorted(non_ambient)} — forbidden "
-                f"in polyfem mesh reduction"
-            )
-            print(f"{_RED}ERROR:{_RESET} {msg}", file=sys.stderr)
-            raise ValueError(msg)
-        if tags and not non_ambient:  # all tags ambient-like → ambient
+        if "ambient" in tags or (tags and tags <= ambient_like):
             ambient_prims.append(ordered)
-        elif non_ambient:
+        elif tags:
             body_prims.append(ordered)
         # else: tagless prim — skip
     return ambient_prims, body_prims

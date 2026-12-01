@@ -3134,7 +3134,8 @@ int TopoOffsetTriMesh::face_piece(const size_t* vids, const CellTag* tag) const
     }
     int own = -1;
     if (tag) {
-        if (const auto it = m_band_tags_entry.find(*tag); it != m_band_tags_entry.end())
+        if (const auto it = m_band_tags_entry.find(without_overlays(*tag));
+            it != m_band_tags_entry.end())
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply, as 3D's cell_piece(): only
@@ -5137,16 +5138,18 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
     // band triangles at t's corners (two pieces' bands, of two tag sets, refuse). The non-band:
     // that of t's non-band edge neighbours across edges that are not held (a held edge's far side
     // is another region); they must agree, and there must be one. As in 3D.
+    // Overlays aside: a triangle keeps its own whichever label it joins (they are laid over it,
+    // neither the band's nor the region's), so its neighbours are compared without theirs.
     const auto joined_tag = [&](const size_t fid, CellTag& tag) {
         const int o = label_of(fid) == 2 ? 0 : 2;
-        const CellTag* found = nullptr;
+        std::optional<CellTag> found;
         if (o == 2) {
             for (const size_t v : oriented_tri_vids(fid)) {
                 for (const size_t s : get_one_ring_fids_for_vertex(v)) {
                     if (label_of(s) != 2) continue;
-                    const CellTag& tg = m_face_attribute[s].tags;
+                    CellTag tg = without_overlays(m_face_attribute[s].tags);
                     if (found && *found != tg) return false;
-                    found = &tg;
+                    found = std::move(tg);
                 }
             }
         } else {
@@ -5155,13 +5158,13 @@ void TopoOffsetTriMesh::label_cleanup(const std::string& where)
                 if (held_object_edge(e)) continue;
                 const size_t n = e.switch_face(*this)->fid(*this);
                 if (label_of(n) != o) continue;
-                const CellTag& tg = m_face_attribute[n].tags;
+                CellTag tg = without_overlays(m_face_attribute[n].tags);
                 if (found && *found != tg) return false;
-                found = &tg;
+                found = std::move(tg);
             }
         }
         if (!found) return false;
-        tag = *found;
+        tag = with_overlays_of(*found, m_face_attribute[fid].tags);
         return true;
     };
 

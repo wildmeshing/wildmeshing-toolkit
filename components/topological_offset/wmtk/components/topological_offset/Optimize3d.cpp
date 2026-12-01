@@ -3826,7 +3826,8 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
     }
     int own = -1;
     if (tag) {
-        if (const auto it = m_band_tags_entry.find(*tag); it != m_band_tags_entry.end())
+        if (const auto it = m_band_tags_entry.find(without_overlays(*tag));
+            it != m_band_tags_entry.end())
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply: (d_k - delta_k) / delta_k least,
@@ -6636,16 +6637,18 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
     // non-band face neighbours across faces that are not held (a held face's far side is another
     // region); they must agree, and there must be one. Until 2026-11-10 both labels' tags were
     // read over every cell at t's corners, which next to a region boundary sees both regions.
+    // Overlays aside: a cell keeps its own whichever label it joins (they are laid over it,
+    // neither the band's nor the region's), so its neighbours are compared without theirs.
     const auto joined_tag = [&](const size_t tid, CellTag& tag) {
         const int o = label_of(tid) == 2 ? 0 : 2;
-        const CellTag* found = nullptr;
+        std::optional<CellTag> found;
         if (o == 2) {
             for (const size_t v : oriented_tet_vids(tid)) {
                 for (const size_t s : get_one_ring_tids_for_vertex(v)) {
                     if (label_of(s) != 2) continue;
-                    const CellTag& tg = m_tet_attribute[s].tag;
+                    CellTag tg = without_overlays(m_tet_attribute[s].tag);
                     if (found && *found != tg) return false;
-                    found = &tg;
+                    found = std::move(tg);
                 }
             }
         } else {
@@ -6654,13 +6657,13 @@ void TopoOffsetTetMesh::label_cleanup(const std::string& where)
                 if (held_object_face(f)) continue;
                 const size_t n = f.switch_tetrahedron(*this)->tid(*this);
                 if (label_of(n) != o) continue;
-                const CellTag& tg = m_tet_attribute[n].tag;
+                CellTag tg = without_overlays(m_tet_attribute[n].tag);
                 if (found && *found != tg) return false;
-                found = &tg;
+                found = std::move(tg);
             }
         }
         if (!found) return false;
-        tag = *found;
+        tag = with_overlays_of(*found, m_tet_attribute[tid].tag);
         return true;
     };
 

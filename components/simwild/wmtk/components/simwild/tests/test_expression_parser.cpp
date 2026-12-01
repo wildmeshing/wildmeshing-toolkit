@@ -44,10 +44,10 @@ TEST_CASE("test_parser_and", "[simwild],[expression_parser]")
     CHECK(expr->eval(tags7));
 }
 
-TEST_CASE("test_parser_empty", "[simwild],[expression_parser]")
+TEST_CASE("test_parser_ambient", "[simwild],[expression_parser]")
 {
-    const auto expr = parse("_", tag_name_to_id);
-    // logger().info("Expression string: {}", expr->to_string());
+    // The background: a cell with no tag but overlays. No overlays: no tag at all.
+    const auto expr = parse("ambient", tag_name_to_id);
 
     CHECK_FALSE(expr->eval(tags1));
     CHECK_FALSE(expr->eval(tags2));
@@ -57,11 +57,32 @@ TEST_CASE("test_parser_empty", "[simwild],[expression_parser]")
     CHECK_FALSE(expr->eval(tags6));
     CHECK_FALSE(expr->eval(tags7));
     CHECK(expr->eval(tags8));
+
+    // C an overlay: a cell of C alone is the background too, under C; one of A and C is not.
+    const auto with_overlay = parse("ambient", tag_name_to_id, {3});
+    CHECK(with_overlay->eval(tags3));
+    CHECK(with_overlay->eval(tags8));
+    CHECK_FALSE(with_overlay->eval(tags5));
+    CHECK_FALSE(with_overlay->eval(tags6));
+    const auto under_c = parse("C & ambient", tag_name_to_id, {3});
+    CHECK(under_c->eval(tags3));
+    CHECK_FALSE(under_c->eval(tags8));
+    CHECK_FALSE(under_c->eval(tags5));
+
+    // '_' was the empty set: refused, the background being written ambient.
+    CHECK_THROWS(parse("_", tag_name_to_id));
+    CHECK_THROWS(parse("A & !_", tag_name_to_id));
+
+    // A mesh that keeps a tag named ambient (the offset's tag 0) parses the name as that tag.
+    const auto stored = parse("ambient", {{"ambient", 0}, {"A", 1}});
+    CHECK(stored->eval({0}));
+    CHECK_FALSE(stored->eval({}));
+    CHECK(stored->tags_involved() == CellTag{0});
 }
 
-TEST_CASE("test_parser_not_empty", "[simwild],[expression_parser]")
+TEST_CASE("test_parser_not_ambient", "[simwild],[expression_parser]")
 {
-    const auto expr = parse("!(_ | C)", tag_name_to_id);
+    const auto expr = parse("!(ambient | C)", tag_name_to_id);
     // logger().info("Expression string: {}", expr->to_string());
 
     CHECK(expr->eval(tags1));
@@ -109,7 +130,7 @@ TEST_CASE("test_parser_contains", "[simwild],[expression_parser]")
     CHECK_FALSE(expr2->contains_only_or());
     CHECK_FALSE(expr2->contains_only_not());
 
-    const auto expr3 = parse("_", tag_name_to_id);
+    const auto expr3 = parse("ambient", tag_name_to_id);
     // logger().info("Expression string: {}", expr3->to_string());
 
     CHECK_FALSE(expr3->contains_not());
@@ -137,11 +158,10 @@ TEST_CASE("test_parser_tags_involved", "[simwild],[expression_parser]")
     CHECK(tag_names_involved.count("B") == 1);
     CHECK(tag_names_involved.count("C") == 1);
 
-    const auto expr2 = parse("_", tag_name_to_id);
+    // The background names kAmbient, which an operation given it tests and writes (TagSets.hpp).
+    const auto expr2 = parse("ambient", tag_name_to_id);
     logger().info("Expression string: {}", expr2->to_string());
 
-    CellTag tags_involved2 = expr2->tags_involved();
-    CHECK(tags_involved2.empty());
-    auto tag_names_involved2 = expr2->tag_names_involved();
-    CHECK(tag_names_involved2.empty());
+    CHECK(expr2->tags_involved() == CellTag{kAmbient});
+    CHECK(expr2->tag_names_involved() == std::set<std::string>{"ambient"});
 }

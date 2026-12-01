@@ -22,7 +22,7 @@ The following syntax tokens are allowed:
 - or `|`
 - not `!`
 - tag identifiers, e.g., `tag_0`
-- ambient tag identifier `_`
+- the background, `ambient`: a cell with no tag but overlays (`_`, its old spelling, is refused)
 
 Priority in operations are:
 

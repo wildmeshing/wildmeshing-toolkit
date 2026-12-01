@@ -109,10 +109,12 @@ MeshAttributes attributes(const py::dict& input)
         py::handle value = item.second;
         if (py::isinstance<py::dict>(value)) {
             const auto field = dictionary(value, "Attribute");
-            check_keys(field, {"values", "labels"});
+            check_keys(field, {"values", "labels", "overlays"});
             value = field["values"];
             if (field.contains("labels"))
                 attribute.labels = field["labels"].cast<std::vector<std::string>>();
+            if (field.contains("overlays"))
+                attribute.overlays = field["overlays"].cast<std::vector<std::string>>();
         }
         const auto values = array(value);
         const auto dtype = values.dtype();
@@ -168,11 +170,15 @@ namespace {
 py::dict attributes(const MeshAttributes& input)
 {
     py::dict result;
-    for (const auto& [name, attribute] : input)
-        result[py::str(name)] = py::dict(
+    for (const auto& [name, attribute] : input) {
+        py::dict field(
             "values"_a =
                 std::visit([](const auto& values) { return numpy(values); }, attribute.values),
             "labels"_a = attribute.labels);
+        // Only a `tags` with overlays has the key, so every other attribute reads as before.
+        if (!attribute.overlays.empty()) field["overlays"] = attribute.overlays;
+        result[py::str(name)] = field;
+    }
     return result;
 }
 } // namespace
