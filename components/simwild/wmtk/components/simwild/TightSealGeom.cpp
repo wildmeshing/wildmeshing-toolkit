@@ -422,9 +422,6 @@ void SimWildMeshTri::tight_seal_fill(
     const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
     std::vector<CellTag>& tags_before,
-    std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
-    std::vector<int>& cell_label,
-    std::vector<int>& cell_component,
     const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
@@ -463,8 +460,6 @@ void SimWildMeshTri::tight_seal_fill(
     // Each face of the components gets its label's color's fill tags added to its own.
     tags_before.resize(tri_capacity());
     filled.resize(tri_capacity(), 0);
-    cell_label.assign(tri_capacity(), -1);
-    cell_component.assign(tri_capacity(), -1);
     size_t n_filled = 0;
     for (const Tuple& t : get_faces()) {
         const size_t id = t.fid(*this);
@@ -481,20 +476,7 @@ void SimWildMeshTri::tight_seal_fill(
         tags_before[id] = tags;
         add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
-        cell_label[id] = int(color);
-        cell_component[id] = c;
         ++n_filled;
-        for (const size_t v : oriented_tri_vids(id)) {
-            if (v >= nearest.size()) {
-                nearest.resize(vert_capacity());
-            }
-            std::vector<size_t>& colors = nearest[v][size_t(c)];
-            if (colors.empty()) {
-                for (const size_t l : fill.labels_at(size_t(c), v)) {
-                    colors.push_back(components_colors[size_t(c)][l]);
-                }
-            }
-        }
     }
 
     // The vertices left exact (their double point inverted a face), rounded where that inverts
@@ -846,9 +828,6 @@ void SimWildMesh::tight_seal_fill(
     const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
     std::vector<CellTag>& tags_before,
-    std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
-    std::vector<int>& cell_label,
-    std::vector<int>& cell_component,
     const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
@@ -887,8 +866,6 @@ void SimWildMesh::tight_seal_fill(
     // Each tet of the components gets its label's color's fill tags added to its own.
     tags_before.resize(tet_capacity());
     filled.resize(tet_capacity(), 0);
-    cell_label.assign(tet_capacity(), -1);
-    cell_component.assign(tet_capacity(), -1);
     size_t n_filled = 0;
     for (const Tuple& t : get_tets()) {
         const size_t id = t.tid(*this);
@@ -905,20 +882,7 @@ void SimWildMesh::tight_seal_fill(
         tags_before[id] = tags;
         add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
-        cell_label[id] = int(color);
-        cell_component[id] = c;
         ++n_filled;
-        for (const size_t v : oriented_tet_vids(id)) {
-            if (v >= nearest.size()) {
-                nearest.resize(vert_capacity());
-            }
-            std::vector<size_t>& colors = nearest[v][size_t(c)];
-            if (colors.empty()) {
-                for (const size_t l : fill.labels_at(size_t(c), v)) {
-                    colors.push_back(components_colors[size_t(c)][l]);
-                }
-            }
-        }
     }
 
     // The vertices left exact (their double point inverted a tet), rounded where that inverts

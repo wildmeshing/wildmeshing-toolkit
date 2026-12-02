@@ -218,12 +218,6 @@ public:
     }
     /// After run(): the label of a live cell of a component, a function of that component.
     int label(const size_t cell) const { return cell < m_label.size() ? m_label[cell] : -1; }
-    /// After run(): the label set of a vertex of component c's cells (its functions with the least
-    /// value there), ascending.
-    const std::vector<size_t>& labels_at(const size_t c, const size_t v)
-    {
-        return vertex(c, v).labels;
-    }
     /// The vertices the fill made, in order.
     const std::vector<size_t>& new_vertices() const { return m_new_vertices; }
     const Stats& stats() const { return m_stats; }

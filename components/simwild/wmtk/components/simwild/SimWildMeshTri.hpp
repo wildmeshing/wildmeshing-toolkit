@@ -315,17 +315,6 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a set of triangles: their edges shared with a triangle
-     * outside it (edges on the mesh boundary are left out).
-     *
-     * @param in_set Whether a triangle (by id) is in the set.
-     * @param V Vertices of the boundary.
-     * @param E Edges of the boundary.
-     */
-    void compute_tag_boundary(const std::function<bool(size_t)>& in_set, MatrixXd& V, MatrixXi& E)
-        const;
-
-    /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values, and
      * engulf all other components.
      *
@@ -352,24 +341,11 @@ public:
         const std::vector<ConnectedComponent>& domain,
         const std::vector<std::vector<size_t>>& labels,
         const std::vector<CellTag>& label_tags,
-        const std::function<bool(size_t, const CellTag&)>& in_region,
+        const std::function<bool(size_t, size_t)>& in_region,
         const CellTag& removed,
         const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
-        const std::string& op);
-
-    /// As SimWildMesh::seal_keep_manifold, with triangles for tets.
-    void seal_keep_manifold(
-        const std::vector<CellTag>& label_tags,
-        const std::function<bool(size_t, const CellTag&)>& in_region,
-        const std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
-        const std::vector<char>& original,
-        const CellTag& removed,
-        std::vector<char>& filled,
-        std::vector<CellTag>& tags_before,
-        std::vector<int>& cell_label,
-        std::vector<int>& cell_component,
         const std::string& op);
 
     void tight_seal_topo(
@@ -377,8 +353,9 @@ public:
         double threshold = std::numeric_limits<double>::infinity());
 
     /**
-     * @brief Geometric tight seal: closes the region R, the faces `input_selection` holds for,
-     * and fills the gaps found with the colors `fill_selections` define.
+     * @brief Geometric tight seal: closes the region R, the union of the colors
+     * `fill_selections` define (the faces one of them holds for), and fills the gaps found with
+     * those colors.
      *
      * J is the closing of R by the disk B of diameter `distance`, minus R: the part of the rest
      * that B cannot reach. R, S and J are the tight seal v2 note's I, D and J
@@ -408,20 +385,15 @@ public:
      * edges, so two touching at a vertex are filled separately) is then cut along the level sets
      * where the distances to two of its colors, linear in each of its faces, are equal, until the
      * corners of each face share a nearest color; each face gets that color's tags,
-     * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill;
-     * tight seal v2 note, section 4.2). Then each vertex where that leaves a color's region
-     * non-manifold, where it was manifold, is mended (for this, color k's region is the faces fill
-     * selection k holds for by their own tags, J's included, and the faces filled with k): the
-     * edges from it are split at their midpoints and the filled faces around it take, part by part,
-     * colors nearest there (march_labels); the operation throws where none keeps every color
-     * manifold.
+     * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill,
+     * through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned
+     * about, not mended.
      *
      * `sanity`: afterwards, throw if a face is inverted, a filled face holds none of the fill tag
      * sets, or a part of the filled faces borders fewer than two colors (a concave feature of one
      * body, filled).
      */
     void tight_seal_geom(
-        const ExprPtr& input_selection,
         const std::vector<ExprPtr>& fill_selections,
         const std::vector<CellTag>& fill_tags,
         double distance,
@@ -440,7 +412,7 @@ private:
     // by 20 bisection steps between the ends (which must have opposite signs); if that inverts a
     // child, the vertex goes back to the edge's midpoint. Set before split_edge(), cleared after,
     // by tight_seal_geom's march. The engine's m_edge_split_at (TriOptimizerMesh) takes precedence;
-    // the fill (tight_seal_fill) and its repair (seal_keep_manifold) set it.
+    // the fill (tight_seal_fill) sets it.
     std::function<double(const Vector2d&)> m_voronoi_split_fn = nullptr;
     // The vertex the calling thread's last split made, per thread as 3D's
     // SplitTagCache::v_new: every thread of the parallel split pass writes it, and the serial
@@ -494,9 +466,6 @@ private:
         const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
         std::vector<CellTag>& tags_before,
-        std::vector<std::map<size_t, std::vector<size_t>>>& nearest,
-        std::vector<int>& cell_label,
-        std::vector<int>& cell_component,
         const std::string& op);
     /// The topology check after tight_seal_fill, as SimWildMesh::tight_seal_topology_check,
     /// with faces for tets and edges for faces (components through edges).
