@@ -146,8 +146,12 @@ ExternalProject_Add(
     # cases' input selection spell it "ambient", as the expression parser now requires ("_" is
     # refused), and the two manifold_extraction cases pass fill_tags ["ambient"], which an empty
     # list used to mean and which is now refused.
+    # At 5affab5 (2026-12-02, data2 main, on 8c141c5: #18's merge of 2a569d1) the four
+    # tight_seal_geom configs drop tight_seal_geom_input_selection: simwild closes the union of
+    # the fill selections and refuses the option. detected_3d closed "!ambient", from which the
+    # union of its colors leaves out the tag_0 & tag_1 overlap.
     #
-    GIT_TAG 2a569d19219d6a4e08da991a6b0f164dafed603f
+    GIT_TAG 5affab5b8dd8fbb8d702f5073f88d3ae065ac821
 
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""

@@ -2,6 +2,10 @@
 #include "SimWildMeshTri.hpp"
 #include "TightSealGeom.hpp"
 
+#include <array>
+#include <map>
+#include <optional>
+
 
 namespace wmtk::components::simwild::tri {
 
@@ -200,49 +204,6 @@ std::vector<ConnectedComponent> SimWildMeshTri::find_holes(const std::vector<Cel
     return components;
 }
 
-void SimWildMeshTri::compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& E) const
-{
-    // extract boundary edges
-    std::vector<Vector2i> edges;
-    std::vector<Vector2d> vertices;
-    for (const Tuple& t : get_faces()) {
-        const size_t fid = t.fid(*this);
-        if (!has_tags(m_face_attribute[fid].tags, tag, m_overlay_tag_ids)) {
-            continue;
-        }
-
-        for (int j = 0; j < 3; ++j) {
-            const Tuple edge_tup = tuple_from_edge(fid, j);
-            const auto t_opp = edge_tup.switch_face(*this);
-            if (!t_opp) {
-                continue; // boundary
-            }
-            const size_t nbr = t_opp->fid(*this);
-            const CellTag& ntag = m_face_attribute[nbr].tags;
-            if (!has_tags(ntag, tag, m_overlay_tag_ids)) {
-                // found a component boundary, add to BVH
-                size_t v0 = edge_tup.vid(*this);
-                size_t v1 = edge_tup.switch_vertex(*this).vid(*this);
-                size_t nv = vertices.size();
-                edges.emplace_back(nv, nv + 1);
-                vertices.push_back(m_vertex_attribute.at(v0).m_posf);
-                vertices.push_back(m_vertex_attribute.at(v1).m_posf);
-            }
-        }
-    }
-
-    assert(2 * edges.size() == vertices.size());
-
-    V.resize(vertices.size(), 2);
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        V.row(i) = vertices[i];
-    }
-    E.resize(edges.size(), 2);
-    for (size_t i = 0; i < edges.size(); ++i) {
-        E.row(i) = edges[i];
-    }
-}
-
 void SimWildMeshTri::fill_holes_topo(const std::vector<CellTag>& fill_holes_tags, double threshold)
 {
     if (m_tags_count == 0) {
@@ -294,159 +255,116 @@ void SimWildMeshTri::fill_holes_topo(const std::vector<CellTag>& fill_holes_tags
 
 void SimWildMeshTri::seal_connected_components(
     const std::vector<CellTag>& tag_set,
-    const std::vector<ConnectedComponent>& components)
+    const std::vector<ConnectedComponent>& components,
+    const std::string& op,
+    const CellTag& removed)
 {
-    auto get_center = [&](const size_t fid) {
-        const auto vs = oriented_tri_vids(fid);
-        const Vector2d& p0 = m_vertex_attribute[vs[0]].m_posf;
-        const Vector2d& p1 = m_vertex_attribute[vs[1]].m_posf;
-        const Vector2d& p2 = m_vertex_attribute[vs[2]].m_posf;
-        return (p0 + p1 + p2) / 3;
-    };
+    // The seal is the march (march_labels) with two labels, region k being the triangles including
+    // all of tag_set[k] and a filled triangle getting tag_set[k]. Every component may take either.
+    if (tag_set.size() != 2) {
+        log_and_throw_error("seal_connected_components needs two tag sets, got {}", tag_set.size());
+    }
+    for (const CellTag& tags : tag_set) {
+        if (tags.empty()) {
+            log_and_throw_error(
+                "{}: an empty tag set: every triangle includes it, so its region is every triangle "
+                "outside the triangles to fill and tells no side apart",
+                op);
+        }
+    }
+    const std::vector<std::vector<size_t>> labels(components.size(), {0, 1});
+    std::vector<char> filled(tri_capacity(), 0);
+    std::vector<CellTag> tags_before;
+    march_labels(
+        components,
+        labels,
+        tag_set,
+        [&](const size_t k, const size_t id) {
+            // ambient: TagSets.hpp
+            return has_tags(m_face_attribute[id].tags, tag_set[k], m_overlay_tag_ids);
+        },
+        removed,
+        {},
+        filled,
+        tags_before,
+        op);
+}
 
-    // BVH for each tag_set
+void SimWildMeshTri::march_labels(
+    const std::vector<ConnectedComponent>& domain,
+    const std::vector<std::vector<size_t>>& labels,
+    const std::vector<CellTag>& label_tags,
+    const std::function<bool(size_t, size_t)>& in_region,
+    const CellTag& removed,
+    const std::function<double(size_t, size_t)>& field,
+    std::vector<char>& filled,
+    std::vector<CellTag>& tags_before,
+    const std::string& op)
+{
+    // The one march of resolve_overlaps, tight_seal_topo and tight_seal_geom's fill. Its parts:
+    // the field (by default the distance to each label's region outside the domain), the fill
+    // (tight_seal_fill, Spencer's PairFill) and the check (tight_seal_topology_check), which warns
+    // where a region was left non-manifold: the march leaves it so. Another implementation
+    // replaces the fill only.
+    //
+    // The triangles outside the domain are its boundary condition: their tags never change; they
+    // may be split (each child keeps its parent's tags) but no vertex moves. They enter the
+    // march through the field: the default field is 0 on region k's triangles outside the domain,
+    // so the vertices the domain shares with region k take k or tie it.
+    //
+    // The fill used to label a triangle by the sign of the distances' difference at its centroid;
+    // that difference is not linear, so a triangle with every corner on one side could get the
+    // other (Geneva, 11-25: a tet with corners 0, 0, +7.6e-4, +1.6e-3 got base at its centroid,
+    // -2.8e-4, and base and drive_arm alternated around an edge: both non-manifold there).
+    filled.resize(tri_capacity(), 0);
+    std::function<double(size_t, size_t)> value = field;
     std::vector<SimpleBVH::BVH> bvhs;
-    for (const auto& tag : tag_set) {
-        MatrixXd V;
-        MatrixXi E;
-        compute_tag_boundary(tag, V, E);
-        auto& bvh = bvhs.emplace_back();
-        bvh.init(V, E, 0);
+    if (!value) {
+        // The default field: the distance to region k's triangles outside the domain, through
+        // their boundary (tight_seal_boundary_bvh: their edges shared with another triangle or on
+        // the mesh boundary), each label's built once for every component.
+        std::vector<char> in_domain(tri_capacity(), 0);
+        for (const ConnectedComponent& comp : domain) {
+            for (const size_t id : comp.cells) {
+                in_domain[id] = 1;
+            }
+        }
+        std::vector<char> used(label_tags.size(), 0);
+        for (const std::vector<size_t>& ls : labels) {
+            for (const size_t k : ls) {
+                used[k] = 1;
+            }
+        }
+        std::vector<size_t> ids;
+        for (const Tuple& t : get_faces()) {
+            ids.push_back(t.fid(*this));
+        }
+        bvhs.resize(label_tags.size());
+        for (size_t k = 0; k < label_tags.size(); ++k) {
+            if (used[k] && !tight_seal_boundary_bvh(
+                               ids,
+                               [&](const size_t id) { return !in_domain[id] && in_region(k, id); },
+                               bvhs[k])) {
+                log_and_throw_error(
+                    "{}: no triangle of label {} (tags {}) is left outside the triangles to fill: "
+                    "the distance to them, which decides the fill, is not defined",
+                    op,
+                    k,
+                    label_tags[k]);
+            }
+        }
+        value = [&](const size_t k, const size_t v) {
+            return tight_seal::bvh_distance(bvhs[k], m_vertex_attribute[v].m_posf);
+        };
     }
-
-    // build SDF
-    m_voronoi_split_fn = [&](const Vector2d& p) -> double {
-        double sq_dist;
-        Vector2d nearest_point;
-
-        bvhs[0].nearest_facet(p, nearest_point, sq_dist);
-        const double da = std::sqrt(sq_dist);
-
-        bvhs[1].nearest_facet(p, nearest_point, sq_dist);
-        const double db = std::sqrt(sq_dist);
-
-        return da - db;
-    };
-    struct ClearVoronoiSplit
-    {
-        std::function<double(const Vector2d&)>& fn;
-        ~ClearVoronoiSplit() { fn = nullptr; }
-    } clear_voronoi_split{m_voronoi_split_fn};
-
-    // seal holes
-    for (const ConnectedComponent& hole : components) {
-        std::vector<simplex::Edge> split_edges;
-        std::unordered_set<size_t> vids;
-        std::unordered_set<size_t> vids_left;
-        for (const size_t fid : hole.cells) {
-            const Vector2d p = get_center(fid);
-            const double d = m_voronoi_split_fn(p);
-            auto& tag = m_face_attribute[fid].tags;
-            if (d < 0) {
-                add_tags(tag, tag_set[0], m_overlay_tag_ids);
-            } else {
-                add_tags(tag, tag_set[1], m_overlay_tag_ids);
-            }
-
-            for (int j = 0; j < 3; ++j) {
-                const Tuple t = tuple_from_edge(fid, j);
-                const size_t v0 = t.vid(*this);
-                const size_t v1 = t.switch_vertex(*this).vid(*this);
-                vids.insert(v0);
-                vids.insert(v1);
-                const double d0 = m_voronoi_split_fn(m_vertex_attribute.at(v0).m_posf);
-                const double d1 = m_voronoi_split_fn(m_vertex_attribute.at(v1).m_posf);
-                // only split edges if their endpoints aren't already on the surface
-                if ((d0 < -1e-20 && d1 > 1e-20) || (d1 < -1e-20 && d0 > 1e-20)) {
-                    split_edges.emplace_back(v0, v1);
-                }
-            }
-        }
-        for (const size_t vid : vids) {
-            const double d = m_voronoi_split_fn(m_vertex_attribute.at(vid).m_posf);
-            if (d < 0) {
-                vids_left.insert(vid);
-            }
-        }
-        vector_unique(split_edges);
-
-        if (m_params.debug_output) {
-            write_vtu(fmt::format("debug_{}", m_debug_print_counter++));
-        }
-
-        std::vector<Tuple> new_tris;
-        std::unordered_set<size_t> new_vertices;
-        for (const simplex::Edge& e : split_edges) {
-            const auto [t, eid] = tuple_from_edge(e.vertices());
-            reserve_free_slots(cell_slot_bound(t), 1); // serial: grow rather than refuse
-            if (!split_edge(t, new_tris)) {
-                continue;
-            }
-
-            const size_t v_new = m_last_split_vertex.local();
-            std::vector<size_t> fids = get_one_ring_fids_for_vertex(v_new);
-
-            new_vertices.insert(v_new);
-
-            for (const size_t fid : fids) {
-                const auto vs = oriented_tri_vids(fid);
-                // find vertex from splitted edge
-                size_t vid = -1;
-                bool is_inside = true;
-                for (const size_t v : vs) {
-                    if (v == v_new) {
-                        continue;
-                    }
-                    if (e.vertices()[0] == v || e.vertices()[1] == v) {
-                        vid = v;
-                    } else if (vids.count(v) == 0 && new_vertices.count(v) == 0) {
-                        // check the other vertex if it is a hole vertex
-                        is_inside = false;
-                        break;
-                    }
-                }
-
-                if (!is_inside) {
-                    // not inside the hole, do not change tags
-                    continue;
-                }
-
-                if (vid == -1) {
-                    log_and_throw_error("Could not find edge-vertex after split.");
-                }
-
-                // const Vector2d& p = m_vertex_attribute[vid].m_posf;
-                // const double d = m_voronoi_split_fn(p);
-                // auto& tag = m_face_attribute[fid].tags;
-                // if (d < 0) {
-                //     for (const size_t tt : tag_set[1]) {
-                //         tag.erase(tt);
-                //     }
-                //     add_tags(tag, tag_set[0], m_overlay_tag_ids);
-                // } else {
-                //     for (const size_t tt : tag_set[0]) {
-                //         tag.erase(tt);
-                //     }
-                //     add_tags(tag, tag_set[1], m_overlay_tag_ids);
-                // }
-                auto& tag = m_face_attribute[fid].tags;
-                if (vids_left.count(vid) > 0) {
-                    for (const size_t tt : tag_set[1]) {
-                        tag.erase(tt);
-                    }
-                    add_tags(tag, tag_set[0], m_overlay_tag_ids);
-                } else {
-                    for (const size_t tt : tag_set[0]) {
-                        tag.erase(tt);
-                    }
-                    add_tags(tag, tag_set[1], m_overlay_tag_ids);
-                }
-            }
-        }
-        if (m_params.debug_output) {
-            write_vtu(fmt::format("debug_{}", m_debug_print_counter++));
+    tight_seal_fill(domain, labels, label_tags, value, filled, tags_before, op);
+    // the per-tag check against the tags before the operation, the removed ones included
+    for (size_t id = 0; id < tags_before.size(); ++id) {
+        if (id < filled.size() && filled[id]) {
+            tags_before[id].insert(removed.begin(), removed.end());
         }
     }
+    tight_seal_topology_check(filled, tags_before, op);
 }
 
 void SimWildMeshTri::keep_largest_connected_component(
@@ -570,7 +488,7 @@ void SimWildMeshTri::tight_seal_topo(
             continue;
         }
 
-        seal_connected_components(tag_set, holes_seal);
+        seal_connected_components(tag_set, holes_seal, "tight_seal_topo");
     }
 
     m_E_envelope.clear();
@@ -579,7 +497,6 @@ void SimWildMeshTri::tight_seal_topo(
 }
 
 void SimWildMeshTri::tight_seal_geom(
-    const ExprPtr& input_selection,
     const std::vector<ExprPtr>& fill_selections,
     const std::vector<CellTag>& fill_tags,
     const double distance,
@@ -587,9 +504,6 @@ void SimWildMeshTri::tight_seal_geom(
     const int64_t min_regions,
     const bool sanity)
 {
-    if (!input_selection) {
-        log_and_throw_error("tight_seal_geom needs an input selection");
-    }
     if (fill_selections.size() < 2) {
         log_and_throw_error(
             "tight_seal_geom needs two or more fill selections. Input was {}",
@@ -629,13 +543,11 @@ void SimWildMeshTri::tight_seal_geom(
         return m_vertex_attribute[vid].m_posf;
     };
 
-    // R, the region closed to find the join region J (the note's input region I, as the log
-    // calls it): the faces the input selection holds for. A face's color for the fill: the one
-    // fill selection it satisfies, -1 if none, -2 if several. Both by tag, so they hold for the
-    // faces the splits below make.
-    const auto in_R = [&](const size_t fid) {
-        return input_selection->eval(m_face_attribute[fid].tags);
-    };
+    // A face's color for the fill: the one fill selection it satisfies, -1 if none, -2 if
+    // several. R, the region closed to find the join region J (the note's input region I, as the
+    // log calls it): the faces with a color, the union of the fill selections (since 2026-12-02;
+    // until then an expression of its own, tight_seal_geom_input_selection). Both by tag, so they
+    // hold for the faces the splits below make.
     const std::function<int(size_t)> color_of = [&](const size_t fid) {
         const CellTag& tag = m_face_attribute[fid].tags;
         int found = -1;
@@ -649,6 +561,8 @@ void SimWildMeshTri::tight_seal_geom(
         }
         return found;
     };
+    // the overlaps (-2) throw below, before R is read
+    const auto in_R = [&](const size_t fid) { return color_of(fid) >= 0; };
 
     // The fill selections may not overlap: no face of the mesh may satisfy two of them, so that
     // each color's distance is defined over a region of the mesh no other color shares. Checked
@@ -714,16 +628,13 @@ void SimWildMeshTri::tight_seal_geom(
     // the face. For the topology and sanity checks.
     std::vector<char> filled(tri_capacity(), 0);
 
-    std::vector<SimpleBVH::BVH> color_bvhs(n);
     std::vector<ConnectedComponent> components_seal;
     // the colors each sealed component is filled with, in increasing order
     std::vector<std::vector<size_t>> components_colors;
     // in_J[id]: the face is in the join region J (in any component, filled or not)
     std::vector<char> in_J;
     if (!can_seal) {
-        logger().warn(
-            "tight_seal_geom: no face satisfies the input selection {}, nothing to seal",
-            input_selection->to_string());
+        logger().warn("tight_seal_geom: no face satisfies a fill selection, nothing to seal");
     } else {
         // The distance to R: from outside R, the distance to its boundary. dR at every vertex, 0
         // at R's own.
@@ -1018,45 +929,28 @@ void SimWildMeshTri::tight_seal_geom(
                 J_faces.size(),
                 n_to_fill);
         }
-
-        // The distance to each color the components to fill border: from outside its faces,
-        // the distance to their boundary. A face of J is no color, whatever its tags.
-        std::vector<char> color_used(n, 0);
-        for (const std::vector<size_t>& colors : components_colors) {
-            for (const size_t k : colors) {
-                color_used[k] = 1;
-            }
-        }
-        std::vector<size_t> all_ids;
-        for (const Tuple& t : get_faces()) {
-            all_ids.push_back(t.fid(*this));
-        }
-        for (size_t k = 0; k < n; ++k) {
-            if (color_used[k]) {
-                tight_seal_boundary_bvh(
-                    all_ids,
-                    [&](const size_t id) { return !in_J[id] && color_of(id) == int(k); },
-                    color_bvhs[k]);
-            }
-        }
     }
 
-    // Each component is cut along the level sets where the distances to two of its colors are
-    // equal, until the corners of each face share a nearest color, whose fill tags the face then
-    // gets added to its own (tight_seal_fill; tight seal v2 note, section 4.2).
+    // The march (march_labels; tight seal v2 note, section 4.2): each component is cut along
+    // the level sets where the distances to two of its colors are equal, until the corners of
+    // each face share a nearest color, whose fill tags the face then gets added to its own. Color
+    // k's distance is march_labels' own, to its faces outside J (a face of J is no color,
+    // whatever its tags). Then it warns per tag the fill changed, before the fill and after it,
+    // if the tag gained or lost non-manifold vertices, or the fill made an island of it or merged
+    // two of its components, and separately if it split or removed one; it mends none of these.
     std::vector<CellTag> tags_before_fill;
-    tight_seal_fill(
+    march_labels(
         components_seal,
         components_colors,
         fill_tags,
-        color_bvhs,
+        [&](const size_t k, const size_t id) {
+            return !(id < in_J.size() && in_J[id]) && color_of(id) == int(k);
+        },
+        {},
+        {},
         filled,
-        tags_before_fill);
-
-    // Topology check of every tag the fill changed, before the fill and after it: warns if a tag
-    // gained or lost non-manifold vertices, or the fill made an island of it or merged two of
-    // its components, and separately if it split or removed one.
-    tight_seal_topology_check(filled, tags_before_fill);
+        tags_before_fill,
+        "tight_seal_geom");
 
     // Sanity checks, on the output alone rather than on the components above: no face is
     // inverted; each filled face carries one of the fill tag sets; and each part of the filled
@@ -1155,7 +1049,9 @@ void SimWildMeshTri::resolve_overlaps(const std::vector<std::array<ExprPtr, 2>>&
         std::vector<CellTag> tag_vec(2);
         tag_vec[0] = tags1;
         tag_vec[1] = tags2;
-        seal_connected_components(tag_vec, components);
+        // The regions before the operation hold the overlap: the check of the fill counts their
+        // vertices as they were then.
+        seal_connected_components(tag_vec, components, "resolve_overlaps", intersection_tags);
     }
 
     // report other intersections

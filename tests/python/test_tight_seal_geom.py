@@ -1,12 +1,12 @@
 """tight_seal_geom: what a fill does.
 
-The region given by tight_seal_geom_input_selection is closed; each part of the join region that
-borders enough colors (tight_seal_geom_fill_selections) is cut, by edge splits, along the level sets
+The union of the colors (tight_seal_geom_fill_selections) is closed; each part of the join region
+that borders enough of them is cut, by edge splits, along the level sets
 where the distances to two of its colors (linear in each of its cells) are equal, until the corners
 of each cell share a nearest color (tight seal v2 note, section 4.2). Each cell gets that color's
-tags (tight_seal_geom_fill_tags) added to its own, with no topology test. The operation throws if
-any cell of the mesh satisfies several fill selections, or if the join region touches the mesh
-boundary, even at a vertex.
+tags (tight_seal_geom_fill_tags) added to its own; a color left non-manifold is warned about, not
+mended. The operation throws if any cell of the mesh satisfies several fill selections, or if the
+join region touches the mesh boundary, even at a vertex.
 
 Needs the wildmeshing bindings; no external data."""
 import itertools
@@ -176,41 +176,40 @@ TAGS = ["a", "b", "c", "d"]
 
 
 def _colors(tags):
-    """Close the union of `tags`, each tag a color that adds itself."""
-    return {"input_selection": " | ".join(tags), "fill_selections": list(tags),
-            "fill_tags": [[t] for t in tags]}
+    """Each tag a color that adds itself; their union is closed."""
+    return {"fill_selections": list(tags), "fill_tags": [[t] for t in tags]}
 
 
-def test_needs_an_input_selection():
-    with pytest.raises(Exception, match="tight_seal_geom_input_selection"):
-        _seal(_four_bodies(), fill_selections=TAGS, fill_tags=[[t] for t in TAGS])
+def test_input_selection_is_gone():
+    # the region closed is the union of the fill selections (since 2026-12-02): a config that
+    # still sets the expression of its own is refused
+    with pytest.raises(Exception):
+        _seal(_four_bodies(), **_colors(TAGS), input_selection="a | b | c | d")
 
 
 def test_needs_two_fill_selections():
     with pytest.raises(Exception, match="two or more"):
-        _seal(_four_bodies(), input_selection="a | b", fill_selections=["a"], fill_tags=[["a"]])
+        _seal(_four_bodies(), fill_selections=["a"], fill_tags=[["a"]])
 
 
 def test_needs_one_fill_tag_set_per_fill_selection():
     with pytest.raises(Exception, match="one tag set per"):
-        _seal(_four_bodies(), input_selection="a | b", fill_selections=["a", "b"],
-              fill_tags=[["a"]])
+        _seal(_four_bodies(), fill_selections=["a", "b"], fill_tags=[["a"]])
 
 
 def test_fill_tags_may_name_ambient():
     # ambient makes a filled part the background (its body tags go, its overlays stay); refused
     # until 2026-11, when the background was no tag to add
     mesh = _four_bodies()
-    out = _seal(mesh, input_selection="a | b", fill_selections=["a", "b"],
-                fill_tags=[["a"], ["ambient"]])
+    out = _seal(mesh, fill_selections=["a", "b"], fill_tags=[["a"], ["ambient"]])
     assert _area(out, "b") == pytest.approx(_area(mesh, "b"))
 
 
 def test_overlapping_fill_selections_throw():
     # every cell of b satisfies both "a | b" and "b"
     with pytest.raises(Exception, match="fill selections overlap"):
-        _seal(_four_bodies(), input_selection="a | b | c | d",
-              fill_selections=["a | b", "b", "c", "d"], fill_tags=[["a"], ["b"], ["c"], ["d"]])
+        _seal(_four_bodies(), fill_selections=["a | b", "b", "c", "d"],
+              fill_tags=[["a"], ["b"], ["c"], ["d"]])
 
 
 def test_min_regions_below_two_refused():
@@ -270,22 +269,11 @@ def test_fill_tags_are_added_to_a_cells_own():
 
 def test_fill_tags_may_be_new_and_several():
     mesh = _two_bodies_3_apart(2)
-    out = _seal(mesh, input_selection="a | b", fill_selections=["a", "b"],
-                fill_tags=[["a", "seal"], ["b", "seal"]], distance=3.5)
+    out = _seal(mesh, fill_selections=["a", "b"], fill_tags=[["a", "seal"], ["b", "seal"]],
+                distance=3.5)
     gained = _area(out, "a") - _area(mesh, "a") + _area(out, "b") - _area(mesh, "b")
     assert gained > 0
     assert _area(out, "seal") == pytest.approx(gained)
-
-
-def test_a_color_outside_the_closed_region():
-    # ambient beside the join region is a color too: the fill nearest it adds no tag
-    mesh = _two_bodies_3_apart(2)
-    two = _seal(mesh, **_colors(["a", "b"]), distance=3.5)
-    three = _seal(mesh, input_selection="a | b", fill_selections=["a", "b", "ambient"],
-                  fill_tags=[["a"], ["b"], []], distance=3.5)
-    def gained(out):
-        return _area(out, "a") - _area(mesh, "a") + _area(out, "b") - _area(mesh, "b")
-    assert 0 < gained(three) < gained(two)
 
 
 @pytest.mark.parametrize("dim", [2, 3])

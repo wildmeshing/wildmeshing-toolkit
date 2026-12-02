@@ -458,7 +458,9 @@ Closes the gaps between two regions. Each entry of
 [`tight_seal_tag_sets`](../reference/simwild.md#tight_seal_tag_sets) is a pair; a gap is a
 connected set of cells in neither, enclosed (it does not reach the mesh's boundary) and touching
 both. Each gap is split along the surface halfway between the two regions' boundaries: edges that
-cross it are split, and every cell joins the nearer region, keeping the regions it had.
+cross it are split, and every cell joins the nearer region, keeping the regions it had. The
+halfway surface can pinch a region at a vertex equally far from both; the operation warns there
+and leaves it.
 [`tight_seal_threshold`](../reference/simwild.md#tight_seal_threshold), when positive, seals only
 the gaps of smaller area (volume in 3D).
 
