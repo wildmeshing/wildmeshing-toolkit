@@ -24,8 +24,10 @@ history recorded: of the last stage with history_output set. A new stage goes la
 stage chosen: between it and the next, which then reads the new one. "^" and "v" on a stage's
 line move it one place: a stage that read the one before it -- its input, its envelope -- reads
 the one before it where it lands, so in a chain the two swap places in it; other references
-stay, and a move that would leave one reading a stage below is refused. The first stage reads
-the inputs: it stays first, and nothing goes above it. A component stage calls one
+stay, and a move that would leave one reading a stage below is refused. "remove" takes a stage
+out the same way: the one after it, if it read it, reads what it read; one any other reference
+reads is refused. The first stage reads the inputs: it stays first, and nothing goes above it;
+it is removed only when nothing reads it. A component stage calls one
 component -- the compiled module's, and the PolyFEM operations (laplacian_smoothing,
 minimum_separation, polyfem_sim) when it is built with WMTK_WITH_POLYFEM -- on options edited as
 the component's spec types them (pipeline.spec: the spec the compiled module holds, so the fields
@@ -577,8 +579,8 @@ class Gui:
         before it -- its `input` and `envelope`, each, what _chained() gave where it was --
         reads the stage before it where it is now (what _chained() gives there). Other
         references stay. Refused (ValueError), the stages left as they were, when a reference
-        would then read a stage below its reader. A rechained stage and its readers are
-        edited."""
+        would then read a stage below its reader, or one removed. A rechained stage and its
+        readers are edited."""
         stages = self.pipeline.stages
         was = {s["name"]: self._chained(s["component"], stages[:i]) for i, s in enumerate(stages)}
         new = list(stages)
@@ -595,11 +597,12 @@ class Gui:
                 options.update({k: now[k] for k in keys if k in now})
                 new[i] = {**s, "options": options}
                 rechained.append(s["name"])
-        above = set(self.pipeline.inputs)
+        above, kept = set(self.pipeline.inputs), {s["name"] for s in new}
         for s in new:
             below = [r["from"] for r in _refs(s["options"]) if r["from"] not in above]
             if below:
-                raise ValueError(f"{s['name']} reads {below[0]}, which would be below it")
+                raise ValueError(f"{s['name']} reads {below[0]}" + (
+                    ", which would be below it" if below[0] in kept else ""))
             above.add(s["name"])
         stages[:] = new
         for name in rechained:
@@ -646,15 +649,22 @@ class Gui:
         return out
 
     def remove(self, name):
-        """Remove an input or a stage that nothing reads."""
+        """Remove an input or the first stage when nothing reads it; any other stage when
+        nothing reads it but the stage after it, through its input or its envelope -- which then
+        reads what the removed one read (_reorder)."""
         readers = self.readers(name)
-        if readers:
-            raise ValueError(f"{name} is read by {', '.join(sorted(readers))}")
-        if name in self.pipeline.inputs:
-            del self.pipeline.inputs[name]
+        stages = self.pipeline.stages
+        if name in self.pipeline.inputs or name == stages[0]["name"]:
+            if readers:
+                raise ValueError(f"{name} is read by {', '.join(sorted(readers))}")
+            if name in self.pipeline.inputs:
+                del self.pipeline.inputs[name]
+            else:
+                stages.pop(0)
         else:
-            self.pipeline.stages.remove(self.stage(name))
-        for d in (self.pipeline.results, self.status, self.logs, self.viewed):
+            stage = self.stage(name)
+            self._reorder(lambda new: new.remove(stage))
+        for d in (self.pipeline.results, self.status, self.logs, self.viewed, self.stats):
             d.pop(name, None)
         if self.viewer is not None:
             self.viewer.remove_stage(name)

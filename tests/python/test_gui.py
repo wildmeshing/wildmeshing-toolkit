@@ -487,6 +487,16 @@ def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch
     assert reads("smooth") == ("seal", "seal") and reads("offset") == ("smooth", "smooth")
     assert b.new["after"] == "smooth"  # the next one goes after it
 
+    # Removed from the chain: the stage after it reads what it read. One another reference
+    # reads, and the first stage while anything reads it, stay.
+    b.remove("smooth")
+    assert order() == ["mesh", "fix", "seal", "offset"] and reads("offset") == ("seal", "seal")
+    with pytest.raises(ValueError, match="offset reads fix$"):
+        b.remove("fix")  # offset's envelope_size
+    with pytest.raises(ValueError, match="mesh is read by"):
+        b.remove("mesh")
+    assert order() == ["mesh", "fix", "seal", "offset"]
+
 
 def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkeypatch):
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
