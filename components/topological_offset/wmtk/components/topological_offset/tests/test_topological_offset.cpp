@@ -10263,15 +10263,20 @@ TEST_CASE("offset-direction-touching-in", "[offset][3d]")
     CHECK(touches_shared_face(cells_b));
 }
 
-TEST_CASE("offset-direction-touching-in-optimized", "[offset][3d]")
+TEST_CASE("offset-direction-touching-in-optimized", "[offset][3d]" + release_only)
 {
     // The same two touching bodies through the optimization: each band stays in its own body,
     // its places reading its own piece (assign_band_regions() seeds a band cell with its entry's
     // piece and does not cross the shared face; place_piece()). front_conv_rel 0.005, so that the
     // loop runs: at 0.2 the front passes the exit test at the loop's entry and no turn runs
     // (MEASURED: every front vertex within 0.043 front_conv after turn 0; at 0.005 within 1.72,
-    // and the loop exits after 2 turns); and envelope_size_rel 5e-5, the envelope no wider than
-    // the smaller bar, b's (Parameters::init()).
+    // and the loop exits after 2 turns; 0.01 to 0.1 run no turn either); and envelope_size_rel
+    // 5e-5, the envelope no wider than the smaller bar, b's (Parameters::init()). One turn
+    // (max_rounds 1) is what is tested: with 3, the second turn took the test to 1233.7 s on
+    // Windows Debug (CI, 2026-12-01; the limit is 1500 s). MEASURED (kirby, Release): 14.8 s with
+    // 3 turns allowed, 8.3 s with 1; every band cell in its own body both ways. Release only: a
+    // turn is ~85% the collapse pass (exact band energy at this bar), still ~10 min on Windows
+    // Debug with one turn.
     const std::array<int, 6> a = {{1, 3, 1, 3, 1, 3}}, b = {{4, 6, 1, 3, 1, 3}};
     const nlohmann::json j = {
         {"input", "m"},
@@ -10287,7 +10292,7 @@ TEST_CASE("offset-direction-touching-in-optimized", "[offset][3d]")
                {"target_distance", 0.05}}})},
         {"front_conv_rel", 0.005},
         {"envelope_size_rel", 5e-5},
-        {"max_rounds", 3},
+        {"max_rounds", 1},
         {"num_threads", 1},
         {"throw_on_nonconvergence", false}};
     ComponentResult res;
