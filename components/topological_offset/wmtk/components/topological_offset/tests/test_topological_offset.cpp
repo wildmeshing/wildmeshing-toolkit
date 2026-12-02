@@ -10312,8 +10312,11 @@ TEST_CASE("offset-direction-touching-in-optimized", "[offset][3d]")
 namespace {
 /// A full run on the mesh itself, as the driver runs it (topological_offset.cpp, 3D): the input
 /// read as the driver reads a mesh in memory, the construction, then the optimization. The 3D
-/// twin of run_offsets_2d(), for tests that read the mesh's labels after the run.
-std::unique_ptr<TopoOffsetTetMesh> run_offsets_3d(const MeshData& m, const nlohmann::json& j)
+/// twin of run_offsets_2d(), for tests that read the mesh's labels after the run. With `loop`
+/// false, the driver's steps before the loop instead of the optimization: label growth (when on)
+/// and the held-patch check (check_held_patches_reachable()), which throws where it fires.
+std::unique_ptr<TopoOffsetTetMesh>
+run_offsets_3d(const MeshData& m, const nlohmann::json& j, const bool loop = true)
 {
     components::simwild::InputData in = components::simwild::read_mesh_data(m);
     nlohmann::json k = j;
@@ -10351,7 +10354,12 @@ std::unique_ptr<TopoOffsetTetMesh> run_offsets_3d(const MeshData& m, const nlohm
         std::filesystem::temp_directory_path() / "wmtk_offset_complex_labels";
     mesh->construct_offset(out);
     mesh->init_offset_potential();
-    mesh->optimize_offset(out);
+    if (loop) {
+        mesh->optimize_offset(out);
+    } else {
+        if (mesh->m_offset_params.label_growth) mesh->label_growth();
+        mesh->check_held_patches_reachable();
+    }
     return mesh;
 }
 
@@ -13672,22 +13680,28 @@ TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]")
     // growth, and the run went 30 turns unresolved without check_level_set_reachable() firing.
     // The range: d's max over the patch is 0.25 (the far face), which min_max_corner_distance()
     // bounds exactly here, so the condition holds iff 0.9 target > 0.25, target > 0.278.
+    // Where the check fires, the driver throws before its loop; where it does not, only the
+    // steps before the loop run (run_offsets_3d(), loop false): the loop is not what is tested.
+    // MEASURED (CI, 2026-12-01) with the driver's loop for those targets: 1498-1500 s on Windows
+    // Debug against its 1500 s limit, 55-109 s on the other Debug jobs.
     const double target = GENERATE(0.2, 0.25, 0.27, 0.29, 0.35, 0.5, 0.7);
     INFO("target " << target);
     const MeshData input = box_grid({{"a", {{3, 4, 3, 4, 3, 4}}}, {"s", {{5, 5, 3, 4, 3, 4}}}});
-    const nlohmann::json j = {
-        {"input", "m"},
-        {"offsets", nlohmann::json::array({{{"selection", "a"}, {"target_distance", target}}})},
-        {"max_rounds", 1},
-        {"num_threads", 1},
-        {"throw_on_nonconvergence", false}};
+    const nlohmann::json offsets =
+        nlohmann::json::array({{{"selection", "a"}, {"target_distance", target}}});
     if (0.9 * target > 0.25) {
+        const nlohmann::json j = {
+            {"input", "m"},
+            {"offsets", offsets},
+            {"max_rounds", 1},
+            {"num_threads", 1},
+            {"throw_on_nonconvergence", false}};
         REQUIRE_THROWS_WITH(
             components::topological_offset::topological_offset(j, {{"m", input}}),
             Catch::Matchers::ContainsSubstring(
                 "after construction: the level set is out of reach"));
     } else {
-        REQUIRE_NOTHROW(components::topological_offset::topological_offset(j, {{"m", input}}));
+        REQUIRE_NOTHROW(run_offsets_3d(input, {{"offsets", offsets}}, false));
     }
 }
 
