@@ -140,12 +140,11 @@ in simwild, options select cells with these expressions:
 | `a & b` | in both `a` and `b` |
 | `a | b` | in `a`, in `b`, or in both |
 | `!a` | not in `a` |
-| `_` | in no region: the background |
-| `!_` | in at least one region |
+| `ambient` | the background: in no region, or in overlays only |
+| `!ambient` | in at least one region |
 
-`!` binds tightest, then `&`, then `|`; parentheses group. The background is `_`, not `ambient`:
-`ambient` is a label in the file, and simwild warns that the region `ambient` does not exist and
-selects nothing.
+`!` binds tightest, then `&`, then `|`; parentheses group. The background is `ambient`; `_`, its
+spelling until 2026-11, is refused.
 
 Not every option takes every expression:
 
@@ -237,7 +236,7 @@ cells. Most of the first run's tets are background; a coarser background, then a
 | `sizing_field` | tets | `ambient` | `a & b` |
 |---|---|---|---|
 | none | 19,900 to 21,800 | 14,000 to 14,800 | 2,740 to 3,050 |
-| `_`: 0.1 | 12,300 to 13,300 | 6,600 to 7,100 | 2,810 to 3,150 |
+| `ambient`: 0.1 | 12,300 to 13,300 | 6,600 to 7,100 | 2,810 to 3,150 |
 | `a & b`: 0.025 | 43,400 to 47,500 | 14,900 to 16,100 | 21,200 to 23,500 |
 
 The cells next to the overlap are refined too, since a vertex takes the smallest length of its
@@ -309,10 +308,10 @@ On the curves, a stricter target inside the curves than in the background:
 | `quality_field` | triangles | largest energy inside the curves | in the background |
 |---|---|---|---|
 | none | 1,880 to 2,200 | 5.9 to 7.1 | 4.2 to 7.4 |
-| `!_`: 4 | 2,120 to 2,200 | 3.0 to 3.3 | 3.3 to 3.5 |
+| `!ambient`: 4 | 2,120 to 2,200 | 3.0 to 3.3 | 3.3 to 3.5 |
 
 The operations do not stop at a region's border, so the background improves with it. The other way
-round, a higher target for `_` keeps the background from holding a run back
+round, a higher target for `ambient` keeps the background from holding a run back
 (`data/integration_tests/simwild_double_sphere_3d.json` sets it to 50); on the first run it makes
 no difference beyond the run-to-run variation, since every tet is below 10 after the first
 iteration anyway. A target the cells cannot reach makes the run refine until `max_iterations`:
@@ -608,7 +607,6 @@ no cell changes.
   know; `wmtk_app` and the Python bindings log a warning (`simwild has no option ...`). The Python
   bindings also log it for `envelope`, which simwild does read (see
   [above](#the-envelope-a-run-returns)).
-- **`ambient` in an expression.** It selects nothing; the background is `_`.
 - **Open inputs.** Inside and outside come from winding numbers, which are not defined for an open
   curve or surface. `data/integration_tests/simwild_curves_2d.json` meshes `triwild_polylines.obj`,
   a drawing made of 54 open polylines: the regions come out, but not all their borders lie on the

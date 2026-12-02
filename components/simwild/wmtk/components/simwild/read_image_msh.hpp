@@ -19,6 +19,8 @@ struct InputData
     MatrixXi T_input;
     MatrixSi T_input_tag;
     std::vector<std::string> tag_names;
+    /// The tags among tag_names that a tagged mesh input says are overlays (its tags' overlays).
+    std::vector<std::string> overlay_names;
 
     /// Tagged faces of a tet mesh: rows of V_input, with one 0/1 column per face_tag_names
     /// entry. Empty when the mesh has no triangle block. In 2D, the tagged edges (two columns)

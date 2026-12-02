@@ -15,7 +15,7 @@ wm.manifold_extraction({
     "input": str(DATA / "double_sphere_hole.msh"),
     "output": "double_sphere_manifold",
     "tag_selection": "tag_0 | tag_1",
-    "fill_tags": [],
+    "fill_tags": ["ambient"],
     "write_surface": True,
 })
 # --8<-- [end:file]
@@ -23,7 +23,7 @@ wm.manifold_extraction({
 # --8<-- [start:memory]
 spheres = wm.read_mesh(str(DATA / "double_sphere_hole.msh"))
 outputs, report = wm.manifold_extraction(
-    {"input": "spheres", "tag_selection": "tag_0 | tag_1", "fill_tags": []},
+    {"input": "spheres", "tag_selection": "tag_0 | tag_1", "fill_tags": ["ambient"]},
     {"spheres": spheres},
 )
 repaired = outputs["mesh"]
@@ -62,7 +62,7 @@ print("non-manifold edges:", nonmanifold_edges(before), "->", nonmanifold_edges(
 
 # --8<-- [start:fill]
 # Fill the carved tube with tag_0 instead of ambient: the two spheres are joined, not separated.
-for fill in [[], ["tag_0"]]:
+for fill in [["ambient"], ["tag_0"]]:
     out, _ = wm.manifold_extraction(
         {"input": "spheres", "tag_selection": "tag_0 | tag_1", "fill_tags": fill},
         {"spheres": spheres})

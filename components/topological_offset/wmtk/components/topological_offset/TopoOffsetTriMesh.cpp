@@ -74,6 +74,7 @@ void TopoOffsetTriMesh::init_from_image(
             m_tags_count++;
         }
     }
+    init_overlays();
 
     // The curve group is registered as a tag so an OPEN curve can be selected as the input
     // complex; a selection (offsets) is otherwise an expression over face tags. Membership is
@@ -90,11 +91,6 @@ void TopoOffsetTriMesh::init_from_image(
         m_tag_name_to_id[name] = m_curve_tag;
         m_tags_count++;
     }
-    // collect int ids for offset output
-    for (const std::string& name : m_offset_params.offset_output_tag) {
-        m_offset_output_tag_ids.insert(m_tag_name_to_id[name]);
-    }
-
     // Edge tags (a triangle mesh's edge block): each a tag id past every other, with a boundary
     // label and a tube of its own (build_boundary_envelopes()), as the curve group's -- the 2D twin
     // of 3D's face tags (TopoOffsetTetMesh::init_from_image()), held as every tracked boundary is
@@ -138,9 +134,9 @@ void TopoOffsetTriMesh::init_from_image(
                 m_face_attribute[f_id].tags.insert(j + 1);
             }
         }
-        if (m_face_attribute[f_id].tags.size() == 0) { // tri is ambient
-            m_face_attribute[f_id].tags.insert(0);
-        }
+        // The background: a triangle with no tag but overlays (the input's own ambient column was
+        // dropped by the reader, io::read_cell_tags()). As in 3D.
+        if (!has_body(m_face_attribute[f_id].tags)) m_face_attribute[f_id].tags.insert(0);
     }
 
     // check for no ambient overlap
@@ -243,30 +239,35 @@ void TopoOffsetTriMesh::init_surfaces_and_boundaries()
     logger().info("E = {}", edges.size());
 
     // Which edges are tracked region boundaries: an interior edge whose two faces carry different
-    // tag sets, an edge on the curve group or of an edge tag, or a wall edge (no opposite face: the
-    // ambient region against the unmeshed outside). These flags are topology the operations
-    // maintain. Which tube holds an edge, and the vertex masks, are build_boundary_envelopes()'s.
-    size_t n_edges_tracked = 0;
+    // tag sets, or an edge on the curve group or of an edge tag. Not the wall (no opposite face):
+    // the box rule holds it, as in triwild and simwild, and the driver refuses a mesh whose
+    // boundary is not the box's (require_box_boundary()). As 3D's face_is_tag_boundary(). These
+    // flags are topology the operations maintain. Which tube holds an edge, and the vertex masks,
+    // are build_boundary_envelopes()'s.
     for (const Tuple& e : edges) {
         const size_t eid = e.eid(*this);
         const bool on_curve = m_edge_extra[eid].on_curve || edge_has_any_tag(eid);
         const std::optional<Tuple> f_opp = e.switch_face(*this);
-        if (f_opp) {
-            const auto& tag0 = m_face_attribute[e.fid(*this)].tags;
-            const auto& tag1 = m_face_attribute[f_opp->fid(*this)].tags;
-            if (tag0 == tag1 && !on_curve) continue;
-        }
+        // The wall bounds no second region.
+        const bool tag_boundary = f_opp && m_face_attribute[e.fid(*this)].tags !=
+                                               m_face_attribute[f_opp->fid(*this)].tags;
+        if (!tag_boundary && !on_curve) continue;
         m_edge_attribute[eid].m_is_surface_fs = true;
-        ++n_edges_tracked;
         const size_t v1 = e.vid(*this);
         const size_t v2 = e.switch_vertex(*this).vid(*this);
-        if (f_opp) {
-            for (const size_t v : {v1, v2}) m_vertex_extra[v].m_is_on_region = true;
-        }
+        // Every tracked edge is a region boundary, the wall being none: until 2026-11-30 a wall
+        // edge was tracked too, and its vertices were kept off m_is_on_region here. As in 3D.
+        for (const size_t v : {v1, v2}) m_vertex_extra[v].m_is_on_region = true;
         m_vertex_attribute[v1].m_is_on_surface = true;
         m_vertex_attribute[v2].m_is_on_surface = true;
     }
-    if (n_edges_tracked > 0) build_boundary_envelopes("load");
+    // Always, as 3D's build_envelopes(), even with no region boundary to hold: it also sets the
+    // envelope eps, which the anchors of the input points and curve ends are sized by. Until
+    // 2026-11-30 the tracked wall meant there always was a tracked edge.
+    build_boundary_envelopes("load");
+    // The region sides from the input partition as loaded, before the march, as 3D builds them
+    // in build_envelopes().
+    if (m_offset_params.star_retreat) build_region_sides();
 
     // track bounding box. box_min/box_max are only set by Parameters::init(), which a mesh built
     // from a default-constructed Parameters never calls -- skip rather than index out of bounds.
@@ -330,7 +331,7 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     for (const Tuple& v : get_vertices()) m_vertex_extra[v.vid(*this)].m_boundary_labels.clear();
 
     std::map<int64_t, std::vector<Eigen::Vector2i>> buckets;
-    size_t n_tracked = 0, n_wall = 0;
+    size_t n_tracked = 0;
     for (const Tuple& e : get_edges()) {
         const size_t eid = e.eid(*this);
         // Region-class tracked edges only: the front has its own tube.
@@ -339,9 +340,11 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
         const std::optional<Tuple> f_opp = e.switch_face(*this);
         CellTag keys;
         // Whose boundary this edge is. Interior edge: every tag on exactly one side (the
-        // symmetric difference; a tag present on both sides has no boundary here). Wall edge:
-        // every tag of its one face, which is how ambient's tube comes to hold the box. The
-        // curve group's edges are in its tube too, and an edge tag's in its own.
+        // symmetric difference; a tag present on both sides has no boundary here). The curve
+        // group's edges are in its tube too, and an edge tag's in its own. An edge without a
+        // second face bounds no region: the wall is the box rule's and never tracked, and a
+        // tracked one -- a curve or edge tag on the boundary -- the driver refuses
+        // (require_box_boundary()). As 3D's build_envelopes().
         if (m_edge_extra[eid].on_curve) keys.insert(m_curve_tag);
         for (size_t j = 0; j < m_edge_tag_id.size(); ++j) {
             if (edge_has_tag(eid, int(j))) keys.insert(m_edge_tag_id[j]);
@@ -355,16 +358,18 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
                 tag1.begin(),
                 tag1.end(),
                 std::inserter(keys, keys.begin()));
-        } else {
-            keys = m_face_attribute[e.fid(*this)].tags;
-            ++n_wall;
         }
-        // The band's output tags are not region boundaries: the front is the offset tube's.
-        for (const int64_t t : m_offset_output_tag_ids) keys.erase(t);
+        // An output tag keeps its tube like any tag: the tubes are built once, before the band
+        // exists, and the front is skipped above. Until 2026-11-30 the output tags were dropped
+        // here (from the late rebuild of bd4f1a492d, since removed), so an input tag the band also
+        // writes -- an overlay box the dragon's band writes -- had its boundary held by nothing.
         const size_t v1 = e.vid(*this);
         const size_t v2 = e.switch_vertex(*this).vid(*this);
         const LabelIds labels = tag_label_set(keys);
         for (const size_t v : {v1, v2}) m_vertex_extra[v].m_boundary_labels.merge(labels);
+        // ... and the edge's own, which hold it (surface_envelope_for_edge()): the operations
+        // carry them with the rest of its attributes, as 3D's face labels (assign_face_labels()).
+        set_held_labels(m_edge_attribute[eid], labels);
         for (const int64_t t : keys) buckets[t].emplace_back(int(v1), int(v2));
     }
 
@@ -402,13 +407,142 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     m_envelope = members.empty() ? nullptr : std::make_shared<UnionEnvelope>(std::move(members));
 
     logger().info(
-        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked ({} on the wall), eps "
-        "{:.6g}, EXACT |{}",
+        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked, eps {:.6g}, EXACT |{}",
         when,
         n_tracked,
-        n_wall,
         m_envelope_eps,
         per_tag_log);
+}
+
+void TopoOffsetTriMesh::build_region_sides()
+{
+    // See the declaration; 3D's, one dimension down: every tracked edge with a triangle on each
+    // side, once per tag one side carries and the other lacks, its normal out of that side.
+    std::map<int64_t, std::pair<std::vector<std::array<size_t, 2>>, std::vector<Vector2d>>> by_tag;
+    for (const Tuple& e : get_edges()) {
+        if (!m_edge_attribute[e.eid(*this)].m_is_surface_fs) continue;
+        const std::optional<Tuple> o = e.switch_face(*this);
+        if (!o) continue;
+        const std::array<size_t, 2> ev = get_edge_vids(e);
+        const Vector2d& p0 = m_vertex_attribute[ev[0]].m_posf;
+        const Vector2d dv = m_vertex_attribute[ev[1]].m_posf - p0;
+        const Vector2d n(-dv[1], dv[0]);
+        if (!(n.squaredNorm() > 0.)) continue;
+        const std::array<size_t, 2> faces{{e.fid(*this), o->fid(*this)}};
+        for (int k = 0; k < 2; ++k) {
+            const CellTag& in = m_face_attribute[faces[size_t(k)]].tags;
+            const CellTag& out = m_face_attribute[faces[size_t(1 - k)]].tags;
+            // the inside triangle's corner off the edge: the normal points away from it
+            Vector2d apex = Vector2d::Zero();
+            for (const size_t x : oriented_tri_vids(faces[size_t(k)]))
+                if (x != ev[0] && x != ev[1]) apex = m_vertex_attribute[x].m_posf;
+            const Vector2d nk = (n.dot(apex - p0) > 0. ? -n : n).normalized();
+            for (const int64_t t : in) {
+                if (t <= 0 || out.count(t)) continue;
+                auto& entry = by_tag[t];
+                entry.first.push_back(ev);
+                entry.second.push_back(nk);
+            }
+        }
+    }
+    m_region_sides.clear();
+    for (auto& [tag, es] : by_tag) {
+        RegionSide R;
+        R.tag = tag;
+        std::map<size_t, int> local;
+        for (const auto& ev : es.first) {
+            Eigen::Vector2i seg;
+            for (int i = 0; i < 2; ++i) {
+                auto [it, fresh] = local.emplace(ev[size_t(i)], int(R.V.size()));
+                if (fresh) R.V.push_back(m_vertex_attribute[ev[size_t(i)]].m_posf);
+                seg[i] = it->second;
+            }
+            R.E.push_back(seg);
+        }
+        R.edge_n = es.second;
+        R.vert_n.assign(R.V.size(), Vector2d::Zero());
+        for (size_t i = 0; i < R.E.size(); ++i) {
+            for (int a = 0; a < 2; ++a) R.vert_n[size_t(R.E[i][a])] += R.edge_n[i];
+        }
+        R.env = std::make_shared<Envelope>(/*exact=*/true);
+        R.env->init(R.V, R.E, m_envelope_eps);
+        logger().info(
+            "\t[region sides] face tag {}: {} boundary segments, oriented out of the region",
+            tag,
+            R.E.size());
+        m_region_sides.push_back(std::move(R));
+    }
+    // The chart sources: each region side's segments, and those of the curve group and of each
+    // edge tag, which bound no region (a held curve with one tag set on both sides).
+    m_chart_sources.clear();
+    for (const RegionSide& R : m_region_sides) m_chart_sources.push_back({R.env, R.V, R.E});
+    std::map<int64_t, std::vector<std::array<size_t, 2>>> curves; // -1: the curve group
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (!m_edge_attribute[eid].m_is_surface_fs) continue;
+        if (m_edge_extra[eid].on_curve) curves[-1].push_back(get_edge_vids(e));
+        for (size_t j = 0; j < m_edge_tag_id.size(); ++j)
+            if (edge_has_tag(eid, int(j))) curves[int64_t(j)].push_back(get_edge_vids(e));
+    }
+    for (const auto& [key, es] : curves) {
+        ChartSource C;
+        std::map<size_t, int> local;
+        for (const auto& ev : es) {
+            Eigen::Vector2i seg;
+            for (int i = 0; i < 2; ++i) {
+                auto [it, fresh] = local.emplace(ev[size_t(i)], int(C.V.size()));
+                if (fresh) C.V.push_back(m_vertex_attribute[ev[size_t(i)]].m_posf);
+                seg[i] = it->second;
+            }
+            C.E.push_back(seg);
+        }
+        C.env = std::make_shared<Envelope>(/*exact=*/true);
+        C.env->init(C.V, C.E, m_envelope_eps);
+        logger().info(
+            "\t[chart sources] {}: {} segments",
+            key < 0 ? std::string("the curve group") : fmt::format("edge tag {}", key),
+            C.E.size());
+        m_chart_sources.push_back(std::move(C));
+    }
+}
+
+double TopoOffsetTriMesh::region_excess(const size_t vid, const Vector2d& p) const
+{
+    // See the declaration; 3D's, the nearest feature a polyline vertex or a segment.
+    if (m_region_sides.empty() || !m_vertex_extra[vid].m_is_on_offset) return 0.;
+    std::vector<const CellTag*> sets;
+    for (const size_t f : get_one_ring_fids_for_vertex(vid))
+        if (!face_is_offset_band(f)) sets.push_back(&m_face_attribute[f].tags);
+    if (sets.empty()) return 0.;
+    double worst = 0.;
+    for (const RegionSide& R : m_region_sides) {
+        Vector2d y, seg_n;
+        bool corner = false;
+        int id = -1;
+        const double dist = std::sqrt(R.env->nearest_point_feature(p, y, corner, seg_n, id));
+        if (!(dist > m_envelope_eps)) continue; // on the boundary, to the envelope's width
+        const Vector2d N = corner ? R.vert_n[size_t(id)] : R.edge_n[size_t(id)];
+        const double s = (p - y).dot(N);
+        if (s == 0.) continue;
+        const double out = s > 0. ? dist : -dist; // > 0 outside the region
+        for (const CellTag* T : sets) {
+            const double wrong = T->count(R.tag) ? out : -out;
+            worst = std::max(worst, wrong - m_envelope_eps);
+        }
+    }
+    return worst;
+}
+
+bool TopoOffsetTriMesh::smoothing_position_is_allowed(const size_t vid, const Vector2d& p) const
+{
+    // See the declaration. The excess where the move started, recorded by smooth_before().
+    if (!TriOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    if (m_region_sides.empty()) return true;
+    if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
+        ++m_region_side_refused;
+        return false;
+    }
+    return true;
 }
 
 void TopoOffsetTriMesh::mark_input_complex_vertices()
@@ -430,15 +564,51 @@ void TopoOffsetTriMesh::mark_input_complex_vertices()
 
 bool TopoOffsetTriMesh::ambient_assert()
 {
-    auto faces = get_faces();
-    for (const Tuple& f : faces) {
-        size_t f_id = f.fid(*this);
-        bool has_ambient = (m_face_attribute[f_id].tags.count(0) != 0);
-        if (has_ambient && (m_face_attribute[f_id].tags.size() != 1)) {
-            return false;
-        }
+    // A triangle carries ambient (tag 0) iff it carries no body tag: no tag but overlays.
+    for (const Tuple& f : get_faces()) {
+        const CellTag& tags = m_face_attribute[f.fid(*this)].tags;
+        if ((tags.count(0) != 0) == has_body(tags)) return false;
     }
     return true;
+}
+
+bool TopoOffsetTriMesh::has_body(const CellTag& tag) const
+{
+    for (const int64_t id : tag)
+        if (id != 0 && !m_overlay_tag_ids.count(id)) return true;
+    return false;
+}
+
+void TopoOffsetTriMesh::init_overlays()
+{
+    // As in 3D (TopoOffsetTetMesh::init_overlays()).
+    m_overlay_tag_ids.clear();
+    for (const std::string& name : m_overlay_tag_names) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end() || name == "ambient")
+            log_and_throw_error("overlay tag {} is no tag of the mesh's cells", name);
+        m_overlay_tag_ids.insert(it->second);
+    }
+    // Read by protected_kept(): an overlay is a protected tag wherever the offset reads those.
+    m_offset_params.overlay_tag_ids = m_overlay_tag_ids;
+    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+        const std::set<std::string>& names = m_offset_params.offsets[k].output_tags;
+        if (names.empty()) continue;
+        for (const std::string& name : names)
+            if (name != "ambient" && m_overlay_tag_ids.count(m_tag_name_to_id.at(name)))
+                log_and_throw_error(
+                    "offsets[{}]: output_tags {} name the overlay {}; a band keeps the overlays "
+                    "of the cells it covers, so name the background (ambient) or bodies",
+                    k,
+                    names,
+                    name);
+        if (names.count("ambient") != 0 && names.size() > 1)
+            log_and_throw_error(
+                "offsets[{}]: output_tags {} name ambient beside a body tag; the background "
+                "carries no tag but overlays",
+                k,
+                names);
+    }
 }
 
 
@@ -1377,8 +1547,9 @@ void TopoOffsetTriMesh::init_band_exact()
     // reason EXPERIMENTAL_settle_refinement under every settle_mark: its tests read d through it
     // (settle_refinement_turn(); 3D: through its input envelope, the integral for "max" only).
     const bool corner_bound = m_offset_params.band_volume_rule == "corner_bound";
+    // label_growth: growth's splits and flips read d through it, as in 3D.
     if (!(exact_rule || surface_cleanup || corner_bound || m_offset_params.settle_refinement ||
-          m_offset_params.debug_output)) {
+          m_offset_params.label_growth || m_offset_params.debug_output)) {
         return;
     }
     // The band is on the offset side of the input only (ExactBandIntegral2D's class doc). A
@@ -1565,6 +1736,8 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // 3D, after the envelopes (2D's built at load, init_surfaces_and_boundaries()) and before
     // the repulsion and the march.
     hold_curves_and_points();
+    // The held curves' patches, before the repulsion and the march. As in 3D.
+    if (m_offset_params.optimize_offset) record_held_patches();
 
     // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
     repulsion_smoothing();
@@ -1584,6 +1757,10 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // changes the order later passes enumerate operations in, which changes the run.
     consolidate_mesh();
     set_offset_tri_tags();
+    // The band's triangles carry its tags now: a covered edge's edge tags and curve group give way
+    // unless protected, and a region boundary it covered no longer bounds anything. As 3D.
+    release_covered_edge_tags();
+    untrack_covered_boundaries();
     consolidate_mesh();
     if (m_offset_params.debug_output) {
         write_debug_frame("offset_tagged");
@@ -2075,7 +2252,7 @@ void TopoOffsetTriMesh::marching_tris()
     // (on_offset_side()) is on the side no band grows on: it is not marched, and no face around
     // it joins the band. So an In band takes only the selection's faces: after the simplicial
     // embedding every face outside the selection at a boundary vertex has a vertex off the
-    // boundary, and so such an edge. As in 3D, where a protected cell's edges are blocked too.
+    // boundary, and so such an edge. As in 3D.
     std::set<std::array<size_t, 2>> blocked;
     // mark edges to split
     std::vector<simplex::Edge> e_to_split;
@@ -2403,7 +2580,7 @@ size_t TopoOffsetTriMesh::band_face_entry(const size_t fid) const
     // or Both candidate is taken as it is (no entry shares its boundary). None: any In entry
     // whose selection holds the face. As TopoOffsetTetMesh::band_cell_entry().
     if (m_offset_params.offsets.size() <= 1) return 0;
-    if (const auto it = m_band_tags_entry.find(m_face_attribute[fid].tags);
+    if (const auto it = m_band_tags_entry.find(without_overlays(m_face_attribute[fid].tags));
         it != m_band_tags_entry.end())
         return it->second;
     using Direction = Parameters::Offset::Direction;
@@ -2467,16 +2644,18 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D.
             const size_t k = band_face_entry(f_id);
-            const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag();
-            if (ids.size() == 0) {
-                if (new_tag.size() == 0) { // no protected tags, should be ambient
-                    new_tag.insert(0);
-                }
-            } else {
-                for (const int64_t& tag : ids) {
-                    new_tag.insert(tag);
-                }
-            }
+            const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
+            new_tag.insert(ids.begin(), ids.end());
+            // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid
+            // over whatever it writes beneath (output_tags names no overlay, init_overlays()).
+            new_tag = with_overlays_of(new_tag, m_face_attribute[f_id].tags);
+            // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's
+            // ambient, as an empty output list wrote ambient only on a face with no protected tag
+            // until 2026-11.
+            if (has_body(new_tag))
+                new_tag.erase(0);
+            else
+                new_tag.insert(0);
 
             m_face_attribute[f_id].tags = new_tag;
         }
@@ -2494,6 +2673,111 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
     }
 }
 
+
+void TopoOffsetTriMesh::release_covered_edge_tags()
+{
+    if (!m_offset_params.release_covered_tags) return; // a carving caller keeps its blocks
+    // See the declaration. 3D's release_covered_face_tags(), one dimension down: 3D's face tags
+    // and surface group are 2D's edge tags and curve group (on_curve). The edges the band covers
+    // -- both triangles band triangles -- not of the input complex (label 1): an edge tag gives
+    // way unless protected_tags keeps it (Parameters::protected_kept()), and so does the curve
+    // group, as the triangles' other tags do (set_offset_tri_tags()).
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (m_edge_extra[eid].label == 1) continue;
+        const std::optional<Tuple> opp = e.switch_face(*this);
+        if (!opp || m_face_extra[e.fid(*this)].label != 2 ||
+            m_face_extra[opp->fid(*this)].label != 2) {
+            continue;
+        }
+        CellTag own;
+        for (const auto& [id, bit] : m_edge_tag_bit) {
+            if (edge_has_tag(eid, bit)) own.insert(id);
+        }
+        if (m_curve_tag >= 0 && m_edge_extra[eid].on_curve) own.insert(m_curve_tag);
+        if (own.empty()) continue;
+        const CellTag kept = m_offset_params.protected_kept(own);
+        LabelIds& labels = m_edge_attribute[eid].labels_mut();
+        for (const auto& [id, bit] : m_edge_tag_bit) {
+            if (edge_has_tag(eid, bit) && !kept.count(id)) labels.erase(LabelId(bit));
+        }
+        if (m_curve_tag >= 0 && !kept.count(m_curve_tag)) m_edge_extra[eid].on_curve = false;
+    }
+}
+
+void TopoOffsetTriMesh::untrack_covered_boundaries()
+{
+    // See the declaration. 3D's untrack_covered_boundaries(), one dimension down: a tracked edge
+    // with the band on both sides, not of the input complex (label 1), whose two triangles carry
+    // one tag set and which carries no edge tag and is not on the curve group any more
+    // (release_covered_edge_tags()), bounds nothing: untracked, as init_surfaces_and_boundaries()
+    // would not have tracked it. Its corners' flags are re-derived: on a region boundary iff a
+    // tracked region edge with a second triangle holds it (init_surfaces_and_boundaries()'s rule,
+    // the front's edges excluded: label growth calls this after every flip pass, when they are
+    // tracked too), on the surface iff any tracked edge does. Until 2026-11-20 2D kept every edge
+    // of the input partition tracked for good, so a region boundary the band covered stayed held
+    // inside the band (Uday, 2026-11-20: as in 3D).
+    size_t n_off = 0;
+    const size_t n = untrack_unbounding(get_edges(), &n_off);
+    logger().info(
+        "\t[tracked edges] {} edges the band covered no longer bound regions (one tag set on both "
+        "sides after its retagging): untracked; {} of their corners on no region boundary now",
+        n,
+        n_off);
+}
+
+bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
+{
+    // See the declaration; 3D's face_bounds_regions(), one dimension down. A triangle's regions
+    // are its tags, a band triangle's its protected tags alone: the band's own tags replaced the
+    // rest, so an edge between a band triangle and one of its old region's complement bounds
+    // nothing any more -- the front runs there, and only there. Uday 2026-11-27, as 3D. Until
+    // 2026-12-01 two cases kept the edge held where 3D releases the face, with no reason stated:
+    // band triangles of two entries on its two sides (their band tags differ), and two non-band
+    // triangles with one tag set (always kept).
+    const size_t eid = e.eid(*this);
+    if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
+    const std::optional<Tuple> opp = e.switch_face(*this);
+    if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
+    const auto regions = [&](const size_t f) {
+        const CellTag& g = m_face_attribute[f].tags;
+        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
+    };
+    return regions(e.fid(*this)) != regions(opp->fid(*this));
+}
+
+size_t TopoOffsetTriMesh::untrack_unbounding(const std::vector<Tuple>& edges, size_t* n_off)
+{
+    // See the declaration.
+    size_t n = 0;
+    std::vector<size_t> corners;
+    for (const Tuple& e : edges) {
+        const size_t eid = e.eid(*this);
+        EdgeAttributes& attr = m_edge_attribute[eid];
+        if (!attr.m_is_surface_fs || m_edge_extra[eid].label == 1 || edge_is_offset(eid)) continue;
+        if (edge_bounds_regions(e)) continue;
+        attr.reset();
+        ++n;
+        corners.push_back(e.vid(*this));
+        corners.push_back(e.switch_vertex(*this).vid(*this));
+    }
+    wmtk::vector_unique(corners);
+    size_t n_off_local = 0;
+    for (const size_t v : corners) {
+        bool on = false, on_region = false;
+        for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
+            const size_t eid = e.eid(*this);
+            if (!m_edge_attribute[eid].m_is_surface_fs) continue;
+            on = true;
+            on_region = on_region || (edge_is_region(eid) && e.switch_face(*this).has_value());
+        }
+        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off_local;
+        m_vertex_extra[v].m_is_on_region = on_region;
+        m_vertex_attribute[v].m_is_on_surface = on;
+    }
+    if (n_off) *n_off = n_off_local;
+    return n;
+}
 
 bool TopoOffsetTriMesh::offset_is_manifold()
 {

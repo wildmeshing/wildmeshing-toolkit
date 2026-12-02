@@ -51,8 +51,8 @@ Options that select cells take a boolean expression over region names:
 | `a | b` | in `a`, in `b`, or in both |
 | `!a` | not in `a` |
 | `(a | b) & !c` | in `a` or `b`, and not in `c` |
-| `_` | in no region |
-| `!_` | in at least one region |
+| `ambient` | the background: in no region, or in overlays only |
+| `!ambient` | in at least one region |
 
 `!` binds tightest, then `&`, then `|`: `a | b & c` is `a | (b & c)`. A name is made of letters,
 digits, `_` and `-`. In a selection, a name the mesh does not have is reported with a warning and selects nothing;
@@ -60,9 +60,11 @@ in `replace_tags_out` and `tag_priority`, a new name creates the region.
 The parser is in
 [`components/simwild/wmtk/components/simwild/expression_parser/`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/simwild/wmtk/components/simwild/expression_parser/Parser.cpp).
 
-The background depends on the component. simwild reads the `ambient` column as no region at all,
-so its background is `_`. topological_offset and manifold_extraction give the background a region
-of its own, named `ambient`, so there it is selected by that name.
+The background is written `ambient` in every component; `_`, its old spelling, is refused. A cell is
+the background when it carries no tag but overlays (simwild's `overlay_tags`): a box laid over
+empty space gives cells that are both the background and the box. simwild keeps the background as
+no region of its own; topological_offset and manifold_extraction keep it as a region named
+`ambient`; files carry it as a column named `ambient`.
 
 ## How components use them
 

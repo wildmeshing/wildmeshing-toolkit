@@ -199,10 +199,13 @@ def test_needs_one_fill_tag_set_per_fill_selection():
               fill_tags=[["a"]])
 
 
-def test_fill_tags_cannot_hold_ambient():
-    with pytest.raises(Exception, match="ambient"):
-        _seal(_four_bodies(), input_selection="a | b", fill_selections=["a", "b"],
-              fill_tags=[["a"], ["ambient"]])
+def test_fill_tags_may_name_ambient():
+    # ambient makes a filled part the background (its body tags go, its overlays stay); refused
+    # until 2026-11, when the background was no tag to add
+    mesh = _four_bodies()
+    out = _seal(mesh, input_selection="a | b", fill_selections=["a", "b"],
+                fill_tags=[["a"], ["ambient"]])
+    assert _area(out, "b") == pytest.approx(_area(mesh, "b"))
 
 
 def test_overlapping_fill_selections_throw():
@@ -280,7 +283,7 @@ def test_a_color_outside_the_closed_region():
     # ambient beside the join region is a color too: the fill nearest it adds no tag
     mesh = _two_bodies_3_apart(2)
     two = _seal(mesh, **_colors(["a", "b"]), distance=3.5)
-    three = _seal(mesh, input_selection="a | b", fill_selections=["a", "b", "_"],
+    three = _seal(mesh, input_selection="a | b", fill_selections=["a", "b", "ambient"],
                   fill_tags=[["a"], ["b"], []], distance=3.5)
     def gained(out):
         return _area(out, "a") - _area(mesh, "a") + _area(out, "b") - _area(mesh, "b")

@@ -104,6 +104,10 @@ public:
     /// Assigned at each split, never OR'd -- a recycled slot carries a dead vertex's epoch.
     uint32_t m_born_epoch = 0;
 
+    /// Placed by a label growth split (growth_splits()): at the level set to the last double, so
+    /// never split again. Read by growth only.
+    bool m_growth_split_point = false;
+
     /// How much the vertex's latest front solve changed its own error,
     /// |r(after) - r(before)| / front_conv_frac() (r = relative_residual()), in bars -- 0 for a
     /// move that was refused and rolled back -- and the operation group that solve ran in
@@ -326,6 +330,22 @@ public:
     /// close_labels() then labelled front faces as the complex, and the first swap pass threw
     /// "a tracked simplex has an empty input set".
     std::map<CellTag, size_t> m_band_tags_entry;
+    /// `tags` without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath
+    /// the overlays laid over it. A band cell keeps its overlays (set_offset_tet_tags()), and so
+    /// does a cell the clean-up flips, so its entry and its region are read without them.
+    CellTag without_overlays(CellTag tags) const
+    {
+        for (const int64_t t : m_overlay_tag_ids) tags.erase(t);
+        return tags;
+    }
+    /// `tags` with the overlays `own` carries: a cell's overlays are its own, laid over whatever it
+    /// is or becomes.
+    CellTag with_overlays_of(CellTag tags, const CellTag& own) const
+    {
+        for (const int64_t t : own)
+            if (m_overlay_tag_ids.count(t)) tags.insert(t);
+        return tags;
+    }
     /// offset_distance() off its one side: +infinity where an In entry is 0 (outside its
     /// selection), so that the union of entries (input_complex_distance()) is not 0 there.
     double side_distance(size_t k, const Vector3d& p) const;
@@ -652,6 +672,52 @@ public:
     /// covers, and with no front yet every tracked face is captured, so every face held later has
     /// its labels' envelopes.
     void build_envelopes();
+    /**
+     * @brief THE REGION SIDES (EXPERIMENTAL_star_retreat, 2026-11-24): each tet tag's region as
+     * the input bounds it -- the held faces between a cell carrying the tag and one without it,
+     * at build_envelopes() (before the march), each oriented out of the region -- for its side
+     * of a point: outside by more than envelope_size, inside by more, or on it. The band
+     * overwrites an unprotected region (its cells take the band's tags) and the faces it covers
+     * are untracked, so nothing else keeps the cells outside the band, at the front, inside the
+     * regions their tags name: a free front vertex the smoother or a collapse moves past such a
+     * region's boundary takes the region with it. MEASURED (2026-11-24, double_sphere in 0.05,
+     * tag_1 unprotected): front vertices more than eps past B for their non-band cells' tags, 0
+     * at the loop's start, 103 at turn 15 (worst 21 eps); every fold left sits where the region
+     * inside B reaches past B, and the retreat there is refused (no face between the two tag
+     * sets can be held in B's envelope). Protected, B stays tracked under the band and holds
+     * them as a wall.
+     */
+    struct RegionSide
+    {
+        int64_t tag = 0;
+        std::shared_ptr<Envelope> env; // around the region's boundary faces, for nearest points
+        std::vector<Vector3d> face_n; // per boundary face, unit, out of the region
+        std::vector<Vector3d> vert_n; // per boundary vertex, the sum of its faces' normals
+        std::map<std::array<size_t, 2>, Vector3d> edge_n; // per boundary edge, its faces' sum
+        size_t n_vertices = 0;
+        std::vector<Vector3d> V; // the boundary faces themselves (the crossing step's chart)
+        std::vector<Eigen::Vector3i> F;
+    };
+    std::vector<RegionSide> m_region_sides;
+    /// The crossing step (smooth_after()): moves solved on a chart of the held surface, moves
+    /// that took the engine's step for want of one, and why (no region side within reach, no
+    /// face under the vertex, a patch not a disk, a degenerate image, the start off the chart).
+    mutable std::atomic<size_t> m_crossing_chart_solved{0}, m_crossing_engine_step{0};
+    mutable std::array<std::atomic<size_t>, 5> m_crossing_chart_why{};
+    void build_region_sides();
+    /// How far past its region's boundary, beyond envelope_size, vertex vid at p takes the
+    /// non-band cells at it: for each such cell and each region side, the distance p lies on the
+    /// wrong side of the region's input (inside a region its tags lack, outside one they name),
+    /// less envelope_size; the largest, 0 when none. Front vertices only (elsewhere tracked
+    /// faces hold the regions); 0 without region sides.
+    double region_excess(size_t vid, const Vector3d& p) const;
+    /// The smoother's per-vertex constraint (the base's hook, the feature-point ball): also, a
+    /// front vertex's move may not take a cell outside the band further past its region
+    /// (region_excess() above what it was where the move started, or above 0).
+    bool smoothing_position_is_allowed(const size_t vid, const Vector3d& p) const override;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_region_excess_pre;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_region_pre;
+    mutable std::atomic<size_t> m_region_side_refused{0};
     /// Give every tracked face its labels, as input-set bits beside its face tags:
     /// bit F + t - 1 (F face tags) for each tet tag t in the tag set of exactly one of its two
     /// tets, ambient (0) carrying none -- simwild's labels (SimWildMesh::init_label_envelopes()) --
@@ -718,11 +784,13 @@ public:
      * rules (m_op_rules: no band term); then the loop's setup redone on its result (vertex order,
      * plastic rests). The loop starts from the sizing field the pass leaves.
      */
-    void optimize_construction_pass();
+    void optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
     /// distance the march traced the front to, m_construction_distance / 2. 0 at every other time,
     /// when build_offset_envelope() takes envelope_size (the final pass included).
     double m_construction_envelope_eps = 0.;
+    /// Which envelope that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
+    std::string m_construction_envelope_name;
     /**
      * @brief An in-memory image of the mesh, to put it back as it was (for growth_mode "smart":
      * the revert after a failed attempt). Taken on a consolidated mesh: the tets in tid order,
@@ -875,29 +943,215 @@ public:
      * vertex order and the band-region map. One [label cleanup] line. Called by loop_group()
      * after the operation passes; a no-op with the key "off".
      */
-    void label_cleanup(const std::string& where);
+    /// `side`: the key's mode (Cleanup), or label growth's corner rule (Corners, label_growth()):
+    /// a non-band cell joins the band iff every corner is inside the level set, a band cell leaves
+    /// it iff every corner is beyond; every other test is the same for both. Returns the flips.
+    /// As TopoOffsetTriMesh::label_cleanup().
+    /// Cleanup: the loop's clean-up (EXPERIMENTAL_label_cleanup). Corners: label growth's corner rule.
+    /// Star: no single-cell flips, only the whole-star retreat (EXPERIMENTAL_star_retreat).
+    enum class FlipSide { Cleanup, Corners, Star };
+    size_t label_cleanup(const std::string& where, FlipSide side = FlipSide::Cleanup);
+
+    /**
+     * @brief label_growth (see the spec; 2D 2026-11-20, 3D the same rules one dimension up):
+     * after construction, before the optimization, grow the band toward the level set:
+     * label_cleanup() under the corner rule, then rounds of level-set splits (growth_splits())
+     * each followed by the corner rule's flips, until a round splits nothing. Calls
+     * prepare_front() first. As TopoOffsetTriMesh::label_growth().
+     */
+    void label_growth();
+    /**
+     * @brief Label growth's splits: every edge from a front vertex u more than the trace's
+     * tolerance inside the level set, not itself a growth split point, to a vertex w beyond, in
+     * any non-band cell at u, split where the march's sphere trace from u stops
+     * (sphere_trace_on_edge(), on the band's distance to the cell's piece's target). A u within
+     * the tolerance is on the level set by the march's own standard; an edge whose point rounds
+     * onto w is not split. Serial. Returns {splits, edges the shared split refused, edges not
+     * split for u on the level set or the point on w}. As 2D.
+     */
+    /// `retreat` (EXPERIMENTAL_star_retreat's rounds): the band's retreat instead -- band cells at a
+    /// held front vertex more than front_conv beyond the level set, to corners more than front_conv
+    /// inside, split at the first point at or beyond -- and only at the vertices the star retreat
+    /// listed (m_retreat_splits).
+    std::array<size_t, 3> growth_splits(const std::string& where, bool retreat = false);
+    /**
+     * @brief THE HELD SURFACE at a held vertex v (EXPERIMENTAL_star_retreat's surface cut, see
+     * label_cleanup()): the held region face at v with the least sorted corner ids (any one,
+     * deterministically), the envelope of its labels -- around that surface's input, built before
+     * the march (build_envelopes()) -- and its normal n, which only orients the sides. None when no
+     * region face holds v, or the face carries more than one label with per-input envelopes (an
+     * intersection of envelopes, which has no nearest point to ask).
+     */
+    struct HeldSurface
+    {
+        Vector3d n;
+        std::shared_ptr<Envelope> env;
+    };
+    std::optional<HeldSurface> held_surface_at(size_t v) const;
+    /// The side of the held surface's input a point x is on: 0 inside its envelope (on the
+    /// surface), else the sign of n . (x - y), y the input's nearest point to x. Never a sign near
+    /// zero: |x - y| is at least the envelope's width, along the input's normal at y, which turns
+    /// little from n over one vertex's star. MEASURED (2026-11-24, double_sphere in 0.05 and 0.1):
+    /// the plane of the face at v instead (n . (x - x_v)) gave a corner on the plane to the last
+    /// double outside the envelope, and the cut an edge of length 1.4e-17.
+    int held_surface_side(const HeldSurface& S, const Vector3d& x) const;
+    /// The surface cut's splits (EXPERIMENTAL_star_retreat): at each vertex label_cleanup()'s star
+    /// retreat listed (m_surface_cuts), every edge of its band cells from one side of its held
+    /// surface to the other split at a point inside the surface's envelope, found by bisection on
+    /// the side (as bisection_on_edge() finds the level set): the exact point growth_point() of a
+    /// dyadic fraction, its rounding where that inverts no cell (split_adjust_position()). An edge
+    /// whose bracket closes with no point inside is not split. Serial; clears the list. Returns
+    /// {splits, refused, edges with no point inside}.
+    std::array<size_t, 3> surface_cut_splits(const std::string& where);
+    std::vector<size_t> m_surface_cuts;
+    /// The held front vertices label_cleanup()'s star retreat listed for the next round's retreat
+    /// splits (growth_splits() `retreat_only`): their stars pass every test but the corners
+    /// inside the level set, which the splits put on it. Cleared by growth_splits().
+    std::vector<size_t> m_retreat_splits;
+    /// The labels a face between cells tagged a and b carries (assign_face_labels()'s rule): each
+    /// tet tag of one side the other side lacks, ambient none.
+    LabelIds tag_boundary_labels(const CellTag& a, const CellTag& b) const;
+    /**
+     * @brief The bisection of the star retreat's splits (growth_splits() `retreat`) and of its test
+     * of the star as they would leave it: x(s) = u + s (w - u) exact (growth_point()), d
+     * read at its rounding, keeping d(x(lo)) < delta <= d(x(hi)) until the bracket's two points
+     * round to neighbouring doubles, nothing between them to read; returns that lo, the last
+     * point inside the level set the doubles resolve (0: the crossing rounds onto u). s is a
+     * dyadic fraction k / 2^n, n <= 52, exact in a double. No tolerance (Uday, 2026-11-20; growth's
+     * own splits use the march's trace since 2026-11-25, growth_splits()).
+     */
+    /// `beyond`: the first point at or beyond the level set (hi) instead of the last inside (lo).
+    double bisection_on_edge(
+        size_t u,
+        size_t w,
+        const ExactBandIntegral& be,
+        double delta,
+        bool beyond = false) const;
+    /// The exact point u + s (w - u) of the edge (u, w), from the endpoints' exact positions.
+    Vector3r growth_point(size_t u, size_t w, double s) const
+    {
+        const Vector3r pu = m_vertex_attribute[u].pos();
+        const Vector3r pw = m_vertex_attribute[w].pos();
+        return pu + (pw - pu) * Rational(s);
+    }
+    /// A pending growth split: the shared split's position hook (split_adjust_position()) puts
+    /// the new vertex at growth_point(u, w, s). Unset outside growth_splits().
+    struct GrowthSplit
+    {
+        size_t u = 0;
+        double s = 0.5;
+        bool active = false;
+        size_t new_vertex = size_t(-1); ///< set by split_adjust_position()
+    };
+    GrowthSplit m_growth_split;
+    /**
+     * @brief The optimization's setup that label growth also reads, run once by whichever of
+     * label_growth() and optimize_offset() comes first: the optimization split mode, the front
+     * face classes (label_offset_boundary()), the membership and DEBUG_held_topology's baselines,
+     * the vertex order (the clean-up re-derives it at the flipped cells' corners) and the plastic
+     * medium (the clean-up's eligibility reads it).
+     */
+    void prepare_front();
+    bool m_front_prepared = false;
     /**
      * @name The level set out of reach (2026-11-10)
-     * The last clean-up's non-band cells wholly inside the level set (the one-sided side test)
-     * that the held objects' test kept out of the band: the band would have to touch a held
-     * object it did not touch as constructed to reach the level set there. At a settled turn and
-     * at the loop's end, check_level_set_reachable() throws on them (warns under
-     * throw_on_unreachable_level_set false).
+     * The band would have to touch a held object it did not touch as constructed to reach the
+     * level set: the last clean-up's non-band cells wholly inside the level set (the one-sided
+     * side test) that the held objects' test kept out of the band, or else a held object the
+     * band does not touch with a point more than front_conv inside the level set
+     * (held_object_inside_level_set()). At a settled turn and at the loop's end,
+     * check_level_set_reachable() throws on either (warns under throw_on_unreachable_level_set
+     * false).
      * @{
      */
     void check_level_set_reachable(const std::string& when);
+    /// The condition itself, where the clean-up's cells are a sign of it only: a held object off
+    /// the input complex -- the box, the boundary between two tag sets, the sheet and the face
+    /// tags, the held curves with their anchors, each connected part of each by itself -- whose
+    /// part no band cell touches has a point more than front_conv inside a piece's level set, on
+    /// the side its entry grows on. The band may never touch it (the construction set the
+    /// topology), so the level set is out of reach. Empty if none; else the deepest, described.
+    /// MEASURED before it (2026-11-25, unreachable-level-set-throws, p offset to 0.3 with a region
+    /// boundary or the box 0.25 from p, label growth on): growth carried the front against the
+    /// held surface, every cell the clean-up kept out had a corner on the level set, so none was
+    /// wholly inside it, and the run converged with the front's edge midpoints 1.73 front_conv
+    /// inside the level set, untouched by the settle exit (it tests vertices).
+    std::string held_object_inside_level_set() const;
     size_t m_unreachable_cells = 0;
     std::string m_unreachable_where;
     /// The last settle test's verdict (settle_refinement_turn()).
     bool m_turn_settled = false;
+    /**
+     * @brief The level set out of reach on a held surface's patch (2026-11-26): run once by the
+     * driver, after the construction and label growth, when the optimization follows.
+     *
+     * A PATCH is a connected part of a held surface off the input complex as the input has it:
+     * the input's held faces with one key (held_face_key()) joined across their shared edges,
+     * except along the curves where the surface meets another held surface or the input
+     * (held_face_parts()). The band's edge on a held surface cannot cross those curves without
+     * changing its topology there. An UNCOVERED PIECE is held_face_parts() of the held faces off
+     * the input complex with no band cell on either side, now. Out of reach, by either of:
+     *  - an uncovered piece lies on a patch whose every point is more than front_conv inside a
+     *    piece's level set, on the side its entry grows on: the band must end covering the patch,
+     *    and the uncovered piece cannot vanish;
+     *  - the band covers a patch that lies wholly more than front_conv beyond the level set of
+     *    every piece: the band cannot leave it without opening a hole.
+     * Every bound is conservative, so a reachable case never fires: d over a patch is bounded
+     * above by, per triangle, the least corner distance plus the longest edge (d is
+     * 1-Lipschitz), and below by min_triangle_distance(); both widened by the input's rounding
+     * allowance (m_input_complex_pad). A piece is put on a patch geometrically (the guard is in
+     * held_patch_out_of_reach()); a piece that cannot be put on one patch is skipped.
+     * check_held_patches_reachable() throws on either (warns under throw_on_unreachable_level_set
+     * false). MEASURED before it (prism_out_0.05D with one held sphere over it, target 0.173,
+     * 2026-11-26): the sphere pokes through one face of the prism in a cap whose top is 0.033
+     * from the body; after the march the cap's top was an uncovered piece of 75 faces, after
+     * growth 1 face 0.0325 from the body, and the run went 30 turns unresolved without
+     * check_level_set_reachable() firing: held_object_inside_level_set() skips a held object the
+     * band touches, and no non-band cell lay wholly inside the level set.
+     */
+    void check_held_patches_reachable();
+    /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
+    /// found, described.
+    std::string held_patch_out_of_reach() const;
+    /// The patches from the input as it is now (see check_held_patches_reachable()): called by
+    /// construct_offset() before the march, when the faces are the input's and the tags are the
+    /// input's (set_offset_tet_tags() retags the band, untrack_covered_boundaries() then drops
+    /// the faces the band covers from both sides). Stores each patch's key and its faces'
+    /// corner positions; d over them is asked by the check, of envelope_for(), which is never
+    /// rebuilt, so it is the input's d either way.
+    void record_held_patches();
+    /// The key of held face f off the input complex, as held_object_inside_level_set() forms it:
+    /// "box" (no cell beyond it), "sheet" (one tag set on both sides: the sheet or a face tag),
+    /// "region a|b" (the two tag sets, sorted).
+    std::string held_face_key(const Tuple& f) const;
+    /// keep_protected_crossings false: held face f bounds two tag sets that differ in
+    /// protected tags only (Parameters::topology_tags() of both sides equal): a protected
+    /// surface, held, whose contact with the band may change topology, so the held-patch and
+    /// held-object checks skip it. False under keep_protected_crossings.
+    bool protected_only_boundary(const Tuple& f) const;
+    /// The connected parts of `faces`: two of them sharing an edge are joined iff they are the
+    /// only two of `faces` at the edge, have one key (`keys`, per face; a negative key joins
+    /// nothing), and the edge is not of the input complex (label 1). So a part ends where its
+    /// surface meets the input or any other face of `faces`. Per face, its part, numbered
+    /// 0, 1, ... in the order of `faces`.
+    std::vector<size_t> held_face_parts(
+        const std::vector<Tuple>& faces,
+        const std::vector<int>& keys) const;
+    struct HeldPatch
+    {
+        std::string key; ///< held_face_key()
+        std::vector<std::array<Vector3d, 3>> tris; ///< the input's faces, by corner positions
+    };
+    std::vector<HeldPatch> m_held_patches;
     /** @} */
     /**
      * @name The held objects (2026-11-10)
      * The input complex (label 1), the held curves (tagged edges) and points (anchors), the
      * region boundaries and the box (the mesh boundary): the objects the optimization keeps the
-     * construction's topology on (label_cleanup()'s held objects' test). A held edge is tagged,
-     * of the input complex, or an edge of a held face; a held vertex is an anchor, of the input
-     * complex, or a corner of a held edge; so the held simplices are closed under taking faces.
+     * construction's topology on (label_cleanup()'s label-change test marks them). A held edge is
+     * tagged, of the input complex, or an edge of a held face; a held vertex is an anchor, of the
+     * input complex, or a corner of a held edge; so the held simplices are closed under taking
+     * faces.
      * @{
      */
     bool held_object_face(const Tuple& f) const;
@@ -905,7 +1159,7 @@ public:
     bool held_object_vertex(size_t v) const;
     /// DEBUG_held_topology: per label, band then non-band, the number of connected components
     /// and the Euler characteristic of the held simplices it touches, one copy per chamber (the
-    /// cells around a simplex joined across faces that are not held; see label_cleanup()).
+    /// cells around a simplex joined across faces that are not held).
     /// With `vertex_touch`, also each held vertex's position and whether the band, the
     /// non-band, touches it in some chamber: what a change is located by.
     /// With `by_kind`, the same restricted to each kind of held object: the input complex, the
@@ -938,6 +1192,20 @@ public:
     /// EXPERIMENTAL_settle_mark "vertex_split": the front edges the last settled turn chose to
     /// split (settle_refinement_turn()); front_pocket_split() splits them and clears the list.
     std::vector<std::array<size_t, 2>> m_settle_split_edges;
+    /// HELD-FACE SPLIT: the crossing vertices whose crossing step was refused because a held face
+    /// at them left its envelope (smooth_after()'s crossing_step()), each as two positions: where
+    /// the step left the vertex, and the first refused try. By position, since the turn's
+    /// consolidation renumbers the vertices before the next smoothing pass; by the vertex alone,
+    /// since the next turn's collapse pass removes many of its neighbours (MEASURED, out 0.10:
+    /// about half the edges listed by both ends were gone by the split). front_pocket_split()
+    /// finds each vertex again, asks which of its held faces leave their envelope with it at the
+    /// refused try now (held_faces_outside_at()), splits their edges at it, and clears the list.
+    /// The 3D twin of 2D's held-segment split.
+    mutable std::vector<std::array<std::array<double, 3>, 2>> m_held_split_moves;
+    mutable std::mutex m_held_split_mutex;
+    /// The held faces at `vid` that leave their containment envelope with `vid` at `y` and their
+    /// other corners where they are, each as its three vertices (the held-face split).
+    std::vector<std::array<size_t, 3>> held_faces_outside_at(size_t vid, const Vector3d& y) const;
 
     /// init_optimize: optimize_offset() opens with a stencil_order loop
     /// without refinement. Set by marching_tets(), only when the target is beyond the maximum
@@ -1008,6 +1276,11 @@ public:
     // tag name maps
     std::map<std::string, int64_t> m_tag_name_to_id;
     std::map<int64_t, std::string> m_tag_id_to_name;
+    /// The input's overlay tags by name (InputData::overlay_names), set before init_from_image(),
+    /// which turns them into ids. A cell is the background (tag 0) iff it carries no tag but
+    /// overlays; the run keeps that, and collect_tags() checks it on the way out.
+    std::vector<std::string> m_overlay_tag_names;
+    std::set<int64_t> m_overlay_tag_ids;
     /// Per entry: it selects an edge tag (a curve offset), whose segments the input's edge tags
     /// already hold (hold_curves_and_points()).
     std::vector<bool> m_offset_edge_tag;
@@ -2134,6 +2407,10 @@ public:
     /// The turn the run is in, 1-based; 0 before the loop starts. Read only by
     /// write_optimization_debug_output(), to tag each frame with the turn it belongs to.
     int m_round = 0;
+    /// The turns the last optimize_offset_loop() ran: 0 when the mesh passed the exit test at the
+    /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
+    /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
+    int m_loop_turns = 0;
     /// Monotonic frame counter for the debug timeline.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per
@@ -2302,6 +2579,23 @@ public:
         Vector3d& p_new,
         size_t& steps,
         Rational& fraction) const;
+    /// THE SPHERE TRACE itself, for the march (edge_split_sphere_trace(), entry k's distance and
+    /// traced distance) and label growth's splits (growth_splits(), the band's distance and the
+    /// piece's target): the same rule, steps, stop and `fraction` as described above, on `dist`
+    /// to D.
+    bool sphere_trace_on_edge(
+        const std::function<double(const Vector3d&)>& dist,
+        double D,
+        const Vector3d& p_in,
+        const Vector3d& p_out,
+        Vector3d& p_new,
+        size_t& steps,
+        Rational& fraction) const;
+    /// The trace's tolerance at D: sphere_trace_target_rel_tol x D.
+    double sphere_trace_tol(const double D) const
+    {
+        return std::clamp(m_offset_params.sphere_trace_target_rel_tol, 0., 1.) * D;
+    }
     /// marching_tets() tallies for the construction log: edges placed on the level set / at the
     /// midpoint because the trace left the edge, and the trace steps (total, max). Reset at the
     /// start of marching_tets().
@@ -3396,7 +3690,8 @@ public:
     /// EXPERIMENTAL_settle_refinement, one turn, after energy_criterion(): settled when the offset
     /// energy (offset_energy(), no AMIPS) fell by less than the bar energy
     /// b = front_conv^2 A / (2 target_distance) since `e_prev` (the offset energy at the end of
-    /// the previous turn, turn 1: before its first group; set to the offset energy now). Only a
+    /// the previous turn, turn 1: before its first group; NaN: no turn behind the test, the exit
+    /// test at the loop's entry, a turn of length zero; set to the offset energy now). Only a
     /// settled turn tests the front faces (min_triangle_distance()
     /// and, settle_mark "max", ExactBandIntegral::max_distance()) and halves the corners of those
     /// more than front_conv from the level set, when `refine_now`. Logs the turn's [settle] line.
@@ -3615,6 +3910,12 @@ public:
 
     /// check that the ambient tag does not overlap with any other tags
     bool ambient_assert();
+    /// Whether the tags hold a body: a tag but ambient (0) and the overlays.
+    bool has_body(const CellTag& tag) const;
+    /// m_overlay_tag_ids from m_overlay_tag_names, and each entry's output tags checked against
+    /// them: the background or bodies, never both nor neither. In init_from_image(), once the tag
+    /// maps hold the output tags.
+    void init_overlays();
 
     /// Label the input complex: the union of the complexes of Parameters::offsets, each entry's
     /// vertices carrying its index (VertexExtra::offset). An entry's complex is its selection S
@@ -3746,6 +4047,26 @@ public:
      * rebuilds its tubes from the tags (build_boundary_envelopes()).
      */
     void untrack_covered_boundaries();
+    /// Whether held face `f` still bounds two regions: the regions of its two cells differ -- a
+    /// cell's regions are its tags, a band cell's its protected tags alone, the band's own tags
+    /// having replaced the rest -- or it carries a sheet or a face tag. The wall bounds none.
+    /// untrack_covered_boundaries()' rule for region faces; at load (no band) it is
+    /// face_is_tag_boundary()'s.
+    bool face_bounds_regions(const Tuple& f) const;
+    /// Untracks the region faces among `faces` that no longer bound two regions
+    /// (face_bounds_regions()), the input complex's excepted, and refreshes their corners' region
+    /// and surface flags and their edges' order-2 tags; returns how many. Over every face after a
+    /// flip pass (untrack_covered_boundaries()), and over each flipped cell's faces at the flip
+    /// (label_cleanup()), so a held face is never stale between the two.
+    size_t untrack_unbounding(
+        const std::vector<Tuple>& faces,
+        size_t* n_off = nullptr,
+        size_t* n_order2 = nullptr);
+    /// The faces the band covers (band cells on both sides), not of the input complex: their face
+    /// tags and the sheet group give way unless protected_tags keeps them. set_offset_tet_tags()'s
+    /// rule, also run by label growth after each flip pass, before untrack_covered_boundaries(),
+    /// since a flip covers faces as the construction does.
+    void release_covered_face_tags();
 
     /// Whether the front is a manifold surface: the boundary of the closed offset region (cells
     /// labelled 1 or 2) less its faces on the input complex, which may be non-manifold (see the
@@ -3768,11 +4089,15 @@ public:
      * Point arrays are vert_capacity() rows, indexed by vid; see gather_vtu_frame() for what
      * each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag.
      */
+    /// Labels already named in the log's [frames] legend (held_by).
+    mutable std::set<size_t> m_frame_label_bits_logged;
     struct VtuFrame
     {
         std::string path;
         MatrixXd V;
         MatrixXi T, F_in, F_off, E;
+        // per held (_surf) face: the sum of 2^label over its labels, the envelope that holds it
+        VectorXd held_by;
         // per cell
         VectorXd amips, tet_e, amips_term, band_term, band_gap, plastic;
         std::vector<MatrixXd> tags;

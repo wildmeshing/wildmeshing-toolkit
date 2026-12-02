@@ -328,6 +328,26 @@ def _placed(mesh, transform):
     return V - centre, centre
 
 
+def _world_matrix(transform):
+    """_world() as a 4x4 on homogeneous points: (x - c) k."""
+    c, k = transform
+    S = np.diag([k, k, k, 1.0])
+    S[:3, 3] = -k * np.asarray(c, float)
+    return S
+
+
+def _layer_transform(transform, centre, M=None):
+    """The transform of a layer placed about `centre` (_placed) that draws its mesh moved by M,
+    a 4x4 in the mesh's own frame (simwild's input_transform): without M, or with the identity,
+    the move to the centre alone, which set_position(centre) gives."""
+    C = np.eye(4)
+    C[:3, 3] = centre
+    if M is None or np.array_equal(M, np.eye(4)):
+        return C
+    S = _world_matrix(transform)
+    return S @ M @ np.linalg.inv(S) @ C
+
+
 def _stage_items(ps, stage, outputs, transform, targets):
     """The stage's items: {group: {label: {"layers": [...], "envelope": [...]}}}; the mesh's
     layers join `targets`."""
@@ -458,8 +478,16 @@ class Viewer:
     sets each stage as it runs. Every stage is moved and scaled by one transform -- the first
     stage's, unless one is given."""
 
-    def __init__(self, ps, psim, transform=None):
+    def __init__(self, ps, psim, transform=None, number=None, placement=None):
         self.ps, self.psim, self.transform = ps, psim, transform
+        # The number a stage's row shows before its name: number(name), None for none (the
+        # pipeline GUI's: its number in the pipeline, none for an input); without it, the row's
+        # place in the panel.
+        self.number = number
+        # Where a stage's mesh is placed, a 4x4 in its own frame: placement(name), None for
+        # nowhere (the pipeline GUI's: an input's input_transform, none for a stage). A stage
+        # with one has a "transformed" box: drawn placed, or as its file has it.
+        self.placement = placement
         self.stages = []
         # The slice plane off at start: on, it hides half of every volume until moved.
         self.gizmos = {"slice": False, "transform": False}
@@ -480,6 +508,7 @@ class Viewer:
             self.transform = _transform([outputs])
             if _flat([outputs]):
                 _plan_view(self.ps)
+        previous = next((s for s in self.stages if s["name"] == (replace or name)), None)
         old = self.remove_stage(replace or name)
         targets = []
         mesh = outputs.get("mesh") or {}
@@ -487,7 +516,11 @@ class Viewer:
                  "items": _stage_items(self.ps, name, outputs, self.transform, targets),
                  "attributes": _attributes(mesh) if mesh.get("cells") else [],
                  "colour": None, "correspondences": _correspondences(outputs, report, source),
-                 "frames": _frames(mesh, report) if mesh.get("cells") else None}
+                 "frames": _frames(mesh, report) if mesh.get("cells") else None,
+                 # The centre its layers are placed about; its "transformed" box, as it was
+                 # (ticked at first); the transform _place_shown() last gave its layers.
+                 "centre": _placed(mesh, self.transform)[1] if mesh.get("cells") else None,
+                 "placed": previous["placed"] if previous else True, "drawn_at": None}
         if stage["frames"]:
             stage["rest"] = mesh["V"], _placed(mesh, self.transform)[1]
             self._frame(stage, 0)
@@ -575,6 +608,24 @@ class Viewer:
             for item in self._items(stage):
                 item["show"], item["env"] = item["default"], False
 
+    def _place_shown(self):
+        """Each stage with a placement (`placement`) drawn with it, its "transformed" box
+        ticked, or without: its layers' transform set when that changes, so that a transform
+        gizmo's move holds till then; not while the GUI moves it (`placing`), whose gizmo sets
+        the transform, then set again."""
+        for stage in self.stages if self.placement is not None else []:
+            M = self.placement(stage["name"])
+            if M is None or stage["centre"] is None:
+                continue
+            if stage["name"] in self.placing:
+                stage["drawn_at"] = None
+                continue
+            T = _layer_transform(self.transform, stage["centre"], M if stage["placed"] else None)
+            if stage["drawn_at"] is None or not np.array_equal(stage["drawn_at"], T):
+                for s in self.layers(stage["name"]):
+                    s.set_transform(T)
+                stage["drawn_at"] = T
+
     def panel(self):
         """The stages, each a checkbox and a tree: its volume, face and edge tags, attributes and
         correspondences; the stages of one folder under one checkbox and one tree, folded; then
@@ -610,18 +661,33 @@ class Viewer:
         changed |= c
         c, self.gizmos["transform"] = psim.Checkbox("transform gizmos", self.gizmos["transform"])
         changed |= c
+        self._place_shown()
         if changed:
             self.apply()
 
     def _stage_row(self, i, stage):
-        """One stage's checkbox and tree; whether what is shown changed."""
+        """One stage's checkbox and tree, and a placed one's "transformed" box (`placement`);
+        whether what is shown changed."""
         psim = self.psim
         name = stage["name"]
         changed, shown = psim.Checkbox(f"##stage{name}", stage["shown"])
         if changed:
             self._show(stage, shown)
         psim.SameLine()
-        if not _node(psim, f"{i + 1}. {name}##stage{name}"):
+        number = i + 1 if self.number is None else self.number(name)
+        title = name if number is None else f"{number}. {name}"
+        opened = _node(psim, f"{title}##stage{name}")
+        if self.placement is not None and stage["centre"] is not None \
+                and self.placement(name) is not None:
+            psim.SameLine()
+            psim.BeginDisabled(name in self.placing)  # its gizmo shows it placed
+            _, stage["placed"] = psim.Checkbox(f"transformed##placed{name}", stage["placed"])
+            if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+                psim.SetTooltip("Draw this input where input_transform puts it (its first simwild\n"
+                                "reader's entry); unticked, where its file has it. An input\n"
+                                "without a transform is drawn alike either way.")
+            psim.EndDisabled()
+        if not opened:
             return changed
         for group, group_items in stage["items"].items():
             if not group_items or not _node(psim, f"{group}##{name}"):

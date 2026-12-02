@@ -113,6 +113,7 @@ public:
             for (const auto& [name, a] : fields) {
                 MeshAttribute& field = data.cells[type].attributes[name];
                 field.labels = a.labels;
+                field.overlays = a.overlays;
                 field.values = std::visit(
                     [&indices](const auto& values) -> AttributeValues {
                         std::decay_t<decltype(values)> sub(indices.size(), values.cols());

@@ -9,6 +9,7 @@
       "dimension",
       "output",
       "input_names",
+      "overlay_tags",
       "input_type",
       "input_transform",
       "input_dir",
@@ -135,6 +136,18 @@
     "doc": "Name for one input mesh."
   },
   {
+    "pointer": "/overlay_tags",
+    "type": "list",
+    "doc": "Tags that are overlays: laid over what is there instead of displacing it. An overlay input's cells keep the background or the body they are in, plus its tag: a box over the background gives cells that are both the background (ambient) and the box, over a body cells of both. A cell with no tag but overlays is the background. Named by tag (input_names), not by position; a volume input's tag, or a tag of a tagged mesh input, whose own overlays it adds to. The kind travels with the mesh, in memory and in its .msh: a later stage needs no overlay_tags for it. 'ambient' is no tag to name.",
+    "default": []
+  },
+  {
+    "pointer": "/overlay_tags/*",
+    "type": "string",
+    "labels": "existing",
+    "doc": "The tag of one overlay."
+  },
+  {
     "pointer": "/input_type",
     "type": "list",
     "per_input": true,
@@ -204,7 +217,7 @@
     "pointer": "/simplify",
     "type": "bool",
     "default": true,
-    "doc": "If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference). The 2D route has no simplification after insertion."
+    "doc": "If true, the input is simplified: a surface or curve input before insertion when preserve_topology is false; in 3D, the tet mesh after insertion when preserve_topology is true and the operation is remeshing -- a tagged mesh input included, whose envelope is then the mesh's tracked faces as read (see envelope_reference); in 2D, the triangle mesh after insertion under the same condition."
   },
   {
     "pointer": "/lattice_jitter",
@@ -646,7 +659,7 @@
     "pointer": "/tight_seal_geom_input_selection",
     "type": "string",
     "default": "",
-    "doc": "For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (`_` is a cell with no tag, ambient), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty."
+    "doc": "For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (`ambient` is the background: a cell with no tag but overlays), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty."
   },
   {
     "pointer": "/tight_seal_geom_fill_selections",

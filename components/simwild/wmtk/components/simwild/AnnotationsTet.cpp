@@ -28,7 +28,7 @@ std::vector<ConnectedComponent> SimWildMesh::compute_connected_components(
         const CellTag& tag = m_tet_attribute[tid].tags;
 
         // check if face contains the tag_in tags
-        if (!set_includes(tag, tag_in)) {
+        if (!has_tags(tag, tag_in, m_overlay_tag_ids)) {
             continue;
         }
 
@@ -61,7 +61,7 @@ std::vector<ConnectedComponent> SimWildMesh::compute_connected_components(
                     continue;
                 }
                 const CellTag& ntag = m_tet_attribute[nbr].tags;
-                if (!set_includes(ntag, tag_in)) {
+                if (!has_tags(ntag, tag_in, m_overlay_tag_ids)) {
                     continue;
                 }
                 comp_id[nbr] = comp_idx;
@@ -150,7 +150,7 @@ std::vector<ConnectedComponent> SimWildMesh::find_holes(const std::vector<CellTa
         {
             bool is_hole = true;
             for (const CellTag& ti : tag_in) {
-                if (set_includes(tag, ti)) {
+                if (has_tags(tag, ti, m_overlay_tag_ids)) {
                     is_hole = false;
                     break;
                 }
@@ -191,7 +191,7 @@ std::vector<ConnectedComponent> SimWildMesh::find_holes(const std::vector<CellTa
                 const CellTag& ntag = m_tet_attribute[nbr].tags;
                 bool n_in_hole = true;
                 for (const CellTag& ti : tag_in) {
-                    if (set_includes(ntag, ti)) {
+                    if (has_tags(ntag, ti, m_overlay_tag_ids)) {
                         n_in_hole = false;
                         break;
                     }
@@ -282,7 +282,7 @@ void SimWildMesh::fill_holes_topo(const std::vector<CellTag>& fill_holes_tags, d
             ++fill_counter;
             for (const size_t tid : comp.cells) {
                 auto& tag = m_tet_attribute[tid].tags;
-                tag.insert(fill_tag.begin(), fill_tag.end());
+                add_tags(tag, fill_tag, m_overlay_tag_ids);
             }
         }
 
@@ -330,7 +330,9 @@ void SimWildMesh::seal_connected_components(
         components,
         labels,
         tag_set,
-        [&](const size_t k, const CellTag& tags) { return set_includes(tags, tag_set[k]); },
+        [&](const size_t k, const CellTag& tags) {
+            return has_tags(tags, tag_set[k], m_overlay_tag_ids); // ambient: TagSets.hpp
+        },
         removed,
         {},
         filled,
@@ -479,10 +481,11 @@ void SimWildMesh::seal_keep_manifold(
         });
     };
     const auto is_filled = [&](const size_t id) { return id < filled.size() && filled[id]; };
-    // A filled tet's tags with label l: its tags before the fill and l's.
+    // A filled tet's tags with label l: its tags before the fill and l's, given as the fill gives
+    // them (tight_seal_fill(): add_tags(), ambient taking the body tags and keeping the overlays).
     const auto tags_with = [&](const size_t id, const size_t l) {
         CellTag tags = tags_before[id];
-        tags.insert(label_tags[l].begin(), label_tags[l].end());
+        add_tags(tags, label_tags[l], m_overlay_tag_ids);
         return tags;
     };
     // Region k, now or before the operation. A tet outside the domain is in it when
@@ -1029,7 +1032,7 @@ void SimWildMesh::tight_seal_topo(
                     const size_t nbr = t_opp->tid(*this);
                     const CellTag& ntag = m_tet_attribute[nbr].tags;
                     for (size_t i = 0; i < tag_set.size(); ++i) {
-                        if (set_includes(ntag, tag_set[i])) {
+                        if (has_tags(ntag, tag_set[i], m_overlay_tag_ids)) {
                             found_tag_set[i] = true;
                         }
                     }
@@ -1656,12 +1659,16 @@ void SimWildMesh::resolve_overlaps(const std::vector<std::array<ExprPtr, 2>>& in
     std::map<size_t, std::set<size_t>> intersections;
     for (const Tuple& t : get_tets()) {
         const auto& tags = m_tet_attribute[t.tid(*this)].tags;
-        if (tags.size() < 2) {
+        // Overlays lie over bodies by design: no overlap left to resolve.
+        std::set<size_t> bodies;
+        for (const int64_t tag : tags)
+            if (!m_overlay_tag_ids.count(tag)) bodies.insert(size_t(tag));
+        if (bodies.size() < 2) {
             continue;
         }
-        for (const size_t tag : tags) {
+        for (const size_t tag : bodies) {
             auto& ins = intersections[tag];
-            ins.insert(tags.begin(), tags.end());
+            ins.insert(bodies.begin(), bodies.end());
         }
     }
     if (intersections.size() != 0) {
@@ -1693,7 +1700,7 @@ void SimWildMesh::replace_tags(
         CellTag& tags = m_tet_attribute[t.tid(*this)].tags;
         std::vector<bool> found_tags(tags_in.size(), false);
         for (size_t i = 0; i < tags_in.size(); ++i) {
-            if (set_includes(tags, tags_in[i])) {
+            if (has_tags(tags, tags_in[i], m_overlay_tag_ids)) {
                 found_tags[i] = true;
             }
         }
@@ -1708,7 +1715,7 @@ void SimWildMesh::replace_tags(
         // add "tags_out" to tags
         for (size_t i = 0; i < tags_out.size(); ++i) {
             if (found_tags[i]) {
-                tags.insert(tags_out[i].begin(), tags_out[i].end());
+                add_tags(tags, tags_out[i], m_overlay_tag_ids);
             }
         }
     }
@@ -1723,7 +1730,7 @@ void SimWildMesh::tag_priority(const std::vector<int64_t>& tags_order)
     for (const Tuple& t : get_tets()) {
         CellTag& tags = m_tet_attribute[t.tid(*this)].tags;
         for (size_t i = 0; i < tags_order.size(); ++i) {
-            if (tags.find(tags_order[i]) != tags.end()) {
+            if (has_tags(tags, {tags_order[i]}, m_overlay_tag_ids)) {
                 // found the highest priority tag, remove all lower priority tags
                 for (size_t j = i + 1; j < tags_order.size(); ++j) {
                     tags.erase(tags_order[j]);

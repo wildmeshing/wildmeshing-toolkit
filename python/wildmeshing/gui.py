@@ -6,10 +6,16 @@ file, its stage keys and cache) and wildmeshing.viewer (the view of each stage).
 
 The "pipeline" window lists the inputs first, a table: name (editable; every reference follows a
 rename), file path ("..." for the system's file dialog; a 2D polyline .txt is read as its
-curves), "move", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and "+ cube" (a
-surface) write a unit primitive next to the pipeline file and add it. "move" puts a gizmo on the
-input in the view; let go, the placement is written into input_transform of the simwild stages
-that read it, the only option that places an input (a 2D input's 3x3, in its plane). Then the
+curves), "move", "overlay", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and
+"+ cube" (a surface) write a unit primitive next to the pipeline file and add it, an overlay by
+default. "move" puts a gizmo on the input in the view, which moves, turns and scales it; let go,
+the placement is written into input_transform of the simwild stages that read it, the only option
+that places an input (a 2D input's 3x3, in its plane). "overlay" puts its tag in overlay_tags of
+those stages: laid over what is there, the background or a body, instead of displacing it. An
+input_transform matrix shows every field at once, from the identity simwild takes for its input
+(4x4 for a surface, 3x3 for a curve of a 2D run, none for points and a 3D run's feature curves),
+with a "move" of its own above it that writes that matrix alone. In the view, an input's row has
+a "transformed" box: drawn where input_transform puts it, or where its file has it. Then the
 stages in run order, each with where its last result came from (memory, cache, save, run),
 "edited" once it or a stage it reads has changed since, or "failed". A new stage is named
 <n>_<component> until typed over, and reads the stage before it: its input that stage's mesh, its
@@ -20,7 +26,7 @@ minimum_separation, polyfem_sim) when it is built with WMTK_WITH_POLYFEM -- on o
 the component's spec types them (pipeline.spec: the spec the compiled module holds, so the fields
 follow the installed build, or the PolyFEM operation's spec.json): checkboxes, numbers, choices,
 text, lists item by item and objects field by field as deep as the spec types them (a list it
-bounds, of scalars -- a pair, a row of a matrix -- on one line; "x" and "+" within its min and
+bounds, of scalars (a pair) on one line, a matrix of numbers whole; "x" and "+" within its min and
 max; a value of a rule that lists types, as the type it has), JSON for what it does not type and
 for an object whose rule names no fields. An option naming labels (its rule's "labels") has a
 dropdown of the labels the stage can name (Gui.labels), and a red note when its value names one
@@ -145,6 +151,14 @@ def _one_line(rules, pointer):
         and rules.get(pointer + "/*", {}).get("type") in SCALARS
 
 
+def _id(label):
+    """`label` as the part of another widget's label after its "##": its own "##" made "/". Dear
+    ImGui hashes only what follows the last "###" of a label, and a list entry's label begins
+    with "##" (no text shown), so "##" + it would read "####": until 2026-12-01 a field of an entry,
+    its dropdown of labels and its "x" hashed alike, and ImGui reported conflicting IDs."""
+    return label.replace("##", "/")
+
+
 def _colored(raw):
     """A log line without its ANSI codes, and its colour (LEVELS, SGR; None: the theme's)."""
     text = ANSI.sub("", raw)
@@ -184,7 +198,47 @@ def _dim(mesh):
     return 2 if kinds == {"edge"} else 3
 
 
+def _input_kind(mesh):
+    """What simwild reads an input mesh as (ComponentIO::input_kind): "surface" with triangles,
+    else "curve" with segments, else "points"."""
+    kinds = {k for k, b in mesh.get("cells", {}).items() if len(b["connectivity"])}
+    return "surface" if "triangle" in kinds else "curve" if "edge" in kinds else "points"
+
+
 XY = np.ix_([0, 1, 3], [0, 1, 3])  # a 2D placement's rows and columns in a 4x4 one
+
+
+def _identity(dim):
+    """The identity placement of a `dim`-dimensional input, as input_transform takes it: 4x4,
+    a 2D one 3x3 (its x, y and homogeneous rows and columns)."""
+    return np.eye(4 if dim == 3 else 3).tolist()
+
+
+def _grid(value):
+    """Whether `value` is a matrix of numbers: one row or more, all of one length, of numbers."""
+    return isinstance(value, list) and bool(value) and all(
+        isinstance(row, list) and row and len(row) == len(value[0])
+        and all(HAS_TYPE["float"](x) for x in row) for row in value)
+
+
+def _as_4x4(m):
+    """An input_transform matrix as a 4x4: a 2D one's 3x3 in the x, y and homogeneous rows and
+    columns, a 3D one's 4x4 as given; identity for anything else (none given, [], or a size
+    simwild refuses)."""
+    M = np.eye(4)
+    if _grid(m) and np.shape(m) == (3, 3):
+        M[XY] = m
+    elif _grid(m) and np.shape(m) == (4, 4):
+        M = np.array(m, dtype=float)
+    return M
+
+
+def _is_matrix(rules, pointer):
+    """Whether the value at `pointer` is a matrix: a list whose rule bounds it (a "max") of
+    rows of numbers (simwild's input_transform entries)."""
+    rule, row = rules.get(pointer, {}), rules.get(pointer + "/*", {})
+    return rule.get("type") == "list" and "max" in rule and row.get("type") == "list" \
+        and rules.get(pointer + "/*/*", {}).get("type") in ("float", "int")
 
 
 def _operations(lines):
@@ -269,8 +323,11 @@ class Gui:
         self.checkpoints = {}  # stage -> the .msh its "save checkpoint" field names
         # input -> its gizmo's state (place()): "layers" moved with it, "T" their transform as
         # last set, "S" the view's world from the input's frame, "C" the layers' own placement
-        # about their centre, "dim", "moved" since written
+        # about their centre, "dim", "moved" since written, "target" the one input_transform
+        # entry (stage, j) it writes, None for every simwild reader's, "M" the placement it
+        # started from
         self.placing = {}
+        self.kinds = {}  # an input file's _stamp() -> what simwild reads it as (_input_kind)
         self.unfold_log = False  # "log" clicked: the log window opens on the next frame
         self.log = {"read": None, "lines": []}  # the shown log as last read: (path, size, start)
         self.cleared = {}  # log path -> the size it had at "clear": shown from there on
@@ -285,6 +342,9 @@ class Gui:
         self.specs = {}
         self.filters = {}  # stage -> the filter of its other options
         self.renaming = {}  # input -> the name being typed over it
+        # The inputs "+ box", "+ circle", "+ cube" added this session: overlays by default, in a
+        # simwild stage chained onto the inputs (_chained) or reading them when added
+        self.primitives = set()
         self.column = RIGHT  # the right column's width, as the pipeline window is dragged
         self.viewer = self.ps = self.psim = None  # set by run_window()
 
@@ -303,6 +363,13 @@ class Gui:
 
     def stage(self, name):
         return next(s for s in self.pipeline.stages if s["name"] == name)
+
+    def number(self, name):
+        """The stage `name`'s number in the pipeline panel (the first stage's 1), which its row in
+        the view shows too; None for an input, which has none. Until 2026-12-01 the view numbered
+        its rows by their place in its own list, the inputs' rows included."""
+        return next((i + 1 for i, s in enumerate(self.pipeline.stages) if s["name"] == name),
+                    None)
 
     def names(self):
         """The inputs' and the stages' names: one set, each a name a reference can give."""
@@ -335,6 +402,8 @@ class Gui:
         inputs = self.pipeline.inputs
         if old in inputs:
             self.pipeline.inputs = {new if k == old else k: v for k, v in inputs.items()}
+            if old in self.primitives:
+                self.primitives = {new if k == old else k for k in self.primitives}
         else:
             self.stage(old)["name"] = new
         for s in self.pipeline.stages:
@@ -391,6 +460,9 @@ class Gui:
                 out["input"] = [{"from": n, "output": "mesh"} for n in inputs]
                 if "/input_names" in rules:
                     out["input_names"] = list(inputs)
+                overlays = [n for n in inputs if n in self.primitives]
+                if "/overlay_tags" in rules and "/input_names" in rules and overlays:
+                    out["overlay_tags"] = overlays
             else:
                 out["input"] = {"from": inputs[-1], "output": "mesh"}
         result = results.get(before)
@@ -461,18 +533,86 @@ class Gui:
         return [k for k, v in stage["options"].items()
                 if rules.get(f"/{k}", {}).get("per_input") and isinstance(v, list)]
 
+    def _ref_kind(self, ref):
+        """What simwild reads the mesh a reference names as (_input_kind); None when not known
+        yet (a stage not run, a file missing or unreadable). An input's file is read once per
+        its contents."""
+        if not _is_ref(ref) or "output" not in ref:
+            return None
+        name = ref["from"]
+        if name in self.pipeline.inputs and ref["output"] == "mesh":
+            stamp = _stamp(os.path.join(self.pipeline.root, self.pipeline.inputs[name]))
+            if stamp is not None and stamp not in self.kinds:
+                try:
+                    self.kinds[stamp] = _input_kind(read_input(stamp[0]))
+                except (OSError, RuntimeError, ValueError):
+                    self.kinds[stamp] = None
+            return self.kinds.get(stamp)
+        result = self.pipeline.results.get(name)
+        mesh = result["outputs"].get(ref["output"]) if result else None
+        return _input_kind(mesh) if mesh is not None else None
+
+    def _transform_entries(self, refs):
+        """A new input_transform entry for each input of `refs` (a simwild stage's `input`
+        list), as simwild takes one: the identity, 4x4 for a surface, 3x3 for a curve of a 2D
+        run (one with no surface among its inputs); [] (none) for what simwild does not
+        transform -- points, the feature curves of a 3D run -- and for an input not known yet."""
+        kinds = [self._ref_kind(ref) for ref in refs]
+        return [_identity(3) if kind == "surface" else
+                _identity(2) if kind == "curve" and "surface" not in kinds else []
+                for kind in kinds]
+
+    def add_option(self, name, key):
+        """Set an option the stage leaves unset, at its new value (_new); input_transform, whose
+        default is none, at an entry per input (_transform_entries): every matrix's fields shown
+        at once."""
+        stage = self.stage(name)
+        rules, _, _ = self.spec(stage["component"])
+        refs = stage["options"].get("input")
+        if key == "input_transform" and isinstance(refs, list):
+            self.set_option(name, key, self._transform_entries(refs))
+        else:
+            self.set_option(name, key, _new(rules, f"/{key}"))
+
+    def add_entry(self, name, key, j):
+        """Give the per-input list `key` of the stage `name` its entry for input j, and one for
+        each input before it that it lacks: each new (_new; input_transform's from
+        _transform_entries); an input_transform entry [] (none) is replaced. ValueError where
+        simwild takes no transform for input j."""
+        stage = self.stage(name)
+        rules, _, _ = self.spec(stage["component"])
+        options = stage["options"]
+        given = list(options[key])
+        if key == "input_transform":
+            refs = options["input"] if isinstance(options["input"], list) else []
+            new = self._transform_entries(refs) + [[]] * (j + 1 - len(refs))
+            if new[j] == []:
+                kind = self._ref_kind(refs[j]) if j < len(refs) else None
+                raise ValueError(f"input {j} of {name}: simwild transforms no " + (
+                    "points" if kind == "points" else
+                    "feature curve: a curve beside a surface, in a 3D run" if kind == "curve"
+                    else "input not known yet: run what it reads first"))
+        else:
+            new = [_new(rules, f"/{key}/*") for _ in range(j + 1)]
+        given = given[:j] + [new[j]] + given[j + 1:] if j < len(given) \
+            else given + new[len(given):j + 1]
+        self.set_option(name, key, given)
+
     def append_stage_input(self, name):
         """Append an input to a stage's `input` list, a reference to the mesh of what it can read
-        last, and its entry, the item default, to each per-input list as long as `input` was."""
+        last, and its entry to each per-input list as long as `input` was: the item default, or
+        input_transform's (_transform_entries)."""
         stage = self.stage(name)
         rules, _, _ = self.spec(stage["component"])
         options = stage["options"]
         n = len(options["input"])
+        ref = {"from": self.above(name)[-1], "output": "mesh"}
         for key in self._per_input(name):
             if len(options[key]) == n:
-                self.set_option(name, key, options[key] + [_new(rules, f"/{key}/*")])
-        self.set_option(name, "input", options["input"] + [{"from": self.above(name)[-1],
-                                                            "output": "mesh"}])
+                entry = self._transform_entries(options["input"] + [ref])[n] \
+                    if key == "input_transform" else _new(rules, f"/{key}/*")
+                self.set_option(name, key, options[key] + [entry])
+        self.set_option(name, "input", options["input"] + [ref])
 
     def remove_stage_input(self, name, j):
         """Remove a stage's input `j` and its entry in each per-input list that has one."""
@@ -733,7 +873,7 @@ class Gui:
         kinds = ["output", "report", "option"]
         kind = next(k for k in kinds if k in ref)
         psim.PushItemWidth(110)
-        c_from, k = psim.Combo(f"##from{label}", above.index(ref["from"]), above)
+        c_from, k = psim.Combo(f"##from{_id(label)}", above.index(ref["from"]), above)
         source = above[k]
         if source in self.pipeline.inputs:  # one output, its mesh: nothing to choose
             psim.PopItemWidth()
@@ -741,7 +881,7 @@ class Gui:
             psim.TextUnformatted(label.split("##")[0])
             return c_from, {"from": source, "output": "mesh"}
         psim.SameLine()
-        c_kind, j = psim.Combo(f"##kind{label}", kinds.index(kind), kinds)
+        c_kind, j = psim.Combo(f"##kind{_id(label)}", kinds.index(kind), kinds)
         kind = kinds[j]
         psim.SameLine()
         if kind == "option":  # known without a run: the options it sets first, then the rest
@@ -777,7 +917,7 @@ class Gui:
             psim.PopItemWidth()
             psim.SameLine()
             psim.PushItemWidth(arrow)
-            chosen, k = psim.Combo(f"##labels{label}", -1, labels)
+            chosen, k = psim.Combo(f"##labels{_id(label)}", -1, labels)
             psim.PopItemWidth()
             if chosen:
                 join = rule["labels"] == "expression" and value.strip()
@@ -791,9 +931,11 @@ class Gui:
 
     def _inputs_table(self, stage, keys, rules, required):
         """`input` and the per-input options set (`keys`) as one table, a row per entry. "+" in a
-        cell lengthens a list shorter than `input` to that row; "x" ends a row (the input and its
-        entries), or, on an optional column's title, unsets that option; "+ input" appends one.
-        The edits apply after the table is drawn."""
+        cell lengthens a list shorter than `input` to that row (add_entry), or gives an
+        input_transform entry [] (none) its matrix; "x" ends a row (the input and its entries),
+        or, on an optional column's title, unsets that option; "+ input" appends one. An
+        input_transform matrix has "move" and "reset" above it (_transform_buttons). The edits
+        apply after the table is drawn."""
         psim = self.psim
         name, options = stage["name"], stage["options"]
         rows = max(len(options[k]) for k in ["input"] + keys)
@@ -814,7 +956,10 @@ class Gui:
                 for c, key in enumerate(["input"] + keys):
                     psim.TableSetColumnIndex(c)
                     entries = options[key]
-                    if j < len(entries):
+                    transform = key == "input_transform"
+                    if j < len(entries) and not (transform and entries[j] == []):
+                        if transform and _grid(entries[j]):
+                            self._transform_buttons(name, j, edits)
                         psim.PushItemWidth(-1)
                         changed, value = self._value(name, f"##{name}/{key}/{j}", entries[j],
                                                      f"/{key}/*", rules)
@@ -824,10 +969,14 @@ class Gui:
                                 name, key, options[key][:j] + [value] + options[key][j + 1:]))
                     elif key == "input":
                         psim.TextDisabled("no input")
-                    elif psim.SmallButton(f"+##{name}/{key}/{j}"):
-                        item = _new(rules, f"/{key}/*")
-                        edits.append(lambda key=key, j=j, item=item: self.set_option(
-                            name, key, options[key] + [item] * (j + 1 - len(options[key]))))
+                    else:
+                        if psim.SmallButton(f"+##{name}/{key}/{j}"):
+                            edits.append(lambda key=key, j=j: self._try(self.add_entry, name,
+                                                                        key, j))
+                        if transform and psim.IsItemHovered():
+                            psim.SetTooltip("No transform. \"+\": the identity, every field of "
+                                            "the matrix shown,\nto type in or set with "
+                                            "\"move\".")
                 psim.TableSetColumnIndex(len(keys) + 1)
                 if psim.SmallButton(f"x##{name}/remove_input{j}"):
                     edits.append(lambda j=j: self.remove_stage_input(name, j))
@@ -836,6 +985,42 @@ class Gui:
             edits.append(lambda: self.append_stage_input(name))
         for edit in edits:
             edit()
+
+    def _transform_buttons(self, name, j, edits):
+        """"move" and "reset" above input_transform's entry j of the stage `name`. "move": a
+        gizmo on the input it places, which moves, turns and scales it in the view and, let go,
+        writes this entry alone (place() with target (name, j)); only for an input of the
+        pipeline. "reset": the entry back to the identity (reset_entry), applied with the
+        table's `edits`."""
+        psim = self.psim
+        refs = self.stage(name)["options"]["input"]
+        ref = refs[j] if isinstance(refs, list) and j < len(refs) else None
+        source = ref["from"] if _is_ref(ref) else None
+        movable = source in self.pipeline.inputs and (name, j) in self.placers(source)
+        on = movable and self.placing.get(source, {}).get("target") == (name, j)
+        psim.BeginDisabled(not movable)
+        c, on = psim.Checkbox(f"move##move{name}/{j}", on)
+        if c:
+            self._try(self.place, source, on, (name, j))
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("Move, turn and scale this input in the view with a gizmo; let go "
+                            "to write\nthis matrix. Only this entry changes: \"move\" in the "
+                            "inputs table writes\nevery simwild stage reading the input."
+                            if movable else "Only an input of the pipeline (the inputs table) "
+                            "moves here.")
+        psim.EndDisabled()
+        psim.SameLine()
+        if psim.SmallButton(f"reset##reset{name}/{j}"):
+            edits.append(lambda: self.reset_entry(name, j))
+        if psim.IsItemHovered():
+            psim.SetTooltip("Set this matrix back to the identity.")
+
+    def reset_entry(self, name, j):
+        """Set input_transform's entry j of the stage `name` back to the identity, of its size;
+        a gizmo on its input starts again from it (_follow)."""
+        given = list(self.stage(name)["options"]["input_transform"])
+        given[j] = np.eye(*np.shape(given[j])).tolist()
+        self.set_option(name, "input_transform", given)
 
     def _list(self, name, label, value, pointer, rules, unset=None):
         """A list its rule types the items of, an item per row, each as its rule types it, with
@@ -856,7 +1041,7 @@ class Gui:
                 psim.TextDisabled(str(j))
                 if removable:
                     psim.SameLine()
-                    if psim.SmallButton(f"x##{label}/remove{j}"):
+                    if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                         del out[j]
                         changed = True
                         break
@@ -865,7 +1050,7 @@ class Gui:
             narrowed = inline and removable and item.get("type") not in SCALARS
             if narrowed:
                 psim.PushItemWidth(psim.CalcItemWidth() - self._button_width("x"))
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             if narrowed:
                 psim.PopItemWidth()
             changed |= c
@@ -873,18 +1058,18 @@ class Gui:
                 psim.Unindent()
             elif removable:
                 psim.SameLine()
-                if psim.SmallButton(f"x##{label}/remove{j}"):
+                if psim.SmallButton(f"x##{_id(label)}/remove{j}"):
                     del out[j]
                     changed = True
                     break
         if len(value) < rule.get("max", float("inf")):
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
             above = self.above(name)
             if above and item.get("type") in SCALARS:
                 psim.SameLine()
-                if psim.SmallButton(f"+ ref##{label}/append_ref"):
+                if psim.SmallButton(f"+ ref##{_id(label)}/append_ref"):
                     out.append({"from": above[-1], "output": "mesh"})
                     changed = True
         psim.Unindent()
@@ -907,7 +1092,7 @@ class Gui:
         if unset is None:
             return False
         psim.SameLine()
-        if psim.SmallButton(f"x##unset{label}"):
+        if psim.SmallButton(f"x##unset{_id(label)}"):
             unset()
             return True
         return False
@@ -934,25 +1119,52 @@ class Gui:
             if j:
                 psim.SameLine()
             psim.PushItemWidth(width)
-            c, out[j] = self._value(name, f"##{label}/{j}", entry, pointer + "/*", rules)
+            c, out[j] = self._value(name, f"##{_id(label)}/{j}", entry, pointer + "/*", rules)
             psim.PopItemWidth()
             changed |= c
         if len(value) > rule.get("min", 0):
             psim.SameLine()
-            if psim.SmallButton(f"x##{label}/remove"):
+            if psim.SmallButton(f"x##{_id(label)}/remove"):
                 out.pop()
                 changed = True
         if len(value) < rule["max"]:
             if value:
                 psim.SameLine()
-            if psim.SmallButton(f"+##{label}/append"):
+            if psim.SmallButton(f"+##{_id(label)}/append"):
                 out.append(_new(rules, pointer + "/*"))
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
+        return changed, out
+
+    def _matrix(self, name, label, value, pointer, rules, unset=None):
+        """A matrix of numbers (_is_matrix, _grid): its title, then every field at once, a line
+        per row, each field as its rule types it, all of one width within one item's width. Its
+        size stays as given: a new matrix comes whole (_transform_entries)."""
+        psim = self.psim
+        title = label.split("##")[0]
+        if self._title(label, rules.get(pointer, {}), unset):
+            return False, value
+        if title:
+            psim.Indent()
+        n = len(value[0])
+        spacing = psim.GetStyle().ItemSpacing[0]
+        width = max((psim.CalcItemWidth() - (n - 1) * spacing) / n, psim.GetFrameHeight())
+        changed, out = False, [list(row) for row in value]
+        for i, row in enumerate(value):
+            for k, entry in enumerate(row):
+                if k:
+                    psim.SameLine()
+                psim.PushItemWidth(width)
+                c, out[i][k] = self._value(name, f"##{_id(label)}/{i}/{k}", entry,
+                                           pointer + "/*/*", rules)
+                psim.PopItemWidth()
+                changed |= c
+        if title:
+            psim.Unindent()
         return changed, out
 
     def _object(self, name, label, value, pointer, rules, unset=None):
@@ -968,7 +1180,7 @@ class Gui:
         psim.Indent()
         for key in value:
             drop = None if key in required else lambda key=key: removed.append(key)
-            c, v = self._value(name, f"{key}##{label}/{key}", value[key], f"{pointer}/{key}",
+            c, v = self._value(name, f"{key}##{_id(label)}/{key}", value[key], f"{pointer}/{key}",
                                rules, drop)
             if c:
                 out[key], changed = v, True
@@ -978,7 +1190,7 @@ class Gui:
         missing = [k for k in required + rule.get("optional", []) if k not in value]
         if missing:
             psim.PushItemWidth(110)
-            chosen, k = psim.Combo(f"+##{label}/add", -1, missing)
+            chosen, k = psim.Combo(f"+##{_id(label)}/add", -1, missing)
             psim.PopItemWidth()
             if chosen:
                 out[missing[k]] = _new(rules, f"{pointer}/{missing[k]}")
@@ -992,6 +1204,8 @@ class Gui:
         psim = self.psim
         rule = rules.get(pointer, {})
         kind = _kind(rule, value)
+        if _is_matrix(rules, pointer) and _grid(value):
+            return self._matrix(name, label, value, pointer, rules, unset)
         if isinstance(value, list) and _one_line(rules, pointer):
             return self._row(name, label, value, pointer, rules, unset)
         if kind == "list" and isinstance(value, list) and "type" in rules.get(pointer + "/*", {}):
@@ -1021,13 +1235,13 @@ class Gui:
         above = self.above(name)
         if kind in SCALARS and above and not pointer.endswith("/*"):  # a list item: see _list
             psim.SameLine()
-            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{label}"):
+            if psim.SmallButton(f"{'value' if _is_ref(value) else 'ref'}##toggle{_id(label)}"):
                 value = _new(rules, pointer) if _is_ref(value) else \
                     {"from": above[-1], "output": "mesh"}
                 changed = True
         if unset is not None:
             psim.SameLine()
-            if psim.SmallButton(f"x##unset{label}"):
+            if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
         return changed, value
@@ -1064,7 +1278,7 @@ class Gui:
             for key in group_keys:
                 rule = rules.get(f"/{key}", {})
                 if psim.SmallButton(f"+##add{name}/{key}"):
-                    self.set_option(name, key, _new(rules, f"/{key}"))
+                    self.add_option(name, key)
                 psim.SameLine()
                 psim.TextUnformatted(key)
                 self._tooltip(rule)
@@ -1080,6 +1294,33 @@ class Gui:
                 psim.TreePop()
         psim.TreePop()
 
+    def overlay_tags(self, name):
+        """The input `name`'s tag in each simwild stage reading it: [(stage, tag)], tag its
+        input_names entry, else simwild's own tag_<j>."""
+        found = []
+        for stage, j in self.placers(name):
+            names = self.stage(stage)["options"].get("input_names", [])
+            found.append((stage, names[j] if j < len(names) and names[j] else f"tag_{j}"))
+        return found
+
+    def is_overlay(self, name):
+        """Whether the input `name` is an overlay: its tag in overlay_tags of its first simwild
+        reader (set_overlay() writes them all)."""
+        for stage, tag in self.overlay_tags(name)[:1]:
+            return tag in self.stage(stage)["options"].get("overlay_tags", [])
+        return False
+
+    def set_overlay(self, name, on):
+        """Put the input `name`'s tag in, or take it out of, overlay_tags of every simwild stage
+        reading it: an overlay lies over what is there, the background or a body, instead of
+        displacing it. ValueError where overlay_tags is a reference."""
+        for stage, tag in self.overlay_tags(name):
+            given = self.stage(stage)["options"].get("overlay_tags", [])
+            if not isinstance(given, list):
+                raise ValueError(f"{stage}: overlay_tags is a reference: not changed")
+            given = [t for t in given if t != tag] + ([tag] if on else [])
+            self.set_option(stage, "overlay_tags", given)
+
     def placers(self, name):
         """The simwild stages that read the input `name`: [(stage, j)], j the index of their
         `input` entry naming it."""
@@ -1091,25 +1332,21 @@ class Gui:
                     found.append((stage["name"], j))
         return found
 
-    def placement(self, name):
-        """The input's placement, a 4x4: the input_transform its first simwild reader gives it
-        (a 2D one's 3x3 in the x, y and homogeneous rows and columns), else identity."""
-        M = np.eye(4)
-        for stage, j in self.placers(name)[:1]:
+    def placement(self, name, target=None):
+        """The input's placement, a 4x4 (_as_4x4): the input_transform its first simwild reader
+        gives it, or the stage and entry `target` (stage, j) does; else identity."""
+        for stage, j in [target] if target else self.placers(name)[:1]:
             given = self.stage(stage)["options"].get("input_transform", [])
-            m = given[j] if isinstance(given, list) and j < len(given) else []
-            if len(m) == 3:
-                M[XY] = m
-            elif len(m) == 4:
-                M = np.array(m, dtype=float)
-        return M
+            return _as_4x4(given[j] if isinstance(given, list) and j < len(given) else [])
+        return np.eye(4)
 
-    def set_placement(self, name, M, dim):
+    def set_placement(self, name, M, dim, target=None):
         """Write the placement M (4x4) into input_transform of every simwild stage reading the
-        input `name`, at its entry: for a 2D input (`dim`), the 3x3 of M's x, y and homogeneous
-        rows and columns. ValueError where input_transform is a reference."""
+        input `name`, at its entry, or of the stage and entry `target` (stage, j) alone: for a 2D
+        input (`dim`), the 3x3 of M's x, y and homogeneous rows and columns. ValueError where
+        input_transform is a reference."""
         value = (M[XY] if dim == 2 else M).tolist()
-        for stage, j in self.placers(name):
+        for stage, j in [target] if target else self.placers(name):
             given = self.stage(stage)["options"].get("input_transform", [])
             if not isinstance(given, list):
                 raise ValueError(f"{stage}: input_transform is a reference: not placed")
@@ -1117,11 +1354,14 @@ class Gui:
             given[j] = value
             self.set_option(stage, "input_transform", given)
 
-    def place(self, name, on=True):
+    def place(self, name, on=True, target=None):
         """Put a gizmo on the input `name` in the view, the input shown where placement() puts it
-        -- read and shown first when no run has shown it -- or take the gizmo off. Moved and let
-        go, the placement is written (set_placement; _follow()). ValueError when no simwild stage
-        reads the input: only simwild's input_transform places one."""
+        -- read and shown first when no run has shown it -- or take the gizmo off. Moved (moved,
+        turned or scaled) and let go, the placement is written (set_placement; _follow()): into
+        every simwild stage reading the input, or only into the stage and entry `target` (stage,
+        j), which starts the gizmo from its own matrix (the "move" beside that matrix). ValueError
+        when no simwild stage reads the input, only simwild's input_transform placing one, or
+        when `target` is not one that reads it."""
         if not on:
             self.placing.pop(name, None)
             self.viewer.placing.discard(name)
@@ -1130,6 +1370,8 @@ class Gui:
         if not self.placers(name):
             raise ValueError(f"{name}: no simwild stage reads it, and only simwild's "
                              "input_transform places an input")
+        if target is not None and tuple(target) not in self.placers(name):
+            raise ValueError(f"{name}: entry {target[1]} of {target[0]} does not read it")
         result = self.pipeline.results.get(name)
         path = os.path.join(self.pipeline.root, self.pipeline.inputs[name])
         mesh = result["outputs"]["mesh"] if result else read_input(path)
@@ -1140,32 +1382,51 @@ class Gui:
         stage = next(s for s in self.viewer.stages if s["name"] == name)
         if not stage["shown"]:
             self.viewer._show(stage, True)
-        c, k = self.viewer.transform  # world = (x - c) k
-        S = np.diag([k, k, k, 1.0])
-        S[:3, 3] = -k * np.asarray(c)
-        C = np.eye(4)
-        C[:3, 3] = _viewer._placed(mesh, self.viewer.transform)[1]
+        # Shown with its placement, also once the gizmo is off (the view's "transformed" box).
+        stage["placed"] = True
+        S = _viewer._world_matrix(self.viewer.transform)
+        centre = _viewer._placed(mesh, self.viewer.transform)[1]
+        C = _viewer._layer_transform(self.viewer.transform, centre)
         layers = self.viewer.layers(name)
-        T = S @ self.placement(name) @ np.linalg.inv(S) @ C
+        M = self.placement(name, target)
+        T = _viewer._layer_transform(self.viewer.transform, centre, M)
         for s in layers:
             s.set_transform(T)
+        # The gizmo (on the first layer, Viewer.apply()) moves, turns and scales, along each axis
+        # too; polyscope's scales nothing by default.
+        gizmo = layers[0].get_transformation_gizmo()
+        gizmo.set_allow_scaling(True)
+        gizmo.set_allow_nonuniform_scaling(True)
         self.placing[name] = {"layers": layers, "T": np.array(layers[0].get_transform()),
-                              "S": S, "C": C, "dim": _dim(mesh), "moved": False}
+                              "S": S, "C": C, "dim": _dim(mesh), "moved": False,
+                              "target": tuple(target) if target is not None else None, "M": M}
         self.viewer.placing.add(name)
         self.viewer.apply()
+
+    def view_placement(self, name):
+        """The view's placement of the stage `name` (Viewer's `placement`): an input's, as
+        placement() gives it; None for a stage, which input_transform does not place."""
+        return self.placement(name) if name in self.pipeline.inputs else None
 
     def _follow(self):
         """Each input being placed: its layers moved as its gizmo moved; once the mouse lets go
         and no run goes on, the placement written and the input shown as written (a 2D one in
-        its plane). An input shown anew (a run read it again) is placed again; one gone is not."""
+        its plane). An input shown anew (a run read it again), or whose placement was edited
+        meanwhile (typed, "reset"), is placed again, the gizmo starting from it; one gone, or
+        whose `target` entry no longer reads it, is not."""
         for name, p in list(self.placing.items()):
             layers = self.viewer.layers(name)
             if not layers:
                 del self.placing[name]
                 continue
+            if p["target"] is not None and p["target"] not in self.placers(name):
+                self.place(name, False)
+                continue
             if any(a is not b for a, b in zip(layers, p["layers"])) or \
-                    len(layers) != len(p["layers"]):
-                if not self._try(self.place, name):
+                    len(layers) != len(p["layers"]) or \
+                    not p["moved"] and not np.array_equal(self.placement(name, p["target"]),
+                                                          p["M"]):
+                if not self._try(self.place, name, True, p["target"]):
                     self.place(name, False)
                 continue
             moved = next((T for T in (np.array(s.get_transform()) for s in layers)
@@ -1181,8 +1442,8 @@ class Gui:
                     flat = np.eye(4)
                     flat[XY] = M[XY]
                     M = flat
-                if not (self._try(self.set_placement, name, M, p["dim"])
-                        and self._try(self.place, name)):  # shown as written
+                if not (self._try(self.set_placement, name, M, p["dim"], p["target"])
+                        and self._try(self.place, name, True, p["target"])):  # shown as written
                     self.place(name, False)
 
     def add_primitive(self, kind):
@@ -1197,6 +1458,11 @@ class Gui:
         with open(os.path.join(self.pipeline.root, f"{stem}.obj"), "x") as f:
             f.write(_primitive(kind))
         self.add_input(stem, f"{stem}.obj")
+        # An overlay by default: laid over what is there, the background or a body (simwild's
+        # overlay_tags), until its row's "overlay" is unticked.
+        self.primitives.add(stem)
+        if self.placers(stem):
+            self.set_overlay(stem, True)
 
     def _write(self, save, path, overwrite):
         """save(path, overwrite); the message says it saved `path`, or why not."""
@@ -1259,16 +1525,28 @@ class Gui:
         psim.TableSetColumnIndex(2)
         readers = self.placers(name)
         psim.BeginDisabled(not readers)
-        c, on = psim.Checkbox(f"##move{name}", name in self.placing)
+        # Ticked while its gizmo writes every reader; "move" above one matrix writes that one.
+        c, on = psim.Checkbox(f"##move{name}", self.placing.get(name, {"target": 0})["target"]
+                              is None)
         if c:
             self._try(self.place, name, on)
         if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
-            psim.SetTooltip("Move this input with a gizmo in the view; let go to write the\n"
-                            "placement into input_transform of the simwild stages reading it."
-                            if readers else "No simwild stage reads this input: only simwild's\n"
-                            "input_transform places one.")
+            psim.SetTooltip("Move, turn and scale this input with a gizmo in the view; let go to\n"
+                            "write the placement into input_transform of the simwild stages\n"
+                            "reading it." if readers else "No simwild stage reads this input: "
+                            "only simwild's\ninput_transform places one.")
         psim.EndDisabled()
         psim.TableSetColumnIndex(3)
+        psim.BeginDisabled(not readers)
+        c, on = psim.Checkbox(f"##overlay{name}", self.is_overlay(name))
+        if c:
+            self._try(self.set_overlay, name, on)
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("An overlay: laid over what is there (the background or a body)\n"
+                            "instead of displacing it; overlay_tags of the simwild stages\n"
+                            "reading it." if readers else "No simwild stage reads this input.")
+        psim.EndDisabled()
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton(f"x##remove{name}"):
             self._try(self.remove, name)
 
@@ -1293,7 +1571,7 @@ class Gui:
         psim.SameLine()
         if psim.SmallButton("...##picknew"):
             self.pick_file("new")
-        psim.TableSetColumnIndex(3)
+        psim.TableSetColumnIndex(4)
         if psim.SmallButton("+##addinput"):
             if self._try(self.add_input, new["name"], new["file"]):
                 self.new_input = {"name": "", "file": ""}
@@ -1417,10 +1695,11 @@ class Gui:
             psim.TextWrapped(self.message)
         psim.Separator()
         psim.BeginDisabled(busy)
-        if psim.BeginTable("inputs", 4):
+        if psim.BeginTable("inputs", 5):
             psim.TableSetupColumn("input name", psim.ImGuiTableColumnFlags_WidthFixed, 90)
             psim.TableSetupColumn("file path", psim.ImGuiTableColumnFlags_WidthStretch)
             psim.TableSetupColumn("move", psim.ImGuiTableColumnFlags_WidthFixed, 36)
+            psim.TableSetupColumn("overlay", psim.ImGuiTableColumnFlags_WidthFixed, 48)
             psim.TableSetupColumn("", psim.ImGuiTableColumnFlags_WidthFixed, 20)
             psim.TableHeadersRow()
             for name, file in list(self.pipeline.inputs.items()):
@@ -1517,7 +1796,7 @@ def run_window(gui, screenshots=None):
     ps.set_open_imgui_window_for_user_callback(False)  # the GUI places its own windows
     gui.ps, gui.psim, gui.implot = ps, psim, implot
     if gui.viewer is None:
-        gui.viewer = _viewer.Viewer(ps, psim)
+        gui.viewer = _viewer.Viewer(ps, psim, number=gui.number, placement=gui.view_placement)
     ps.set_user_callback(gui.panel)
     ps.show(3 if mode == "mock" else None)
 

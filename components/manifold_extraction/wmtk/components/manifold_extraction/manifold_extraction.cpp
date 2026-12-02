@@ -138,6 +138,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         ManExtractTriMesh mesh(man_params, offset_params, NUM_THREADS);
         mesh.m_point_names = input_data.point_names;
         mesh.m_input_point_labels = input_data.input_point_labels;
+        mesh.m_overlay_tag_names = input_data.overlay_names;
         mesh.init_from_image(
             input_data.V_input,
             input_data.T_input,
@@ -247,6 +248,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         ManExtractTetMesh mesh(man_params, offset_params, NUM_THREADS);
         mesh.m_point_names = input_data.point_names;
         mesh.m_input_point_labels = input_data.input_point_labels;
+        mesh.m_overlay_tag_names = input_data.overlay_names;
         mesh.init_from_image(
             input_data.V_input,
             input_data.T_input,

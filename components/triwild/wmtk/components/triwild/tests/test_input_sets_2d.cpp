@@ -13,6 +13,7 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
 #include <cmath>
@@ -130,6 +131,22 @@ TEST_CASE("input-set-2d-split-copies", "[triwild][input_sets]")
     CHECK(edge(mesh, X, m).labels() == LabelIds{0});
     CHECK(edge(mesh, m, V1).labels() == LabelIds{0});
     CHECK(edge(mesh, X, V2).labels() == LabelIds{1});
+}
+
+TEST_CASE("input-set-2d-split-of-an-uncontained-segment-throws", "[triwild][input_sets]")
+{
+    // (x, v1) is held to input 0, and input 0 is (x, v2), 60 degrees away: the segment is already
+    // outside its envelope, so its halves are too. The split throws, naming the cause, where it
+    // used to refuse -- a refusal the split pass retries without end beside a flat face.
+    Parameters params = make_params();
+    TriWildMesh mesh(params, 1e-2, 0);
+    build_fan(mesh, LabelIds{0}, LabelIds{1});
+    mesh.m_input_envelopes.set({around_fan_edge(X, V2, 1e-2), around_fan_edge(X, V2, 1e-2)});
+    auto t = std::get<0>(mesh.tuple_from_edge({{X, V1}}));
+    std::vector<TriMesh::Tuple> new_t;
+    CHECK_THROWS_WITH(
+        mesh.split_edge(t, new_t),
+        Catch::Matchers::ContainsSubstring("broken before this split"));
 }
 
 TEST_CASE("input-set-2d-collapse-unites", "[triwild][input_sets]")

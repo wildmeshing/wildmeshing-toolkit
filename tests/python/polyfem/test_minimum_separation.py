@@ -186,3 +186,16 @@ def test_warm_start_starts_at_the_solution(boxes3d):
     cold = wm._core.polyfem_simulate(one, resources, attributes)["displacement"]
     np.testing.assert_allclose(warm, u, rtol=0, atol=1e-9 * np.abs(u).max())
     assert np.abs(cold - u).max() > 0.1 * np.abs(u).max()
+
+
+@pytest.mark.parametrize("use_nh_body", [False, True])
+def test_the_background_stays_amips_with_neohookean_bodies(tmp_path, use_nh_body):
+    """use_nh_body models the bodies with NeoHookean; the background stays AMIPS either way, as the
+    spec says. The reduced mesh's material ids are 1 (ambient) and 2 (body), told apart by name:
+    until 2026-11 the test was `tag != 0`, which made ambient NeoHookean too."""
+    cfg = {"use_nh_body": use_nh_body, "amips_weights": {"ambient": 1e-6, "body": 1.0},
+           "useFitting": False, "useLaplacian": False}
+    j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, [1, 2], 3,
+                           tmp_path / "solution.txt", name_to_tag={"ambient": 1, "body": 2})
+    types = {m["id"]: m["type"] for m in j["materials"]}
+    assert types == {1: "AMIPS", 2: "NeoHookean" if use_nh_body else "AMIPS"}

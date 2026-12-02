@@ -68,10 +68,10 @@ public:
      * the labels dispatch to.
      *
      * Seeded in init_surfaces_and_boundaries() from the input partition, then propagated by the
-     * operations: a split's new vertex takes the intersection of its endpoints' (it lies on a
-     * boundary only if the whole edge did), a collapse's survivor the union (it carries both
-     * vertices' geometry). Until 2026-11 a 64-bit mask, one bit per tag, which refused more than
-     * 62 input tags.
+     * operations: a split's new vertex takes the split edge's own
+     * (TopoOffsetTriMesh::held_labels(): it lies on the boundaries the edge does), a collapse's
+     * survivor the union (it carries both vertices' geometry). Until 2026-11 a 64-bit mask, one
+     * bit per tag, which refused more than 62 input tags.
      */
     LabelIds m_boundary_labels;
 
@@ -89,6 +89,10 @@ public:
     /// created by an optimization split. Read only by the needle diagnostics' per-vertex lines.
     /// Assigned at each split, never OR'd -- a recycled slot carries a dead vertex's epoch.
     uint32_t m_born_epoch = 0;
+
+    /// Placed by a label growth split (growth_splits()): at the level set to the last double, so
+    /// never split again. Read by growth only. As 3D.
+    bool m_growth_split_point = false;
 };
 
 
@@ -122,8 +126,9 @@ public:
  * Mirrors TopoOffsetTetMesh: the construction phase is entirely its own, and the optimization
  * phase that follows is wmtk::TriOptimizerMesh's.
  *
- * Two surfaces are tracked. Every tag-region boundary (input complex and domain wall included)
- * keeps the primary class 0 and is held in its tags' envelopes, as triwild holds its input; the
+ * Two surfaces are tracked. Every tag-region boundary (input complex included) keeps the primary
+ * class 0 and is held in its tags' envelopes, as triwild holds its input; the domain wall is no
+ * tracked edge, held by the box rule as in triwild and simwild (as in 3D); the
  * offset boundary is OFFSET_SURFACE_CLASS, in 2D exactly the edges across which the incident face
  * labels differ, so label_offset_boundary() derives it rather than storing it. Class-0 edges may
  * move within their tubes; only the offset one is driven toward target_distance.
@@ -275,6 +280,22 @@ public:
     /// 0, 48 touching In entries: the winding number of the selection as captured left band
     /// cells outside every selection after a collapse pass).
     std::map<CellTag, size_t> m_band_tags_entry;
+    /// `tags` without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath
+    /// the overlays laid over it. A band cell keeps its overlays (set_offset_tri_tags()), and so
+    /// does a cell the clean-up flips, so its entry and its region are read without them.
+    CellTag without_overlays(CellTag tags) const
+    {
+        for (const int64_t t : m_overlay_tag_ids) tags.erase(t);
+        return tags;
+    }
+    /// `tags` with the overlays `own` carries: a cell's overlays are its own, laid over whatever it
+    /// is or becomes.
+    CellTag with_overlays_of(CellTag tags, const CellTag& own) const
+    {
+        for (const int64_t t : own)
+            if (m_overlay_tag_ids.count(t)) tags.insert(t);
+        return tags;
+    }
     /// Per entry of Parameters::offsets: its selection has faces (label_input_complex()). An In
     /// entry without is dropped; the repulsion passes need one with. As in 3D.
     std::vector<bool> m_offset_has_faces;
@@ -600,10 +621,10 @@ public:
     std::string envelope_key_name(int64_t tag) const;
     /**
      * @brief Build every region-class tube and every vertex's boundary mask from the mesh as it
-     * stands: one exact tube per input tag around that tag's boundary segments, the domain wall in
-     * the tags of its wall faces. A vertex carries the bit of every tube it lies on and is
-     * contained in their intersection, so every region boundary -- the input complex and the wall
-     * included -- is held.
+     * stands: one exact tube per input tag around that tag's boundary segments. A vertex carries
+     * the bit of every tube it lies on and is contained in their intersection, so every region
+     * boundary -- the input complex included -- is held. The domain wall is in none: the box rule
+     * holds it.
      *
      * Called at load, before the complex is labelled; not at the final pass, which holds the
      * region boundaries where the load did, as 3D's. The offset tube is separate and unchanged.
@@ -611,6 +632,51 @@ public:
      * `when` labels the log line.
      */
     void build_boundary_envelopes(const char* when);
+
+    /**
+     * @brief THE REGION SIDES, 3D's (TopoOffsetTetMesh::RegionSide, which says why) one dimension
+     * down: each face tag's region as the input bounds it -- the tracked edges between a
+     * triangle carrying the tag and one without it, at load (before the march), each with its
+     * normal out of the region -- for its side of a point: outside by more than envelope_size,
+     * inside by more, or on it. Built under EXPERIMENTAL_star_retreat, as 3D; the crossing
+     * step's chart (smooth_after()) reads their segments.
+     */
+    struct RegionSide
+    {
+        int64_t tag = 0;
+        std::shared_ptr<Envelope> env; // around the region's boundary segments
+        std::vector<Vector2d> edge_n; // per boundary segment, unit, out of the region
+        std::vector<Vector2d> vert_n; // per boundary vertex, the sum of its segments' normals
+        std::vector<Vector2d> V; // the boundary segments themselves (the crossing step's chart)
+        std::vector<Eigen::Vector2i> E;
+    };
+    std::vector<RegionSide> m_region_sides;
+    /// The crossing step's chart sources: the input segments of each held curve as loaded -- each
+    /// region side's, the curve group's, each edge tag's -- so a chart exists wherever a front
+    /// vertex is held on one, a region boundary or not. Built with the region sides.
+    struct ChartSource
+    {
+        std::shared_ptr<Envelope> env;
+        std::vector<Vector2d> V;
+        std::vector<Eigen::Vector2i> E;
+    };
+    std::vector<ChartSource> m_chart_sources;
+    void build_region_sides();
+    /// 3D's region_excess(): how far past its region's boundary, beyond envelope_size, front
+    /// vertex vid at p takes the non-band triangles at it; 0 when none or without region sides.
+    double region_excess(size_t vid, const Vector2d& p) const;
+    /// The smoother's per-vertex constraint (the base's hook, the anchors' balls): also, a front
+    /// vertex's move may not take a triangle outside the band further past its region
+    /// (region_excess() above what it was where the move started, or above 0). As 3D.
+    bool smoothing_position_is_allowed(const size_t vid, const Vector2d& p) const override;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_region_excess_pre;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_region_pre;
+    mutable std::atomic<size_t> m_region_side_refused{0};
+    /// The crossing step (smooth_after()): moves solved on a chart of the held curve, moves that
+    /// took the engine's step for want of one, and why (no region side within reach, no segment
+    /// under the vertex, a patch not a simple path, a degenerate segment).
+    mutable std::atomic<size_t> m_crossing_chart_solved{0}, m_crossing_engine_step{0};
+    mutable std::array<std::atomic<size_t>, 4> m_crossing_chart_why{};
 
     /**
      * @brief The tube the offset boundary may not leave during the frozen-front final pass, of
@@ -701,16 +767,15 @@ public:
     /// split (settle_refinement_turn()); front_pocket_split() splits them and clears the list. As
     /// in 3D, whose list holds front edges of its faces.
     std::vector<std::array<size_t, 2>> m_settle_split_edges;
-    /// HELD-SEGMENT SPLIT: the held segments that refused a front vertex's smoothing move, each
-    /// outside its tube at the refused position (smooth_vertex_under_energy()); front_pocket_split()
-    /// splits them before the next smoothing pass and clears the list. A held segment is straight
-    /// and its boundary may curve, so it bows L^2 / 8R inside a curve of radius R: a front vertex
-    /// that must slide along the boundary to reach the level set stretches the segment behind it
-    /// until it leaves the tube, and halving that segment quarters its bow. Kept by its ends'
-    /// positions, since the turn's consolidation renumbers the vertices before the next smoothing
-    /// pass; a segment whose end moved or went since is skipped.
-    std::vector<std::array<Vector2d, 2>> m_held_split_edges;
-    std::mutex m_held_split_mutex;
+    /// HELD-SEGMENT SPLIT: the crossing vertices whose crossing step was refused because a held
+    /// segment at them left its tube (smooth_after()'s crossing_step()), each as two positions:
+    /// where the step left the vertex, and the first refused try. front_pocket_split() finds each
+    /// vertex again, splits the held segments at it that leave their tube with it at that try now
+    /// (held_segments_outside_at()), and clears the list. As 3D's held-face split.
+    mutable std::vector<std::array<Vector2d, 2>> m_held_split_moves;
+    mutable std::mutex m_held_split_mutex;
+    /// The far ends of the held segments at `vid` that leave their tube with `vid` at `y`.
+    std::vector<size_t> held_segments_outside_at(size_t vid, const Vector2d& y) const;
     /**
      * @brief EXPERIMENTAL_label_cleanup (see the spec). The 2D twin of
      * TopoOffsetTetMesh::label_cleanup(), one dimension down: a cell is a triangle, its faces
@@ -728,21 +793,116 @@ public:
      * passes the band-region map. One [label cleanup] line. Called by loop_group() after the
      * operation passes; a no-op with the key "off". "energy_decrease" reads the "surface" rule's
      * face term, which 2D has not, and is refused (see the definition).
+     *
+     * `side` picks the side test: the key's mode (Cleanup), or label growth's corner rule
+     * (Corners, label_growth()): a non-band triangle joins the band iff every corner is inside
+     * the level set, a band triangle leaves it iff every corner is beyond. Everything else --
+     * eligibility, the topology test, the held objects' test, the crossing slide, the
+     * re-derivations and the component check -- is the same for both. Returns the flips.
      */
-    void label_cleanup(const std::string& where);
+    enum class FlipSide { Cleanup, Corners };
+    size_t label_cleanup(const std::string& where, FlipSide side = FlipSide::Cleanup);
+
+    /**
+     * @brief label_growth (see the spec, 2026-11-20): after construction, before the
+     * optimization, grow the band toward the level set: label_cleanup() under the corner rule,
+     * then rounds of level-set splits (growth_splits()) each followed by the corner rule's flips,
+     * until a round splits nothing. Calls prepare_front() first. A split point is never split again
+     * (VertexExtra2d::m_growth_split_point), so every edge is split at most once and the rounds
+     * end.
+     */
+    void label_growth();
+    /**
+     * @brief Label growth's splits: every edge from a front vertex u more than the trace's
+     * tolerance inside the level set, not itself a growth split point, to a vertex w beyond, in
+     * any non-band triangle at u, split where the march's sphere trace from u stops
+     * (sphere_trace_on_edge(), on the band's distance to the triangle's piece's target). A u within
+     * the tolerance is on the level set by the march's own standard; an edge whose point rounds
+     * onto w is not split. Serial. Returns {splits, edges the shared split refused, edges not
+     * split for u on the level set or the point on w}. As 3D.
+     */
+    std::array<size_t, 3> growth_splits(const std::string& where);
+    /// The exact point u + s (w - u) of the edge (u, w), from the endpoints' exact positions.
+    Vector2r growth_point(size_t u, size_t w, double s) const
+    {
+        const Vector2r pu = m_vertex_attribute[u].pos();
+        const Vector2r pw = m_vertex_attribute[w].pos();
+        return pu + (pw - pu) * Rational(s);
+    }
+    /// A pending growth split: the shared split's position hook (split_adjust_position()) puts
+    /// the new vertex at growth_point(u, w, s). Unset outside growth_splits().
+    struct GrowthSplit
+    {
+        size_t u = 0;
+        double s = 0.5;
+        bool active = false;
+        size_t new_vertex = size_t(-1); ///< set by split_adjust_position()
+    };
+    GrowthSplit m_growth_split;
+    /**
+     * @brief The optimization's setup that label growth also reads, run once by whichever of
+     * label_growth() and optimize_offset() comes first: the optimization split mode, the front
+     * edge classes (label_offset_boundary()), the membership baseline and DEBUG_held_topology's
+     * baseline.
+     */
+    void prepare_front();
+    bool m_front_prepared = false;
     /**
      * @name The level set out of reach
      * The last clean-up's non-band triangles wholly inside the level set (the one-sided side
-     * test) that the held objects' test kept out of the band. At a settled turn and at the loop's
-     * end check_level_set_reachable() throws on them (warns under throw_on_unreachable_level_set
+     * test) that the held objects' test kept out of the band, or else a held object the band
+     * does not touch with a point more than front_conv inside the level set
+     * (held_object_inside_level_set()). At a settled turn and at the loop's end
+     * check_level_set_reachable() throws on either (warns under throw_on_unreachable_level_set
      * false), as in 3D.
      * @{
      */
     void check_level_set_reachable(const std::string& when);
+    /// TopoOffsetTetMesh::held_object_inside_level_set()'s twin (see it), one dimension down.
+    std::string held_object_inside_level_set() const;
     size_t m_unreachable_cells = 0;
     std::string m_unreachable_where;
     /// The last settle test's verdict (settle_refinement_turn()).
     bool m_turn_settled = false;
+    /**
+     * @brief The level set out of reach on a held curve's patch (2026-11-26): the 2D twin of
+     * TopoOffsetTetMesh::check_held_patches_reachable() (see it), one dimension down. A patch is
+     * a connected part of a held curve off the input complex as the input has it -- the box, a
+     * region boundary, the curve group and the edge tags -- between the points where it meets
+     * another held curve or the input; an uncovered piece, held edges off the input complex
+     * between two non-band triangles (or a box edge of one), now. Out of reach: an uncovered
+     * piece on a patch wholly more than front_conv inside a piece's level set, on the side its
+     * entry grows on; or a patch the band covers wholly more than front_conv beyond every piece's
+     * level set. d through the exact band integral's distance() and min_distance(), as
+     * held_object_inside_level_set() reads it; a piece with no integral is not asked. Bounds as
+     * in 3D: per edge the least end distance plus its length above, the exact min below, both
+     * widened by a rounding allowance.
+     */
+    void check_held_patches_reachable();
+    /// The condition (see check_held_patches_reachable()): empty if neither holds, else the one
+    /// found, described.
+    std::string held_patch_out_of_reach() const;
+    /// The patches from the input as it is now, called by construct_offset() before the march:
+    /// TopoOffsetTetMesh::record_held_patches()'s twin.
+    void record_held_patches();
+    /// The key of held edge e off the input complex, as held_object_inside_level_set() forms it:
+    /// "box", "curve" (one tag set on both sides: the curve group or an edge tag), "region a|b".
+    std::string held_edge_key(const Tuple& e) const;
+    /// keep_protected_crossings false: held edge e bounds two tag sets that differ in
+    /// protected tags only; 3D's protected_only_boundary() one dimension down.
+    bool protected_only_boundary(const Tuple& e) const;
+    /// The connected parts of `edges`: two sharing a vertex are joined iff they are the only two
+    /// of `edges` at it, have one key (`keys`; a negative key joins nothing), and the vertex is
+    /// not on the input complex (m_is_on_input). TopoOffsetTetMesh::held_face_parts()'s twin.
+    std::vector<size_t> held_edge_parts(
+        const std::vector<Tuple>& edges,
+        const std::vector<int>& keys) const;
+    struct HeldPatch
+    {
+        std::string key; ///< held_edge_key()
+        std::vector<std::array<Vector2d, 2>> segs; ///< the input's edges, by end positions
+    };
+    std::vector<HeldPatch> m_held_patches;
     /** @} */
     /**
      * @name The held objects
@@ -887,7 +1047,11 @@ public:
     // tag name maps
     std::map<std::string, int64_t> m_tag_name_to_id;
     std::map<int64_t, std::string> m_tag_id_to_name;
-    CellTag m_offset_output_tag_ids;
+    /// The input's overlay tags by name (InputData::overlay_names), set before init_from_image(),
+    /// which turns them into ids. A cell is the background (tag 0) iff it carries no tag but
+    /// overlays; the run keeps that, and collect_tags() checks it on the way out.
+    std::vector<std::string> m_overlay_tag_names;
+    // m_overlay_tag_ids: the base's (TriOptimizerMesh).
 
     // if in 'singlebody' mode
     bool m_singlebody = false;
@@ -1568,6 +1732,10 @@ public:
     /// The turn the run is in, 1-based; 0 before the loop starts. Read only by
     /// write_smoothing_debug_output(), to tag each frame with the turn it belongs to.
     int m_round = 0;
+    /// The turns the last optimize_offset_loop() ran: 0 when the mesh passed the exit test at the
+    /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
+    /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
+    int m_loop_turns = 0;
     /// Monotonic frame counter for the debug timeline. Mutable because the write hook is const.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per
@@ -1640,6 +1808,8 @@ public:
         /// on the front, which the parents' labels (a band face and one that is neither band nor
         /// input complex) would say. In 3D such a face carries its 1 (swap_before_surface()).
         bool on_in_complex = false;
+        /// The split edge's construction label, for its two halves (split_adjust_position()).
+        int split_edge_label = 0;
     };
     wmtk::threading::enumerable_thread_specific<OptSplitCache2d> m_opt_split_cache;
 
@@ -1669,6 +1839,23 @@ public:
         Vector2d& p_new,
         size_t& steps,
         Rational& fraction) const;
+    /// THE SPHERE TRACE itself, for the march (edge_split_sphere_trace(), entry k's distance and
+    /// traced distance) and label growth's splits (growth_splits(), the band's distance and the
+    /// piece's target): the same rule, steps, stop and `fraction` as described above, on `dist`
+    /// to D.
+    bool sphere_trace_on_edge(
+        const std::function<double(const Vector2d&)>& dist,
+        double D,
+        const Vector2d& p_in,
+        const Vector2d& p_out,
+        Vector2d& p_new,
+        size_t& steps,
+        Rational& fraction) const;
+    /// The trace's tolerance at D: sphere_trace_target_rel_tol x D.
+    double sphere_trace_tol(const double D) const
+    {
+        return std::clamp(m_offset_params.sphere_trace_target_rel_tol, 0., 1.) * D;
+    }
     /// marching_tris() tallies for the construction log: edges placed on the level set / at the
     /// midpoint because the trace left the edge, and the trace steps (total, max). Reset at the
     /// start of marching_tris().
@@ -1776,19 +1963,11 @@ public:
     /**
      * @brief Identification only -- no operation refuses the domain wall through these.
      *
-     * The wall is a tracked region boundary like every other one: init_surfaces_and_boundaries()
-     * tags its edges m_is_surface_fs, masks its vertices with ambient's bit and puts its segments
-     * in ambient's envelope, so refinement, coarsening, flips and smoothing are governed by the
-     * same containment, merge rules and link conditions that govern the input complex. As in 3D,
-     * the hooks carry no categorical wall refusal of their own.
-     *
-     * What still reads these two:
-     *  - band_vertex_is_reachable(): a wall-clipped offset vertex is booked pinned for the
-     *    convergence criterion, since gating on it would deadlock the run.
-     *  - the base's own wall rules, which stand apart from the component: the collapse
-     *    on_bbox_faces subset rule and the smoothing wall freeze -- which the component's
-     *    smooth_before() deliberately bypasses in favour of envelope containment.
-     *  - diagnostics.
+     * The wall is no tracked edge (init_surfaces_and_boundaries()): the box rule holds it, as in
+     * triwild and simwild -- a vertex on it is not smoothed (smooth_before()), collapses only
+     * along its lines, and a split of an edge on it stays on the lines both ends share. As in 3D.
+     * band_vertex_is_reachable() reads it too: a wall-clipped offset vertex is booked pinned for
+     * the convergence criterion, since gating on it would deadlock the run.
      */
     bool vertex_is_on_domain_boundary(const size_t vid) const
     {
@@ -2132,8 +2311,8 @@ public:
     std::vector<std::array<size_t, 2>> offset_surface_edges() const;
     /// Whether ANY live offset-boundary edge is incident to vid; reads only vid's own faces.
     bool vertex_has_live_offset_edge(size_t vid) const;
-    /// Whether ANY tracked edge (m_is_surface_fs: a region boundary, the wall or the offset
-    /// boundary) is incident to vid: what the base's m_is_on_surface says, exactly. The label
+    /// Whether ANY tracked edge (m_is_surface_fs: a region boundary or the offset boundary) is
+    /// incident to vid: what the base's m_is_on_surface says, exactly. The label
     /// clean-up re-derives the flag from it for the corners of a triangle it flips, and
     /// check_offset_membership() compares the two.
     bool vertex_has_tracked_edge(size_t vid) const;
@@ -2340,8 +2519,9 @@ public:
      * @brief The tag boundaries this vertex lies on -- the raw labels gated on the vertex still
      * being region geometry at all.
      *
-     * The gate is not redundant, it is what keeps the labels honest. m_boundary_labels propagate by
-     * a bare intersection of a split's endpoints', which over-claims: an edge whose two ends
+     * The gate is not redundant, it is what keeps the labels honest. Until 2026-11-30
+     * m_boundary_labels propagated by a bare intersection of a split's endpoints', which
+     * over-claims: an edge whose two ends
      * happen to share a label hands it to its midpoint even when the edge is a chord through the
      * interior, and the offset front is built by splitting precisely such edges. So the labels say
      * which boundaries and vertex_is_on_region() says whether the vertex is on one at all.
@@ -2359,6 +2539,33 @@ public:
     }
 
     /**
+     * @brief The boundaries a tracked edge lies on, its labels (m_tag_label's): stored in its
+     * input set past the edge tags' bits, label l as bit m_edge_tag_names.size() + l, as simwild
+     * stores its region labels (io::collect_input_set_tags() writes only the names' bits).
+     * Written once, at load (build_boundary_envelopes()), and carried by the operations with the
+     * rest of the attributes: a split's halves copy them, a collapse merging two edges unites them
+     * -- as 3D's face labels (TopoOffsetTetMesh::assign_face_labels()). What holds the edge
+     * (surface_envelope_for_edge()) and what a split's midpoint lies on. Not the endpoints'
+     * intersection (edge_boundary_labels()), which over-claims between two junctions sharing a
+     * label the edge between them does not lie along.
+     */
+    LabelIds held_labels(const EdgeAttributes& attr) const
+    {
+        const size_t J = m_edge_tag_names.size();
+        LabelIds out;
+        for (const LabelId l : attr.labels()) {
+            if (size_t(l) >= J) out.insert(LabelId(size_t(l) - J));
+        }
+        return out;
+    }
+    void set_held_labels(EdgeAttributes& attr, const LabelIds& labels) const
+    {
+        const size_t J = m_edge_tag_names.size();
+        attr.labels_mut().erase_if([&](const LabelId l) { return size_t(l) >= J; });
+        for (const LabelId l : labels) attr.labels_mut().insert(LabelId(J + size_t(l)));
+    }
+
+    /**
      * @brief Diagnostic only: which tag boundaries the incident faces say this edge lies on right
      * now -- the same symmetric difference init_surfaces_and_boundaries() classified by.
      *
@@ -2366,9 +2573,9 @@ public:
      * still the input's own: construct_offset() replaces the tags of every face the band grows
      * through, after which this is empty across every region edge the band swallowed, so deriving
      * split labels from it mints uncontained region vertices (log_region_edge_mask_health counts
-     * the divergence). New vertices take the endpoints' label intersection behind the parent
-     * edge's class gate instead -- 3D's rule at both of its split sites -- which is what stops a
-     * chord, not being a region-class edge, from over-claiming a tube a full target_distance away.
+     * the divergence). New vertices take the split edge's own labels (held_labels()) behind its
+     * class gate instead, which is what stops a chord, not being a region-class edge, from
+     * over-claiming a tube a full target_distance away.
      */
     LabelIds edge_face_boundary_labels(const Tuple& e) const
     {
@@ -2414,54 +2621,37 @@ public:
      */
     std::shared_ptr<Envelope> surface_envelope_for_edge(
         const std::array<size_t, 2>& vids,
-        const EdgeAttributes& /*attr*/) const override
+        const EdgeAttributes& attr) const override
     {
-        // Boundary geometry first: a segment on any tag-region boundary may not
-        // drift out of that boundary's tube, and one on several boundaries -- a junction -- is
-        // held in their intersection. The mask carries the input complex too, since every complex
-        // simplex lies on tag boundaries, and E_t is built from the input mesh before construction
-        // touches it, so the per-tag tubes hold the as-loaded geometry.
+        // A tracked segment by its own record: the attributes it carries or, for one an operation
+        // is making, those it will (the base passes a split's halves their parent's, a collapse's
+        // moved segments theirs). A region segment is held by the tubes of the boundaries it lies
+        // on (held_labels()), in their intersection where there are several -- a junction is
+        // pinned to the junction -- and the per-tag tubes hold the as-loaded geometry, the input
+        // complex included, every complex simplex lying on tag boundaries. A front segment lies on
+        // no region boundary, and is held by the offset tube in the frozen-front final pass only
+        // (containment_for()).
         //
-        // Keyed on the vertices, not the edge: every caller is an operation asking about a segment
-        // it is about to create or has just created, whose own edge attributes are not written
-        // yet. The endpoints' masks are, maintained by the operations themselves (AND at a split,
-        // OR at a collapse).
-        LabelIds labels = edge_boundary_labels(vids);
+        // Until 2026-11-30 a segment was held by the labels its two ENDPOINTS share, which
+        // over-claims: two junctions can share a label whose boundary the segment between them
+        // does not lie along. MEASURED (dragon_2d with its overlay box held, 2026-11-30): a box
+        // outline edge from the dragon's junction with ambient to the floor's had both ends on
+        // ambient's tube, so its split, the midpoint off ambient's boundary, was refused -- and
+        // refused again after every split of the flat face beside it, for 3.5 h.
+        if (attr.m_is_surface_fs) {
+            const bool region = attr.m_surface_class != OFFSET_SURFACE_CLASS;
+            bool on_offset = !region;
+            for (const size_t v : vids) on_offset = on_offset && m_vertex_extra[v].m_is_on_offset;
+            return containment_for(region ? held_labels(attr) : LabelIds{}, on_offset);
+        }
+        // An untracked segment -- the collapsing edge, which the collapse tests too
+        // (TriOptimizerMesh::collapse_edge_before()) -- lies on no boundary of its own: held by
+        // the tubes its endpoints share, and by the offset tube where both are on the front.
         bool all_offset = true;
         for (const size_t v : vids) {
             all_offset = all_offset && m_vertex_extra[v].m_is_on_offset;
         }
-
-        // The ambiguous case: both endpoints can be on region boundaries and on the offset front
-        // at once -- a real state, and the point of tracking the two families separately. The
-        // endpoint-mask AND is then necessary but not sufficient for the segment lying on a shared
-        // boundary: two vertices on different junctions can share a tag bit by coincidence and be
-        // joined by an offset chord nowhere near that tag's curve, which a container it was never
-        // meant to satisfy then refuses to refine. Ask the edge's own class, the only record that
-        // distinguishes a chord from a boundary.
-        //
-        // Reading the slot is safe here and would not be unconditionally: the base checks a
-        // split's two child segments before writing their attributes, so their slots still hold a
-        // recycled edge's class. A split child never reaches this branch -- its mask and its
-        // offset flag are mutually exclusive by construction, so one of `mask` and `all_offset` is
-        // always empty -- and the m_is_surface_fs guard leaves both constraints standing rather
-        // than dropping one when a slot is illegible.
-        if (!labels.none() && all_offset) {
-            if (const auto found = try_tuple_from_edge(vids)) {
-                const size_t eid = std::get<1>(*found);
-                if (m_edge_attribute[eid].m_is_surface_fs) {
-                    if (edge_is_offset(eid)) {
-                        labels.clear(); // an offset edge lies on no region boundary
-                    } else {
-                        all_offset = false; // a region edge is not the offset front
-                    }
-                }
-            }
-        }
-        // Both families compose: whatever holds this segment holds it at once. The offset side
-        // holds only in the frozen-front final pass (see containment_for()); in the loop the
-        // front is what the optimization moves, so it contributes nothing there.
-        return containment_for(labels, all_offset);
+        return containment_for(edge_boundary_labels(vids), all_offset);
     }
 
     // smoothing_position_is_allowed(): the base's, the anchors' balls (hold_curves_and_points()),
@@ -2962,7 +3152,8 @@ public:
      * TopoOffsetTetMesh::settle_refinement_turn(), front chords in place of offset faces. Settled
      * when the offset energy (offset_energy(), no AMIPS) fell by less than the bar energy
      * b = front_conv^2 L / (2 target_distance) since `e_prev` (the offset energy at the end of
-     * the previous turn, turn 1: before its first group; set to the offset energy now), L the
+     * the previous turn, turn 1: before its first group; NaN: no turn behind the test, the exit
+     * test at the loop's entry, a turn of length zero; set to the offset energy now), L the
      * front's length: the offset term's excess for a front lying front_conv beyond the level set,
      * per unit length int_0^front_conv s / delta ds (3D: A, the front's area). Only a settled turn
      * marks the front by EXPERIMENTAL_settle_mark and halves the corners it marks, when
@@ -3107,10 +3298,8 @@ public:
      *    signed area, so the base's exact inversion check can only fire on an already-inverted
      *    parent. The census reports the parent's own inversion instead of probing.
      *  - the envelope of a child segment is the parent's: surface_envelope_for_edge dispatches on
-     *    edge_boundary_labels(), and the midpoint's labels are themselves the intersection of the
-     *    parent's endpoints', so labels(a,m) == labels(m,b) == labels(a,b) and one dispatch
-     *    serves both halves. Same reasoning
-     *    split_adjust_position relies on.
+     *    the segment's own labels (held_labels()), which the halves copy from the parent, so one
+     *    dispatch serves both halves.
      *
      * Each bad face is also located: centroid, distance to the input complex, and Phi/c there,
      * which separates a collided corridor between two fronts from somewhere in the background.
@@ -3274,6 +3463,12 @@ public:
      * @brief ensure ambient tag does not overlap any other tags in mesh.
      */
     bool ambient_assert();
+    /// Whether the tags hold a body: a tag but ambient (0) and the overlays.
+    bool has_body(const CellTag& tag) const;
+    /// m_overlay_tag_ids from m_overlay_tag_names, and each entry's output tags checked against
+    /// them: the background or bodies, never both nor neither. In init_from_image(), once the tag
+    /// maps hold the output tags.
+    void init_overlays();
 
     /// Label the input complex: the union of the complexes of Parameters::offsets, each entry's
     /// vertices carrying its index (VertexExtra2d::offset). An entry's complex is its selection S
@@ -3463,6 +3658,25 @@ public:
      * the given offset tag values in m_offset_params.offset_tag_value
      */
     void set_offset_tri_tags();
+    /// The edges the band covers (band triangles on both sides), not of the input complex: their
+    /// edge tags and the curve group give way unless protected_tags keeps them. Run after
+    /// set_offset_tri_tags() and by label growth after each flip pass. 3D's
+    /// release_covered_face_tags(), one dimension down.
+    void release_covered_edge_tags();
+    /// A tracked edge with the band on both sides, one tag set across it, no edge tag and not on
+    /// the curve group, no longer bounds anything: untracked, its corners' region and surface
+    /// flags re-derived. Run after release_covered_edge_tags(). 3D's untrack_covered_boundaries().
+    void untrack_covered_boundaries();
+    /// Whether held edge `e` still bounds two regions; 3D's face_bounds_regions(), one dimension
+    /// down: on the curve group or with an edge tag, or its two triangles' regions differ -- a
+    /// triangle's regions its tags, a band triangle's its protected tags alone. The wall bounds
+    /// none.
+    bool edge_bounds_regions(const Tuple& e) const;
+    /// Untracks the region edges among `edges` that no longer bound two regions
+    /// (edge_bounds_regions()), the input complex's excepted, and refreshes their corners' flags;
+    /// returns how many. After a flip pass over every edge, and at each flip over the flipped
+    /// triangles' edges (label_cleanup()). As 3D.
+    size_t untrack_unbounding(const std::vector<Tuple>& edges, size_t* n_off = nullptr);
 
     /**
      * @brief Whether the front is a manifold curve: the boundary of the closed offset region less
