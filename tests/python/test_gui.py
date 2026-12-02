@@ -208,9 +208,8 @@ def test_nested_values_follow_the_spec(tmp_path, monkeypatch):
     # A pair has neither "x" nor "+" of its own (min = max = 2); the list of pairs has both.
     assert not [x for x in buttons if "resolve_overlaps_tags/0/" in x]
     assert any(x.endswith("fix/resolve_overlaps_tags/append") for x in buttons)
-    # A matrix row of 4 (3 to 4): "x", no "+".
-    assert any(x.endswith("mesh/input_transform/0/0/remove") for x in buttons)
-    assert not any(x.endswith("mesh/input_transform/0/0/append") for x in buttons)
+    # A matrix: every field at once, no row with an "x" or a "+" of its own.
+    assert not [x for x in buttons if "mesh/input_transform/0/" in x]
     options = b.stage("fix")["options"]
     assert options["quality_field"] == [{"tags": "box", "quality": 2.0},
                                         {"tags": "", "quality": 0.0}]
@@ -642,6 +641,186 @@ def test_a_2d_input_is_placed_in_its_plane(tmp_path):
     in_plane = np.eye(4)
     in_plane[0, 3] = 0.1
     assert np.allclose(layer.get_transform(), in_plane @ T0, atol=1e-6)  # shown as written
+
+
+def ring(tmp_path, name):
+    (tmp_path / f"{name}.txt").write_text("# ring outer\n0 0\n1 0\n1 1\n0 1\n")
+
+
+def test_input_transform_comes_as_the_identities_simwild_takes(tmp_path):
+    """input_transform added ("+" among the other options) holds an identity per input, every
+    field there at once: 4x4 for a surface, 3x3 for a curve of a 2D run, none ([]) for what
+    simwild does not transform, a 3D run's feature curve. "+ input" and a cell's "+" add theirs
+    alike; "+" for a feature curve says why it gets none."""
+    box(tmp_path)
+    ring(tmp_path, "ring")
+    ring(tmp_path, "ring_2")
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    for name, file in [("box", "box.obj"), ("ring", "ring.txt"), ("ring_2", "ring_2.txt")]:
+        b.add_input(name, file)
+    b.add_stage("flat", "simwild")
+    b.add_stage("mixed", "simwild")
+    b.set_option("flat", "input", [{"from": "ring", "output": "mesh"}])
+    b.set_option("mixed", "input", [{"from": "box", "output": "mesh"},
+                                    {"from": "ring", "output": "mesh"}])
+    I3, I4 = np.eye(3).tolist(), np.eye(4).tolist()
+    b.add_option("flat", "input_transform")
+    assert b.stage("flat")["options"]["input_transform"] == [I3]
+    b.append_stage_input("flat")  # ring_2, the last input above it
+    assert b.stage("flat")["options"]["input_transform"] == [I3, I3]
+    b.add_option("mixed", "input_transform")
+    assert b.stage("mixed")["options"]["input_transform"] == [I4, []]
+    with pytest.raises(ValueError, match="feature curve"):
+        b.add_entry("mixed", "input_transform", 1)
+    b.set_option("mixed", "input_transform", [])
+    b.add_entry("mixed", "input_transform", 0)  # the "+" of a row the list lacks
+    assert b.stage("mixed")["options"]["input_transform"] == [I4]
+
+
+def test_a_matrix_shows_every_field_at_once(tmp_path, monkeypatch):
+    """An input_transform matrix is drawn whole, a field per entry, each with an ImGui ID of its
+    own, "move" above it; an entry [] (none) is a "+"."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("a", "box.obj")
+    b.add_input("b", "box.obj")
+    b.add_stage("s", "simwild")
+    b.set_option("s", "input_transform", [np.eye(4).tolist(), []])
+    labels = []
+    imgui = pytest.importorskip("polyscope.imgui")
+    for widget in ["InputDouble", "Checkbox", "SmallButton"]:
+        draw = getattr(imgui, widget)
+        monkeypatch.setattr(imgui, widget, lambda label, *a, draw=draw, **k: (
+            labels.append(label), draw(label, *a, **k))[1])
+    gui.run_window(b, "mock")
+    fields = {label for label in labels if "s/input_transform/0/" in label}
+    assert len(fields) == 16 and all(label.startswith("##") for label in fields)
+    assert "move##moves/0" in labels and "+##s/input_transform/1" in labels
+    assert "move##moves/1" not in labels
+
+
+def test_move_above_a_matrix_writes_that_matrix_alone(tmp_path):
+    """"move" above one matrix puts a gizmo on its input that moves, turns and scales it, along
+    each axis too; let go, it writes that matrix alone, the other simwild stage's left as it
+    was."""
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("a", "simwild")
+    b.add_stage("b", "simwild")
+    b.set_option("b", "input", [{"from": "box", "output": "mesh"}])
+    for name in ["a", "b"]:
+        b.add_option(name, "input_transform")
+    gui.run_window(b, "mock")
+    with pytest.raises(ValueError, match="does not read it"):
+        b.place("box", True, ("b", 1))
+    b.place("box", True, ("b", 0))
+    layers = b.viewer.layers("box")
+    gizmo = layers[0].get_transformation_gizmo()
+    assert gizmo.get_allow_scaling() and gizmo.get_allow_nonuniform_scaling()
+    D = np.diag([2.0, 3.0, 1.0, 1.0])
+    layers[0].set_transform(np.array(layers[0].get_transform()) @ D)  # scaled about its centre
+    polyscope.show(1)  # let go
+    expected = D.copy()
+    expected[:3, 3] = 0.5 - np.diag(D)[:3] * 0.5  # about the box's centre, (0.5, 0.5, 0.5)
+    assert np.allclose(b.stage("b")["options"]["input_transform"], [expected], atol=1e-5)
+    assert b.stage("a")["options"]["input_transform"] == [np.eye(4).tolist()]
+    assert b.placing["box"]["target"] == ("b", 0)
+
+
+def test_reset_sets_a_matrix_back_to_the_identity_and_the_gizmo_follows(tmp_path, monkeypatch):
+    """"reset" above a matrix sets it back to the identity of its size; a gizmo on its input,
+    and a matrix typed in while it is on, start it again from the matrix as edited, so that the
+    next move does not write over the edit."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("s", "simwild")
+    M = np.eye(4)
+    M[:3, 3] = (1.0, 2.0, 3.0)
+    b.set_option("s", "input_transform", [M.tolist()])
+    gui.run_window(b, "mock")
+    b.place("box", True, ("s", 0))
+    mesh = pipeline.read_input(str(tmp_path / "box.obj"))
+    centre = viewer._placed(mesh, b.viewer.transform)[1]
+    k = b.viewer.transform[1]
+
+    def drawn_at(t):  # every layer of the input moved by t (in its own frame) from its file's
+        T = np.eye(4)
+        T[:3, 3] = centre + k * np.asarray(t)
+        return all(np.allclose(s.get_transform(), T, atol=1e-6) for s in b.viewer.layers("box"))
+    assert drawn_at(M[:3, 3])
+    typed = np.eye(4)
+    typed[0, 3] = 0.5
+    b.set_option("s", "input_transform", [typed.tolist()])  # typed in, the gizmo on
+    polyscope.show(1)
+    assert drawn_at((0.5, 0.0, 0.0))
+
+    imgui = pytest.importorskip("polyscope.imgui")
+    small, clicks = imgui.SmallButton, {"reset##resets/0"}
+
+    def clicked(label):
+        if label in clicks:
+            clicks.discard(label)
+            return True
+        return small(label)
+    monkeypatch.setattr(imgui, "SmallButton", clicked)
+    polyscope.show(1)  # "reset", applied after the table
+    assert not clicks and b.stage("s")["options"]["input_transform"] == [np.eye(4).tolist()]
+    polyscope.show(1)  # the gizmo starts again from it
+    assert drawn_at((0.0, 0.0, 0.0)) and b.placing["box"]["target"] == ("s", 0)
+    b.set_option("s", "input_transform", [np.eye(3).tolist()])
+    b.reset_entry("s", 0)  # of its size
+    assert b.stage("s")["options"]["input_transform"] == [np.eye(3).tolist()]
+
+
+def test_the_view_draws_an_input_transformed_or_not(tmp_path, monkeypatch):
+    """An input's row in the view has a "transformed" box, ticked at first: the input drawn where
+    input_transform puts it; unticked, where its file has it. An input without a transform is
+    drawn alike either way; a stage's row has no box."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("moved", "box.obj")
+    b.add_input("still", "box.obj")
+    b.add_stage("s", "simwild")
+    M = np.eye(4)
+    M[:3, 3] = (1.0, 2.0, 3.0)
+    b.set_option("s", "input_transform", [M.tolist(), []])
+    gui.run_window(b, "mock")
+    mesh = pipeline.read_input(str(tmp_path / "box.obj"))
+    for name in ["moved", "still", "s"]:
+        b.viewer.set_stage(name, {"mesh": mesh}, {}, folder=b._folder(name))
+
+    boxes, untick = [], set()
+    imgui = pytest.importorskip("polyscope.imgui")
+    checkbox = imgui.Checkbox
+
+    def clicked(label, value):
+        boxes.append(label)
+        if label in untick:
+            untick.discard(label)
+            return True, False
+        return checkbox(label, value)
+    monkeypatch.setattr(imgui, "Checkbox", clicked)
+    polyscope.show(1)
+    assert {x for x in boxes if x.startswith("transformed##")} == {
+        "transformed##placedmoved", "transformed##placedstill"}
+    k = b.viewer.transform[1]
+    centre = viewer._placed(mesh, b.viewer.transform)[1]
+    at_file, placed = np.eye(4), np.eye(4)
+    at_file[:3, 3] = centre
+    placed[:3, 3] = centre + k * M[:3, 3]
+
+    def drawn(name):
+        return [np.array(s.get_transform()) for s in b.viewer.layers(name)]
+    assert all(np.allclose(T, placed, atol=1e-6) for T in drawn("moved"))
+    assert all(np.allclose(T, at_file, atol=1e-6) for T in drawn("still"))
+    untick.update({"transformed##placedmoved", "transformed##placedstill"})
+    polyscope.show(1)
+    assert all(np.allclose(T, at_file, atol=1e-6) for T in drawn("moved") + drawn("still"))
 
 
 def test_a_primitive_is_an_overlay_until_unticked(tmp_path):
