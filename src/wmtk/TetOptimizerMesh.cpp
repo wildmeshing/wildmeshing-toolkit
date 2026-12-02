@@ -2938,8 +2938,8 @@ bool TetOptimizerMesh::collapse_leaves_long_edge(size_t v1_id, size_t v2_id) con
     const auto target = [&](size_t v) {
         return m_coarsen_mode ? coarsen_target_length(v) : m_params.l * VA[v].m_sizing_scalar;
     };
-    // v1 goes; v2 stays where it is, with the smaller sizing of the two (collapse_edge_after).
-    const double t2 = m_coarsen_mode ? target(v2_id) : std::min(target(v1_id), target(v2_id));
+    // v1 goes; v2 stays where it is, with its own sizing (collapse_edge_after).
+    const double t2 = target(v2_id);
     const Vector3d& p2 = VA[v2_id].m_posf;
     for (const size_t u : get_one_ring_vids_for_vertex(v1_id)) {
         if (u == v1_id || u == v2_id) continue;

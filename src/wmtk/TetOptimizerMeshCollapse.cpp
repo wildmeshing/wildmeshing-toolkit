@@ -525,8 +525,11 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
     // vertex attr
     round(loc);
     VA[v2_id].m_is_on_surface = VA.at(v1_id).m_is_on_surface || VA.at(v2_id).m_is_on_surface;
-    VA[v2_id].m_sizing_scalar =
-        std::min(VA.at(v1_id).m_sizing_scalar, VA.at(v2_id).m_sizing_scalar);
+    // v2 keeps its own sizing scalar. The scalars sample a field over space, and v2 stays where
+    // it is, so the field there is still v2's value. The min of the two, the rule until
+    // 2026-12, wrote v1's value at v2's position: each split/collapse cycle moved a small value
+    // one edge outward and nothing raised it again, so the refined region grew to the domain
+    // walls.
     VA[v2_id].m_order = std::max(VA.at(v1_id).m_order, VA.at(v2_id).m_order);
 
     // no need to update on_bbox_faces
