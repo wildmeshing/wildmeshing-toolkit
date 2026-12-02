@@ -1878,7 +1878,7 @@ public:
 
     /**
      * @brief Reject any collapse that violates the substructure link condition, and remember the
-     * survivor's sizing for sizing_collapse_min = false.
+     * survivor's sizing for sizing_collapse_min = true.
      *
      * The base applies the link condition only when both endpoints already sit on a tracked
      * surface or the bbox, which is the right rule for tetwild and simwild but not here: the
@@ -2275,8 +2275,8 @@ public:
     static constexpr double kFlatThreshold = 1e-3;
     /// The flattest face in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
-    /// The collapse survivor's own sizing scalar, recorded in collapse_edge_before() and put back
-    /// in collapse_edge_after() when sizing_collapse_min is false; see that key.
+    /// The collapse survivor's sizing scalar when sizing_collapse_min is true (the smaller of the
+    /// two), recorded in collapse_edge_before() and written in collapse_edge_after(); see that key.
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_survivor_sizing;
     /**
      * @brief The link of the collapsed edge, captured in collapse_before_vertex(): the only

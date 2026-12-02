@@ -205,8 +205,8 @@ struct Parameters : public wmtk::OptimizerParameters
     /// "energy_decrease", whose "surface" face term 2D has not.
     std::string label_cleanup = "one_sided_at_target";
     /// What a collapse's surviving vertex keeps as its sizing scalar. true (the default): the
-    /// smaller of the two, which is the shared engine's rule -- refinement then never relaxes
-    /// behind a travelling front. false: the survivor's own.
+    /// smaller of the two, written by the offset -- refinement then never relaxes behind a
+    /// travelling front. false: the survivor's own, which is the shared engine's rule.
     bool sizing_collapse_min = true;
     /// 3D: the medium outside the band and the input complex is plastic during the loop -- its
     /// AMIPS term against a rest shape stamped before every operation group and smoothing block.

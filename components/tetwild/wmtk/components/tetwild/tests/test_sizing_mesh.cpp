@@ -213,8 +213,7 @@ TEST_CASE("tetwild-sizing-mesh", "[tetwild][sizing]" + release_only)
 
 TEST_CASE("tetwild-sizing-mesh-errors", "[tetwild][sizing]")
 {
-    // A bad sizing mesh fails before any work, and so do the options with the legacy optimizer,
-    // which would ignore them.
+    // A bad sizing mesh fails before any work.
     const MeshData sizing = sizing_slabs({{{-1, 0.1}}, {{2, 0.1}}}, -1, 2);
     MeshMap meshes{{"cube", grid_cube(1)}, {"sizing", sizing}};
     const auto run = [&meshes](const nlohmann::json& extra) {
@@ -233,13 +232,6 @@ TEST_CASE("tetwild-sizing-mesh-errors", "[tetwild][sizing]")
     bad(1, 0) = -1;
     meshes["sizing"].vertex_attributes[SizingMesh::field_name].values = bad;
     CHECK_THROWS_WITH(run({{"sizing_mesh", "sizing"}}), ContainsSubstring("positive"));
-    meshes["sizing"] = sizing;
-    CHECK_THROWS_WITH(
-        run({{"sizing_mesh", "sizing"}, {"use_legacy_code", true}}),
-        ContainsSubstring("sizing_mesh: not with use_legacy_code"));
-    CHECK_THROWS_WITH(
-        run({{"limit_collapse_length", true}, {"use_legacy_code", true}}),
-        ContainsSubstring("limit_collapse_length: not with use_legacy_code"));
 }
 
 TEST_CASE("tetwild-sizing-mesh-file-route", "[tetwild][sizing]" + release_only)

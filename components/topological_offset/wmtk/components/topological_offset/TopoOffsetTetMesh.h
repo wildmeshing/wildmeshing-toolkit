@@ -2617,7 +2617,7 @@ public:
 
     /**
      * @brief Reject any collapse that violates the substructure link condition, remember the
-     * survivor's sizing for sizing_collapse_min = false, and cache the energy rule's before-half.
+     * survivor's sizing for sizing_collapse_min = true, and cache the energy rule's before-half.
      *
      * The base applies the link condition only when both endpoints already sit on a tracked
      * surface or the bbox; the offset region is a thin shell, so a collapse with one endpoint in
@@ -3025,8 +3025,8 @@ public:
     static constexpr double kFlatThreshold = 1e-3;
     /// The flattest tet in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
-    /// The collapse survivor's own sizing scalar, recorded in collapse_edge_before() and put back
-    /// in collapse_edge_after() when sizing_collapse_min is false; see that key.
+    /// The collapse survivor's sizing scalar when sizing_collapse_min is true (the smaller of the
+    /// two), recorded in collapse_edge_before() and written in collapse_edge_after(); see that key.
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_survivor_sizing;
     /// The collapse energy rule's before half (collapse_before_vertex()), compared by
     /// collapse_after_connectivity(). The cells a collapse changes are v1's ring (removed, or

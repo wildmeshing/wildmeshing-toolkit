@@ -1819,7 +1819,7 @@ bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
     }
     // The energy rule has run by now, inside the base's call above (collapse_after_connectivity(),
     // which says why there); a collapse that reaches this line has passed it.
-    if (!m_offset_params.sizing_collapse_min) { // see collapse_edge_before()
+    if (m_offset_params.sizing_collapse_min) { // see collapse_edge_before()
         m_vertex_attribute[v2_id].m_sizing_scalar = m_collapse_survivor_sizing.local();
     }
     return true;
@@ -1832,11 +1832,15 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!TetOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    // The survivor's own sizing scalar, for sizing_collapse_min = false: the base collapse
-    // overwrites it with the min of the two, and collapse_edge_after() puts it back.
+    // The survivor's sizing scalar for sizing_collapse_min = true, the smaller of the two: the
+    // base collapse keeps the survivor's own, and collapse_edge_after() writes this one.
     // collapse_cache is the base's, filled by the call above; v2 survives.
-    m_collapse_survivor_sizing.local() =
-        m_vertex_attribute[collapse_cache.local().v2_id].m_sizing_scalar;
+    if (m_offset_params.sizing_collapse_min) {
+        const auto& cc = collapse_cache.local();
+        m_collapse_survivor_sizing.local() = std::min(
+            m_vertex_attribute[cc.v1_id].m_sizing_scalar,
+            m_vertex_attribute[cc.v2_id].m_sizing_scalar);
+    }
     // the region sides' excess at the two ends before (collapse_edge_after())
     {
         const auto& cc = collapse_cache.local();
