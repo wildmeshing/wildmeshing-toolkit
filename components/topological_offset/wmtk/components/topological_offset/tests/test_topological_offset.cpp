@@ -13657,8 +13657,10 @@ TEST_CASE("label-growth-keeps-held-contact-3d", "[offset][3d]")
     CHECK(n_held > 0);
 }
 
-TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]")
+TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]" + release_only)
 {
+    // Release only: about 1,000 s on Windows Debug in CI (20-60 s elsewhere), past ctest's 1500 s
+    // timeout on most runs (2026-12-01).
     // The level set out of reach on a held surface's patch (check_held_patches_reachable(),
     // 2026-11-26): box a (x, y, z in [-0.25, 0.25]) offset outward, with region s one cube thick
     // against a's face x = 0.25 (x in [0.25, 0.5]). s's boundary off a is one patch, its far face
