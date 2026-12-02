@@ -233,24 +233,26 @@ std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_conn
 <tr class="memitem:aeb7267abf813ce048b1ad26df58da4b1" id="r_aeb7267abf813ce048b1ad26df58da4b1"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#aeb7267abf813ce048b1ad26df58da4b1">find_holes</a> (const std::vector&lt; CellTag &gt; &amp;tag_in) const</td></tr>
 <tr class="memdesc:aeb7267abf813ce048b1ad26df58da4b1"><td class="mdescLeft">&#160;</td><td class="mdescRight">Find all regions that do not contain the tags from <code>tag_in</code>.  <br /></td></tr>
 <tr class="separator:aeb7267abf813ce048b1ad26df58da4b1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aadf56d07a66ff20c8850df5554d438f5" id="r_aadf56d07a66ff20c8850df5554d438f5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#aadf56d07a66ff20c8850df5554d438f5">compute_tag_boundary</a> (const CellTag &amp;tag, MatrixXd &amp;V, MatrixXi &amp;E) const</td></tr>
-<tr class="memdesc:aadf56d07a66ff20c8850df5554d438f5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Compute the boundary of a tag.  <br /></td></tr>
-<tr class="separator:aadf56d07a66ff20c8850df5554d438f5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1df75be9788512a92e9f141dde127a57" id="r_a1df75be9788512a92e9f141dde127a57"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a1df75be9788512a92e9f141dde127a57">keep_largest_connected_component</a> (const std::vector&lt; CellTag &gt; &amp;lcc_tags, const size_t n_lcc=1)</td></tr>
 <tr class="memdesc:a1df75be9788512a92e9f141dde127a57"><td class="mdescLeft">&#160;</td><td class="mdescRight">Keep only the largest connected component for each of the distinct tag_0 values, and engulf all other components.  <br /></td></tr>
 <tr class="separator:a1df75be9788512a92e9f141dde127a57"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aac70c6aae5f0a9aa5efdde655394c56f" id="r_aac70c6aae5f0a9aa5efdde655394c56f"><td class="memItemLeft" align="right" valign="top"><a id="aac70c6aae5f0a9aa5efdde655394c56f" name="aac70c6aae5f0a9aa5efdde655394c56f"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>fill_holes_topo</b> (const std::vector&lt; CellTag &gt; &amp;fill_holes_tags, double threshold=std::numeric_limits&lt; double &gt;::infinity())</td></tr>
 <tr class="separator:aac70c6aae5f0a9aa5efdde655394c56f"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9fee874b0b9c1b9a39402ead8a981fb6" id="r_a9fee874b0b9c1b9a39402ead8a981fb6"><td class="memItemLeft" align="right" valign="top"><a id="a9fee874b0b9c1b9a39402ead8a981fb6" name="a9fee874b0b9c1b9a39402ead8a981fb6"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>seal_connected_components</b> (const std::vector&lt; CellTag &gt; &amp;tag_sets, const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;components)</td></tr>
-<tr class="separator:a9fee874b0b9c1b9a39402ead8a981fb6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a093c2b8da916df75473039c368434542" id="r_a093c2b8da916df75473039c368434542"><td class="memItemLeft" align="right" valign="top"><a id="a093c2b8da916df75473039c368434542" name="a093c2b8da916df75473039c368434542"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>seal_connected_components</b> (const std::vector&lt; CellTag &gt; &amp;tag_sets, const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;components, const std::string &amp;op, const CellTag &amp;removed={})</td></tr>
+<tr class="memdesc:a093c2b8da916df75473039c368434542"><td class="mdescLeft">&#160;</td><td class="mdescRight">As <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a1387c9898c5ebc4d9f3a0873b5c4ace0">SimWildMesh::seal_connected_components</a>, with triangles for tets. <br /></td></tr>
+<tr class="separator:a093c2b8da916df75473039c368434542"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a47054ba959bccbe07f17686b3d8cb8ac" id="r_a47054ba959bccbe07f17686b3d8cb8ac"><td class="memItemLeft" align="right" valign="top"><a id="a47054ba959bccbe07f17686b3d8cb8ac" name="a47054ba959bccbe07f17686b3d8cb8ac"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>march_labels</b> (const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;domain, const std::vector&lt; std::vector&lt; size_t &gt; &gt; &amp;labels, const std::vector&lt; CellTag &gt; &amp;label_tags, const std::function&lt; bool(size_t, size_t)&gt; &amp;in_region, const CellTag &amp;removed, const std::function&lt; double(size_t, size_t)&gt; &amp;field, std::vector&lt; char &gt; &amp;filled, std::vector&lt; CellTag &gt; &amp;tags_before, const std::string &amp;op)</td></tr>
+<tr class="memdesc:a47054ba959bccbe07f17686b3d8cb8ac"><td class="mdescLeft">&#160;</td><td class="mdescRight">As <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a1ad8daa5a5c59a97c7c412d40b03f1a0">SimWildMesh::march_labels</a>, with triangles for tets. <br /></td></tr>
+<tr class="separator:a47054ba959bccbe07f17686b3d8cb8ac"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abe6b94c0c28155929eabb605eb3ab3b8" id="r_abe6b94c0c28155929eabb605eb3ab3b8"><td class="memItemLeft" align="right" valign="top"><a id="abe6b94c0c28155929eabb605eb3ab3b8" name="abe6b94c0c28155929eabb605eb3ab3b8"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>tight_seal_topo</b> (const std::vector&lt; std::vector&lt; CellTag &gt; &gt; &amp;tight_seal_tag_sets, double threshold=std::numeric_limits&lt; double &gt;::infinity())</td></tr>
 <tr class="separator:abe6b94c0c28155929eabb605eb3ab3b8"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a99ccb2036cfb77644ce3dbc53edb1902" id="r_a99ccb2036cfb77644ce3dbc53edb1902"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a99ccb2036cfb77644ce3dbc53edb1902">tight_seal_geom</a> (const ExprPtr &amp;input_selection, const std::vector&lt; ExprPtr &gt; &amp;fill_selections, const std::vector&lt; CellTag &gt; &amp;fill_tags, double distance, double trace_rel_tol=0.001, int64_t min_regions=2, bool sanity=false)</td></tr>
-<tr class="memdesc:a99ccb2036cfb77644ce3dbc53edb1902"><td class="mdescLeft">&#160;</td><td class="mdescRight">Geometric tight seal: closes the region R, the faces <code>input_selection</code> holds for, and fills the gaps found with the colors <code>fill_selections</code> define.  <br /></td></tr>
-<tr class="separator:a99ccb2036cfb77644ce3dbc53edb1902"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aaf36f254e6b4f5883ad0d7ce06a87089" id="r_aaf36f254e6b4f5883ad0d7ce06a87089"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#aaf36f254e6b4f5883ad0d7ce06a87089">tight_seal_geom</a> (const std::vector&lt; ExprPtr &gt; &amp;fill_selections, const std::vector&lt; CellTag &gt; &amp;fill_tags, double distance, double trace_rel_tol=0.001, int64_t min_regions=2, bool sanity=false)</td></tr>
+<tr class="memdesc:aaf36f254e6b4f5883ad0d7ce06a87089"><td class="mdescLeft">&#160;</td><td class="mdescRight">Geometric tight seal: closes the region R, the union of the colors <code>fill_selections</code> define (the faces one of them holds for), and fills the gaps found with those colors.  <br /></td></tr>
+<tr class="separator:aaf36f254e6b4f5883ad0d7ce06a87089"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5dc655ff30a7fb347ccf821f2bcc7ae4" id="r_a5dc655ff30a7fb347ccf821f2bcc7ae4"><td class="memItemLeft" align="right" valign="top"><a id="a5dc655ff30a7fb347ccf821f2bcc7ae4" name="a5dc655ff30a7fb347ccf821f2bcc7ae4"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>resolve_overlaps</b> (const std::vector&lt; std::array&lt; ExprPtr, 2 &gt; &gt; &amp;intersecting_tags)</td></tr>
 <tr class="separator:a5dc655ff30a7fb347ccf821f2bcc7ae4"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1104,10 +1106,10 @@ Private Member Functions</h2></td></tr>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>tight_seal_cells_on_boundary</b> (const std::vector&lt; size_t &gt; &amp;fids) const</td></tr>
 <tr class="memdesc:a0735af0d4236ae0eb4658fe4f733e8ca"><td class="mdescLeft">&#160;</td><td class="mdescRight">How many of <code>fids</code> have a vertex on the mesh's boundary, an edge with no face beyond it. <br /></td></tr>
 <tr class="separator:a0735af0d4236ae0eb4658fe4f733e8ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a905447af467fb3d27f16fb712c080920" id="r_a905447af467fb3d27f16fb712c080920"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a905447af467fb3d27f16fb712c080920">tight_seal_fill</a> (const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;components, const std::vector&lt; std::vector&lt; size_t &gt; &gt; &amp;components_colors, const std::vector&lt; CellTag &gt; &amp;fill_tags, const std::vector&lt; SimpleBVH::BVH &gt; &amp;color_bvhs, std::vector&lt; char &gt; &amp;filled, std::vector&lt; CellTag &gt; &amp;tags_before)</td></tr>
-<tr class="separator:a905447af467fb3d27f16fb712c080920"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:adcc6b0e3b7d6aec00ca3d16b8ec34f4b" id="r_adcc6b0e3b7d6aec00ca3d16b8ec34f4b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#adcc6b0e3b7d6aec00ca3d16b8ec34f4b">tight_seal_topology_check</a> (const std::vector&lt; char &gt; &amp;filled, const std::vector&lt; CellTag &gt; &amp;tags_before) const</td></tr>
-<tr class="separator:adcc6b0e3b7d6aec00ca3d16b8ec34f4b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a361149dcc0748421acaf7e07ace2f895" id="r_a361149dcc0748421acaf7e07ace2f895"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a361149dcc0748421acaf7e07ace2f895">tight_seal_fill</a> (const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;components, const std::vector&lt; std::vector&lt; size_t &gt; &gt; &amp;components_colors, const std::vector&lt; CellTag &gt; &amp;fill_tags, const std::function&lt; double(size_t, size_t)&gt; &amp;field, std::vector&lt; char &gt; &amp;filled, std::vector&lt; CellTag &gt; &amp;tags_before, const std::string &amp;op)</td></tr>
+<tr class="separator:a361149dcc0748421acaf7e07ace2f895"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5f69825f5ab1b3d6284bd0bba773b1f7" id="r_a5f69825f5ab1b3d6284bd0bba773b1f7"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a5f69825f5ab1b3d6284bd0bba773b1f7">tight_seal_topology_check</a> (const std::vector&lt; char &gt; &amp;filled, const std::vector&lt; CellTag &gt; &amp;tags_before, const std::string &amp;op) const</td></tr>
+<tr class="separator:a5f69825f5ab1b3d6284bd0bba773b1f7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a29c34b05fa233a06db5ff6b2a9e2de71" id="r_a29c34b05fa233a06db5ff6b2a9e2de71"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1tri_1_1_sim_wild_mesh_tri.html#a29c34b05fa233a06db5ff6b2a9e2de71">tight_seal_geom_sanity</a> (const std::vector&lt; CellTag &gt; &amp;fill_tags, const std::function&lt; int(size_t)&gt; &amp;color_of, const std::vector&lt; char &gt; &amp;filled) const</td></tr>
 <tr class="separator:a29c34b05fa233a06db5ff6b2a9e2de71"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
@@ -1295,50 +1297,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div><div class="memdoc">
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html">wmtk::TriOptimizerMesh</a>.</p>
-
-</div>
-</div>
-<a id="aadf56d07a66ff20c8850df5554d438f5" name="aadf56d07a66ff20c8850df5554d438f5"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aadf56d07a66ff20c8850df5554d438f5">&#9670;&#160;</a></span>compute_tag_boundary()</h2>
-
-<div class="memitem">
-<div class="memproto">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::simwild::tri::SimWildMeshTri::compute_tag_boundary </td>
-          <td>(</td>
-          <td class="paramtype">const CellTag &amp;&#160;</td>
-          <td class="paramname"><em>tag</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">MatrixXd &amp;&#160;</td>
-          <td class="paramname"><em>V</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">MatrixXi &amp;&#160;</td>
-          <td class="paramname"><em>E</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td> const</td>
-        </tr>
-      </table>
-</div><div class="memdoc">
-
-<p>Compute the boundary of a tag. </p>
-<dl class="params"><dt>Parameters</dt><dd>
-  <table class="params">
-    <tr><td class="paramname">tag</td><td>A set of tags that must be present in a triangle for being considered as tagged. </td></tr>
-    <tr><td class="paramname">V</td><td>Vertices of the tag boundary. </td></tr>
-    <tr><td class="paramname">E</td><td>Edges of the tag boundary. </td></tr>
-  </table>
-  </dd>
-</dl>
 
 </div>
 </div>
@@ -2077,8 +2035,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
-<a id="a905447af467fb3d27f16fb712c080920" name="a905447af467fb3d27f16fb712c080920"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a905447af467fb3d27f16fb712c080920">&#9670;&#160;</a></span>tight_seal_fill()</h2>
+<a id="a361149dcc0748421acaf7e07ace2f895" name="a361149dcc0748421acaf7e07ace2f895"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a361149dcc0748421acaf7e07ace2f895">&#9670;&#160;</a></span>tight_seal_fill()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -2107,8 +2065,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
         <tr>
           <td class="paramkey"></td>
           <td></td>
-          <td class="paramtype">const std::vector&lt; SimpleBVH::BVH &gt; &amp;&#160;</td>
-          <td class="paramname"><em>color_bvhs</em>, </td>
+          <td class="paramtype">const std::function&lt; double(size_t, size_t)&gt; &amp;&#160;</td>
+          <td class="paramname"><em>field</em>, </td>
         </tr>
         <tr>
           <td class="paramkey"></td>
@@ -2120,7 +2078,13 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">std::vector&lt; CellTag &gt; &amp;&#160;</td>
-          <td class="paramname"><em>tags_before</em>&#160;</td>
+          <td class="paramname"><em>tags_before</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::string &amp;&#160;</td>
+          <td class="paramname"><em>op</em>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -2134,12 +2098,12 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
   </tr>
 </table>
 </div><div class="memdoc">
-<p>tight_seal_geom's fill of <code>components</code>, in 2D: as <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#ac7b4179c6b7fa358e28be0e6a02c2a7c">SimWildMesh::tight_seal_fill</a>, with faces for tets. </p>
+<p>The fill of tight_seal_geom and seal_connected_components, in 2D: as <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a34570c84fd84a2cf9f2339e8507c11b0">SimWildMesh::tight_seal_fill</a>, with faces for tets. </p>
 
 </div>
 </div>
-<a id="a99ccb2036cfb77644ce3dbc53edb1902" name="a99ccb2036cfb77644ce3dbc53edb1902"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a99ccb2036cfb77644ce3dbc53edb1902">&#9670;&#160;</a></span>tight_seal_geom()</h2>
+<a id="aaf36f254e6b4f5883ad0d7ce06a87089" name="aaf36f254e6b4f5883ad0d7ce06a87089"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aaf36f254e6b4f5883ad0d7ce06a87089">&#9670;&#160;</a></span>tight_seal_geom()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -2147,12 +2111,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
         <tr>
           <td class="memname">void wmtk::components::simwild::tri::SimWildMeshTri::tight_seal_geom </td>
           <td>(</td>
-          <td class="paramtype">const ExprPtr &amp;&#160;</td>
-          <td class="paramname"><em>input_selection</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
           <td class="paramtype">const std::vector&lt; ExprPtr &gt; &amp;&#160;</td>
           <td class="paramname"><em>fill_selections</em>, </td>
         </tr>
@@ -2194,11 +2152,11 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
       </table>
 </div><div class="memdoc">
 
-<p>Geometric tight seal: closes the region R, the faces <code>input_selection</code> holds for, and fills the gaps found with the colors <code>fill_selections</code> define. </p>
+<p>Geometric tight seal: closes the region R, the union of the colors <code>fill_selections</code> define (the faces one of them holds for), and fills the gaps found with those colors. </p>
 <p>J is the closing of R by the disk B of diameter <code>distance</code>, minus R: the part of the rest that B cannot reach. R, S and J are the tight seal v2 note's I, D and J (<a href="https://hackmd.io/@Spenbert02/HkX3vAvaGg">https://hackmd.io/@Spenbert02/HkX3vAvaGg</a>); the log says I and D. J is found in three steps.</p><ol type="1">
 <li>The dilation surface S, d(x, R) = distance/2, found on the edges that cross it (sphere traced, then bisected to the level). The mesh's boundary is no part of S, so where R + B reaches it, it acts as a wall.</li>
 <li>The vertices' labels and the marching (tight seal v2 note, section 2), with tol = trace_rel_tol x the mesh's bounding box diagonal (also the tolerance of both sphere traces). A vertex within distance/2 of R, R's own included, is IN if d(v, S) &gt;= distance/2 + tol, else OUT; the others are OUT. The faces whose vertices are all IN are marked, R's included. Each edge from an IN vertex to an OUT one is split at d(x, S) = distance/2 + tol, the labels' level (sphere traced from the IN end, then bisected), and of the faces it makes, those touching its IN end are marked and the others not; the new vertex takes no label. R's faces may thus be split. J is the marked faces outside R.</li>
-<li>The connected components of J, through edges. The colors: fill selection k (two or more) is color k; a face outside J satisfying it has that color (a face of J is no color, whatever its tags). A component borders a color if one of its faces shares an edge with a face of that color, and is filled if it borders <code>min_regions</code> colors or more (2 or more), with those it borders. The operation throws if a face of the mesh satisfies several fill selections (checked first, on the input, so that each color's distance is defined over faces no other color shares), or if a face of J has a vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary keeps J off it). Each component to fill (connected through edges, so two touching at a vertex are filled separately) is then cut along the level sets where the distances to two of its colors, linear in each of its faces, are equal, until the corners of each face share a nearest color; each face gets that color's tags, <code>fill_tags[k]</code> (as many as there are fill selections), added to its own (tight_seal_fill; tight seal v2 note, section 4.2). No topology is checked.</li>
+<li>The connected components of J, through edges. The colors: fill selection k (two or more) is color k; a face outside J satisfying it has that color (a face of J is no color, whatever its tags). A component borders a color if one of its faces shares an edge with a face of that color, and is filled if it borders <code>min_regions</code> colors or more (2 or more), with those it borders. The operation throws if a face of the mesh satisfies several fill selections (checked first, on the input, so that each color's distance is defined over faces no other color shares), or if a face of J has a vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary keeps J off it). Each component to fill (connected through edges, so two touching at a vertex are filled separately) is then cut along the level sets where the distances to two of its colors, linear in each of its faces, are equal, until the corners of each face share a nearest color; each face gets that color's tags, <code>fill_tags[k]</code> (as many as there are fill selections), added to its own (tight_seal_fill, through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about, not mended.</li>
 </ol>
 <p><code>sanity</code>: afterwards, throw if a face is inverted, a filled face holds none of the fill tag sets, or a part of the filled faces borders fewer than two colors (a concave feature of one body, filled). </p>
 
@@ -2296,8 +2254,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
-<a id="adcc6b0e3b7d6aec00ca3d16b8ec34f4b" name="adcc6b0e3b7d6aec00ca3d16b8ec34f4b"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#adcc6b0e3b7d6aec00ca3d16b8ec34f4b">&#9670;&#160;</a></span>tight_seal_topology_check()</h2>
+<a id="a5f69825f5ab1b3d6284bd0bba773b1f7" name="a5f69825f5ab1b3d6284bd0bba773b1f7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5f69825f5ab1b3d6284bd0bba773b1f7">&#9670;&#160;</a></span>tight_seal_topology_check()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -2315,7 +2273,13 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const std::vector&lt; CellTag &gt; &amp;&#160;</td>
-          <td class="paramname"><em>tags_before</em>&#160;</td>
+          <td class="paramname"><em>tags_before</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::string &amp;&#160;</td>
+          <td class="paramname"><em>op</em>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -2329,7 +2293,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
   </tr>
 </table>
 </div><div class="memdoc">
-<p>tight_seal_geom's topology check, as <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a282b2d9f562efc40126aa2abe1df2741">SimWildMesh::tight_seal_topology_check</a>, with faces for tets and edges for faces (components through edges). </p>
+<p>The topology check after tight_seal_fill, as <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a32a35a3ca97b0241640b5bd1829692b4">SimWildMesh::tight_seal_topology_check</a>, with faces for tets and edges for faces (components through edges). </p>
 
 </div>
 </div>
