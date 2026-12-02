@@ -395,12 +395,12 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     imgui = pytest.importorskip("polyscope.imgui")
     small, buttons = imgui.SmallButton, []
     monkeypatch.setattr(imgui, "SmallButton", lambda label: (
-        buttons.append(label), small(label))[1] or label in ("remove##removeb", "log##loga"))
+        buttons.append(label), small(label))[1] or label in ("x##removeb", "log##loga"))
     collapse, folds = imgui.SetNextWindowCollapsed, []
     monkeypatch.setattr(imgui, "SetNextWindowCollapsed", lambda *a: (
         folds.append(a[0]), collapse(*a))[1])
     gui.run_window(b, "mock")  # every stage folded
-    assert {"run##runa", "log##loga", "remove##removea"} <= set(buttons)
+    assert {"run##runa", "log##loga", "x##removea"} <= set(buttons)
     assert [s["name"] for s in b.pipeline.stages] == ["a"]
     assert b.log_stage == "a" and False in folds  # "log" unfolds the log window
     # Unfolded, a stage removed from its line draws nothing more.

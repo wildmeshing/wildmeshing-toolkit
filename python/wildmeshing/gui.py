@@ -24,7 +24,7 @@ history recorded: of the last stage with history_output set. A new stage goes la
 stage chosen: between it and the next, which then reads the new one. "^" and "v" on a stage's
 line move it one place: a stage that read the one before it -- its input, its envelope -- reads
 the one before it where it lands, so in a chain the two swap places in it; other references
-stay, and a move that would leave one reading a stage below is refused. "remove" takes a stage
+stay, and a move that would leave one reading a stage below is refused. "x" takes a stage
 out the same way: the one after it, if it read it, reads what it read; one any other reference
 reads is refused. The first stage reads the inputs: it stays first, and nothing goes above it;
 it is removed only when nothing reads it. A component stage calls one
@@ -45,7 +45,7 @@ options", folded, lists the others -- a filter, each with its default, its doc a
 reference to an earlier stage's output mesh, report value or option. "save checkpoint" on a
 stage writes the result it shows, then and there, to the .msh named beside it (the stage's name
 at first), asking before it overwrites one; the pipeline file is not changed. "run", "log", "^",
-"v" and "remove" sit on a stage's line, folded or not. "run" runs the pipeline through that stage in a background
+"v" and "x" (remove) sit on a stage's line, folded or not. "run" runs the pipeline through that stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
 shown alone. Each component runs in a process of its own: a crash fails only its stage, and
@@ -1875,7 +1875,7 @@ class Gui:
                                 " inputs and stays first.")
             psim.EndDisabled()
         psim.SameLine()
-        removed = psim.SmallButton(f"remove##remove{name}") and self._try(self.remove, name)
+        removed = psim.SmallButton(f"x##remove{name}") and self._try(self.remove, name)
         if not expanded:
             return
         if not removed:
