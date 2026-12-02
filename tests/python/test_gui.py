@@ -411,6 +411,83 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     assert not b.message.startswith("window error")
 
 
+def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch):
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    b.add_stage("offset", "topological_offset")
+    eps = {"from": "mesh", "option": "eps"}
+    b.set_option("offset", "envelope_size", eps)  # not the chain: it stays
+
+    def order():
+        return [s["name"] for s in b.pipeline.stages]
+
+    def reads(name):
+        """The stage its input's mesh and its envelope come from."""
+        options = b.stage(name)["options"]
+        mesh = options["input"][0] if isinstance(options["input"], list) else options["input"]
+        return mesh["from"], options.get("envelope", {}).get("from")
+    assert reads("fix") == ("mesh", "mesh") and reads("offset") == ("fix", "fix")
+
+    # In between: after fix, before offset, which reads it instead.
+    b.add_stage("seal", "simwild", after="fix")
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # One place up: the two swap places in the chain.
+    b.status = {"fix": "run", "seal": "run", "offset": "run"}
+    b.move_stage("offset", up=True)
+    assert order() == ["mesh", "fix", "offset", "seal"]
+    assert reads("offset") == ("fix", "fix") and reads("seal") == ("offset", "offset")
+    assert b.stage("offset")["options"]["envelope_size"] == eps
+    assert b.status == {"fix": "run", "seal": "edited", "offset": "edited"}
+    b.move_stage("offset", up=False)
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # A reference that is not the stage before it stays; each of input and envelope apart.
+    b.set_option("seal", "input", [{"from": "mesh", "output": "mesh"}])
+    b.move_stage("seal", up=True)
+    assert order() == ["mesh", "seal", "fix", "offset"]
+    assert reads("seal") == ("mesh", "mesh")  # its envelope read fix, the stage before it
+    assert reads("fix") == ("seal", "seal") and reads("offset") == ("fix", "fix")
+
+    # The first stage stays first; a move leaving a reference to a stage below is refused.
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("seal", up=True)
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("mesh", up=False)
+    with pytest.raises(ValueError, match="last"):
+        b.move_stage("offset", up=False)
+    b.set_option("offset", "envelope_size", {"from": "fix", "option": "eps"})
+    stages = [dict(s, options=dict(s["options"])) for s in b.pipeline.stages]
+    with pytest.raises(ValueError, match="offset reads fix, which would be below it"):
+        b.move_stage("offset", up=True)
+    assert b.pipeline.stages == stages
+
+    # The window: "^" on a stage's line; "add stage" after the stage chosen, then after the one
+    # just added.
+    imgui = pytest.importorskip("polyscope.imgui")
+    small, button, combo = imgui.SmallButton, imgui.Button, imgui.Combo
+    clicks = {"^##upfix", "add stage"}
+    monkeypatch.setattr(imgui, "SmallButton", lambda label: (
+        small(label), label in clicks and not clicks.discard(label))[1])
+    monkeypatch.setattr(imgui, "Button", lambda label: (
+        button(label), label in clicks and not clicks.discard(label))[1])
+    chosen = ["seal"]  # once: then the window keeps what it has
+    monkeypatch.setattr(imgui, "Combo", lambda label, k, items: (
+        (True, items.index(chosen.pop())) if label == "after##new" and chosen
+        else combo(label, k, items)))
+    b.new.update(name="smooth", kind=pipeline.components().index("simwild"))
+    gui.run_window(b, "mock")
+    assert order() == ["mesh", "fix", "seal", "smooth", "offset"]
+    # seal read mesh, the stage before it: it reads fix now
+    assert reads("fix") == ("mesh", "mesh") and reads("seal") == ("fix", "fix")
+    assert reads("smooth") == ("seal", "seal") and reads("offset") == ("smooth", "smooth")
+    assert b.new["after"] == "smooth"  # the next one goes after it
+
+
 def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkeypatch):
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     box(tmp_path)

@@ -20,7 +20,12 @@ stages in run order, each with where its last result came from (memory, cache, s
 "edited" once it or a stage it reads has changed since, or "failed". A new stage is named
 <n>_<component> until typed over, and reads the stage before it: its input that stage's mesh, its
 envelope that stage's envelope; the first stage reads the inputs. A tracking stage reads the last
-history recorded: of the last stage with history_output set. A component stage calls one
+history recorded: of the last stage with history_output set. A new stage goes last, or "after" a
+stage chosen: between it and the next, which then reads the new one. "^" and "v" on a stage's
+line move it one place: a stage that read the one before it -- its input, its envelope -- reads
+the one before it where it lands, so in a chain the two swap places in it; other references
+stay, and a move that would leave one reading a stage below is refused. The first stage reads
+the inputs: it stays first, and nothing goes above it. A component stage calls one
 component -- the compiled module's, and the PolyFEM operations (laplacian_smoothing,
 minimum_separation, polyfem_sim) when it is built with WMTK_WITH_POLYFEM -- on options edited as
 the component's spec types them (pipeline.spec: the spec the compiled module holds, so the fields
@@ -37,8 +42,8 @@ options", folded, lists the others -- a filter, each with its default, its doc a
 "+" to set it; EXPERIMENTAL_ and DEBUG_ ones in a group of their own. "ref" turns a value into a
 reference to an earlier stage's output mesh, report value or option. "save checkpoint" on a
 stage writes the result it shows, then and there, to the .msh named beside it (the stage's name
-at first), asking before it overwrites one; the pipeline file is not changed. "run", "log" and
-"remove" sit on a stage's line, folded or not. "run" runs the pipeline through that stage in a background
+at first), asking before it overwrites one; the pipeline file is not changed. "run", "log", "^",
+"v" and "remove" sit on a stage's line, folded or not. "run" runs the pipeline through that stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
 shown alone. Each component runs in a process of its own: a crash fails only its stage, and
@@ -539,16 +544,68 @@ class Gui:
         check_name(name, self.names())
         self.pipeline.inputs[name] = file
 
-    def add_stage(self, name, component):
-        """Append a stage calling `component`: its required options at their defaults, then its
-        references to what it most likely reads (_chained)."""
+    def add_stage(self, name, component, after=None):
+        """Add a stage calling `component`: its required options at their defaults, then its
+        references to what it most likely reads (_chained). Appended; or right after the stage
+        `after`, between it and the stage that followed it, which reads the new one instead
+        (_reorder)."""
         check_name(name, self.names())
+        stages = self.pipeline.stages
+        at = len(stages) if after is None else \
+            next(i for i, s in enumerate(stages) if s["name"] == after) + 1
         rules, required, _ = self.spec(component)
         options = {k: _new(rules, f"/{k}") for k in required}
-        options.update(self._chained(component))
-        self.pipeline.stages.append({"name": name, "component": component, "options": options})
+        options.update(self._chained(component, stages[:at]))
+        stage = {"name": name, "component": component, "options": options}
+        self._reorder(lambda new: new.insert(at, stage))
 
-    def _chained(self, component):
+    def move_stage(self, name, up):
+        """Move the stage `name` one place up or down, past its neighbour; in a chain the two
+        swap places in it (_reorder). The first stage reads the inputs: it stays first, and
+        nothing goes above it."""
+        stages = self.pipeline.stages
+        i = next(k for k, s in enumerate(stages) if s["name"] == name)
+        j = i - 1 if up else i + 1
+        if min(i, j) == 0:
+            raise ValueError(f"{stages[0]['name']} reads the inputs: it stays first")
+        if j == len(stages):
+            raise ValueError(f"{name} is the last stage")
+        self._reorder(lambda new: new.insert(j, new.pop(i)))
+
+    def _reorder(self, change):
+        """Apply `change` to a copy of the stage list, then rechain: a stage that read the stage
+        before it -- its `input` and `envelope`, each, what _chained() gave where it was --
+        reads the stage before it where it is now (what _chained() gives there). Other
+        references stay. Refused (ValueError), the stages left as they were, when a reference
+        would then read a stage below its reader. A rechained stage and its readers are
+        edited."""
+        stages = self.pipeline.stages
+        was = {s["name"]: self._chained(s["component"], stages[:i]) for i, s in enumerate(stages)}
+        new = list(stages)
+        change(new)
+        rechained = []
+        for i, s in enumerate(new):
+            if s["name"] not in was:  # the stage added, chained where it is
+                continue
+            now = self._chained(s["component"], new[:i])
+            keys = [k for k in ("input", "envelope")
+                    if s["options"].get(k) == was[s["name"]].get(k) != now.get(k)]
+            if keys:
+                options = {k: v for k, v in s["options"].items() if k not in keys}
+                options.update({k: now[k] for k in keys if k in now})
+                new[i] = {**s, "options": options}
+                rechained.append(s["name"])
+        above = set(self.pipeline.inputs)
+        for s in new:
+            below = [r["from"] for r in _refs(s["options"]) if r["from"] not in above]
+            if below:
+                raise ValueError(f"{s['name']} reads {below[0]}, which would be below it")
+            above.add(s["name"])
+        stages[:] = new
+        for name in rechained:
+            self._edited(name)
+
+    def _chained(self, component, above=None):
         """A new stage reads the stage before it -- the last one that returns a mesh, or has not
         run yet: a tracking run returns none -- its `input` that stage's mesh, its `envelope`
         that stage's envelope (unless it ran and returned none). With no stage before it, its
@@ -556,10 +613,12 @@ class Gui:
         the last one otherwise. Only a required `input` is chained: an optional one means
         something else (tracking's: the surface a history starts from). A required `history`
         (tracking's) is the history of the last stage that records one, its history_output set;
-        with none, add_stage() leaves it at its default."""
+        with none, add_stage() leaves it at its default. `above`: the stages before it, all of
+        them by default."""
         rules, required, _ = self.spec(component)
         results = self.pipeline.results
-        before = next((s["name"] for s in reversed(self.pipeline.stages) if s["name"] not in
+        above = self.pipeline.stages if above is None else above
+        before = next((s["name"] for s in reversed(above) if s["name"] not in
                        results or "mesh" in results[s["name"]]["outputs"]), None)
         inputs = list(self.pipeline.inputs)
         out = {}
@@ -580,7 +639,7 @@ class Gui:
         result = results.get(before)
         if "/envelope" in rules and before and (result is None or "envelope" in result["outputs"]):
             out["envelope"] = {"from": before, "output": "envelope"}
-        recorder = next((s["name"] for s in reversed(self.pipeline.stages)
+        recorder = next((s["name"] for s in reversed(above)
                          if s.get("options", {}).get("history_output")), None)
         if "history" in required and recorder:
             out["history"] = {"from": recorder, "report": "history"}
@@ -1794,6 +1853,17 @@ class Gui:
             self.log_stage, self.unfold_log = name, True
         if psim.IsItemHovered():
             psim.SetTooltip("Show this stage's log in the log window.")
+        last = len(self.pipeline.stages) - 1
+        for label, up, stuck in (("^", True, i <= 1), ("v", False, i in (0, last))):
+            psim.SameLine()
+            psim.BeginDisabled(stuck)
+            if psim.SmallButton(f"{label}##{'up' if up else 'down'}{name}"):
+                self._try(self.move_stage, name, up)
+            if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+                psim.SetTooltip(f"Move this stage {'up' if up else 'down'} one place: in a chain"
+                                " it swaps places\nwith its neighbour. The first stage reads the"
+                                " inputs and stays first.")
+            psim.EndDisabled()
         psim.SameLine()
         removed = psim.SmallButton(f"remove##remove{name}") and self._try(self.remove, name)
         if not expanded:
@@ -1824,7 +1894,9 @@ class Gui:
         psim.TreePop()
 
     def _add(self):
-        """The row adding a stage: its component, its name (<n>_<component> until typed over)."""
+        """The row adding a stage: its component, its name (<n>_<component> until typed over),
+        the stage it goes after -- the last one, until another is chosen; then the one just
+        added, so that stages added one after another follow each other."""
         psim = self.psim
         kinds = components()
         _, self.new["kind"] = psim.Combo("new stage", self.new["kind"], kinds)
@@ -1833,8 +1905,17 @@ class Gui:
             self.new["name"] = default
         self.new["default"] = default
         _, self.new["name"] = psim.InputText("name##new", self.new["name"])
-        if psim.Button("add stage"):
-            self._try(self.add_stage, self.new["name"], kinds[self.new["kind"]])
+        names = [s["name"] for s in self.pipeline.stages]
+        after = None
+        if names:
+            k = names.index(self.new["after"]) if self.new.get("after") in names \
+                else len(names) - 1
+            _, k = psim.Combo("after##new", k, names)
+            after = names[k] if k < len(names) - 1 else None  # the last: appended
+            self.new["after"] = after
+        if psim.Button("add stage") and self._try(self.add_stage, self.new["name"],
+                                                  kinds[self.new["kind"]], after):
+            self.new["after"] = self.new["name"] if after else None
 
     def panel(self):
         """Every frame: the windows (_panel). An exception drawing them becomes the message, its
