@@ -721,7 +721,7 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>sphere_trace_tol</b
 <tr class="memdesc:aa952c0cae097a895f9a186d3e50a38af"><td class="mdescLeft">&#160;</td><td class="mdescRight">The trace's tolerance at D: sphere_trace_target_rel_tol x D. <br /></td></tr>
 <tr class="separator:aa952c0cae097a895f9a186d3e50a38af"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a48395070b59acd96aceca50e4c7bb0d5" id="r_a48395070b59acd96aceca50e4c7bb0d5"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a48395070b59acd96aceca50e4c7bb0d5">collapse_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a48395070b59acd96aceca50e4c7bb0d5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Reject any collapse that violates the substructure link condition, remember the survivor's sizing for sizing_collapse_min = false, and cache the energy rule's before-half.  <br /></td></tr>
+<tr class="memdesc:a48395070b59acd96aceca50e4c7bb0d5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Reject any collapse that violates the substructure link condition, remember the survivor's sizing for sizing_collapse_min = true, and cache the energy rule's before-half.  <br /></td></tr>
 <tr class="separator:a48395070b59acd96aceca50e4c7bb0d5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac41e9e8ef834ea603cf06f7e6790be01" id="r_ac41e9e8ef834ea603cf06f7e6790be01"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac41e9e8ef834ea603cf06f7e6790be01">collapse_edge_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:ac41e9e8ef834ea603cf06f7e6790be01"><td class="mdescLeft">&#160;</td><td class="mdescRight">The coarsening bar, the sizing restore and the rest re-stamp, after the base accepted.  <br /></td></tr>
@@ -4650,7 +4650,7 @@ simplex has an empty input set" (a front face has no labels). </p>
 </table>
 </div><div class="memdoc">
 
-<p>Reject any collapse that violates the substructure link condition, remember the survivor's sizing for sizing_collapse_min = false, and cache the energy rule's before-half. </p>
+<p>Reject any collapse that violates the substructure link condition, remember the survivor's sizing for sizing_collapse_min = true, and cache the energy rule's before-half. </p>
 <p>The base applies the link condition only when both endpoints already sit on a tracked surface or the bbox; the offset region is a thin shell, so a collapse with one endpoint in the interior can still pinch its two sides together. The offset asks unconditionally. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96">wmtk::TetOptimizerMesh</a>.</p>
@@ -10948,7 +10948,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The collapse survivor's own sizing scalar, recorded in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a48395070b59acd96aceca50e4c7bb0d5" title="Reject any collapse that violates the substructure link condition, remember the survivor&#39;s sizing for...">collapse_edge_before()</a> and put back in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac41e9e8ef834ea603cf06f7e6790be01" title="The coarsening bar, the sizing restore and the rest re-stamp, after the base accepted.">collapse_edge_after()</a> when sizing_collapse_min is false; see that key. </p>
+<p>The collapse survivor's sizing scalar when sizing_collapse_min is true (the smaller of the two), recorded in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a48395070b59acd96aceca50e4c7bb0d5" title="Reject any collapse that violates the substructure link condition, remember the survivor&#39;s sizing for...">collapse_edge_before()</a> and written in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac41e9e8ef834ea603cf06f7e6790be01" title="The coarsening bar, the sizing restore and the rest re-stamp, after the base accepted.">collapse_edge_after()</a>; see that key. </p>
 
 </div>
 </div>

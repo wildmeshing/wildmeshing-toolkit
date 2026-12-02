@@ -2,19 +2,19 @@
   "views": {
     "input": {
       "cells": 841,
-      "bytes": 10851
+      "bytes": 10848
     },
     "output": {
-      "cells": 577,
-      "bytes": 8941
+      "cells": 494,
+      "bytes": 7665
     }
   },
   "report": {
     "#iterations": 2,
-    "#t": 577,
-    "#v": 329,
+    "#t": 494,
+    "#v": 286,
     "all_rounded": true,
-    "avg_energy": 2.2531855175104463,
+    "avg_energy": 2.2481222136816585,
     "coarsen_accepted": 0,
     "coarsen_f_after": 0,
     "coarsen_f_before": 0,
@@ -28,7 +28,7 @@
     "hausdorff_vertex": -1.0,
     "hausdorff_vertex_mean": -1.0,
     "length": 2.2668352970989445,
-    "max_energy": 3.635634856915395,
+    "max_energy": 4.424381570827327,
     "sizing_mesh": true,
     "threads": 0
   }

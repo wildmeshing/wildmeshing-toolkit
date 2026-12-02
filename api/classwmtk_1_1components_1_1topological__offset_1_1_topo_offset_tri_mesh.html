@@ -519,7 +519,7 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>sphere_trace_tol</b
 <tr class="memdesc:a1c466c614e1174a612217e83ff1d1827"><td class="mdescLeft">&#160;</td><td class="mdescRight">The trace's tolerance at D: sphere_trace_target_rel_tol x D. <br /></td></tr>
 <tr class="separator:a1c466c614e1174a612217e83ff1d1827"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aeb3cf3ddec458e5b7b78947d7d0d34a4" id="r_aeb3cf3ddec458e5b7b78947d7d0d34a4"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aeb3cf3ddec458e5b7b78947d7d0d34a4">collapse_edge_before</a> (const <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:aeb3cf3ddec458e5b7b78947d7d0d34a4"><td class="mdescLeft">&#160;</td><td class="mdescRight">Reject any collapse that violates the substructure link condition, and remember the survivor's sizing for sizing_collapse_min = false.  <br /></td></tr>
+<tr class="memdesc:aeb3cf3ddec458e5b7b78947d7d0d34a4"><td class="mdescLeft">&#160;</td><td class="mdescRight">Reject any collapse that violates the substructure link condition, and remember the survivor's sizing for sizing_collapse_min = true.  <br /></td></tr>
 <tr class="separator:aeb3cf3ddec458e5b7b78947d7d0d34a4"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad14f55277b15130248b370fc7bfeab09" id="r_ad14f55277b15130248b370fc7bfeab09"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad14f55277b15130248b370fc7bfeab09">collapse_edge_after</a> (const <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:ad14f55277b15130248b370fc7bfeab09"><td class="mdescLeft">&#160;</td><td class="mdescRight">THE ENERGY RULE for a collapse (see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ac99e0d8a13a6b57235199cb399b33ed8" title="THE per-face energy E(t), read from the mesh as it is – the face&#39;s corners and its label,...">tri_energy()</a>), on the real mesh once the connectivity is committed, then the base's after-hook, the coarsening bar and the sizing restore. A refusal returns false, which the engine rolls back.  <br /></td></tr>
@@ -3287,7 +3287,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </table>
 </div><div class="memdoc">
 
-<p>Reject any collapse that violates the substructure link condition, and remember the survivor's sizing for sizing_collapse_min = false. </p>
+<p>Reject any collapse that violates the substructure link condition, and remember the survivor's sizing for sizing_collapse_min = true. </p>
 <p>The base applies the link condition only when both endpoints already sit on a tracked surface or the bbox, which is the right rule for tetwild and simwild but not here: the offset region is a thin band, and a collapse with only one endpoint on the boundary can still pinch its two sides together and make the region non-manifold. The offset asks unconditionally. The energy rule's before-half is taken in collapse_before_vertex(). As in 3D. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tri_mesh.html#af004507051c4f5cf2c0c515baf366372">wmtk::TriMesh</a>.</p>
@@ -8335,7 +8335,7 @@ false) - amips_before) plus <a class="el" href="classwmtk_1_1components_1_1topol
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The collapse survivor's own sizing scalar, recorded in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aeb3cf3ddec458e5b7b78947d7d0d34a4" title="Reject any collapse that violates the substructure link condition, and remember the survivor&#39;s sizing...">collapse_edge_before()</a> and put back in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad14f55277b15130248b370fc7bfeab09" title="THE ENERGY RULE for a collapse (see tri_energy()), on the real mesh once the connectivity is committe...">collapse_edge_after()</a> when sizing_collapse_min is false; see that key. </p>
+<p>The collapse survivor's sizing scalar when sizing_collapse_min is true (the smaller of the two), recorded in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aeb3cf3ddec458e5b7b78947d7d0d34a4" title="Reject any collapse that violates the substructure link condition, and remember the survivor&#39;s sizing...">collapse_edge_before()</a> and written in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad14f55277b15130248b370fc7bfeab09" title="THE ENERGY RULE for a collapse (see tri_energy()), on the real mesh once the connectivity is committe...">collapse_edge_after()</a>; see that key. </p>
 
 </div>
 </div>
