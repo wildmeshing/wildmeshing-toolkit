@@ -251,6 +251,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_history</b> ()</
 <tr class="memitem:a485a9fe1ebee4ddb303bef4ca2d07fa4" id="r_a485a9fe1ebee4ddb303bef4ca2d07fa4"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html">history::TrackedCurveRecorder</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_mesh.html#a485a9fe1ebee4ddb303bef4ca2d07fa4">start_curve_history</a> (std::function&lt; Eigen::Vector3d(size_t)&gt; position)</td></tr>
 <tr class="memdesc:a485a9fe1ebee4ddb303bef4ca2d07fa4"><td class="mdescLeft">&#160;</td><td class="mdescRight">Record every change to the tracked curves from now on (see <a class="el" href="_tracked_recorder_8hpp_source.html">wmtk/history/TrackedRecorder.hpp</a>).  <br /></td></tr>
 <tr class="separator:a485a9fe1ebee4ddb303bef4ca2d07fa4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6dcfa959675562dfbc3a3f3cd8a8b50c" id="r_a6dcfa959675562dfbc3a3f3cd8a8b50c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_mesh.html#a6dcfa959675562dfbc3a3f3cd8a8b50c">history_record_moves</a> (const std::vector&lt; size_t &gt; &amp;vids)</td></tr>
+<tr class="separator:a6dcfa959675562dfbc3a3f3cd8a8b50c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad5e95f8cfd998b86edcc260c460cabf1" id="r_ad5e95f8cfd998b86edcc260c460cabf1"><td class="memItemLeft" align="right" valign="top"><a id="ad5e95f8cfd998b86edcc260c460cabf1" name="ad5e95f8cfd998b86edcc260c460cabf1"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_curve_history</b> ()</td></tr>
 <tr class="memdesc:ad5e95f8cfd998b86edcc260c460cabf1"><td class="mdescLeft">&#160;</td><td class="mdescRight">Stop recording curves. The recorder keeps what it has. <br /></td></tr>
@@ -1410,6 +1412,25 @@ static <a class="el" href="structwmtk_1_1_tri_mesh_1_1_slot_usage.html">SlotUsag
 </div><div class="memdoc">
 <p>Generate a vector of Tuples from global vertex index and <b>local</b> edge index </p><dl class="section note"><dt>Note</dt><dd>Each vertex generate <a class="el" href="classwmtk_1_1_tri_mesh_1_1_tuple.html">Tuple</a> that has the smallest fid to be among incident triangles'. Local vid to be in the same order as thier indices in the m_conn_tris. Local eid assigned counter clockwise as in the ilustrated example </dd></dl>
 <dl class="section return"><dt>Returns</dt><dd>vector of Tuples refering to each vertex </dd></dl>
+
+</div>
+</div>
+<a id="a6dcfa959675562dfbc3a3f3cd8a8b50c" name="a6dcfa959675562dfbc3a3f3cd8a8b50c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6dcfa959675562dfbc3a3f3cd8a8b50c">&#9670;&#160;</a></span>history_record_moves()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void TriMesh::history_record_moves </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Vertices <code>vids</code> moved outside any operation (a rounding sweep, say): the curve history being recorded takes their new positions as a move (of those on the curves whose position or low part changed). </p>
 
 </div>
 </div>

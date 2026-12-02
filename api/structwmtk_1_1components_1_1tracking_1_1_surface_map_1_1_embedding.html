@@ -88,6 +88,11 @@ std::vector&lt; std::array&lt; Eigen::Vector3d, 3 &gt; &gt;&#160;</td><td class=
 <tr class="memitem:ab34448bb991c014343630d1c199af82e" id="r_ab34448bb991c014343630d1c199af82e"><td class="memItemLeft" align="right" valign="top"><a id="ab34448bb991c014343630d1c199af82e" name="ab34448bb991c014343630d1c199af82e"></a>
 std::vector&lt; std::array&lt; Eigen::Vector3d, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>after</b></td></tr>
 <tr class="separator:ab34448bb991c014343630d1c199af82e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a672fe4b5f3f1eca7ddd2c058f6e7311c" id="r_a672fe4b5f3f1eca7ddd2c058f6e7311c"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::array&lt; Eigen::Vector3d, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_embedding.html#a672fe4b5f3f1eca7ddd2c058f6e7311c">before_lo</a></td></tr>
+<tr class="separator:a672fe4b5f3f1eca7ddd2c058f6e7311c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abe4a7b8de13121470eae584e62f26add" id="r_abe4a7b8de13121470eae584e62f26add"><td class="memItemLeft" align="right" valign="top"><a id="abe4a7b8de13121470eae584e62f26add" name="abe4a7b8de13121470eae584e62f26add"></a>
+std::vector&lt; std::array&lt; Eigen::Vector3d, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>after_lo</b></td></tr>
+<tr class="separator:abe4a7b8de13121470eae584e62f26add"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abccf3ab6564067c1d75618c085d07901" id="r_abccf3ab6564067c1d75618c085d07901"><td class="memItemLeft" align="right" valign="top"><a id="abccf3ab6564067c1d75618c085d07901" name="abccf3ab6564067c1d75618c085d07901"></a>
 std::vector&lt; std::vector&lt; uint64_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>to_after</b></td></tr>
 <tr class="separator:abccf3ab6564067c1d75618c085d07901"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -97,7 +102,23 @@ std::vector&lt; std::vector&lt; uint64_t &gt; &gt;&#160;</td><td class="memItemR
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>An embed: the faces before and after, each with its corners in space and the faces of the other side it lies on. A point keeps its place in space. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a672fe4b5f3f1eca7ddd2c058f6e7311c" name="a672fe4b5f3f1eca7ddd2c058f6e7311c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a672fe4b5f3f1eca7ddd2c058f6e7311c">&#9670;&#160;</a></span>before_lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::array&lt;Eigen::Vector3d, 3&gt; &gt; wmtk::components::tracking::SurfaceMap::Embedding::before_lo</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low parts of the corners (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>): a corner is before + before_lo in double-double. Empty when every low part is zero. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="_surface_map_8hpp_source.html">SurfaceMap.hpp</a></li>
 </ul>
 </div><!-- contents -->

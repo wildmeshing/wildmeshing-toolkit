@@ -130,8 +130,8 @@ static <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_tracking.html
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-static-methods" name="pri-static-methods"></a>
 Static Private Member Functions</h2></td></tr>
-<tr class="memitem:ac266f0acd997a55e99a773473a26f698" id="r_ac266f0acd997a55e99a773473a26f698"><td class="memItemLeft" align="right" valign="top">static <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_tracking.html#ac266f0acd997a55e99a773473a26f698">by_vertices</a> (const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tracking_1_1_naming.html">Naming</a> &amp;naming, const std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt; &amp;faces, const std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt; &amp;face_of, const std::array&lt; uint64_t, 3 &gt; &amp;vertices, const Eigen::Vector3d &amp;bary)</td></tr>
-<tr class="separator:ac266f0acd997a55e99a773473a26f698"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6060d24d6d8443c2f018932787e67582" id="r_a6060d24d6d8443c2f018932787e67582"><td class="memItemLeft" align="right" valign="top">static <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_tracking.html#a6060d24d6d8443c2f018932787e67582">by_vertices</a> (const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tracking_1_1_naming.html">Naming</a> &amp;naming, const std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt; &amp;faces, const std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt; &amp;face_of, const std::array&lt; uint64_t, 3 &gt; &amp;vertices, const Eigen::Vector3d &amp;bary, const Eigen::Vector3d &amp;lo)</td></tr>
+<tr class="separator:a6060d24d6d8443c2f018932787e67582"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1d5a4766dd50500d03bb04ffbb32669d" id="r_a1d5a4766dd50500d03bb04ffbb32669d"><td class="memItemLeft" align="right" valign="top"><a id="a1d5a4766dd50500d03bb04ffbb32669d" name="a1d5a4766dd50500d03bb04ffbb32669d"></a>
 static std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>faces_by_corners</b> (const std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt; &amp;faces, const std::vector&lt; uint8_t &gt; &amp;alive)</td></tr>
 <tr class="memdesc:a1d5a4766dd50500d03bb04ffbb32669d"><td class="mdescLeft">&#160;</td><td class="mdescRight">The live faces by their sorted corners. <br /></td></tr>
@@ -161,8 +161,8 @@ std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt;&#160;</td><td class=
 <div class="textblock"><p>The map between an application's input and its output, read from the tracking file the application wrote (its history_output option), in the terms its files use. </p>
 <p>Built from the history alone; see <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html" title="The map between the first and the last state of a SurfaceHistory.">SurfaceMap</a> for how. A point that cannot be mapped &ndash; an input triangle the application dropped, a tracked face the output does not have &ndash; comes back with no face (kNoId), and the warnings of the call count it. Mapping never changes the object: several threads may map through one at once. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
-<a id="ac266f0acd997a55e99a773473a26f698" name="ac266f0acd997a55e99a773473a26f698"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#ac266f0acd997a55e99a773473a26f698">&#9670;&#160;</a></span>by_vertices()</h2>
+<a id="a6060d24d6d8443c2f018932787e67582" name="a6060d24d6d8443c2f018932787e67582"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6060d24d6d8443c2f018932787e67582">&#9670;&#160;</a></span>by_vertices()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -198,7 +198,13 @@ std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt;&#160;</td><td class=
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
-          <td class="paramname"><em>bary</em>&#160;</td>
+          <td class="paramname"><em>bary</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>lo</em>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -212,7 +218,7 @@ std::map&lt; std::array&lt; uint64_t, 3 &gt;, uint64_t &gt;&#160;</td><td class=
   </tr>
 </table>
 </div><div class="memdoc">
-<p>A point named by vertices, as a point of <code>faces</code>: the live face with those corners, the coordinates in its corner order. No face if none has them. </p>
+<p>A point named by vertices, as a point of <code>faces</code>: the live face with those corners, the coordinates and their low parts (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">SurfacePoint::lo</a>) in its corner order. No face if none has them. </p>
 
 </div>
 </div>

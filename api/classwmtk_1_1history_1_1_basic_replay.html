@@ -112,6 +112,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>apply_all</b> (const 
 <tr class="memitem:ac85e5aa926dc6926a058bcf0de1f9892" id="r_ac85e5aa926dc6926a058bcf0de1f9892"><td class="memItemLeft" align="right" valign="top"><a id="ac85e5aa926dc6926a058bcf0de1f9892" name="ac85e5aa926dc6926a058bcf0de1f9892"></a>
 const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>vertices</b> () const</td></tr>
 <tr class="separator:ac85e5aa926dc6926a058bcf0de1f9892"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a492d06c6a0c76a54dba3411fe6f6ccef" id="r_a492d06c6a0c76a54dba3411fe6f6ccef"><td class="memItemLeft" align="right" valign="top">const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1history_1_1_basic_replay.html#a492d06c6a0c76a54dba3411fe6f6ccef">vertices_lo</a> () const</td></tr>
+<tr class="separator:a492d06c6a0c76a54dba3411fe6f6ccef"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9a29274dc709e8f8e41200661697fe3c" id="r_a9a29274dc709e8f8e41200661697fe3c"><td class="memItemLeft" align="right" valign="top"><a id="a9a29274dc709e8f8e41200661697fe3c" name="a9a29274dc709e8f8e41200661697fe3c"></a>
 const std::vector&lt; uint8_t &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>vertex_alive</b> () const</td></tr>
 <tr class="separator:a9a29274dc709e8f8e41200661697fe3c"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -196,6 +198,9 @@ Private Attributes</h2></td></tr>
 <tr class="memitem:ac4f2d74679ba8831ffbbfc0f000aa455" id="r_ac4f2d74679ba8831ffbbfc0f000aa455"><td class="memItemLeft" align="right" valign="top"><a id="ac4f2d74679ba8831ffbbfc0f000aa455" name="ac4f2d74679ba8831ffbbfc0f000aa455"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_vertices</b></td></tr>
 <tr class="separator:ac4f2d74679ba8831ffbbfc0f000aa455"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab264092f5fc064c885dc67cd376522d5" id="r_ab264092f5fc064c885dc67cd376522d5"><td class="memItemLeft" align="right" valign="top"><a id="ab264092f5fc064c885dc67cd376522d5" name="ab264092f5fc064c885dc67cd376522d5"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_vertices_lo</b></td></tr>
+<tr class="separator:ab264092f5fc064c885dc67cd376522d5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a05ef097242549936eee8b0f42feb52a2" id="r_a05ef097242549936eee8b0f42feb52a2"><td class="memItemLeft" align="right" valign="top"><a id="a05ef097242549936eee8b0f42feb52a2" name="a05ef097242549936eee8b0f42feb52a2"></a>
 std::vector&lt; uint8_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_vertex_alive</b></td></tr>
 <tr class="separator:a05ef097242549936eee8b0f42feb52a2"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -243,6 +248,34 @@ template&lt;int N&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Retires each of <code>vs</code> that has no face left &ndash; and, on a curve, carries no feature point &ndash; with its features. </p>
+
+</div>
+</div>
+<a id="a492d06c6a0c76a54dba3411fe6f6ccef" name="a492d06c6a0c76a54dba3411fe6f6ccef"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a492d06c6a0c76a54dba3411fe6f6ccef">&#9670;&#160;</a></span>vertices_lo()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;int N&gt; </div>
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const std::vector&lt; Eigen::Vector3d &gt; &amp; <a class="el" href="classwmtk_1_1history_1_1_basic_replay.html">wmtk::history::BasicReplay</a>&lt; N &gt;::vertices_lo </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The low part of each position (<a class="el" href="structwmtk_1_1history_1_1_history.html#ad55d6da0aec3b44d8c6ea67ca115bbb7">History::vertices_lo</a>): the position is vertices()[v] + <a class="el" href="classwmtk_1_1history_1_1_basic_replay.html#a492d06c6a0c76a54dba3411fe6f6ccef">vertices_lo()</a>[v] in double-double. Zero where the history recorded none. </p>
 
 </div>
 </div>

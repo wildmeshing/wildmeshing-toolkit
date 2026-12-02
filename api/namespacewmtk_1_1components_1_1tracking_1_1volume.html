@@ -210,6 +210,9 @@ std::optional&lt; <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_
 template&lt;typename Accept &gt; </td></tr>
 <tr class="memitem:a4c92405cd78e8e37bd79622ddad3c0b3"><td class="memTemplItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_location.html">Location</a> &gt;&#160;</td><td class="memTemplItemRight" valign="bottom"><b>locate_in</b> (const Tets &amp;T, const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;X, const Eigen::Vector3d &amp;p, const Accept &amp;accept)</td></tr>
 <tr class="separator:a4c92405cd78e8e37bd79622ddad3c0b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aff1b3770120db7bc58667a425176a406" id="r_aff1b3770120db7bc58667a425176a406"><td class="memTemplParams" colspan="2">template&lt;typename Accept &gt; </td></tr>
+<tr class="memitem:aff1b3770120db7bc58667a425176a406"><td class="memTemplItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_location.html">Location</a> &gt;&#160;</td><td class="memTemplItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#aff1b3770120db7bc58667a425176a406">locate_in_dd</a> (const Tets &amp;T, const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;X, const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;XL, const Eigen::Vector3d &amp;p, const Eigen::Vector3d &amp;pl, const Accept &amp;accept)</td></tr>
+<tr class="separator:aff1b3770120db7bc58667a425176a406"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>The combinatorics of a volume map's local maps: patches of tets on the vertices of one operation (VolumeEdit's local ids, and virtual vertices past them).</p>
@@ -520,6 +523,61 @@ template&lt;typename Accept &gt; </td></tr>
       </table>
 </div><div class="memdoc">
 <p>A centre every patch sees all its faces from, as far from the face planes as can be (the farther, the better conditioned the radial map); checked exactly. Nothing if none. </p>
+
+</div>
+</div>
+<a id="aff1b3770120db7bc58667a425176a406" name="aff1b3770120db7bc58667a425176a406"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aff1b3770120db7bc58667a425176a406">&#9670;&#160;</a></span>locate_in_dd()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;typename Accept &gt; </div>
+      <table class="memname">
+        <tr>
+          <td class="memname">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_location.html">Location</a> &gt; wmtk::components::tracking::volume::locate_in_dd </td>
+          <td>(</td>
+          <td class="paramtype">const Tets &amp;&#160;</td>
+          <td class="paramname"><em>T</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;&#160;</td>
+          <td class="paramname"><em>X</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;&#160;</td>
+          <td class="paramname"><em>XL</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>p</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>pl</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Accept &amp;&#160;</td>
+          <td class="paramname"><em>accept</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>locate_in in double-double: positions X + XL (their low parts, <a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>) and the point p + pl. A tet that is flat or turned over once its corners are rounded to doubles &ndash; a sliver an insertion leaves &ndash; is positive here, and the tets do not overlap: a point is in one. The tet holding p, among those <code>accept</code> takes, with p's coordinates in it (rounded, clamped to it); else, of those whose box holds p (grown by 1e-9 of its size), the one p is least far out of, with its smallest coordinate before clamping; nothing for a point that is not a number, or out of them all. </p>
 
 </div>
 </div>

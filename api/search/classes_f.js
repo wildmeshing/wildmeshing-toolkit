@@ -9,11 +9,13 @@ var searchData=
   ['passstats_6',['PassStats',['../structwmtk_1_1_execute_pass_1_1_pass_stats.html',1,'wmtk::ExecutePass']]],
   ['patchmetric_7',['PatchMetric',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_patch_metric.html',1,'wmtk::components::prismatic_mesh::quality::native']]],
   ['plan_8',['Plan',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_conforming_refiner_1_1_plan.html',1,'wmtk::components::prismatic_mesh::quality::native::ConformingRefiner']]],
-  ['pointcloud_9',['PointCloud',['../structwmtk_1_1_point_cloud.html',1,'wmtk']]],
-  ['pointtags_10',['PointTags',['../structwmtk_1_1io_1_1_point_tags.html',1,'wmtk::io']]],
-  ['positioninfocache_11',['positioninfocache',['../structwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing_1_1_position_info_cache.html',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing::PositionInfoCache'],['../structwmtk_1_1components_1_1shortest__edge__collapse_1_1_shortest_edge_collapse_1_1_position_info_cache.html',1,'wmtk::components::shortest_edge_collapse::ShortestEdgeCollapse::PositionInfoCache']]],
-  ['prismaticmeshinput_12',['PrismaticMeshInput',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prismatic_mesh_input.html',1,'wmtk::components::prismatic_mesh']]],
-  ['prismdominantmesh_13',['PrismDominantMesh',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_dominant_mesh.html',1,'wmtk::components::prismatic_mesh']]],
-  ['prismjacobianminimum_14',['PrismJacobianMinimum',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_jacobian_minimum.html',1,'wmtk::components::prismatic_mesh']]],
-  ['prismjacobianvalue_15',['PrismJacobianValue',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_jacobian_value.html',1,'wmtk::components::prismatic_mesh']]]
+  ['point_9',['Point',['../structwmtk_1_1components_1_1tracking_1_1exact_1_1_point.html',1,'wmtk::components::tracking::exact']]],
+  ['pointcloud_10',['PointCloud',['../structwmtk_1_1_point_cloud.html',1,'wmtk']]],
+  ['pointtags_11',['PointTags',['../structwmtk_1_1io_1_1_point_tags.html',1,'wmtk::io']]],
+  ['positioninfocache_12',['positioninfocache',['../structwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing_1_1_position_info_cache.html',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing::PositionInfoCache'],['../structwmtk_1_1components_1_1shortest__edge__collapse_1_1_shortest_edge_collapse_1_1_position_info_cache.html',1,'wmtk::components::shortest_edge_collapse::ShortestEdgeCollapse::PositionInfoCache']]],
+  ['precision_13',['Precision',['../classwmtk_1_1components_1_1tracking_1_1exact_1_1_precision.html',1,'wmtk::components::tracking::exact']]],
+  ['prismaticmeshinput_14',['PrismaticMeshInput',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prismatic_mesh_input.html',1,'wmtk::components::prismatic_mesh']]],
+  ['prismdominantmesh_15',['PrismDominantMesh',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_dominant_mesh.html',1,'wmtk::components::prismatic_mesh']]],
+  ['prismjacobianminimum_16',['PrismJacobianMinimum',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_jacobian_minimum.html',1,'wmtk::components::prismatic_mesh']]],
+  ['prismjacobianvalue_17',['PrismJacobianValue',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_prism_jacobian_value.html',1,'wmtk::components::prismatic_mesh']]]
 ];

@@ -91,30 +91,30 @@ std::vector&lt; uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"
 <tr class="memitem:a6bb92dbdaaa6416bdf8f4e50187dc9d7" id="r_a6bb92dbdaaa6416bdf8f4e50187dc9d7"><td class="memItemLeft" align="right" valign="top"><a id="a6bb92dbdaaa6416bdf8f4e50187dc9d7" name="a6bb92dbdaaa6416bdf8f4e50187dc9d7"></a>
 std::vector&lt; uint8_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>forward</b></td></tr>
 <tr class="separator:a6bb92dbdaaa6416bdf8f4e50187dc9d7"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad0c8a63354b563178f917bbda86a73c8" id="r_ad0c8a63354b563178f917bbda86a73c8"><td class="memItemLeft" align="right" valign="top">std::vector&lt; double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html#ad0c8a63354b563178f917bbda86a73c8">start</a></td></tr>
-<tr class="separator:ad0c8a63354b563178f917bbda86a73c8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2f5251a78f438b69c6c3335ad6e7c796" id="r_a2f5251a78f438b69c6c3335ad6e7c796"><td class="memItemLeft" align="right" valign="top">std::vector&lt; dd &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html#a2f5251a78f438b69c6c3335ad6e7c796">start</a></td></tr>
+<tr class="separator:a2f5251a78f438b69c6c3335ad6e7c796"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a796784461ed83b229160dcbefa156eb9" id="r_a796784461ed83b229160dcbefa156eb9"><td class="memItemLeft" align="right" valign="top"><a id="a796784461ed83b229160dcbefa156eb9" name="a796784461ed83b229160dcbefa156eb9"></a>
 std::vector&lt; double &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>length</b></td></tr>
 <tr class="separator:a796784461ed83b229160dcbefa156eb9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:acc6aa04a0d153edad99b98d25efd2104" id="r_acc6aa04a0d153edad99b98d25efd2104"><td class="memItemLeft" align="right" valign="top"><a id="acc6aa04a0d153edad99b98d25efd2104" name="acc6aa04a0d153edad99b98d25efd2104"></a>
-double&#160;</td><td class="memItemRight" valign="bottom"><b>total</b> = 0</td></tr>
-<tr class="separator:acc6aa04a0d153edad99b98d25efd2104"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a914ab1045f8a19d8380980f376a994dc" id="r_a914ab1045f8a19d8380980f376a994dc"><td class="memItemLeft" align="right" valign="top"><a id="a914ab1045f8a19d8380980f376a994dc" name="a914ab1045f8a19d8380980f376a994dc"></a>
+dd&#160;</td><td class="memItemRight" valign="bottom"><b>total</b> = dd(0.)</td></tr>
+<tr class="separator:a914ab1045f8a19d8380980f376a994dc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A polyline: segments end to end, each run from its first corner to its second or back. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
-<a id="ad0c8a63354b563178f917bbda86a73c8" name="ad0c8a63354b563178f917bbda86a73c8"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#ad0c8a63354b563178f917bbda86a73c8">&#9670;&#160;</a></span>start</h2>
+<a id="a2f5251a78f438b69c6c3335ad6e7c796" name="a2f5251a78f438b69c6c3335ad6e7c796"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2f5251a78f438b69c6c3335ad6e7c796">&#9670;&#160;</a></span>start</h2>
 
 <div class="memitem">
 <div class="memproto">
       <table class="memname">
         <tr>
-          <td class="memname">std::vector&lt;double&gt; wmtk::components::tracking::CurveMap::Chain::start</td>
+          <td class="memname">std::vector&lt;dd&gt; wmtk::components::tracking::CurveMap::Chain::start</td>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The arc length at each segment's start, and each segment's length, as <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_curve_map.html#a7ff7fbe29bd0a9f22824f9308e5edc68">measure()</a> counts them. </p>
+<p>The arc length at each segment's start, and each segment's length, as <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_curve_map.html#a7ff7fbe29bd0a9f22824f9308e5edc68">measure()</a> counts them. Starts and total in double-double: a segment 1e-18 long, as an insertion leaves, then still has its own stretch of the chain. </p>
 
 </div>
 </div>

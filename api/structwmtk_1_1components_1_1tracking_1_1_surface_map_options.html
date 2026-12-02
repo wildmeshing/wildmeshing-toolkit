@@ -96,10 +96,45 @@ Scaffold&#160;</td><td class="memItemRight" valign="bottom"><b>scaffold</b> = Sc
 <tr class="memitem:a626e1d02155adb78864cbfc2f0cd5d7e" id="r_a626e1d02155adb78864cbfc2f0cd5d7e"><td class="memItemLeft" align="right" valign="top"><a id="a626e1d02155adb78864cbfc2f0cd5d7e" name="a626e1d02155adb78864cbfc2f0cd5d7e"></a>
 CollapsePatch&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_patch</b> = CollapsePatch::both_stars</td></tr>
 <tr class="separator:a626e1d02155adb78864cbfc2f0cd5d7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a40cfed946c6fcef59333d2df0082bccb" id="r_a40cfed946c6fcef59333d2df0082bccb"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a40cfed946c6fcef59333d2df0082bccb">certify</a> = true</td></tr>
+<tr class="separator:a40cfed946c6fcef59333d2df0082bccb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a74a4163088b650d7bcbe05e600bb65eb" id="r_a74a4163088b650d7bcbe05e600bb65eb"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a74a4163088b650d7bcbe05e600bb65eb">source_accuracy</a> = 0x1p-50</td></tr>
+<tr class="separator:a74a4163088b650d7bcbe05e600bb65eb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>How a <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html" title="The map between the first and the last state of a SurfaceHistory.">SurfaceMap</a> is built. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a40cfed946c6fcef59333d2df0082bccb" name="a40cfed946c6fcef59333d2df0082bccb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a40cfed946c6fcef59333d2df0082bccb">&#9670;&#160;</a></span>certify</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::SurfaceMapOptions::certify = true</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Every mapped point and every point of a mapped curve is stored precisely enough to say which point of the mesh it came from it stands for, and that is checked: the stored value is mapped back and must return to where it started, to within <code>source_accuracy</code> of that mesh's bounding box diagonal; one that does not is computed and stored more precisely (a further term, see <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">SurfacePoint::lo</a> and <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_segment.html#ac4ad1fbe587e91c07243f38d3378fa57" title="The further terms of each end, or null if neither has any.">SurfaceSegment::tail</a>) until it does. Mapping then costs about twice as much. Off: stored by the estimate alone, which can miss where the map is ill-conditioned. Off as well for a history with an embed, which maps through space and is a bijection only as far as the faces before and after it are coplanar. </p>
+
+</div>
+</div>
+<a id="a74a4163088b650d7bcbe05e600bb65eb" name="a74a4163088b650d7bcbe05e600bb65eb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a74a4163088b650d7bcbe05e600bb65eb">&#9670;&#160;</a></span>source_accuracy</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double wmtk::components::tracking::SurfaceMapOptions::source_accuracy = 0x1p-50</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>What certify checks, and what each point is kept to (with certify off as well), as a fraction of the bounding box diagonal of the mesh the points come from. An accuracy: it decides how precisely values are computed and stored, never where a point goes. Where the map is ill-conditioned &ndash; a needle of the input squeezed into a sliver of a local map's domain, a unit in the last place of a coordinate after a million of them before &ndash; the doubles of a point no longer tell its preimage to this, and the point gets a further term. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="_surface_map_8hpp_source.html">SurfaceMap.hpp</a></li>
 </ul>
 </div><!-- contents -->

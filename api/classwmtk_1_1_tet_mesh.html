@@ -258,10 +258,14 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_surface_history<
 std::shared_ptr&lt; <a class="el" href="classwmtk_1_1history_1_1_volume_recorder.html">history::VolumeRecorder</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>start_volume_history</b> (std::function&lt; Eigen::Vector3d(size_t)&gt; position)</td></tr>
 <tr class="memdesc:ae1eb7219f44bc9de899a648d92f92acb"><td class="mdescLeft">&#160;</td><td class="mdescRight">Record, alongside the surface history, the tets around every operation that changes the tracked surface (<a class="el" href="_volume_history_8hpp_source.html">wmtk/history/VolumeHistory.hpp</a>): what a map of the volume needs. The surface history must be recording; a volume history is its own choice, since it takes far more room. <code>position(v)</code> is called as <a class="el" href="classwmtk_1_1_tet_mesh.html#a73f685d1885ed401be6bb1722538ba9d" title="Record every change to the tracked surface from now on (see wmtk/history/TrackedRecorder....">start_surface_history()</a>'s is; a tet's region is its <a class="el" href="classwmtk_1_1_tet_mesh.html#ac0ea83c491ba7d0e421afb84b023cc52">tet_tags()</a>. <br /></td></tr>
 <tr class="separator:ae1eb7219f44bc9de899a648d92f92acb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa7a6e3719daf9458ddb99c047ae8b817" id="r_aa7a6e3719daf9458ddb99c047ae8b817"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#aa7a6e3719daf9458ddb99c047ae8b817">set_volume_history_low</a> (std::function&lt; Eigen::Vector3d(size_t)&gt; low)</td></tr>
+<tr class="separator:aa7a6e3719daf9458ddb99c047ae8b817"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac93ae7c85af2dc2d5ba6a01f30ca4719" id="r_ac93ae7c85af2dc2d5ba6a01f30ca4719"><td class="memItemLeft" align="right" valign="top"><a id="ac93ae7c85af2dc2d5ba6a01f30ca4719" name="ac93ae7c85af2dc2d5ba6a01f30ca4719"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_volume_history</b> ()</td></tr>
 <tr class="memdesc:ac93ae7c85af2dc2d5ba6a01f30ca4719"><td class="mdescLeft">&#160;</td><td class="mdescRight">Stop recording the volume. The recorder keeps what it has. <br /></td></tr>
 <tr class="separator:ac93ae7c85af2dc2d5ba6a01f30ca4719"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5fed517f86b854a0b8e2adaa434a6172" id="r_a5fed517f86b854a0b8e2adaa434a6172"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a5fed517f86b854a0b8e2adaa434a6172">history_record_moves</a> (const std::vector&lt; size_t &gt; &amp;vids)</td></tr>
+<tr class="separator:a5fed517f86b854a0b8e2adaa434a6172"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac0ea83c491ba7d0e421afb84b023cc52" id="r_ac0ea83c491ba7d0e421afb84b023cc52"><td class="memItemLeft" align="right" valign="top">virtual std::vector&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#ac0ea83c491ba7d0e421afb84b023cc52">tet_tags</a> (size_t tid) const</td></tr>
 <tr class="separator:ac0ea83c491ba7d0e421afb84b023cc52"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a32c0fe766ea7913648365be18030d590" id="r_a32c0fe766ea7913648365be18030d590"><td class="memItemLeft" align="right" valign="top"><a id="a32c0fe766ea7913648365be18030d590" name="a32c0fe766ea7913648365be18030d590"></a>
@@ -1973,6 +1977,25 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
+<a id="a5fed517f86b854a0b8e2adaa434a6172" name="a5fed517f86b854a0b8e2adaa434a6172"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5fed517f86b854a0b8e2adaa434a6172">&#9670;&#160;</a></span>history_record_moves()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::TetMesh::history_record_moves </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Vertices <code>vids</code> moved outside any operation (a rounding sweep, say): the surface and curve histories being recorded take their new positions as a move (of those on the complex whose position or low part changed). The volume history needs none: each of its edits holds the positions it was made at. </p>
+
+</div>
+</div>
 <a id="a0710ac8de9beae8410e2ff62ee1d83f3" name="a0710ac8de9beae8410e2ff62ee1d83f3"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a0710ac8de9beae8410e2ff62ee1d83f3">&#9670;&#160;</a></span>init() <span class="overload">[1/2]</span></h2>
 
@@ -2478,6 +2501,25 @@ false </dd></dl>
       </table>
 </div><div class="memdoc">
 <p>Brings the recorded surface in line with the tracked faces after a change outside the operations (tags re-derived, say). Returns how many faces it removed and added: 0 when nothing changed, or when not recording. </p>
+
+</div>
+</div>
+<a id="aa7a6e3719daf9458ddb99c047ae8b817" name="aa7a6e3719daf9458ddb99c047ae8b817"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa7a6e3719daf9458ddb99c047ae8b817">&#9670;&#160;</a></span>set_volume_history_low()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::TetMesh::set_volume_history_low </td>
+          <td>(</td>
+          <td class="paramtype">std::function&lt; Eigen::Vector3d(size_t)&gt;&#160;</td>
+          <td class="paramname"><em>low</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low part of each position the volume history records (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>): <code>low(v)</code> is called as <code>position(v)</code> is. Call it right after <a class="el" href="classwmtk_1_1_tet_mesh.html#ae1eb7219f44bc9de899a648d92f92acb" title="Record, alongside the surface history, the tets around every operation that changes the tracked surfa...">start_volume_history()</a>. </p>
 
 </div>
 </div>

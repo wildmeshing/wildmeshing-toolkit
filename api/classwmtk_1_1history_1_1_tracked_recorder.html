@@ -121,6 +121,8 @@ using&#160;</td><td class="memItemRight" valign="bottom"><b>Orient</b> = std::fu
 Public Member Functions</h2></td></tr>
 <tr class="memitem:aa0892580e615e41697602345d3f8cef2" id="r_aa0892580e615e41697602345d3f8cef2"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#aa0892580e615e41697602345d3f8cef2">TrackedRecorder</a> (const std::vector&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a73a60c751276e7dd5e4291a2f4c69e6c">Cell</a> &gt; &amp;faces, Positions position, <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a204fd56520f06519f7b4cad472af09dc">Orient</a> orient, const std::vector&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#afb40a74d7990343a8f5dda4f6e3ac520">MeshFeature</a> &gt; &amp;<a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a6a353218c723ed9f259b38bc3ac227ae">features</a>={})</td></tr>
 <tr class="separator:aa0892580e615e41697602345d3f8cef2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a28c2b37483af047d65ab9d6d17f114d7" id="r_a28c2b37483af047d65ab9d6d17f114d7"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a28c2b37483af047d65ab9d6d17f114d7">set_low</a> (Positions low)</td></tr>
+<tr class="separator:a28c2b37483af047d65ab9d6d17f114d7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6a353218c723ed9f259b38bc3ac227ae" id="r_a6a353218c723ed9f259b38bc3ac227ae"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#afb40a74d7990343a8f5dda4f6e3ac520">MeshFeature</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a6a353218c723ed9f259b38bc3ac227ae">features</a> () const</td></tr>
 <tr class="separator:a6a353218c723ed9f259b38bc3ac227ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a7b157f03ff7fa77da2de08fd2867967d" id="r_a7b157f03ff7fa77da2de08fd2867967d"><td class="memItemLeft" align="right" valign="top">std::vector&lt; uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html#a7b157f03ff7fa77da2de08fd2867967d">mesh_vertex_ids</a> () const</td></tr>
@@ -217,6 +219,13 @@ uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_next_face</b> =
 <tr class="memitem:a520978c872b93d81425790a6911e31f1" id="r_a520978c872b93d81425790a6911e31f1"><td class="memItemLeft" align="right" valign="top"><a id="a520978c872b93d81425790a6911e31f1" name="a520978c872b93d81425790a6911e31f1"></a>
 <a class="el" href="structwmtk_1_1history_1_1_tracked_recorder_1_1_stats.html">Stats</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_stats</b></td></tr>
 <tr class="separator:a520978c872b93d81425790a6911e31f1"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2a8d7ebf7c2a79bce0fea8d4dc24c267" id="r_a2a8d7ebf7c2a79bce0fea8d4dc24c267"><td class="memItemLeft" align="right" valign="top"><a id="a2a8d7ebf7c2a79bce0fea8d4dc24c267" name="a2a8d7ebf7c2a79bce0fea8d4dc24c267"></a>
+Positions&#160;</td><td class="memItemRight" valign="bottom"><b>m_low</b></td></tr>
+<tr class="separator:a2a8d7ebf7c2a79bce0fea8d4dc24c267"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae729bc41563ed292911714f301c094f9" id="r_ae729bc41563ed292911714f301c094f9"><td class="memItemLeft" align="right" valign="top"><a id="ae729bc41563ed292911714f301c094f9" name="ae729bc41563ed292911714f301c094f9"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_known_lo</b></td></tr>
+<tr class="memdesc:ae729bc41563ed292911714f301c094f9"><td class="mdescLeft">&#160;</td><td class="mdescRight">The low part last recorded for each vertex of the complex (with m_known). <br /></td></tr>
+<tr class="separator:ae729bc41563ed292911714f301c094f9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-static-attribs" name="pri-static-attribs"></a>
 Static Private Attributes</h2></td></tr>
@@ -375,6 +384,27 @@ template&lt;int N&gt; </div>
       </table>
 </div><div class="memdoc">
 <p>Brings the complex in line with <code>faces</code>, every tracked face of the mesh, after a change outside the operations: one replace_faces edit, if anything differs. Returns how many faces it removed and added. </p>
+
+</div>
+</div>
+<a id="a28c2b37483af047d65ab9d6d17f114d7" name="a28c2b37483af047d65ab9d6d17f114d7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a28c2b37483af047d65ab9d6d17f114d7">&#9670;&#160;</a></span>set_low()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;int N&gt; </div>
+      <table class="memname">
+        <tr>
+          <td class="memname">void <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html">wmtk::history::TrackedRecorder</a>&lt; N &gt;::set_low </td>
+          <td>(</td>
+          <td class="paramtype">Positions&#160;</td>
+          <td class="paramname"><em>low</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Where the positions have low parts (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">VertexMove::lo</a>): <code>low(v)</code> is mesh vertex v's &ndash; its exact position minus its double one, rounded &ndash; zero for a vertex whose position is a double. Sets the snapshot's (<a class="el" href="structwmtk_1_1history_1_1_history.html#ad55d6da0aec3b44d8c6ea67ca115bbb7">History::vertices_lo</a>); from then on a vertex whose low part changes is recorded as moved, as one whose double changes is. Call it right after construction, before any commit. </p>
 
 </div>
 </div>

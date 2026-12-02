@@ -94,8 +94,15 @@ std::vector&lt; std::array&lt; uint32_t, 4 &gt; &gt;&#160;</td><td class="memIte
 <tr class="separator:aecf28b23dcc109dbddb821cc55b4eeb6"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:adf5f09f244d7bdc5d073052203aed86a" id="r_adf5f09f244d7bdc5d073052203aed86a"><td class="memItemLeft" align="right" valign="top"><a id="adf5f09f244d7bdc5d073052203aed86a" name="adf5f09f244d7bdc5d073052203aed86a"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>positions_after</b> () const</td></tr>
-<tr class="memdesc:adf5f09f244d7bdc5d073052203aed86a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The positions after the operation. <br /></td></tr>
+<tr class="memdesc:adf5f09f244d7bdc5d073052203aed86a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The positions after the operation, and their low parts (all zero if none). <br /></td></tr>
 <tr class="separator:adf5f09f244d7bdc5d073052203aed86a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4a2d210ff51acafa06f019db7a939753" id="r_a4a2d210ff51acafa06f019db7a939753"><td class="memItemLeft" align="right" valign="top"><a id="a4a2d210ff51acafa06f019db7a939753" name="a4a2d210ff51acafa06f019db7a939753"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>positions_after_lo</b> () const</td></tr>
+<tr class="separator:a4a2d210ff51acafa06f019db7a939753"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8f9bc471ce8a9365c0fe3a3a4d1f683a" id="r_a8f9bc471ce8a9365c0fe3a3a4d1f683a"><td class="memItemLeft" align="right" valign="top"><a id="a8f9bc471ce8a9365c0fe3a3a4d1f683a" name="a8f9bc471ce8a9365c0fe3a3a4d1f683a"></a>
+Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>low</b> (size_t v) const</td></tr>
+<tr class="memdesc:a8f9bc471ce8a9365c0fe3a3a4d1f683a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The low part of local vertex v's position before (zero if none). <br /></td></tr>
+<tr class="separator:a8f9bc471ce8a9365c0fe3a3a4d1f683a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
@@ -114,16 +121,19 @@ uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>n_edits</b> = 0</
 <tr class="memitem:abfe671e4595cc0e15d4d0e741437265d" id="r_abfe671e4595cc0e15d4d0e741437265d"><td class="memItemLeft" align="right" valign="top"><a id="abfe671e4595cc0e15d4d0e741437265d" name="abfe671e4595cc0e15d4d0e741437265d"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>positions</b></td></tr>
 <tr class="separator:abfe671e4595cc0e15d4d0e741437265d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a658e2c5530c47c993e31799119037163" id="r_a658e2c5530c47c993e31799119037163"><td class="memItemLeft" align="right" valign="top">std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1history_1_1_volume_edit.html#a658e2c5530c47c993e31799119037163">positions_lo</a></td></tr>
+<tr class="separator:a658e2c5530c47c993e31799119037163"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9c189b3726363055e689b5ab761bef01" id="r_a9c189b3726363055e689b5ab761bef01"><td class="memItemLeft" align="right" valign="top"><a id="a9c189b3726363055e689b5ab761bef01" name="a9c189b3726363055e689b5ab761bef01"></a>
 std::vector&lt; uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>surface_before</b></td></tr>
 <tr class="separator:a9c189b3726363055e689b5ab761bef01"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad28d1c00091fb0c08135f1649781e435" id="r_ad28d1c00091fb0c08135f1649781e435"><td class="memItemLeft" align="right" valign="top"><a id="ad28d1c00091fb0c08135f1649781e435" name="ad28d1c00091fb0c08135f1649781e435"></a>
 std::vector&lt; uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>surface_after</b></td></tr>
 <tr class="separator:ad28d1c00091fb0c08135f1649781e435"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab3e40f837abed6829239bd58ead3b02a" id="r_ab3e40f837abed6829239bd58ead3b02a"><td class="memItemLeft" align="right" valign="top"><a id="ab3e40f837abed6829239bd58ead3b02a" name="ab3e40f837abed6829239bd58ead3b02a"></a>
-std::vector&lt; std::pair&lt; uint32_t, Eigen::Vector3d &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>moved</b></td></tr>
-<tr class="memdesc:ab3e40f837abed6829239bd58ead3b02a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The vertices the operation moved, and where to. <br /></td></tr>
+<tr class="memitem:ab3e40f837abed6829239bd58ead3b02a" id="r_ab3e40f837abed6829239bd58ead3b02a"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; uint32_t, Eigen::Vector3d &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1history_1_1_volume_edit.html#ab3e40f837abed6829239bd58ead3b02a">moved</a></td></tr>
 <tr class="separator:ab3e40f837abed6829239bd58ead3b02a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab5de9cc4a0e6f2482e4216c16775eff8" id="r_ab5de9cc4a0e6f2482e4216c16775eff8"><td class="memItemLeft" align="right" valign="top"><a id="ab5de9cc4a0e6f2482e4216c16775eff8" name="ab5de9cc4a0e6f2482e4216c16775eff8"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>moved_lo</b></td></tr>
+<tr class="separator:ab5de9cc4a0e6f2482e4216c16775eff8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a263d3f1a87ba970fc2a09f28e239746b" id="r_a263d3f1a87ba970fc2a09f28e239746b"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::array&lt; uint32_t, 4 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1history_1_1_volume_edit.html#a263d3f1a87ba970fc2a09f28e239746b">tets</a></td></tr>
 <tr class="separator:a263d3f1a87ba970fc2a09f28e239746b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a93d5633e8a058ccdd79dce4b1868ab94" id="r_a93d5633e8a058ccdd79dce4b1868ab94"><td class="memItemLeft" align="right" valign="top"><a id="a93d5633e8a058ccdd79dce4b1868ab94" name="a93d5633e8a058ccdd79dce4b1868ab94"></a>
@@ -148,6 +158,36 @@ std::vector&lt; uint32_t &gt;&#160;</td><td class="memItemRight" valign="bottom"
 <div class="textblock"><p>One operation that changed the tracked surface of a tet mesh, as the tets around it saw it: the tets before and after, their regions, and where their vertices were. </p>
 <p>Vertices are local to the edit, numbered from 0: a volume map follows points in space, so no vertex identity is needed from one edit to the next. The edit links to the surface history by the range of its edits the operation made, and by the surface vertex of each local vertex, so the tracked faces among the tets, and the surface map's local map of the operation, can be found there. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="ab3e40f837abed6829239bd58ead3b02a" name="ab3e40f837abed6829239bd58ead3b02a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab3e40f837abed6829239bd58ead3b02a">&#9670;&#160;</a></span>moved</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::pair&lt;uint32_t, Eigen::Vector3d&gt; &gt; wmtk::history::VolumeEdit::moved</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The vertices the operation moved, and where to; with the low parts of where to in moved_lo (empty when all zero). </p>
+
+</div>
+</div>
+<a id="a658e2c5530c47c993e31799119037163" name="a658e2c5530c47c993e31799119037163"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a658e2c5530c47c993e31799119037163">&#9670;&#160;</a></span>positions_lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;Eigen::Vector3d&gt; wmtk::history::VolumeEdit::positions_lo</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low parts of <code>positions</code> (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">VertexMove::lo</a>): a position is positions[v] + positions_lo[v] in double-double, the exact position of a vertex not rounded yet to 106 bits. Empty when all zero. </p>
+
+</div>
+</div>
 <a id="a263d3f1a87ba970fc2a09f28e239746b" name="a263d3f1a87ba970fc2a09f28e239746b"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a263d3f1a87ba970fc2a09f28e239746b">&#9670;&#160;</a></span>tets</h2>
 

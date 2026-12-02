@@ -128,6 +128,8 @@ Protected Member Functions</h2></td></tr>
 <tr class="separator:a86b859ebc0af86e5df00bfec48785d9e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa4aed3708274a6c2c3335cde89cd2d06" id="r_aa4aed3708274a6c2c3335cde89cd2d06"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aa4aed3708274a6c2c3335cde89cd2d06">round_vertex</a> (const size_t vid)=0</td></tr>
 <tr class="separator:aa4aed3708274a6c2c3335cde89cd2d06"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afb6f9b13a6884baf9fe124d4d32ae9d2" id="r_afb6f9b13a6884baf9fe124d4d32ae9d2"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#afb6f9b13a6884baf9fe124d4d32ae9d2">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids)</td></tr>
+<tr class="separator:afb6f9b13a6884baf9fe124d4d32ae9d2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pro-attribs" name="pro-attribs"></a>
 Protected Attributes</h2></td></tr>
@@ -256,6 +258,35 @@ Protected Attributes</h2></td></tr>
 <p>Try to replace this vertex's exact position with its rounded one; false if that would invert an incident cell, in which case nothing is changed. </p>
 
 <p>Implemented in <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8a9acf13f8f9e14d0f5599e28f078772">wmtk::TetOptimizerMesh</a>, and <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ab890484bc9585accbf72eaab0a3b87b1">wmtk::TriOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="afb6f9b13a6884baf9fe124d4d32ae9d2" name="afb6f9b13a6884baf9fe124d4d32ae9d2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afb6f9b13a6884baf9fe124d4d32ae9d2">&#9670;&#160;</a></span>rounded_outside_operations()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual void wmtk::RationalPositions::rounded_outside_operations </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The vertices <a class="el" href="classwmtk_1_1_rational_positions.html#aad5464639e2996486c6123967b3db937" title="Try to round every un-rounded vertex; returns the number reclaimed.">round_all_vertices()</a> rounded, outside any operation: a history being recorded takes their new positions (their low parts gone, <a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>) as a move. Nothing by default. </p>
+
+<p>Reimplemented in <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a27d0de81ffecc478280dd347eb16b0aa">wmtk::TetOptimizerMesh</a>, and <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ae24682ab11da15ef903d6453cdff6175">wmtk::TriOptimizerMesh</a>.</p>
 
 </div>
 </div>

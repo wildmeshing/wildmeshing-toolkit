@@ -133,8 +133,8 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00048" name="l00048"></a><span class="lineno">   48</span><span class="keyword">inline</span> <span class="keywordtype">double</span> determinant(<span class="keyword">const</span> std::vector&lt;V&gt;&amp; p, <span class="keyword">const</span> std::vector&lt;size_t&gt;&amp; c)</div>
 <div class="line"><a id="l00049" name="l00049"></a><span class="lineno">   49</span>{</div>
 <div class="line"><a id="l00050" name="l00050"></a><span class="lineno">   50</span>    <span class="keyword">const</span> V a = p[c[1]] - p[c[0]], b = p[c[2]] - p[c[0]], d = p[c[3]] - p[c[0]];</div>
-<div class="line"><a id="l00051" name="l00051"></a><span class="lineno">   51</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> det = a.dot(b.cross(d)), scale = std::max({a.norm(), b.norm(), d.norm()});</div>
-<div class="line"><a id="l00052" name="l00052"></a><span class="lineno">   52</span>    <span class="keywordflow">if</span> (std::abs(det) &gt; 1e-12 * scale * scale * scale) <span class="keywordflow">return</span> det;</div>
+<div class="line"><a id="l00051" name="l00051"></a><span class="lineno">   51</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">det</a> = a.dot(b.cross(d)), scale = std::max({a.norm(), b.norm(), d.norm()});</div>
+<div class="line"><a id="l00052" name="l00052"></a><span class="lineno">   52</span>    <span class="keywordflow">if</span> (std::abs(det) &gt; 1e-12 * scale * scale * scale) <span class="keywordflow">return</span> <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">det</a>;</div>
 <div class="line"><a id="l00053" name="l00053"></a><span class="lineno">   53</span>    std::array&lt;Rat, 3&gt; ar, br, dr;</div>
 <div class="line"><a id="l00054" name="l00054"></a><span class="lineno">   54</span>    <span class="keywordflow">for</span> (<span class="keywordtype">int</span> j = 0; j &lt; 3; ++j) {</div>
 <div class="line"><a id="l00055" name="l00055"></a><span class="lineno">   55</span>        ar[j] = Rat(p[c[1]][j]) - Rat(p[c[0]][j]);</div>
@@ -231,7 +231,7 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00144" name="l00144"></a><span class="lineno">  144</span>    std::vector&lt;RV&gt; v(c.v.size());</div>
 <div class="line"><a id="l00145" name="l00145"></a><span class="lineno">  145</span>    <span class="keywordflow">for</span> (<span class="keywordtype">size_t</span> i = 0; i &lt; v.size(); ++i)</div>
 <div class="line"><a id="l00146" name="l00146"></a><span class="lineno">  146</span>        <span class="keywordflow">for</span> (<span class="keywordtype">int</span> j = 0; j &lt; 3; ++j) v[i][j] = Rat(p[c.v[i]][j]);</div>
-<div class="line"><a id="l00147" name="l00147"></a><span class="lineno">  147</span>    <span class="keyword">auto</span> det = [](<span class="keyword">const</span> RV&amp; a, <span class="keyword">const</span> RV&amp; b, <span class="keyword">const</span> RV&amp; d) {</div>
+<div class="line"><a id="l00147" name="l00147"></a><span class="lineno">  147</span>    <span class="keyword">auto</span> <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">det</a> = [](<span class="keyword">const</span> RV&amp; a, <span class="keyword">const</span> RV&amp; b, <span class="keyword">const</span> RV&amp; d) {</div>
 <div class="line"><a id="l00148" name="l00148"></a><span class="lineno">  148</span>        <span class="keywordflow">return</span> a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0]) +</div>
 <div class="line"><a id="l00149" name="l00149"></a><span class="lineno">  149</span>               a[2] * (b[0] * d[1] - b[1] * d[0]);</div>
 <div class="line"><a id="l00150" name="l00150"></a><span class="lineno">  150</span>    };</div>
@@ -244,7 +244,7 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00157" name="l00157"></a><span class="lineno">  157</span>        }</div>
 <div class="line"><a id="l00158" name="l00158"></a><span class="lineno">  158</span>    };</div>
 <div class="line"><a id="l00159" name="l00159"></a><span class="lineno">  159</span>    <span class="keywordflow">if</span> (c.type == 6) {</div>
-<div class="line"><a id="l00160" name="l00160"></a><span class="lineno">  160</span>        <span class="keywordflow">for</span> (<span class="keywordtype">int</span> corner = 0; corner &lt; 3; ++corner) {</div>
+<div class="line"><a id="l00160" name="l00160"></a><span class="lineno">  160</span>        <span class="keywordflow">for</span> (<span class="keywordtype">int</span> corner = 0; <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a79bf8dc5b28c95819ff0d2bfb2888315">corner</a> &lt; 3; ++<a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a79bf8dc5b28c95819ff0d2bfb2888315">corner</a>) {</div>
 <div class="line"><a id="l00161" name="l00161"></a><span class="lineno">  161</span>            std::array&lt;Rat, 3&gt; values;</div>
 <div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span>            <span class="keywordflow">for</span> (<span class="keywordtype">int</span> sample = 0; sample &lt; 3; ++sample) {</div>
 <div class="line"><a id="l00163" name="l00163"></a><span class="lineno">  163</span>                <span class="keyword">const</span> Rat t(sample * .5);</div>
@@ -252,9 +252,9 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00165" name="l00165"></a><span class="lineno">  165</span>                <span class="keywordflow">for</span> (<span class="keywordtype">int</span> j = 0; j &lt; 3; ++j) {</div>
 <div class="line"><a id="l00166" name="l00166"></a><span class="lineno">  166</span>                    a[j] = (1 - t) * (v[1][j] - v[0][j]) + t * (v[4][j] - v[3][j]);</div>
 <div class="line"><a id="l00167" name="l00167"></a><span class="lineno">  167</span>                    b[j] = (1 - t) * (v[2][j] - v[0][j]) + t * (v[5][j] - v[3][j]);</div>
-<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>                    d[j] = v[corner + 3][j] - v[corner][j];</div>
+<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>                    d[j] = v[<a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a79bf8dc5b28c95819ff0d2bfb2888315">corner</a> + 3][j] - v[<a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a79bf8dc5b28c95819ff0d2bfb2888315">corner</a>][j];</div>
 <div class="line"><a id="l00169" name="l00169"></a><span class="lineno">  169</span>                }</div>
-<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span>                values[sample] = det(a, b, d);</div>
+<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span>                values[sample] = <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">det</a>(a, b, d);</div>
 <div class="line"><a id="l00171" name="l00171"></a><span class="lineno">  171</span>            }</div>
 <div class="line"><a id="l00172" name="l00172"></a><span class="lineno">  172</span>            add(values[0]);</div>
 <div class="line"><a id="l00173" name="l00173"></a><span class="lineno">  173</span>            add(values[2]);</div>
@@ -276,7 +276,7 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00189" name="l00189"></a><span class="lineno">  189</span>                b[j] = 2 * (w + r * cross);</div>
 <div class="line"><a id="l00190" name="l00190"></a><span class="lineno">  190</span>                d[j] = v[4][j] - center + r * s * cross;</div>
 <div class="line"><a id="l00191" name="l00191"></a><span class="lineno">  191</span>            }</div>
-<div class="line"><a id="l00192" name="l00192"></a><span class="lineno">  192</span>            add(det(a, b, d));</div>
+<div class="line"><a id="l00192" name="l00192"></a><span class="lineno">  192</span>            add(<a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">det</a>(a, b, d));</div>
 <div class="line"><a id="l00193" name="l00193"></a><span class="lineno">  193</span>        }</div>
 <div class="line"><a id="l00194" name="l00194"></a><span class="lineno">  194</span>    <span class="keywordflow">return</span> minimum.to_double() * std::sqrt(2.);</div>
 <div class="line"><a id="l00195" name="l00195"></a><span class="lineno">  195</span>}</div>
@@ -369,6 +369,8 @@ $(document).ready(function() { init_codefold(0); });
 </div>
 <div class="line"><a id="l00281" name="l00281"></a><span class="lineno">  281</span>} <span class="comment">// namespace wmtk::components::prismatic_mesh::quality::native</span></div>
 <div class="ttc" id="aclasswmtk_1_1_rational_html"><div class="ttname"><a href="classwmtk_1_1_rational.html">wmtk::Rational</a></div><div class="ttdef"><b>Definition</b> Rational.hpp:10</div></div>
+<div class="ttc" id="anamespacewmtk_1_1components_1_1tracking_1_1exact_html_a115d3871ec5f41ea269986ef3ef17193"><div class="ttname"><a href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a115d3871ec5f41ea269986ef3ef17193">wmtk::components::tracking::exact::det</a></div><div class="ttdeci">Value det(const Point &amp;a, const Point &amp;b, const Point &amp;c)</div><div class="ttdef"><b>Definition</b> segment_walk.cpp:526</div></div>
+<div class="ttc" id="anamespacewmtk_1_1components_1_1tracking_1_1exact_html_a79bf8dc5b28c95819ff0d2bfb2888315"><div class="ttname"><a href="namespacewmtk_1_1components_1_1tracking_1_1exact.html#a79bf8dc5b28c95819ff0d2bfb2888315">wmtk::components::tracking::exact::corner</a></div><div class="ttdeci">Point corner(const TriangleH &amp;t, const int k)</div><div class="ttdoc">The corner k of t.</div><div class="ttdef"><b>Definition</b> segment_walk.cpp:514</div></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_cell_html"><div class="ttname"><a href="structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_cell.html">wmtk::components::prismatic_mesh::quality::native::Cell</a></div><div class="ttdef"><b>Definition</b> native_mixed.hpp:27</div></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_mesh_html"><div class="ttname"><a href="structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_mesh.html">wmtk::components::prismatic_mesh::quality::native::Mesh</a></div><div class="ttdef"><b>Definition</b> native_mixed.hpp:252</div></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_q_html"><div class="ttname"><a href="structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1native_1_1_q.html">wmtk::components::prismatic_mesh::quality::native::Q</a></div><div class="ttdef"><b>Definition</b> native_mixed.hpp:71</div></div>

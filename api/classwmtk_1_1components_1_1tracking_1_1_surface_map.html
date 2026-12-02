@@ -97,6 +97,8 @@ Classes</h2></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_face.html">Face</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_raw.html">Raw</a></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_step.html">Step</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
@@ -111,6 +113,13 @@ Public Member Functions</h2></td></tr>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>to_output</b> (std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt; points, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings=nullptr) const</td></tr>
 <tr class="memdesc:a2cb2fe8acb5a81567cbd6993a9fc78ca"><td class="mdescLeft">&#160;</td><td class="mdescRight">Points on the first state, mapped onto the last; see to_input. <br /></td></tr>
 <tr class="separator:a2cb2fe8acb5a81567cbd6993a9fc78ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afbfece2ecf1d8a84ff4ac9b7a368b77a" id="r_afbfece2ecf1d8a84ff4ac9b7a368b77a"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#afbfece2ecf1d8a84ff4ac9b7a368b77a">curves_to_output</a> (const std::vector&lt; SurfaceCurve &gt; &amp;curves, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings=nullptr) const</td></tr>
+<tr class="memdesc:afbfece2ecf1d8a84ff4ac9b7a368b77a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Curves on the first state, mapped onto the last, each to the parts it became.  <br /></td></tr>
+<tr class="separator:afbfece2ecf1d8a84ff4ac9b7a368b77a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad4978d78ccc2b27cfad946cde51815fb" id="r_ad4978d78ccc2b27cfad946cde51815fb"><td class="memItemLeft" align="right" valign="top"><a id="ad4978d78ccc2b27cfad946cde51815fb" name="ad4978d78ccc2b27cfad946cde51815fb"></a>
+std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>curves_to_input</b> (const std::vector&lt; SurfaceCurve &gt; &amp;curves, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings=nullptr) const</td></tr>
+<tr class="memdesc:ad4978d78ccc2b27cfad946cde51815fb"><td class="mdescLeft">&#160;</td><td class="mdescRight">Curves on the last state, mapped onto the first; see curves_to_output. <br /></td></tr>
+<tr class="separator:ad4978d78ccc2b27cfad946cde51815fb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0858e66fd7b4d82c35d78709d086c4cc" id="r_a0858e66fd7b4d82c35d78709d086c4cc"><td class="memItemLeft" align="right" valign="top"><a id="a0858e66fd7b4d82c35d78709d086c4cc" name="a0858e66fd7b4d82c35d78709d086c4cc"></a>
 const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>build_warnings</b> () const</td></tr>
 <tr class="memdesc:a0858e66fd7b4d82c35d78709d086c4cc"><td class="mdescLeft">&#160;</td><td class="mdescRight">What building the map found. <br /></td></tr>
@@ -160,6 +169,13 @@ Private Member Functions</h2></td></tr>
 <tr class="memitem:a2d198dd806fb73989a6dd557720a7fdb" id="r_a2d198dd806fb73989a6dd557720a7fdb"><td class="memItemLeft" align="right" valign="top"><a id="a2d198dd806fb73989a6dd557720a7fdb" name="a2d198dd806fb73989a6dd557720a7fdb"></a>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>map</b> (std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt; points, bool forward, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings) const</td></tr>
 <tr class="separator:a2d198dd806fb73989a6dd557720a7fdb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af8633f307567d1da80f8c019c028b2c7" id="r_af8633f307567d1da80f8c019c028b2c7"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_raw.html">Raw</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#af8633f307567d1da80f8c019c028b2c7">map_raw</a> (std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt; points, bool forward, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings, const std::vector&lt; double &gt; *share) const</td></tr>
+<tr class="separator:af8633f307567d1da80f8c019c028b2c7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af0fe0c9345cce7f54459d61538e2ff9f" id="r_af0fe0c9345cce7f54459d61538e2ff9f"><td class="memItemLeft" align="right" valign="top"><a id="af0fe0c9345cce7f54459d61538e2ff9f" name="af0fe0c9345cce7f54459d61538e2ff9f"></a>
+std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>map_curves</b> (const std::vector&lt; SurfaceCurve &gt; &amp;curves, bool forward, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings) const</td></tr>
+<tr class="separator:af0fe0c9345cce7f54459d61538e2ff9f"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:acbdad8f9bfb410afb0bf9b0a87c857a2" id="r_acbdad8f9bfb410afb0bf9b0a87c857a2"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#acbdad8f9bfb410afb0bf9b0a87c857a2">map_curves_once</a> (const std::vector&lt; SurfaceCurve &gt; &amp;curves, bool forward, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *warnings, const std::vector&lt; double &gt; &amp;accuracy, std::vector&lt; std::vector&lt; std::vector&lt; size_t &gt; &gt; &gt; *origins) const</td></tr>
+<tr class="separator:acbdad8f9bfb410afb0bf9b0a87c857a2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
@@ -184,6 +200,19 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_kept_moves</b> = 
 <tr class="memitem:afea3e2e138a7fb450497e83d8cf0217c" id="r_afea3e2e138a7fb450497e83d8cf0217c"><td class="memItemLeft" align="right" valign="top"><a id="afea3e2e138a7fb450497e83d8cf0217c" name="afea3e2e138a7fb450497e83d8cf0217c"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_folded_cells</b> = 0</td></tr>
 <tr class="separator:afea3e2e138a7fb450497e83d8cf0217c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa0ef2ff02dc575341bc61fd3d6d4b332" id="r_aa0ef2ff02dc575341bc61fd3d6d4b332"><td class="memItemLeft" align="right" valign="top"><a id="aa0ef2ff02dc575341bc61fd3d6d4b332" name="aa0ef2ff02dc575341bc61fd3d6d4b332"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>m_in_scale</b> = 0</td></tr>
+<tr class="memdesc:aa0ef2ff02dc575341bc61fd3d6d4b332"><td class="mdescLeft">&#160;</td><td class="mdescRight">The bounding box diagonals of the first and the last state. <br /></td></tr>
+<tr class="separator:aa0ef2ff02dc575341bc61fd3d6d4b332"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af3ad31a430599d0954edec88268ecc05" id="r_af3ad31a430599d0954edec88268ecc05"><td class="memItemLeft" align="right" valign="top"><a id="af3ad31a430599d0954edec88268ecc05" name="af3ad31a430599d0954edec88268ecc05"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>m_out_scale</b> = 0</td></tr>
+<tr class="separator:af3ad31a430599d0954edec88268ecc05"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a702e08e5c279b0d45ae01185b529fbc5" id="r_a702e08e5c279b0d45ae01185b529fbc5"><td class="memItemLeft" align="right" valign="top"><a id="a702e08e5c279b0d45ae01185b529fbc5" name="a702e08e5c279b0d45ae01185b529fbc5"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_certify</b> = true</td></tr>
+<tr class="separator:a702e08e5c279b0d45ae01185b529fbc5"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3293fb0135e18079f1c8ffb71bb190fa" id="r_a3293fb0135e18079f1c8ffb71bb190fa"><td class="memItemLeft" align="right" valign="top"><a id="a3293fb0135e18079f1c8ffb71bb190fa" name="a3293fb0135e18079f1c8ffb71bb190fa"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>m_source_accuracy</b> = 0x1p-50</td></tr>
+<tr class="separator:a3293fb0135e18079f1c8ffb71bb190fa"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a09f3d0d779a66f0409e4d5940a4f2fcc" id="r_a09f3d0d779a66f0409e4d5940a4f2fcc"><td class="memItemLeft" align="right" valign="top"><a id="a09f3d0d779a66f0409e4d5940a4f2fcc" name="a09f3d0d779a66f0409e4d5940a4f2fcc"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_in_vertices</b></td></tr>
 <tr class="separator:a09f3d0d779a66f0409e4d5940a4f2fcc"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -255,6 +284,38 @@ std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt;&#160;</td><td class="memItemRi
 
 </div>
 </div>
+<a id="afbfece2ecf1d8a84ff4ac9b7a368b77a" name="afbfece2ecf1d8a84ff4ac9b7a368b77a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afbfece2ecf1d8a84ff4ac9b7a368b77a">&#9670;&#160;</a></span>curves_to_output()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt; wmtk::components::tracking::SurfaceMap::curves_to_output </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; SurfaceCurve &gt; &amp;&#160;</td>
+          <td class="paramname"><em>curves</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *&#160;</td>
+          <td class="paramname"><em>warnings</em> = <code>nullptr</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Curves on the first state, mapped onto the last, each to the parts it became. </p>
+<p>The image of a curve under the map, not an approximation of it: every local map is piecewise linear, so the image of a segment is a polyline that bends where the local map does. Each segment is cut at the local map's edges and nothing is straightened, so a point of a curve and its point under <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#a2cb2fe8acb5a81567cbd6993a9fc78ca" title="Points on the first state, mapped onto the last; see to_input.">to_output()</a> agree up to rounding, and curves grow where the map bends.</p>
+<p>Exact, with as much precision as each point needs. Every decision &ndash; which piece or triangle holds a point, whether it is on an edge or a corner, which edge or corner a segment leaves through &ndash; is taken by exact predicates (<a class="el" href="segment__walk_8hpp_source.html">segment_walk.hpp</a>), so the images are embedded as the curves are: they cross where the curves cross and nowhere else. Each segment's image is computed in doubles, double-doubles or exactly, the lowest that decides every sign and gives every point the accuracy it needs, and each point is kept to as many terms (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_segment.html#ac4ad1fbe587e91c07243f38d3378fa57" title="The further terms of each end, or null if neither has any.">SurfaceSegment::tail</a>) as that takes: its error below 2^-20 of its local feature size &ndash; the shortest piece it ends, and the nearest piece of any curve in the same face that it does not end &ndash; and below 2^-44 of the face &ndash; and at least as precisely as a double-double: a later step may amplify a unit in the last place a millionfold, so a point computed more precisely than doubles hold keeps its next term (most points have two; the exact ones more). Then the image is checked as points are (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a40cfed946c6fcef59333d2df0082bccb">SurfaceMapOptions::certify</a>): each of its points, mapped back, must lie on the segment it came from, to within source_accuracy of that mesh's diagonal; the segments whose points do not are mapped again, their points kept more precisely, until they do (else <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a484efa6e8ba08aa2c63b5463188c5429">MapWarnings::imprecise</a>). Nothing is moved onto an edge or a corner that is not exactly on it, and no tolerance decides where a point goes. Within one step each point lands once, so every copy of it &ndash; the end of one segment and the start of the next, in the face on either side of an edge &ndash; gets the same terms; a point on the outline of a local map keeps its terms as they are; a point on a split edge is exact (a short expansion), so both faces of the edge agree. One part unless a segment has no image (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a6f201f420832a291f2480fc3bb1f5035">MapWarnings::broken_segments</a>). <code>warnings</code>, as in <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#a2cb2fe8acb5a81567cbd6993a9fc78ca" title="Points on the first state, mapped onto the last; see to_input.">to_output()</a>; the map is not changed. </p>
+
+</div>
+</div>
 <a id="aab75ccfb0686e97610afa57f9a2c32f0" name="aab75ccfb0686e97610afa57f9a2c32f0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aab75ccfb0686e97610afa57f9a2c32f0">&#9670;&#160;</a></span>folded_cells()</h2>
 
@@ -307,6 +368,110 @@ std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt;&#160;</td><td class="memItemRi
 
 </div>
 </div>
+<a id="acbdad8f9bfb410afb0bf9b0a87c857a2" name="acbdad8f9bfb410afb0bf9b0a87c857a2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#acbdad8f9bfb410afb0bf9b0a87c857a2">&#9670;&#160;</a></span>map_curves_once()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt; std::vector&lt; SurfaceCurve &gt; &gt; wmtk::components::tracking::SurfaceMap::map_curves_once </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; SurfaceCurve &gt; &amp;&#160;</td>
+          <td class="paramname"><em>curves</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *&#160;</td>
+          <td class="paramname"><em>warnings</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; double &gt; &amp;&#160;</td>
+          <td class="paramname"><em>accuracy</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::vector&lt; std::vector&lt; std::vector&lt; size_t &gt; &gt; &gt; *&#160;</td>
+          <td class="paramname"><em>origins</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>map_curves(), once, before it is certified: <code>accuracy</code> scales, per segment given (numbered through the curves), how precisely the points of its image are kept; <code>origins</code> gets, per piece of the image, the segment it came from. </p>
+
+</div>
+</div>
+<a id="af8633f307567d1da80f8c019c028b2c7" name="af8633f307567d1da80f8c019c028b2c7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af8633f307567d1da80f8c019c028b2c7">&#9670;&#160;</a></span>map_raw()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_raw.html">SurfaceMap::Raw</a> wmtk::components::tracking::SurfaceMap::map_raw </td>
+          <td>(</td>
+          <td class="paramtype">std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html">SurfacePoint</a> &gt;&#160;</td>
+          <td class="paramname"><em>points</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html">MapWarnings</a> *&#160;</td>
+          <td class="paramname"><em>warnings</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; double &gt; *&#160;</td>
+          <td class="paramname"><em>share</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>map(), before the points are stored and certified. <code>share</code>, if given, scales each point's accuracy at every step. </p>
+
+</div>
+</div>
 <a id="a9ccc96db49cee7f37b7dd85115505ded" name="a9ccc96db49cee7f37b7dd85115505ded"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a9ccc96db49cee7f37b7dd85115505ded">&#9670;&#160;</a></span>to_input()</h2>
 
@@ -332,7 +497,8 @@ std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt;&#160;</td><td class="memItemRi
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Points on the last state, mapped onto the first. <code>warnings</code>, if given, gets what this call found. The map is not changed: any number of threads may map through it at once. </p>
+<p>Points on the last state, mapped onto the first. Each step is computed in double-doubles (exactly where their bound is too large) and a point is kept in double-doubles from step to step, so rounding does not pile up; it is stored once, at the end, scaled to sum 1 if it was computed at all.</p>
+<p>How precisely is set in the mesh the points come from, not the one they land on: each point carries the linear map from a change of its coordinates to the displacement of the point it started as (the product of the local maps it went through, backwards), and is computed and stored so that this point is determined to within <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a74a4163088b650d7bcbe05e600bb65eb">SurfaceMapOptions::source_accuracy</a> (2^-50) of that mesh's bounding box diagonal, which the map then checks by mapping the stored point back (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a40cfed946c6fcef59333d2df0082bccb">SurfaceMapOptions::certify</a>). Almost always the doubles of <code>bary</code> do; where the map is ill-conditioned (a needle squeezed into a sliver of a local map's domain: a unit in the last place after is a million before) the point comes back with a further term, <code>lo</code>, and mapping it back with that term returns the point it started as. <code>warnings</code>, if given, gets what this call found. The map is not changed: any number of threads may map through it at once. </p>
 
 </div>
 </div>

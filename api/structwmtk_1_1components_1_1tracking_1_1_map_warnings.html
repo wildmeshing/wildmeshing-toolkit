@@ -112,10 +112,29 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>merged_faces</b> = 
 <tr class="separator:a950e306acb8bfbc3d4bfe983e94daf38"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9d6d4a7a38f5effc4b0fd7d9426f1721" id="r_a9d6d4a7a38f5effc4b0fd7d9426f1721"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a9d6d4a7a38f5effc4b0fd7d9426f1721">replaced</a> = 0</td></tr>
 <tr class="separator:a9d6d4a7a38f5effc4b0fd7d9426f1721"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6f201f420832a291f2480fc3bb1f5035" id="r_a6f201f420832a291f2480fc3bb1f5035"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a6f201f420832a291f2480fc3bb1f5035">broken_segments</a> = 0</td></tr>
+<tr class="separator:a6f201f420832a291f2480fc3bb1f5035"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a484efa6e8ba08aa2c63b5463188c5429" id="r_a484efa6e8ba08aa2c63b5463188c5429"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a484efa6e8ba08aa2c63b5463188c5429">imprecise</a> = 0</td></tr>
+<tr class="separator:a484efa6e8ba08aa2c63b5463188c5429"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Where a map stops being a bijection. Counted, never fatal: the map still answers. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a6f201f420832a291f2480fc3bb1f5035" name="a6f201f420832a291f2480fc3bb1f5035"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6f201f420832a291f2480fc3bb1f5035">&#9670;&#160;</a></span>broken_segments</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::tracking::MapWarnings::broken_segments = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Segments of a curve that have no image: on a face with nowhere to go, or across a local map that could not be walked. The curve goes on in another part after them. </p>
+
+</div>
+</div>
 <a id="a6f181db1a413c01544187c22e2028f64" name="a6f181db1a413c01544187c22e2028f64"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a6f181db1a413c01544187c22e2028f64">&#9670;&#160;</a></span>flat_triangle</h2>
 
@@ -128,6 +147,21 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>merged_faces</b> = 
       </table>
 </div><div class="memdoc">
 <p>A collapse along the boundary or a curve with no triangle after it holding the edge that replaces the removed vertex's two: flattened onto a chord instead, where a triangle with all three corners on it goes flat. </p>
+
+</div>
+</div>
+<a id="a484efa6e8ba08aa2c63b5463188c5429" name="a484efa6e8ba08aa2c63b5463188c5429"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a484efa6e8ba08aa2c63b5463188c5429">&#9670;&#160;</a></span>imprecise</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::tracking::MapWarnings::imprecise = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Points, or points of curves, that mapped back do not return to where they started within the accuracy of <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a40cfed946c6fcef59333d2df0082bccb">SurfaceMapOptions::certify</a>, even computed and stored at the highest precision there is for them (double-doubles for points). </p>
 
 </div>
 </div>

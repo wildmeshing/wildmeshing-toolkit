@@ -184,10 +184,8 @@ static bool&#160;</td><td class="memItemRight" valign="bottom"><b>forward</b> (c
 <tr class="memitem:a08038c87b60417a68890e9799e86344e" id="r_a08038c87b60417a68890e9799e86344e"><td class="memItemLeft" align="right" valign="top"><a id="a08038c87b60417a68890e9799e86344e" name="a08038c87b60417a68890e9799e86344e"></a>
 static bool&#160;</td><td class="memItemRight" valign="bottom"><b>backward</b> (const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html">Step</a> &amp;s, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_point.html">CurvePoint</a> &amp;p)</td></tr>
 <tr class="separator:a08038c87b60417a68890e9799e86344e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac6477dd5ab18ea835654b8e783a7d2dc" id="r_ac6477dd5ab18ea835654b8e783a7d2dc"><td class="memItemLeft" align="right" valign="top"><a id="ac6477dd5ab18ea835654b8e783a7d2dc" name="ac6477dd5ab18ea835654b8e783a7d2dc"></a>
-static <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_point.html">CurvePoint</a>&#160;</td><td class="memItemRight" valign="bottom"><b>along</b> (const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;from, size_t i, const Eigen::Vector2d &amp;bary, const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;to)</td></tr>
-<tr class="memdesc:ac6477dd5ab18ea835654b8e783a7d2dc"><td class="mdescLeft">&#160;</td><td class="mdescRight">The point at the same fraction of arc length along <code>to</code> as <code>bary</code> on segment i of <code>from</code>. <br /></td></tr>
-<tr class="separator:ac6477dd5ab18ea835654b8e783a7d2dc"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2a0774223d90e30edf193d6f35f23eac" id="r_a2a0774223d90e30edf193d6f35f23eac"><td class="memItemLeft" align="right" valign="top">static <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_point.html">CurvePoint</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_curve_map.html#a2a0774223d90e30edf193d6f35f23eac">along</a> (const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;from, size_t i, const Eigen::Vector2d &amp;bary, const Eigen::Vector2d &amp;lo, const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;to)</td></tr>
+<tr class="separator:a2a0774223d90e30edf193d6f35f23eac"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
@@ -232,6 +230,61 @@ std::array&lt; size_t, 16 &gt;&#160;</td><td class="memItemRight" valign="bottom
 <div class="textblock"><p>The map between the first and the last state of a CurveHistory. </p>
 <p>Built from the history alone, one local map per operation: BijectiveRemesh in one dimension, where a joint flattening is exact. An operation changes the segments around a few vertices; between the vertices it leaves in place &ndash; untouched ones, and junctions, ends and feature points, which split the curves into chains &ndash; the curve before and the curve after are two polylines between the same two vertices, and the local map takes one onto the other by normalised arc length: a bijection by construction, with constant stretch along the chain. A split, a collapse and a smoothing step are all mapped so. An operation that changes the topology leaves chains with no counterpart; their segments are mapped by relabelling where they still exist, and counted (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_warnings.html#ad0296187654c11eb9fe65afa7fef0304">CurveMapWarnings::topology</a>). A chain a collapse contracted &ndash; two anchors collapsed into one, or a loop of three closed into a doubled segment &ndash; holds the collapsed segment, which no longer exists: it maps by arc length onto what the chain became, the segments it merged into or the survivor alone. A relabel and a consolidation renumber segments; an embed maps each point to the same place on the segment it lies on. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
+<a id="a2a0774223d90e30edf193d6f35f23eac" name="a2a0774223d90e30edf193d6f35f23eac"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2a0774223d90e30edf193d6f35f23eac">&#9670;&#160;</a></span>along()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_point.html">CurvePoint</a> wmtk::components::tracking::CurveMap::along </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;&#160;</td>
+          <td class="paramname"><em>from</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>i</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector2d &amp;&#160;</td>
+          <td class="paramname"><em>bary</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector2d &amp;&#160;</td>
+          <td class="paramname"><em>lo</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_chain.html">Chain</a> &amp;&#160;</td>
+          <td class="paramname"><em>to</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">static</span><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The point at the same fraction of arc length along <code>to</code> as <code>bary + lo</code> on segment i of <code>from</code>, in double-double. </p>
+
+</div>
+</div>
 <a id="a3767c59207d336e8a7794a2538cac0bb" name="a3767c59207d336e8a7794a2538cac0bb"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3767c59207d336e8a7794a2538cac0bb">&#9670;&#160;</a></span>feature_points()</h2>
 
@@ -324,7 +377,7 @@ std::array&lt; size_t, 16 &gt;&#160;</td><td class="memItemRight" valign="bottom
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Sets a chain's starts and total from its segments' lengths, each counting for at least a billionth of the chain's mean segment &ndash; or all alike, if the chain has no length. A segment of no length in doubles, two vertices the arrangement set apart by less than their rounding, then keeps a sliver of the chain, and the map stays one to one; any other chain is measured by its arc length exactly. </p>
+<p>Sets a chain's starts and total from its segments' lengths &ndash; measured in double-double from the positions with their low parts, so two vertices an arrangement set apart by less than their rounding have their real distance &ndash; a segment of no length even so counting for a billionth of the chain's mean segment, or all alike, if the chain has no length. The map then stays one to one. </p>
 
 </div>
 </div>

@@ -154,10 +154,10 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00071" name="l00071"></a><span class="lineno">   71</span>            Eigen::FullPivLU&lt;LM&gt; lu(a);</div>
 <div class="line"><a id="l00072" name="l00072"></a><span class="lineno">   72</span>            <span class="keywordflow">if</span> (!lu.isInvertible()) <span class="keywordflow">continue</span>;</div>
 <div class="line"><a id="l00073" name="l00073"></a><span class="lineno">   73</span>            <span class="keyword">const</span> <span class="keyword">auto</span> x = lu.solve(b).eval();</div>
-<div class="line"><a id="l00074" name="l00074"></a><span class="lineno">   74</span>            <span class="keywordtype">bool</span> <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a36faf46ba54a3bdfb8e66d54600a51f6">inside</a> = <span class="keyword">true</span>;</div>
+<div class="line"><a id="l00074" name="l00074"></a><span class="lineno">   74</span>            <span class="keywordtype">bool</span> inside = <span class="keyword">true</span>;</div>
 <div class="line"><a id="l00075" name="l00075"></a><span class="lineno">   75</span>            L sum = 0;</div>
 <div class="line"><a id="l00076" name="l00076"></a><span class="lineno">   76</span>            <span class="keywordflow">for</span> (<span class="keywordtype">size_t</span> i = 0; i &lt; k; ++i) {</div>
-<div class="line"><a id="l00077" name="l00077"></a><span class="lineno">   77</span>                <a class="code hl_function" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a36faf46ba54a3bdfb8e66d54600a51f6">inside</a> &amp;= x[i] &gt;= -1e-12L;</div>
+<div class="line"><a id="l00077" name="l00077"></a><span class="lineno">   77</span>                inside &amp;= x[i] &gt;= -1e-12L;</div>
 <div class="line"><a id="l00078" name="l00078"></a><span class="lineno">   78</span>                sum += std::max(L(0), x[i]);</div>
 <div class="line"><a id="l00079" name="l00079"></a><span class="lineno">   79</span>            }</div>
 <div class="line"><a id="l00080" name="l00080"></a><span class="lineno">   80</span>            <span class="keywordflow">if</span> (!inside || sum == 0) <span class="keywordflow">continue</span>;</div>
@@ -190,7 +190,6 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00107" name="l00107"></a><span class="lineno">  107</span>    <span class="keywordflow">return</span> thickness_vectors_feasible(r, u, margin, lower, upper);</div>
 <div class="line"><a id="l00108" name="l00108"></a><span class="lineno">  108</span>}</div>
 <div class="line"><a id="l00109" name="l00109"></a><span class="lineno">  109</span>} <span class="comment">// namespace wmtk::components::prismatic_mesh::quality::native</span></div>
-<div class="ttc" id="anamespacewmtk_1_1components_1_1tracking_1_1volume_html_a36faf46ba54a3bdfb8e66d54600a51f6"><div class="ttname"><a href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a36faf46ba54a3bdfb8e66d54600a51f6">wmtk::components::tracking::volume::inside</a></div><div class="ttdeci">bool inside(const Eigen::Vector3d &amp;p, const Eigen::Vector3d &amp;a, const Eigen::Vector3d &amp;b, const Eigen::Vector3d &amp;c, const Eigen::Vector3d &amp;d)</div><div class="ttdoc">Whether p is in the closed tet (a, b, c, d), exactly.</div><div class="ttdef"><b>Definition</b> volume_geometry.cpp:29</div></div>
 </div><!-- fragment --></div><!-- contents -->
 <!-- start footer part -->
 <hr class="footer"/><address class="footer"><small>

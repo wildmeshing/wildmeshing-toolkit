@@ -90,10 +90,28 @@ uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>face</b></td></tr
 <tr class="memitem:ae3974e460fd4841d47da936a70bfd515" id="r_ae3974e460fd4841d47da936a70bfd515"><td class="memItemLeft" align="right" valign="top"><a id="ae3974e460fd4841d47da936a70bfd515" name="ae3974e460fd4841d47da936a70bfd515"></a>
 Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>bary</b></td></tr>
 <tr class="separator:ae3974e460fd4841d47da936a70bfd515"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af2ef9ca793b51f27732006c659cbabf4" id="r_af2ef9ca793b51f27732006c659cbabf4"><td class="memItemLeft" align="right" valign="top">Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">lo</a> = Eigen::Vector3d::Zero()</td></tr>
+<tr class="separator:af2ef9ca793b51f27732006c659cbabf4"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A point on a triangle complex: a face id, and barycentric coordinates with respect to the face's corners in the order the face stores them. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="af2ef9ca793b51f27732006c659cbabf4" name="af2ef9ca793b51f27732006c659cbabf4"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af2ef9ca793b51f27732006c659cbabf4">&#9670;&#160;</a></span>lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::Vector3d wmtk::components::tracking::SurfacePoint::lo = Eigen::Vector3d::Zero()</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>A further term of the coordinates (bary + lo), for a point given more precisely than doubles hold (a node of a mapped curve, say). A mapped point comes back with lo = 0 where its doubles tell which point of the other mesh it stands for, and with a further term where the map is too ill-conditioned for that (see <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#a2cb2fe8acb5a81567cbd6993a9fc78ca" title="Points on the first state, mapped onto the last; see to_input.">SurfaceMap::to_output</a>); bary alone is then still the point to within a unit in the last place. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="_surface_map_8hpp_source.html">SurfaceMap.hpp</a></li>
 </ul>
 </div><!-- contents -->

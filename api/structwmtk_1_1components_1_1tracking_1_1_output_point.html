@@ -98,11 +98,29 @@ std::array&lt; uint64_t, 3 &gt;&#160;</td><td class="memItemRight" valign="botto
 <tr class="memitem:a1c82643a283aa503d0c4f8c781cd1e31" id="r_a1c82643a283aa503d0c4f8c781cd1e31"><td class="memItemLeft" align="right" valign="top"><a id="a1c82643a283aa503d0c4f8c781cd1e31" name="a1c82643a283aa503d0c4f8c781cd1e31"></a>
 Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>bary</b> = Eigen::Vector3d::Constant(1. / 3)</td></tr>
 <tr class="separator:a1c82643a283aa503d0c4f8c781cd1e31"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0a45a6ce99fe333d03cd7ef8bb75d835" id="r_a0a45a6ce99fe333d03cd7ef8bb75d835"><td class="memItemLeft" align="right" valign="top">Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_output_point.html#a0a45a6ce99fe333d03cd7ef8bb75d835">lo</a> = Eigen::Vector3d::Zero()</td></tr>
+<tr class="separator:a0a45a6ce99fe333d03cd7ef8bb75d835"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A point on an application's output surface. </p>
 <p>An application whose output is the remeshed surface itself (isotropic_remeshing) names it by a triangle of its output file and barycentric coordinates with respect to its corners in file order. One whose output is a tet mesh (tetwild, simwild), whose tracked surface is no element of the file, names it by three vertices of the tet mesh &ndash; the corners of a tracked face &ndash; and barycentric coordinates in their order. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a0a45a6ce99fe333d03cd7ef8bb75d835" name="a0a45a6ce99fe333d03cd7ef8bb75d835"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0a45a6ce99fe333d03cd7ef8bb75d835">&#9670;&#160;</a></span>lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::Vector3d wmtk::components::tracking::OutputPoint::lo = Eigen::Vector3d::Zero()</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>A further term of bary (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">SurfacePoint::lo</a>), in the order of bary: given, for a point named by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the doubles of bary to tell which point of the other mesh this one stands for. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="tracking_8hpp_source.html">tracking.hpp</a></li>
 </ul>
 </div><!-- contents -->

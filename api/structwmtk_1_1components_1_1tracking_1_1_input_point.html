@@ -96,11 +96,28 @@ Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>bary</b> =
 <tr class="separator:a5576790df5c61bf405d70bac0395f250"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4173f10cd42bce925e9f8825a1b31059" id="r_a4173f10cd42bce925e9f8825a1b31059"><td class="memItemLeft" align="right" valign="top">std::array&lt; uint64_t, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_input_point.html#a4173f10cd42bce925e9f8825a1b31059">vertices</a> = {{kNoId, kNoId, kNoId}}</td></tr>
 <tr class="separator:a4173f10cd42bce925e9f8825a1b31059"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6de1108cf46bb38b3ce6d28a4838502b" id="r_a6de1108cf46bb38b3ce6d28a4838502b"><td class="memItemLeft" align="right" valign="top">Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_input_point.html#a6de1108cf46bb38b3ce6d28a4838502b">lo</a> = Eigen::Vector3d::Zero()</td></tr>
+<tr class="separator:a6de1108cf46bb38b3ce6d28a4838502b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A point on an application's input. </p>
 <p>A history that starts at input files (every application but simwild on a tet mesh) names it by a triangle of those files &ndash; the triangles of all of them, in order, as the files hold them &ndash; and barycentric coordinates with respect to that triangle's corners in file order. One that starts at a tet mesh's tracked surface (simwild on a .msh), which is no element of a file, names it by three vertices of that mesh &ndash; the corners of a tracked face &ndash; and barycentric coordinates in their order, as an <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_output_point.html" title="A point on an application&#39;s output surface.">OutputPoint</a> of a tet output does. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a6de1108cf46bb38b3ce6d28a4838502b" name="a6de1108cf46bb38b3ce6d28a4838502b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6de1108cf46bb38b3ce6d28a4838502b">&#9670;&#160;</a></span>lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::Vector3d wmtk::components::tracking::InputPoint::lo = Eigen::Vector3d::Zero()</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>A further term of bary (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">SurfacePoint::lo</a>), in the order of bary: given, for a point named by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the doubles of bary to tell which point of the other mesh this one stands for. </p>
+
+</div>
+</div>
 <a id="a4173f10cd42bce925e9f8825a1b31059" name="a4173f10cd42bce925e9f8825a1b31059"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a4173f10cd42bce925e9f8825a1b31059">&#9670;&#160;</a></span>vertices</h2>
 

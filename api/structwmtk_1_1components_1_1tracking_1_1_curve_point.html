@@ -90,10 +90,28 @@ uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>segment</b></td><
 <tr class="memitem:aed456aeca2120a6d58c20d7898e3316c" id="r_aed456aeca2120a6d58c20d7898e3316c"><td class="memItemLeft" align="right" valign="top"><a id="aed456aeca2120a6d58c20d7898e3316c" name="aed456aeca2120a6d58c20d7898e3316c"></a>
 Eigen::Vector2d&#160;</td><td class="memItemRight" valign="bottom"><b>bary</b></td></tr>
 <tr class="separator:aed456aeca2120a6d58c20d7898e3316c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a36320fca0fa4135d62b70099055ccee5" id="r_a36320fca0fa4135d62b70099055ccee5"><td class="memItemLeft" align="right" valign="top">Eigen::Vector2d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_point.html#a36320fca0fa4135d62b70099055ccee5">lo</a> = Eigen::Vector2d::Zero()</td></tr>
+<tr class="separator:a36320fca0fa4135d62b70099055ccee5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A point on a curve network: a segment id, and barycentric coordinates with respect to the segment's corners in the order the segment stores them. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a36320fca0fa4135d62b70099055ccee5" name="a36320fca0fa4135d62b70099055ccee5"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a36320fca0fa4135d62b70099055ccee5">&#9670;&#160;</a></span>lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::Vector2d wmtk::components::tracking::CurvePoint::lo = Eigen::Vector2d::Zero()</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low part of bary: the coordinate is bary + lo in double-double (106 bits), zero for a point given as doubles. Last, so {segment, bary} still initialises a point. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="_curve_map_8hpp_source.html">CurveMap.hpp</a></li>
 </ul>
 </div><!-- contents -->

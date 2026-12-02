@@ -374,6 +374,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>sizing_mesh_allows_st
 <tr class="separator:a8a85a5c95d082084d1a6cc2ea9639a83"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3732626059104d7d0fcf4a28579e667e" id="r_a3732626059104d7d0fcf4a28579e667e"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3732626059104d7d0fcf4a28579e667e">record_surface_history</a> (const std::string &amp;metadata)</td></tr>
 <tr class="separator:a3732626059104d7d0fcf4a28579e667e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae2293b65cb7347e1740ceb09eb1fd8ae" id="r_ae2293b65cb7347e1740ceb09eb1fd8ae"><td class="memItemLeft" align="right" valign="top">Vector3d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ae2293b65cb7347e1740ceb09eb1fd8ae">position_low</a> (size_t v) const</td></tr>
+<tr class="separator:ae2293b65cb7347e1740ceb09eb1fd8ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a744a05776628775a577b24c200ecc3ff" id="r_a744a05776628775a577b24c200ecc3ff"><td class="memItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="namespacewmtk_1_1history.html#a8071f7c0f7ae262d957a744d9f1660ae">history::SurfaceHistory</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a744a05776628775a577b24c200ecc3ff">finish_surface_history</a> (const <a class="el" href="namespacewmtk_1_1history.html#a8071f7c0f7ae262d957a744d9f1660ae">history::SurfaceHistory</a> *input=nullptr)</td></tr>
 <tr class="memdesc:a744a05776628775a577b24c200ecc3ff"><td class="mdescLeft">&#160;</td><td class="mdescRight">Bring the recorded surface up to date with the tracked faces, stop recording, log what the history holds and return it, for the application to save (ComponentIO:: save_history). None if not recording.  <br /></td></tr>
 <tr class="separator:a744a05776628775a577b24c200ecc3ff"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -677,10 +679,14 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_surface_history<
 std::shared_ptr&lt; <a class="el" href="classwmtk_1_1history_1_1_volume_recorder.html">history::VolumeRecorder</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>start_volume_history</b> (std::function&lt; Eigen::Vector3d(size_t)&gt; position)</td></tr>
 <tr class="memdesc:ae1eb7219f44bc9de899a648d92f92acb inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Record, alongside the surface history, the tets around every operation that changes the tracked surface (<a class="el" href="_volume_history_8hpp_source.html">wmtk/history/VolumeHistory.hpp</a>): what a map of the volume needs. The surface history must be recording; a volume history is its own choice, since it takes far more room. <code>position(v)</code> is called as <a class="el" href="classwmtk_1_1_tet_mesh.html#a73f685d1885ed401be6bb1722538ba9d" title="Record every change to the tracked surface from now on (see wmtk/history/TrackedRecorder....">start_surface_history()</a>'s is; a tet's region is its <a class="el" href="classwmtk_1_1_tet_mesh.html#ac0ea83c491ba7d0e421afb84b023cc52">tet_tags()</a>. <br /></td></tr>
 <tr class="separator:ae1eb7219f44bc9de899a648d92f92acb inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa7a6e3719daf9458ddb99c047ae8b817 inherit pub_methods_classwmtk_1_1_tet_mesh" id="r_aa7a6e3719daf9458ddb99c047ae8b817"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#aa7a6e3719daf9458ddb99c047ae8b817">set_volume_history_low</a> (std::function&lt; Eigen::Vector3d(size_t)&gt; low)</td></tr>
+<tr class="separator:aa7a6e3719daf9458ddb99c047ae8b817 inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac93ae7c85af2dc2d5ba6a01f30ca4719 inherit pub_methods_classwmtk_1_1_tet_mesh" id="r_ac93ae7c85af2dc2d5ba6a01f30ca4719"><td class="memItemLeft" align="right" valign="top">
 void&#160;</td><td class="memItemRight" valign="bottom"><b>stop_volume_history</b> ()</td></tr>
 <tr class="memdesc:ac93ae7c85af2dc2d5ba6a01f30ca4719 inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Stop recording the volume. The recorder keeps what it has. <br /></td></tr>
 <tr class="separator:ac93ae7c85af2dc2d5ba6a01f30ca4719 inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5fed517f86b854a0b8e2adaa434a6172 inherit pub_methods_classwmtk_1_1_tet_mesh" id="r_a5fed517f86b854a0b8e2adaa434a6172"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a5fed517f86b854a0b8e2adaa434a6172">history_record_moves</a> (const std::vector&lt; size_t &gt; &amp;vids)</td></tr>
+<tr class="separator:a5fed517f86b854a0b8e2adaa434a6172 inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac0ea83c491ba7d0e421afb84b023cc52 inherit pub_methods_classwmtk_1_1_tet_mesh" id="r_ac0ea83c491ba7d0e421afb84b023cc52"><td class="memItemLeft" align="right" valign="top">virtual std::vector&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#ac0ea83c491ba7d0e421afb84b023cc52">tet_tags</a> (size_t tid) const</td></tr>
 <tr class="separator:ac0ea83c491ba7d0e421afb84b023cc52 inherit pub_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a32c0fe766ea7913648365be18030d590 inherit pub_methods_classwmtk_1_1_tet_mesh" id="r_a32c0fe766ea7913648365be18030d590"><td class="memItemLeft" align="right" valign="top">
@@ -1357,6 +1363,8 @@ Protected Member Functions</h2></td></tr>
 <tr class="separator:af50fb94f6f5108968cbca1d7e4fbc8b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8a9acf13f8f9e14d0f5599e28f078772" id="r_a8a9acf13f8f9e14d0f5599e28f078772"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8a9acf13f8f9e14d0f5599e28f078772">round_vertex</a> (const size_t vid) override</td></tr>
 <tr class="separator:a8a9acf13f8f9e14d0f5599e28f078772"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a27d0de81ffecc478280dd347eb16b0aa" id="r_a27d0de81ffecc478280dd347eb16b0aa"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a27d0de81ffecc478280dd347eb16b0aa">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids) override</td></tr>
+<tr class="separator:a27d0de81ffecc478280dd347eb16b0aa"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac1381beef82989dd7f01d65d50b33520" id="r_ac1381beef82989dd7f01d65d50b33520"><td class="memItemLeft" align="right" valign="top">virtual std::tuple&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ac1381beef82989dd7f01d65d50b33520">optimization_quality_stats</a> ()</td></tr>
 <tr class="separator:ac1381beef82989dd7f01d65d50b33520"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abd15213e48662351305eb9ef5fa3dff0" id="r_abd15213e48662351305eb9ef5fa3dff0"><td class="memItemLeft" align="right" valign="top"><a id="abd15213e48662351305eb9ef5fa3dff0" name="abd15213e48662351305eb9ef5fa3dff0"></a>
@@ -3673,6 +3681,25 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
+<a id="ae2293b65cb7347e1740ceb09eb1fd8ae" name="ae2293b65cb7347e1740ceb09eb1fd8ae"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae2293b65cb7347e1740ceb09eb1fd8ae">&#9670;&#160;</a></span>position_low()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Vector3d wmtk::TetOptimizerMesh::position_low </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>v</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low part of vertex v's position for a history (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>): its exact position minus m_posf, rounded; zero for a vertex whose exact position is m_posf. </p>
+
+</div>
+</div>
 <a id="a8064539f6fb7190d5284d26c469c45be" name="a8064539f6fb7190d5284d26c469c45be"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a8064539f6fb7190d5284d26c469c45be">&#9670;&#160;</a></span>quality_rel()</h2>
 
@@ -3946,6 +3973,35 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>Try to replace this vertex's exact position with its rounded one; false if that would invert an incident cell, in which case nothing is changed. </p>
 
 <p>Implements <a class="el" href="classwmtk_1_1_rational_positions.html#aa4aed3708274a6c2c3335cde89cd2d06">wmtk::RationalPositions</a>.</p>
+
+</div>
+</div>
+<a id="a27d0de81ffecc478280dd347eb16b0aa" name="a27d0de81ffecc478280dd347eb16b0aa"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a27d0de81ffecc478280dd347eb16b0aa">&#9670;&#160;</a></span>rounded_outside_operations()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::TetOptimizerMesh::rounded_outside_operations </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The vertices <a class="el" href="classwmtk_1_1_rational_positions.html#aad5464639e2996486c6123967b3db937" title="Try to round every un-rounded vertex; returns the number reclaimed.">round_all_vertices()</a> rounded, outside any operation: a history being recorded takes their new positions (their low parts gone, <a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">history::VertexMove::lo</a>) as a move. Nothing by default. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_rational_positions.html#afb6f9b13a6884baf9fe124d4d32ae9d2">wmtk::RationalPositions</a>.</p>
 
 </div>
 </div>

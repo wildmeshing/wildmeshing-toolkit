@@ -94,7 +94,7 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a8c2710ec042836336ea73a2077149bd3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5b6941fb24149c228c90cb48b73c5a56" id="r_a5b6941fb24149c228c90cb48b73c5a56"><td class="memItemLeft" align="right" valign="top"><a id="a5b6941fb24149c228c90cb48b73c5a56" name="a5b6941fb24149c228c90cb48b73c5a56"></a>
 &#160;</td><td class="memItemRight" valign="bottom"><b>VolumeTracking</b> (const <a class="el" href="namespacewmtk_1_1history.html#a8071f7c0f7ae262d957a744d9f1660ae">history::SurfaceHistory</a> &amp;surface, <a class="el" href="structwmtk_1_1history_1_1_volume_history.html">history::VolumeHistory</a> volume, const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html">VolumeMapOptions</a> &amp;options={})</td></tr>
-<tr class="memdesc:a5b6941fb24149c228c90cb48b73c5a56"><td class="mdescLeft">&#160;</td><td class="mdescRight">The map of <code>volume</code> alone, with no meshes to name points by: <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#aa6ee926d4f12c738a312b19f1265d8e8">map_positions()</a> only. <br /></td></tr>
+<tr class="memdesc:a5b6941fb24149c228c90cb48b73c5a56"><td class="mdescLeft">&#160;</td><td class="mdescRight">The map of <code>volume</code> alone, with no meshes to name points by: <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#a74ad6d7fb987f1baff29eb2ce6fbccc3">map_positions()</a> only. <br /></td></tr>
 <tr class="separator:a5b6941fb24149c228c90cb48b73c5a56"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afbb47dafb4c3f76adf6224b6024ff955" id="r_afbb47dafb4c3f76adf6224b6024ff955"><td class="memItemLeft" align="right" valign="top"><a id="afbb47dafb4c3f76adf6224b6024ff955" name="afbb47dafb4c3f76adf6224b6024ff955"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_meshes</b> () const</td></tr>
@@ -108,8 +108,8 @@ std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet_point.html">TetPoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>to_input</b> (const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet_point.html">TetPoint</a> &gt; &amp;points) const</td></tr>
 <tr class="memdesc:a6179b77e6233b09037e93696676cc9c9"><td class="mdescLeft">&#160;</td><td class="mdescRight">Points of the output mesh to the input mesh, the inverse map. Throws without the meshes. <br /></td></tr>
 <tr class="separator:a6179b77e6233b09037e93696676cc9c9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa6ee926d4f12c738a312b19f1265d8e8" id="r_aa6ee926d4f12c738a312b19f1265d8e8"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html">VolumePoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#aa6ee926d4f12c738a312b19f1265d8e8">map_positions</a> (const std::vector&lt; Eigen::Vector3d &gt; &amp;positions, bool forward, const std::vector&lt; uint32_t &gt; &amp;regions={}) const</td></tr>
-<tr class="separator:aa6ee926d4f12c738a312b19f1265d8e8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a74ad6d7fb987f1baff29eb2ce6fbccc3" id="r_a74ad6d7fb987f1baff29eb2ce6fbccc3"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html">VolumePoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#a74ad6d7fb987f1baff29eb2ce6fbccc3">map_positions</a> (const std::vector&lt; Eigen::Vector3d &gt; &amp;positions, bool forward, const std::vector&lt; uint32_t &gt; &amp;regions={}, const std::vector&lt; Eigen::Vector3d &gt; &amp;positions_lo={}) const</td></tr>
+<tr class="separator:a74ad6d7fb987f1baff29eb2ce6fbccc3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af49729f1a99bf67dd0d8e39155e22b40" id="r_af49729f1a99bf67dd0d8e39155e22b40"><td class="memItemLeft" align="right" valign="top"><a id="af49729f1a99bf67dd0d8e39155e22b40" name="af49729f1a99bf67dd0d8e39155e22b40"></a>
 const <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html">VolumeMap</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>map</b> () const</td></tr>
 <tr class="separator:af49729f1a99bf67dd0d8e39155e22b40"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -148,7 +148,7 @@ std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_te
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>The map of a tet mesh's volume between the mesh its volume history starts from and the one it ends at, in the terms of their files: <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_tracking.html" title="The map between an application&#39;s input and its output, read from the tracking file the application wr...">Tracking</a>'s counterpart for the volume (simwild, tetwild with volume_history_output). </p>
-<p>Built from the surface and volume histories the application saved (see <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html" title="The map between the first and the last state of a tet mesh&#39;s volume, region by region,...">VolumeMap</a> for how), and the two meshes, to name points by: the one the history starts from, which the application writes as &lt;output&gt;_history_input.msh, and the one it ends at &ndash; simwild's &lt;output&gt;.msh; for tetwild, the mesh before its filter, &lt;output&gt;_history_output.msh, of which &lt;output&gt;_final.msh holds the part kept (a point of the part dropped has no tet there). On the memory route the histories are the bytes of report["history"] and report["volume_history"], and the meshes the output meshes history_input, and mesh (simwild) or history_output (tetwild). A point keeps its region: where it lands on a face between two, it is named by a tet of its own. One with no tet to land in &ndash; outside the mesh given &ndash; comes back with no tet (kNoId), as does one that is no point: of a tet the mesh does not have, or with coordinates that are not numbers. Without the meshes, it maps positions (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#aa6ee926d4f12c738a312b19f1265d8e8">map_positions()</a>).</p>
+<p>Built from the surface and volume histories the application saved (see <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html" title="The map between the first and the last state of a tet mesh&#39;s volume, region by region,...">VolumeMap</a> for how), and the two meshes, to name points by: the one the history starts from, which the application writes as &lt;output&gt;_history_input.msh, and the one it ends at &ndash; simwild's &lt;output&gt;.msh; for tetwild, the mesh before its filter, &lt;output&gt;_history_output.msh, of which &lt;output&gt;_final.msh holds the part kept (a point of the part dropped has no tet there). On the memory route the histories are the bytes of report["history"] and report["volume_history"], and the meshes the output meshes history_input, and mesh (simwild) or history_output (tetwild). A point keeps its region: where it lands on a face between two, it is named by a tet of its own. One with no tet to land in &ndash; outside the mesh given &ndash; comes back with no tet (kNoId), as does one that is no point: of a tet the mesh does not have, or with coordinates that are not numbers. Without the meshes, it maps positions (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_tracking.html#a74ad6d7fb987f1baff29eb2ce6fbccc3">map_positions()</a>).</p>
 <p>Its const methods may be called from several threads at once (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html" title="The map between the first and the last state of a tet mesh&#39;s volume, region by region,...">VolumeMap</a>'s are; the meshes are not changed). A copy shares the map, its built operations and its stats, and the meshes. </p>
 </div><h2 class="groupheader">Constructor &amp; Destructor Documentation</h2>
 <a id="a8c2710ec042836336ea73a2077149bd3" name="a8c2710ec042836336ea73a2077149bd3"></a>
@@ -199,8 +199,8 @@ std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_te
 </div>
 </div>
 <h2 class="groupheader">Member Function Documentation</h2>
-<a id="aa6ee926d4f12c738a312b19f1265d8e8" name="aa6ee926d4f12c738a312b19f1265d8e8"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aa6ee926d4f12c738a312b19f1265d8e8">&#9670;&#160;</a></span>map_positions()</h2>
+<a id="a74ad6d7fb987f1baff29eb2ce6fbccc3" name="a74ad6d7fb987f1baff29eb2ce6fbccc3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a74ad6d7fb987f1baff29eb2ce6fbccc3">&#9670;&#160;</a></span>map_positions()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -221,7 +221,13 @@ std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_te
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const std::vector&lt; uint32_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>regions</em> = <code>{}</code>&#160;</td>
+          <td class="paramname"><em>regions</em> = <code>{}</code>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td>
+          <td class="paramname"><em>positions_lo</em> = <code>{}</code>&#160;</td>
         </tr>
         <tr>
           <td></td>
