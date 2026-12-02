@@ -527,8 +527,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 "\"exact_swept\" or \"surface\", not \"{}\"",
                 band_volume_rule);
         }
-        // The gate sums the cells' tet_energy(); under "surface" the offset term lives on the
-        // front's faces, which it would not see.
         settle_stall_eps = json_params["settle_stall_eps"];
         settle_test = json_params["EXPERIMENTAL_settle_test"];
         if (settle_test != "stall" && settle_test != "bar") {
