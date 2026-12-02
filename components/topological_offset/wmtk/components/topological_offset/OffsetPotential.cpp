@@ -83,7 +83,7 @@ SmoothOffsetPotential<DIM>::SmoothOffsetPotential(
         // gradient are both zero: a vertex there gets no direction to move in and the level set
         // Phi = c does not exist. Below 1 there is no level set at all.
         log_and_throw_error(
-            "OffsetPotential: offset_dhat_factor must be > 1 (the offset distance has to lie "
+            "OffsetPotential: dhat_factor must be > 1 (the offset distance has to lie "
             "strictly inside the potential's support), got {}",
             dhat_factor);
     }

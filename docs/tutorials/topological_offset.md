@@ -213,12 +213,6 @@ distance is the one from the complex to the nearest far end of an edge that leav
 set by the cells around the selection, and the construction does not change them beforehand: the
 input's resolution decides what the construction can reach.
 
-### The field: `offset_field`
-
-[`offset_field`](../reference/topological_offset.md#offset_field) is the field the front is placed
-on. `euclidean`, the default, is the distance to the complex, and the only one available: `smooth`
-stops with `offset_field "smooth" is not available in 3D`.
-
 ### The optimization: `optimize_offset`, `front_conv_rel`
 
 [`optimize_offset`](../reference/topological_offset.md#optimize_offset) (default true) runs the

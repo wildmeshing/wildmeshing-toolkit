@@ -139,12 +139,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// anchors and of a complex's isolated points (TopoOffsetTriMesh::hold_curves_and_points()).
     double feature_envelope_ratio = 1.0;
 
-    // ---- the smooth offset potential ----
-    // Support radius of the potential, as a multiple of target_distance. Must be > 1: the offset
-    // level set has to lie strictly inside the support, or the vertices on it get no gradient. A
-    // band vertex that travels past the support is a hard error, not a silently frozen vertex.
-    double offset_dhat_factor;
-    std::string offset_field; ///< "smooth" (Phi level set) or "euclidean" (exact distance)
     // ---- the convergence epsilon ----
     // front_conv is an ABSOLUTE LENGTH, resolved in init(); if <= 0 it is computed from
     // front_conv_rel, which since 2026-10-21 is a fraction of TARGET_DISTANCE -- the config's,
@@ -401,10 +395,6 @@ struct Parameters : public wmtk::OptimizerParameters
     std::string output_path; // no extension
     bool save_vtu;
 
-    // Samples per side of the grid the smooth offset potential is written on, beside the result,
-    // for the viewer. 0 disables it. The whole domain in 2D, one plane through the box in 3D.
-    int phi_grid_resolution;
-
     int num_threads; // number of threads for parallel execution (smoothing, collapse). 0 = serial
     /// Cap of the shared TriWild/TetWild loop, which runs only in the TetWild passes: the final
     /// pass, and in 3D the remesh passes (remesh_pass_before_growth, remesh_pass_after_growth).
@@ -493,8 +483,6 @@ struct Parameters : public wmtk::OptimizerParameters
         per_input_envelopes = json_params["per_input_envelopes"];
         order2_envelope_ratio = json_params["order2_envelope_ratio"];
         feature_envelope_ratio = json_params["feature_envelope_ratio"];
-        offset_dhat_factor = json_params["offset_dhat_factor"];
-        offset_field = json_params["offset_field"];
         front_conv = json_params["front_conv"];
         front_conv_rel = json_params["front_conv_rel"];
         stencil_order = json_params["stencil_order"];
@@ -621,7 +609,6 @@ struct Parameters : public wmtk::OptimizerParameters
         }
         output_path = json_params["output"];
         save_vtu = json_params["save_vtu"];
-        phi_grid_resolution = json_params["phi_grid_resolution"];
 
         num_threads = json_params["num_threads"];
         max_iterations = json_params["max_iterations"];

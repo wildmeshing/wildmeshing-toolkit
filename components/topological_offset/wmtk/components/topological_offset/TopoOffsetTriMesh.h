@@ -177,8 +177,8 @@ public:
      * distance in terms of a surface the optimizer had just moved, and the convergence criterion
      * would be measuring the mesh against itself.
      *
-     * The only structure over the input complex. For offset_field "euclidean" the potential shares
-     * this very object as its query engine, which is why it is a shared_ptr. Containment is not
+     * The only structure over the input complex. The potential shares this very object as its
+     * query engine, which is why it is a shared_ptr. Containment is not
      * its job -- the per-tag region envelopes (m_tag_envelopes) hold the complex in place.
      */
     std::shared_ptr<SimplicialComplexBVH> m_input_complex_bvh;
@@ -398,7 +398,7 @@ public:
      * seeded from every band face with a complex vertex, whose piece is read off the captured
      * complex geometrically. A face reachable from two regions and a vertex on faces of two
      * regions read -2 and fall back to the union field. m_offset_potential is kept for everything
-     * that is not per-vertex: the support (dhat), the viewer's grid, the report.
+     * that is not per-vertex: the report.
      */
     int m_n_regions = 0; ///< connected pieces of the input complex; one field each
     std::vector<std::shared_ptr<OffsetPotential2D>> m_region_potentials; ///< one per piece
@@ -408,7 +408,7 @@ public:
     std::vector<int64_t> m_phi_point_region; ///< per m_phi_P entry: region index, -1 unknown
     std::vector<int> m_face_region; ///< per face: band's region, -1 none, -2 reached from two
     std::vector<int> m_vertex_region; ///< per vertex: region of its band faces, -1 / -2 as above
-    void init_region_potentials(double delta, double effective_factor);
+    void init_region_potentials(double delta);
     /// Rebuild m_*_region from the mesh. `log` false suppresses the per-turn "[regions]" line:
     /// write_vtu() re-derives the map for its frame diagnostics and puts the old one back.
     void assign_band_regions(bool log = true);
@@ -2835,18 +2835,6 @@ public:
     }
 
     /**
-     * @brief Stop the run if any reachable band vertex has left the potential's support.
-     *
-     * Beyond dhat, Phi is identically zero with a zero gradient: the vertex is given no direction
-     * back, its residual saturates instead of growing, and the sizing field refines around a
-     * vertex nothing can move. There is no recovery from that state and no honest report of it
-     * either, so it is a hard error -- the answer to it firing is a larger offset_dhat_factor.
-     *
-     * Called once per optimization iteration, and once on the band as constructed.
-     */
-    void check_offset_within_support(const char* when) const;
-
-    /**
      * @brief The band's distance error, split by whether the optimizer can do anything about it.
      *
      * Reachable: a band vertex free to be placed at target_distance. Pinned: one that cannot be,
@@ -2868,12 +2856,6 @@ public:
         /// to be in the right place -- smoothing versus refinement, so a run that is not
         /// converging needs to know which it is.
         double max_at_vertex = 0., max_in_edge = 0.;
-        /// Reachable band vertices that have left the potential's support entirely, and the
-        /// worst of them. Collected here rather than in a second traversal because
-        /// check_offset_within_support() asks the same question of the same vertices.
-        size_t n_outside_support = 0;
-        size_t worst_outside_vid = static_cast<size_t>(-1);
-        double worst_outside_dist = 0.;
     };
     DistanceSplit distance_deviation_split() const;
 
@@ -2884,9 +2866,6 @@ public:
     /// target_distance. Shared by every measurement so they all agree on what "the band" is.
     std::vector<bool> band_vertex_mask() const;
 
-    /// The furthest any offset-boundary vertex sits from the input complex, by BVH. 0 when no
-    /// offset exists yet. Sizes dhat in init_offset_potential(); the 3D twin has the same name.
-    double max_band_vertex_distance() const;
     /// |dist(vid, input complex) - target_distance|. Diagnostic: the Euclidean offset, which
     /// the level set only coincides with away from reentrant features.
     double band_vertex_distance_error(const size_t vid) const;
@@ -3103,9 +3082,6 @@ public:
     std::optional<EnergyCriterion> m_energy_verdict;
 
 
-    /// Turn a residual_split()'s outside-support tally into the hard error. Separate from
-    /// check_offset_within_support() so the per-round check can reuse a split it already has.
-    void report_outside_support(const char* when, const DistanceSplit& s) const;
     /// Whether vid is a band vertex the optimizer could still place at target_distance.
     ///
     /// Only the domain boundary disqualifies one. m_is_on_input must not: the flag is over-broad
@@ -3400,10 +3376,11 @@ public:
     void init_input_complex_bvh();
 
     /**
-     * @brief Build the smooth offset potential from the extraction init_input_complex_bvh() kept.
+     * @brief Build the offset potential (the exact distance) from the extraction
+     * init_input_complex_bvh() kept.
      *
-     * Separate from that call only because it needs target_distance and offset_dhat_factor, which
-     * a caller wanting nothing but the distance field has no reason to have set. The geometry is
+     * Separate from that call only because it needs target_distance, which a caller wanting
+     * nothing but the distance field has no reason to have set. The geometry is
      * still extracted exactly once, so the potential and the BVH cannot describe different inputs.
      */
     void init_offset_potential();
@@ -3577,19 +3554,6 @@ public:
     bool offset_is_manifold();
 
     //// output stuff
-    /**
-     * @brief Sample the smooth offset potential on a dense grid and write it as `<path>_phi.vtu`.
-     *
-     * The offset is a level set of a field defined everywhere and the output mesh only samples
-     * that field along one curve, so a result that looks wrong cannot be diagnosed from the mesh
-     * alone. This writes the field itself: Phi (clamped, since it diverges on the input complex),
-     * the residual as a length, and the exact Euclidean distance beside it, all as vertex fields
-     * on a triangulated grid so a viewer can draw the isoline Phi = c directly.
-     *
-     * @param n samples per side; 0 or 1 writes nothing.
-     */
-    void write_phi_grid(const std::string& path, int n) const;
-
     void write_input_complex(const std::string& path);
     /// `result`: the final mesh, its annotations trimmed; otherwise a debug frame, every field.
     void write_vtu(const std::string& path, MeshMap* output = nullptr, bool result = false);

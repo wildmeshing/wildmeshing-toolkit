@@ -135,7 +135,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 params.offsets[k].selection,
                 params.offsets[k].target_distance);
         }
-        logger().info("offset_dhat_factor: {}", params.offset_dhat_factor);
         logger().info(
             "front_conv: {} ({} x target_distance)",
             params.front_conv,
@@ -152,14 +151,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // each entry labelled alone (label_input_complex()), its march, field and integral its
         // own, and the growth stages and attempts in optimize_offset() (linear_growth(),
         // smart_growth(), which puts the mesh back after a failed attempt as 3D does).
-        // As in 3D: the energy's band term reads the euclidean distance to the input's segments
-        // (ExactBandIntegral2D), and the smooth field has no band term of its own yet.
-        if (params.offset_field != "euclidean") {
-            log_and_throw_error(
-                "offset_field \"{}\" is not available in 2D: the energy's band term reads the "
-                "euclidean distance to the input, and this field has no band term yet",
-                params.offset_field);
-        }
         // A labelled reference: 3D holds to it (below). The 2D offset's envelopes are per-tag
         // tubes around the mesh's own tracked edges (build_boundary_envelopes()), with no route
         // to build them around a reference's segments, and its segments given to
@@ -337,7 +328,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // The level set out of reach on a held curve's patch, once, as in 3D; after the
             // potential, which builds the exact band integral it reads d through.
             mesh.check_held_patches_reachable();
-            mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);
             mesh.audit_input_curves();
@@ -355,12 +345,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
-            if (mesh.m_offset_params.phi_grid_resolution >= 2) {
-                logger().warn(
-                    "phi_grid_resolution {} ignored: the offset potential is built only for the "
-                    "optimization",
-                    mesh.m_offset_params.phi_grid_resolution);
-            }
         }
         // 3D waits here for its last debug frame, written in the background; 2D writes its
         // frames in the foreground.
@@ -464,14 +448,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         wmtk::logger().info("======= finish =========");
     } else { // input is a 3d tet mesh
         logger().info("Input mesh (3D tetmesh): {}", input_path);
-        // The energy's band term reads the euclidean distance to the input's triangles; the
-        // smooth field has no band term of its own yet.
-        if (params.offset_field != "euclidean") {
-            log_and_throw_error(
-                "offset_field \"{}\" is not available in 3D: the energy's band term reads the "
-                "euclidean distance to the input, and this field has no band term yet",
-                params.offset_field);
-        }
         // initialize mesh. A labelled reference is held to (below), not the envelope surface
         // group: its triangles are the first component's input, not a sheet of this mesh.
         const bool reference = input_data.envelope_reference.has_value();
@@ -665,7 +641,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // which builds the per-piece envelopes it reads. A construction-only run stays
             // inspectable. As in 2D.
             mesh.check_held_patches_reachable();
-            mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);
             mesh.audit_input_curves();
@@ -685,12 +660,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
-            if (mesh.m_offset_params.phi_grid_resolution >= 2) {
-                logger().warn(
-                    "phi_grid_resolution {} ignored: the offset potential is built only for the "
-                    "optimization",
-                    mesh.m_offset_params.phi_grid_resolution);
-            }
         }
         // The last debug frame is written in the background (write_debug_frame()); no frame
         // follows, so the run waits for it here.

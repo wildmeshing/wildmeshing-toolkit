@@ -2619,19 +2619,7 @@ TopoOffsetTriMesh::DistanceSplit TopoOffsetTriMesh::residual_split() const
         s.max_at_vertex = std::max(s.max_at_vertex, err);
         sum_reachable += err;
         ++s.n_reachable;
-        if (band_vertex_is_reachable(vid)) {
-            // The runaway guard's measurement, taken here rather than in its own traversal: this
-            // loop already visits exactly the vertices it cares about, and Phi is the expensive
-            // part. report_outside_support() turns this into the error.
-            if (!potential_for(vid).within_support(p)) {
-                ++s.n_outside_support;
-                const double d = input_complex_distance(p);
-                if (d > s.worst_outside_dist) {
-                    s.worst_outside_dist = d;
-                    s.worst_outside_vid = vid;
-                }
-            }
-        } else {
+        if (!band_vertex_is_reachable(vid)) {
             // Attribution only: the vertex already counted toward the max and the average
             // above; this records that the count includes n_pinned vertices nothing can move.
             s.max_pinned = std::max(s.max_pinned, err);
@@ -3890,32 +3878,6 @@ size_t TopoOffsetTriMesh::grade_sizing_by_distance(const std::vector<size_t>& se
         n_floored,
         s_floor);
     return n_lowered;
-}
-
-void TopoOffsetTriMesh::check_offset_within_support(const char* when) const
-{
-    report_outside_support(when, residual_split());
-}
-
-void TopoOffsetTriMesh::report_outside_support(const char* when, const DistanceSplit& s) const
-{
-    if (s.n_outside_support == 0) return;
-
-    log_and_throw_error(
-        "{}: {} offset-boundary vertices have left the smooth offset potential's support "
-        "(dhat = {} = offset_dhat_factor x target_distance {}). The worst is vertex {} at "
-        "Euclidean distance {} from the input complex, which is {:.2f}x target_distance. Out "
-        "there Phi is identically zero WITH a zero gradient: the smoothing term gives those "
-        "vertices no direction back, their residual saturates instead of growing, and the "
-        "sizing field refines around vertices nothing can move. Raise offset_dhat_factor if "
-        "the offset legitimately has to travel that far, or reduce target_distance.",
-        when,
-        s.n_outside_support,
-        m_offset_potential->dhat(),
-        m_offset_params.target_distance,
-        s.worst_outside_vid,
-        s.worst_outside_dist,
-        s.worst_outside_dist / std::max(m_offset_params.target_distance, 1e-16));
 }
 
 std::pair<double, double> TopoOffsetTriMesh::compute_distance_deviation() const
@@ -6514,14 +6476,8 @@ std::array<size_t, 3> TopoOffsetTriMesh::growth_splits(const std::string& where)
 
 void TopoOffsetTriMesh::label_growth()
 {
-    // Euclidean only: the side rule and the splits read d through the exact band integral's
-    // searches, the Euclidean distance, as the label clean-up does; under offset_field "smooth"
-    // the front would grow to a different level set than the optimization places it on.
-    if (m_offset_params.offset_field != "euclidean") {
-        log_and_throw_error(
-            "label_growth reads the Euclidean distance; offset_field \"{}\" is refused",
-            m_offset_params.offset_field);
-    }
+    // The side rule and the splits read d through the exact band integral's searches, the
+    // Euclidean distance, as the label clean-up does.
     logger().info("Label growth (2D)...");
     prepare_front();
     // Round 0 flips; every later round splits, then flips, so the flips take in the pieces its
@@ -7686,9 +7642,6 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     // The optimization split mode, the front edge classes and the baselines; label_growth() may
     // have run them already.
     prepare_front();
-
-    // The front as constructed must already be inside the potential's support.
-    check_offset_within_support("Offset as constructed");
 
     logger().info(
         "\tOffset criterion: |grad (Phi - c)^2 . n| <= (front_conv / target_distance) {} x "

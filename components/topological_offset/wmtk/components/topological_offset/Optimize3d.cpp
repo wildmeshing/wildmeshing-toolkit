@@ -326,13 +326,8 @@ double TopoOffsetTetMesh::face_offset_term(
     //
     // WHY THE FIELD IS ASKED, not (Phi(q) - c)/c formed here. That relative FIELD error is the
     // relative distance error only for a field linear in the distance, as the euclidean one is.
-    // For the smooth field it is the distance error times delta |dPhi/dd| / c = 3.44 at the
-    // default offset_dhat_factor 2, so every face and vertex read 3.44x its real error: on the
-    // cube at target_distance_rel 1e-2 / front_conv_rel 1e-4 that bought an extra halving -- 9
-    // turns, 80054 front faces and 477 s against the euclidean field's 7 turns, 25006 faces and
-    // 75 s on the same offset surface. relative_residual() is the distance to the level set
-    // along the field over target_distance for both fields, and for the euclidean one it is
-    // still (value - c)/c, so that path is unchanged bit for bit.
+    // relative_residual() is the distance to the level set along the field over
+    // target_distance for any field, and for the euclidean one it is still (value - c)/c.
     const double level = pot.target_level();
     if (!(level > 0.)) return -1.;
     double sum = 0.;
@@ -3774,22 +3769,12 @@ TopoOffsetTetMesh::DistanceSplit TopoOffsetTetMesh::residual_split() const
     for (const Tuple& v : get_vertices()) {
         const size_t vid = v.vid(*this);
         if (!on_band[vid]) continue;
-        const Vector3d p = m_vertex_attribute[vid].m_posf;
         const double err = front_vertex_residual_length(vid);
         s.max_reachable = std::max(s.max_reachable, err);
         s.max_at_vertex = std::max(s.max_at_vertex, err);
         sum_reachable += err;
         ++s.n_reachable;
-        if (band_vertex_is_reachable(vid)) {
-            if (!potential_for(vid).within_support(p)) {
-                ++s.n_outside_support;
-                const double d = input_complex_distance(p);
-                if (d > s.worst_outside_dist) {
-                    s.worst_outside_dist = d;
-                    s.worst_outside_vid = vid;
-                }
-            }
-        } else {
+        if (!band_vertex_is_reachable(vid)) {
             s.max_pinned = std::max(s.max_pinned, err);
             ++s.n_pinned;
         }
@@ -4734,32 +4719,6 @@ size_t TopoOffsetTetMesh::grade_sizing_by_distance(const std::vector<size_t>& se
         n_floored,
         s_floor);
     return n_lowered;
-}
-
-void TopoOffsetTetMesh::check_offset_within_support(const char* when) const
-{
-    report_outside_support(when, residual_split());
-}
-
-void TopoOffsetTetMesh::report_outside_support(const char* when, const DistanceSplit& s) const
-{
-    if (s.n_outside_support == 0) return;
-
-    log_and_throw_error(
-        "{}: {} offset-surface vertices have left the smooth offset potential's support "
-        "(dhat = {} = offset_dhat_factor x target_distance {}). The worst is vertex {} at "
-        "Euclidean distance {} from the input complex, which is {:.2f}x target_distance. Out "
-        "there Phi is identically zero WITH a zero gradient: the smoothing term gives those "
-        "vertices no direction back, their residual saturates instead of growing, and the "
-        "sizing field refines around vertices nothing can move. Raise offset_dhat_factor if "
-        "the offset legitimately has to travel that far, or reduce target_distance.",
-        when,
-        s.n_outside_support,
-        m_offset_potential->dhat(),
-        m_offset_params.target_distance,
-        s.worst_outside_vid,
-        s.worst_outside_dist,
-        s.worst_outside_dist / std::max(m_offset_params.target_distance, 1e-16));
 }
 
 std::pair<double, double> TopoOffsetTetMesh::compute_distance_deviation() const
@@ -10467,7 +10426,7 @@ std::array<size_t, 3> TopoOffsetTetMesh::surface_cut_splits(const std::string& w
 
 void TopoOffsetTetMesh::label_growth()
 {
-    // Euclidean only, as the 3D offset is (the driver refuses offset_field "smooth" in 3D). As 2D.
+    // Euclidean only, as the 3D offset is. As 2D.
     logger().info("Label growth (3D)...");
     prepare_front();
     // remesh_pass_before_growth: the remesh pass (TetWild's) on the march's front, before growth
@@ -10594,9 +10553,6 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // The optimization split mode, the front face classes, the baselines, the vertex order and
     // the plastic medium; label_growth() may have run them already.
     prepare_front();
-
-    // The front as constructed must already be inside the potential's support.
-    check_offset_within_support("Offset as constructed");
 
     logger().info(
         "\tOffset criterion: |grad (Phi - c)^2 . n| <= (front_conv / target_distance) {} x "

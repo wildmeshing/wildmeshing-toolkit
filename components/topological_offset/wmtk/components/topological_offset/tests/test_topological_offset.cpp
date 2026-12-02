@@ -1035,6 +1035,8 @@ TEST_CASE("dist_to_tetmesh", "[dist_growth][3d]")
 
     Parameters param;
     // param.offset_selection = parse("tag_0 & tag_1");
+    // tests skip Parameters::init(); the input complex's query engine is built at target_distance
+    param.target_distance = 0.;
     TopoOffsetTetMesh mesh(param, 0);
     mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, tag_names);
 
@@ -2272,7 +2274,6 @@ TEST_CASE("exact-band-offset-side-inward-and-outward-2d", "[offset][2d][exact_ba
         Parameters param;
         param.offsets.emplace_back().direction =
             inward ? Parameters::Offset::Direction::In : Parameters::Offset::Direction::Out;
-        param.offset_field = "euclidean";
         param.band_volume_rule = "exact";
         param.target_distance = delta;
         param.envelope_size = 1e-3; // tests skip Parameters::init(); give the build a real eps
@@ -2999,7 +3000,6 @@ TEST_CASE("exact-band-offset-side-inward-and-outward", "[offset][3d][exact_band]
         Parameters param;
         param.offsets.emplace_back().direction =
             inward ? Parameters::Offset::Direction::In : Parameters::Offset::Direction::Out;
-        param.offset_field = "euclidean";
         param.band_volume_rule = "exact";
         param.target_distance = delta;
         TopoOffsetTetMesh mesh(param, 0);
@@ -9302,9 +9302,9 @@ TEST_CASE("edge-tags-held-2d", "[offset][2d]" + release_only)
 
 TEST_CASE("driver-refusals-2d", "[offset][2d]")
 {
-    // What the 2D driver (topological_offset.cpp) refuses before it builds the mesh: offset_field
-    // "smooth", as 3D refuses it; a labelled envelope reference, which 3D holds to and 2D cannot
-    // yet (the envelope-passing step of the port). Several entries of offsets and growth_mode
+    // What the 2D driver (topological_offset.cpp) refuses before it builds the mesh: a labelled
+    // envelope reference, which 3D holds to and 2D cannot yet (the envelope-passing step of the
+    // port). Several entries of offsets and growth_mode
     // were refused until 2026-11-11 (the several-offsets-*-run-2d and growth cases).
     const MeshData input = grid_2d({{"p", {{4, 4}}}, {"q", {{6, 4}}}});
     nlohmann::json j = {
@@ -9313,11 +9313,6 @@ TEST_CASE("driver-refusals-2d", "[offset][2d]")
         {"num_threads", 1}};
     MeshMap meshes{{"m", input}};
     std::string want;
-    SECTION("offset_field smooth")
-    {
-        j["offset_field"] = "smooth";
-        want = "is not available in 2D";
-    }
     SECTION("a labelled reference")
     {
         Eigen::MatrixXd V(2, 3);

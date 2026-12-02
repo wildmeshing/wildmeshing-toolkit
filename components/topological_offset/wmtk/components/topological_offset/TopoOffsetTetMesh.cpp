@@ -2062,7 +2062,7 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     }
 
     // Kept, not built. The extraction must not diverge from the BVH's, so it is done here and
-    // once; the potential itself needs target_distance and offset_dhat_factor.
+    // once; the potential itself needs target_distance.
     m_phi_V = V;
     m_phi_E = E_phi;
     m_phi_F = F_phi;
@@ -2117,15 +2117,13 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     // case on, from the envelope's BVH and its copies of the input. No containment question is
     // asked of it, so its exact structure is unused, and its eps (target_distance) enters no
     // query: a potential built on it at another level (2 delta for the repulsion) reads the same
-    // distance as one built at target_distance. Any other field than "euclidean" (refused by the
-    // 3D app; the unit tests' meshes have none, nor a target_distance) gets the query engine alone
-    // (eps 0).
+    // distance as one built at target_distance.
     m_input_complex_envelope = euclidean_query_envelope(
         m_phi_V,
         m_phi_E,
         m_phi_F,
         m_phi_P,
-        m_offset_params.offset_field == "euclidean" ? m_offset_params.target_distance : 0.);
+        m_offset_params.target_distance);
     m_input_complex_pad = input_pad(m_phi_V);
 
     // input_complex_distance()'s inside test: the winding number with respect to the solid's
@@ -2429,76 +2427,45 @@ void TopoOffsetTetMesh::init_offset_potential()
     if (m_phi_V.rows() == 0 || !m_input_complex_envelope) {
         log_and_throw_error("init_offset_potential() called before init_input_complex_bvh()");
     }
-    // Which field defines the offset; see OffsetPotential.hpp and the offset_field parameter.
-    // Both are built from the same extraction (m_phi_V/E/F/P), so whichever is chosen measures
-    // the same geometry the diagnostics do.
-    if (m_offset_params.offset_field == "euclidean") {
-        // On m_input_complex_envelope, built by init_input_complex_bvh().
-        if (m_phi_F.rows() > 0) {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
-                m_offset_params.target_distance,
-                m_phi_F.rows());
-        } else {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
-                "points (no triangles in the input complex)",
-                m_offset_params.target_distance,
-                m_phi_E.rows(),
-                m_phi_P.size());
-        }
-        m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
-            m_input_complex_envelope,
-            m_offset_params.target_distance);
-        init_region_potentials(m_offset_params.target_distance, 0.);
-        // The convex pieces of d, which the energy's band term takes its min over (see
-        // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
-        // primitives: the input's triangles, or its segments and points (a curve offset's input;
-        // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
-        // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
-        // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
-        // 2026-11 a complex without triangles was refused here: the exact integral took
-        // triangles only.
-        // The band term reads one distance, to the whole input, every connected piece at once
-        // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
-        if (m_n_regions > 1) {
-            logger().info(
-                "\tThe input complex has {} connected pieces; the energy's band term reads the "
-                "distance to all of them at once",
-                m_n_regions);
-        }
-        init_band_exact();
-        return;
-    }
-
-    // dhat is sized to the offset it has to hold, not to target_distance alone: construction
-    // places the offset at the input tetrahedralization's own cell boundaries. The floor keeps
-    // the configured factor authoritative whenever construction was good. As in 2D.
-    const double delta = m_offset_params.target_distance;
-    const double reach = max_band_vertex_distance();
-    const double dhat = std::max(m_offset_params.offset_dhat_factor * delta, 2. * reach);
-    const double effective_factor = dhat / delta;
-    if (reach > 0.) {
+    // The exact distance d to the input complex (OffsetPotential.hpp), on m_input_complex_envelope,
+    // built by init_input_complex_bvh() from the extraction the diagnostics measure.
+    if (m_phi_F.rows() > 0) {
         logger().info(
-            "\tdhat sized from the constructed offset: furthest offset vertex {:.6g} = {:.4g}x "
-            "delta, so dhat = max({}x delta, 2x that) = {:.6g} = {:.4g}x delta",
-            reach,
-            reach / delta,
-            m_offset_params.offset_dhat_factor,
-            dhat,
-            effective_factor);
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
+            m_offset_params.target_distance,
+            m_phi_F.rows());
+    } else {
+        logger().info(
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
+            "points (no triangles in the input complex)",
+            m_offset_params.target_distance,
+            m_phi_E.rows(),
+            m_phi_P.size());
     }
-    m_offset_potential = std::make_shared<SmoothOffsetPotential3D>(
-        m_phi_V,
-        m_phi_E,
-        m_phi_F,
-        m_phi_P,
-        delta,
-        effective_factor);
-    init_region_potentials(delta, effective_factor);
+    m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
+        m_input_complex_envelope,
+        m_offset_params.target_distance);
+    init_region_potentials(m_offset_params.target_distance);
+    // The convex pieces of d, which the energy's band term takes its min over (see
+    // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
+    // primitives: the input's triangles, or its segments and points (a curve offset's input;
+    // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
+    // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
+    // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
+    // 2026-11 a complex without triangles was refused here: the exact integral took
+    // triangles only.
+    // The band term reads one distance, to the whole input, every connected piece at once
+    // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
+    if (m_n_regions > 1) {
+        logger().info(
+            "\tThe input complex has {} connected pieces; the energy's band term reads the "
+            "distance to all of them at once",
+            m_n_regions);
+    }
+    init_band_exact();
 }
 
-void TopoOffsetTetMesh::init_region_potentials(const double delta, const double effective_factor)
+void TopoOffsetTetMesh::init_region_potentials(const double delta)
 {
     // See m_region_potentials. A connected input complex is one region, and that region's field
     // is the union field itself -- nothing to build.
@@ -2510,7 +2477,6 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         assign_band_regions();
         return;
     }
-    const bool euclidean = m_offset_params.offset_field == "euclidean";
     for (size_t r = 0; r < size_t(m_n_regions); ++r) {
         // A primitive whose region is unknown (-1) is given to every field, conservatively.
         std::vector<int> erows, frows, pidx;
@@ -2536,16 +2502,9 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         // a seed's piece off, and the piece's euclidean field's engine (eps as
         // m_input_complex_envelope's).
         const double delta_r = m_offset_params.offsets.size() > 1 ? region_delta(int(r)) : delta;
-        m_region_envelopes.push_back(
-            euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, euclidean ? delta_r : 0.));
-        if (euclidean) {
-            m_region_potentials.push_back(
-                std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
-        } else {
-            m_region_potentials.push_back(
-                std::make_shared<
-                    SmoothOffsetPotential3D>(m_phi_V, E_r, F_r, P_r, delta_r, effective_factor));
-        }
+        m_region_envelopes.push_back(euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, delta_r));
+        m_region_potentials.push_back(
+            std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
         logger().info(
             "\tOffset field for region {} (one connected piece of the input complex): {} "
             "segments, {} faces, {} points, level {} -- the band grown from this piece is placed "
@@ -2630,26 +2589,6 @@ void TopoOffsetTetMesh::init_vertex_order()
     }
 
     logger().info("Vertex order count (0,1,2,3): {}", count);
-}
-
-double TopoOffsetTetMesh::max_band_vertex_distance() const
-{
-    // How far the offset surface ended up from the input complex, as a length: the distance to
-    // the complex itself, 0 inside its solid (input_complex_distance()). Exact: dhat selects the
-    // level c, so an overestimate changes which surface the run solves for. Returns 0 when there
-    // is no offset surface yet.
-    std::vector<bool> on_band(vert_capacity(), false);
-    for (const Tuple& f : get_faces()) {
-        if (!face_is_offset_surface_live(f)) continue;
-        for (const size_t vid : get_face_vids(f)) on_band[vid] = true;
-    }
-    double worst = 0.;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!on_band[vid]) continue;
-        if (!m_vertex_attribute[vid].m_is_rounded) continue;
-        worst = std::max(worst, input_complex_distance(m_vertex_attribute[vid].m_posf));
-    }
-    return worst;
 }
 
 void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_file)
@@ -4489,68 +4428,6 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
             fr.S_cells,
             paraviewo::CellType::Vertex);
     }
-}
-
-void TopoOffsetTetMesh::write_phi_grid(const std::string& path, const int n) const
-{
-    if (!m_params.output_enabled) return;
-    // A plane slice of the offset potential, carrying Phi per grid vertex. A dense volume is
-    // unaffordable in 3D, so the slice is the plane through the box centre with the shortest
-    // extent removed.
-    if (n < 2 || !m_offset_potential) return;
-
-    const Vector3d lo = m_offset_params.box_min, hi = m_offset_params.box_max;
-    const Vector3d ext = hi - lo;
-    int normal = 0;
-    for (int d = 1; d < 3; ++d)
-        if (ext[d] < ext[normal]) normal = d;
-    const int a0 = (normal + 1) % 3, a1 = (normal + 2) % 3;
-    const double at = 0.5 * (lo[normal] + hi[normal]);
-
-    MatrixXd V(n * n, 3);
-    MatrixXi F(2 * (n - 1) * (n - 1), 3);
-    MatrixXd phi(n * n, 1), residual(n * n, 1), euclid(n * n, 1);
-    const double level = m_offset_potential->target_level();
-
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const int k = j * n + i;
-            Vector3d p;
-            p[normal] = at;
-            p[a0] = lo[a0] + ext[a0] * i / (n - 1);
-            p[a1] = lo[a1] + ext[a1] * j / (n - 1);
-            V.row(k) = p.transpose();
-            phi(k, 0) = std::min(m_offset_potential->value(p), 8. * level);
-            residual(k, 0) = std::min(
-                m_offset_potential->residual_length(p),
-                8. * m_offset_params.target_distance);
-            // The reference Phi (unsigned, no inside test) is viewed against: the distance to the
-            // complex itself, 0 inside its solid, where Phi has a false level set.
-            euclid(k, 0) = input_complex_distance(p);
-        }
-    }
-    int f = 0;
-    for (int j = 0; j + 1 < n; ++j) {
-        for (int i = 0; i + 1 < n; ++i) {
-            const int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-            F.row(f++) << a, b, d;
-            F.row(f++) << a, d, c;
-        }
-    }
-    logger().info(
-        "Write {}_phi.vtu ({}x{} samples of the smooth offset potential on the {} = {:.6g} plane; "
-        "the offset is the isosurface phi = {})",
-        path,
-        n,
-        n,
-        "xyz"[normal],
-        at,
-        level);
-    auto writer = std::make_shared<paraviewo::VTUWriter>();
-    writer->add_field("phi", phi);
-    writer->add_field("phi_residual_length", residual);
-    writer->add_field("euclidean_distance", euclid);
-    writer->write_mesh(path + "_phi.vtu", V, F, paraviewo::CellType::Triangle);
 }
 
 } // namespace wmtk::components::topological_offset

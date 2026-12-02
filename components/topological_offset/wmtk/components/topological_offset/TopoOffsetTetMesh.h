@@ -395,7 +395,7 @@ public:
     std::shared_ptr<const wmtk::utils::WindingNumberHierarchy> m_input_solid_winding;
 
     /**
-     * @brief The smooth offset potential, and with it the definition of the offset itself.
+     * @brief The offset potential, and with it the definition of the offset itself.
      *
      * The offset surface is the level set Phi = c. Built from the same extraction as
      * m_input_complex_envelope, so the two describe the same geometry and the same never-rebuilt
@@ -429,11 +429,9 @@ public:
      * A query engine, never asked a containment question: no operation tests against it. It
      * answers nearest_point_feature() -- the foot point plus the feature kind the exact distance
      * derivatives case on -- and the per-primitive queries, which read only the envelope's BVH
-     * and its copies of the input, filled by every init() (src/wmtk/envelope/Envelope.cpp). Under
-     * offset_field "euclidean" it is built exact at target_distance (euclidean_query_envelope()),
-     * and its exact structure is unused; under any other field (refused by the 3D app; unit tests
-     * build meshes with none) it is built with eps 0, the query engine alone, whose containment
-     * queries throw.
+     * and its copies of the input, filled by every init() (src/wmtk/envelope/Envelope.cpp). It is
+     * built exact at target_distance (euclidean_query_envelope()), and its exact structure is
+     * unused.
      */
     std::shared_ptr<Envelope> m_input_complex_envelope;
     /// input_pad() of m_phi_V, computed once beside m_input_complex_envelope: the rounding
@@ -465,7 +463,7 @@ public:
     std::vector<int64_t> m_phi_point_region; ///< per m_phi_P entry: region index, -1 unknown
     std::vector<int> m_cell_region; ///< per tet: band's region, -1 none, -2 reached from two
     std::vector<int> m_vertex_region; ///< per vertex: region of its band cells, -1 / -2 as above
-    void init_region_potentials(double delta, double effective_factor);
+    void init_region_potentials(double delta);
     /// Rebuild m_*_region from the mesh. `log` false suppresses the per-turn "[regions]" line:
     /// write_vtu() re-derives the map for its frame diagnostics and puts the old one back.
     void assign_band_regions(bool log = true);
@@ -3404,10 +3402,6 @@ public:
         return k * (k + 1) / 2;
     }
 
-    /// Stop the run if any reachable band vertex has left the potential's support. Called once
-    /// per turn and once on the band as constructed.
-    void check_offset_within_support(const char* when) const;
-
     /// The band's distance error, split by whether the optimizer can do anything about it.
     /// Same struct as 2D, face samples in place of edge samples.
     struct DistanceSplit
@@ -3416,9 +3410,6 @@ public:
         double max_pinned = 0.;
         size_t n_reachable = 0, n_pinned = 0;
         double max_at_vertex = 0., max_in_face = 0.;
-        size_t n_outside_support = 0;
-        size_t worst_outside_vid = static_cast<size_t>(-1);
-        double worst_outside_dist = 0.;
     };
     DistanceSplit distance_deviation_split() const;
 
@@ -3427,9 +3418,6 @@ public:
     /// Which vertices lie on the band's outer surface. Shared by every measurement.
     std::vector<bool> band_vertex_mask() const;
 
-    /// The furthest any offset-surface vertex sits from the input complex, by BVH. 0 when no
-    /// offset exists yet. Sizes dhat in init_offset_potential().
-    double max_band_vertex_distance() const;
     /// |dist(vid, input complex) - target_distance|. Diagnostic: the Euclidean offset.
     double band_vertex_distance_error(const size_t vid) const;
 
@@ -3591,8 +3579,6 @@ public:
     /// it and the verdict must not be re-measured on that mesh.
     std::optional<EnergyCriterion> m_energy_verdict;
 
-    /// Turn a residual_split()'s outside-support tally into the hard error.
-    void report_outside_support(const char* when, const DistanceSplit& s) const;
     /// Whether vid is a band vertex the optimizer could still place at target_distance. An
     /// offset vertex held on the input complex is pinned (vertex_is_held_on_input()), as is one
     /// on the domain boundary; one held by another region's boundary slides along it. 2D still
@@ -3819,13 +3805,13 @@ public:
 
     /**
      * @brief Build the input complex's BVH and keep the extraction the potential needs, and
-     * number the complex's connected pieces; for offset_field "euclidean", build
-     * m_input_complex_envelope from the extraction. Must be called after init_from_image(...) and
-     * label_input_complex().
+     * number the complex's connected pieces; build m_input_complex_envelope from the extraction.
+     * Must be called after init_from_image(...) and label_input_complex().
      */
     void init_input_complex_bvh();
 
-    /// Build the smooth offset potential from the extraction init_input_complex_bvh() kept.
+    /// Build the offset potential (the exact distance) from the extraction
+    /// init_input_complex_bvh() kept.
     void init_offset_potential();
 
     /// The exact band integral, m_band_exact, on the input triangles (m_phi_V, m_phi_F,
@@ -3951,10 +3937,6 @@ public:
     bool offset_is_manifold();
 
     //// output stuff
-    /// Sample the potential on the plane through the box centre normal to its shortest extent
-    /// and write it as <path>_phi.vtu, n x n samples. See phi_grid_resolution; 0 disables.
-    void write_phi_grid(const std::string& path, int n) const;
-
     void write_input_complex(const std::string& path);
     /// <path>{,_surf,_off,_edge}.vtu, now: write_vtu_frame(gather_vtu_frame(path)). `result`:
     /// the final mesh, its annotations trimmed (write_vtu_frame()); otherwise a debug frame.

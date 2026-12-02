@@ -24,10 +24,11 @@ namespace wmtk::components::topological_offset {
 /**
  * @brief The offset potential: the scalar field on space whose level set the front is placed on.
  *
- * Two implementations, chosen by the `offset_field` JSON option: SmoothOffsetPotential (a C^2
- * barrier with analytic derivatives, level set Phi = c, a smoothed offset) and
- * EuclideanOffsetPotential (the distance d to the input complex, level set d = delta, the exact
- * offset). Each is documented at its own declaration below.
+ * Two implementations: SmoothOffsetPotential (a C^2 barrier with analytic derivatives, level set
+ * Phi = c, a smoothed offset), which no run builds and the Python binding
+ * (python/offset_field_py.cpp) still exposes, and EuclideanOffsetPotential (the distance d to the
+ * input complex, level set d = delta, the exact offset), the one a run builds. Each is documented
+ * at its own declaration below.
  *
  * The two are monotone in opposite directions, which is the one thing a caller must not get wrong:
  * the barrier is huge on the complex and decays to 0 at dhat, so inside the offset region means
@@ -184,7 +185,7 @@ using OffsetPotential3D = OffsetPotential<3>;
  * `dhat_factor * delta`. delta must sit strictly inside the support (at exactly dhat the potential
  * and its gradient are both 0, so a vertex there gets no direction to move in) and the support
  * must not be so wide that distant parts of the complex reach the level set. A vertex beyond dhat
- * is a hard error -- see TopoOffsetTriMesh::check_offset_within_support() and its 3D twin.
+ * gets no gradient (within_support() is false there).
  *
  * Threading: ipc builds the collision set around each query point in per-thread scratch, so
  * `value`, `gradient` and `hessian` are const and safe to call concurrently from the smoothing

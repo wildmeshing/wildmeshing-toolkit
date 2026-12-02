@@ -1404,8 +1404,8 @@ void TopoOffsetTriMesh::init_input_complex_bvh()
     m_input_complex_bvh->init(V, T, F, E_phi, P);
 
     // Kept, not built. The extraction must not diverge from the BVH's, so it is done here and
-    // once; the potential itself needs target_distance and offset_dhat_factor, which a caller
-    // wanting only the distance field has no reason to have set.
+    // once; the potential itself needs target_distance, which a caller wanting only the distance
+    // field has no reason to have set.
     m_phi_V = V;
     m_phi_E = E_phi;
     m_phi_F = F;
@@ -1480,57 +1480,21 @@ void TopoOffsetTriMesh::init_offset_potential()
     if (m_phi_V.rows() == 0 || !m_input_complex_bvh) {
         log_and_throw_error("init_offset_potential() called before init_input_complex_bvh()");
     }
-    // Which field defines the offset; see OffsetPotential.hpp and the offset_field parameter.
-    // Both are built from the same extraction (m_phi_V/E/P), so whichever is chosen measures the
-    // same geometry the diagnostics do. The euclidean one queries m_input_complex_bvh, the only
+    // The exact distance d to the input complex (OffsetPotential.hpp), built from the extraction
+    // the diagnostics measure (m_phi_V/E/P). It queries m_input_complex_bvh, the only
     // input-complex structure this mesh keeps.
     const size_t n_input_segments = size_t(m_phi_E.rows()) + m_phi_P.size();
-
-    if (m_offset_params.offset_field == "euclidean") {
-        m_offset_potential = std::make_shared<EuclideanOffsetPotential2D>(
-            m_input_complex_bvh,
-            m_offset_params.target_distance);
-        logger().info(
-            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments ({} of them "
-            "isolated points)",
-            m_offset_params.target_distance,
-            n_input_segments,
-            m_phi_P.size());
-        init_region_potentials(m_offset_params.target_distance, 0.);
-        init_band_exact();
-        return;
-    }
-
-    // dhat is sized to the offset it has to hold, not to target_distance alone: construction puts
-    // the offset on the input triangulation's own cell boundaries, so how far out it lands is a
-    // property of the input mesh, not a multiple of delta, and a fixed factor x delta fails when
-    // delta is small relative to the background triangles.
-    //
-    // The floor keeps the configured factor authoritative whenever construction was good: dhat is
-    // not a neutral scaling -- it selects the level c, so a purely data-driven dhat would give the
-    // same geometry a different offset depending on how the input was meshed. Same rule as 3D.
-    const double delta = m_offset_params.target_distance;
-    const double reach = max_band_vertex_distance();
-    const double dhat = std::max(m_offset_params.offset_dhat_factor * delta, 2. * reach);
-    const double effective_factor = dhat / delta;
-    if (reach > 0.) {
-        logger().info(
-            "\tdhat sized from the constructed offset: furthest offset vertex {:.6g} = {:.4g}x "
-            "delta, so dhat = max({}x delta, 2x that) = {:.6g} = {:.4g}x delta",
-            reach,
-            reach / delta,
-            m_offset_params.offset_dhat_factor,
-            dhat,
-            effective_factor);
-    }
-    m_offset_potential = std::make_shared<SmoothOffsetPotential2D>(
-        m_phi_V,
-        m_phi_E,
-        MatrixXi(0, 3), // no triangle primitive in 2D
-        m_phi_P,
-        delta,
-        effective_factor);
-    init_region_potentials(delta, effective_factor);
+    m_offset_potential = std::make_shared<EuclideanOffsetPotential2D>(
+        m_input_complex_bvh,
+        m_offset_params.target_distance);
+    logger().info(
+        "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments ({} of them "
+        "isolated points)",
+        m_offset_params.target_distance,
+        n_input_segments,
+        m_phi_P.size());
+    init_region_potentials(m_offset_params.target_distance);
+    init_band_exact();
 }
 
 void TopoOffsetTriMesh::init_band_exact()
@@ -1618,7 +1582,7 @@ void TopoOffsetTriMesh::init_band_exact()
     }
 }
 
-void TopoOffsetTriMesh::init_region_potentials(const double delta, const double effective_factor)
+void TopoOffsetTriMesh::init_region_potentials(const double delta)
 {
     // See m_region_potentials. A connected input complex is one region, and that region's field
     // is the union field itself -- nothing to build, and every lookup falls through to it.
@@ -1629,7 +1593,6 @@ void TopoOffsetTriMesh::init_region_potentials(const double delta, const double 
         assign_band_regions();
         return;
     }
-    const bool euclidean = m_offset_params.offset_field == "euclidean";
     for (size_t r = 0; r < size_t(m_n_regions); ++r) {
         const double delta_r = m_offset_params.offsets.size() > 1 ? region_delta(int(r)) : delta;
         // A primitive whose region is unknown (-1) is given to every field, conservatively.
@@ -1652,23 +1615,11 @@ void TopoOffsetTriMesh::init_region_potentials(const double delta, const double 
         for (size_t i = 0; i < frows.size(); ++i) F_r.row(i) = m_phi_F.row(frows[i]);
         std::vector<int> P_r;
         for (const int i : pidx) P_r.push_back(m_phi_P[size_t(i)]);
-        if (euclidean) {
-            MatrixXi P_m(P_r.size(), 1);
-            for (size_t i = 0; i < P_r.size(); ++i) P_m(i, 0) = P_r[i];
-            auto bvh = std::make_shared<SimplicialComplexBVH>();
-            bvh->init(m_phi_V, MatrixXi(0, 4), F_r, E_r, P_m);
-            m_region_potentials.push_back(
-                std::make_shared<EuclideanOffsetPotential2D>(bvh, delta_r));
-        } else {
-            m_region_potentials.push_back(
-                std::make_shared<SmoothOffsetPotential2D>(
-                    m_phi_V,
-                    E_r,
-                    MatrixXi(0, 3),
-                    P_r,
-                    delta_r,
-                    effective_factor));
-        }
+        MatrixXi P_m(P_r.size(), 1);
+        for (size_t i = 0; i < P_r.size(); ++i) P_m(i, 0) = P_r[i];
+        auto bvh = std::make_shared<SimplicialComplexBVH>();
+        bvh->init(m_phi_V, MatrixXi(0, 4), F_r, E_r, P_m);
+        m_region_potentials.push_back(std::make_shared<EuclideanOffsetPotential2D>(bvh, delta_r));
         logger().info(
             "\tOffset field for region {} (one connected piece of the input complex): {} "
             "segments, {} faces, {} points, level {} -- the band grown from this piece is placed "
@@ -1680,30 +1631,6 @@ void TopoOffsetTriMesh::init_region_potentials(const double delta, const double 
             delta_r);
     }
     assign_band_regions();
-}
-
-
-double TopoOffsetTriMesh::max_band_vertex_distance() const
-{
-    // How far the offset boundary actually ended up from the input complex, as a length. Exact
-    // (BVH nearest point), not the straddle-edge upper bound: dhat selects the level c, so an
-    // overestimate changes which curve the run solves for. Returns 0 when there is no offset
-    // boundary yet, which is the signal to fall back to the configured factor.
-    std::vector<bool> on_band(vert_capacity(), false);
-    for (const Tuple& e : get_edges()) {
-        if (!edge_is_offset_surface_live(e)) continue;
-        on_band[e.vid(*this)] = true;
-        on_band[e.switch_vertex(*this).vid(*this)] = true;
-    }
-    double worst = 0.;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!on_band[vid]) continue;
-        if (!m_vertex_attribute[vid].m_is_rounded) continue;
-        const Vector2d p = m_vertex_attribute[vid].m_posf;
-        const Vector3d near3 = m_input_complex_bvh->nearest_point(VectorXd(p));
-        worst = std::max(worst, (p - Vector2d(near3[0], near3[1])).norm());
-    }
-    return worst;
 }
 
 
@@ -2959,14 +2886,12 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
     //                         so where it collapses the Newton step collapses with it.
     //   front_complex_distance the plain Euclidean distance from the vertex to the WHOLE input
     //                         complex, straight off the BVH. Not a field measure: it does not go
-    //                         through potential_for(), so it is the same number whatever
-    //                         offset_field is and whichever region the vertex belongs to, and
-    //                         target_distance is what it should equal. For the smooth field it is
-    //                         the only Euclidean number on the frame -- residual_length() there is
-    //                         the length to the smooth level set, not to the complex. -2 before the
-    //                         BVH exists (the construction frames written ahead of it). Several
-    //                         entries of offsets: the distance to the vertex's own piece
-    //                         (place_piece()), whose target_distance it should equal.
+    //                         through potential_for(), so it is the same number whichever
+    //                         region the vertex belongs to, and target_distance is what it should
+    //                         equal. -2 before the BVH exists (the construction frames
+    //                         written ahead of it). Several entries of offsets: the distance
+    //                         to the vertex's own piece (place_piece()), whose target_distance
+    //                         it should equal.
     //
     // Together they separate "placed" from "stationary but wrong": where the field gives the
     // objective no gradient to move along (front_grad_norm near zero, as on the medial axis of
@@ -3176,62 +3101,6 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
             m_F_envelope,
             paraviewo::CellType::Line);
     }
-}
-
-
-void TopoOffsetTriMesh::write_phi_grid(const std::string& path, const int n) const
-{
-    if (!m_params.output_enabled) return;
-    // A dense triangulated grid over the bounding box carrying Phi as a vertex field, so a viewer
-    // can draw the level set Phi = c as an isoline. The offset is a level set of a field that
-    // exists everywhere, and the mesh only ever samples it along one curve.
-    if (n < 2 || !m_offset_potential) return;
-
-    const Vector2d lo = m_offset_params.box_min.head<2>();
-    const Vector2d hi = m_offset_params.box_max.head<2>();
-
-    MatrixXd V(n * n, 2);
-    MatrixXi F(2 * (n - 1) * (n - 1), 3);
-    MatrixXd phi(n * n, 1), residual(n * n, 1), euclid(n * n, 1);
-
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const int k = j * n + i;
-            const Vector2d p(
-                lo[0] + (hi[0] - lo[0]) * i / (n - 1),
-                lo[1] + (hi[1] - lo[1]) * j / (n - 1));
-            V.row(k) = p.transpose();
-            // Phi diverges on the input complex, which would flatten the colour map everywhere
-            // else; clamped to a few times the level value, which is the range that matters.
-            phi(k, 0) =
-                std::min(m_offset_potential->value(p), 8. * m_offset_potential->target_level());
-            residual(k, 0) = std::min(
-                m_offset_potential->residual_length(p),
-                8. * m_offset_params.target_distance);
-            euclid(k, 0) = input_complex_distance(p);
-        }
-    }
-    int f = 0;
-    for (int j = 0; j + 1 < n; ++j) {
-        for (int i = 0; i + 1 < n; ++i) {
-            const int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-            F.row(f++) << a, b, d;
-            F.row(f++) << a, d, c;
-        }
-    }
-
-    logger().info(
-        "Write {}_phi.vtu ({}x{} samples of the smooth offset potential; the offset is the "
-        "isoline phi = {})",
-        path,
-        n,
-        n,
-        m_offset_potential->target_level());
-    auto writer = std::make_shared<paraviewo::VTUWriter>();
-    writer->add_field("phi", phi);
-    writer->add_field("phi_residual_length", residual);
-    writer->add_field("euclidean_distance", euclid);
-    writer->write_mesh(path + "_phi.vtu", V, F, paraviewo::CellType::Triangle);
 }
 
 
