@@ -3991,9 +3991,7 @@ cube with <code>length</code> 0.12, run sequentially with <code>stop_energy</cod
 about 3/4 of it, for a denser mesh. With a <code>sizing_mesh</code>, the bounded
 <a href="../../reference/tetwild/#coarsen_pass">coarsening pass</a>
 (<a href="../../reference/tetwild/#coarsen_unbounded"><code>coarsen_unbounded</code></a> off) stops at 0.8 of the field's
-length rather than of the global one. Neither option works with
-<a href="../../reference/tetwild/#use_legacy_code"><code>use_legacy_code</code></a>, whose operations would ignore it: the
-run is refused.</p>
+length rather than of the global one.</p>
 <h3 id="the-quality-target-stop_energy">The quality target: <code>stop_energy</code><a class="headerlink" href="#the-quality-target-stop_energy" title="Permanent link">&para;</a></h3>
 <p>The shape of a tet is measured by its AMIPS energy: 3 for a regular tetrahedron, growing without
 bound as the tet flattens (see <a href="../../concepts/quality/">Quality</a>). The optimization stops when the

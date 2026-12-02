@@ -4729,9 +4729,8 @@ the one it ends at.</p>
     to <code>&lt;output&gt;_history_output.msh</code>, the whole mesh before the filter; on the memory route the
     output meshes <code>history_input</code> and <code>history_output</code>. <code>&lt;output&gt;_final.msh</code> (<code>mesh</code>) is the
     part the filter keeps: a point of the part dropped has no tet there.</li>
-<li>Refused: without <code>history_output</code>; with tetwild's <code>use_legacy_code</code>, which rebuilds the
-    mesh; with <code>coarsen_pass</code> and <code>coarsen_local_smoothing_passes</code> above 0, whose collapses
-    smooth a ball of vertices the history does not see; simwild in 2D.</li>
+<li>Refused: without <code>history_output</code>; with <code>coarsen_pass</code> and <code>coarsen_local_smoothing_passes</code>
+    above 0, whose collapses smooth a ball of vertices the history does not see; simwild in 2D.</li>
 <li><strong>The history</strong> (<code>history::VolumeHistory</code>, <code>src/wmtk/history/VolumeHistory.{hpp,cpp}</code>). One
   edit per operation that changed the tracked surface -- collapse, the four swaps, smoothing --
   with the tets around it before and after, their regions (sets of tags), their vertices'

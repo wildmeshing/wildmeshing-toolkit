@@ -206,9 +206,6 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>create_mesh_attribute
 <tr class="separator:a2e801362e9fc07464fdf8ff6d857f5b0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1a82cccd447e956f9bc5bcfafc609bac" id="r_a1a82cccd447e956f9bc5bcfafc609bac"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a1a82cccd447e956f9bc5bcfafc609bac">init_from_delaunay_box_mesh</a> (const std::vector&lt; Eigen::Vector3d &gt; &amp;vertices)</td></tr>
 <tr class="separator:a1a82cccd447e956f9bc5bcfafc609bac"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aec391ff83dc66d14ec5abeec0776dc08" id="r_aec391ff83dc66d14ec5abeec0776dc08"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#aec391ff83dc66d14ec5abeec0776dc08">mesh_improvement_legacy</a> (int max_its=80)</td></tr>
-<tr class="memdesc:aec391ff83dc66d14ec5abeec0776dc08"><td class="mdescLeft">&#160;</td><td class="mdescRight">Call the original TetWild code.  <br /></td></tr>
-<tr class="separator:aec391ff83dc66d14ec5abeec0776dc08"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a331477af4f425730aa58c9c17680057f" id="r_a331477af4f425730aa58c9c17680057f"><td class="memItemLeft" align="right" valign="top"><a id="a331477af4f425730aa58c9c17680057f" name="a331477af4f425730aa58c9c17680057f"></a>
 Eigen::MatrixXd&#160;</td><td class="memItemRight" valign="bottom"><b>tet_barycenters</b> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;tets) const</td></tr>
 <tr class="memdesc:a331477af4f425730aa58c9c17680057f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Barycenter (row per tet) of each tet in <code>tets</code>. Computed once and passed to the winding-number passes so they do not each rebuild it. <br /></td></tr>
@@ -2238,27 +2235,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <p>The label of bit <code>bit</code> of a tracked face's input set, for the reference checks: the input's name, tag_<em> without one, as the output's face tags name it. </em></p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a90d9a32e3a5f49a39a52797eff5c11ee">wmtk::TetOptimizerMesh</a>.</p>
-
-</div>
-</div>
-<a id="aec391ff83dc66d14ec5abeec0776dc08" name="aec391ff83dc66d14ec5abeec0776dc08"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aec391ff83dc66d14ec5abeec0776dc08">&#9670;&#160;</a></span>mesh_improvement_legacy()</h2>
-
-<div class="memitem">
-<div class="memproto">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::tetwild::TetWildMesh::mesh_improvement_legacy </td>
-          <td>(</td>
-          <td class="paramtype">int&#160;</td>
-          <td class="paramname"><em>max_its</em> = <code>80</code></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-</div><div class="memdoc">
-
-<p>Call the original TetWild code. </p>
-<p>This is a bit ugly but we need to assign all bbox faces and edges a unique ID</p>
 
 </div>
 </div>
