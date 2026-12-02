@@ -309,6 +309,24 @@ namespace {
  * Both routes run in both dimensions: run_2D calls SimWildMeshTri::simplify(), the 2D twin,
  * under the same condition. Until 2026-11 the 2D route had no post-insertion counterpart, and under
  * preserve_topology nothing simplified there.
+ *
+ * Why after the insertion under preserve_topology: the checks that keep the topology act on the
+ * cells (tets in 3D, triangles in 2D), which exist only once the input is inserted.
+ *  - The surface (2D: the curves) does not cross itself. Every collapse refuses an inverted cell,
+ *    exactly (is_inverted()); with every cell positive and the box boundary held
+ *    (require_box_boundary()), no two cells overlap, so neither do the faces the surface is made
+ *    of. Before the insertion the input is held by its envelope and the link condition alone
+ *    (ShortestEdgeCollapse in 3D, simplify_segments in 2D), which admit a fold through itself;
+ *    the insertion then cuts the crossing pieces along their intersection, which changes the
+ *    topology. Measured in tetwild, which simplifies before the insertion under
+ *    preserve_topology: on the Octocat about 1 run in 3 to 5 went from Euler characteristic 2 to
+ *    3, with 2 to 5 crossing pairs (tetwild.cpp, count_crossings()).
+ *  - The surface, the tagged curves and the feature points keep their topology: the substructure
+ *    link condition (Vivodtzev et al., substructure_link_condition()), asked of every collapse
+ *    with both ends on them.
+ *  - Each tagged region keeps its topology: the tags sit on the cells, no collapse changes them,
+ *    and the surface is exactly the faces between unlike tags, held by the link condition above.
+ * Not measured: the cost, an insertion of the input at full resolution.
  */
 bool simplification_runs(const Parameters& params)
 {
