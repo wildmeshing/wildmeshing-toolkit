@@ -1005,6 +1005,10 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    void rounded_outside_operations(const std::vector<size_t>& vids) override
+    {
+        history_record_moves(vids);
+    }
 
 public:
     bool is_edge_on_surface(const Tuple& loc) const;

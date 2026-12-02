@@ -1109,6 +1109,9 @@ public:
     /// Start recording the tracked surface (TetMesh::start_surface_history), at m_posf, with
     /// `metadata` (the application's parameters, say) saved along. Takes m_insertion_sources.
     void record_surface_history(const std::string& metadata);
+    /// The low part of vertex v's position for a history (history::VertexMove::lo): its exact
+    /// position minus m_posf, rounded; zero for a vertex whose exact position is m_posf.
+    Vector3d position_low(size_t v) const;
     /**
      * @brief Bring the recorded surface up to date with the tracked faces, stop recording, log
      * what the history holds and return it, for the application to save (ComponentIO::
@@ -1264,6 +1267,10 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    void rounded_outside_operations(const std::vector<size_t>& vids) override
+    {
+        history_record_moves(vids);
+    }
 
 public:
     bool is_edge_on_surface(const Tuple& loc);

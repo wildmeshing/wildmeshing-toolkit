@@ -72,6 +72,10 @@ struct VertexMove
 {
     uint64_t vid;
     Eigen::Vector3d pos;
+    /// The low part of the position: the position is pos + lo in double-double (wmtk::dd), the
+    /// exact position of a vertex the application has not rounded yet, to 106 bits. Zero for a
+    /// position that is a double.
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
 
 /// One committed operation.
@@ -108,6 +112,9 @@ struct History
 
     /// The snapshot: every vertex and face slot, live or not.
     std::vector<Eigen::Vector3d> vertices;
+    /// The low part of each snapshot position (see VertexMove::lo); empty, or as many as
+    /// `vertices`. Empty means all zero.
+    std::vector<Eigen::Vector3d> vertices_lo;
     std::vector<uint8_t> vertex_alive;
     std::vector<Face> faces;
     std::vector<uint8_t> face_alive;
@@ -221,6 +228,7 @@ private:
     std::mutex m_mutex;
     History<N> m_history;
     std::vector<Eigen::Vector3d> m_known;
+    std::vector<Eigen::Vector3d> m_known_lo;
     std::vector<uint8_t> m_known_valid;
 };
 

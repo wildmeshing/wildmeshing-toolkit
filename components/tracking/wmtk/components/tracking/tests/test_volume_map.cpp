@@ -72,6 +72,49 @@ TEST_CASE("volume-history-save-load", "[volume_map]")
     CHECK(f.positions_after()[1] == Eigen::Vector3d(0.5, 0, 0));
 }
 
+TEST_CASE("volume-history-low-parts", "[volume_map]")
+{
+    // Version 3: positions with low parts (VolumeEdit::positions_lo, moved_lo), the exact
+    // positions of vertices not rounded yet to 106 bits, written only where nonzero.
+    history::VolumeHistory h;
+    h.regions = {{}};
+    history::VolumeEdit e;
+    e.op = history::VolumeOp::smooth;
+    e.first_edit = 0;
+    e.n_edits = 1;
+    e.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    e.positions_lo = {
+        Eigen::Vector3d::Zero(),
+        Eigen::Vector3d(1e-17, 0, 0),
+        Eigen::Vector3d::Zero(),
+        Eigen::Vector3d(0, 0, -2e-18)};
+    e.surface_before.assign(4, history::kNoVertex);
+    e.surface_after = e.surface_before;
+    e.moved = {{0, Eigen::Vector3d(0.1, 0.1, 0.1)}};
+    e.moved_lo = {Eigen::Vector3d(3e-18, 0, 0)};
+    e.tets = {{{0, 1, 2, 3}}};
+    e.regions = {0};
+    e.op_vertices = {0};
+    h.edits.push_back(e);
+    // A second edit at the same vertices: their positions are known, low parts included.
+    history::VolumeEdit e2 = e;
+    e2.first_edit = 1;
+    e2.positions[0] = Eigen::Vector3d(0.1, 0.1, 0.1);
+    e2.positions_lo[0] = Eigen::Vector3d(3e-18, 0, 0);
+    e2.moved = {{0, Eigen::Vector3d(0.2, 0.1, 0.1)}};
+    e2.moved_lo.clear();
+    h.edits.push_back(e2);
+    const auto bytes = h.to_bytes();
+    const auto g = history::VolumeHistory::from_bytes(bytes);
+    REQUIRE(g.edits.size() == 2);
+    CHECK(g.edits[0].positions_lo == e.positions_lo);
+    CHECK(g.edits[0].moved_lo == e.moved_lo);
+    CHECK(g.edits[1].positions_lo == e2.positions_lo);
+    CHECK(g.edits[1].moved_lo.empty());
+    CHECK(g.edits[1].positions_after_lo()[0] == Eigen::Vector3d::Zero());
+    CHECK(g.to_bytes() == bytes);
+}
+
 TEST_CASE("volume-history-bytes", "[volume_map]")
 {
     // A volume history in memory is the bytes of its file, as a surface history is: what the

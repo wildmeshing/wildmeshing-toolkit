@@ -684,6 +684,10 @@ public:
      */
     std::shared_ptr<history::TrackedCurveRecorder> start_curve_history(
         std::function<Eigen::Vector3d(size_t)> position);
+    /// Vertices `vids` moved outside any operation (a rounding sweep, say): the curve history
+    /// being recorded takes their new positions as a move (of those on the curves whose
+    /// position or low part changed).
+    void history_record_moves(const std::vector<size_t>& vids);
     /// Stop recording curves. The recorder keeps what it has.
     void stop_curve_history();
     /// Brings the recorded curves in line with `edges`, every tracked edge, after a change outside

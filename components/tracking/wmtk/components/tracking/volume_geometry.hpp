@@ -2,6 +2,8 @@
 
 #include "volume_complex.hpp"
 
+#include <wmtk/utils/dd.hpp>
+
 #include <Eigen/Core>
 
 #include <map>
@@ -108,6 +110,69 @@ locate_in(const Tets& T, const Positions& X, const Eigen::Vector3d& p, const Acc
             const Eigen::Vector4d b = exact_barycentric(p, X[t[0]], X[t[1]], X[t[2]], X[t[3]]);
             if (!out || b.minCoeff() > out->min_coordinate) out = Location{k, b, b.minCoeff()};
         }
+    }
+    if (out) {
+        out->b = out->b.cwiseMax(0.);
+        out->b /= out->b.sum();
+    }
+    return out;
+}
+
+/**
+ * locate_in in double-double: positions X + XL (their low parts, history::VertexMove::lo) and the
+ * point p + pl. A tet that is flat or turned over once its corners are rounded to doubles -- a
+ * sliver an insertion leaves -- is positive here, and the tets do not overlap: a point is in
+ * one. The tet holding p, among those `accept` takes, with p's coordinates in it (rounded,
+ * clamped to it); else, of those whose box holds p (grown by 1e-9 of its size), the one p is
+ * least far out of, with its smallest coordinate before clamping; nothing for a point that is
+ * not a number, or out of them all.
+ */
+template <typename Accept>
+std::optional<Location> locate_in_dd(
+    const Tets& T,
+    const Positions& X,
+    const Positions& XL,
+    const Eigen::Vector3d& p,
+    const Eigen::Vector3d& pl,
+    const Accept& accept)
+{
+    if (!p.allFinite()) return std::nullopt;
+    const Vector3dd q = to_dd(p, pl);
+    std::optional<Location> out;
+    for (size_t k = 0; k < T.size(); ++k) {
+        if (!accept(k)) continue;
+        const auto& t = T[k];
+        Eigen::Vector3d lo = X[t[0]], hi = lo;
+        for (int c = 1; c < 4; ++c) {
+            lo = lo.cwiseMin(X[t[c]]);
+            hi = hi.cwiseMax(X[t[c]]);
+        }
+        const double eps = 1e-9 * (hi - lo).norm();
+        if (((p.array() < lo.array() - eps) || (p.array() > hi.array() + eps)).any()) continue;
+        std::array<Vector3dd, 4> v;
+        for (int c = 0; c < 4; ++c) v[c] = to_dd(X[t[c]], XL[t[c]]);
+        // Cramer's rule: the coordinate of corner c is the volume of the tet with p in its
+        // place over the tet's.
+        const auto volume =
+            [](const Vector3dd& a, const Vector3dd& b, const Vector3dd& c, const Vector3dd& d) {
+                return (b - a).cross(Vector3dd(c - a)).dot(Vector3dd(d - a));
+            };
+        const dd whole = volume(v[0], v[1], v[2], v[3]);
+        if (!(whole.hi != 0)) continue;
+        Eigen::Vector4d b;
+        double smallest = std::numeric_limits<double>::infinity();
+        for (int c = 0; c < 4; ++c) {
+            std::array<Vector3dd, 4> w = v;
+            w[c] = q;
+            b[c] = (volume(w[0], w[1], w[2], w[3]) / whole).to_double();
+            smallest = std::min(smallest, b[c]);
+        }
+        if (!std::isfinite(smallest)) continue;
+        if (smallest >= 0) {
+            b = b.cwiseMax(0.);
+            return Location{k, b / b.sum(), 0.};
+        }
+        if (!out || smallest > out->min_coordinate) out = Location{k, b, smallest};
     }
     if (out) {
         out->b = out->b.cwiseMax(0.);

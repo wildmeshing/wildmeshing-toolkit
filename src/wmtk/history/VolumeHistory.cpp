@@ -13,8 +13,10 @@ namespace wmtk::history {
 
 namespace {
 
-// Layout (version 2). Counts and ids are unsigned LEB128 varints, a position three f64, a tag a
-// zigzag varint, a surface vertex its id plus one (0: none).
+// Layout (version 3; version 2, without low parts, is read too). Counts and ids are unsigned
+// LEB128 varints, a position three f64, a tag a zigzag varint, a surface vertex its id plus one
+// (0: none). A position may have a low part, three more f64: the position is then their
+// double-double sum (wmtk::dd), the exact position of a vertex not rounded yet to 106 bits.
 //
 //   "WMTKVOLH" u32 version
 //   surface_edit_offset
@@ -25,10 +27,12 @@ namespace {
 //       u8 op, first_edit, n_edits
 //       n_vertices, then per vertex: its id (zigzag, as the difference from the previous
 //           vertex's id; the first's from 0), u8 flags, and what the flags say follows --
-//           1: its position (else the last one written for the id),
+//           1: its position (else the last one written for the id), and with 8 its low part
+//              after it (version 3; none: zero),
 //           2: its surface vertex before (else the last one written for the id, none at first),
 //           4: its surface vertex after (else the one before)
-//       n_moved, then per moved vertex: local id, position
+//       n_moved, then per moved vertex: local id << 1 | low (version 2: local id), position,
+//           its low part if `low`
 //       n_tets, then per tet: 4 local ids, region
 //       n_op_vertices, their local ids
 //       u8 derived: 1 for a collapse whose tets after are its tets before, those with the removed
@@ -38,7 +42,9 @@ namespace {
 //       n_added, then per added tet: 4 local ids, region
 // A vertex's surface vertex after an edit is what the next edit takes as its last one.
 constexpr char kMagic[8] = {'W', 'M', 'T', 'K', 'V', 'O', 'L', 'H'};
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
+/// The oldest version read: 2, without low parts.
+constexpr uint32_t kOldestVersion = 2;
 
 using detail::Reader;
 using detail::unzigzag;
@@ -66,6 +72,7 @@ std::array<size_t, 4> key_of(std::array<size_t, 4> t)
 struct Known
 {
     Eigen::Vector3d position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
     uint64_t surface = kNoVertex;
     bool written = false;
 };
@@ -128,6 +135,15 @@ const char* malformed(const VolumeEdit& e, const size_t n_regions)
         std::vector<uint64_t> ids = e.vertices;
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return "repeats a vertex";
+    }
+    if (!e.positions_lo.empty() && e.positions_lo.size() != nv) {
+        return "has low parts for a different number of positions";
+    }
+    if (!e.moved_lo.empty() && e.moved_lo.size() != e.moved.size()) {
+        return "has low parts for a different number of moves";
+    }
+    for (const auto& x : e.positions_lo) {
+        if (!x.allFinite()) return "has a low part that is not a number";
     }
     for (const auto& x : e.positions) {
         if (!x.allFinite()) return "has a position that is not a number";
@@ -204,26 +220,37 @@ void encode(
         const uint64_t id = ids[v];
         if (id >= known.size()) known.resize(id + 1);
         Known& k = known[id];
+        const Eigen::Vector3d lo = e.low(v);
+        const bool low = !lo.isZero(0);
         uint8_t flags = 0;
-        if (!k.written || k.position != e.positions[v]) flags |= 1;
+        if (!k.written || k.position != e.positions[v] || k.lo != lo) flags |= 1;
+        if ((flags & 1) && low) flags |= 8;
         if (e.surface_before[v] != k.surface) flags |= 2;
         if (e.surface_after[v] != e.surface_before[v]) flags |= 4;
         w.varint(zigzag(int64_t(id) - int64_t(previous)));
         previous = id;
         w.byte(flags);
         if (flags & 1) w.position(e.positions[v]);
+        if (flags & 8) w.position(lo);
         if (flags & 2) w.varint(plus_one(e.surface_before[v]));
         if (flags & 4) w.varint(plus_one(e.surface_after[v]));
         k.written = true;
         k.position = e.positions[v];
+        k.lo = lo;
         k.surface = e.surface_after[v];
     }
     // a moved vertex is last where it moved to
     w.varint(e.moved.size());
-    for (const auto& [v, x] : e.moved) {
-        w.varint(v);
+    for (size_t m = 0; m < e.moved.size(); ++m) {
+        const auto& [v, x] = e.moved[m];
+        const Eigen::Vector3d lo =
+            m < e.moved_lo.size() ? e.moved_lo[m] : Eigen::Vector3d(Eigen::Vector3d::Zero());
+        const bool low = !lo.isZero(0);
+        w.varint(uint64_t(v) << 1 | uint64_t(low));
         w.position(x);
+        if (low) w.position(lo);
         known[ids[v]].position = x;
+        known[ids[v]].lo = lo;
     }
     w.varint(e.tets.size());
     for (size_t k = 0; k < e.tets.size(); ++k) {
@@ -243,8 +270,11 @@ void encode(
     }
 }
 
-VolumeEdit decode(Reader& r, std::vector<Known>& known, const size_t n_regions)
+VolumeEdit
+decode(Reader& r, std::vector<Known>& known, const size_t n_regions, const uint32_t version)
 {
+    const bool lows = version >= 3;
+    bool any_low = false;
     VolumeEdit e;
     const uint8_t op = r.byte();
     if (op > uint8_t(VolumeOp::smooth)) r.corrupt();
@@ -262,12 +292,18 @@ VolumeEdit decode(Reader& r, std::vector<Known>& known, const size_t n_regions)
         if (id >= known.size()) known.resize(id + 1);
         Known& k = known[id];
         const uint8_t flags = r.byte();
-        if (flags & 1) k.position = r.position();
+        if ((flags & 8) && (!lows || !(flags & 1))) r.corrupt();
+        if (flags & 1) {
+            k.position = r.position();
+            k.lo = (flags & 8) ? r.position() : Eigen::Vector3d(Eigen::Vector3d::Zero());
+        }
         if (!(flags & 1) && !k.written) r.corrupt();
         const uint64_t before = (flags & 2) ? minus_one(r.varint()) : k.surface;
         const uint64_t after = (flags & 4) ? minus_one(r.varint()) : before;
         e.vertices.push_back(id);
         e.positions.push_back(k.position);
+        e.positions_lo.push_back(k.lo);
+        any_low = any_low || !k.lo.isZero(0);
         e.surface_before.push_back(before);
         e.surface_after.push_back(after);
         k.written = true;
@@ -283,12 +319,26 @@ VolumeEdit decode(Reader& r, std::vector<Known>& known, const size_t n_regions)
         if (g >= n_regions) r.corrupt();
         return uint32_t(g);
     };
+    if (!any_low) e.positions_lo.clear();
     e.moved.resize(r.count(25));
-    for (auto& [v, x] : e.moved) {
-        v = local();
+    std::vector<Eigen::Vector3d> moved_lo(e.moved.size(), Eigen::Vector3d::Zero());
+    bool moved_low = false;
+    for (size_t m = 0; m < e.moved.size(); ++m) {
+        auto& [v, x] = e.moved[m];
+        const uint64_t tagged = r.varint();
+        const bool low = lows && (tagged & 1);
+        const uint64_t lv = lows ? tagged >> 1 : tagged;
+        if (lv >= nv) r.corrupt();
+        v = uint32_t(lv);
         x = r.position();
+        if (low) {
+            moved_lo[m] = r.position();
+            moved_low = true;
+        }
         known[e.vertices[v]].position = x;
+        known[e.vertices[v]].lo = moved_lo[m];
     }
+    if (moved_low) e.moved_lo = std::move(moved_lo);
     e.tets.resize(r.count(5));
     e.regions.resize(e.tets.size());
     for (size_t k = 0; k < e.tets.size(); ++k) {
@@ -352,14 +402,15 @@ std::vector<VolumeEdit> decode_all(
     const uint8_t* end,
     const size_t n,
     const size_t n_regions,
-    const std::string& name)
+    const std::string& name,
+    const uint32_t version)
 {
     Reader r(p, end, "volume history", name);
     std::vector<Known> known;
     std::vector<VolumeEdit> edits;
     edits.reserve(n);
     for (size_t k = 0; k < n; ++k) {
-        edits.push_back(decode(r, known, n_regions));
+        edits.push_back(decode(r, known, n_regions, version));
         if (const char* why = malformed(edits.back(), n_regions)) {
             log_and_throw_error("volume history: {} is corrupt: edit {} {}", name, k, why);
         }
@@ -385,6 +436,8 @@ VolumeHistory parse(const std::vector<uint8_t>& bytes, const std::string& name)
     if (!is_volume_history(bytes, name)) {
         log_and_throw_error("volume history: {} is not a volume history", name);
     }
+    uint32_t version = 0;
+    std::memcpy(&version, bytes.data() + sizeof(kMagic), sizeof(version)); // little-endian hosts
     Reader r(
         bytes.data() + sizeof(kMagic) + 4,
         bytes.data() + bytes.size(),
@@ -410,7 +463,7 @@ VolumeHistory parse(const std::vector<uint8_t>& bytes, const std::string& name)
         h.tag_names[t] = r.string(r.count());
     }
     const uint64_t n = r.count(4);
-    h.edits = decode_all(r.at(), bytes.data() + bytes.size(), n, h.regions.size(), name);
+    h.edits = decode_all(r.at(), bytes.data() + bytes.size(), n, h.regions.size(), name, version);
     return h;
 }
 
@@ -426,12 +479,13 @@ bool is_volume_history(const std::vector<uint8_t>& bytes, const std::string& nam
     }
     Reader r(bytes.data() + sizeof(kMagic), bytes.data() + bytes.size(), "volume history", name);
     const uint32_t version = r.get<uint32_t>();
-    if (version != kVersion) {
+    if (version < kOldestVersion || version > kVersion) {
         log_and_throw_error(
-            "volume history: {} has version {}; this build reads version {} only, so the "
+            "volume history: {} has version {}; this build reads versions {} to {} only, so the "
             "history has to be recorded again",
             name,
             version,
+            kOldestVersion,
             kVersion);
     }
     return true;
@@ -493,6 +547,17 @@ std::vector<Eigen::Vector3d> VolumeEdit::positions_after() const
 {
     std::vector<Eigen::Vector3d> p = positions;
     for (const auto& [v, x] : moved) p[v] = x;
+    return p;
+}
+
+std::vector<Eigen::Vector3d> VolumeEdit::positions_after_lo() const
+{
+    std::vector<Eigen::Vector3d> p(positions.size(), Eigen::Vector3d::Zero());
+    for (size_t v = 0; v < positions_lo.size() && v < p.size(); ++v) p[v] = positions_lo[v];
+    for (size_t m = 0; m < moved.size(); ++m) {
+        p[moved[m].first] =
+            m < moved_lo.size() ? moved_lo[m] : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    }
     return p;
 }
 
@@ -578,10 +643,16 @@ void VolumeRecorder::commit(
     e.n_edits = surface_edits[1] - surface_edits[0];
     std::map<size_t, uint32_t> local;
     std::vector<size_t> mesh_vertex;
+    const auto low = [](const Capture& c, const size_t k) {
+        return k < c.positions_lo.size() ? c.positions_lo[k]
+                                         : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    };
+    std::vector<Eigen::Vector3d> moved_lo;
     for (size_t k = 0; k < before.vertices.size(); ++k) {
         local.emplace(before.vertices[k], uint32_t(e.positions.size()));
         mesh_vertex.push_back(before.vertices[k]);
         e.positions.push_back(before.positions[k]);
+        e.positions_lo.push_back(low(before, k));
         e.surface_before.push_back(before.surface[k]);
         e.surface_after.push_back(kNoVertex);
     }
@@ -590,15 +661,23 @@ void VolumeRecorder::commit(
         if (fresh) { // a vertex only the tets after hold: it was not there before
             mesh_vertex.push_back(after.vertices[k]);
             e.positions.push_back(after.positions[k]);
+            e.positions_lo.push_back(low(after, k));
             e.surface_before.push_back(kNoVertex);
             e.surface_after.push_back(after.surface[k]);
             continue;
         }
         e.surface_after[it->second] = after.surface[k];
-        if (after.positions[k] != e.positions[it->second]) {
+        if (after.positions[k] != e.positions[it->second] ||
+            low(after, k) != e.positions_lo[it->second]) {
             e.moved.emplace_back(it->second, after.positions[k]);
+            moved_lo.push_back(low(after, k));
         }
     }
+    const auto all_zero = [](const std::vector<Eigen::Vector3d>& v) {
+        return std::all_of(v.begin(), v.end(), [](const auto& x) { return x.isZero(0); });
+    };
+    if (all_zero(e.positions_lo)) e.positions_lo.clear();
+    if (!all_zero(moved_lo)) e.moved_lo = std::move(moved_lo);
     const auto to_local = [&local](const std::array<size_t, 4>& t) {
         return std::array<uint32_t, 4>{
             {local.at(t[0]), local.at(t[1]), local.at(t[2]), local.at(t[3])}};
@@ -668,7 +747,8 @@ VolumeHistory VolumeRecorder::history() const
         m_bytes.data() + m_bytes.size(),
         m_count,
         m_regions.size(),
-        "the recorder");
+        "the recorder",
+        kVersion);
     return h;
 }
 

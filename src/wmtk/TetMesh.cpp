@@ -59,6 +59,8 @@ struct TetMesh::VolumeRecording
 {
     std::shared_ptr<history::VolumeRecorder> recorder;
     std::function<Eigen::Vector3d(size_t)> position;
+    /// The low part of a position (history::VertexMove::lo), if the mesh has them.
+    std::function<Eigen::Vector3d(size_t)> low;
     wmtk::threading::enumerable_thread_specific<history::VolumeCapture> before;
 };
 
@@ -1763,6 +1765,27 @@ std::shared_ptr<history::VolumeRecorder> TetMesh::start_volume_history(
     return m_volume_history->recorder;
 }
 
+void TetMesh::history_record_moves(const std::vector<size_t>& vids)
+{
+    if (m_surface_history) {
+        history::TrackedSurfaceRecorder::Change c;
+        c.kind = history::EditKind::move_vertices;
+        c.written = vids;
+        m_surface_history->commit(std::move(c));
+    }
+    if (m_curve_history) {
+        history::TrackedCurveRecorder::Change c;
+        c.kind = history::EditKind::move_vertices;
+        c.written = vids;
+        m_curve_history->commit(std::move(c));
+    }
+}
+
+void TetMesh::set_volume_history_low(std::function<Eigen::Vector3d(size_t)> low)
+{
+    if (m_volume_history) m_volume_history->low = std::move(low);
+}
+
 void TetMesh::stop_volume_history()
 {
     m_volume_history.reset();
@@ -2011,6 +2034,9 @@ history::VolumeCapture TetMesh::volume_capture(const std::vector<size_t>& vs) co
     }
     c.vertices = vertices_of_tets(tids);
     for (const size_t v : c.vertices) c.positions.push_back(m_volume_history->position(v));
+    if (m_volume_history->low) {
+        for (const size_t v : c.vertices) c.positions_lo.push_back(m_volume_history->low(v));
+    }
     c.surface = m_surface_history->vertex_ids(c.vertices);
     return c;
 }

@@ -46,9 +46,15 @@ struct VolumeEdit
     /// operation, and its vertex on the tracked surface before and after it (kNoVertex: off it).
     std::vector<uint64_t> vertices;
     std::vector<Eigen::Vector3d> positions;
+    /// The low parts of `positions` (VertexMove::lo): a position is positions[v] +
+    /// positions_lo[v] in double-double, the exact position of a vertex not rounded yet to 106
+    /// bits. Empty when all zero.
+    std::vector<Eigen::Vector3d> positions_lo;
     std::vector<uint64_t> surface_before, surface_after;
-    /// The vertices the operation moved, and where to.
+    /// The vertices the operation moved, and where to; with the low parts of where to in
+    /// moved_lo (empty when all zero).
     std::vector<std::pair<uint32_t, Eigen::Vector3d>> moved;
+    std::vector<Eigen::Vector3d> moved_lo;
     /// The tets around the operation before it, positively oriented, and the region of each
     /// (an index into VolumeHistory::regions).
     std::vector<std::array<uint32_t, 4>> tets;
@@ -63,8 +69,14 @@ struct VolumeEdit
     /// The tets after the operation, with their regions.
     std::vector<std::array<uint32_t, 4>> tets_after(
         std::vector<uint32_t>* regions_after = nullptr) const;
-    /// The positions after the operation.
+    /// The positions after the operation, and their low parts (all zero if none).
     std::vector<Eigen::Vector3d> positions_after() const;
+    std::vector<Eigen::Vector3d> positions_after_lo() const;
+    /// The low part of local vertex v's position before (zero if none).
+    Eigen::Vector3d low(size_t v) const
+    {
+        return v < positions_lo.size() ? positions_lo[v] : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    }
 };
 
 /// What a volume history's edits index into: the surface history recorded alongside, by its
@@ -126,6 +138,8 @@ struct VolumeCapture
     std::vector<std::vector<int64_t>> tags;
     std::vector<size_t> vertices;
     std::vector<Eigen::Vector3d> positions;
+    /// Their low parts (VertexMove::lo); empty when the mesh gives none.
+    std::vector<Eigen::Vector3d> positions_lo;
     std::vector<uint64_t> surface;
 };
 

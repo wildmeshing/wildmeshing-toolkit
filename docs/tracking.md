@@ -109,6 +109,8 @@ t = wm.Tracking(report["history"])          # smoothing="flatten", scaffold="box
 ids, bary = t.to_output(faces, bary)        # int64 (n,), float64 (n, 3) -> the output's
 faces, bary = t.to_input(ids, bary)         # and back
 ids, bary, warnings = t.to_output(faces, bary, warnings=True)  # what this call found
+ids, bary, lo = t.to_output(faces, bary, with_lo=True)          # and the low parts of bary
+faces, bary = t.to_input(ids, bary, bary_lo=lo)                  # a point given to 106 bits
 
 c = wm.CurveTracking(triwild_report["history"])   # tetwild's: report["curve_history"]; or .load(path)
 pairs, bary = c.to_output(segments, bary)   # int64 (n,), float64 (n, 2) -> (n, 2) vertex pairs
@@ -123,6 +125,12 @@ c.feature_points()                          # int64 (p, 2): input vertex, output
   for a shape that is not the side's.
 - **Warnings.** `warnings=True` returns a third element, the dictionary of what that call found
   (the keys of `info`'s `to_input_warnings`); `build_warnings` is the map's.
+- **Low parts.** A point is `bary + bary_lo` in double-double (`InputPoint::lo`,
+  `OutputPoint::lo`, `InputCurvePoint::lo`, `OutputCurvePoint::lo`, `TetPoint::lo`; and
+  `xyz + xyz_lo` for `VolumeTracking.map_positions`): `bary_lo=` / `xyz_lo=` gives them,
+  `with_lo=True` returns the image's after `bary` (or after `region`, before `warnings`). A
+  point on a face or segment of an insertion 1e-18 wide is placed there only with them; one
+  given as doubles alone comes back at the doubles' nearest point.
 - **Properties.** `input_faces`, `input_triangles`, `output_triangles` (surfaces),
   `input_segments`, `output_segments` (curves): owning int64 arrays, in the ids points use.
 - **Threads.** Building the map releases the GIL and holds the lock component calls hold, as it
@@ -219,12 +227,24 @@ Composition (`History.hpp`):
 
 ### File format
 
-Binary, varints (`History.cpp`). Version 7 is the first released one; the earlier ones were
-development formats and no longer load. A byte after the version gives N, the corners of a
-face: 3 for a surface, 2 for curves. Faces carry N ids and features N - 1.
-`history::face_size(path)` (or `face_size(bytes)`) reads it, and loading a history as the other
-kind throws. When you add to the format, bump `kVersion`, keep loading version 7 and up, and
-note in the comment at the top of the file what each version added.
+Binary, varints (`History.cpp`). Version 8 is written; version 7, the first released one, is
+read too; the earlier ones were development formats and no longer load. A byte after the version
+gives N, the corners of a face: 3 for a surface, 2 for curves. Faces carry N ids and features
+N - 1. `history::face_size(path)` (or `face_size(bytes)`) reads it, and loading a history as the
+other kind throws. When you add to the format, bump `kVersion`, keep loading version 7 and up,
+and note in the comment at the top of the file what each version added.
+
+Version 8 adds **low parts** to positions: a position is `pos + lo` in double-double
+(`wmtk::dd`, `src/wmtk/utils/dd.hpp`, about 106 bits), the exact position of a vertex the
+application has not rounded yet -- tetwild's, simwild's and triwild's after an insertion --
+rounded to that precision. `VertexMove::lo`, `History::vertices_lo` for the snapshot; zero, and
+not written, for a position that is a double, so a history without them is as large as before.
+A split's vertex at the double-double midpoint of its edge is still written as a flag. The
+recorders take the low parts from the mesh (`TrackedRecorder::set_low`,
+`TetOptimizerMesh::position_low`); a vertex whose low part changes is recorded as moved, as one
+whose double changes is. Rounding sweeps outside an operation
+(`RationalPositions::round_all_vertices`) record the rounded vertices as a `move_vertices` edit
+whose double positions are unchanged, which the maps skip cheaply.
 
 In memory a history is the bytes of its file: `to_bytes()` and `History<N>::from_bytes`, which
 the memory route of a component returns and takes. `history::read_history(path)` and
@@ -657,14 +677,16 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     so the chain maps by arc length onto what it became: the third segment, or the survivor -- a
     chain of no length on a segment there, where every point goes. Forward only: what it became
     maps back as it did.
-  - **Segments of no length.** The arrangement can set two vertices apart by less than their
-    rounding; in the history's doubles their segment has no length, until an operation moves
-    one (11502: two such segments grew to 0.09 when a junction collapsed there). By arc length
-    such a segment has no room, and all its points map to one end. So `measure()` counts each
-    segment for at least a billionth of its chain's mean segment (all alike if the chain has
-    no length): chains without one keep their arc length exactly, and the others stay one to
-    one at the cost of a billionth of their length. The chain-based embed does the same for
-    pieces of no length.
+  - **Segments shorter than a double tells.** The arrangement can set two vertices apart by
+    less than their rounding (11502: two such segments grew to 0.09 when a junction collapsed
+    there). With the history's low parts their distance is measured in double-double, and a
+    chain's starts and total are double-doubles (`Chain::start`, `total`), so such a segment has
+    its own stretch of the chain and its points keep their place along it. A segment of no
+    length even so -- a history without low parts, or vertices exactly equal -- counts for a
+    billionth of its chain's mean segment (all alike if the chain has no length), and the map
+    stays one to one at the cost of a billionth of their length. The embed maps a point of a
+    segment of the input onto the segment of the arrangement whose projection onto it holds
+    the point, the inverse of the map back, which projects onto the input's segment.
   - **Mapping points** moves, per step, only the points on that step's segments (an index from
     segment to points), so it costs little more than the steps that touch them: 0.37 s for
     19,804 points through 520k edits.
@@ -694,6 +716,21 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     112 eps and under 2 segment lengths;
   - `transfer` (surfaces): fields onto the output;
   - `map`: user points;
+  - `map_curves` (surfaces): user polylines. Every local map is piecewise linear, so a segment's
+    image is a polyline: `SurfaceMap::curves_to_output` cuts it at each local map's edges with
+    `walk_segment` (`segment_walk.{hpp,cpp}`), first at the pieces of a face a virtual vertex
+    split. Ends land as points do, sharing `map()`'s code, so a curve's image agrees with the
+    point map. Nothing is straightened: curves grow with the bends of the map, about linearly in
+    the edits. A segment with no image breaks the curve into parts
+    (`MapWarnings::broken_segments`). Files:
+    - `points`: one segment per line, `curve face a0 a1 a2 b0 b1 b2`, a curve's segments in
+      order, end to end;
+    - `output_points`: `curve part face a0 a1 a2 b0 b1 b2`. The coordinates are homogeneous:
+      divide each end by the sum of its three numbers (they are not divided here, as dividing
+      would round them);
+    - `<file>.tail`, beside either: further terms of segment ends, one line `row end n t...`
+      per end that has them, adding n terms of three numbers each to end `end` (0 or 1) of the
+      segment on line `row` (from 0). See *Precision* below;
   - `features` (curves): the input's feature points and the output vertices they became.
 
   The file says whether it holds a surface or curves (`history::face_size`); the app picks.
@@ -701,10 +738,75 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
   Without `input`, `transfer` reads the input files from the history's metadata.
 
   On the memory route (`tracking(options, meshes)`) `history` is the bytes of a history,
-  never a file name; `info`, `transfer`, `features` and `volume` run, `map` and `map_volume`
-  are refused. `transfer` needs `input`, a key of `meshes`, and returns the output surface as
-  `mesh` (`mesh_from_surface`), and with `tet_mesh`, another key, that mesh with the fields as
-  `tet_mesh` (`add_surface`).
+  never a file name; `info`, `transfer`, `features` and `volume` run, `map`, `map_curves` and
+  `map_volume` are refused. `transfer` needs `input`, a key of `meshes`, and returns the output
+  surface as `mesh` (`mesh_from_surface`), and with `tet_mesh`, another key, that mesh with the
+  fields as `tet_mesh` (`add_surface`).
+
+### Precision
+
+Mapping points and curves uses no tolerance that moves a point: no snapping onto edges or
+corners, no "small enough to ignore". Only how precisely a value is computed and stored adapts.
+
+- **Three precisions, with error bounds.** Values are carried as doubles, as double-doubles
+  (about 106 bits) or exactly (`dyadic.hpp`: a GMP integer times a power of two; nothing here
+  divides, so every value is exact this way). A sign -- which side of an edge, where a segment
+  leaves a face -- is taken from the cheapest precision whose error bound decides it. A segment
+  is traced in double-doubles first and again exactly if one of its signs cannot be told.
+- **Homogeneous coordinates.** Curve points are not divided by their coordinate sum; they are
+  scaled by powers of two, which is exact. Consumers divide.
+- **Further terms.** A point is a sum of doubles (`SurfaceSegment::bary` plus `tail`; `lo` for
+  `SurfacePoint`), with as many terms as it needs. Each step keeps a curve point's error below
+  2^-20 of the shortest piece it ends and of its distance to the nearest other curve in the face,
+  and below 2^-44 absolute, so no piece turns over, vanishes or swaps with a neighbour. Between
+  steps a point is carried as a double-double.
+- **Certified (`certify`, default on; off for histories with an embed).** Every mapped point,
+  and every node of a mapped curve, is mapped back and compared exactly with where it started:
+  it must return to within `source_accuracy` (default 2^-50) of the starting mesh's
+  bounding-box diagonal. One that does
+  not is computed again with a smaller share of the accuracy, for up to six rounds; one still
+  off counts as `MapWarnings::imprecise`. The estimate of how precisely to keep a point is right
+  on the local maps it went through but not on their neighbours (a curve along an edge has another
+  face on its other side, mapped otherwise), which is why it is checked.
+  A history with an embed -- every tetwild and simwild history -- is not certified: an embed
+  maps through space, a bijection only as far as the faces before and after it are coplanar,
+  and the retries through one have not been checked, so there `certify` is ignored and
+  `imprecise` is always 0.
+- **Across a split edge** a point maps by the edge's parameters alone, exactly, so both faces of
+  the edge give it the same terms; a corner is always (1, 0, 0). The parameter of the new vertex
+  along the edge is computed in double-double from the positions with their low parts.
+- **Positions in double-double.** An insertion's vertices are exact rationals; rounded to
+  doubles, a face of the arrangement 1e-18 wide has no area, and the embed could not place a
+  point on it: output -> input -> output came back off by up to 2% of the diagonal on a cube
+  without `lattice_jitter`. The history holds low parts (see *File format*), and the embed
+  places points in double-double: the point in space from its coordinates and the corners with
+  their low parts, then its coordinates on the faces lying on it. A candidate is tried in
+  double-double in the order the doubles rank it, faces with no area in doubles right after the
+  best, and the first that holds the point takes it. Both ways the point is projected along
+  the normal of the input's triangle, so the map onto the faces lying on a triangle is the
+  exact inverse of the map back even where they are coplanar with it only up to rounding (the
+  noisy cube of `tetwild-precision-table`, with its edges as a curve, lost 9 points to that).
+  The point leaves the embed with its low part (`SurfacePoint::lo`). Surface curves crossing
+  an embed likewise walk in double-double along the input triangle's normal using exact
+  double-double `orient2d` predicates (`src/wmtk/utils/predicates.{hpp,cpp}`), preserving 1e-18
+  slivers and oppositely-oriented cut faces and carrying low parts in `SurfaceSegment::tail`.
+- **What double-double does not change.** The local maps' layouts, Tutte and SLIM, are in
+  doubles: a face 1e-18 wide still gets a full share of its layout at the start, and SLIM gives
+  it no weight. The map stays a bijection, but stretches by up to 1e8 or more there: on the
+  cube without jitter the worst round trip is 1.8e-8 of the diagonal (every other case of the
+  table: 3e-16): each way keeps a point to its estimate of the map's conditioning, and such a
+  stretch multiplies the error left in the other way (a tetwild history is not certified, see
+  *Certified* above). Faces thinner than about 1e-32 of their patch are no better in double-double than
+  1e-18 ones are in doubles.
+
+Measured on 42 Thingi10K models and the bunny, isotropic remeshing, both directions (the
+`correctness.py` checks of the BijectiveRemesh scripts: every input edge mapped as a curve, plane
+sections, random points): no curve images touching where they should not, no joint between
+consecutive segments that is not bitwise equal, no change in the order in which plane sections
+cross, vertex order around every vertex kept (180,318 stars); point round trips within 1.8e-15 and
+curve round trips within 2.7e-15 of the diagonal. Mapping curves costs about 2.2 times what it
+costs with the estimate alone (`certify: false`); the estimate alone cost 2.8 times what an
+earlier version with snapping did.
 
 ## Volumes
 
@@ -740,11 +842,15 @@ the one it ends at.
     `ComponentIO::save_volume_history` writes on the file route and returns as
     `report["volume_history"]` on the memory route. simwild names the tags as its mesh files
     label them (`io::collect_tags`), so a tet's groups give its region.
-  - **The file.** `"WMTKVOLH"`, version 2, in the varints and doubles of `BinaryIO.hpp` (the
-    layout is in `VolumeHistory.cpp`), with the key of its surface history: its number of edits
-    and a hash of them (`surface_key`), which the map checks. `read_history` and
-    `write_history` take it as they take a surface's (`is_volume_history`); `to_bytes()` /
-    `from_bytes()`, `save()` / `load()`. A damaged file throws: every edit is checked as read.
+  - **The file.** `"WMTKVOLH"`, version 3 (version 2, without low parts, is read too), in the
+    varints and doubles of `BinaryIO.hpp` (the layout is in `VolumeHistory.cpp`), with the key
+    of its surface history: its number of edits and a hash of them (`surface_key`), which the
+    map checks. `read_history` and `write_history` take it as they take a surface's
+    (`is_volume_history`); `to_bytes()` / `from_bytes()`, `save()` / `load()`. A damaged file
+    throws: every edit is checked as read. Positions have low parts as a surface history's do
+    (`VolumeEdit::positions_lo`, `moved_lo`, `TetMesh::set_volume_history_low`). The map
+    locates and places points with them between operations (`locate_in_dd`, `VolumePoint::lo`);
+    the pairs inside an operation still use the doubles (see *Known limitations*).
 - **The map** (`VolumeMap`, `VolumeMap.{hpp,cpp}`, with `volume_complex` and
   `volume_geometry`). Per operation and region, pairs of patches, before and after, each
   embedded star-shaped -- its real geometry when it is, else a fallback (`spherical`, then a
@@ -832,8 +938,12 @@ the one it ends at.
     regular background lattice leaves where it misses an input edge by an ulp:
     with `lattice_jitter`, on by default since 2026-11, the icosahedron has no such operation
     and every point comes back to 1e-12. `tetwild-volume-coarse-round-trip` checks both, the
-    limitation with `lattice_jitter` off. Mapping by exact positions would need them in the
-    history. Rarer: a fallback
+    limitation with `lattice_jitter` off. The volume history now holds the positions' low parts
+    (version 3), and points are located and placed in double-double between operations, so the
+    tets no longer overlap there; that alone leaves the round trip as it was (18 of 3,000 off,
+    the worst by 1%): the loss is inside the operations, whose pairs -- kernels, the LP, the
+    radial maps, the barycentric solves -- still work on the doubles, where those tets are flat
+    or turned over. Evaluating them in double-double is not done yet. Rarer: a fallback
     embedding's centre next to a boundary apex (`apex_centre`) can be within 1e-17 of the
     patch from a face plane, and that pair's radial map then loses points too; taking another
     embedding there made `tracking-example-simwild-volume`'s round trip worse, so it is not
@@ -1146,6 +1256,7 @@ iteration counts, and other load moves them too. Compare instruction counts.
 | read provenance | `src/wmtk/io/read_triangle_mesh.{hpp,cpp}` |
 | insertion sources | `src/wmtk/utils/EmbedTriangles.{hpp,cpp}` (`facet_triangles`) |
 | map, transfer, tracking, app | `components/tracking/wmtk/components/tracking/` |
+| curves on a surface map: segment tracing, precision | `components/tracking/.../segment_walk.{hpp,cpp}`, `dyadic.hpp`, `SurfaceMap.cpp` (`map_curves`, `map_raw`) |
 | isotropic recording | `components/isotropic_remeshing/.../isotropic_remeshing.cpp` |
 | tetwild recording | `components/tetwild/.../tetwild.cpp`, `VolumemesherInsertion.cpp` |
 | simwild recording | `components/simwild/.../simwild.cpp`, `EmbedSurface.cpp`, `read_image_msh.cpp`, `SimWildMesh.cpp` |
@@ -1153,4 +1264,4 @@ iteration counts, and other load moves them too. Compare instruction counts.
 | volume history, recorder, shared binary encoding | `src/wmtk/history/VolumeHistory.{hpp,cpp}`, `BinaryIO.hpp`; TetMesh's `start_volume_history` and captures in `TetMesh.cpp` |
 | volume map, its patches and geometry, VolumeTracking | `components/tracking/.../VolumeMap.{hpp,cpp}`, `volume_complex.{hpp,cpp}`, `volume_geometry.{hpp,cpp}`, `volume_io.{hpp,cpp}`, `tracking.hpp`; the app's `volume_app.cpp` |
 | Python classes | `python/src/tracking_bindings.cpp`; tests in `tests/python/test_tracking.py` |
-| tests | `tests/test_history.cpp`; `test_surface_map.cpp`, `test_curve_map.cpp`, `test_tracking.cpp`, `test_volume_map.cpp`, `test_volume_ops.cpp`; `test_remeshing_history.cpp`; `test_tetwild_history.cpp`, `test_tetwild_tracking.cpp`; `test_simwild_history.cpp`, `test_simwild_tracking.cpp`; `test_triwild_tracking.cpp`; curves on a TetMesh: `tests/test_tracked_curves.cpp`, tetwild's `test_feature_tags.cpp` |
+| tests | `tests/test_history.cpp`; `test_surface_map.cpp`, `test_surface_curves.cpp`, `test_curve_map.cpp`, `test_tracking.cpp`, `test_volume_map.cpp`, `test_volume_ops.cpp`; `test_remeshing_history.cpp`; `test_tetwild_history.cpp`, `test_tetwild_tracking.cpp`; `test_simwild_history.cpp`, `test_simwild_tracking.cpp`; `test_triwild_tracking.cpp`; curves on a TetMesh: `tests/test_tracked_curves.cpp`, tetwild's `test_feature_tags.cpp` |

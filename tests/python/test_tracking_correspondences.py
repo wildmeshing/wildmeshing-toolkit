@@ -5,9 +5,9 @@ their history, and every vertex mapped through the two composed maps and back.
 What it checks, with margins: with more than one thread the result changes slightly from run to
 run (the schedulers' order is not deterministic), so the counts are ranges, not values. Measured
 on the defaults (macOS arm64, 8 threads): 1,041 faces after remeshing; 5,897 tets with 1,070
-tracked triangles; one map warning ("replaced": a tracked triangle the filter removed); every
-dense vertex mapped onto the coarse surface and all but two onto the tet surface; mean distance
-to the image 6e-3 of the diagonal, max 5.4e-2.
+tracked triangles; one map warning ("replaced": a tracked triangle the filter removed; 0-7 over
+many runs); every dense vertex mapped onto the coarse surface and all but two onto the tet
+surface; mean distance to the image 6e-3 of the diagonal, max 5.4e-2.
 
 Registered in ctest as python_tracking_correspondences, in Release builds only. By hand, from
 the repository root:
@@ -49,11 +49,13 @@ class TrackingCorrespondences(unittest.TestCase):
 
     def test_maps_are_bijections(self):
         # The remeshing's map has no warning; tetwild's at most the few tracked triangles the
-        # input filter removes.
+        # input filter removes. That count moves with the threads' order: 0 sequentially, 0-5 in
+        # 24 runs on main at 8 threads (macOS arm64, 2026-12-02) and 7 once on CI's Linux Release,
+        # so the bound only catches a map that loses many faces.
         self.assertEqual(self.r.remesh_map.build_warnings["total"], 0,
                          self.r.remesh_map.build_warnings)
         w = self.r.tet_map.build_warnings
-        self.assertLessEqual(w["total"], 5, w)
+        self.assertLessEqual(w["total"], 20, w)
         self.assertEqual(w["total"], w["replaced"], w)
 
     def test_every_point_maps(self):
