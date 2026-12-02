@@ -125,7 +125,7 @@ class Tracking(unittest.TestCase):
         """Bytes of a surface history file: the magic, version 7, three corners a face."""
         self.assertIsInstance(history, bytes)
         self.assertEqual(history[:8], b"WMTKHIST")
-        self.assertEqual(history[8:13], b"\x07\x00\x00\x00\x03")
+        self.assertEqual(history[8:13], b"\x08\x00\x00\x00\x03")
 
     def test_memory_route_returns_history_bytes(self):
         # Every producer: the history in the report, and no file anywhere.
@@ -152,7 +152,7 @@ class Tracking(unittest.TestCase):
         outputs, report = wm.triwild({**TRIWILD, "history_output": "x"}, curves())
         self.assertIn("mesh", outputs)
         history = report["history"]
-        self.assertEqual(history[:13], b"WMTKHIST\x07\x00\x00\x00\x02")
+        self.assertEqual(history[:13], b"WMTKHIST\x08\x00\x00\x00\x02")
         self.assertEqual(list(Path.cwd().iterdir()), [])
         wm.write_history("curves.wmtkhist", history)
         self.assertEqual(wm.read_history("curves.wmtkhist"), history)
@@ -189,7 +189,7 @@ class Tracking(unittest.TestCase):
                     cube_and_curves())
                 self.assertNotIn("history", report)
                 history = report["curve_history"]
-                self.assertEqual(history[:13], b"WMTKHIST\x07\x00\x00\x00\x02")
+                self.assertEqual(history[:13], b"WMTKHIST\x08\x00\x00\x00\x02")
                 self.assertEqual(list(Path.cwd().iterdir()), [])
                 _, info = getattr(wm, TRACKING)({"history": history, "operation": "info"}, {})
                 self.assertEqual(info["build_warnings"]["total"], 0)
@@ -486,6 +486,28 @@ class Classes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"\(n, 3\)"):
             t.to_input(out_ids[:, 0], out_bary)
 
+    def test_low_parts(self):
+        # A point given with low parts (bary + bary_lo in double-double) comes back with them;
+        # with_lo=True adds the low parts of the image.
+        t = wm.Tracking(self.tet)
+        n = 200
+        ids = self.rng.integers(0, len(t.input_faces), n)
+        bary = random_bary(self.rng, n, 3)
+        out_ids, out_bary, out_lo = t.to_output(ids, bary, with_lo=True)
+        self.assertEqual(out_lo.shape, (n, 3))
+        self.assertTrue(np.isfinite(out_lo).all())
+        self.assertTrue((np.abs(out_lo) <= np.abs(out_bary) * 2.0**-52 + 1e-300).all())
+        back_ids, back_bary, back_lo = t.to_input(
+            out_ids, out_bary, bary_lo=out_lo, with_lo=True)
+        np.testing.assert_array_equal(back_ids, ids)
+        np.testing.assert_allclose(back_bary + back_lo, bary, atol=1e-14)
+        # With warnings, the warnings come last.
+        result = t.to_output(ids, bary, warnings=True, with_lo=True)
+        self.assertEqual(len(result), 4)
+        self.assertIsInstance(result[3], dict)
+        with self.assertRaisesRegex(ValueError, r"\(n, 3\)"):
+            t.to_output(ids, bary, bary_lo=np.zeros((n, 2)))
+
     def test_curve_round_trip_and_info(self):
         t = wm.CurveTracking(self.curves)
         self.assertTrue(t.output_by_vertices)
@@ -508,6 +530,24 @@ class Classes(unittest.TestCase):
         _, info = tracking({"history": self.curves, "operation": "info"}, {})
         self.assertEqual(t.build_warnings, info["build_warnings"])
         self.assertEqual(info["midpoints"], len(t.output_segments))
+
+    def test_curve_low_parts(self):
+        t = wm.CurveTracking(self.curves)
+        n = 200
+        ids = self.rng.integers(0, len(t.input_segments), n)
+        bary = random_bary(self.rng, n, 2)
+        out_ids, out_bary, out_lo = t.to_output(ids, bary, with_lo=True)
+        self.assertEqual(out_lo.shape, (n, 2))
+        self.assertTrue(np.isfinite(out_lo).all())
+        back_ids, back_bary, back_lo = t.to_input(
+            out_ids[:, ::-1], out_bary[:, ::-1], bary_lo=out_lo[:, ::-1], with_lo=True)
+        np.testing.assert_array_equal(back_ids, ids)
+        np.testing.assert_allclose(back_bary + back_lo, bary, atol=1e-14)
+        res = t.to_output(ids, bary, warnings=True, with_lo=True)
+        self.assertEqual(len(res), 4)
+        self.assertIsInstance(res[3], dict)
+        with self.assertRaisesRegex(ValueError, r"\(n, 2\)"):
+            t.to_output(ids, bary, bary_lo=np.zeros((n, 3)))
 
     def test_unmappable_points(self):
         # -1 for no face, either way; an id beyond the input is no face either, and the
@@ -724,6 +764,29 @@ class Volume(unittest.TestCase):
         self.assertGreater(stats["built"], 0)
         self.assertEqual(stats["failed"], 0)
         self.assertEqual(stats["region_changed"], 0)
+
+    def test_volume_low_parts(self):
+        t = self.tracking()
+        start, end = self.tets["history_input"], self.tets["history_output"]
+        tets, bary, x = tet_points(self.rng, start, 300)
+        out_tets, out_bary, out_lo = t.to_output(tets, bary, with_lo=True)
+        self.assertEqual(out_lo.shape, (300, 4))
+        self.assertTrue(np.isfinite(out_lo).all())
+        back_tets, back_bary, back_lo = t.to_input(
+            out_tets, out_bary, bary_lo=out_lo, with_lo=True)
+        self.assertTrue((back_tets >= 0).all())
+        np.testing.assert_allclose(at(start, back_tets, back_bary + back_lo), x, atol=1e-9)
+        xyz, region, xyz_lo = t.map_positions(x, with_lo=True)
+        self.assertEqual(xyz_lo.shape, (300, 3))
+        self.assertTrue(np.isfinite(xyz_lo).all())
+        back, back_region, back_xyz_lo = t.map_positions(
+            xyz, direction="to_input", regions=region, xyz_lo=xyz_lo, with_lo=True)
+        np.testing.assert_allclose(back + back_xyz_lo, x, atol=1e-9)
+        np.testing.assert_array_equal(back_region, region)
+        with self.assertRaisesRegex(ValueError, r"\(n, 4\)"):
+            t.to_output(tets, bary, bary_lo=np.zeros((300, 3)))
+        with self.assertRaisesRegex(ValueError, r"\(n, 3\)"):
+            t.map_positions(x, xyz_lo=np.zeros((300, 2)))
 
     def test_regions_kept(self):
         # Each point lands in a tet of its own region -- the same tags -- and comes back.

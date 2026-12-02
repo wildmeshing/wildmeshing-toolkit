@@ -1103,3 +1103,29 @@ TEST_CASE("surface-map-collapse-patch", "[surface_map]" + release_only)
         kRoundTrip);
     CHECK(warnings == 0);
 }
+
+TEST_CASE("surface-map-point-on-a-split-edge-sums-to-one", "[tracking][surfaces]")
+{
+    // A point on an edge that a split_edge splits lands by the split's rule, whose weights sum
+    // to t0 or t1: it comes back scaled to sum 1, and maps back to where it started.
+    history::SurfaceHistory h;
+    h.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{{0, 1, 2}}};
+    h.face_alive = {1};
+    h.edits.push_back(
+        {history::EditKind::split_edge, {0, 1, 3}, {0, 1}, {{3, Eigen::Vector3d(0.5, 0, 0)}}});
+    const SurfaceMap map(h);
+    for (const Eigen::Vector3d b : {Eigen::Vector3d(0.3, 0.7, 0), Eigen::Vector3d(0.2, 0.3, 0.5)}) {
+        const auto there = map.to_output({{0, b}});
+        const double sum = (there[0].bary + there[0].lo).sum();
+        INFO(
+            "forward bary " << b.transpose() << " -> face " << there[0].face << " bary "
+                            << there[0].bary.transpose() << " sum " << sum);
+        CHECK(std::abs(sum - 1) < 1e-12);
+        const auto back = map.to_input(there);
+        INFO("back -> face " << back[0].face << " bary " << back[0].bary.transpose());
+        CHECK(std::abs((back[0].bary + back[0].lo).sum() - 1) < 1e-12);
+        CHECK((back[0].bary - b).norm() < 1e-12);
+    }
+}
