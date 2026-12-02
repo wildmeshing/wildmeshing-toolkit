@@ -45,7 +45,12 @@ shown alone. Each component runs in a process of its own: a crash fails only its
 "stop" ends the running one, the stages after it not run. The "log" window holds a stage's log,
 live while it runs, each line in its spdlog level's colour (else its ANSI colour); "clear" hides
 the lines so far, "autoscroll" keeps the newest in view; "plot" shows a simwild log's cells,
-cells above target and max relative quality after each operation. Editing is off while a run goes on.
+cells above target and max relative quality after each operation, and an offset log's energy E,
+its AMIPS term and its band term, each where it is measured -- at a group's start and after each
+smoothing pass -- on the operation axis, or one after another ("smoothing pass"); "stats" is a
+table of the stages' results: vertices, cells, min and max AMIPS, whole and per body, and the
+time its run took (a result read from the cache or a save was not timed). Editing is off while a
+run goes on.
 "save" writes the pipeline file, asking first over a file this window has not read, or one
 changed since it read or wrote it; its paths stay relative to the folder the pipeline was loaded
 from (the current folder for a new one). An exception drawing the window shows as its message,
@@ -98,7 +103,16 @@ OPERATION = re.compile(r"^==(splitting|collapsing|swapping|smoothing) *\d*==$")
 ITERATION = re.compile(r"^=+it \w+=+$")
 QUALITY = re.compile(r"^Quality by tag \((\d+) cells, (\d+) above target, max rel = ([^,]+),")
 REFINE = re.compile(r"^>+stuck-refine \(maxE")
+# An offset log's lines the plot reads (_energy), each without its spdlog prefix.
+ENERGY = re.compile(r"^\[energy step\] turn (\d+) (\S+): E (\S+) \| AMIPS term (\S+) \| "
+                    r"band term (\S+)$")
+SWEPT = "[exact_swept]"  # begins lines a smoothing pass logs under the exact_swept rule alone
 MARKERS = {"splitting": "Up", "collapsing": "Down", "swapping": "Square", "smoothing": "Circle"}
+# The regular tet's and the equilateral triangle's edges from their first vertex, as columns,
+# edge length 1: AMIPS measures a cell's map from them (_amips).
+REGULAR = {4: np.array([[1.0, 0.5, 0.5], [0.0, np.sqrt(3) / 2, np.sqrt(3) / 6],
+                        [0.0, 0.0, np.sqrt(2 / 3)]]),
+           3: np.array([[1.0, 0.5], [0.0, np.sqrt(3) / 2]])}
 LEFT = 305  # the width of polyscope's own windows, at ui scale 1
 # The system's file dialog, in a process of its own: tkinter in this one would share macOS's one
 # application object with polyscope's window.
@@ -262,6 +276,101 @@ def _operations(lines):
     return {"ops": ops, "iterations": iterations, "refines": refines}
 
 
+def _energy(lines):
+    """The plot's data from an offset log: each "[energy step]" line, in order, as (x, turn,
+    step, E, AMIPS term, band term) -- x its place on the operation axis, k - 0.5 after k
+    operation headers: E is measured between operations, at a group's start and after each
+    smoothing pass; the operations each iteration starts before, a loop turn (which prints no
+    iteration header) at its first line; and whether the band rule is exact_swept, under which
+    the logged band term, and so E, is an upper bound -- per-cell value() is loose on rule-(a)
+    parts, so it can rise while the true energy falls."""
+    steps, iterations, ops, turn, swept = [], [], 0, 0, False
+    for raw in lines:
+        line = SPDLOG.sub("", ANSI.sub("", raw)).strip()
+        energy = ENERGY.match(line)
+        if ITERATION.match(line):
+            iterations.append(ops)
+        elif OPERATION.match(line):
+            ops += 1
+        elif energy:
+            if int(energy[1]) > turn:
+                turn = int(energy[1])
+                iterations.append(ops)
+            steps.append((ops - 0.5, int(energy[1]), energy[2], float(energy[3]),
+                          float(energy[4]), float(energy[5])))
+        elif line.startswith(SWEPT):
+            swept = True
+    return {"steps": steps, "iterations": iterations, "swept": swept}
+
+
+def _passes(steps):
+    """_energy()'s steps one after another: each, but a group's "start" equal to the step before
+    it -- the same mesh measured again, a turn starting where the pass before it ended."""
+    out = []
+    for s in steps:
+        if not (out and s[2] == "start" and s[3:] == out[-1][3:]):
+            out.append(s)
+    return out
+
+
+def _amips(V, cells):
+    """Each cell's AMIPS, the engine's quality -- the energy its log reports and stop_energy
+    bounds: tr(J^T J) / det(J)^(2/3) of a tet (3 at the regular one; the cube root of
+    TetOptimizerMesh's quality), tr(J^T J) / det(J) of a triangle (2 at the equilateral one;
+    AMIPS2D), J the map from the regular element (REGULAR); inf for an inverted or flat cell, as
+    the engine's MAX_ENERGY. A triangle of a 2D mesh (every vertex at one z, as the viewer reads a
+    2D chain) is inverted when it turns clockwise; a surface triangle has no side in its plane,
+    det(J) its area over the equilateral one's, and is inf only when flat."""
+    V = np.asarray(V, float)
+    cells = np.asarray(cells, np.int64)
+    if cells.shape[1] == 3 and (V.shape[1] == 2 or np.ptp(V[:, 2]) == 0):
+        V = V[:, :2]
+    edges = np.swapaxes(V[cells[:, 1:]] - V[cells[:, :1]], 1, 2)  # as columns
+    J = edges @ np.linalg.inv(REGULAR[cells.shape[1]])
+    frobenius = np.einsum("nij,nij->n", J, J)
+    if J.shape[1] == J.shape[2]:
+        det = np.linalg.det(J)
+    else:
+        det = np.sqrt(np.linalg.det(np.swapaxes(J, 1, 2) @ J))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        amips = frobenius / (np.cbrt(det) ** 2 if cells.shape[1] == 4 else det)
+    amips[~(det > 0)] = np.inf
+    return amips
+
+
+def _stats(mesh):
+    """A mesh's counts and AMIPS range: {"cell": "T", "F" or None, "whole": (vertices, cells,
+    min AMIPS, max AMIPS), "bodies": [(label, ...the same)]} -- of its tets, else its triangles;
+    a body per label of their tags (_viewer._label_rows: "ambient" one, untagged cells one), a
+    cell in each it carries. The whole's vertices are the mesh's; a body's, its cells'."""
+    cells = mesh.get("cells", {})
+    kind = next((k for k in ("tetrahedron", "triangle") if len(cells.get(k, {}).get(
+        "connectivity", []))), None)
+    if kind is None:
+        return {"cell": None, "whole": (len(mesh["V"]), 0, np.nan, np.nan), "bodies": []}
+    block = cells[kind]
+    C = np.asarray(block["connectivity"], np.int64)
+    amips = _amips(mesh["V"], C)
+
+    def part(rows):
+        a = amips[rows]
+        return (len(np.unique(C[rows])), len(a), a.min() if len(a) else np.nan,
+                a.max() if len(a) else np.nan)
+    return {"cell": "T" if kind == "tetrahedron" else "F",
+            "whole": (len(mesh["V"]),) + part(np.ones(len(C), bool))[1:],
+            "bodies": [(label,) + part(rows) for label, rows in _viewer._label_rows(block).items()]}
+
+
+def _duration(seconds):
+    """A run's time as the stats table shows it: 0.823 s, 12.3 s, 4 min 05 s, 1 h 02 min."""
+    if seconds < 60:
+        return f"{seconds:.3g} s"
+    minutes, s = divmod(round(seconds), 60)
+    if minutes < 60:
+        return f"{minutes} min {s:02d} s"
+    return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
 def _stamp(path):
     """The file at `path` as found now: its real path and the sha256 of its bytes; None without
     one."""
@@ -333,9 +442,12 @@ class Gui:
         self.cleared = {}  # log path -> the size it had at "clear": shown from there on
         self.autoscroll = True
         self.scrolled = None  # the read the log window last scrolled to the end of
-        self.plotting = False  # the log window shows the plot, not the text
-        self.counts = {"read": None}  # _operations() of the shown log as last read: (path, size)
+        self.log_tab = "text"  # what the log window shows: "text", "plot" or "stats"
+        # _operations() of the shown log as last read: (path, size), and its "energy" (_energy())
+        self.counts = {"read": None}
         self.refit = False  # the plot fits its axes to the data again: the log grew
+        self.by_pass = False  # the energy plots one step after another, not on the operations
+        self.stats = {}  # stage -> (its result's key, _stats() of its mesh)
         self.new = {"kind": 0, "name": ""}  # the stage being added
         self.new_input = {"name": "", "file": ""}
         self.text = {}  # the JSON text of a field being edited
@@ -778,56 +890,142 @@ class Gui:
         return running[1] if running else self.logs.get(self.log_stage)
 
     def _counts(self):
-        """_operations() of the shown log, all of it, read again when it grows."""
+        """_operations() and _energy() of the shown log, all of it, read again when it grows."""
         path = self._log_path()
         if not path or not os.path.exists(path):
             return None
         read = (path, os.path.getsize(path))
         if read != self.counts["read"]:
             with open(path, errors="replace") as f:
-                self.counts = {"read": read, **_operations(f.read().splitlines())}
+                lines = f.read().splitlines()
+            self.counts = {"read": read, **_operations(lines), "energy": _energy(lines)}
             self.refit = True
         return self.counts
 
     def _plot(self):
-        """The shown log's operations as three plots on one operation axis -- cells, cells
+        """The shown log as plots, one under another: a simwild log's operations -- cells, cells
         above target, max relative quality -- a marker per kind of operation, a line where each
-        iteration starts and where each stuck-refine came; a log axis for a series all above 0
-        that spans a factor of 20 (tools/plot_stage_log.py's rule). Fit to the data again when
-        the log grows."""
+        iteration starts and where each stuck-refine came; an offset log's energy -- E, its
+        AMIPS term, its band term ("upper bound" under exact_swept, _energy()) -- a point where
+        each is measured, on the operation axis with a line where each iteration starts, or with
+        by_pass one after another (_passes()) with a line where each turn starts. One x axis for
+        all while they share it. A log axis for a series all above 0 that spans a factor of 20
+        (tools/plot_stage_log.py's rule). Fit to the data again when the log grows."""
         psim, implot = self.psim, self.implot
         counts = self._counts()
-        if not counts or not counts["ops"]:
-            psim.TextUnformatted("no simwild operations in this log to plot")
+        ops = counts["ops"] if counts else []
+        energy = counts["energy"] if counts else {"steps": []}
+        if not ops and not energy["steps"]:
+            psim.TextUnformatted("no simwild operations or offset energy steps in this log to plot")
             return
-        ops = counts["ops"]
-        x = np.arange(len(ops), dtype=float)
-        kinds = np.array([op[0] for op in ops])
         fit = implot.ImPlotAxisFlags_AutoFit if self.refit else 0
         self.refit = False
-        lines = {name: np.array(at, dtype=float) - 0.5
-                 for name, at in (("iteration", counts["iterations"]),
-                                  ("stuck-refine", counts["refines"])) if at}
-        if not implot.BeginSubplots("##operations", 3, 1, (-1, -1),
-                                    implot.ImPlotSubplotFlags_LinkAllX):
+        plots = []  # (title, x, y, the kind of operation of each point or None, lines)
+        if ops:
+            x = np.arange(len(ops), dtype=float)
+            kinds = np.array([op[0] for op in ops])
+            lines = {name: np.array(at, dtype=float) - 0.5
+                     for name, at in (("iteration", counts["iterations"]),
+                                      ("stuck-refine", counts["refines"])) if at}
+            for j, title in enumerate(("cells", "cells above target", "max relative quality")):
+                plots.append((title, x, np.array([op[j + 1] for op in ops], dtype=float), kinds,
+                              lines))
+        if energy["steps"]:
+            steps = _passes(energy["steps"]) if self.by_pass else energy["steps"]
+            if self.by_pass:
+                x = np.arange(len(steps), dtype=float)
+                at = [k for k in range(1, len(steps)) if steps[k][1] != steps[k - 1][1]]
+                lines = {"turn": np.array(at, dtype=float) - 0.5} if at else {}
+            else:
+                x = np.array([s[0] for s in steps])
+                at = energy["iterations"]
+                lines = {"iteration": np.array(at, dtype=float) - 0.5} if at else {}
+            bound = " (upper bound: exact_swept)" if energy["swept"] else ""
+            for j, title in enumerate(("E" + bound, "AMIPS term", "band term" + bound)):
+                plots.append((title, x, np.array([s[j + 3] for s in steps], dtype=float), None,
+                              lines))
+        shared = not (self.by_pass and ops and energy["steps"])
+        if not implot.BeginSubplots("##operations", len(plots), 1, (-1, -1),
+                                    implot.ImPlotSubplotFlags_LinkAllX if shared else 0):
             return
-        for j, title in enumerate(("cells", "cells above target", "max relative quality")):
-            ys = np.array([op[j + 1] for op in ops], dtype=float)
+        for title, x, ys, kinds, lines in plots:
             if not implot.BeginPlot(title):
                 continue
             implot.SetupAxes("", "", fit, fit)
             if ys.min() > 0 and ys.max() / ys.min() >= 20:
                 implot.SetupAxisScale(implot.ImAxis_Y1, implot.ImPlotScale_Log10)
+            if kinds is None:
+                implot.SetNextMarkerStyle(implot.ImPlotMarker_Circle)
             implot.PlotLine(f"##{title}", x, ys)
-            for kind, marker in MARKERS.items():
-                at = kinds == kind
-                if at.any():
-                    implot.SetNextMarkerStyle(getattr(implot, f"ImPlotMarker_{marker}"))
-                    implot.PlotScatter(kind, x[at], ys[at])
+            if kinds is not None:
+                for kind, marker in MARKERS.items():
+                    at = kinds == kind
+                    if at.any():
+                        implot.SetNextMarkerStyle(getattr(implot, f"ImPlotMarker_{marker}"))
+                        implot.PlotScatter(kind, x[at], ys[at])
             for name, xs in lines.items():
                 implot.PlotInfLines(name, xs)
             implot.EndPlot()
         implot.EndSubplots()
+
+    def _stage_stats(self, name):
+        """_stats() of the mesh of the stage's result, made once per result; None without one."""
+        result = self.pipeline.results.get(name)
+        mesh = result["outputs"].get("mesh") if result else None
+        if mesh is None:
+            return None
+        if self.stats.get(name, (None,))[0] != result["key"]:
+            self.stats[name] = (result["key"], _stats(mesh))
+        return self.stats[name][1]
+
+    def _stats_table(self):
+        """The stages' results, a row each: vertices, cells, min and max AMIPS of its mesh
+        (_stats()) and the time its run took -- "running", "not run", or where a result not run
+        in this session came from; unfolded, a row per body."""
+        psim = self.psim
+        running = self.pipeline.running
+        if not psim.BeginTable("stats", 6, psim.ImGuiTableFlags_RowBg
+                               | psim.ImGuiTableFlags_BordersInnerV
+                               | psim.ImGuiTableFlags_ScrollY
+                               | psim.ImGuiTableFlags_SizingFixedFit):
+            return
+        psim.TableSetupScrollFreeze(0, 1)
+        for title in ("stage", "vertices", "cells", "min AMIPS", "max AMIPS", "time"):
+            psim.TableSetupColumn(title)
+        psim.TableHeadersRow()
+
+        def cells(row, cell, time):
+            for text in ((f"{row[0]:,}", f"{row[1]:,} {cell or ''}",
+                          *("" if np.isnan(a) else f"{a:.4g}" for a in row[2:]))
+                         if row else ("",) * 4) + (time,):
+                psim.TableNextColumn()
+                psim.TextUnformatted(text)
+        for i, stage in enumerate(list(self.pipeline.stages)):
+            name = stage["name"]
+            stats, result = self._stage_stats(name), self.pipeline.results.get(name)
+            if running and running[0] == name:
+                time = "running"
+            elif result is None:
+                time = "not run"
+            else:
+                time = _duration(result["seconds"]) if "seconds" in result \
+                    else f"({result['source']})"
+            leaf = not (stats and stats["bodies"])
+            psim.TableNextRow()
+            psim.TableNextColumn()
+            unfolded = psim.TreeNodeEx(
+                f"{i + 1} {name}##stats", psim.ImGuiTreeNodeFlags_SpanAllColumns
+                | (psim.ImGuiTreeNodeFlags_Leaf | psim.ImGuiTreeNodeFlags_NoTreePushOnOpen
+                   if leaf else 0))
+            cells(stats["whole"] if stats else None, stats and stats["cell"], time)
+            if unfolded and not leaf:
+                for label, *row in stats["bodies"]:
+                    psim.TableNextRow()
+                    psim.TableNextColumn()
+                    psim.TextUnformatted(label)
+                    cells(row, stats["cell"], "")
+                psim.TreePop()
+        psim.EndTable()
 
     def _log_lines(self):
         """The shown log -- the running stage's, else the chosen one's -- from where "clear" left
@@ -1751,16 +1949,33 @@ class Gui:
         if expanded:
             if not shown:
                 psim.TextUnformatted("no log chosen: a stage's \"log\" button")
-            if psim.RadioButton("text", not self.plotting):
-                self.plotting = False
-            psim.SameLine()
-            if psim.RadioButton("plot", self.plotting):
-                self.plotting = True
-            if psim.IsItemHovered():
-                psim.SetTooltip("simwild's cells, cells above target and max relative quality\n"
-                                "after each operation.")
-            if self.plotting:
+            for tab, tip in (("text", None),
+                             ("plot", "simwild's cells, cells above target and max relative\n"
+                                      "quality after each operation; the offset's energy E, its\n"
+                                      "AMIPS term and its band term."),
+                             ("stats", "Each stage's result: vertices, cells, min and max AMIPS,\n"
+                                       "whole and per body, and the time its run took.")):
+                if tab != "text":
+                    psim.SameLine()
+                if psim.RadioButton(tab, self.log_tab == tab):
+                    self.log_tab = tab
+                if tip and psim.IsItemHovered():
+                    psim.SetTooltip(tip)
+            if self.log_tab == "plot" and (self._counts() or {}).get("energy", {}).get("steps"):
+                psim.SameLine()
+                psim.TextUnformatted("   x:")
+                for label, by_pass in (("operation", False), ("smoothing pass", True)):
+                    psim.SameLine()
+                    if psim.RadioButton(label, self.by_pass == by_pass) \
+                            and self.by_pass != by_pass:
+                        self.by_pass, self.refit = by_pass, True
+                if psim.IsItemHovered():
+                    psim.SetTooltip("The energy steps one after another: one per smoothing pass,\n"
+                                    "and a group's start where it differs from the pass before.")
+            if self.log_tab == "plot":
                 self._plot()
+            elif self.log_tab == "stats":
+                self._stats_table()
             else:
                 psim.SameLine()
                 path = self._log_path()

@@ -580,7 +580,7 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
     log = tmp_path / "s.log"
     log.write_text("\n".join(lines) + "\n")
     b = gui.Gui(Pipeline([], str(tmp_path)))
-    b.logs["s"], b.log_stage, b.unfold_log, b.plotting = str(log), "s", True, True
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
     implot = pytest.importorskip("polyscope.implot")
     line, setup = implot.PlotLine, implot.SetupAxes
     drawn, fits = {}, []
@@ -593,6 +593,121 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
                      "##max relative quality": [25, 0.9, 0.8]}
     # Fit to the data on the frame it was read, then left as zoomed.
     assert fits[:3] == [implot.ImPlotAxisFlags_AutoFit] * 3 and set(fits[3:]) == {0}
+
+
+def test_the_log_plot_reads_the_energy_of_an_offset_log(tmp_path, monkeypatch):
+    p = "[2026-12-02 16:49:15.712] [wmtk] [info] "
+    lines = [
+        p + "\t[energy step] turn 0 start: E 30 | AMIPS term 40 | band term -10",  # construction
+        "========it 0========",
+        p + "==splitting 0==",
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 0 tetwild: E -9 | AMIPS term 1 | band term -10",
+        p + "\t[energy step] turn 1 start: E -9 | AMIPS term 1 | band term -10",  # measured again
+        p + "==collapsing 0==",
+        p + "==smoothing 0==",
+        p + "\t[exact_swept] front moves: 3 solves, accepted at full step 3",
+        p + "\t[energy step] turn 1 ops: E -9.5 | AMIPS term 0.75 | band term -10.25",
+        p + "\t[energy step] turn 2 start: E -9.4 | AMIPS term 0.8 | band term -10.2",  # moved
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 2 ops: E -9.6 | AMIPS term 0.7 | band term -10.3"]
+    steps = [(-0.5, 0, "start", 30.0, 40.0, -10.0), (1.5, 0, "tetwild", -9.0, 1.0, -10.0),
+             (1.5, 1, "start", -9.0, 1.0, -10.0), (3.5, 1, "ops", -9.5, 0.75, -10.25),
+             (3.5, 2, "start", -9.4, 0.8, -10.2), (4.5, 2, "ops", -9.6, 0.7, -10.3)]
+    # Each between the operations it came after and before; an iteration starts at "it 0" and
+    # at each turn's first line.
+    assert gui._energy(lines) == {"steps": steps, "iterations": [0, 2, 4], "swept": True}
+    assert gui._passes(steps) == steps[:2] + steps[3:]  # turn 1's start repeats the line before
+    assert gui._operations(lines)["ops"] == []  # no simwild operations
+
+    log = tmp_path / "s.log"
+    log.write_text("\n".join(lines) + "\n")
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
+    implot = pytest.importorskip("polyscope.implot")
+    line = implot.PlotLine
+    drawn = {}
+    monkeypatch.setattr(implot, "PlotLine", lambda label, xs, ys: (
+        drawn.__setitem__(label, (list(xs), list(ys))), line(label, xs, ys))[1])
+    gui.run_window(b, "mock")
+    bound = " (upper bound: exact_swept)"
+    x = [-0.5, 1.5, 1.5, 3.5, 3.5, 4.5]
+    assert drawn == {f"##E{bound}": (x, [30, -9, -9, -9.5, -9.4, -9.6]),
+                     "##AMIPS term": (x, [40, 1, 1, 0.75, 0.8, 0.7]),
+                     f"##band term{bound}": (x, [-10, -10, -10, -10.25, -10.2, -10.3])}
+    b.by_pass, b.unfold_log = True, True  # a show() after run_window's starts the log folded
+    polyscope.show(1)
+    assert drawn[f"##E{bound}"] == ([0, 1, 2, 3, 4], [30, -9, -9.5, -9.4, -9.6])
+
+
+def test_stats_count_each_body_and_read_amips_as_the_engine():
+    h, z = np.sqrt(3), np.sqrt(2 / 3)
+    V = np.array([(0, 0, 0), (1, 0, 0), (0.5, h / 2, 0), (0.5, h / 6, z), (0.5, h / 6, -z),
+                  (0.5, h / 6, 2 * z)])
+    # The regular tet, it stretched to twice its height (J = diag(1, 1, 2): AMIPS 6 / 2^(2/3)),
+    # its mirror image below the base (regular), and that one turned inside out.
+    tets = np.array([(0, 1, 2, 3), (0, 1, 2, 5), (0, 2, 1, 4), (0, 1, 2, 4)])
+    tags = np.array([(1, 0), (1, 1), (0, 1), (0, 0)], np.uint8)  # an overlay on a, untagged
+    mesh = {"V": V, "cells": {"tetrahedron": {"connectivity": tets, "attributes": {
+        "tags": {"values": tags, "labels": ["a", "b"]}}}}}
+    stretched = 6 / 2 ** (2 / 3)
+    stats = gui._stats(mesh)
+    assert stats["cell"] == "T"
+    assert stats["whole"] == pytest.approx((6, 4, 3, np.inf))
+    assert [b[0] for b in stats["bodies"]] == ["a", "b", viewer.UNTAGGED]
+    assert [b[1:] for b in stats["bodies"]] == [pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((4, 1, np.inf, np.inf))]
+    # A 2D mesh's triangle turned clockwise is inverted; a surface's has no side to turn.
+    tris = np.array([(0, 1, 2), (0, 2, 1)])
+    assert list(gui._amips(V[:3], tris)) == pytest.approx([2, np.inf])
+    surface = np.array([(0, 1, 2), (0, 2, 1), (0, 1, 3)])
+    assert list(gui._amips(V[:4], surface)[:2]) == pytest.approx([2, 2])
+
+
+def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, monkeypatch):
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("remesh", "isotropic_remeshing")
+    for key, value in {"length_rel": 0.3, "eps_rel": 1e-2, "max_iterations": 2,
+                       "num_threads": 0, "use_sample_envelope": False}.items():
+        b.set_option("remesh", key, value)
+    b.add_stage("simplify", "qslim")
+    b.set_option("simplify", "target_rel", 0.6)
+    b.set_option("simplify", "eps_rel", 1e-2)
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    b.log_tab, b.unfold_log = "stats", True
+    gui.run_window(b, "mock")
+    assert shown.count("not run") >= 2  # each frame, both stages
+    b.start(until="remesh")
+    b.thread.join()
+
+    def row(g):
+        """The texts of the remesh row as the window shows them: vertices, cells, min and max
+        AMIPS, time."""
+        shown.clear()
+        g.unfold_log = True  # a show() after run_window's starts the log window folded again
+        polyscope.show(1)
+        v, f, lo, hi = g._stage_stats("remesh")["whole"]
+        want = [f"{v:,}", f"{f:,} F", f"{lo:.4g}", f"{hi:.4g}"]
+        k = next(k for k in range(len(shown)) if shown[k:k + 4] == want)
+        return shown[k:k + 5]
+    mesh = b.pipeline.results["remesh"]["outputs"]["mesh"]
+    first = row(b)
+    faces = len(mesh["cells"]["triangle"]["connectivity"])
+    assert first[:2] == [f"{len(mesh['V']):,}", f"{faces:,} F"]
+    assert first[4].endswith(" s") and "not run" in shown  # remesh ran; simplify did not
+    b.save(str(tmp_path / "p.json"))
+    again = gui.Gui(Pipeline.load(str(tmp_path / "p.json")), str(tmp_path / "p.json"))
+    again.log_tab = "stats"
+    gui.run_window(again, "mock")
+    again.start(until="remesh")
+    again.thread.join()
+    assert row(again) == first[:4] + ["(cache)"]  # the same mesh, not timed
 
 
 def test_move_places_an_input_in_input_transform_of_its_simwild_readers(tmp_path):

@@ -51,6 +51,7 @@ import multiprocessing
 import os
 import re
 import sys
+import time
 
 import numpy as np
 
@@ -401,7 +402,8 @@ class Pipeline:
 
     def _call(self, stage, key):
         """Run the stage's component on its references, its log into <cache>/<key>.log, and save
-        its checkpoint in the cache."""
+        its checkpoint in the cache. Returns its outputs, its report and the seconds the run took
+        (wall time; with `process`, starting its process and passing the meshes included)."""
         meshes = {}
 
         def resolve(ref):
@@ -427,6 +429,7 @@ class Pipeline:
         os.makedirs(self.cache, exist_ok=True)
         log = os.path.join(self.cache, f"{key}.log")
         self.running = stage["name"], log
+        start = time.monotonic()
         try:
             if self.process:
                 outputs, report = self._in_child(stage, options, meshes, log)
@@ -441,9 +444,10 @@ class Pipeline:
             raise StageFailed(stage["name"], log) from e
         finally:
             self.running = None
+        seconds = time.monotonic() - start
         checkpoint.save(outputs, os.path.join(self.cache, key), report, key=key,
                         component=stage["component"], options=_replace(resolved, shown))
-        return outputs, report
+        return outputs, report, seconds
 
     def _in_child(self, stage, options, meshes, log):
         """_invoke in a process of its own, the meshes and the result over a pipe, as
@@ -502,10 +506,10 @@ class Pipeline:
                 result.update(key=key, source=source, log=f"{stem}.log")
                 break
         if result is None:
-            outputs, report = self._call(stage, key)
+            outputs, report, seconds = self._call(stage, key)
             origin = stems["cache"]
             result = {"outputs": outputs, "report": report, "key": key, "source": "run",
-                      "log": f"{origin}.log"}
+                      "log": f"{origin}.log", "seconds": seconds}
         rec = checkpoint.record(origin)
         for stem in stems.values():
             if stem != origin and not fresh(stem):
@@ -521,7 +525,9 @@ class Pipeline:
         """Read the inputs, then run the stages in order, through the stage named `until` (all
         without), and return {name: {"outputs", "report", "key", "source", "log"}} for each input
         and stage: source is memory, file, cache, save or run, log the path of the stage's log
-        (None for an input). on_stage(name, result) is called after each."""
+        (None for an input); a stage run in this session also has "seconds", the wall time its
+        run took (_call), kept in memory alone -- a result read from a checkpoint has none.
+        on_stage(name, result) is called after each."""
         keys = {}
         self.stopping = False
 

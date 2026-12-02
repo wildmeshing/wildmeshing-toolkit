@@ -102,6 +102,16 @@ def test_an_unchanged_pipeline_runs_no_component_again(tmp_path, calls):
     assert again["remesh"]["report"]["history"] == first["remesh"]["report"]["history"]
 
 
+def test_a_stage_run_has_the_seconds_it_took_and_a_loaded_one_none(tmp_path):
+    path = write(tmp_path, stages())
+    p = Pipeline.load(path)
+    first = p.run()
+    assert all(first[n]["seconds"] > 0 for n in ["remesh", "simplify_a", "simplify_b", "map"])
+    assert "seconds" not in first["box"]  # an input is read, not run
+    assert p.run()["remesh"]["seconds"] == first["remesh"]["seconds"]  # from memory: its run's
+    assert "seconds" not in Pipeline.load(path).run()["remesh"]  # from the cache: not timed
+
+
 def test_an_edit_reruns_the_stage_and_the_stages_reading_it(tmp_path, calls):
     p = Pipeline.load(write(tmp_path, stages()))
     first = p.run()
