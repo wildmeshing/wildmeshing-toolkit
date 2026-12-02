@@ -4478,9 +4478,9 @@ TEST_CASE("growth-mode-keys", "[offset][3d]" + release_only)
     }
 }
 
-TEST_CASE("optimize-construction-key", "[offset][3d]")
+TEST_CASE("remesh-pass-keys", "[offset][3d]")
 {
-    // optimize_construction through the spec, as the app reads it: on by default, false read
+    // remesh_pass_after_growth through the spec, as the app reads it: on by default, false read
     // through, and accepted with optimize_offset false (the pass is then never reached). The keys
     // it replaced, and the features removed with them (EXPERIMENTAL_amips_pow,
     // EXPERIMENTAL_laplacian, EXPERIMENTAL_initial_smoothing_passes), are refused by the strict
@@ -4499,8 +4499,30 @@ TEST_CASE("optimize-construction-key", "[offset][3d]")
         REQUIRE(spec_engine.verify_json(base(j), spec));
         return spec_engine.inject_defaults(base(j), spec);
     };
-    CHECK(Parameters(injected(nlohmann::json::object())).optimize_construction);
-    CHECK_FALSE(Parameters(injected({{"optimize_construction", false}})).optimize_construction);
+    const Parameters by_default(injected(nlohmann::json::object()));
+    CHECK(by_default.remesh_pass_after_growth);
+    CHECK(by_default.remesh_pass_after_growth_envelope == "front_conv");
+    CHECK_FALSE(by_default.remesh_pass_before_growth);
+    CHECK(by_default.remesh_pass_before_growth_envelope == "half_traced_distance");
+    CHECK(by_default.remesh_pass_post_optim);
+    CHECK_FALSE(Parameters(injected({{"remesh_pass_after_growth", false}})).remesh_pass_after_growth);
+    CHECK(
+        Parameters(injected({{"remesh_pass_after_growth_envelope", "envelope_size"}}))
+            .remesh_pass_after_growth_envelope == "envelope_size");
+    CHECK(
+        Parameters(injected({{"remesh_pass_before_growth_envelope", "front_conv"}}))
+            .remesh_pass_before_growth_envelope == "front_conv");
+    CHECK_FALSE(Parameters(injected({{"remesh_pass_post_optim", false}})).remesh_pass_post_optim);
+    // the modes each envelope key does not have: refused by the strict spec
+    for (const auto& [key, mode] : std::vector<std::pair<std::string, std::string>>{
+             {"remesh_pass_after_growth_envelope", "half_traced_distance"},
+             {"remesh_pass_after_growth_envelope", "bogus"},
+             {"remesh_pass_before_growth_envelope", "bogus"}}) {
+        INFO(key << " " << mode);
+        jse::JSE spec_engine;
+        spec_engine.strict = true;
+        CHECK_FALSE(spec_engine.verify_json(base({{key, mode}}), spec));
+    }
     CHECK_NOTHROW(Parameters(injected({{"optimize_offset", false}})));
     for (const char* removed :
          {"EXPERIMENTAL_construction_tetwild_run",
@@ -4799,7 +4821,7 @@ TEST_CASE("damping-loop-only", "[offset][3d]")
 {
     // EXPERIMENTAL_damping bounds the loop's smoothing solves only: damping_step() is
     // damping_factor x the shortest edge at the vertex there, and infinity in a TetWild pass
-    // (m_tetwild_pass: the optimize_construction pass, the final pass) and
+    // (m_tetwild_pass: the remesh passes, the final pass) and
     // with damping off. The unit tet: every edge at vertex 0 has length 1.
     Eigen::Matrix<double, Eigen::Dynamic, 3> V(4, 3);
     V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1;
@@ -4973,7 +4995,7 @@ size_t count_pinned(const TopoOffsetTetMesh& m)
     return n;
 }
 
-/// The spanned edges (front_pocket_split()'s EXPERIMENTAL_front_spanned_split): both ends front
+/// The spanned edges (front_pocket_split()'s): both ends front
 /// vertices, on no offset-surface face, no cell around them in the input complex.
 size_t count_spanned_edges(const TopoOffsetTetMesh& m)
 {
@@ -5023,7 +5045,7 @@ bool has_face(const std::vector<std::array<size_t, 3>>& faces, std::array<size_t
 
 TEST_CASE("pocket-split-pinned-cell", "[offset][3d][pocket_split]")
 {
-    // EXPERIMENTAL_front_pocket_split on one pinned cell with one edge off the offset surface: P
+    // The pocket splits on one pinned cell with one edge off the offset surface: P
     // with blobs on its faces z = 0 and x = 0, so o, x, y are on the one offset face of P and z
     // on the other, and the edge (x, z) is on neither. The slot splits (x, z), whose only cell is
     // P; both children have the midpoint, off the offset surface, as a corner, so no pinned cell
@@ -5031,7 +5053,6 @@ TEST_CASE("pocket-split-pinned-cell", "[offset][3d][pocket_split]")
     // faces.
     Parameters param;
     auto mesh = pocket_mesh(param, {2, 0});
-    mesh->m_offset_params.front_pocket_split = true;
     // The premises: P is the one pinned cell, and (x, z) is its one edge off the offset surface.
     REQUIRE(count_pinned(*mesh) == 1);
     for (size_t i = 0; i < 4; ++i) {
@@ -5066,7 +5087,6 @@ TEST_CASE("pocket-split-six-edge-cell", "[offset][3d][pocket_split]")
     // the offset surface is the same point set, its faces through (p, q) halved at m.
     Parameters param;
     auto mesh = pocket_mesh(param, {0, 1, 2});
-    mesh->m_offset_params.front_pocket_split = true;
     // The premises: P is the one pinned cell, its six edges are on the offset surface, and so are
     // its faces but (x, y, z).
     REQUIRE(count_pinned(*mesh) == 1);
@@ -5153,18 +5173,13 @@ TEST_CASE("pocket-split-four-face-cell", "[offset][3d][pocket_split]")
     // P with blobs on all four faces. Round 1 splits its longest edge, (x, y) (ties by vertex
     // ids), at m = (0.5, 0.5, 0), on the offset surface; both children have all six edges on it
     // and the face (o, m, z) between them off it, whose longest edge (m, z) round 2 splits at
-    // m' = (0.25, 0.25, 0.5), on the offset surface too (by the spanned-face pass with
-    // EXPERIMENTAL_front_spanned_split on, else by the six-edge split: both); round 3 splits
+    // m' = (0.25, 0.25, 0.5), on the offset surface too (by the spanned-face pass); round 3 splits
     // (o, m') at n = (0.125, 0.125, 0.25), off it. Left: no pinned cell, and n, off the front, a
     // corner of P's descendants alone. (x, y) is in P and two cells of each blob on (o, x, y) and
     // (x, y, z); (m, z) in two of P's descendants and two of the blob on (x, y, z); (o, m') in
     // four of P's: 13 cells more.
-    const bool spanned = GENERATE(false, true);
-    INFO("EXPERIMENTAL_front_spanned_split " << spanned);
     Parameters param;
-    param.front_spanned_split = spanned;
     auto mesh = pocket_mesh(param, {0, 1, 2, 3});
-    mesh->m_offset_params.front_pocket_split = true;
     // The premises: P is the one pinned cell, and its six edges and four faces are on the offset
     // surface.
     REQUIRE(count_pinned(*mesh) == 1);
@@ -5269,14 +5284,12 @@ TEST_CASE("envelope-wider-than-the-bar-refused", "[offset]")
     CHECK_THROWS_WITH(construction_params(with(rel, {{"envelope_size_rel", 2e-3}}), V), refused);
 }
 
-TEST_CASE("pocket-split-key-off", "[offset][3d][pocket_split]")
+TEST_CASE("pocket-split-tetwild-pass", "[offset][3d][pocket_split]")
 {
-    // With EXPERIMENTAL_front_pocket_split false the slot is a no-op, and so it is in a TetWild
-    // pass with the key on: the first fixture's pinned cell stays and the mesh is unchanged.
+    // In a TetWild pass the slot is a no-op: the first fixture's pinned cell stays and the mesh
+    // is unchanged.
     Parameters param;
-    param.front_pocket_split = false;
     auto mesh = pocket_mesh(param, {2, 0});
-    REQUIRE_FALSE(mesh->m_offset_params.front_pocket_split);
     REQUIRE(count_pinned(*mesh) == 1);
     const auto cells0 = sorted_cells(*mesh);
     const auto faces0 = mesh->offset_surface_faces();
@@ -5288,10 +5301,6 @@ TEST_CASE("pocket-split-key-off", "[offset][3d][pocket_split]")
         CHECK(mesh->offset_surface_faces() == faces0);
     };
 
-    mesh->front_pocket_split("test");
-    unchanged();
-
-    mesh->m_offset_params.front_pocket_split = true;
     mesh->m_tetwild_pass = true;
     mesh->front_pocket_split("test");
     unchanged();
@@ -5300,14 +5309,12 @@ TEST_CASE("pocket-split-key-off", "[offset][3d][pocket_split]")
 
 TEST_CASE("spanned-split-edge", "[offset][3d][pocket_split]")
 {
-    // EXPERIMENTAL_front_spanned_split on a spanned edge with no pinned cell: the first fixture
-    // with P coned from its centroid c, so (x, z) is still on no offset face while both its cells,
-    // (o, x, z, c) and (x, y, z, c), have c off the front. The pinned-cell split alone leaves it;
-    // with the key, the slot splits (x, z), and the offset surface is the same set of faces.
+    // The spanned split on a spanned edge with no pinned cell: the first fixture with P coned from
+    // its centroid c, so (x, z) is still on no offset face while both its cells, (o, x, z, c) and
+    // (x, y, z, c), have c off the front. The slot splits (x, z), and the offset surface is the
+    // same set of faces.
     Parameters param;
-    param.front_spanned_split = false;
     auto mesh = pocket_mesh(param, {2, 0}, true);
-    mesh->m_offset_params.front_pocket_split = true;
     REQUIRE(count_pinned(*mesh) == 0);
     REQUIRE_FALSE(mesh->edge_is_offset_surface_live(1, 3));
     REQUIRE(mesh->get_incident_tids_for_edge(1, 3).size() == 2);
@@ -5317,11 +5324,6 @@ TEST_CASE("spanned-split-edge", "[offset][3d][pocket_split]")
     const auto cells0 = sorted_cells(*mesh);
     const size_t n_cells0 = mesh->get_tets().size(), n_verts0 = mesh->get_vertices().size();
 
-    mesh->front_pocket_split("test"); // key off: nothing pinned, nothing split
-    CHECK(sorted_cells(*mesh) == cells0);
-    CHECK(count_spanned_edges(*mesh) == 1);
-
-    mesh->m_offset_params.front_spanned_split = true;
     mesh->front_pocket_split("test");
 
     CHECK(count_spanned_edges(*mesh) == 0);
@@ -5422,7 +5424,7 @@ size_t count_pinned_2d(const TopoOffsetTriMesh& m)
     return n;
 }
 
-/// The spanned edges (front_pocket_split()'s EXPERIMENTAL_front_spanned_split): both ends front
+/// The spanned edges (front_pocket_split()'s): both ends front
 /// vertices, not a front edge, no triangle at it in the input complex.
 size_t count_spanned_edges_2d(const TopoOffsetTriMesh& m)
 {
@@ -5481,14 +5483,9 @@ TEST_CASE("pocket-split-pinned-cell-2d", "[offset][2d][pocket_split]")
     // and o and y on the other, and the edge (x, y) is on neither. The slot splits (x, y), whose
     // only triangle is P; both children have the midpoint, off the front, as a corner, so no
     // pinned cell is left, and the front, none of whose edges is the split edge, is the same set
-    // of edges. (x, y) is a spanned edge too, so with EXPERIMENTAL_front_spanned_split on (the
-    // default) the spanned pass splits it, and off the pinned pass does: both.
-    const bool spanned = GENERATE(false, true);
-    INFO("EXPERIMENTAL_front_spanned_split " << spanned);
+    // of edges. (x, y) is a spanned edge too, so the spanned pass splits it.
     Parameters param;
-    param.front_spanned_split = spanned;
     auto mesh = pocket_mesh_2d(param, {1, 0});
-    mesh->m_offset_params.front_pocket_split = true;
     // The premises: P is the one pinned cell, and (x, y) is its one edge off the front.
     REQUIRE(count_pinned_2d(*mesh) == 1);
     for (size_t i = 0; i < 3; ++i) {
@@ -5523,18 +5520,13 @@ TEST_CASE("pocket-split-front-cell-2d", "[offset][2d][pocket_split]")
     // the one pinned cell, no edge of it off the front. Round 1 splits its longest front edge,
     // (x, y), at m = (0.5, 0.5), on the front; both children of P are pinned with the one edge
     // (o, m) off the front, a spanned edge, which round 2 splits at c = (0.25, 0.25), off the
-    // front (by the spanned pass with EXPERIMENTAL_front_spanned_split on, else by the pinned
-    // pass: both). Left: no pinned cell; P's four descendants, all non-band, around c; the front
+    // front (by the spanned pass). Left: no pinned cell; P's four descendants, all non-band, around c; the front
     // the same curve, (x, y) now (x, m) and (m, y). The front edges are tracked as the offset
     // class here, as the loop tracks them (the fixture tracks none): a split takes the midpoint's
     // front flag from the split edge's class (split_after_vertex()), which a front-edge split
     // reads.
-    const bool spanned = GENERATE(false, true);
-    INFO("EXPERIMENTAL_front_spanned_split " << spanned);
     Parameters param;
-    param.front_spanned_split = spanned;
     auto mesh = pocket_mesh_2d(param, {0, 1, 2});
-    mesh->m_offset_params.front_pocket_split = true;
     for (const auto& e : mesh->get_edges()) {
         if (!mesh->edge_is_offset_surface_live(e)) continue;
         auto& a = mesh->m_edge_attribute[e.eid(*mesh)];
@@ -5610,15 +5602,12 @@ TEST_CASE("split-midpoint-on-input-2d", "[offset][2d]")
     CHECK(mesh->m_vertex_extra[m].m_is_on_input == (label == 1 || tracked));
 }
 
-TEST_CASE("pocket-split-key-off-2d", "[offset][2d][pocket_split]")
+TEST_CASE("pocket-split-final-pass-2d", "[offset][2d][pocket_split]")
 {
-    // The 2D twin of pocket-split-key-off: with EXPERIMENTAL_front_pocket_split false the slot is
-    // a no-op, and so it is in the final pass (m_freeze_front; 3D: a TetWild pass) with the key
-    // on: the first fixture's pinned cell stays and the mesh is unchanged.
+    // The 2D twin of pocket-split-tetwild-pass: in the final pass (m_freeze_front; 3D: a TetWild
+    // pass) the slot is a no-op: the first fixture's pinned cell stays and the mesh is unchanged.
     Parameters param;
-    param.front_pocket_split = false;
     auto mesh = pocket_mesh_2d(param, {1, 0});
-    REQUIRE_FALSE(mesh->m_offset_params.front_pocket_split);
     REQUIRE(count_pinned_2d(*mesh) == 1);
     const auto cells0 = sorted_cells_2d(*mesh);
     const auto edges0 = mesh->offset_surface_edges();
@@ -5630,10 +5619,6 @@ TEST_CASE("pocket-split-key-off-2d", "[offset][2d][pocket_split]")
         CHECK(mesh->offset_surface_edges() == edges0);
     };
 
-    mesh->front_pocket_split("test");
-    unchanged();
-
-    mesh->m_offset_params.front_pocket_split = true;
     mesh->m_freeze_front = true;
     mesh->front_pocket_split("test");
     unchanged();
@@ -5642,15 +5627,12 @@ TEST_CASE("pocket-split-key-off-2d", "[offset][2d][pocket_split]")
 
 TEST_CASE("spanned-split-edge-2d", "[offset][2d][pocket_split]")
 {
-    // The 2D twin of spanned-split-edge: EXPERIMENTAL_front_spanned_split on a spanned edge with
-    // no pinned cell. The first fixture with P coned from its centroid c, so (x, y) is still not
-    // a front edge while its triangle (x, y, c) has c off the front (3D's (x, z) has two cells;
-    // this one is on the domain boundary). The pinned-cell split alone leaves it; with the key,
-    // the slot splits (x, y), and the front is the same set of edges.
+    // The 2D twin of spanned-split-edge: the spanned split on a spanned edge with no pinned cell.
+    // The first fixture with P coned from its centroid c, so (x, y) is still not a front edge
+    // while its triangle (x, y, c) has c off the front (3D's (x, z) has two cells; this one is on
+    // the domain boundary). The slot splits (x, y), and the front is the same set of edges.
     Parameters param;
-    param.front_spanned_split = false;
     auto mesh = pocket_mesh_2d(param, {1, 0}, true);
-    mesh->m_offset_params.front_pocket_split = true;
     REQUIRE(count_pinned_2d(*mesh) == 0);
     REQUIRE_FALSE(front_edge_2d(*mesh, 1, 2));
     REQUIRE(mesh->get_incident_fids_for_edge(1, 2).size() == 1);
@@ -5660,11 +5642,6 @@ TEST_CASE("spanned-split-edge-2d", "[offset][2d][pocket_split]")
     const auto cells0 = sorted_cells_2d(*mesh);
     const size_t n_cells0 = mesh->get_faces().size(), n_verts0 = mesh->get_vertices().size();
 
-    mesh->front_pocket_split("test"); // key off: nothing pinned, nothing split
-    CHECK(sorted_cells_2d(*mesh) == cells0);
-    CHECK(count_spanned_edges_2d(*mesh) == 1);
-
-    mesh->m_offset_params.front_spanned_split = true;
     mesh->front_pocket_split("test");
 
     CHECK(count_spanned_edges_2d(*mesh) == 0);
@@ -5747,14 +5724,13 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
 {
     // This branch's keys through the spec, as the app reads it: the defaults (those of the latest
     // runs since 2026-10-29: "exact", offset_amips_weight 1, label_cleanup "one_sided_at_target",
-    // the pocket and spanned splits and exit_no_folds on, interleaved_smoothing off; the surface
-    // energy's keys off: coarsen_pass off, stencil_order 1 with EXPERIMENTAL_stencil_type
-    // "subdivision", EXPERIMENTAL_coarsen_guard "bar", DEBUG_stencil off,
-    // EXPERIMENTAL_split_energy_gate off), each opt-in read through, and the
+    // exit_no_folds on, interleaved_smoothing off; the surface energy's keys off: coarsen_pass
+    // off, stencil_order 1 with EXPERIMENTAL_stencil_type "subdivision",
+    // EXPERIMENTAL_coarsen_guard "bar", DEBUG_stencil off), each opt-in read through, and the
     // refusals (a negative weight, the spec's min; settle_stall_eps away from its default under
-    // another rule; "energy_decrease" under another rule; a "one_sided" clean-up under
+    // another rule; "energy_decrease" under another rule; the "one_sided_at_target" clean-up under
     // "corner_bound"; "interior" / "fem" at order 0; "no_rise" without coarsen_pass;
-    // DEBUG_stencil without DEBUG_output; the split gate under "surface").
+    // DEBUG_stencil without DEBUG_output).
     const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
     const auto with_app = [](nlohmann::json j) {
         j["application"] = "topological_offset";
@@ -5773,14 +5749,11 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
     CHECK(by_default.band_volume_rule == "exact_swept");
     CHECK(by_default.offset_amips_weight == 1.);
     CHECK(by_default.label_cleanup == "one_sided_at_target");
-    CHECK(by_default.front_pocket_split);
-    CHECK(by_default.front_spanned_split);
     CHECK(by_default.exit_no_folds);
     CHECK_FALSE(by_default.interleaved_smoothing);
     CHECK_FALSE(by_default.coarsen_pass);
     CHECK(by_default.coarsen_guard == "bar");
     CHECK_FALSE(by_default.debug_stencil);
-    CHECK_FALSE(by_default.split_energy_gate);
     CHECK(by_default.stencil_order == 1);
     CHECK(by_default.stencil_type == "subdivision");
     CHECK(by_default.settle_stall_eps == 0.1);
@@ -5790,14 +5763,11 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
     CHECK(in_class.band_volume_rule == by_default.band_volume_rule);
     CHECK(in_class.offset_amips_weight == by_default.offset_amips_weight);
     CHECK(in_class.label_cleanup == by_default.label_cleanup);
-    CHECK(in_class.front_pocket_split == by_default.front_pocket_split);
-    CHECK(in_class.front_spanned_split == by_default.front_spanned_split);
     CHECK(in_class.exit_no_folds == by_default.exit_no_folds);
     CHECK(in_class.stencil_order == by_default.stencil_order);
     CHECK(in_class.stencil_type == by_default.stencil_type);
     CHECK(in_class.coarsen_guard == by_default.coarsen_guard);
     CHECK(in_class.debug_stencil == by_default.debug_stencil);
-    CHECK(in_class.split_energy_gate == by_default.split_energy_gate);
     const Parameters surface(injected({{"EXPERIMENTAL_band_volume_rule", "surface"}}));
     CHECK(surface.band_volume_rule == "surface");
     CHECK(surface.offset_amips_weight == 1.);
@@ -5814,8 +5784,6 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
          {"offset_amips_weight", 100.},
          {"EXPERIMENTAL_stencil_type", "fem"},
          {"stencil_order", 5},
-         {"EXPERIMENTAL_front_pocket_split", true},
-         {"EXPERIMENTAL_front_spanned_split", true},
          {"EXPERIMENTAL_exit_no_folds", true},
          {"EXPERIMENTAL_label_cleanup", "energy_decrease"},
          {"interleaved_smoothing", false},
@@ -5827,7 +5795,7 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
     CHECK(screw.coarsen_pass);
     CHECK(screw.coarsen_guard == "no_rise");
     CHECK(screw.label_cleanup == "energy_decrease");
-    // "corner_bound": refused with a "one_sided" clean-up, the default one (no exact integral to
+    // "corner_bound": refused with the "one_sided_at_target" clean-up, the default (no exact integral to
     // read d through), read with the clean-up off
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_band_volume_rule", "corner_bound"}})});
     CHECK(
@@ -5837,7 +5805,6 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
             .band_volume_rule == "corner_bound");
     const Parameters exact(injected(
         {{"EXPERIMENTAL_band_volume_rule", "exact"},
-         {"EXPERIMENTAL_front_pocket_split", true},
          {"EXPERIMENTAL_label_cleanup", "one_sided_at_target"}}));
     CHECK(exact.label_cleanup == "one_sided_at_target");
     jse::JSE negative;
@@ -5857,12 +5824,6 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_stencil_type", "lagrange"}}), spec));
     const Parameters interior(injected({{"EXPERIMENTAL_stencil_type", "interior"}}));
     CHECK(interior.stencil_type == "interior");
-    // EXPERIMENTAL_split_energy_gate: read through, refused under "surface"
-    CHECK(Parameters{injected({{"EXPERIMENTAL_split_energy_gate", true}})}.split_energy_gate);
-    CHECK_THROWS(
-        Parameters{injected(
-            {{"EXPERIMENTAL_split_energy_gate", true},
-             {"EXPERIMENTAL_band_volume_rule", "surface"}})});
     // EXPERIMENTAL_coarsen_guard: "no_rise" needs coarsen_pass; anything else refused
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_coarsen_guard", "no_rise"}})});
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_coarsen_guard", "max"}}), spec));
@@ -5878,17 +5839,15 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
         {{"EXPERIMENTAL_band_volume_rule", "surface"}, {"EXPERIMENTAL_settle_test", "bar"}}));
     CHECK(bar.settle_test == "bar");
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_settle_test", "bar"}})});
-    // EXPERIMENTAL_label_cleanup "energy_decrease": read through under "surface" (with the pocket
-    // split every clean-up mode needs), refused under another rule.
+    // EXPERIMENTAL_label_cleanup "energy_decrease": read through under "surface", refused under
+    // another rule.
     const Parameters ed(injected(
         {{"EXPERIMENTAL_band_volume_rule", "surface"},
-         {"EXPERIMENTAL_front_pocket_split", true},
          {"EXPERIMENTAL_label_cleanup", "energy_decrease"}}));
     CHECK(ed.label_cleanup == "energy_decrease");
     CHECK_THROWS(
         Parameters{injected(
             {{"EXPERIMENTAL_band_volume_rule", "exact"},
-             {"EXPERIMENTAL_front_pocket_split", true},
              {"EXPERIMENTAL_label_cleanup", "energy_decrease"}})});
     CHECK_THROWS(
         Parameters{injected(
@@ -6062,7 +6021,7 @@ TEST_CASE("final-coarsening-guard", "[offset][3d]" + release_only)
     // was predicted to pass both halves and leaves exactly the predicted faces at v2; a refusal
     // by the AMIPS half was predicted to raise the max; one by the offset half to keep the max
     // and fail its offset test. The offset test, under the default settle_mark: the sum of the
-    // face terms rises; under EXPERIMENTAL_settle_mark "stencil": the max over the new faces'
+    // face terms rises; under settle_mark "stencil": the max over the new faces'
     // stencil points of (d - delta)^2 (read point by point off the potential here) is at or over
     // front_conv^2 and above that max over the removed faces. Some kept collapses change offset
     // faces (a v1 off the front merged into a front v2); under the sum, on this grid, every front
@@ -6082,7 +6041,7 @@ TEST_CASE("final-coarsening-guard", "[offset][3d]" + release_only)
                 {{"offsets",
                   nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
                  {"num_threads", 0},
-                 {"EXPERIMENTAL_settle_mark", mark},
+                 {"settle_mark", mark},
                  {"EXPERIMENTAL_band_volume_rule", "exact"},
                  {"EXPERIMENTAL_stencil_type", "fem"},
                  {"stencil_order", 5},
@@ -6332,7 +6291,6 @@ TEST_CASE("label-cleanup-energy-decrease", "[offset][3d]" + release_only)
     const std::filesystem::path out =
         std::filesystem::temp_directory_path() / "wmtk_offset_energy_decrease";
     auto mesh = grid_offset_mesh(g, param, out);
-    mesh->m_offset_params.front_pocket_split = true;
     mesh->m_offset_params.label_cleanup = "energy_decrease";
     size_t moved = 0;
     for (const auto& v : mesh->get_vertices()) {
@@ -6385,7 +6343,7 @@ TEST_CASE("label-cleanup-energy-decrease", "[offset][3d]" + release_only)
 
 TEST_CASE("settle-mark-stencil", "[offset][3d]" + release_only)
 {
-    // EXPERIMENTAL_settle_mark "stencil" (2026-10-28): on a settled turn a front face with a point
+    // settle_mark "stencil" (2026-10-28): on a settled turn a front face with a point
     // of its offset stencil at or beyond front_conv, (d - delta)^2 >= front_conv^2, has its corners
     // halved and holds the exit, so the loop exits only with every stencil point within front_conv.
     // On the 5 x 5 x 5 grid constructed at 0.2 (the FEM stencil at order 5 and the "exact" rule,
@@ -6405,13 +6363,13 @@ TEST_CASE("settle-mark-stencil", "[offset][3d]" + release_only)
             {"application", "topological_offset"},
             {"input", "unused.msh"},
             {"offsets", nlohmann::json::array({{{"selection", "tag_0"}}})},
-            {"EXPERIMENTAL_settle_mark", "stencil"}};
+            {"settle_mark", "stencil"}};
         REQUIRE(spec_engine.verify_json(j, spec));
         nlohmann::json in = spec_engine.inject_defaults(j, spec);
         CHECK(Parameters(in).settle_mark == "stencil");
-        j["EXPERIMENTAL_settle_mark"] = "stencils";
+        j["settle_mark"] = "stencils";
         CHECK_FALSE(spec_engine.verify_json(j, spec));
-        in["EXPERIMENTAL_settle_mark"] = "stencils";
+        in["settle_mark"] = "stencils";
         CHECK_THROWS(Parameters{in});
     }
     const GridInput g = grid_input(5);
@@ -6422,7 +6380,7 @@ TEST_CASE("settle-mark-stencil", "[offset][3d]" + release_only)
                 {{"offsets",
                   nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
                  {"num_threads", 0},
-                 {"EXPERIMENTAL_settle_mark", mark},
+                 {"settle_mark", mark},
                  {"EXPERIMENTAL_band_volume_rule", "exact"},
                  {"EXPERIMENTAL_stencil_type", "fem"},
                  {"stencil_order", 5}},
@@ -7553,15 +7511,15 @@ Vector2d grid_point_2d(const std::array<int, 2>& c)
 /// twin of GridPolyline.
 using GridPolyline2d = std::vector<std::array<int, 2>>;
 
-/// The clean-up tests' Parameters in 2D: p offset to `target`, the clean-up "one_sided", the one
-/// mode 2D runs until its per-cell energy carries the band term.
+/// The clean-up tests' Parameters in 2D: p offset to `target`, the clean-up "one_sided_at_target"
+/// ("one_sided", its side test alone, until that mode was removed 2026-12).
 Parameters cleanup_params_2d(const double target)
 {
     Eigen::MatrixXd box(2, 2);
     box << -1., -1., 1., 1.;
     return construction_params(
         {{"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", target}}})},
-         {"EXPERIMENTAL_label_cleanup", "one_sided"},
+         {"EXPERIMENTAL_label_cleanup", "one_sided_at_target"},
          {"num_threads", 0}},
         box);
 }
@@ -7716,7 +7674,7 @@ TEST_CASE("hold-curves-and-points-2d", "[offset][2d]")
     box << -1., -1., 1., 1.;
     Parameters param = construction_params(
         {{"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.2}}})},
-         {"EXPERIMENTAL_label_cleanup", "one_sided"},
+         {"EXPERIMENTAL_label_cleanup", "one_sided_at_target"},
          {"feature_envelope_ratio", c.feature},
          {"order2_envelope_ratio", c.order2},
          {"num_threads", 0}},
@@ -7994,19 +7952,19 @@ TEST_CASE("unreachable-level-set-throws-2d", "[offset][2d]")
 TEST_CASE("label-cleanup-modes-2d", "[offset][2d]")
 {
     // EXPERIMENTAL_label_cleanup's band-term modes in 2D, now that its per-cell energy carries the
-    // band term (tri_energy()): "one_sided_tips" and "one_sided_at_target" (the default) run on the
-    // fixture of label-cleanup-keeps-held-point-off-the-band-2d and keep what "one_sided" keeps
-    // there -- q out of the band, the held objects' contact topology. Under "exact" and
+    // band term (tri_energy()): "one_sided_at_target" (the default) runs on the fixture of
+    // label-cleanup-keeps-held-point-off-the-band-2d and keeps what the side test keeps there -- q
+    // out of the band, the held objects' contact topology. Under "exact" and
     // "exact_swept" (the default rule). "energy_decrease", which reads the "surface" rule's face
     // term, has no 2D port and is refused.
-    const std::string mode = GENERATE("one_sided_tips", "one_sided_at_target", "energy_decrease");
+    const std::string mode = GENERATE("one_sided_at_target", "energy_decrease");
     const std::string rule = GENERATE("exact", "exact_swept");
     INFO(mode << ", " << rule);
     Eigen::MatrixXd box(2, 2);
     box << -1., -1., 1., 1.;
     Parameters param = construction_params(
         {{"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.3}}})},
-         {"EXPERIMENTAL_label_cleanup", mode == "energy_decrease" ? "one_sided" : mode},
+         {"EXPERIMENTAL_label_cleanup", "one_sided_at_target"},
          {"EXPERIMENTAL_band_volume_rule", rule},
          {"num_threads", 0}},
         box);
@@ -8302,26 +8260,25 @@ Parameters settle_params_2d(const double target)
 
 TEST_CASE("settle-marks-2d", "[offset][2d]")
 {
-    // The 2D twin of settle-mark-stencil, for every EXPERIMENTAL_settle_mark. On the fixture
+    // The 2D twin of settle-mark-stencil, for every settle_mark. On the fixture
     // (settle_grid_2d(), d = |x|), each mark's measure per front chord or vertex is computed here
     // from d alone: "max" max(delta - min over the chord of |x|, max of |x| at its ends - delta);
     // "rms" the 2-point Gauss mean of (|x| - delta)^2 n.(x / |x|), n the chord's normal out of
     // its band face; "stencil" the max over the chord's stencil of (delta r)^2 from the field;
-    // "vertex" | |v| - delta |; "vertex_edge" and "vertex_split" add the chords whose ends are
-    // within front_conv and whose midpoint is not. T is the max of the measure that holds the
+    // "vertex" | |v| - delta |; "vertex_edge" adds the chords whose ends are within front_conv
+    // and whose midpoint is not. T is the max of the measure that holds the
     // exit. One turn of the settle test (e_prev = the offset energy, so the turn settles) with
     // front_conv set (a) just above T: exit; (b) just below: no exit, every corner the mark names
     // halved; refine_now false at (b): the same verdict, nothing halved; (c) a turn whose offset
     // energy fell by twice the bar energy: not settled, no exit, nothing halved. "vertex_edge" at
-    // (a) halves the ends of the chords whose midpoint is over and still exits; "vertex_split" at
-    // (a) lists exactly those chords (m_settle_split_edges) and exits. At two targets: 0.3, where
+    // (a) halves the ends of the chords whose midpoint is over and still exits. At two targets: 0.3, where
     // the march traces the front short of the level set (every vertex 0.175 off), and 0.1, where
     // it puts every front vertex on it: there the vertex marks' T is 0, (a) runs at half the
     // chords' midpoint max and (b) has no front_conv to run at.
     const double target = GENERATE(0.3, 0.1);
     const std::string mark =
-        GENERATE("max", "rms", "stencil", "vertex", "vertex_edge", "vertex_split");
-    INFO("target " << target << ", EXPERIMENTAL_settle_mark " << mark);
+        GENERATE("max", "rms", "stencil", "vertex", "vertex_edge");
+    INFO("target " << target << ", settle_mark " << mark);
     Parameters param = settle_params_2d(target);
     auto mesh = settle_grid_2d(param);
     mesh->m_offset_params.settle_mark = mark;
@@ -8366,7 +8323,7 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
     for (const size_t v : front) m_vtx[v] = std::abs(pos(v).norm() - delta);
     double v_max = 0.;
     for (const auto& [v, x] : m_vtx) v_max = std::max(v_max, x);
-    const bool vertex_marks = mark == "vertex" || mark == "vertex_edge" || mark == "vertex_split";
+    const bool vertex_marks = mark == "vertex" || mark == "vertex_edge";
     const std::vector<double>& chord_measure = mark == "max"   ? m_max
                                                : mark == "rms" ? m_rms
                                                                : m_sten;
@@ -8390,8 +8347,8 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
         v_max,
         mid_max);
 
-    // The corners the mark names at front_conv fc, and the chords "vertex_split" lists.
-    const auto named = [&](const double fc, std::vector<std::array<size_t, 2>>* split) {
+    // The corners the mark names at front_conv fc.
+    const auto named = [&](const double fc) {
         std::set<size_t> c;
         if (!vertex_marks) {
             for (size_t k = 0; k < edges.size(); ++k) {
@@ -8409,7 +8366,6 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
             const auto& e = edges[k];
             if (m_vtx[e[0]] > fc || m_vtx[e[1]] > fc || !(m_mid[k] > fc)) continue;
             if (mark == "vertex_edge") c.insert(e.begin(), e.end());
-            if (mark == "vertex_split" && split) split->push_back(e);
         }
         return c;
     };
@@ -8425,17 +8381,15 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
     {
         bool exit = false, settled = false;
         size_t lowered = 0, not_halved = 0, corners = 0;
-        std::vector<std::array<size_t, 2>> split, want_split;
     };
     const auto turn = [&](const double fc, const bool refine, const double fall_in_bars) {
         mesh->m_offset_params.front_conv = fc;
-        mesh->m_settle_split_edges = {{{0, 0}}}; // a marker: kept unless the turn assigns it
         const double bar = fc * fc * length / (2. * delta);
         double e_prev = mesh->settle_metric() + fall_in_bars * bar;
         Turn t;
         t.exit = mesh->settle_refinement_turn(1, e_prev, refine);
         t.settled = mesh->m_turn_settled;
-        const std::set<size_t> c = named(fc, &t.want_split);
+        const std::set<size_t> c = named(fc);
         t.corners = c.size();
         for (size_t v = 0; v < nv; ++v) {
             double& s = mesh->m_vertex_attribute[v].m_sizing_scalar;
@@ -8443,10 +8397,8 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
             if (c.count(v) && !(s <= std::max(0.5 * s0[v], s_floor))) ++t.not_halved;
             s = s0[v]; // put back for the next turn
         }
-        t.split = mesh->m_settle_split_edges;
         return t;
     };
-    const std::vector<std::array<size_t, 2>> marker = {{{0, 0}}};
     {
         const Turn a = turn(fc_a, true, 0.);
         CHECK(a.settled);
@@ -8458,13 +8410,9 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
             CHECK(a.corners == 0);
             CHECK(a.lowered == 0);
         }
-        // A settled turn that refines assigns the list, empty but under "vertex_split".
-        CHECK(a.split == a.want_split);
-        if (mark == "vertex_edge" || mark == "vertex_split") {
-            INFO(
-                "chords with both ends within and the midpoint over: "
-                << a.corners << " corners, " << a.want_split.size() << " chords");
-            CHECK((mark == "vertex_edge" ? a.corners : a.want_split.size()) > 0);
+        if (mark == "vertex_edge") {
+            INFO("chords with both ends within and the midpoint over: " << a.corners << " corners");
+            CHECK(a.corners > 0);
         }
     }
     if (!on_level_set) {
@@ -8474,94 +8422,19 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
         CHECK(b.corners > 0);
         CHECK(b.not_halved == 0);
         CHECK(b.lowered >= b.corners);
-        CHECK(b.split == b.want_split);
         const Turn b0 = turn(T * (1. - 1e-6), false, 0.);
         CHECK(b0.settled);
         CHECK_FALSE(b0.exit);
         CHECK(b0.lowered == 0);
-        CHECK(b0.split == marker);
     }
     {
         const Turn c = turn(fc_a, true, 2.);
         CHECK_FALSE(c.settled);
         CHECK_FALSE(c.exit);
         CHECK(c.lowered == 0);
-        CHECK(c.split == marker);
         // Half a bar's fall: settled.
         CHECK(turn(fc_a, false, 0.5).settled);
     }
-}
-
-TEST_CASE("settle-gap-refinement-2d", "[offset][2d]")
-{
-    // EXPERIMENTAL_gap_refinement on the settle test, the 2D twin of its 3D rule: a band face with
-    // a front corner whose corner mean of d exceeds d at its centroid by more than front_conv is
-    // refined and holds the exit. On settle_grid_2d() at 0.1 (d = |x|, so the corner mean is the
-    // mean of the corners' |x|), under settle_mark "vertex": with front_conv between the vertex
-    // test's max V and the gap's max G, the exit is held by the gap test alone (on), not held
-    // (off); above both, exit.
-    Parameters param = settle_params_2d(0.1);
-    auto mesh = settle_grid_2d(param);
-    mesh->m_offset_params.settle_mark = "vertex";
-    const auto pos = [&](const size_t v) { return mesh->m_vertex_attribute[v].m_posf; };
-    std::set<size_t> front;
-    for (const auto& e : mesh->offset_surface_edges()) front.insert(e.begin(), e.end());
-    double v_max = 0., g_max = 0.;
-    const double delta = mesh->m_offset_params.target_distance;
-    for (const size_t v : front) v_max = std::max(v_max, std::abs(pos(v).norm() - delta));
-    for (const auto& f : mesh->get_faces()) {
-        const size_t fid = f.fid(*mesh);
-        if (!mesh->face_is_offset_band(fid)) continue;
-        const auto vs = mesh->oriented_tri_vids(fid);
-        if (!front.count(vs[0]) && !front.count(vs[1]) && !front.count(vs[2])) continue;
-        const double md = (pos(vs[0]).norm() + pos(vs[1]).norm() + pos(vs[2]).norm()) / 3.;
-        g_max = std::max(g_max, md - ((pos(vs[0]) + pos(vs[1]) + pos(vs[2])) / 3.).norm());
-    }
-    std::printf("  settle-gap-refinement-2d: vertex max %.6g, gap max %.6g\n", v_max, g_max);
-    REQUIRE(g_max > 2. * v_max);
-    const auto exit_at = [&](const double fc, const bool gap) {
-        mesh->m_offset_params.front_conv = fc;
-        mesh->m_offset_params.gap_refinement = gap;
-        double e_prev = mesh->settle_metric();
-        return mesh->settle_refinement_turn(1, e_prev, false);
-    };
-    const double between = 0.5 * (v_max + g_max);
-    CHECK_FALSE(exit_at(between, true));
-    CHECK(exit_at(between, false));
-    CHECK(exit_at(g_max * (1. + 1e-6), true));
-    CHECK_FALSE(exit_at(g_max * (1. - 1e-6), true));
-}
-
-TEST_CASE("settle-split-before-smoothing-2d", "[offset][2d][pocket_split]")
-{
-    // EXPERIMENTAL_settle_mark "vertex_split": the chords a settled turn lists
-    // (m_settle_split_edges) are split by the next front_pocket_split(), before its pinned cells,
-    // and the list is cleared; a listed chord gone already is skipped. On settle_grid_2d() at
-    // 0.3, front_conv between the vertex test's max and the chords' midpoint max.
-    Parameters param = settle_params_2d(0.3);
-    auto mesh = settle_grid_2d(param);
-    mesh->m_offset_params.settle_mark = "vertex_split";
-    const auto pos = [&](const size_t v) { return mesh->m_vertex_attribute[v].m_posf; };
-    const double delta = mesh->m_offset_params.target_distance;
-    const auto edges = mesh->offset_surface_edges();
-    double v_max = 0., mid_max = 0.;
-    for (const auto& e : edges) {
-        for (const size_t v : e) v_max = std::max(v_max, std::abs(pos(v).norm() - delta));
-        mid_max = std::max(mid_max, std::abs((0.5 * (pos(e[0]) + pos(e[1]))).norm() - delta));
-    }
-    REQUIRE(mid_max > v_max);
-    mesh->m_offset_params.front_conv = 0.5 * (v_max + mid_max);
-    double e_prev = mesh->settle_metric();
-    CHECK(mesh->settle_refinement_turn(1, e_prev, true)); // the vertex test passes: exit
-    const auto listed = mesh->m_settle_split_edges;
-    REQUIRE(!listed.empty());
-    for (const auto& e : listed) REQUIRE(!mesh->get_incident_fids_for_edge(e[0], e[1]).empty());
-    // A listed pair that is no edge (gone): skipped. Two corners of the box, far from the front.
-    mesh->m_settle_split_edges.push_back(
-        {{vertex_at_2d(*mesh, Vector2d(-1., -1.)), vertex_at_2d(*mesh, Vector2d(1., 1.))}});
-    mesh->front_pocket_split("test");
-    CHECK(mesh->m_settle_split_edges.empty());
-    for (const auto& e : listed) CHECK(mesh->get_incident_fids_for_edge(e[0], e[1]).empty());
 }
 
 namespace {
@@ -8618,27 +8491,21 @@ TEST_CASE("settle-exit-2d", "[offset][2d]")
     // passes the energy criterion with 1 fold, held, exit at turn 2. The fixture needs turn 1's
     // folds (REQUIRE): the smoother before 0471dbf2de left none there, and the energy criterion
     // exited at turn 1 with EXPERIMENTAL_exit_no_folds on.
-    //   - EXPERIMENTAL_settle_refinement off, EXPERIMENTAL_exit_no_folds off: the energy
-    //     criterion's exit at turn 1, the [exit folds] line saying the key is off;
-    //   - settle off, exit_no_folds on: turn 1 passes the exit test and is held for the folds;
-    //     the exit comes later;
-    //   - settle on (the default): every turn logs its [settle] line; turn 1 does not settle (the
+    //   - the settle test (always on since 2026-12; until then the energy criterion's exit could
+    //     replace it): every turn logs its [settle] line; turn 1 does not settle (the
     //     construction's front moves by more than the bar energy), so the loop exits later, at a
     //     settled turn with nothing marked, and the verdict's front half is that exit ("[settle]
     //     verdict: front resolved"), with exit_no_folds on or off.
     // Every group logs its [band volume energy] E line and its [energy step] baseline, every turn
     // its [exit folds] count.
-    const bool settle = GENERATE(true, false);
     const bool no_folds = GENERATE(true, false);
-    INFO(
-        "EXPERIMENTAL_settle_refinement " << settle << ", EXPERIMENTAL_exit_no_folds " << no_folds);
+    INFO("EXPERIMENTAL_exit_no_folds " << no_folds);
     std::string log;
     std::unique_ptr<TopoOffsetTriMesh> mesh;
     const std::string what = run_loop_2d(
         0.3,
         {{"max_rounds", 8},
          {"front_conv_rel", 0.2},
-         {"EXPERIMENTAL_settle_refinement", settle},
          {"EXPERIMENTAL_exit_no_folds", no_folds}},
         log,
         {{4, 4}},
@@ -8659,35 +8526,22 @@ TEST_CASE("settle-exit-2d", "[offset][2d]")
     };
     CHECK(log.find("[band volume energy] turn 1 ops group: E ") != std::string::npos);
     CHECK(log.find("[energy step] turn 1 start: E ") != std::string::npos);
-    // The exit turn has no fold, but where EXPERIMENTAL_exit_no_folds is off and the energy
-    // criterion exits at turn 1 with its folds.
-    if (settle || no_folds) {
-        CHECK(
-            line_of("[exit folds] turn " + std::to_string(turns) + ": ") ==
-            "[exit folds] turn " + std::to_string(turns) + ": folds 0");
-    }
+    // The exit turn has no fold.
+    CHECK(
+        line_of("[exit folds] turn " + std::to_string(turns) + ": ") ==
+        "[exit folds] turn " + std::to_string(turns) + ": folds 0");
     // Turn 1's folds, which the fixture needs.
     const std::string folds1 = line_of("[exit folds] turn 1: folds ");
     REQUIRE(!folds1.empty());
     REQUIRE(std::stoi(folds1.substr(std::string("[exit folds] turn 1: folds ").size())) > 0);
-    CHECK((log.find("[settle] turn 1:") != std::string::npos) == settle);
-    CHECK((log.find("[settle] verdict: front resolved") != std::string::npos) == settle);
-    if (!settle) {
-        CHECK((turns == 1) == !no_folds);
-        CHECK(
-            folds1.find(
-                no_folds ? " -- the exit test passes; held for the folds"
-                         : " -- the exit test passes; EXPERIMENTAL_exit_no_folds is off") !=
-            std::string::npos);
-    } else {
-        CHECK(turns > 1);
-        CHECK(folds1.find(" -- ") == std::string::npos); // turn 1 did not pass the exit test
-        CHECK(
-            line_of("[settle] turn 1: ").find("settled no -- no chord test") != std::string::npos);
-        CHECK(
-            line_of("[settle] turn " + std::to_string(turns) + ": ")
-                .find("settled yes | marked 0 ") != std::string::npos);
-    }
+    CHECK(log.find("[settle] turn 1:") != std::string::npos);
+    CHECK(log.find("[settle] verdict: front resolved") != std::string::npos);
+    CHECK(turns > 1);
+    CHECK(folds1.find(" -- ") == std::string::npos); // turn 1 did not pass the exit test
+    CHECK(line_of("[settle] turn 1: ").find("settled no -- no chord test") != std::string::npos);
+    CHECK(
+        line_of("[settle] turn " + std::to_string(turns) + ": ").find("settled yes | marked 0 ") !=
+        std::string::npos);
 }
 
 TEST_CASE("label-cleanup-keeps-the-surface-flag-exact-2d", "[offset][2d]")
@@ -10140,7 +9994,7 @@ TEST_CASE("offset-direction-in-optimized", "[offset][3d]")
     // One box inward through the optimization: every band cell stays in the box and every input
     // vertex on its surface. An In entry's complex is its selection's boundary, with no cell
     // beyond it to restore its labels from; close_labels() restores them. MEASURED before
-    // (optimize_construction on, one turn): 7 input vertices on the box's edges and corner
+    // (remesh_pass_after_growth on, one turn): 7 input vertices on the box's edges and corner
     // flagged on the front and pulled off it by up to 0.042 (the envelope 0.0035), and 24 band
     // cells outside the box. front_conv_rel 0.005, so that the loop runs its turn: at 0.2 the
     // front passes the exit test at the loop's entry (exit-test-at-entry) and no turn runs; and
@@ -11524,18 +11378,13 @@ TEST_CASE("several-offsets-optimize-distances-2d", "[offset][2d]" + release_only
     // complex 3D measured reaching around a (each piece's own integral, init_band_exact()).
     // Under EXPERIMENTAL_band_volume_rule "exact_swept", the default, each piece's swept change
     // (TopoOffsetTriMesh, EXACT SWEPT CHANGE, several entries): read at the moving vertex's piece,
-    // b's front ended at 0.278 (3D's at 0.252 from 455ab9ba66). Under the settle test (the
-    // default), whose tests read each piece's integral, and under the energy criterion
-    // (EXPERIMENTAL_settle_refinement false), whose chord and ring measures read each piece's
-    // field (init_region_potentials()).
-    const bool settle = GENERATE(true, false);
-    INFO("EXPERIMENTAL_settle_refinement " << settle);
+    // b's front ended at 0.278 (3D's at 0.252 from 455ab9ba66). Under the settle test, whose
+    // tests read each piece's integral.
     const auto run = [&](const Box2d& a, const Box2d& b, const double db) {
         return run_offsets_2d(
             box_grid_2d({{"a", a}, {"b", b}}),
             {{"offsets",
               nlohmann::json::array({offset_entry_2d("a", 0.1), offset_entry_2d("b", db)})},
-             {"EXPERIMENTAL_settle_refinement", settle},
              {"max_rounds", 5}},
             true);
     };

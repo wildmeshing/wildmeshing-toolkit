@@ -614,7 +614,7 @@ void TopoOffsetTetMesh::build_envelopes()
         m_envelope->init(verts, tris, m_envelope_eps);
         init_input_envelopes(verts, tris, sets, m_envelope_eps, /*exact=*/true);
     }
-    if (m_offset_params.star_retreat && !m_has_reference) build_region_sides();
+    if (!m_has_reference) build_region_sides();
     logger().info(
         "\t[envelope] {} of {} tracked faces held (every region boundary, the input complex's "
         "included), around {}, {} label envelopes, eps {:.6g}, EXACT",
@@ -2297,7 +2297,7 @@ void TopoOffsetTetMesh::init_band_exact()
     // (growth_splits(), label_cleanup() under FlipSide::Corners); with it on by default
     // (2026-11-25), a run under "corner_bound" threw at growth's first flip pass.
     if (exact_rule || surface_cleanup || m_offset_params.label_growth ||
-        (m_offset_params.settle_refinement && m_offset_params.settle_mark == "max") ||
+        m_offset_params.settle_mark == "max" ||
         m_offset_params.debug_output) {
         // The band is on the offset side of the input only (ExactBandIntegral's class
         // doc). A face's side is its orient3d against the solid it bounds (m_phi_F_inner,
@@ -2809,9 +2809,9 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     if (n_passes <= 0 && n_rounds <= 0) return;
     if (m_offset_params.offsets.size() > 1) {
         log_and_throw_error(
-            "repulsion_smoothing_passes / repulsion_rounds: one offset only for now -- the passes "
-            "push the outer ends to 2 x one target_distance from one complex, and {} offsets have "
-            "one each",
+            "EXPERIMENTAL_repulsion_smoothing_passes / EXPERIMENTAL_repulsion_rounds: one offset "
+            "only for now -- the passes push the outer ends to 2 x one target_distance from one "
+            "complex, and {} offsets have one each",
             m_offset_params.offsets.size());
     }
     const double delta = m_offset_params.target_distance;
@@ -2952,7 +2952,7 @@ void TopoOffsetTetMesh::repulsion_smoothing()
             !m_offset_has_cells[0] ||
             m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "repulsion_rounds: supported for a single tet tag offset inward or outward only "
+                "EXPERIMENTAL_repulsion_rounds: supported for a single tet tag offset inward or outward only "
                 "(not a surface group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;
@@ -3925,12 +3925,12 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //   input_distance    d: the exact distance to the input's triangles (band_env below),
     //                     every vertex; NaN before the field exists (the construction frames).
     //   distance_over_target  d / target_distance, the running loop's (a growth stage's own),
-    //                     every vertex: the settle loop's vertex test (EXPERIMENTAL_settle_mark
+    //                     every vertex: the settle loop's vertex test (settle_mark
     //                     "vertex") marks a front vertex where |this - 1| > front_conv /
     //                     target_distance. NaN where input_distance is.
     //   front_error_bars  (d - target_distance) / front_conv at a front vertex: signed, in
     //                     bars, so |.| > 1 is what the settle loop's vertex test marks
-    //                     (EXPERIMENTAL_settle_mark "vertex") and the sign says beyond (+) or
+    //                     (settle_mark "vertex") and the sign says beyond (+) or
     //                     inside (-) the level set.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     fr.in_dist = VectorXd::Constant(vert_capacity(), nan);
@@ -4124,11 +4124,10 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         //                    rather than redefined in place.
         //   chord_length     the face's longest edge, so the error can be read against the
         //                    geometry that produced it.
-        //   front_ring_ratio point data, in both front_measure modes: the ring measure at each
+        //   front_ring_ratio point data: the ring measure at each
         //                    front vertex, sqrt(mean of front_err_ratio^2) over its incident
-        //                    offset faces with three front corners, every face weighted equally
-        //                    -- the exit test under front_measure "vertex_ring"
-        //                    (EnergyCriterion::ring_exit), with energy_criterion()'s rules: a
+        //                    offset faces with three front corners, every face weighted equally,
+        //                    with energy_criterion()'s rules: a
         //                    vertex with an unmeasurable incident face has none. NaN where there
         //                    is no ring measure.
         //   settle_inside_bars   (target_distance - min over the face of d) / front_conv: how

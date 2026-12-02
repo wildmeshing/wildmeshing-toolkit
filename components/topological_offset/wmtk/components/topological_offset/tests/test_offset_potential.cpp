@@ -1777,7 +1777,7 @@ TEST_CASE("band-volume-exact-min-cached", "[offset][potential]" + release_only)
 
 TEST_CASE("face-mean-sq-cos", "[offset][potential]")
 {
-    // EXPERIMENTAL_settle_mark "rms": face_mean_sq_cos() against a dense lattice
+    // settle_mark "rms": face_mean_sq_cos() against a dense lattice
     // mean of (d - delta)^2 (n . grad d) over the face, on a cube of half-size 1. Over the top
     // face's interior (d = z - 1 affine, grad d = +z) the 3-edge-midpoint rule is exact, level or
     // tilted; across the rounded region around the edge x = z = 1 it is close.
@@ -1848,7 +1848,7 @@ TEST_CASE("face-mean-sq-cos", "[offset][potential]")
 
 TEST_CASE("front-face-max-distance", "[offset][potential]")
 {
-    // EXPERIMENTAL_settle_refinement's face test. min_triangle_distance() is the min over ALL
+    // The settle test's face test. min_triangle_distance() is the min over ALL
     // triangles of Envelope::primitive_triangle_distance(), and min_max_corner_distance()
     // the min over ALL triangles of the max corner distance (brute force, on a cube and on a
     // random soup); primitive_triangle_distance() is the distance between two triangles: h for

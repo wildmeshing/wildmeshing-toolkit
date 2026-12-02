@@ -236,7 +236,7 @@ public:
 
     /**
      * @brief max over the segment f of d: 3D's max_distance() over a front triangle one dimension
-     * down, the settle test's outside_f under EXPERIMENTAL_settle_mark "max". f is cut by the
+     * down, the settle test's outside_f under settle_mark "max". f is cut by the
      * candidates' local regions as a triangle is (the same search, region tests, tolerances and
      * scale rule; a segment in place of 3D's planar ring), and d is convex wherever one member's
      * distance is d, so on each piece the max is at an end of the piece:

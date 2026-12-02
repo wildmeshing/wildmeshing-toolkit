@@ -158,8 +158,8 @@ struct Parameters : public wmtk::OptimizerParameters
     // relative error (Phi - c)/c) -- and compared against this. A vertex is placed when that same
     // measure at the vertex alone is within it, which is the order-0 stencil, so the vertex
     // measure and the face (chord) measure are one measure at two sample counts. Replaces
-    // vertex_conv / sag_conv, which split the two apart 2026-09-23. What the loop exits on is
-    // front_measure's choice; the vertex measure is a diagnostic since 2026-09-25.
+    // vertex_conv / sag_conv, which split the two apart 2026-09-23. The loop exits on the settle
+    // test; the vertex measure is a diagnostic since 2026-09-25.
     double front_conv;
     double front_conv_rel;
 
@@ -174,18 +174,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (w / stop_energy^3) vol AMIPS^3 (TopoOffsetTetMesh::cell_energy()), in 2D
     /// (w / stop_energy^3) area AMIPS^3 (TopoOffsetTriMesh::cell_energy()). See the spec.
     double offset_amips_weight = 1.;
-    /// Log-only: per pass, the front vertices whose ring measure crosses the bar (see the spec).
-    bool debug_crossings = false;
     /// Log-only: after every operation pass, the held objects' contact topology against the pass
     /// before (TopoOffsetTetMesh / TopoOffsetTriMesh::held_topology_check(); see the spec).
     bool debug_held_topology = false;
-    /// EXPERIMENTAL_front_pocket_split (see the spec): before every smoothing pass of the loop,
-    /// split every pinned cell until none is left (TopoOffsetTetMesh /
-    /// TopoOffsetTriMesh::front_pocket_split()).
-    bool front_pocket_split = true;
-    /// EXPERIMENTAL_front_spanned_split (see the spec): front_pocket_split() splits spanned edges
-    /// and faces (2D: edges) too, not only pinned cells.
-    bool front_spanned_split = true;
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
     /// (TopoOffsetTetMesh::fold_test()) remains.
     bool exit_no_folds = true;
@@ -199,15 +190,11 @@ struct Parameters : public wmtk::OptimizerParameters
     std::string coarsen_guard = "bar";
     /// EXPERIMENTAL_label_cleanup (see the spec), 3D: after each operation group's operation
     /// passes, cells on the wrong side of the level set flip between band and non-band where the
-    /// flip keeps both labels' topology (TopoOffsetTetMesh::label_cleanup()). "off", "one_sided",
-    /// "one_sided_tips", "one_sided_at_target" (the default) or "energy_decrease" (it needs
-    /// band_volume_rule "surface"). 2D (TopoOffsetTriMesh::label_cleanup()): every mode but
+    /// flip keeps both labels' topology (TopoOffsetTetMesh::label_cleanup()). "off" (band rule
+    /// "corner_bound" needs it), "one_sided_at_target" (the default) or "energy_decrease" (it
+    /// needs band_volume_rule "surface"). 2D (TopoOffsetTriMesh::label_cleanup()): every mode but
     /// "energy_decrease", whose "surface" face term 2D has not.
     std::string label_cleanup = "one_sided_at_target";
-    /// What a collapse's surviving vertex keeps as its sizing scalar. true (the default): the
-    /// smaller of the two, written by the offset -- refinement then never relaxes behind a
-    /// travelling front. false: the survivor's own, which is the shared engine's rule.
-    bool sizing_collapse_min = true;
     /// 3D: the medium outside the band and the input complex is plastic during the loop -- its
     /// AMIPS term against a rest shape stamped before every operation group and smoothing block.
     /// false: equilateral AMIPS for every cell. See the spec doc.
@@ -242,15 +229,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// lumped area weights (fem_face_stencil_weights()). "interior" and "fem" need stencil_order
     /// >= 1. See the spec doc. 2D does not read it.
     std::string stencil_type = "subdivision";
-    /// Which measure the loop exits on and refines by, in 3D and in 2D; see the
-    /// spec. "vertex_ring" (the default): at each front vertex the RING MEASURE, the root mean
-    /// square of the face measures (face_offset_term()) of its incident offset faces -- in 2D
-    /// of the chord measures (edge_offset_term()) of its front chords -- every simplex weighted
-    /// equally. The loop exits when every ring measure is within the
-    /// bar and nothing is unmeasurable, and the halving takes each vertex over the bar alone.
-    /// "face": every offset face (2D: chord) within the bar and the halving at the corners of
-    /// every face over it -- the rule of 2026-09-25, kept for comparison.
-    std::string front_measure;
     bool sorted_marching;
     /// Construction only (optimize_offset false), 2D and 3D: the output .msh carries the node
     /// field corr_input_vid, each offset vertex's input-complex vertex (see the spec).
@@ -277,9 +255,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// collapse, swap, each with its smoothing) before the march, with no refinement and no split
     /// of a marched edge; same stop test. 0 (the default) = off. See the spec doc.
     int repulsion_rounds = 0;
-    /// EXPERIMENTAL (2026-10-09). Every loop split is committed only if E, summed over the cells
-    /// it changes, strictly falls -- judged right after the split, before any smoothing.
-    bool split_energy_gate = false;
     /// EXPERIMENTAL (2026-10-12), 3D; 2D (2026-11-11, TopoOffsetTriMesh::band_cell_term(), area
     /// for vol): "corner_bound", "exact", and "exact_swept" and "front_flux" as "exact"'s energy
     /// with "exact"'s decisions. The band term b(t) of a band cell in the energy
@@ -312,22 +287,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// integral -- settled when O_g = int over the front of (d - target_distance)^2 fell by less
     /// than front_conv^2 times the front's area, O_g of a front one front_conv off everywhere.
     std::string settle_test = "stall";
-    /// EXPERIMENTAL (2026-10-09), 3D. Refinement and exit wait for the front to settle: a
-    /// turn is settled when the offset energy (E without its AMIPS term) fell by less than the bar
-    /// energy
-    /// b = front_conv^2 A / (2 target_distance), A the front's area -- the
-    /// offset term's excess for a front lying front_conv off the level set. On a settled turn
-    /// every front face whose distance from the level set (the face's min of d, and its max of d,
-    /// ExactBandIntegral::max_distance()) exceeds front_conv has its corners halved;
-    /// exit = settled and no face over. The energy criterion's own refinement and exit are off.
-    /// See the spec doc.
-    bool settle_refinement = true;
-    /// EXPERIMENTAL (2026-10-10), with EXPERIMENTAL_settle_refinement: on a settled turn a band
-    /// cell with a front corner is also refined (its corners halved) when md - d(centroid) >
-    /// front_conv, md the corner mean of the bounding triangle's distance (the corner bound's own
-    /// min). Where d is convex on the cell, Vol (md - d(c)) / delta bounds the corner bound's gap
-    /// (bound - true integral) from above (Jensen). Exit also needs no such cell. See the spec doc.
-    bool gap_refinement = false;
     /// EXPERIMENTAL (2026-10-15), 3D: every smoothing solve of the loop may move its vertex at
     /// most damping_factor times the shortest edge at the vertex (to any vertex of its one-ring),
     /// measured from where the solve started (TopoOffsetTetMesh::damping_step(),
@@ -337,31 +296,29 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL (2026-10-15), 3D, with damping: the bound as a factor of the shortest edge at
     /// the vertex. 0.5 (the default) = half, the bound damping had before the key existed.
     double damping_factor = 0.5;
-    /// 3D, with optimize_offset (2026-10-21): before the loop, TetWild's own pass on the mesh as
-    /// constructed, from the sizing field at 1 everywhere, the offset surface held in an envelope
-    /// of half the distance the march traced it to (TopoOffsetTetMesh::optimize_construction_pass()).
+    /// remesh_pass_after_growth (see the spec), 3D, with optimize_offset: before the loop,
+    /// TetWild's own pass on the mesh after label growth (after the march when label_growth is
+    /// false), from the sizing field at 1 everywhere, the offset surface held as
+    /// remesh_pass_after_growth_envelope says (TopoOffsetTetMesh::optimize_construction_pass()).
     /// Ignored when optimize_offset is false. See the spec doc.
-    bool optimize_construction = true;
-    /// EXPERIMENTAL_post_growth_front_envelope (see the spec), 3D, read with label_growth: what
-    /// optimize_construction's pass after label growth holds the offset surface to. "front_conv"
-    /// (the default) or "envelope_size": that envelope, and the pass runs only when the max AMIPS
-    /// is at or over stop_energy, as the final pass; "half_traced_distance": half the distance the
-    /// march traced it to. Without label growth the pass after the march holds it to half the
-    /// traced distance.
-    std::string post_growth_front_envelope = "front_conv";
-    /// EXPERIMENTAL_construction_pass_before_growth (see the spec), 3D: optimize_construction's
-    /// pass also runs on the march's front, before label_growth, the front held to half the
-    /// distance the march traced it to.
-    bool construction_pass_before_growth = false;
-    /// EXPERIMENTAL_resolve_crossing (see the spec), 3D, under label_growth: before growth, held
-    /// surfaces resolve the level set to front_conv near it (vanilla midpoint splits).
-    bool resolve_crossing = false;
-    /// EXPERIMENTAL_star_retreat (see the spec). 2D and 3D, whatever label_growth says: the
-    /// region sides (region_excess()) and with them the crossing step's chart. 3D only, under
-    /// label_growth: after the loop's label clean-up, the march's retreat splits at held front
-    /// vertices beyond the level set and the whole-star retreat; where the non-band across a star
-    /// carries two tag sets, the surface cut. On by default since 2026-11-25 (Uday).
-    bool star_retreat = true;
+    bool remesh_pass_after_growth = true;
+    /// remesh_pass_after_growth_envelope (see the spec), 3D, read with label_growth: what the
+    /// remesh pass after label growth holds the offset surface to, "front_conv" (the default) or
+    /// "envelope_size". Without label growth the pass after the march holds it to half the
+    /// distance the march traced it to. Every remesh pass runs only when the max AMIPS is at or
+    /// over stop_energy, as the final pass.
+    std::string remesh_pass_after_growth_envelope = "front_conv";
+    /// remesh_pass_before_growth (see the spec), 3D, read with label_growth: the remesh pass also
+    /// runs on the march's front, before label growth; whatever remesh_pass_after_growth says.
+    bool remesh_pass_before_growth = false;
+    /// remesh_pass_before_growth_envelope (see the spec), 3D, read with label_growth and
+    /// remesh_pass_before_growth: what that pass holds the offset surface to, "front_conv",
+    /// "envelope_size" or "half_traced_distance" (the default: half the distance the march traced
+    /// it to).
+    std::string remesh_pass_before_growth_envelope = "half_traced_distance";
+    /// remesh_pass_post_optim (see the spec), 2D and 3D: false skips the final pass (3D: TetWild
+    /// with the front in its envelope; 2D: the front frozen) after the loop converges.
+    bool remesh_pass_post_optim = true;
     /// keep_protected_crossings (see the spec), under label_growth. false (the default since
     /// 2026-12-01; Uday: "overlay surfaces held, but two crossings could merge into one"):
     /// protected surfaces stay held, and the front's crossings with them may merge or split.
@@ -427,14 +384,10 @@ struct Parameters : public wmtk::OptimizerParameters
     /// DEBUG (2026-10-29), 3D, with DEBUG_output: every debug frame also writes <frame>_stencil.vtu,
     /// one point per stencil point of every offset face with its offset error. See the spec doc.
     bool debug_stencil = false;
-    /// EXPERIMENTAL (2026-10-09), read only under settle_refinement: the test that marks the front
-    /// on a settled turn. "vertex": a front vertex's own |d - target_distance| exceeds
+    /// settle_mark (see the spec): the test that marks the front on a settled turn. "vertex": a front vertex's own |d - target_distance| exceeds
     /// front_conv; its sizing is halved. "vertex_edge" (the default): "vertex", and also both ends
     /// of a front edge whose ends are within front_conv and whose midpoint is not have their sizing
-    /// halved (they do not hold the exit). "vertex_split": "vertex", and also a front face whose
-    /// corners are within front_conv but an edge midpoint or its centroid is not has its worst edge
-    /// split before the next turn's first smoothing pass (needs EXPERIMENTAL_front_pocket_split).
-    /// "max": a face's max of
+    /// halved (they do not hold the exit). "max": a face's max of
     /// |d - target_distance| exceeds front_conv (exact up to rounding; an upper bound on rule-(a)
     /// pieces, see ExactBandIntegral::max_distance()). "rms": a face's share of the offset excess
     /// exceeds its bar energy, X_f = (1/2 delta) int_f (d - delta)^2 cos(theta) dA >
@@ -454,11 +407,11 @@ struct Parameters : public wmtk::OptimizerParameters
 
     int num_threads; // number of threads for parallel execution (smoothing, collapse). 0 = serial
     /// Cap of the shared TriWild/TetWild loop, which runs only in the TetWild passes: the final
-    /// pass, and in 3D the construction pass (optimize_construction).
+    /// pass, and in 3D the remesh passes (remesh_pass_before_growth, remesh_pass_after_growth).
     int max_iterations;
     // NO KEY since 2026-10-20 (offset_envelope / offset_envelope_rel removed): the offset
     // surface's envelope in a TetWild pass has envelope_size's eps, like every other held surface
-    // (optimize_construction's pass alone widens it). init() sets these two to
+    // (the remesh pass alone widens it). init() sets these two to
     // envelope_size / envelope_size_rel; only the 2D code still reads them.
     double offset_envelope = -1.;
     double offset_envelope_rel = -1.;
@@ -558,16 +511,13 @@ struct Parameters : public wmtk::OptimizerParameters
                 stencil_type,
                 stencil_order);
         }
-        front_measure = json_params["front_measure"];
-
         sorted_marching = json_params["sorted_marching"];
         save_offset_correspondence = json_params["save_offset_correspondence"];
         construction_mode = json_params["construction_mode"];
         sphere_trace_target_rel_tol = json_params["sphere_trace_target_rel_tol"];
         init_optimize = json_params["init_optimize"];
-        repulsion_smoothing_passes = json_params["repulsion_smoothing_passes"];
-        repulsion_rounds = json_params["repulsion_rounds"];
-        split_energy_gate = json_params["EXPERIMENTAL_split_energy_gate"];
+        repulsion_smoothing_passes = json_params["EXPERIMENTAL_repulsion_smoothing_passes"];
+        repulsion_rounds = json_params["EXPERIMENTAL_repulsion_rounds"];
         band_volume_rule = json_params["EXPERIMENTAL_band_volume_rule"];
         if (band_volume_rule != "corner_bound" && band_volume_rule != "exact" &&
             band_volume_rule != "front_flux" && band_volume_rule != "exact_swept" &&
@@ -579,11 +529,6 @@ struct Parameters : public wmtk::OptimizerParameters
         }
         // The gate sums the cells' tet_energy(); under "surface" the offset term lives on the
         // front's faces, which it would not see.
-        if (split_energy_gate && band_volume_rule == "surface") {
-            log_and_throw_error(
-                "EXPERIMENTAL_split_energy_gate compares the cells' energy, which under "
-                "EXPERIMENTAL_band_volume_rule \"surface\" has no offset term: leave it out");
-        }
         settle_stall_eps = json_params["settle_stall_eps"];
         settle_test = json_params["EXPERIMENTAL_settle_test"];
         if (settle_test != "stall" && settle_test != "bar") {
@@ -612,11 +557,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 settle_stall_eps,
                 band_volume_rule);
         }
-        settle_refinement = json_params["EXPERIMENTAL_settle_refinement"];
-        gap_refinement = json_params["EXPERIMENTAL_gap_refinement"];
-        if (gap_refinement && !settle_refinement) {
-            log_and_throw_error("EXPERIMENTAL_gap_refinement needs EXPERIMENTAL_settle_refinement");
-        }
         damping = json_params["EXPERIMENTAL_damping"];
         damping_factor = json_params["EXPERIMENTAL_damping_factor"];
         if (!(damping_factor > 0.)) {
@@ -628,7 +568,7 @@ struct Parameters : public wmtk::OptimizerParameters
                 "EXPERIMENTAL_damping_factor {} needs EXPERIMENTAL_damping true",
                 damping_factor);
         }
-        optimize_construction = json_params["optimize_construction"];
+        remesh_pass_after_growth = json_params["remesh_pass_after_growth"];
         growth_mode = json_params["growth_mode"];
         linear_growth_steps = json_params["linear_growth_steps"];
         smart_growth_attempts = json_params["smart_growth_attempts"];
@@ -673,13 +613,12 @@ struct Parameters : public wmtk::OptimizerParameters
                 growth_mode);
         }
         foldover_angle = json_params["foldover_angle"];
-        settle_mark = json_params["EXPERIMENTAL_settle_mark"];
+        settle_mark = json_params["settle_mark"];
         if (settle_mark != "max" && settle_mark != "rms" && settle_mark != "vertex" &&
-            settle_mark != "vertex_edge" && settle_mark != "vertex_split" &&
-            settle_mark != "stencil") {
+            settle_mark != "vertex_edge" && settle_mark != "stencil") {
             log_and_throw_error(
-                "EXPERIMENTAL_settle_mark is \"max\", \"rms\", \"vertex\", \"vertex_edge\", "
-                "\"vertex_split\" or \"stencil\", not \"{}\"",
+                "settle_mark is \"max\", \"rms\", \"vertex\", \"vertex_edge\" or "
+                "\"stencil\", not \"{}\"",
                 settle_mark);
         }
         output_path = json_params["output"];
@@ -751,32 +690,34 @@ struct Parameters : public wmtk::OptimizerParameters
         stuck_refine_gradation = json_params["stuck_refine_gradation"];
         stuck_refine_force_split = json_params["stuck_refine_force_split"];
         offset_amips_weight = json_params["offset_amips_weight"];
-        debug_crossings = json_params["DEBUG_crossings"];
         debug_held_topology = json_params["DEBUG_held_topology"];
-        front_pocket_split = json_params["EXPERIMENTAL_front_pocket_split"];
-        front_spanned_split = json_params["EXPERIMENTAL_front_spanned_split"];
         exit_no_folds = json_params["EXPERIMENTAL_exit_no_folds"];
-        post_growth_front_envelope = json_params["EXPERIMENTAL_post_growth_front_envelope"];
-        if (post_growth_front_envelope != "front_conv" &&
-            post_growth_front_envelope != "envelope_size" &&
-            post_growth_front_envelope != "half_traced_distance") {
+        remesh_pass_after_growth_envelope = json_params["remesh_pass_after_growth_envelope"];
+        if (remesh_pass_after_growth_envelope != "front_conv" &&
+            remesh_pass_after_growth_envelope != "envelope_size") {
             log_and_throw_error(
-                "EXPERIMENTAL_post_growth_front_envelope is \"front_conv\", \"envelope_size\" or "
-                "\"half_traced_distance\", not \"{}\"",
-                post_growth_front_envelope);
+                "remesh_pass_after_growth_envelope is \"front_conv\" or \"envelope_size\", not "
+                "\"{}\"",
+                remesh_pass_after_growth_envelope);
         }
-        construction_pass_before_growth =
-            json_params["EXPERIMENTAL_construction_pass_before_growth"];
-        resolve_crossing = json_params["EXPERIMENTAL_resolve_crossing"];
-        star_retreat = json_params["EXPERIMENTAL_star_retreat"];
+        remesh_pass_before_growth = json_params["remesh_pass_before_growth"];
+        remesh_pass_before_growth_envelope = json_params["remesh_pass_before_growth_envelope"];
+        if (remesh_pass_before_growth_envelope != "front_conv" &&
+            remesh_pass_before_growth_envelope != "envelope_size" &&
+            remesh_pass_before_growth_envelope != "half_traced_distance") {
+            log_and_throw_error(
+                "remesh_pass_before_growth_envelope is \"front_conv\", \"envelope_size\" or "
+                "\"half_traced_distance\", not \"{}\"",
+                remesh_pass_before_growth_envelope);
+        }
+        remesh_pass_post_optim = json_params["remesh_pass_post_optim"];
         keep_protected_crossings = json_params["keep_protected_crossings"];
         label_cleanup = json_params["EXPERIMENTAL_label_cleanup"];
-        if (label_cleanup != "off" && label_cleanup != "one_sided" &&
-            label_cleanup != "one_sided_tips" && label_cleanup != "one_sided_at_target" &&
+        if (label_cleanup != "off" && label_cleanup != "one_sided_at_target" &&
             label_cleanup != "energy_decrease") {
             log_and_throw_error(
-                "EXPERIMENTAL_label_cleanup is \"off\", \"one_sided\", \"one_sided_tips\", "
-                "\"one_sided_at_target\" or \"energy_decrease\", not \"{}\"",
+                "EXPERIMENTAL_label_cleanup is \"off\", \"one_sided_at_target\" or "
+                "\"energy_decrease\", not \"{}\"",
                 label_cleanup);
         }
         // "energy_decrease" reads the face term of EXPERIMENTAL_band_volume_rule "surface".
@@ -786,12 +727,12 @@ struct Parameters : public wmtk::OptimizerParameters
                 "EXPERIMENTAL_band_volume_rule \"surface\" (this config has \"{}\")",
                 band_volume_rule);
         }
-        // The "one_sided" modes read d through the exact band integral, which
+        // "one_sided_at_target" reads d through the exact band integral, which
         // init_offset_potential() builds under the "exact", "front_flux" and "surface" rules,
-        // EXPERIMENTAL_settle_mark "max" or DEBUG_output: refused here rather than at the first
+        // settle_mark "max" or DEBUG_output: refused here rather than at the first
         // clean-up.
         if (label_cleanup != "off" && label_cleanup != "energy_decrease" &&
-            band_volume_rule == "corner_bound" && !(settle_refinement && settle_mark == "max") &&
+            band_volume_rule == "corner_bound" && settle_mark != "max" &&
             !debug_output) {
             log_and_throw_error(
                 "EXPERIMENTAL_label_cleanup \"{}\" reads the distance through the exact band "
@@ -800,24 +741,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 "the clean-up \"off\", or another rule",
                 label_cleanup);
         }
-        // The clean-up runs in loop_group()'s EXPERIMENTAL_front_pocket_split path, between the
-        // operation passes and the condition-1 splits before the first smoothing pass; the other
-        // path has no such point.
-        if (label_cleanup != "off" && !front_pocket_split) {
-            log_and_throw_error(
-                "EXPERIMENTAL_label_cleanup \"{}\" needs EXPERIMENTAL_front_pocket_split true: it "
-                "runs right before the condition-1 splits that precede the first smoothing pass "
-                "of each operation group",
-                label_cleanup);
-        }
-        // "vertex_split" splits its edges in loop_group()'s EXPERIMENTAL_front_pocket_split path,
-        // before the first smoothing pass of the next turn; the other path has no such point.
-        if (settle_mark == "vertex_split" && !front_pocket_split) {
-            log_and_throw_error(
-                "EXPERIMENTAL_settle_mark \"vertex_split\" needs EXPERIMENTAL_front_pocket_split "
-                "true: its splits are made right before the first smoothing pass of the next turn");
-        }
-        sizing_collapse_min = json_params["sizing_collapse_min"];
         use_rest_pose = json_params["use_rest_pose"];
         max_rounds = json_params["max_rounds"];
         w_amips = json_params["w_amips"];

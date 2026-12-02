@@ -267,7 +267,7 @@ void TopoOffsetTriMesh::init_surfaces_and_boundaries()
     build_boundary_envelopes("load");
     // The region sides from the input partition as loaded, before the march, as 3D builds them
     // in build_envelopes().
-    if (m_offset_params.star_retreat) build_region_sides();
+    build_region_sides();
 
     // track bounding box. box_min/box_max are only set by Parameters::init(), which a mesh built
     // from a default-constructed Parameters never calls -- skip rather than index out of bounds.
@@ -1535,23 +1535,12 @@ void TopoOffsetTriMesh::init_offset_potential()
 
 void TopoOffsetTriMesh::init_band_exact()
 {
-    // See the declaration; the 2D twin of TopoOffsetTetMesh::init_band_exact(), built under the
-    // same conditions. The band rules' term reads its value() (the energy step of the 2D
-    // lock-step port), the label clean-up its distance() and distance_bound().
-    const bool exact_rule = m_offset_params.band_volume_rule == "exact" ||
-                            m_offset_params.band_volume_rule == "exact_swept";
-    const bool surface_cleanup =
-        m_offset_params.band_volume_rule == "surface" && m_offset_params.label_cleanup != "off";
-    // "corner_bound": its min over the input's primitives (band_cell_corner_bound()), which 3D
-    // takes from its input envelope, built for every rule; 2D has no such envelope. For the same
-    // reason EXPERIMENTAL_settle_refinement under every settle_mark: its tests read d through it
-    // (settle_refinement_turn(); 3D: through its input envelope, the integral for "max" only).
-    const bool corner_bound = m_offset_params.band_volume_rule == "corner_bound";
-    // label_growth: growth's splits and flips read d through it, as in 3D.
-    if (!(exact_rule || surface_cleanup || corner_bound || m_offset_params.settle_refinement ||
-          m_offset_params.label_growth || m_offset_params.debug_output)) {
-        return;
-    }
+    // See the declaration; the 2D twin of TopoOffsetTetMesh::init_band_exact(). Built always: the
+    // settle test reads d through it under every settle_mark (settle_refinement_turn(); 3D:
+    // through its input envelope, the integral for "max" only). The band rules' term reads its
+    // value() (the energy step of the 2D lock-step port), the label clean-up its distance() and
+    // distance_bound(), label growth's splits and flips d, and "corner_bound" its min over the
+    // input's primitives (band_cell_corner_bound()), which 3D takes from its input envelope.
     // The band is on the offset side of the input only (ExactBandIntegral2D's class doc). A
     // segment's side is its orient2d against the region it bounds (m_phi_E_inner, positive: the
     // row's normal points out of the region): an Out entry's label-1 faces, with the band outside
@@ -1933,9 +1922,9 @@ void TopoOffsetTriMesh::repulsion_smoothing()
     if (n_passes <= 0 && n_rounds <= 0) return;
     if (m_offset_params.offsets.size() > 1) {
         log_and_throw_error(
-            "repulsion_smoothing_passes / repulsion_rounds: one offset only for now -- the passes "
-            "push the outer ends to 2 x one target_distance from one complex, and {} offsets have "
-            "one each",
+            "EXPERIMENTAL_repulsion_smoothing_passes / EXPERIMENTAL_repulsion_rounds: one offset "
+            "only for now -- the passes push the outer ends to 2 x one target_distance from one "
+            "complex, and {} offsets have one each",
             m_offset_params.offsets.size());
     }
     const double delta = m_offset_params.target_distance;
@@ -2076,7 +2065,7 @@ void TopoOffsetTriMesh::repulsion_smoothing()
             !m_offset_has_faces[0] ||
             m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "repulsion_rounds: supported for a single face tag offset inward or outward only "
+                "EXPERIMENTAL_repulsion_rounds: supported for a single face tag offset inward or outward only "
                 "(not a curve group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;
@@ -2962,7 +2951,7 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
     //                         |relative_residual()| over the relative bar -- the chord term's
     //                         measure at the vertex alone, its distance to the level set along
     //                         the field over front_conv. <= 1 reads as "placed". The loop
-    //                         reports it and does not exit on it (EnergyCriterion::converged()).
+    //                         reports it and does not exit on it.
     //   front_residual_rel    residual_length() over front_conv: the vertex's actual distance to
     //                         the level set, as a MULTIPLE OF THE BAR, so < 1 is converged. Never
     //                         tested; the same number as front_conv_ratio up to rounding.
@@ -3102,10 +3091,9 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
     //                     series mixing the two compares two quantities under one name, so the
     //                     field was renamed rather than redefined in place.
     //   chord_length      |b - a|, so the error can be read against the chord that produced it.
-    //   front_ring_ratio  point data, in both front_measure modes: the ring measure at each front
+    //   front_ring_ratio  point data: the ring measure at each front
     //                     vertex, sqrt(mean of front_err_ratio^2) over its incident chords with
-    //                     both ends front vertices, every chord weighted equally -- the exit test
-    //                     under front_measure "vertex_ring" (EnergyCriterion::ring_exit), with
+    //                     both ends front vertices, every chord weighted equally, with
     //                     energy_criterion()'s rules: a vertex with an unmeasurable incident
     //                     chord has none. NaN where there is no ring measure.
     {

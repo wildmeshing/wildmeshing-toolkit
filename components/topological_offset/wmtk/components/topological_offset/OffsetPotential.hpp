@@ -706,7 +706,7 @@ void ball_candidates(
     const std::array<Eigen::Vector3d, 3>& q,
     std::vector<BallCandidate>& out);
 
-/// EXPERIMENTAL_settle_refinement: min over ALL primitives P of the distance between P and the
+/// The settle test: min over ALL primitives P of the distance between P and the
 /// triangle abc (Envelope::primitive_triangle_distance()), i.e. min over the triangle abc of
 /// d. Starts from min over the corners of d, an upper bound m on the min over the triangle; a P
 /// within m of abc meets abc's box grown by m.
@@ -717,14 +717,14 @@ double min_triangle_distance(
     const Eigen::Vector3d& b,
     const Eigen::Vector3d& c);
 
-/// EXPERIMENTAL_settle_refinement: min over ALL primitives P of max_i d_P(p_i), n points. With p
+/// The settle test: min over ALL primitives P of max_i d_P(p_i), n points. With p
 /// the corners of a triangle, an upper bound on max over the triangle of d: d_P is convex, so its
 /// max over the triangle is at a corner, and d <= d_P. Starts from the points' nearest
 /// primitives; a P with max <= m has every point, p[0] among them, within m, so it meets p[0]'s
 /// box grown by m.
 double min_max_corner_distance(const Envelope& env, double pad, const Eigen::Vector3d* p, int n);
 
-/// EXPERIMENTAL_settle_mark "rms": the mean over triangle abc of (d - delta)^2 (n . grad d),
+/// settle_mark "rms": the mean over triangle abc of (d - delta)^2 (n . grad d),
 /// n the face's unit normal (pointing out of the band), by the 3-edge-midpoint rule (weights
 /// 1/3, exact for quadratic integrands): exact over a face whose points all have one input
 /// face's interior as nearest feature (d affine, grad d constant there). grad d is the nearest
