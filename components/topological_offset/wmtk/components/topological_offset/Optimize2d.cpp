@@ -844,37 +844,52 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
     m_vertex_extra[v_id].label = carried_vertex_label(v_id);
     // Several entries: a complex vertex the split has just made carries no entry yet, and
     // band_face_entry() and the boundary test read it. The split edge's ends say which entries it
-    // can be on: one, and it is that one's; several (it is beside the boundary two In entries
-    // share), and it is on each In entry whose selection, as captured, holds one of its faces
-    // (winding number at the face's centroid) -- shared (m_shared_vertex_entries) if two or more.
-    // As 3D's close_labels(). Assigned, not kept: v_id may be a recycled slot.
+    // can be on: one, and it is that one's; one both ends are on (the edge is that entry's, beside
+    // a vertex entries share), and it is that one's; else (it is on the boundary entries share)
+    // it is on each Out or Both entry its ends are on, and on each In one whose selection, as
+    // captured, holds one of its faces (winding number at the face's centroid) -- shared
+    // (m_shared_vertex_entries) if two or more. As 3D's close_labels(). Assigned, not kept: v_id
+    // may be a recycled slot.
     m_vertex_extra[v_id].offset = -1;
     if (!m_shared_vertex_entries.empty()) m_shared_vertex_entries.erase(v_id);
     if (m_offset_params.offsets.size() > 1 && m_vertex_extra[v_id].m_is_on_input) {
         std::set<size_t> around;
-        for (const size_t u : {c.v1_id, c.v2_id}) {
+        std::array<std::set<size_t>, 2> ends;
+        for (int i = 0; i < 2; ++i) {
+            const size_t u = i == 0 ? c.v1_id : c.v2_id;
             const auto it = m_shared_vertex_entries.find(u);
             if (it != m_shared_vertex_entries.end()) {
-                around.insert(it->second.begin(), it->second.end());
+                ends[size_t(i)].insert(it->second.begin(), it->second.end());
             } else if (m_vertex_extra[u].offset >= 0) {
-                around.insert(size_t(m_vertex_extra[u].offset));
+                ends[size_t(i)].insert(size_t(m_vertex_extra[u].offset));
             }
+            around.insert(ends[size_t(i)].begin(), ends[size_t(i)].end());
         }
-        if (around.size() == 1) {
-            m_vertex_extra[v_id].offset = int(*around.begin());
+        std::set<size_t> common;
+        std::set_intersection(
+            ends[0].begin(),
+            ends[0].end(),
+            ends[1].begin(),
+            ends[1].end(),
+            std::inserter(common, common.begin()));
+        if (around.size() == 1 || common.size() == 1) {
+            m_vertex_extra[v_id].offset = int(*(around.size() == 1 ? around : common).begin());
         } else if (around.size() > 1) {
+            const std::set<size_t>& candidates = common.empty() ? around : common;
             std::set<size_t> on;
+            for (const size_t k : candidates)
+                if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) on.insert(k);
             for (const size_t f : get_one_ring_fids_for_vertex(v_id)) {
                 Vector2d centroid = Vector2d::Zero();
                 for (const size_t u : oriented_tri_vids(f))
                     centroid += m_vertex_attribute[u].m_posf / 3.;
-                for (const size_t k : around) {
+                for (const size_t k : candidates) {
                     if (m_offset_params.direction(k) == Parameters::Offset::Direction::In &&
                         inside_selection(k, centroid))
                         on.insert(k);
                 }
             }
-            if (on.empty()) on.insert(*around.begin());
+            if (on.empty()) on.insert(*candidates.begin());
             m_vertex_extra[v_id].offset = int(*on.begin());
             if (on.size() >= 2) m_shared_vertex_entries[v_id] = {on.begin(), on.end()};
         }
@@ -3572,6 +3587,57 @@ int TopoOffsetTriMesh::place_piece(const size_t* vids, const size_t n, const Cel
     if (m_offset_params.offsets.size() <= 1 || m_region_potentials.empty()) return -1;
     if (m_region_potentials.size() == 1) return 0;
     if (n == 3) return face_piece(vids, tag);
+    if (m_open_touch) {
+        // Entries that touch off the complex: where the place's vertices are of several pieces,
+        // the piece whose level set holds the place's centroid most deeply, (d - target) / target
+        // least. As in 3D; a piece's distance off its own segments and points (2D builds no
+        // per-piece envelope).
+        std::set<int> pieces;
+        for (size_t i = 0; i < n; ++i)
+            if (const int r = vertex_region(vids[i]); r >= 0) pieces.insert(r);
+        if (pieces.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                if (vertex_region(vids[i]) != -2) continue;
+                for (const size_t f : get_one_ring_fids_for_vertex(vids[i]))
+                    if (f < m_face_region.size() && m_face_region[f] >= 0)
+                        pieces.insert(m_face_region[f]);
+            }
+        }
+        if (pieces.size() == 1) return *pieces.begin();
+        if (pieces.empty()) return nearest_piece(m_vertex_attribute[vids[0]].m_posf);
+        Vector2d c = Vector2d::Zero();
+        for (size_t i = 0; i < n; ++i) c += m_vertex_attribute[vids[i]].m_posf;
+        c /= double(n);
+        const auto piece_distance = [&](const int r) {
+            double d = std::numeric_limits<double>::infinity();
+            for (int i = 0; i < m_phi_E.rows(); ++i) {
+                if (m_phi_seg_region[size_t(i)] != r) continue;
+                const Vector2d a = m_phi_V.row(m_phi_E(i, 0)).head<2>().transpose();
+                const Vector2d b = m_phi_V.row(m_phi_E(i, 1)).head<2>().transpose();
+                const double l2 = (b - a).squaredNorm();
+                const double t = l2 > 0. ? std::clamp((c - a).dot(b - a) / l2, 0., 1.) : 0.;
+                d = std::min(d, (c - (a + t * (b - a))).norm());
+            }
+            for (size_t i = 0; i < m_phi_P.size(); ++i) {
+                if (m_phi_point_region[i] != r) continue;
+                d = std::min(
+                    d,
+                    (c - Vector2d(m_phi_V.row(m_phi_P[i]).head<2>().transpose())).norm());
+            }
+            return d;
+        };
+        int best = -1;
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const int r : pieces) {
+            const double delta = region_delta(r);
+            const double s = (piece_distance(r) - delta) / delta;
+            if (s < best_s) {
+                best_s = s;
+                best = r;
+            }
+        }
+        return best >= 0 ? best : *pieces.begin();
+    }
     int best = -1;
     double best_delta = std::numeric_limits<double>::infinity();
     const auto consider = [&](const int r) {
@@ -3653,11 +3719,25 @@ void TopoOffsetTriMesh::assign_band_regions(const bool log)
     // vertex rule seeds exactly the same faces, since a band face on a region's boundary edge is
     // incident to that edge's endpoints. The vertex sits ON the complex, so the query below is at
     // distance 0 from its own piece.
+    // Entries that touch off the complex (m_open_touch): each band face's entry is read by
+    // itself, as face_piece() reads it, and a fill does not enter another entry's faces. As in 3D.
+    std::vector<int> face_entry;
+    if (m_open_touch && m_region_offset.size() == size_t(m_n_regions)) {
+        face_entry.assign(tri_capacity(), -1);
+        for (const Tuple& f : get_faces()) {
+            const size_t fid = f.fid(*this);
+            if (!face_is_offset_band(fid)) continue;
+            const auto vs = oriented_tri_vids(fid);
+            const int r = face_piece(vs.data(), &m_face_attribute[fid].tags);
+            if (r >= 0) face_entry[fid] = m_region_offset[size_t(r)];
+        }
+    }
     std::map<std::pair<size_t, size_t>, int> piece_of_vertex; // (vertex, entry) -> piece
     for (const Tuple& f : get_faces()) {
         const size_t fid = f.fid(*this);
         if (!face_is_offset_band(fid)) continue;
-        const size_t k = band_face_entry(fid);
+        const size_t k = !face_entry.empty() && face_entry[fid] >= 0 ? size_t(face_entry[fid])
+                                                                     : band_face_entry(fid);
         for (const size_t v : oriented_tri_vids(fid)) {
             if (m_vertex_extra[v].label != 1) continue;
             const auto [it, added] = piece_of_vertex.try_emplace({v, k}, -1);
@@ -3686,6 +3766,9 @@ void TopoOffsetTriMesh::assign_band_regions(const bool log)
             if (m_vertex_extra[e.vid(*this)].label == 1 &&
                 m_vertex_extra[e.switch_vertex(*this).vid(*this)].label == 1)
                 continue; // an edge on the complex
+            if (!face_entry.empty() && face_entry[g] >= 0 &&
+                face_entry[g] != m_region_offset[size_t(r)])
+                continue;
             if (m_face_region[g] == -1) {
                 m_face_region[g] = r;
                 queue.push_back(g);

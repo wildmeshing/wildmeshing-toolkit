@@ -106,8 +106,9 @@ The input on the left, the result on the right: drag to rotate, scroll to zoom; 
 `{"selection": ..., "output_tags": [...], "target_distance": ...}`; only `selection` is
 required. The runs on this page have one entry. Several entries are independent offsets, each
 with its own band, output tags and distance, built in one march; two selections may share no
-cell, and touch only if both grow inward, each band into its own selection. The other options
-are set once for the run.
+cell, and may touch on their boundaries (a rod welded to a shell): no band enters another
+entry's cells, and where two bands meet each place takes the entry whose level set holds it
+most deeply. The other options are set once for the run.
 
 ### Which side: `selection`, `direction`
 
@@ -313,7 +314,8 @@ counted before and after the construction, and a change stops the run
   above 0 the optimization's result changes slightly from run to run (the tet counts above);
   0 runs sequentially.
 - **For prismatic meshes**, [`save_offset_correspondence`](../reference/topological_offset.md#save_offset_correspondence)
-  records which input vertex each marched vertex came from; it needs `optimize_offset` false.
+  records which input vertex each marched vertex came from; it needs `optimize_offset` and
+  `label_growth` false.
 
 ## See also
 

@@ -722,6 +722,7 @@ TEST_CASE("curve-offset-after-simplicial-face-split", "[offset][3d][split_op]")
         {"optimize_offset", false},
         {"repulsion_smoothing_passes", 0},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 1}};
     ComponentResult result;
     REQUIRE_NOTHROW(
@@ -3157,6 +3158,7 @@ nlohmann::json correspondence_json()
              {{{"selection", "tag_0"}, {"output_tags", {"offset"}}, {"target_distance", 0.2}}})},
         {"optimize_offset", false},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 0}};
 }
 
@@ -3376,6 +3378,12 @@ TEST_CASE("save-offset-correspondence-3d", "[offset][3d][correspondence]")
     REQUIRE_THROWS_WITH(
         components::topological_offset::topological_offset(j),
         Catch::Matchers::ContainsSubstring("save_offset_correspondence requires"));
+    // Nor label growth, whose vertices carry none (2026-12-03).
+    j["optimize_offset"] = false;
+    j["label_growth"] = true;
+    REQUIRE_THROWS_WITH(
+        components::topological_offset::topological_offset(j),
+        Catch::Matchers::ContainsSubstring("requires label_growth false"));
 }
 
 namespace {
@@ -3473,6 +3481,7 @@ MeshData offset_sheet(
                      {{{"selection", sheet}, {"output_tags", {band}}, {"target_distance", 0.1}}})},
                 {"optimize_offset", false},
                 {"save_offset_correspondence", true},
+                {"label_growth", false}, // its vertices carry no correspondence
                 {"protected_tags", protect},
                 {"num_threads", 1}},
                {{"m", m}})
@@ -9635,6 +9644,7 @@ MeshData offset_curve_2d(const MeshData& m, const std::string& curve, const std:
                      {{{"selection", curve}, {"output_tags", {band}}, {"target_distance", 0.1}}})},
                 {"optimize_offset", false},
                 {"save_offset_correspondence", true},
+                {"label_growth", false}, // its vertices carry no correspondence
                 {"num_threads", 1}},
                {{"m", m}})
         .first.at("mesh");
@@ -10060,8 +10070,9 @@ TEST_CASE("several-offsets-as-alone", "[offset][3d]")
 
 TEST_CASE("several-offsets-touch", "[offset][3d]")
 {
-    // Entries that intersect are refused (label_input_complex()): b's cubes next to a's share
-    // their vertices. One cube apart, a's and b's vertices are joined by grid edges; the simplicial
+    // Entries that share cells are refused (label_input_complex()); b's cubes next to a's share
+    // only their vertices, and the two touch (offset-direction-permissible-pairs; refused until
+    // 2026-12-03). One cube apart, a's and b's vertices are joined by grid edges; the simplicial
     // embedding splits them, and the two bands come out apart -- no vertex in both -- each within
     // half of such an edge (0.125, from the half-edge midpoint 0.125 from both), so a target of 0.1
     // is still traced to.
@@ -10072,7 +10083,7 @@ TEST_CASE("several-offsets-touch", "[offset][3d]")
                 {{{"selection", "a"}, {"output_tags", {"a_band"}}, {"target_distance", 0.1}},
                  {{"selection", "b"}, {"output_tags", {"b_band"}}, {"target_distance", 0.1}}}));
     };
-    REQUIRE_THROWS_WITH(run({{3, 4, 1, 2, 1, 2}}), Catch::Matchers::ContainsSubstring("share"));
+    REQUIRE_NOTHROW(run({{3, 4, 1, 2, 1, 2}}));
     const std::array<int, 6> b = {{4, 5, 1, 2, 1, 2}};
     MeshData out;
     REQUIRE_NOTHROW(out = run(b));
@@ -10214,7 +10225,7 @@ TEST_CASE("offset-direction-several-in", "[offset][3d]")
 
 TEST_CASE("offset-direction-permissible-pairs", "[offset][3d]")
 {
-    // Two selections may share no cell, and may share a vertex only if both are in.
+    // Two selections may share no cell.
     const MeshData m = box_grid({{"a", {{1, 2, 1, 2, 1, 2}}}, {"b", {{3, 4, 1, 2, 1, 2}}}});
     const auto run = [&](const std::string& sa,
                          const std::string& da,
@@ -10234,14 +10245,68 @@ TEST_CASE("offset-direction-permissible-pairs", "[offset][3d]")
     };
     using Catch::Matchers::ContainsSubstring;
     REQUIRE_THROWS_WITH(run("a", "out", "a | b", "out"), ContainsSubstring("share no cell"));
-    REQUIRE_THROWS_WITH(run("a", "in", "b", "out"), ContainsSubstring("touch only if both"));
-    REQUIRE_THROWS_WITH(run("a", "both", "b", "in"), ContainsSubstring("touch only if both"));
     REQUIRE_NOTHROW(run("a", "in", "b", "in"));
     // An inward offset with no cells -- the faces between a and b -- is dropped before the check,
     // so it does not touch a.
     MeshData out;
     REQUIRE_NOTHROW(out = run("a & b", "in", "a", "out"));
     CHECK(!cells_tagged(out, "b_band").empty());
+    // a and b share the wall x = -0.25: they touch, whatever their directions (2026-12-03; until
+    // then refused unless both were in). No band enters the other's cells; an In band stays in
+    // its own selection, an Out band out of it.
+    const std::array<int, 6> ba = {{1, 2, 1, 2, 1, 2}}, bb = {{3, 4, 1, 2, 1, 2}};
+    const auto inside = [](const CellCorners& c, const std::array<int, 6>& r) {
+        Vector3d p = Vector3d::Zero();
+        for (const auto& q : c) p += Vector3d(q[0], q[1], q[2]) / 4.;
+        return box_distance(p, r) == 0.;
+    };
+    for (const auto& [da, db] : std::vector<std::pair<std::string, std::string>>{
+             {"in", "out"},
+             {"both", "in"},
+             {"out", "out"},
+             {"out", "both"}}) {
+        INFO("a " << da << ", b " << db);
+        REQUIRE_NOTHROW(out = run("a", da, "b", db));
+        const auto A = cells_tagged(out, "a_band"), B = cells_tagged(out, "b_band");
+        CHECK(!A.empty());
+        CHECK(!B.empty());
+        for (const CellCorners& c : A) {
+            CHECK(!inside(c, bb));
+            if (da == "in") CHECK(inside(c, ba));
+            if (da == "out") CHECK(!inside(c, ba));
+        }
+        for (const CellCorners& c : B) {
+            CHECK(!inside(c, ba));
+            if (db == "in") CHECK(inside(c, bb));
+            if (db == "out") CHECK(!inside(c, bb));
+        }
+        // An In band's front, against the rest of its selection, at 0.1 from all its boundary,
+        // the shared wall included (each entry its own copy of the wall).
+        const auto in_front =
+            [&](const std::string& sel, const std::string& band, const std::array<int, 6>& r) {
+                std::set<std::array<double, 3>> rest;
+                for (const CellCorners& c : cells_tagged(out, sel)) rest.insert(c.begin(), c.end());
+                size_t n = 0;
+                for (const CellCorners& c : cells_tagged(out, band)) {
+                    for (const auto& q : c) {
+                        if (!rest.count(q)) continue;
+                        double d = std::numeric_limits<double>::infinity();
+                        for (int a = 0; a < 3; ++a)
+                            d = std::min(
+                                {d,
+                                 q[a] - (r[size_t(2 * a)] * 0.25 - 1.),
+                                 (r[size_t(2 * a + 1)] + 1) * 0.25 - 1. - q[a]});
+                        if (d < 1e-12) continue; // on the boundary
+                        ++n;
+                        INFO(band << " front corner " << q[0] << " " << q[1] << " " << q[2]);
+                        CHECK(std::abs(d - 0.1) <= 0.0101 * 0.1);
+                    }
+                }
+                CHECK(n > 0);
+            };
+        if (da == "in") in_front("a", "a_band", ba);
+        if (db == "in") in_front("b", "b_band", bb);
+    }
 }
 
 TEST_CASE("offset-direction-in-optimized", "[offset][3d]")
@@ -11059,6 +11124,7 @@ TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
                {"target_distance", 0.05}}})},
         {"optimize_offset", false},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 1}};
     ComponentResult result;
     REQUIRE_NOTHROW(result = components::topological_offset::topological_offset(j, {{"m", m}}));
@@ -11194,6 +11260,164 @@ TEST_CASE("several-offsets-solid-and-curve-optimize", "[offset][3d]" + release_o
         }
     }
     CHECK(n > 0);
+}
+
+namespace {
+/// A rod welded to the solid a: the rod's first vertex is on a's face x = -0.25. The rod runs
+/// along x from -0.25 to 0.5 at y = z = -0.5; a is x, y, z in [-0.75, -0.25].
+const std::array<int, 6> touch_box = {{1, 2, 1, 2, 1, 2}};
+const GridPolyline touch_rod = {{{3, 2, 2}}, {{6, 2, 2}}};
+MeshData rod_on_solid()
+{
+    MeshData m = curve_grid({{"rod", touch_rod}});
+    m.cells.at(CellType::Tetrahedron).attributes["tags"] =
+        box_grid({{"a", touch_box}}).cells.at(CellType::Tetrahedron).attributes.at("tags");
+    return m;
+}
+nlohmann::json rod_on_solid_offsets(const double da, const double dr)
+{
+    return nlohmann::json::array(
+        {{{"selection", "a"}, {"output_tags", {"a_band"}}, {"target_distance", da}},
+         {{"selection", "rod"}, {"output_tags", {"rod_band"}}, {"target_distance", dr}}});
+}
+/// The corners of `out`'s band cells (tags) that are also corners of an ambient cell: the front.
+std::set<std::array<double, 3>> front_corners(
+    const MeshData& out,
+    const std::vector<std::string>& tags)
+{
+    std::set<std::array<double, 3>> ambient, front;
+    for (const CellCorners& c : cells_tagged(out, "ambient")) ambient.insert(c.begin(), c.end());
+    for (const std::string& tag : tags)
+        for (const CellCorners& c : cells_tagged(out, tag))
+            for (const auto& q : c)
+                if (ambient.count(q)) front.insert(q);
+    return front;
+}
+} // namespace
+
+TEST_CASE("several-offsets-touch-rod-on-solid", "[offset][3d]")
+{
+    // Two Out entries that touch (2026-12-03; until then refused): a solid at 0.1 and a rod at
+    // 0.05 welded to it. Each grows from its own complex, each with its own copy of the shared
+    // vertex; an edge out of that vertex is the entry's whose level set reaches furthest along
+    // it (edge_entry()), whichever comes first in the list. Every front vertex the march makes
+    // is on one entry's level set: on a's at 0.1 or on the rod's at 0.05.
+    const double da = 0.1, dr = 0.05;
+    const MeshData m = rod_on_solid();
+    std::array<std::set<CellCorners>, 2> a_cells, rod_cells;
+    for (const bool swapped : {false, true}) {
+        INFO("rod listed first: " << swapped);
+        nlohmann::json offsets = rod_on_solid_offsets(da, dr);
+        if (swapped) std::swap(offsets[0], offsets[1]);
+        MeshData out;
+        REQUIRE_NOTHROW(out = construct_offsets(m, offsets));
+        a_cells[swapped] = cells_tagged(out, "a_band");
+        rod_cells[swapped] = cells_tagged(out, "rod_band");
+        CHECK(!a_cells[swapped].empty());
+        CHECK(!rod_cells[swapped].empty());
+        size_t on_a = 0, on_rod = 0;
+        for (const auto& q : front_corners(out, {"a_band", "rod_band"})) {
+            const Vector3d p(q[0], q[1], q[2]);
+            // the trace's tolerance, sphere_trace_target_rel_tol (0.01) x the target
+            const bool a_level = std::abs(box_distance(p, touch_box) - da) <= 0.0101 * da;
+            const bool rod_level =
+                std::abs(grid_polyline_distance(p, touch_rod) - dr) <= 0.0101 * dr;
+            INFO("front corner " << p.transpose());
+            CHECK((a_level || rod_level));
+            on_a += a_level;
+            on_rod += rod_level;
+        }
+        CHECK(on_a > 0);
+        CHECK(on_rod > 0);
+    }
+    // the order of the list decides nothing
+    CHECK(a_cells[0] == a_cells[1]);
+    CHECK(rod_cells[0] == rod_cells[1]);
+}
+
+TEST_CASE("several-offsets-touch-inside-refused", "[offset][3d]")
+{
+    // A rod inside an 'in' body touches the body's selection off its complex (the body's
+    // boundary): its band would have to grow into the body's cells. Refused.
+    MeshData m = curve_grid({{"rod", {{{2, 3, 3}}, {{4, 3, 3}}}}});
+    m.cells.at(CellType::Tetrahedron).attributes["tags"] = box_grid({{"a", {{1, 4, 1, 4, 1, 4}}}})
+                                                               .cells.at(CellType::Tetrahedron)
+                                                               .attributes.at("tags");
+    REQUIRE_THROWS_WITH(
+        construct_offsets(
+            m,
+            nlohmann::json::array(
+                {{{"selection", "a"}, {"direction", "in"}, {"target_distance", 0.1}},
+                 {{"selection", "rod"}, {"target_distance", 0.05}}})),
+        Catch::Matchers::ContainsSubstring("reaches inside"));
+}
+
+TEST_CASE("several-offsets-touch-rod-on-solid-optimize", "[offset][3d][.]")
+{
+    // The same two entries through the optimization: each band at its own target, read by the
+    // pieces where the bands meet (assign_band_regions(), place_piece()), where their fronts meet
+    // in a crease. Cases where the loop has work: a beyond the maximum marchable distance (0.125:
+    // the march falls back, growth and the loop carry the front), and a tight bar
+    // (front_conv_rel 0.005: the march's front, within 1% of the targets, does not pass it).
+    // Hidden, and failing until the crease has a rule: the record of the case. MEASURED
+    // (2026-12-03, 15 turns, both list orders alike): a at 0.2 does not converge -- the exit test
+    // passes in turns 10 to 15, and 5 to 10 folds at the crease hold it (the worst vertex where
+    // d_a = 0.2 and d_rod = 0.05); a alone, the rod alone and the two apart converge at turn 0
+    // with no fold. The tight bar ends with no fold and 55 of 9428 front vertices over it (not
+    // compared with a alone at that bar). A front vertex reads its own band's piece and solves
+    // onto that piece's level set alone, which near the crease may lie inside the other band.
+    struct Case
+    {
+        double da, dr;
+        double front_conv_rel; // 0: the default
+        bool rod_first;
+    };
+    const Case c = GENERATE(
+        Case{0.2, 0.05, 0., false},
+        Case{0.2, 0.05, 0., true},
+        Case{0.1, 0.05, 0.005, false},
+        Case{0.1, 0.05, 0.005, true});
+    INFO(
+        "a " << c.da << ", rod " << c.dr << ", front_conv_rel " << c.front_conv_rel
+             << ", rod first " << c.rod_first);
+    nlohmann::json offsets = rod_on_solid_offsets(c.da, c.dr);
+    if (c.rod_first) std::swap(offsets[0], offsets[1]);
+    nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", offsets},
+        {"max_rounds", 15},
+        {"num_threads", 1},
+        {"throw_on_nonconvergence", false}};
+    if (c.front_conv_rel > 0) {
+        j["front_conv_rel"] = c.front_conv_rel;
+        j["envelope_size_rel"] =
+            5e-5; // within the bar, 0.005 x the rod's 0.05 (Parameters::init())
+    }
+    ComponentResult res;
+    REQUIRE_NOTHROW(
+        res = components::topological_offset::topological_offset(j, {{"m", rod_on_solid()}}));
+    const bool converged = res.second.value("converged", false);
+    const MeshData& out = res.first.at("mesh");
+    // Each front vertex's normalized distance to the union, min(d_a / da, d_rod / dr): 1 on the
+    // front of the union of the two bands.
+    std::vector<double> s;
+    for (const auto& q : front_corners(out, {"a_band", "rod_band"})) {
+        const Vector3d p(q[0], q[1], q[2]);
+        s.push_back(
+            std::min(
+                box_distance(p, touch_box) / c.da,
+                grid_polyline_distance(p, touch_rod) / c.dr));
+    }
+    REQUIRE(!s.empty());
+    std::sort(s.begin(), s.end());
+    std::cout << "[touch] a " << c.da << ", rod " << c.dr << ", front_conv_rel " << c.front_conv_rel
+              << ", rod first " << c.rod_first << ": converged " << converged << ", "
+              << res.second.value("loop_turns", -1) << " turns | " << s.size()
+              << " front vertices, min(d_a/da, d_rod/dr) " << s.front() << " .. " << s.back()
+              << ", median " << s[s.size() / 2] << std::endl;
+    CHECK(converged);
+    CHECK(s.front() >= 0.9);
+    CHECK(s.back() <= 1.1);
 }
 
 TEST_CASE("several-offsets-growth", "[offset][3d]" + release_only)
@@ -11583,8 +11807,9 @@ TEST_CASE("several-offsets-as-alone-2d", "[offset][2d]")
 
 TEST_CASE("several-offsets-touch-2d", "[offset][2d]")
 {
-    // The 2D twin of several-offsets-touch: entries that intersect are refused
-    // (label_input_complex()): b's squares next to a's share their vertices. One square apart,
+    // The 2D twin of several-offsets-touch: entries that share faces are refused
+    // (label_input_complex()); b's squares next to a's share only their vertices, and the two
+    // touch (refused until 2026-12-03). One square apart,
     // a's and b's vertices are joined by grid edges; the simplicial embedding splits them, and
     // the two bands come out apart -- no vertex in both -- each within half of such an edge
     // (0.125 from both), so a target of 0.1 is still traced to.
@@ -11595,7 +11820,7 @@ TEST_CASE("several-offsets-touch-2d", "[offset][2d]")
               nlohmann::json::array({offset_entry_2d("a", 0.1), offset_entry_2d("b", 0.1)})}},
             false);
     };
-    REQUIRE_THROWS_WITH(run({{3, 4, 1, 2}}), Catch::Matchers::ContainsSubstring("share"));
+    REQUIRE_NOTHROW(run({{3, 4, 1, 2}}));
     const Box2d b = {{4, 5, 1, 2}};
     std::unique_ptr<TopoOffsetTriMesh> out;
     REQUIRE_NOTHROW(out = run(b));
@@ -12638,8 +12863,9 @@ TEST_CASE("several-offsets-as-alone-run-2d", "[offset][2d]")
 
 TEST_CASE("several-offsets-touch-run-2d", "[offset][2d]")
 {
-    // The 2D twin of several-offsets-touch, through the driver: entries that intersect are refused
-    // (label_input_complex()): b's squares next to a's share their vertices. One square apart,
+    // The 2D twin of several-offsets-touch, through the driver: entries that share faces are
+    // refused (label_input_complex()); b's squares next to a's share only their vertices, and the
+    // two touch (refused until 2026-12-03). One square apart,
     // the simplicial embedding splits the grid edges between them, and the two bands come out
     // apart -- no vertex in both -- each within 0.125 of its body, so a target of 0.1 is still
     // traced to.
@@ -12648,7 +12874,7 @@ TEST_CASE("several-offsets-touch-run-2d", "[offset][2d]")
             box_mesh_2d({{"a", {{1, 2, 1, 2}}}, {"b", b}}),
             nlohmann::json::array({offset_entry_2d("a", 0.1), offset_entry_2d("b", 0.1)}));
     };
-    REQUIRE_THROWS_WITH(run({{3, 4, 1, 2}}), Catch::Matchers::ContainsSubstring("share"));
+    REQUIRE_NOTHROW(run({{3, 4, 1, 2}}));
     const Box2d b = {{4, 5, 1, 2}};
     MeshData out;
     REQUIRE_NOTHROW(out = run(b));
@@ -12989,8 +13215,7 @@ TEST_CASE("offset-direction-several-in-2d", "[offset][2d]")
 
 TEST_CASE("offset-direction-permissible-pairs-2d", "[offset][2d]")
 {
-    // The 2D twin of offset-direction-permissible-pairs: two selections may share no face, and
-    // may share a vertex only if both are in.
+    // The 2D twin of offset-direction-permissible-pairs: two selections may share no face.
     const std::vector<std::pair<std::string, Box2d>> boxes = {
         {"a", {{1, 2, 1, 2}}},
         {"b", {{3, 4, 1, 2}}}};
@@ -13008,14 +13233,101 @@ TEST_CASE("offset-direction-permissible-pairs-2d", "[offset][2d]")
     };
     using Catch::Matchers::ContainsSubstring;
     REQUIRE_THROWS_WITH(run("a", "out", "a | b", "out"), ContainsSubstring("share no cell"));
-    REQUIRE_THROWS_WITH(run("a", "in", "b", "out"), ContainsSubstring("touch only if both"));
-    REQUIRE_THROWS_WITH(run("a", "both", "b", "in"), ContainsSubstring("touch only if both"));
     REQUIRE_NOTHROW(run("a", "in", "b", "in"));
     // An inward offset with no faces -- the edges between a and b -- is dropped before the
     // check, so it does not touch a.
     std::unique_ptr<TopoOffsetTriMesh> out;
     REQUIRE_NOTHROW(out = run("a & b", "in", "a", "out"));
     CHECK(!faces_tagged_2d(*out, "b_band").empty());
+    // a and b share the wall: they touch, whatever their directions (2026-12-03; until then
+    // refused unless both were in). As in 3D.
+    const Box2d ba = boxes[0].second, bb = boxes[1].second;
+    const auto inside = [](const FaceCorners2d& c, const Box2d& r) {
+        Vector2d p = Vector2d::Zero();
+        for (const auto& q : c) p += Vector2d(q[0], q[1]) / 3.;
+        return box_distance_2d(p, r) == 0.;
+    };
+    for (const auto& [da, db] : std::vector<std::pair<std::string, std::string>>{
+             {"in", "out"},
+             {"both", "in"},
+             {"out", "out"},
+             {"out", "both"}}) {
+        INFO("a " << da << ", b " << db);
+        REQUIRE_NOTHROW(out = run("a", da, "b", db));
+        const auto A = faces_tagged_2d(*out, "a_band"), B = faces_tagged_2d(*out, "b_band");
+        CHECK(!A.empty());
+        CHECK(!B.empty());
+        for (const FaceCorners2d& c : A) {
+            CHECK(!inside(c, bb));
+            if (da == "in") CHECK(inside(c, ba));
+            if (da == "out") CHECK(!inside(c, ba));
+        }
+        for (const FaceCorners2d& c : B) {
+            CHECK(!inside(c, ba));
+            if (db == "in") CHECK(inside(c, bb));
+            if (db == "out") CHECK(!inside(c, bb));
+        }
+        // An In band's front, against the rest of its selection, at 0.1 from all its boundary,
+        // the shared wall included. As in 3D.
+        const auto in_front = [&](const std::string& sel, const std::string& band, const Box2d& r) {
+            std::set<std::array<double, 2>> rest;
+            for (const FaceCorners2d& c : faces_tagged_2d(*out, sel))
+                rest.insert(c.begin(), c.end());
+            size_t n = 0;
+            for (const FaceCorners2d& c : faces_tagged_2d(*out, band)) {
+                for (const auto& q : c) {
+                    if (!rest.count(q)) continue;
+                    double d = std::numeric_limits<double>::infinity();
+                    for (int a = 0; a < 2; ++a)
+                        d = std::min(
+                            {d,
+                             q[a] - (r[size_t(2 * a)] * 0.25 - 1.),
+                             (r[size_t(2 * a + 1)] + 1) * 0.25 - 1. - q[a]});
+                    if (d < 1e-12) continue; // on the boundary
+                    ++n;
+                    INFO(band << " front corner " << q[0] << " " << q[1]);
+                    CHECK(std::abs(d - 0.1) <= 0.0101 * 0.1);
+                }
+            }
+            CHECK(n > 0);
+        };
+        if (da == "in") in_front("a", "a_band", ba);
+        if (db == "in") in_front("b", "b_band", bb);
+    }
+}
+
+TEST_CASE("per-edge-target-2d", "[offset][2d]")
+{
+    // construction_mode per_edge_target in 2D (2026-12-03; 3D only until then): every marched edge
+    // traced to the target, an edge with no root on it split at its midpoint. The square a at 0.3:
+    // its marched edges ending 0.25 from it have no root and are split at their midpoints, 0.125
+    // from it; the diagonals out of its corners end about 0.354 from it and are traced to 0.3.
+    // The default traces every edge to half of 0.25.
+    const Box2d a = {{1, 2, 1, 2}};
+    const auto mesh = run_offsets_2d(
+        box_grid_2d({{"a", a}}),
+        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.3)})},
+         {"construction_mode", "per_edge_target"},
+         {"label_growth", false}},
+        false);
+    std::set<std::array<double, 2>> ambient, front;
+    for (const FaceCorners2d& c : faces_tagged_2d(*mesh, "ambient"))
+        ambient.insert(c.begin(), c.end());
+    for (const FaceCorners2d& c : faces_tagged_2d(*mesh, "a_band"))
+        for (const auto& q : c)
+            if (ambient.count(q)) front.insert(q);
+    size_t on_target = 0, midpoints = 0;
+    for (const auto& q : front) {
+        const double d = box_distance_2d(Vector2d(q[0], q[1]), a);
+        if (d == 0.) continue; // on the input
+        INFO("front corner " << q[0] << " " << q[1] << ", distance " << d);
+        const bool traced = std::abs(d - 0.3) <= 0.0101 * 0.3;
+        CHECK((traced || std::abs(d - 0.125) <= 1e-9));
+        on_target += traced;
+        midpoints += !traced;
+    }
+    CHECK(on_target > 0);
+    CHECK(midpoints > 0);
 }
 
 TEST_CASE("offset-direction-in-optimized-2d", "[offset][2d]")

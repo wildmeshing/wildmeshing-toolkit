@@ -4427,6 +4427,41 @@ int TopoOffsetTetMesh::place_piece(const size_t* vids, const size_t n, const Cel
     if (m_offset_params.offsets.size() <= 1 || m_region_potentials.empty()) return -1;
     if (m_region_potentials.size() == 1) return 0;
     if (n == 4) return cell_piece(vids, tag);
+    if (m_open_touch) {
+        // Entries that touch off the complex: where the place's vertices are of several pieces
+        // (a front face across the crease where two bands meet), the piece whose level set holds
+        // the place's centroid most deeply, (d - target) / target least, as cell_piece() reads a
+        // cell; not the smaller target, which would read a shell's front face at a rod's radius.
+        std::set<int> pieces;
+        for (size_t i = 0; i < n; ++i)
+            if (const int r = vertex_region(vids[i]); r >= 0) pieces.insert(r);
+        if (pieces.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                if (vertex_region(vids[i]) != -2) continue;
+                for (const size_t t : get_one_ring_tids_for_vertex(vids[i]))
+                    if (t < m_cell_region.size() && m_cell_region[t] >= 0)
+                        pieces.insert(m_cell_region[t]);
+            }
+        }
+        if (pieces.size() == 1) return *pieces.begin();
+        if (pieces.empty()) return nearest_piece(m_vertex_attribute[vids[0]].m_posf);
+        Vector3d c = Vector3d::Zero();
+        for (size_t i = 0; i < n; ++i) c += m_vertex_attribute[vids[i]].m_posf;
+        c /= double(n);
+        int best = -1;
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const int r : pieces) {
+            if (size_t(r) >= m_region_envelopes.size()) continue;
+            const double delta = region_delta(r);
+            const double s =
+                (std::sqrt(m_region_envelopes[size_t(r)]->squared_distance(c)) - delta) / delta;
+            if (s < best_s) {
+                best_s = s;
+                best = r;
+            }
+        }
+        return best >= 0 ? best : *pieces.begin();
+    }
     int best = -1;
     double best_delta = std::numeric_limits<double>::infinity();
     const auto consider = [&](const int r) {
@@ -4477,12 +4512,29 @@ void TopoOffsetTetMesh::assign_band_regions(const bool log)
         }
         return best >= 0 ? best : nearest_piece(p);
     };
+    // Entries that touch off the complex (m_open_touch): their bands meet in open space, with no
+    // face of the complex between them, so each band cell's entry is read by itself, as
+    // cell_piece() reads it (its output tags, else the level set holding its centroid most
+    // deeply), and a fill does not enter another entry's cells -- it would mark them as reached
+    // from two regions, and every cell along the seam would fall back to the union field.
+    std::vector<int> cell_entry;
+    if (m_open_touch && m_region_offset.size() == m_region_envelopes.size()) {
+        cell_entry.assign(tet_capacity(), -1);
+        for (const Tuple& t : get_tets()) {
+            const size_t tid = t.tid(*this);
+            if (!cell_is_offset_band(tid)) continue;
+            const auto vs = oriented_tet_vids(tid);
+            const int r = cell_piece(vs.data(), &m_tet_attribute[tid].tag);
+            if (r >= 0) cell_entry[tid] = m_region_offset[size_t(r)];
+        }
+    }
     std::vector<size_t> queue;
     std::map<std::pair<size_t, size_t>, int> piece_of_vertex; // (vertex, entry) -> piece
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
         if (!cell_is_offset_band(tid)) continue;
-        const size_t k = band_cell_entry(tid);
+        const size_t k = !cell_entry.empty() && cell_entry[tid] >= 0 ? size_t(cell_entry[tid])
+                                                                     : band_cell_entry(tid);
         for (const size_t v : oriented_tet_vids(tid)) {
             if (m_vertex_extra[v].label != 1) continue;
             const auto [it, added] = piece_of_vertex.try_emplace({v, k}, -1);
@@ -4511,6 +4563,9 @@ void TopoOffsetTetMesh::assign_band_regions(const bool log)
             bool on_complex = true;
             for (const size_t v : get_face_vids(f)) on_complex &= m_vertex_extra[v].label == 1;
             if (on_complex) continue;
+            if (!cell_entry.empty() && cell_entry[g] >= 0 &&
+                cell_entry[g] != m_region_offset[size_t(r)])
+                continue;
             if (m_cell_region[g] == -1) {
                 m_cell_region[g] = r;
                 queue.push_back(g);

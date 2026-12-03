@@ -834,7 +834,8 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             LabelIds bits = m_edge_attribute[eid].feature_inputs;
             const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
             if (expression_curve && bits.none() && m_edge_attribute[eid].label == 1 &&
-                offset_curves(offset_of(u)) && expression_entry(offset_of(u)))
+                offset_curves(complex_edge_entry(u, v)) &&
+                expression_entry(complex_edge_entry(u, v)))
                 bits.insert(LabelId(n_tags));
             if (bits.none()) continue;
             const Vector3d& pu = m_vertex_attribute[u].m_posf;
@@ -953,7 +954,8 @@ TopoOffsetTetMesh::InputCurveCounts TopoOffsetTetMesh::input_curve_counts() cons
         const size_t eid = e.eid(*this);
         const bool feature = m_track_feature_edges &&
                              m_feature_edge_attribute[eid].has(FeatureEdgeAttributes::feature);
-        if (m_edge_attribute[eid].label == 1 && offset_curves(offset_of(e.vid(*this)))) {
+        if (m_edge_attribute[eid].label == 1 &&
+            offset_curves(complex_edge_entry(e.vid(*this), e.switch_vertex(*this).vid(*this)))) {
             ++c.complex;
             c.complex_untagged += !feature;
         }
@@ -1187,9 +1189,10 @@ void TopoOffsetTetMesh::label_input_complex()
     // entries'. An entry's selection S is what label_offset() labels; its complex is S for Out
     // and S's boundary for In and Both (boundary_of_labels()), so an In entry's complex is the
     // boundary it grows from, not every cell outside it. The entries are independent offsets:
-    // two whose selections share a cell, or a vertex unless both are In, are refused (two In
-    // entries that touch are allowed by the spec, but two bands from one shared boundary need
-    // each place to say which entry it is in: not supported yet). Every entry sees on_sheet as
+    // two whose selections share a cell are refused; two that share a vertex touch, and each
+    // place where their bands meet says which entry it is in (edge_entry(), band_cell_entry(),
+    // cell_piece()). A vertex two selections share must be on both complexes: one entry may not
+    // reach inside an In or Both entry's selection. Every entry sees on_sheet as
     // classify_sheet_faces() left it, the surface group; a face-tag entry replaces it by its
     // tag's faces (label_offset()), and so does the union, below.
     using Direction = Parameters::Offset::Direction;
@@ -1204,6 +1207,7 @@ void TopoOffsetTetMesh::label_input_complex()
     // Per cell and per vertex: the first entry whose whole selection holds it, for the check.
     std::vector<int> cell_sel(tet_capacity(), -1), vertex_sel(vert_capacity(), -1);
     std::map<std::pair<size_t, size_t>, std::array<size_t, 2>> shared; // (j, k) -> cells, verts
+    std::map<size_t, std::vector<size_t>> sel_entries; // a vertex several selections hold: those
     bool face_tag_entry = false, group_entry = false;
     m_offset_edge_tag.assign(offsets.size(), false);
     m_offset_has_cells.assign(offsets.size(), false);
@@ -1246,6 +1250,9 @@ void TopoOffsetTetMesh::label_input_complex()
             if (m_vertex_extra[vid].label == 0) continue;
             if (vertex_sel[vid] >= 0) {
                 ++shared[{size_t(vertex_sel[vid]), k}][1];
+                std::vector<size_t>& es = sel_entries[vid];
+                if (es.empty()) es.push_back(size_t(vertex_sel[vid]));
+                es.push_back(k);
             } else {
                 vertex_sel[vid] = int(k);
             }
@@ -1288,30 +1295,48 @@ void TopoOffsetTetMesh::label_input_complex()
             if (owner[vid] < 0) {
                 owner[vid] = int(k);
             } else {
-                // two In entries that touch (the check below refuses any other pair)
+                // two entries that touch (the check below refuses a vertex inside a selection)
                 std::vector<size_t>& es = m_shared_vertex_entries[vid];
                 if (es.empty()) es.push_back(size_t(owner[vid]));
                 es.push_back(k);
             }
         }
-        // An In entry's own complex, which init_input_complex_bvh() extracts for it alone where
-        // entries touch.
-        if (direction == Direction::In) {
+        // The entry's own complex, which init_input_complex_bvh() extracts for it alone where
+        // entries touch: its label-1 faces, edges and vertices off the closure of its own label-1
+        // cells (an In or Both entry has none here, so all its boundary), as that extraction takes
+        // the complex's isolated simplices; an Out entry's cells are its own (no two entries share
+        // a cell).
+        {
+            size_t n_faces = 0, n_edges = 0;
+            for (const Tuple& f : faces) n_faces = std::max(n_faces, f.fid(*this) + 1);
+            for (const Tuple& e : edges) n_edges = std::max(n_edges, e.eid(*this) + 1);
+            std::vector<char> in_cell_face(n_faces, 0), in_cell_edge(n_edges, 0),
+                in_cell_vert(vert_capacity(), 0);
+            for (const Tuple& t : tets) {
+                const size_t tid = t.tid(*this);
+                if (m_tet_attribute[tid].label != 1) continue;
+                for (int j = 0; j < 4; ++j) in_cell_face[tuple_from_face(tid, j).fid(*this)] = 1;
+                for (int j = 0; j < 6; ++j) in_cell_edge[tuple_from_edge(tid, j).eid(*this)] = 1;
+                for (const size_t v : oriented_tet_vids(tid)) in_cell_vert[v] = 1;
+            }
             EntryComplex& c = m_entry_complex[k];
             for (const Tuple& f : faces) {
-                if (m_face_extra[f.fid(*this)].label != 1) continue;
+                const size_t fid = f.fid(*this);
+                if (m_face_extra[fid].label != 1 || in_cell_face[fid]) continue;
                 std::array<size_t, 3> key = get_face_vids(f);
                 std::sort(key.begin(), key.end());
                 c.faces.insert(key);
             }
             for (const Tuple& e : edges) {
-                if (m_edge_attribute[e.eid(*this)].label != 1) continue;
+                const size_t eid = e.eid(*this);
+                if (m_edge_attribute[eid].label != 1 || in_cell_edge[eid]) continue;
                 std::array<size_t, 2> key{{e.vid(*this), e.switch_vertex(*this).vid(*this)}};
                 std::sort(key.begin(), key.end());
                 c.edges.insert(key);
             }
             for (const Tuple& v : verts) {
-                if (m_vertex_extra[v.vid(*this)].label == 1) c.vertices.insert(v.vid(*this));
+                const size_t vid = v.vid(*this);
+                if (m_vertex_extra[vid].label == 1 && !in_cell_vert[vid]) c.vertices.insert(vid);
             }
         }
         if (offsets.size() > 1) {
@@ -1326,8 +1351,8 @@ void TopoOffsetTetMesh::label_input_complex()
             }
         }
     }
-    // Two selections are permissible together if they share no cell, and share no vertex unless
-    // both are In (the spec); the pair checked first is the first that fails.
+    // Two selections are permissible together if they share no cell (the spec); the pair checked
+    // first is the first that fails. Two that share a vertex touch, there on both complexes.
     for (const auto& [jk, counts] : shared) {
         const auto [j, k] = jk;
         if (counts[0] > 0) {
@@ -1340,23 +1365,40 @@ void TopoOffsetTetMesh::label_input_complex()
                 offsets[k].selection,
                 counts[0]);
         }
-        const bool both_in = m_offset_params.direction(j) == Direction::In &&
-                             m_offset_params.direction(k) == Direction::In;
-        if (!both_in) {
+    }
+    // A vertex two selections share is on both complexes: on the boundary of an In or Both
+    // selection, not inside it, where the other entry's band would have to grow into its cells.
+    // (An Out entry's complex is its whole selection.)
+    m_open_touch = false;
+    for (const auto& [vid, es] : sel_entries) {
+        const auto it = m_shared_vertex_entries.find(vid);
+        for (const size_t j : es) {
+            const bool on =
+                it != m_shared_vertex_entries.end()
+                    ? std::find(it->second.begin(), it->second.end(), j) != it->second.end()
+                    : owner[vid] == int(j);
+            if (on) continue;
+            const size_t k = es[0] != j ? es[0] : es[1];
             log_and_throw_error(
-                "offsets[{}] ('{}') and offsets[{}] ('{}') share {} vertices: two selections may "
-                "touch only if both have direction 'in'",
-                j,
-                offsets[j].selection,
+                "offsets[{}] ('{}') reaches inside the selection of offsets[{}] ('{}'), which "
+                "grows from its boundary ('{}'): two selections may touch only on their "
+                "boundaries",
                 k,
                 offsets[k].selection,
-                counts[1]);
+                j,
+                offsets[j].selection,
+                m_offset_params.direction(j) == Direction::In ? "in" : "both");
         }
-        // Two In entries that touch: each grows into its own selection from their shared
-        // boundary (edge_entry(), band_cell_entry()), each on its own pieces of the extraction.
+        for (const size_t j : es)
+            m_open_touch = m_open_touch || m_offset_params.direction(j) != Direction::In;
+    }
+    // Entries that touch: each grows from its own complex, an edge out of a vertex they share is
+    // one entry's (edge_entry()), and so is each band cell (band_cell_entry(), cell_piece()),
+    // each on its own pieces of the extraction.
+    for (const auto& [jk, counts] : shared) {
+        const auto [j, k] = jk;
         logger().info(
-            "offsets[{}] ('{}') and offsets[{}] ('{}') touch at {} vertices; both are 'in', each "
-            "grows into its own selection",
+            "offsets[{}] ('{}') and offsets[{}] ('{}') touch at {} vertices",
             j,
             offsets[j].selection,
             k,
@@ -1739,11 +1781,13 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
 
     // collect tets in input complex
     std::vector<simplex::Tet> complex_tets;
+    std::vector<size_t> complex_tet_ids;
     for (const Tuple& t : tets) {
         size_t t_id = t.tid(*this);
         if (m_tet_attribute[t_id].label == 1) {
             auto vs = oriented_tet_vids(t_id);
             complex_tets.emplace_back(vs[0], vs[1], vs[2], vs[3]);
+            complex_tet_ids.push_back(t_id);
             face_in_closure[simplex::Face(vs[0], vs[1], vs[2])] = true;
             face_in_closure[simplex::Face(vs[1], vs[2], vs[3])] = true;
             face_in_closure[simplex::Face(vs[2], vs[3], vs[0])] = true;
@@ -1761,6 +1805,59 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         }
     }
 
+    // The tets' entries: the Out entry whose selection holds the tet, where a corner is shared.
+    std::vector<size_t> tet_entry(complex_tets.size());
+    for (size_t i = 0; i < complex_tets.size(); ++i) {
+        const auto vs = complex_tets[i].vertices();
+        tet_entry[i] = offset_of(vs[0]);
+        bool shared = false;
+        for (const auto v : vs) shared = shared || m_shared_vertex_entries.count(size_t(v)) > 0;
+        if (!shared) continue;
+        for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+            if (m_offset_params.direction(k) == Parameters::Offset::Direction::Out &&
+                cell_in_selection(k, complex_tet_ids[i])) {
+                tet_entry[i] = k;
+                break;
+            }
+        }
+    }
+    // Entries that touch (m_shared_vertex_entries): a simplex of one entry's complex can lie in
+    // the closure of another entry's -- an In body's boundary face on an Out body's cell, a curve
+    // along a solid's edge -- and is still its own entry's isolated simplex there. So, per
+    // simplex, the entries whose collected simplices hold it (held_by), and a simplex in the
+    // closure is collected still for an entry whose own complex holds it (m_entry_complex) and
+    // whose own simplices do not.
+    const bool touching = !m_shared_vertex_entries.empty();
+    std::map<simplex::Face, std::set<size_t>> face_held_by;
+    std::map<simplex::Edge, std::set<size_t>> edge_held_by;
+    std::map<size_t, std::set<size_t>> vertex_held_by;
+    if (touching) {
+        for (size_t i = 0; i < complex_tets.size(); ++i) {
+            const auto vs = complex_tets[i].vertices();
+            for (const simplex::Face& f : complex_tets[i].faces())
+                face_held_by[f].insert(tet_entry[i]);
+            for (int a = 0; a < 4; ++a) {
+                vertex_held_by[size_t(vs[size_t(a)])].insert(tet_entry[i]);
+                for (int b = a + 1; b < 4; ++b)
+                    edge_held_by[simplex::Edge(vs[size_t(a)], vs[size_t(b)])].insert(tet_entry[i]);
+            }
+        }
+    }
+    const auto own_entries = [&](const auto& holds) {
+        std::vector<size_t> ks;
+        for (size_t k = 0; k < m_entry_complex.size(); ++k)
+            if (holds(m_entry_complex[k])) ks.push_back(k);
+        return ks;
+    };
+    // Whether a simplex already in the closure is still collected: some entry's own complex holds
+    // it and that entry's own collected simplices do not.
+    const auto still_taken = [&](const std::vector<size_t>& own,
+                                 const std::set<size_t>& held) -> bool {
+        for (const size_t k : own)
+            if (held.count(k) == 0) return true;
+        return false;
+    };
+
     // collect isolated faces in input complex
     std::vector<simplex::Face> complex_faces;
     for (const Tuple& f : faces) {
@@ -1769,15 +1866,31 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         size_t v1 = f.switch_vertex(*this).vid(*this);
         size_t v2 = f.switch_edge(*this).switch_vertex(*this).vid(*this);
         simplex::Face f_simp(v0, v1, v2);
-        if (!face_in_closure[f_simp] && m_face_extra[f_id].label == 1) {
-            complex_faces.emplace_back(v0, v1, v2);
-            face_in_closure[f_simp] = true;
-            edge_in_closure[simplex::Edge(v0, v1)] = true;
-            edge_in_closure[simplex::Edge(v1, v2)] = true;
-            edge_in_closure[simplex::Edge(v2, v0)] = true;
-            vertex_in_closure[v0] = true;
-            vertex_in_closure[v1] = true;
-            vertex_in_closure[v2] = true;
+        if (m_face_extra[f_id].label != 1) continue;
+        std::vector<size_t> own;
+        if (touching) {
+            std::array<size_t, 3> key{{v0, v1, v2}};
+            std::sort(key.begin(), key.end());
+            own = own_entries([&](const EntryComplex& c) { return c.faces.count(key) > 0; });
+        }
+        if (face_in_closure[f_simp] && !(touching && still_taken(own, face_held_by[f_simp])))
+            continue;
+        complex_faces.emplace_back(v0, v1, v2);
+        face_in_closure[f_simp] = true;
+        edge_in_closure[simplex::Edge(v0, v1)] = true;
+        edge_in_closure[simplex::Edge(v1, v2)] = true;
+        edge_in_closure[simplex::Edge(v2, v0)] = true;
+        vertex_in_closure[v0] = true;
+        vertex_in_closure[v1] = true;
+        vertex_in_closure[v2] = true;
+        if (touching) {
+            if (own.empty()) own.push_back(offset_of(v0));
+            for (const size_t k : own) {
+                for (const auto& e :
+                     {simplex::Edge(v0, v1), simplex::Edge(v1, v2), simplex::Edge(v2, v0)})
+                    edge_held_by[e].insert(k);
+                for (const size_t v : {v0, v1, v2}) vertex_held_by[v].insert(k);
+            }
         }
     }
 
@@ -1788,11 +1901,22 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         size_t v0 = e.vid(*this);
         size_t v1 = e.switch_vertex(*this).vid(*this);
         simplex::Edge e_simp(v0, v1);
-        if (!edge_in_closure[e_simp] && m_edge_attribute[e_id].label == 1) {
-            complex_edges.emplace_back(v0, v1);
-            edge_in_closure[e_simp] = true;
-            vertex_in_closure[v0] = true;
-            vertex_in_closure[v1] = true;
+        if (m_edge_attribute[e_id].label != 1) continue;
+        std::vector<size_t> own;
+        if (touching) {
+            const std::array<size_t, 2> key{{std::min(v0, v1), std::max(v0, v1)}};
+            own = own_entries([&](const EntryComplex& c) { return c.edges.count(key) > 0; });
+        }
+        if (edge_in_closure[e_simp] && !(touching && still_taken(own, edge_held_by[e_simp])))
+            continue;
+        complex_edges.emplace_back(v0, v1);
+        edge_in_closure[e_simp] = true;
+        vertex_in_closure[v0] = true;
+        vertex_in_closure[v1] = true;
+        if (touching) {
+            if (own.empty()) own.push_back(offset_of(v0));
+            for (const size_t k : own)
+                for (const size_t v : {v0, v1}) vertex_held_by[v].insert(k);
         }
     }
 
@@ -1800,10 +1924,14 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     std::vector<size_t> complex_verts;
     for (const Tuple& v : verts) {
         size_t v_id = v.vid(*this);
-        if (!vertex_in_closure[v_id] && m_vertex_extra[v_id].label == 1) {
-            complex_verts.push_back(v_id);
-            vertex_in_closure[v_id] = true;
-        }
+        if (m_vertex_extra[v_id].label != 1) continue;
+        std::vector<size_t> own;
+        if (touching)
+            own = own_entries([&](const EntryComplex& c) { return c.vertices.count(v_id) > 0; });
+        if (vertex_in_closure[v_id] && !(touching && still_taken(own, vertex_held_by[v_id])))
+            continue;
+        complex_verts.push_back(v_id);
+        vertex_in_closure[v_id] = true;
     }
 
     // extract vertices included in simplicial complex
@@ -1816,11 +1944,12 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
             V_vec.push_back(m_vertex_attribute[v_id].m_posf);
         }
     }
-    // Per row of V: its mesh vertex and the entry it is for. Where In entries touch
+    // Per row of V: its mesh vertex and the entry it is for. Where entries touch
     // (m_shared_vertex_entries), a shared vertex has one row for each of its entries, and each
-    // entry's faces, edges and points use its own rows -- a face two entries share once for each
-    // (m_entry_complex) -- so the entries' pieces stay apart below: each its own field, distance
-    // and band integral, and each copy of a shared face oriented out of its own selection.
+    // entry's cells, faces, edges and points use its own rows -- a face two entries share once
+    // for each (m_entry_complex) -- so the entries' pieces stay apart below: each its own field,
+    // distance and band integral, and each copy of a shared face oriented out of its own
+    // selection.
     std::vector<size_t> row_vid(V_vec.size());
     std::vector<int> row_entry(V_vec.size(), 0);
     for (const auto& [vid, row] : v_id_map) {
@@ -1842,7 +1971,7 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         return int(it != entry_row.end() ? it->second : v_id_map.at(vid));
     };
     // The entries of a face, an edge or a point of the complex: its first vertex's, or, where a
-    // vertex is shared, the In entries whose own complex holds it.
+    // vertex is shared, the entries whose own complex holds it.
     const auto entries_of = [&](const std::vector<size_t>& vs, const auto& in_entry) {
         bool shared = false;
         for (const size_t v : vs) shared = shared || m_shared_vertex_entries.count(v) > 0;
@@ -1860,12 +1989,12 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         V.row(i) = V_vec[i];
     }
 
-    MatrixXi T(complex_tets.size(), 4); // tets (an Out entry's cells: no entry shares them)
-    int index = 0;
-    for (const simplex::Tet& t_simp : complex_tets) {
-        auto vs = t_simp.vertices();
-        T.row(index) << v_id_map[vs[0]], v_id_map[vs[1]], v_id_map[vs[2]], v_id_map[vs[3]];
-        index++;
+    // tets (an Out entry's cells: no entry shares them), each on its entry's rows (tet_entry)
+    MatrixXi T(complex_tets.size(), 4);
+    for (size_t i = 0; i < complex_tets.size(); ++i) {
+        const auto vs = complex_tets[i].vertices();
+        const size_t k = tet_entry[i];
+        T.row(int(i)) << row_of(vs[0], k), row_of(vs[1], k), row_of(vs[2], k), row_of(vs[3], k);
     }
 
     std::vector<std::array<int, 3>> F_rows; // faces, once per entry
@@ -1967,9 +2096,12 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     // distance to its boundary are the same number.
     std::map<simplex::Face, int> boundary_count;
     std::map<simplex::Face, size_t> boundary_opposite; // a boundary face's tet's fourth vertex
-    for (const simplex::Tet& t_simp : complex_tets) {
+    std::map<simplex::Face, size_t> boundary_entry; // and that tet's entry (tet_entry)
+    for (size_t i = 0; i < complex_tets.size(); ++i) {
+        const simplex::Tet& t_simp = complex_tets[i];
         for (const simplex::Face& f : t_simp.faces()) {
             ++boundary_count[f];
+            boundary_entry[f] = tet_entry[i];
             const auto tv = t_simp.vertices();
             const auto fv = f.vertices();
             for (const auto v : tv) {
@@ -1984,7 +2116,8 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     for (const auto& [f_simp, count] : boundary_count) {
         if (count != 1) continue; // interior to the complex: carries no boundary geometry
         const auto vs = f_simp.vertices();
-        phi_tris.emplace_back(v_id_map[vs[0]], v_id_map[vs[1]], v_id_map[vs[2]]);
+        const size_t ke = boundary_entry.at(f_simp);
+        phi_tris.emplace_back(row_of(vs[0], ke), row_of(vs[1], ke), row_of(vs[2], ke));
         phi_face_region.push_back(comp_of[size_t(phi_tris.back()[0])]);
         // The row's orientation against the solid it bounds (its tet's fourth vertex): the faces'
         // vertex order is the face's, not the solid's, so the side is kept apart.
@@ -2205,8 +2338,8 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         }
     }
 
-    // Each entry of offsets owns the pieces its vertices are in (label_input_complex() refuses
-    // a vertex two entries select, so a piece has one), and the march traces each entry's edges on
+    // Each entry of offsets owns the pieces its rows are in (a vertex two entries share has a row
+    // for each, so a piece has one entry), and the march traces each entry's edges on
     // the distance to its own complex alone (offset_distance()): every entry is offset as if it
     // were the only one. One entry: the whole complex's query above, nothing built.
     m_region_offset.assign(size_t(m_n_regions), 0);
@@ -3543,9 +3676,8 @@ size_t TopoOffsetTetMesh::band_cell_entry(const size_t tid) const
     // entry among them is taken only if its selection holds the cell -- by the cell's tags while
     // it still carries them (until set_offset_tet_tags()), then by the winding number of the
     // selection as captured at the centroid -- since a corner on the boundary two In entries
-    // share, or one an operation has just made, does not say which side the cell is on. An Out
-    // or Both candidate is taken as it is (no entry shares its boundary). None: any In entry
-    // whose selection holds the cell.
+    // share, or one an operation has just made, does not say which side the cell is on. None:
+    // any In entry whose selection holds the cell.
     if (m_offset_params.offsets.size() <= 1) return 0;
     if (const auto it = m_band_tags_entry.find(without_overlays(m_tet_attribute[tid].tag));
         it != m_band_tags_entry.end())
@@ -3570,17 +3702,36 @@ size_t TopoOffsetTetMesh::band_cell_entry(const size_t tid) const
         return wmtk::utils::winding_number_inside(
             m_offset_queries[k].winding->winding_number(c.transpose()));
     };
+    // A cell inside an In or Both candidate's selection is that entry's (no band enters another
+    // entry's cells); else an Out or Both candidate, the one whose level set holds the centroid
+    // most deeply, (d - target) / target least, where entries that touch offer several
+    // (cell_piece()'s rule).
+    const auto grows_in = [&](const size_t k) {
+        return m_offset_params.direction(k) != Direction::Out && k < m_offset_has_cells.size() &&
+               m_offset_has_cells[k];
+    };
+    for (const size_t k : candidates)
+        if (grows_in(k) && holds(k)) return k;
     size_t other = size_t(-1);
+    double other_s = std::numeric_limits<double>::infinity();
     for (const size_t k : candidates) {
         if (m_offset_params.direction(k) == Direction::In) {
-            if (holds(k)) return k;
+            continue;
         } else if (other == size_t(-1)) {
             other = k;
+        } else {
+            if (other_s == std::numeric_limits<double>::infinity())
+                other_s = (side_distance(other, c) - offset_target(other)) / offset_target(other);
+            const double s = (side_distance(k, c) - offset_target(k)) / offset_target(k);
+            if (s < other_s) {
+                other_s = s;
+                other = k;
+            }
         }
     }
     if (other != size_t(-1)) return other;
     for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
-        if (m_offset_params.direction(k) == Direction::In && holds(k)) return k;
+        if (grows_in(k) && holds(k)) return k;
     }
     return candidates.empty() ? 0 : *candidates.begin();
 }
