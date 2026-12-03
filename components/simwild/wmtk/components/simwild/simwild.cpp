@@ -146,15 +146,7 @@ void apply_operation(
             raw_threshold < 0 ? std::numeric_limits<double>::infinity() : raw_threshold;
         mesh.tight_seal_topo(tag_sets, threshold);
     } else if (operation == "tight_seal_geom") {
-        // the region to close, the fill's colors, and the tags each color adds
-        const std::string input = json_params["tight_seal_geom_input_selection"];
-        if (input.empty()) {
-            log_and_throw_error(
-                "tight_seal_geom needs tight_seal_geom_input_selection, a tag expression for the "
-                "region to close");
-        }
-        const ExprPtr input_selection =
-            expression_parser::parse(input, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids);
+        // the fill's colors, whose union is the region to close, and the tags each color adds
         const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
         const std::vector<std::vector<std::string>> fill_tag_names =
             json_params["tight_seal_geom_fill_tags"];
@@ -183,7 +175,6 @@ void apply_operation(
                 mesh.string_set_to_cell_tag(std::set<std::string>(names.begin(), names.end())));
         }
         mesh.tight_seal_geom(
-            input_selection,
             fill_selections,
             fill_tags,
             json_params["tight_seal_geom_distance"],

@@ -82,7 +82,6 @@
       "fill_holes_threshold",
       "tight_seal_tag_sets",
       "tight_seal_threshold",
-      "tight_seal_geom_input_selection",
       "tight_seal_geom_fill_selections",
       "tight_seal_geom_fill_tags",
       "tight_seal_geom_distance",
@@ -634,7 +633,7 @@
     "pointer": "/tight_seal_tag_sets",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]."
+    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]. Each cell of a hole joins the set whose cells' boundary is nearer, as tight_seal_geom fills: the two distances are taken at the vertices and linear in each cell, the cells are cut where they are equal by exact edge splits, and each cell takes the side its corners share. The cut can leave a region non-manifold at a vertex equally far from both: the operation warns there and leaves it."
   },
   {
     "pointer": "/tight_seal_tag_sets/*",
@@ -656,16 +655,10 @@
     "doc": "For tight_seal_topo: only fill a hole cluster if its total size (area in 2D, volume in 3D, in model units) is less than this threshold. Negative value means no threshold."
   },
   {
-    "pointer": "/tight_seal_geom_input_selection",
-    "type": "string",
-    "default": "",
-    "doc": "For tight_seal_geom, required: a Boolean expression on tags, as in resolve_overlaps_tags (`ambient` is the background: a cell with no tag but overlays), picking the cells (faces in 2D, tets in 3D) of the region R that is closed to find the parts to fill. The operation throws if it is empty."
-  },
-  {
     "pointer": "/tight_seal_geom_fill_selections",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_geom: the colors of the fill, two or more Boolean expressions on tags, as in resolve_overlaps_tags; a cell outside the parts to fill that satisfies expression k has color k, whether it is in the closed region or not (a cell of a part has no color, whatever its tags). A part borders a color if one of its cells shares a facet (an edge in 2D, a face in 3D) with a cell of that color, and is filled if it borders tight_seal_geom_min_regions colors or more, with those it borders. The expressions may not overlap: the operation throws, before changing anything, if any cell of the mesh satisfies more than one of them, so that each color's distance is defined over cells no other color shares. A part is filled thus (tight seal v2 note, section 4.2). Its functions are the distances to the colors it borders, taken at its vertices and linear in each of its cells. In each cell, a function another is strictly smaller than at all its corners is left out; for each pair of the others in turn, every edge of the cell's pieces whose ends lie on opposite sides of the level set where the two are equal is split there, exactly, the new vertex's values interpolated along the edge and the pair counted as equal at it (as is every pair equal at both ends of its edge). A cell is labelled once the label sets of its corners (the functions smallest at each, a pair counted as equal tying) share a color, the first if several; by linearity that color is the nearest on the whole cell. A cell still without one at the end (possible only after a refused split) takes the color nearest its centroid, with a warning. It gets that color's tags (tight_seal_geom_fill_tags) added to its own. No topology is checked."
+    "doc": "For tight_seal_geom: the colors of the fill, two or more Boolean expressions on tags, as in resolve_overlaps_tags; a cell that satisfies expression k has color k. Their union, the cells with a color, is the region R that is closed to find the parts to fill (see tight_seal_geom_distance), so a cell of a part has none; until 2026-12-02 R was an expression of its own, tight_seal_geom_input_selection. A part borders a color if one of its cells shares a facet (an edge in 2D, a face in 3D) with a cell of that color, and is filled if it borders tight_seal_geom_min_regions colors or more, with those it borders. The expressions may not overlap: the operation throws, before changing anything, if any cell of the mesh satisfies more than one of them, so that each color's distance is defined over cells no other color shares. A part is filled thus (tight seal v2 note, section 4.2). Its functions are the distances to the colors it borders, taken at its vertices and linear in each of its cells. In each cell, a function another is strictly smaller than at all its corners is left out; for each pair of the others in turn, every edge of the cell's pieces whose ends lie on opposite sides of the level set where the two are equal is split there, exactly, the new vertex's values interpolated along the edge and the pair counted as equal at it (as is every pair equal at both ends of its edge). A cell is labelled once the label sets of its corners (the functions smallest at each, a pair counted as equal tying) share a color, the first if several; by linearity that color is the nearest on the whole cell. A cell still without one at the end (possible only after a refused split) takes the color nearest its centroid, with a warning. It gets that color's tags (tight_seal_geom_fill_tags) added to its own. A color the fill leaves non-manifold is warned about, not mended."
   },
   {
     "pointer": "/tight_seal_geom_fill_selections/*",
@@ -693,7 +686,7 @@
     "pointer": "/tight_seal_geom_distance",
     "type": "float",
     "default": -1,
-    "doc": "For tight_seal_geom: the distance d, which must be positive. A disk (a ball in 3D) of diameter d moves through the cells outside the region R (tight_seal_geom_input_selection) without entering it or leaving the mesh; the parts it cannot reach are found (the closing of R, minus R), and each is filled if it borders enough colors (see tight_seal_geom_fill_selections). With tol = tight_seal_geom_trace_rel_tol x the mesh's bounding box diagonal, a vertex within d/2 of R, R's own included, is IN if it is at least d/2 + tol from the dilation surface (where the distance to R is d/2), else OUT; the others are OUT. The cells whose vertices are all IN are marked, R's included; each edge from an IN vertex to an OUT one is split where the distance to the dilation surface falls to d/2 + tol, the labels' level, and of the cells it makes, those touching its IN end are marked and the others not (the new vertex takes no label), so R's cells may be split. The marked cells outside R form the parts. The operation throws if any part, filled or not, touches the mesh boundary, even at a vertex: keep R more than d/2 from it."
+    "doc": "For tight_seal_geom: the distance d, which must be positive. A disk (a ball in 3D) of diameter d moves through the cells outside the region R (the union of tight_seal_geom_fill_selections) without entering it or leaving the mesh; the parts it cannot reach are found (the closing of R, minus R), and each is filled if it borders enough colors (see tight_seal_geom_fill_selections). With tol = tight_seal_geom_trace_rel_tol x the mesh's bounding box diagonal, a vertex within d/2 of R, R's own included, is IN if it is at least d/2 + tol from the dilation surface (where the distance to R is d/2), else OUT; the others are OUT. The cells whose vertices are all IN are marked, R's included; each edge from an IN vertex to an OUT one is split where the distance to the dilation surface falls to d/2 + tol, the labels' level, and of the cells it makes, those touching its IN end are marked and the others not (the new vertex takes no label), so R's cells may be split. The marked cells outside R form the parts. The operation throws if any part, filled or not, touches the mesh boundary, even at a vertex: keep R more than d/2 from it."
   },
   {
     "pointer": "/tight_seal_geom_trace_rel_tol",
@@ -736,7 +729,7 @@
     "pointer": "/resolve_overlaps_tags",
     "type": "list",
     "default": [],
-    "doc": "Resolve intersections between tags by filling the areas with intersections with the nearest of the intersecting tags."
+    "doc": "Resolve intersections between tags by filling the areas with intersections with the nearest of the intersecting tags. The cells in both lose the tags of both expressions and are filled as tight_seal_topo fills a hole (see tight_seal_tag_sets); the operation throws if one of the two has no cell outside the intersection, since its distance is then not defined."
   },
   {
     "pointer": "/resolve_overlaps_tags/*",
