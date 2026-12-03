@@ -649,6 +649,15 @@ void TriOptimizerMesh::record_curve_history(
         const Vector2d& p = m_vertex_attribute.at(v).m_posf;
         return Eigen::Vector3d(p[0], p[1], 0);
     });
+    // The low part of a vertex not rounded yet: its exact position minus m_posf, rounded.
+    m_recorded_curves->set_low([this](size_t v) {
+        const auto& a = m_vertex_attribute.at(v);
+        Eigen::Vector3d lo = Eigen::Vector3d::Zero();
+        if (!a.m_exact.stored()) return lo;
+        const Vector2r p = a.pos();
+        for (int k = 0; k < 2; ++k) lo[k] = (p[k] - Rational(a.m_posf[k])).to_double();
+        return lo;
+    });
     m_recorded_curves->history().metadata = metadata;
     m_recorded_curve_sources.clear();
     if (sources.empty()) return;
@@ -1361,8 +1370,8 @@ bool TriOptimizerMesh::collapse_leaves_long_edge(size_t v1_id, size_t v2_id) con
     const auto target = [&](size_t v) {
         return m_coarsen_mode ? coarsen_target_length(v) : m_params.l * VA[v].m_sizing_scalar;
     };
-    // v1 goes; v2 stays where it is, with the smaller sizing of the two (collapse_edge_after).
-    const double t2 = m_coarsen_mode ? target(v2_id) : std::min(target(v1_id), target(v2_id));
+    // v1 goes; v2 stays where it is, with its own sizing (collapse_edge_after).
+    const double t2 = target(v2_id);
     const Vector2d& p2 = VA[v2_id].m_posf;
     for (const size_t u : get_one_ring_vids_for_vertex_duplicate(v1_id)) {
         if (u == v1_id || u == v2_id) continue;

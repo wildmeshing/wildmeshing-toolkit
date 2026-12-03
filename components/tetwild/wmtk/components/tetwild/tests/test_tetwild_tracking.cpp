@@ -405,35 +405,7 @@ TEST_CASE("tetwild-volume-history-refusals", "[tetwild][tracking]")
     j = base;
     j["history_output"] = "";
     CHECK_THROWS_AS(tetwild::tetwild(j), std::runtime_error);
-    j = base;
-    j["use_legacy_code"] = true;
-    CHECK_THROWS_AS(tetwild::tetwild(j), std::runtime_error);
     CHECK_FALSE(fs::exists(output.string() + ".wmtkvol"));
-}
-
-TEST_CASE("tetwild-refuses-features-with-legacy-code", "[tetwild][features]")
-{
-    // The legacy optimizer carries no curve tags, so feature curves and points given with it would
-    // leave the output without a word: refused before anything is read or written, as the volume
-    // history is above.
-    const fs::path dir = fs::current_path() / "tetwild_legacy_feature_refusal";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    const fs::path models = fs::path(WMTK_DATA_DIR) / "models";
-    const std::string sphere = (models / "sphere.obj").string();
-    for (const char* feature : {"tetwild_features_points.obj", "tetwild_features_edges.obj"}) {
-        CAPTURE(feature);
-        const nlohmann::json j = {
-            {"application", "tetwild"},
-            {"input", {sphere, (models / feature).string()}},
-            {"output", (dir / "out").string()},
-            {"use_legacy_code", true},
-            {"max_iterations", 1},
-            {"write_vtu", false},
-        };
-        CHECK_THROWS_AS(tetwild::tetwild(j), std::runtime_error);
-        CHECK_FALSE(fs::exists((dir / "out_final.msh").string()));
-    }
 }
 
 TEST_CASE("tetwild-volume-history-memory-route", "[tetwild][tracking]" + release_only)
@@ -840,4 +812,248 @@ TEST_CASE(
         CHECK(r.off == 0);
         CHECK(r.worst < 1e-6);
     }
+}
+
+TEST_CASE("tetwild-surface-curves-no-jitter-cube", "[tetwild][tracking]" + release_only)
+{
+    // Unit cube without background lattice jitter: the insertion produces dozens of facets
+    // ~1e-17 wide (zero area in doubles). Surface curves crossing those faces must walk cleanly
+    // through the embed both forward and backward with zero broken segments.
+    MeshData cube;
+    cube.V.resize(8, 3);
+    cube.V << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+    auto& F = cube.cells[CellType::Triangle].connectivity;
+    F.resize(12, 3);
+    F << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5,
+        3, 0, 4, 3, 4, 7;
+
+    nlohmann::json options = {
+        {"input", {"cube"}},
+        {"eps_rel", 1e-3},
+        {"length_rel", 0.08},
+        {"simplify", false},
+        {"preserve_topology", true},
+        {"check_surface_folds", true},
+        {"filter", "tracked"},
+        {"lattice_jitter", false},
+        {"num_threads", 1},
+        {"write_vtu", false},
+        {"history_output", "recorded"}};
+    const auto [outputs, report] = tetwild::tetwild(options, {{"cube", cube}});
+    const auto hist = history::SurfaceHistory::from_bytes(report.at("history").get_binary());
+    const tracking::SurfaceMap map(hist);
+    CHECK(map.build_warnings().total() == 0);
+
+    // Map 3 curves per input face (medians across all 12 triangles = 36 curves) forward and back.
+    std::vector<tracking::SurfaceCurve> curves;
+    for (uint64_t f = 0; f < 12; ++f) {
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.8, 0.1, 0.1), Eigen::Vector3d(0.1, 0.8, 0.1)}}});
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.1, 0.8, 0.1), Eigen::Vector3d(0.1, 0.1, 0.8)}}});
+        curves.push_back({tracking::SurfaceSegment{
+            f,
+            {Eigen::Vector3d(0.1, 0.1, 0.8), Eigen::Vector3d(0.8, 0.1, 0.1)}}});
+    }
+    tracking::MapWarnings fw_w, bw_w;
+    const auto out_parts = map.curves_to_output(curves, &fw_w);
+    CHECK(fw_w.broken_segments == 0);
+    CHECK(fw_w.unlocated == 0);
+    REQUIRE(out_parts.size() == curves.size());
+    std::vector<tracking::SurfaceCurve> out_curves;
+    for (size_t c = 0; c < out_parts.size(); ++c) {
+        REQUIRE(out_parts[c].size() == 1);
+        REQUIRE_FALSE(out_parts[c][0].empty());
+        out_curves.push_back(out_parts[c][0]);
+    }
+    const auto back_parts = map.curves_to_input(out_curves, &bw_w);
+    CHECK(bw_w.broken_segments == 0);
+    CHECK(bw_w.unlocated == 0);
+    // (No imprecise check: a history with an embed is not certified, so it is always 0.)
+    // A segment's ends are homogeneous (their sum need not be 1) and may carry further terms.
+    const auto end_of = [](const tracking::SurfaceSegment& seg, const int k) {
+        Eigen::Vector3d w = seg.bary[k];
+        if (seg.tail) {
+            for (const Eigen::Vector3d& t : (*seg.tail)[k]) w += t;
+        }
+        return Eigen::Vector3d(w / w.sum());
+    };
+    double worst = 0;
+    for (size_t c = 0; c < curves.size(); ++c) {
+        REQUIRE(back_parts[c].size() == 1);
+        const auto& chain = back_parts[c][0];
+        REQUIRE_FALSE(chain.empty());
+        CHECK(chain.front().face == curves[c].front().face);
+        CHECK(chain.back().face == curves[c].back().face);
+        const double e0 = (end_of(chain.front(), 0) - curves[c].front().bary[0]).norm();
+        const double e1 = (end_of(chain.back(), 1) - curves[c].back().bary[1]).norm();
+        worst = std::max(worst, std::max(e0, e1));
+    }
+    INFO("worst curve round-trip barycentric error: " << worst);
+    CHECK(worst < 1e-6);
+}
+
+TEST_CASE("tetwild-near-axis-aligned-cube-fine-round-trip", "[tetwild][tracking]" + release_only)
+{
+    // The same cube with each face an 8 x 8 grid: every face has many vertices that are in one
+    // plane only up to 1e-15, and the insertion has flat facets (no area once rounded) with or
+    // without the curve input: the curve adds none. In doubles (main at dbbfc1a799) the surface
+    // map sent pieces of the output onto segments of the input when a later collapse removed
+    // such a facet, with no build warning: 1 of 61,712 points off without the curve (worst
+    // 2.9e-4 of the diagonal), 11 of 58,744 with it (worst 4.7e-3). With the history's low parts
+    // and the embed in double-double every point comes back, as with the exact cube (noise 0).
+    SECTION("exact cube, edges as a curve")
+    {
+        const CubeRoundTrip r = noisy_cube_round_trip(8, 0., true);
+        CHECK(r.off == 0);
+        CHECK(r.worst < 1e-6);
+    }
+    SECTION("cube off by 1e-15, no curve")
+    {
+        const CubeRoundTrip r = noisy_cube_round_trip(8, 1e-15, false);
+        INFO("points " << r.points << ", off " << r.off << ", worst " << r.worst);
+        CHECK(r.off == 0);
+        CHECK(r.worst < 1e-6);
+    }
+    SECTION("cube off by 1e-15, edges as a curve")
+    {
+        const CubeRoundTrip r = noisy_cube_round_trip(8, 1e-15, true);
+        INFO("points " << r.points << ", off " << r.off << ", worst " << r.worst);
+        CHECK(r.off == 0);
+        CHECK(r.worst < 1e-6);
+    }
+}
+
+TEST_CASE("tetwild-surface-curve-round-trip-stays-on-segment", "[tetwild][tracking]" + release_only)
+{
+    // Every piece end of a straight segment mapped to the output and back lies on the segment,
+    // not only its two ends: the embed's walk must leave each triangle through its exit edge.
+    for (const bool jitter : {false, true}) {
+        MeshData cube;
+        cube.V.resize(8, 3);
+        cube.V << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+        auto& F = cube.cells[CellType::Triangle].connectivity;
+        F.resize(12, 3);
+        F << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6,
+            5, 3, 0, 4, 3, 4, 7;
+        nlohmann::json options = {
+            {"input", {"cube"}},
+            {"eps_rel", 1e-3},
+            {"length_rel", 0.08},
+            {"simplify", false},
+            {"preserve_topology", true},
+            {"check_surface_folds", true},
+            {"filter", "tracked"},
+            {"lattice_jitter", jitter},
+            {"num_threads", 1},
+            {"write_vtu", false},
+            {"history_output", "recorded"}};
+        const auto [outputs, report] = tetwild::tetwild(options, {{"cube", cube}});
+        const auto hist = history::SurfaceHistory::from_bytes(report.at("history").get_binary());
+        const tracking::SurfaceMap map(hist);
+        std::vector<tracking::SurfaceCurve> curves;
+        for (uint64_t f = 0; f < 12; ++f) {
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.8, 0.1, 0.1), Eigen::Vector3d(0.1, 0.8, 0.1)}}});
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.1, 0.8, 0.1), Eigen::Vector3d(0.1, 0.1, 0.8)}}});
+            curves.push_back({tracking::SurfaceSegment{
+                f,
+                {Eigen::Vector3d(0.1, 0.1, 0.8), Eigen::Vector3d(0.8, 0.1, 0.1)}}});
+        }
+        const auto out_parts = map.curves_to_output(curves);
+        std::vector<tracking::SurfaceCurve> out_curves;
+        size_t out_pieces = 0;
+        for (const auto& parts : out_parts) {
+            out_curves.push_back(parts.at(0));
+            out_pieces += parts.at(0).size();
+        }
+        const auto back_parts = map.curves_to_input(out_curves);
+        const auto& V = map.input_vertices();
+        const auto& Fi = map.input_faces();
+        const auto at = [&](const uint64_t f, const Eigen::Vector3d& b) {
+            Eigen::Vector3d p = Eigen::Vector3d::Zero();
+            for (int k = 0; k < 3; ++k) p += b[k] * V[Fi[f][k]];
+            return Eigen::Vector3d(p / b.sum());
+        };
+        size_t ends = 0, off = 0, back_pieces = 0;
+        double worst = 0;
+        for (size_t c = 0; c < curves.size(); ++c) {
+            const Eigen::Vector3d A = at(curves[c][0].face, curves[c][0].bary[0]);
+            const Eigen::Vector3d B = at(curves[c][0].face, curves[c][0].bary[1]);
+            const Eigen::Vector3d d = (B - A).normalized();
+            for (const auto& s : back_parts[c].at(0)) {
+                ++back_pieces;
+                for (int j = 0; j < 2; ++j) {
+                    const Eigen::Vector3d P = at(s.face, s.bary[j]);
+                    const double dist = ((P - A) - (P - A).dot(d) * d).norm();
+                    ++ends;
+                    worst = std::max(worst, dist);
+                    if (dist > 1e-9) ++off;
+                }
+            }
+        }
+        INFO(
+            "jitter " << jitter << ": " << curves.size() << " curves, " << out_pieces
+                      << " output pieces, " << back_pieces << " pieces back, " << off << " of "
+                      << ends << " piece ends off the segment by > 1e-9, worst " << worst);
+        CHECK(off == 0);
+    }
+}
+
+TEST_CASE("tetwild-tracking-vertex-named-points-keep-their-low-parts", "[tetwild][tracking]")
+{
+    // A point named by three output vertices, given as bary + lo (OutputPoint::lo), maps back as
+    // the same point given as their sum: the low parts follow the corners into the history's
+    // face order, as bary does. lo is large here (1e-3) so that a dropped one cannot hide below
+    // the map's tolerance.
+    MeshData cube;
+    cube.V.resize(8, 3);
+    cube.V << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1;
+    auto& F = cube.cells[CellType::Triangle].connectivity;
+    F.resize(12, 3);
+    F << 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5,
+        3, 0, 4, 3, 4, 7;
+    nlohmann::json options = {
+        {"input", {"cube"}},
+        {"eps_rel", 1e-3},
+        {"length_rel", 0.1},
+        {"num_threads", 1},
+        {"write_vtu", false},
+        {"history_output", "recorded"}};
+    const auto [outputs, report] = tetwild::tetwild(options, {{"cube", cube}});
+    const Tracking tracking(history::SurfaceHistory::from_bytes(report.at("history").get_binary()));
+    REQUIRE(tracking.output_by_vertices());
+    const auto tris = tracking.output_triangles();
+    REQUIRE(!tris.empty());
+
+    const Eigen::Vector3d bary(0.2, 0.3, 0.5), lo(1e-3, -1e-3, 0);
+    std::vector<OutputPoint> split, summed;
+    for (size_t t = 0; t < tris.size(); t += 7) {
+        // Corners in a rotated order, so the low parts must be permuted with bary.
+        OutputPoint p;
+        p.vertices = {{tris[t][1], tris[t][2], tris[t][0]}};
+        p.bary = bary;
+        p.lo = lo;
+        split.push_back(p);
+        p.bary = bary + lo;
+        p.lo.setZero();
+        summed.push_back(p);
+    }
+    const auto a = tracking.to_input(split), b = tracking.to_input(summed);
+    size_t compared = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        REQUIRE(a[i].face == b[i].face);
+        if (a[i].face == kNoId) continue;
+        ++compared;
+        const Eigen::Vector3d pa = (a[i].bary + a[i].lo) / (a[i].bary + a[i].lo).sum();
+        const Eigen::Vector3d pb = (b[i].bary + b[i].lo) / (b[i].bary + b[i].lo).sum();
+        INFO("point " << i << ": " << pa.transpose() << " against " << pb.transpose());
+        CHECK((pa - pb).norm() < 1e-12);
+    }
+    CHECK(compared > 0);
 }

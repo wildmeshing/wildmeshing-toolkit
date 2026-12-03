@@ -129,7 +129,11 @@ class TaggedMesh:
         """The TaggedMesh of a tagged mesh dictionary (wm.read_mesh, a pipeline
         stage's mesh), as of the .msh wm.write_mesh writes from it: node tags
         1..n, the top-dimensional cells of each tag in it, the groups numbered
-        as write_mesh numbers them. A cell with no tag is in no group."""
+        as write_mesh numbers them. The tags keep a tagged mesh's contract
+        (io::read_cell_tags): every cell a body or ambient, the background
+        (every cell with no tag but overlays, tags' "overlays") labelled, and
+        ambient never beside a body tag, so a cell in neither raises, an
+        ambient column or none. A mesh without tags is all ambient."""
         self = cls.__new__(cls)
         cell = "tetrahedron" if "tetrahedron" in mesh["cells"] else "triangle"
         if cell not in mesh["cells"]:
@@ -143,11 +147,26 @@ class TaggedMesh:
                         for c in self._CELL_TYPES[:self._CELL_TYPES.index(cell)]
                         if c in mesh["cells"] and "tags" in mesh["cells"][c].get("attributes", {}))
         block = mesh["cells"][cell]
-        tags = block.get("attributes", {}).get("tags")
-        labels = list(tags["labels"]) if tags else []
-        self.names = {name: first + j for j, name in enumerate(labels)}
-        member = np.asarray(tags["values"]) != 0 if tags else np.zeros((0, 0), dtype=bool)
         C = np.asarray(block["connectivity"], dtype=np.int64)
+        tags = block.get("attributes", {}).get("tags")
+        if tags:
+            labels = list(tags["labels"])
+            member = np.asarray(tags["values"]) != 0
+            overlays = set(tags.get("overlays", []))
+            body = [j for j, name in enumerate(labels) if name != "ambient" and name not in overlays]
+            has_body = member[:, body].any(axis=1)
+            has_ambient = (member[:, labels.index("ambient")] if "ambient" in labels
+                           else np.zeros(len(C), dtype=bool))
+            neither = ~has_body & ~has_ambient
+            if neither.any() or (has_body & has_ambient).any():
+                raise ValueError(
+                    f"TaggedMesh.from_mesh: {int(neither.sum())} cells carry "
+                    f"neither a body tag nor 'ambient', {int((has_body & has_ambient).sum())} "
+                    "'ambient' beside a body tag; a tagged mesh labels its background, which "
+                    "carries no tag but overlays")
+        else:  # no tags: every cell the background
+            labels, member = ["ambient"], np.ones((len(C), 1), dtype=bool)
+        self.names = {name: first + j for j, name in enumerate(labels)}
         self.prim_nodes = {}
         self.prim_tags = {}
         # Group by group, as the reader above lists a .msh's elements (which, within a group,

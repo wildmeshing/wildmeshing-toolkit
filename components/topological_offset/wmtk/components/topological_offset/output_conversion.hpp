@@ -89,7 +89,8 @@ void collect_memory_output(Mesh& mesh, io::ComponentIO& context)
             context.result.first,
             CellType::Tetrahedron,
             mesh.get_tets(),
-            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tag; });
+            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tag; },
+            mesh.m_overlay_tag_ids);
         io::collect_input_set_tags<CellType::Triangle>(
             mesh,
             context.result.first,
@@ -111,7 +112,8 @@ void collect_memory_output(Mesh& mesh, io::ComponentIO& context)
             context.result.first,
             CellType::Triangle,
             mesh.get_faces(),
-            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; });
+            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; },
+            mesh.m_overlay_tag_ids);
         // the tagged edges, on the input sets the construction carries (init_from_image()), the
         // edge block triwild and simwild write; and the input points, as their anchors carry
         // them (hold_curves_and_points()), the point block triwild and simwild write, or as

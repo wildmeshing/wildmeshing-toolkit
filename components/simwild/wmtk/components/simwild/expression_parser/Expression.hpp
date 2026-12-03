@@ -8,6 +8,7 @@
 #include <string>
 
 #include "../ConnectedComponent.hpp"
+#include "../TagSets.hpp"
 
 namespace wmtk::components::simwild::expression_parser {
 
@@ -99,17 +100,25 @@ private:
 };
 
 /**
- * An expression that evaluates to true if the provided tags set is empty.
+ * `ambient`, the background, where the mesh keeps it as no tag of its own (simwild): true for a
+ * cell with no tag but overlays (is_ambient()). It names kAmbient as its tag, so an operation given
+ * a tag set with it tests and writes the background (TagSets.hpp). A mesh that does keep a tag
+ * named "ambient" (the offset's tag 0) parses the name as that tag instead.
  */
-class EmptyExpr : public Expression
+class AmbientExpr : public Expression
 {
 public:
-    EmptyExpr() = default;
+    explicit AmbientExpr(std::set<int64_t> overlays)
+        : m_overlays(std::move(overlays))
+    {}
 
-    bool eval(const CellTag& tags) const override { return tags.empty(); }
-    std::string to_string() const override { return "\"_\""; }
-    CellTag tags_involved() const override { return {}; }
-    std::set<std::string> tag_names_involved() const override { return {}; }
+    bool eval(const CellTag& tags) const override { return is_ambient(tags, m_overlays); }
+    std::string to_string() const override { return "\"ambient\""; }
+    CellTag tags_involved() const override { return {kAmbient}; }
+    std::set<std::string> tag_names_involved() const override { return {"ambient"}; }
+
+private:
+    std::set<int64_t> m_overlays;
 };
 
 /**

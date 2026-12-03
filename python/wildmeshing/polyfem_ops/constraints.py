@@ -193,17 +193,19 @@ def _selected_interfaces(mesh: TaggedMesh, selections: list):
 
 
 def _auto_interfaces(mesh: TaggedMesh):
-    """Legacy auto-detect: every face whose incident phys-tag multiset is not
-    a same-tag interior pair — material interfaces plus one-sided boundary
-    skins. Orientation: hi phys tag = inside (3D normals outward from it)."""
+    """Legacy auto-detect: every face but an interior one between two cells
+    of the same tag set — material interfaces plus one-sided boundary skins.
+    Orientation: hi phys tag = inside (3D normals outward from it). Tag sets,
+    not single tags: two cells of {ambient, box} (an overlay over the
+    background) meet at no interface."""
     faces3d, edges2d, tags = [], [], []
     for fk, prims in mesh.face_to_prims.items():
+        if len(prims) == 2 and mesh.prim_tags[prims[0]] == mesh.prim_tags[prims[1]]:
+            continue
         incidents = [(mesh.names[n], mesh.centroid(p))
                      for p in prims for n in sorted(mesh.prim_tags[p])]
         ptags = [t for t, _ in incidents]
         unique = set(ptags)
-        if len(ptags) == 2 and len(unique) == 1:
-            continue
         if len(ptags) == 1 and ptags[0] == 0:
             continue
         fr = mesh.face_repr[fk]

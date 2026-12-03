@@ -31,6 +31,35 @@
 
 namespace wmtk::components::simwild {
 
+/// The mesh's overlay tags (TagSets.hpp): those a tagged mesh input says are overlays, and those
+/// overlay_tags names. Each must be a tag of the mesh's cells: a volume input's name, or a tag of a
+/// tagged mesh. ambient is the background, no tag to lay over it.
+template <typename MeshT>
+void set_overlays(MeshT& mesh, const InputData& input_data, const nlohmann::json& json_params)
+{
+    std::vector<std::string> names = input_data.overlay_names;
+    const std::vector<std::string> named = json_params["overlay_tags"];
+    names.insert(names.end(), named.begin(), named.end());
+    for (const auto& name : names) {
+        if (name == "ambient") {
+            log_and_throw_error("overlay_tags: ambient is the background, no tag to lay over it");
+        }
+        const auto it = mesh.m_tag_name_to_id.find(name);
+        if (it == mesh.m_tag_name_to_id.end()) {
+            std::vector<std::string> tags;
+            for (const auto& [tag, id] : mesh.m_tag_name_to_id) tags.push_back(tag);
+            log_and_throw_error(
+                "overlay_tags: {} is no tag of the mesh's cells (a volume input's name, or a tag "
+                "of "
+                "a tagged mesh); its tags: {}",
+                name,
+                tags);
+        }
+        mesh.m_overlay_tag_ids.insert(it->second);
+    }
+    if (!names.empty()) logger().info("overlay tags: {}", names);
+}
+
 /// `sizing_mesh`: the `sizing_mesh` option, or none; remeshing alone reads it.
 template <typename MeshT>
 void apply_operation(
@@ -76,7 +105,10 @@ void apply_operation(
         std::vector<CellTag> fill_holes_tags;
         for (const auto& tag_set_names : fill_holes_tags_names) {
             // fill_holes_tags.push_back(mesh.string_set_to_cell_tag(tag_set_names));
-            const auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            const auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed fill_holes_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in fill_holes_tags expression.");
@@ -95,7 +127,10 @@ void apply_operation(
         for (const auto& tag_set_names_vec : tag_sets_names) {
             std::vector<CellTag> tag_set_vec;
             for (const auto& tag_set_names : tag_set_names_vec) {
-                auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+                auto expr = expression_parser::parse(
+                    tag_set_names,
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
                 logger().info("Parsed tight_seal_tag_sets expression: {}", expr->to_string());
                 if (!expr->contains_only_and()) {
                     log_and_throw_error(
@@ -111,14 +146,7 @@ void apply_operation(
             raw_threshold < 0 ? std::numeric_limits<double>::infinity() : raw_threshold;
         mesh.tight_seal_topo(tag_sets, threshold);
     } else if (operation == "tight_seal_geom") {
-        // the region to close, the fill's colors, and the tags each color adds
-        const std::string input = json_params["tight_seal_geom_input_selection"];
-        if (input.empty()) {
-            log_and_throw_error(
-                "tight_seal_geom needs tight_seal_geom_input_selection, a tag expression for the "
-                "region to close");
-        }
-        const ExprPtr input_selection = expression_parser::parse(input, mesh.m_tag_name_to_id);
+        // the fill's colors, whose union is the region to close, and the tags each color adds
         const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
         const std::vector<std::vector<std::string>> fill_tag_names =
             json_params["tight_seal_geom_fill_tags"];
@@ -136,23 +164,17 @@ void apply_operation(
         }
         std::vector<ExprPtr> fill_selections;
         for (const std::string& name : fill_names) {
-            fill_selections.push_back(expression_parser::parse(name, mesh.m_tag_name_to_id));
+            fill_selections.push_back(
+                expression_parser::parse(name, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids));
         }
-        // a name the mesh lacks becomes a new tag; ambient is the cells with no tag, so it is no
-        // tag to add
+        // a name the mesh lacks becomes a new tag; ambient makes the filled part the background,
+        // its body tags gone and its overlays kept (add_tags())
         std::vector<CellTag> fill_tags;
         for (const std::vector<std::string>& names : fill_tag_names) {
-            if (std::find(names.begin(), names.end(), "ambient") != names.end()) {
-                log_and_throw_error(
-                    "tight_seal_geom_fill_tags cannot hold ambient (the cells with no tag); an "
-                    "empty tag set adds nothing. Got {}",
-                    fill_tag_names);
-            }
             fill_tags.push_back(
                 mesh.string_set_to_cell_tag(std::set<std::string>(names.begin(), names.end())));
         }
         mesh.tight_seal_geom(
-            input_selection,
             fill_selections,
             fill_tags,
             json_params["tight_seal_geom_distance"],
@@ -163,10 +185,22 @@ void apply_operation(
         const std::vector<std::string> lcc_tags_names = json_params["keep_lcc_tags"];
         std::vector<CellTag> lcc_tags;
         for (const auto& tag_set_names : lcc_tags_names) {
-            auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed keep_lcc_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in keep_lcc_tags expression.");
+            }
+            if (expr->tags_involved().count(kAmbient)) {
+                // Taking ambient from the smaller pockets leaves them with no body tag: the
+                // background again. Nothing changes; run on, as a check that nothing does.
+                logger().warn(
+                    "keep_lcc_tags {}: keeping the largest piece of the background changes "
+                    "nothing, a cell with no body tag being the background",
+                    tag_set_names);
+                continue;
             }
             lcc_tags.push_back(expr->tags_involved());
         }
@@ -184,7 +218,16 @@ void apply_operation(
             }
             std::array<ExprPtr, 2> tags_expr;
             for (size_t i = 0; i < 2; ++i) {
-                tags_expr[i] = expression_parser::parse(tag_set_names[i], mesh.m_tag_name_to_id);
+                tags_expr[i] = expression_parser::parse(
+                    tag_set_names[i],
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
+                if (tags_expr[i]->tag_names_involved().count("ambient")) {
+                    log_and_throw_error(
+                        "resolve_overlaps_tags {}: the background never overlaps a body, so "
+                        "there is no overlap with ambient to resolve",
+                        tag_set_names);
+                }
             }
             tags.push_back(tags_expr);
         }
@@ -198,7 +241,10 @@ void apply_operation(
         }
         std::vector<CellTag> tags_in;
         for (const auto& tag_set_names : tags_in_names) {
-            const auto expr_in = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            const auto expr_in = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed tags_in expression: {}", expr_in->to_string());
             if (!expr_in->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in replace_tags_in expression.");
@@ -207,7 +253,10 @@ void apply_operation(
         }
         std::vector<CellTag> tags_out;
         for (const auto& tag_out_name : tag_out_names) {
-            const auto expr_out = expression_parser::parse(tag_out_name, mesh.m_tag_name_to_id);
+            const auto expr_out = expression_parser::parse(
+                tag_out_name,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed replace_tags_out expression: {}", expr_out->to_string());
             if (!expr_out->contains_only_and()) {
                 log_and_throw_error(
@@ -251,6 +300,24 @@ namespace {
  * Both routes run in both dimensions: run_2D calls SimWildMeshTri::simplify(), the 2D twin,
  * under the same condition. Until 2026-11 the 2D route had no post-insertion counterpart, and under
  * preserve_topology nothing simplified there.
+ *
+ * Why after the insertion under preserve_topology: the checks that keep the topology act on the
+ * cells (tets in 3D, triangles in 2D), which exist only once the input is inserted.
+ *  - The surface (2D: the curves) does not cross itself. Every collapse refuses an inverted cell,
+ *    exactly (is_inverted()); with every cell positive and the box boundary held
+ *    (require_box_boundary()), no two cells overlap, so neither do the faces the surface is made
+ *    of. Before the insertion the input is held by its envelope and the link condition alone
+ *    (ShortestEdgeCollapse in 3D, simplify_segments in 2D), which admit a fold through itself;
+ *    the insertion then cuts the crossing pieces along their intersection, which changes the
+ *    topology. Measured in tetwild, which simplifies before the insertion under
+ *    preserve_topology: on the Octocat about 1 run in 3 to 5 went from Euler characteristic 2 to
+ *    3, with 2 to 5 crossing pairs (tetwild.cpp, count_crossings()).
+ *  - The surface, the tagged curves and the feature points keep their topology: the substructure
+ *    link condition (Vivodtzev et al., substructure_link_condition()), asked of every collapse
+ *    with both ends on them.
+ *  - Each tagged region keeps its topology: the tags sit on the cells, no collapse changes them,
+ *    and the surface is exactly the faces between unlike tags, held by the link condition above.
+ * Not measured: the cost, an insertion of the input at full resolution.
  */
 bool simplification_runs(const Parameters& params)
 {
@@ -340,6 +407,9 @@ InputLists split_inputs(
 {
     using Kind = io::ComponentIO::InputKind;
     const std::vector<std::string> names = json_params["input_names"];
+    if (std::find(names.begin(), names.end(), "ambient") != names.end()) {
+        log_and_throw_error("input_names: ambient is the background's name, reserved: no input's");
+    }
     const nlohmann::json& types = json_params["input_type"];
     const nlohmann::json& transforms = json_params["input_transform"];
     if (!types.empty() && types.size() != paths.size()) {
@@ -520,6 +590,7 @@ void run_3D(
             &input_data.features_placed,
             input_data.F_orientation);
     }
+    set_overlays(mesh, input_data, json_params);
 
     auto write_unique_vtu = [&params, &mesh]() {
         static size_t vtu_counter = 0;
@@ -545,7 +616,8 @@ void run_3D(
             outputs,
             CellType::Tetrahedron,
             mesh.get_tets(),
-            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tags; });
+            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tags; },
+            mesh.m_overlay_tag_ids);
         io::collect_input_set_tags<CellType::Triangle>(mesh, outputs, mesh.m_face_tag_names);
         io::collect_feature_edge_tags(mesh, outputs, mesh.m_feature_edge_names);
         io::collect_point_tags(mesh, outputs, mesh.m_point_names);
@@ -788,6 +860,7 @@ void run_2D(
             input_data.face_tag_names,
             input_data.F_orientation);
     }
+    set_overlays(mesh, input_data, json_params);
 
     auto write_unique_vtu = [&params, &mesh]() {
         static size_t vtu_counter = 0;
@@ -859,7 +932,8 @@ void run_2D(
             component_io.result.first,
             CellType::Triangle,
             mesh.get_faces(),
-            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; });
+            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; },
+            mesh.m_overlay_tag_ids);
         // The curve inputs' edges, tagged by name, as the edge block of the mesh.
         io::collect_input_set_tags<CellType::Edge>(
             mesh,

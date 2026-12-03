@@ -84,7 +84,8 @@ namespace {
 
 /// tight_seal_topology_check on either mesh. `cells`: the mesh's cells (ids); `tags_now(id)`: a
 /// cell's tags; `neighbours(id)`: the cells sharing a facet with it; `nonmanifold(cells, in)`:
-/// the number of vertices of `cells` not manifold in the cells for which `in` holds.
+/// the number of vertices of `cells` not manifold in the cells for which `in` holds; `op`: the
+/// operation, for the log.
 void topology_check(
     const std::vector<size_t>& cells,
     const std::function<const CellTag&(size_t)>& tags_now,
@@ -94,7 +95,8 @@ void topology_check(
     const std::function<size_t(const std::vector<size_t>&, const wmtk::utils::CellTest&)>&
         nonmanifold,
     const std::map<int64_t, std::string>& tag_id_to_name,
-    const std::string& cell_name)
+    const std::string& cell_name,
+    const std::string& op)
 {
     const auto is_filled = [&](const size_t id) { return id < filled.size() && filled[id]; };
     // A cell's tags before the fill: the fill changes the tags of the cells it labels and of no
@@ -220,8 +222,9 @@ void topology_check(
         if (nm_change != 0 || islands > 0 || merges > 0) {
             ++n_warned;
             logger().warn(
-                "tight_seal_geom topology check: tag {}: (non-manifold vertices, islands, merges) "
-                "= ({:+}, {}, {})",
+                "{} topology check: tag {}: (non-manifold vertices, islands, merges) = ({:+}, {}, "
+                "{})",
+                op,
                 name,
                 nm_change,
                 islands,
@@ -229,9 +232,9 @@ void topology_check(
         }
         if (splits > 0 || lost > 0) {
             logger().warn(
-                "tight_seal_geom topology check: tag {}: the fill took it from {} that carried it "
-                "with another tag, which split its components into {} more pieces and removed {} "
-                "of them",
+                "{} topology check: tag {}: the fill took it from {} that carried it with another "
+                "tag, which split its components into {} more pieces and removed {} of them",
+                op,
                 name,
                 cell_name,
                 splits,
@@ -239,8 +242,9 @@ void topology_check(
         }
     }
     logger().info(
-        "tight_seal_geom topology check: the fill changed {} tags; {} of them have (non-manifold "
-        "vertices, islands, merges) other than (0, 0, 0)",
+        "{} topology check: the fill changed {} tags; {} of them have (non-manifold vertices, "
+        "islands, merges) other than (0, 0, 0)",
+        op,
         changed_cells.size(),
         n_warned);
 }
@@ -415,9 +419,10 @@ void SimWildMeshTri::tight_seal_fill(
     const std::vector<ConnectedComponent>& components,
     const std::vector<std::vector<size_t>>& components_colors,
     const std::vector<CellTag>& fill_tags,
-    const std::vector<SimpleBVH::BVH>& color_bvhs,
+    const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
-    std::vector<CellTag>& tags_before)
+    std::vector<CellTag>& tags_before,
+    const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
     std::vector<size_t> n_functions(components.size());
@@ -429,16 +434,14 @@ void SimWildMeshTri::tight_seal_fill(
         cells.insert(comp_cells[c].begin(), comp_cells[c].end());
     }
 
-    // Component c's function k: the distance to its color k. Each split goes exactly where the
+    // Component c's function k: the field of its color k. Each split goes exactly where the
     // pair's difference, linear along the edge, vanishes: delta_a / (delta_a - delta_b) of the
     // way from a, exact for the doubles given (split_adjust_position).
     tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at.local()};
     tight_seal::PairFill<3>::Mesh mesh;
     mesh.corners = [&](const size_t id) { return oriented_tri_vids(id); };
     mesh.value = [&](const size_t c, const size_t k, const size_t v) {
-        return tight_seal::bvh_distance(
-            color_bvhs[components_colors[c][k]],
-            m_vertex_attribute[v].m_posf);
+        return field(components_colors[c][k], v);
     };
     mesh.split = [&](const size_t a,
                      const size_t b,
@@ -466,12 +469,12 @@ void SimWildMeshTri::tight_seal_fill(
         }
         const int label = fill.label(id);
         if (label < 0) {
-            log_and_throw_error("tight_seal_geom: the fill left a face of a component unlabelled");
+            log_and_throw_error("{}: the fill left a face of a component unlabelled", op);
         }
         const size_t color = components_colors[size_t(c)][size_t(label)];
         CellTag& tags = m_face_attribute[id].tags;
         tags_before[id] = tags;
-        tags.insert(fill_tags[color].begin(), fill_tags[color].end());
+        add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
         ++n_filled;
     }
@@ -494,11 +497,12 @@ void SimWildMeshTri::tight_seal_fill(
 
     const auto& st = fill.stats();
     logger().info(
-        "tight_seal_geom: fill of {} components, {} faces ({} with a color common to their "
+        "{}: fill of {} components, {} faces ({} with a color common to their "
         "corners from the start): cut along {} pairs of colors ({} colors left out as dominated), "
         "{} edges split ({} refused); the new vertices tie {} more pairs of colors than the pair "
         "each is made for, through ties or to stay on their edge's side of a level set; {} new "
         "vertices exact, {} of them then rounded",
+        op,
         components.size(),
         st.n_original,
         st.n_original_finalized,
@@ -510,15 +514,17 @@ void SimWildMeshTri::tight_seal_fill(
         n_exact,
         n_rounded);
     logger().info(
-        "tight_seal_geom: fill labelled {} faces: {} by the color their corners share, {} by the "
+        "{}: fill labelled {} faces: {} by the color their corners share, {} by the "
         "color nearest their centroid",
+        op,
         n_filled,
         st.n_cells - st.n_fallback,
         st.n_fallback);
     if (st.n_refused > 0 || st.n_fallback > 0) {
         logger().warn(
-            "tight_seal_geom: fill: {} splits refused; {} faces with no color common to their "
+            "{}: fill: {} splits refused; {} faces with no color common to their "
             "corners, labelled by the color nearest their centroid",
+            op,
             st.n_refused,
             st.n_fallback);
     }
@@ -529,7 +535,8 @@ void SimWildMeshTri::tight_seal_fill(
 
 void SimWildMeshTri::tight_seal_topology_check(
     const std::vector<char>& filled,
-    const std::vector<CellTag>& tags_before) const
+    const std::vector<CellTag>& tags_before,
+    const std::string& op) const
 {
     std::vector<size_t> fids;
     for (const Tuple& t : get_faces()) {
@@ -553,7 +560,8 @@ void SimWildMeshTri::tight_seal_topology_check(
             return wmtk::utils::nonmanifold_vertices(*this, cells, in).size();
         },
         m_tag_id_to_name,
-        "faces");
+        "faces",
+        op);
 }
 
 void SimWildMeshTri::tight_seal_geom_sanity(
@@ -574,7 +582,7 @@ void SimWildMeshTri::tight_seal_geom_sanity(
         const CellTag& tag = m_face_attribute[fid].tags;
         const bool holds_a_set =
             std::any_of(fill_tags.begin(), fill_tags.end(), [&](const CellTag& set) {
-                return std::includes(tag.begin(), tag.end(), set.begin(), set.end());
+                return has_tags(tag, set, m_overlay_tag_ids); // ambient: the background (TagSets)
             });
         if (!holds_a_set) {
             log_and_throw_error(
@@ -817,9 +825,10 @@ void SimWildMesh::tight_seal_fill(
     const std::vector<ConnectedComponent>& components,
     const std::vector<std::vector<size_t>>& components_colors,
     const std::vector<CellTag>& fill_tags,
-    const std::vector<SimpleBVH::BVH>& color_bvhs,
+    const std::function<double(size_t, size_t)>& field,
     std::vector<char>& filled,
-    std::vector<CellTag>& tags_before)
+    std::vector<CellTag>& tags_before,
+    const std::string& op)
 {
     std::vector<std::vector<size_t>> comp_cells(components.size());
     std::vector<size_t> n_functions(components.size());
@@ -831,16 +840,14 @@ void SimWildMesh::tight_seal_fill(
         cells.insert(comp_cells[c].begin(), comp_cells[c].end());
     }
 
-    // Component c's function k: the distance to its color k. Each split goes exactly where the
+    // Component c's function k: the field of its color k. Each split goes exactly where the
     // pair's difference, linear along the edge, vanishes: delta_a / (delta_a - delta_b) of the
     // way from a, exact for the doubles given (split_adjust_position).
     tight_seal::ClearOnExit<std::optional<EdgeSplitAt>> clear_split_at{m_edge_split_at.local()};
     tight_seal::PairFill<4>::Mesh mesh;
     mesh.corners = [&](const size_t id) { return oriented_tet_vids(id); };
     mesh.value = [&](const size_t c, const size_t k, const size_t v) {
-        return tight_seal::bvh_distance(
-            color_bvhs[components_colors[c][k]],
-            m_vertex_attribute[v].m_posf);
+        return field(components_colors[c][k], v);
     };
     mesh.split = [&](const size_t a,
                      const size_t b,
@@ -868,12 +875,12 @@ void SimWildMesh::tight_seal_fill(
         }
         const int label = fill.label(id);
         if (label < 0) {
-            log_and_throw_error("tight_seal_geom: the fill left a tet of a component unlabelled");
+            log_and_throw_error("{}: the fill left a tet of a component unlabelled", op);
         }
         const size_t color = components_colors[size_t(c)][size_t(label)];
         CellTag& tags = m_tet_attribute[id].tags;
         tags_before[id] = tags;
-        tags.insert(fill_tags[color].begin(), fill_tags[color].end());
+        add_tags(tags, fill_tags[color], m_overlay_tag_ids);
         filled[id] = 1;
         ++n_filled;
     }
@@ -896,11 +903,12 @@ void SimWildMesh::tight_seal_fill(
 
     const auto& st = fill.stats();
     logger().info(
-        "tight_seal_geom: fill of {} components, {} tets ({} with a color common to their "
+        "{}: fill of {} components, {} tets ({} with a color common to their "
         "corners from the start): cut along {} pairs of colors ({} colors left out as dominated), "
         "{} edges split ({} refused); the new vertices tie {} more pairs of colors than the pair "
         "each is made for, through ties or to stay on their edge's side of a level set; {} new "
         "vertices exact, {} of them then rounded",
+        op,
         components.size(),
         st.n_original,
         st.n_original_finalized,
@@ -912,15 +920,17 @@ void SimWildMesh::tight_seal_fill(
         n_exact,
         n_rounded);
     logger().info(
-        "tight_seal_geom: fill labelled {} tets: {} by the color their corners share, {} by the "
+        "{}: fill labelled {} tets: {} by the color their corners share, {} by the "
         "color nearest their centroid",
+        op,
         n_filled,
         st.n_cells - st.n_fallback,
         st.n_fallback);
     if (st.n_refused > 0 || st.n_fallback > 0) {
         logger().warn(
-            "tight_seal_geom: fill: {} splits refused; {} tets with no color common to their "
+            "{}: fill: {} splits refused; {} tets with no color common to their "
             "corners, labelled by the color nearest their centroid",
+            op,
             st.n_refused,
             st.n_fallback);
     }
@@ -931,7 +941,8 @@ void SimWildMesh::tight_seal_fill(
 
 void SimWildMesh::tight_seal_topology_check(
     const std::vector<char>& filled,
-    const std::vector<CellTag>& tags_before) const
+    const std::vector<CellTag>& tags_before,
+    const std::string& op) const
 {
     std::vector<size_t> tids;
     for (const Tuple& t : get_tets()) {
@@ -955,7 +966,8 @@ void SimWildMesh::tight_seal_topology_check(
             return wmtk::utils::nonmanifold_vertices(*this, cells, in).size();
         },
         m_tag_id_to_name,
-        "tets");
+        "tets",
+        op);
 }
 
 void SimWildMesh::tight_seal_geom_sanity(
@@ -976,7 +988,7 @@ void SimWildMesh::tight_seal_geom_sanity(
         const CellTag& tag = m_tet_attribute[tid].tags;
         const bool holds_a_set =
             std::any_of(fill_tags.begin(), fill_tags.end(), [&](const CellTag& set) {
-                return std::includes(tag.begin(), tag.end(), set.begin(), set.end());
+                return has_tags(tag, set, m_overlay_tag_ids); // ambient: the background (TagSets)
             });
         if (!holds_a_set) {
             log_and_throw_error(

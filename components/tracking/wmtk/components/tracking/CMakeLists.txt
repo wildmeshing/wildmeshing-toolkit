@@ -8,6 +8,9 @@ endif()
 set(SRC_FILES
 	SurfaceMap.hpp
 	SurfaceMap.cpp
+	segment_walk.hpp
+	segment_walk.cpp
+	dyadic.hpp
 	CurveMap.hpp
 	CurveMap.cpp
 	VolumeMap.hpp
@@ -43,6 +46,14 @@ target_sources(wmtk_${COMPONENT_NAME} PRIVATE ${SRC_FILES})
 target_link_libraries(wmtk_${COMPONENT_NAME} PUBLIC
 	wmtk::toolkit
 )
+
+# The error bounds of segment_walk.cpp and the double-double arithmetic of wmtk/utils/dd.hpp
+# assume every product is rounded on its own: no fused multiply-add the compiler chose. Clang
+# contracts within an expression by default, and GCC across them in its GNU modes. (Not -mfma,
+# which changes Eigen's alignment; MSVC does not contract under /fp:precise.)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+	target_compile_options(wmtk_${COMPONENT_NAME} PRIVATE -ffp-contract=off)
+endif()
 
 ######################
 ## TESTS

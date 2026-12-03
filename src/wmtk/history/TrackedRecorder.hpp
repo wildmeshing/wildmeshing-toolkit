@@ -59,6 +59,13 @@ public:
         Orient orient,
         const std::vector<MeshFeature>& features = {});
 
+    /// Where the positions have low parts (VertexMove::lo): `low(v)` is mesh vertex v's -- its
+    /// exact position minus its double one, rounded -- zero for a vertex whose position is a
+    /// double. Sets the snapshot's (History::vertices_lo); from then on a vertex whose low part
+    /// changes is recorded as moved, as one whose double changes is. Call it right after
+    /// construction, before any commit.
+    void set_low(Positions low);
+
     /// The features as the edits have carried them, by mesh vertex ids, each sorted, sorted;
     /// those with a vertex the mesh no longer has left out.
     std::vector<MeshFeature> features() const;
@@ -157,6 +164,9 @@ private:
     std::vector<Eigen::Vector3d> m_known;
     uint64_t m_next_face = 0;
     Stats m_stats;
+    Positions m_low;
+    /// The low part last recorded for each vertex of the complex (with m_known).
+    std::vector<Eigen::Vector3d> m_known_lo;
 };
 
 } // namespace wmtk::history

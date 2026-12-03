@@ -68,6 +68,9 @@ public:
     size_t m_tags_count = 0;
     std::map<int64_t, std::string> m_tag_id_to_name;
     std::map<std::string, int64_t> m_tag_name_to_id;
+    /// The tags that are overlays (overlay_tags): laid over the background or a body. A cell with
+    /// no tag but overlays is the background (TagSets.hpp).
+    std::set<int64_t> m_overlay_tag_ids;
     /// Names of the face tags: bit i of a face's input set is m_face_tag_names[i].
     std::vector<std::string> m_face_tag_names;
     // The names of the feature curves' inputs are the base's m_feature_edge_names, set by the
@@ -177,9 +180,8 @@ public:
     // When set, split_adjust_position moves the new vertex to this function's zero on the edge,
     // by 20 bisection steps between the ends (which must have opposite signs); if that inverts a
     // child, the vertex goes back to the edge's midpoint. Set before split_edge(), cleared after,
-    // by seal_connected_components (tight_seal_topo, resolve_overlaps) and tight_seal_geom's
-    // march. The engine's m_edge_split_at (TetOptimizerMesh) takes precedence; tight_seal_geom's
-    // fill sets it.
+    // by tight_seal_geom's march. The engine's m_edge_split_at (TetOptimizerMesh) takes precedence;
+    // the fill (tight_seal_fill) sets it.
     std::function<double(const Vector3d&)> m_voronoi_split_fn = nullptr;
 
     SimWildMesh(Parameters& _m_params, double envelope_eps, int _num_threads = 0)
@@ -373,22 +375,25 @@ private:
         size_t& n_failed) const;
     /// How many of `tids` have a vertex on the mesh's boundary, a face with no tet beyond it.
     size_t tight_seal_cells_on_boundary(const std::vector<size_t>& tids) const;
-    /// tight_seal_geom's fill of `components` (tight seal v2 note, section 4.2; the algorithm is
+    /// The fill of tight_seal_geom and seal_connected_components (tight_seal_topo,
+    /// resolve_overlaps) of `components` (tight seal v2 note, section 4.2; the algorithm is
     /// tight_seal::PairFill, TightSealPairFill.hpp). In each component the functions are the
-    /// distances to the colors it borders (`components_colors`, indices into `fill_tags` and
-    /// `color_bvhs`, the boundaries of the colors' tets), taken at its vertices and linear in each
+    /// fields of the colors it borders (`components_colors`, indices into `fill_tags`; field(k, v):
+    /// color k's at vertex v, as march_labels gives it), taken at its vertices and linear in each
     /// of its tets. Its tets are cut along the level sets d_i = d_j, by edge splits only, each at
     /// its exact point (rounded if that inverts no tet), until the corners of each tet share a
     /// smallest function, whose color's fill tags the tet then gets added to its own.
     /// tags_before[id] gets the tags of each tet it fills (filled[id] set) as they were before.
-    /// No topology is checked.
+    /// `filled` must hold tet_capacity() entries. `op` names the operation in the log. No
+    /// topology is checked.
     void tight_seal_fill(
         const std::vector<ConnectedComponent>& components,
         const std::vector<std::vector<size_t>>& components_colors,
         const std::vector<CellTag>& fill_tags,
-        const std::vector<SimpleBVH::BVH>& color_bvhs,
+        const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
-        std::vector<CellTag>& tags_before);
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
     /// tight_seal_geom's topology check: for each tag the fill added to or took from a tet, warns
     /// if (change in non-manifold vertices, islands, merges) is not (0, 0, 0). The tag before the
     /// fill and after it are compared on the output mesh, so splits that only refine a tag change
@@ -396,10 +401,12 @@ private:
     /// non-manifold edge included; an island is a component of the tag after the fill (through
     /// faces) with none of its tets from before; a merge joins two components from before into
     /// one. Also warns if a component from before is split or lost (the fill took the tag from a
-    /// tet carrying it with another tag). filled and tags_before as the fill leaves them.
+    /// tet carrying it with another tag). filled and tags_before as the fill leaves them; `op`
+    /// names the operation in the log.
     void tight_seal_topology_check(
         const std::vector<char>& filled,
-        const std::vector<CellTag>& tags_before) const;
+        const std::vector<CellTag>& tags_before,
+        const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a tet is inverted, a filled
     /// tet (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled tets,
     /// connected through faces, borders fewer than two colors (by color_of).
@@ -547,16 +554,6 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a tag.
-     *
-     * @param tag A set of tags that must be present in a tet for being considered as
-     * tagged.
-     * @param V Vertices of the tag boundary.
-     * @param F Faces of the tag boundary.
-     */
-    void compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& F) const;
-
-    /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values,
      * and engulf all other components.
      *
@@ -571,18 +568,48 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
+    /// The march of resolve_overlaps and tight_seal_topo: march_labels with the two labels
+    /// `tag_sets`, region k being the tets including all of tag_sets[k]. `op`: the calling
+    /// operation, for the log; `removed`: the tags the caller took off the components' tets
+    /// before (resolve_overlaps), part of the regions before the operation.
     void seal_connected_components(
         const std::vector<CellTag>& tag_sets,
-        const std::vector<ConnectedComponent>& components);
+        const std::vector<ConnectedComponent>& components,
+        const std::string& op,
+        const CellTag& removed = {});
+
+    /// The march, one for resolve_overlaps, tight_seal_topo and tight_seal_geom's fill: labels
+    /// each tet of the `domain` components with one of its component's `labels` (indices into
+    /// `label_tags`), adding that label's tags to its own. Region k: the tets outside the domain
+    /// for which in_region(k, id) holds (by tet id, so that a caller can leave tets out whatever
+    /// their tags: tight_seal_geom's join region), which are fixed (never relabelled, maybe split,
+    /// never moved). `field(k, v)`: label k's value at vertex v, by default (empty) the distance
+    /// to region k's tets outside the domain, through their boundary (tight_seal_boundary_bvh),
+    /// one BVH per label for every component; each tet takes the label smallest at all its corners
+    /// (tight_seal_fill), and tight_seal_topology_check then warns per tag, a region left
+    /// non-manifold included: the march does not mend it. `removed`: tags the caller took off the
+    /// domain's tets, part of the tags before the operation that the check compares with. On
+    /// return, filled and tags_before are as tight_seal_fill leaves them, each filled tet's
+    /// tags_before also holding `removed`; `op` names the operation in the log.
+    void march_labels(
+        const std::vector<ConnectedComponent>& domain,
+        const std::vector<std::vector<size_t>>& labels,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, size_t)>& in_region,
+        const CellTag& removed,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
 
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());
 
     /**
-     * @brief Geometric tight seal: closes the region R, the tets `input_selection` holds for,
-     * and fills the gaps found with the colors `fill_selections` define. The 3D counterpart of
-     * SimWildMeshTri::tight_seal_geom.
+     * @brief Geometric tight seal: closes the region R, the union of the colors
+     * `fill_selections` define (the tets one of them holds for), and fills the gaps found with
+     * those colors. The 3D counterpart of SimWildMeshTri::tight_seal_geom.
      *
      * J is the closing of R by the ball B of diameter `distance`, minus R: the part of the rest
      * that B cannot reach. R, S and J are the tight seal v2 note's I, D and J
@@ -612,15 +639,15 @@ public:
      * edge or a vertex are filled separately) is then cut along the level sets
      * where the distances to two of its colors, linear in each of its tets, are equal, until the
      * corners of each tet share a nearest color; each tet gets that color's tags, `fill_tags[k]`
-     * (as many as there are fill selections), added to its own (tight_seal_fill; tight seal v2
-     * note, section 4.2). No topology is checked.
+     * (as many as there are fill selections), added to its own (tight_seal_fill, through
+     * march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about,
+     * not mended.
      *
      * `sanity`: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag
      * sets, or a part of the filled tets borders fewer than two colors (a concave feature of one
      * body, filled).
      */
     void tight_seal_geom(
-        const ExprPtr& input_selection,
         const std::vector<ExprPtr>& fill_selections,
         const std::vector<CellTag>& fill_tags,
         double distance,

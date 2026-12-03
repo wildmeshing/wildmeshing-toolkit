@@ -10,6 +10,7 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
 #include <cmath>
@@ -246,6 +247,27 @@ TEST_CASE("input-set-split-copies", "[tetwild][input_sets]")
         CHECK(face(mesh, V2, l, m).m_is_surface_fs);
         CHECK(face(mesh, V2, l, m).labels() == LabelIds{1});
     }
+}
+
+TEST_CASE("input-set-split-of-an-uncontained-face-throws", "[tetwild][input_sets]")
+{
+    // (v1, l1, l2) is held to input 0, and input 0 is (v2, l1, l2), 60 degrees away: the face is
+    // already outside its envelope, so its halves are too. The split throws, naming the cause,
+    // where it used to refuse. As the 2D twin (test_input_sets_2d.cpp).
+    Parameters params;
+    params.init(Vector3d(-1, -1, -1), Vector3d(2, 2, 2));
+    Mesh mesh(params, loose_fan_envelope(), 0);
+    build_fan(mesh);
+    set_tracked(mesh, V1, L1, L2, LabelIds{0});
+    set_tracked(mesh, V2, L1, L2, LabelIds{1});
+    mesh.m_input_envelopes.set(
+        {around_fan_face(V2, L1, L2, 1e-2), around_fan_face(V2, L1, L2, 1e-2)});
+    auto t = mesh.tuple_from_edge(std::array<size_t, 2>{{L1, L2}});
+    REQUIRE(t.is_valid(mesh));
+    std::vector<TetMesh::Tuple> new_tets;
+    CHECK_THROWS_WITH(
+        mesh.split_edge(t, new_tets),
+        Catch::Matchers::ContainsSubstring("broken before this split"));
 }
 
 TEST_CASE("input-set-collapse-unites", "[tetwild][input_sets]")

@@ -315,15 +315,6 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a tag.
-     *
-     * @param tag A set of tags that must be present in a triangle for being considered as tagged.
-     * @param V Vertices of the tag boundary.
-     * @param E Edges of the tag boundary.
-     */
-    void compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& E) const;
-
-    /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values, and
      * engulf all other components.
      *
@@ -338,17 +329,33 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
+    /// As SimWildMesh::seal_connected_components, with triangles for tets.
     void seal_connected_components(
         const std::vector<CellTag>& tag_sets,
-        const std::vector<ConnectedComponent>& components);
+        const std::vector<ConnectedComponent>& components,
+        const std::string& op,
+        const CellTag& removed = {});
+
+    /// As SimWildMesh::march_labels, with triangles for tets.
+    void march_labels(
+        const std::vector<ConnectedComponent>& domain,
+        const std::vector<std::vector<size_t>>& labels,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, size_t)>& in_region,
+        const CellTag& removed,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
 
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());
 
     /**
-     * @brief Geometric tight seal: closes the region R, the faces `input_selection` holds for,
-     * and fills the gaps found with the colors `fill_selections` define.
+     * @brief Geometric tight seal: closes the region R, the union of the colors
+     * `fill_selections` define (the faces one of them holds for), and fills the gaps found with
+     * those colors.
      *
      * J is the closing of R by the disk B of diameter `distance`, minus R: the part of the rest
      * that B cannot reach. R, S and J are the tight seal v2 note's I, D and J
@@ -378,15 +385,15 @@ public:
      * edges, so two touching at a vertex are filled separately) is then cut along the level sets
      * where the distances to two of its colors, linear in each of its faces, are equal, until the
      * corners of each face share a nearest color; each face gets that color's tags,
-     * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill;
-     * tight seal v2 note, section 4.2). No topology is checked.
+     * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill,
+     * through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned
+     * about, not mended.
      *
      * `sanity`: afterwards, throw if a face is inverted, a filled face holds none of the fill tag
      * sets, or a part of the filled faces borders fewer than two colors (a concave feature of one
      * body, filled).
      */
     void tight_seal_geom(
-        const ExprPtr& input_selection,
         const std::vector<ExprPtr>& fill_selections,
         const std::vector<CellTag>& fill_tags,
         double distance,
@@ -404,9 +411,8 @@ private:
     // When set, split_adjust_position moves the new vertex to this function's zero on the edge,
     // by 20 bisection steps between the ends (which must have opposite signs); if that inverts a
     // child, the vertex goes back to the edge's midpoint. Set before split_edge(), cleared after,
-    // by seal_connected_components (tight_seal_topo, resolve_overlaps) and tight_seal_geom's
-    // march. The engine's m_edge_split_at (TriOptimizerMesh) takes precedence; tight_seal_geom's
-    // fill sets it.
+    // by tight_seal_geom's march. The engine's m_edge_split_at (TriOptimizerMesh) takes precedence;
+    // the fill (tight_seal_fill) sets it.
     std::function<double(const Vector2d&)> m_voronoi_split_fn = nullptr;
     // The vertex the calling thread's last split made, per thread as 3D's
     // SplitTagCache::v_new: every thread of the parallel split pass writes it, and the serial
@@ -451,20 +457,22 @@ private:
         size_t& n_failed) const;
     /// How many of `fids` have a vertex on the mesh's boundary, an edge with no face beyond it.
     size_t tight_seal_cells_on_boundary(const std::vector<size_t>& fids) const;
-    /// tight_seal_geom's fill of `components`, in 2D: as SimWildMesh::tight_seal_fill, with
-    /// faces for tets.
+    /// The fill of tight_seal_geom and seal_connected_components, in 2D: as
+    /// SimWildMesh::tight_seal_fill, with faces for tets.
     void tight_seal_fill(
         const std::vector<ConnectedComponent>& components,
         const std::vector<std::vector<size_t>>& components_colors,
         const std::vector<CellTag>& fill_tags,
-        const std::vector<SimpleBVH::BVH>& color_bvhs,
+        const std::function<double(size_t, size_t)>& field,
         std::vector<char>& filled,
-        std::vector<CellTag>& tags_before);
-    /// tight_seal_geom's topology check, as SimWildMesh::tight_seal_topology_check, with faces
-    /// for tets and edges for faces (components through edges).
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+    /// The topology check after tight_seal_fill, as SimWildMesh::tight_seal_topology_check,
+    /// with faces for tets and edges for faces (components through edges).
     void tight_seal_topology_check(
         const std::vector<char>& filled,
-        const std::vector<CellTag>& tags_before) const;
+        const std::vector<CellTag>& tags_before,
+        const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a face is inverted, a filled
     /// face (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled faces,
     /// connected through edges, borders fewer than two colors (by color_of).

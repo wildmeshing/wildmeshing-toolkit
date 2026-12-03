@@ -911,10 +911,23 @@ TetOptimizerMesh::position_key(const Vector3d& a, const Vector3d& b, const Vecto
     return k;
 }
 
+Vector3d TetOptimizerMesh::position_low(const size_t v) const
+{
+    const VertexAttributes& a = m_vertex_attribute.at(v);
+    if (!a.m_exact.stored()) return Vector3d::Zero();
+    const Vector3r p = a.pos();
+    // The exact position minus the double one, rounded (toward zero): a double-double hi + lo
+    // within 2^-106 of it relatively, hi being the position the mesh and its output hold.
+    Vector3d lo;
+    for (int k = 0; k < 3; ++k) lo[k] = (p[k] - Rational(a.m_posf[k])).to_double();
+    return lo;
+}
+
 void TetOptimizerMesh::record_surface_history(const std::string& metadata)
 {
     m_recorded_surface =
         start_surface_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    m_recorded_surface->set_low([this](size_t v) { return position_low(v); });
     m_recorded_surface->history().metadata = metadata;
     m_recorded_sources.clear();
     if (m_insertion_sources.empty()) return;
@@ -949,6 +962,7 @@ void TetOptimizerMesh::record_volume_history()
 {
     m_recorded_volume =
         start_volume_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    set_volume_history_low([this](size_t v) { return position_low(v); });
 }
 
 std::optional<std::vector<uint8_t>> TetOptimizerMesh::finish_volume_history(
@@ -1059,6 +1073,7 @@ void TetOptimizerMesh::record_curve_history(const std::string& metadata)
 {
     m_recorded_curves =
         start_curve_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    m_recorded_curves->set_low([this](size_t v) { return position_low(v); });
     m_recorded_curves->history().metadata = metadata;
     m_recorded_curve_sources.clear();
     if (m_insertion_curve_sources.empty()) return;
@@ -2923,8 +2938,8 @@ bool TetOptimizerMesh::collapse_leaves_long_edge(size_t v1_id, size_t v2_id) con
     const auto target = [&](size_t v) {
         return m_coarsen_mode ? coarsen_target_length(v) : m_params.l * VA[v].m_sizing_scalar;
     };
-    // v1 goes; v2 stays where it is, with the smaller sizing of the two (collapse_edge_after).
-    const double t2 = m_coarsen_mode ? target(v2_id) : std::min(target(v1_id), target(v2_id));
+    // v1 goes; v2 stays where it is, with its own sizing (collapse_edge_after).
+    const double t2 = target(v2_id);
     const Vector3d& p2 = VA[v2_id].m_posf;
     for (const size_t u : get_one_ring_vids_for_vertex(v1_id)) {
         if (u == v1_id || u == v2_id) continue;

@@ -1442,15 +1442,18 @@ std::optional<uint32_t> VolumeMap::region_of(std::vector<int64_t> tags) const
 
 std::optional<uint32_t> VolumeMap::region_of_groups(const std::set<std::string>& names) const
 {
-    // io::collect_tags lists the tets with no tag in a group "ambient", unless a tag has that
-    // label: then they are in none
+    // io::collect_tags lists the background in a group "ambient": the tets with no tag but
+    // overlays. An application that keeps the background as no tag of its own (simwild) recorded
+    // those tets' regions without it -- {} or the overlays alone -- so "ambient" is dropped before
+    // matching; one that keeps it as a tag of its own, labelled "ambient" (the offset's tag 0),
+    // recorded it, and the group is that tag.
     const bool ambient_tag =
         std::any_of(m_volume.tag_names.begin(), m_volume.tag_names.end(), [](const auto& kv) {
             return kv.second == "ambient";
         });
-    if (!ambient_tag && names == std::set<std::string>{"ambient"}) return region_of({});
     std::vector<int64_t> tags;
     for (const std::string& n : names) {
+        if (!ambient_tag && n == "ambient") continue;
         const auto it = std::find_if(
             m_volume.tag_names.begin(),
             m_volume.tag_names.end(),
@@ -1582,12 +1585,14 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     for (size_t n = 0; n < pts.size(); ++n) {
         if (inside(pts[n].position)) grid[key(pts[n].position)].push_back(n);
     }
-    const auto move_point = [&](const size_t n, const Eigen::Vector3d& to) {
-        auto& cell = grid[key(pts[n].position)];
-        cell.erase(std::find(cell.begin(), cell.end(), n));
-        pts[n].position = to;
-        if (inside(to)) grid[key(to)].push_back(n);
-    };
+    const auto move_point =
+        [&](const size_t n, const Eigen::Vector3d& to, const Eigen::Vector3d& lo) {
+            auto& cell = grid[key(pts[n].position)];
+            cell.erase(std::find(cell.begin(), cell.end(), n));
+            pts[n].position = to;
+            pts[n].lo = lo;
+            if (inside(to)) grid[key(to)].push_back(n);
+        };
 
     // this call's points' stats, added to the map's at its end
     VolumeMapStats seen;
@@ -1624,6 +1629,15 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
         const Tets& T2 = forward ? tets_after : e.tets;
         const std::vector<uint32_t>& R2 = forward ? regions_after : e.regions;
         const Positions& X2 = forward ? P_after : e.positions;
+        // The low parts of the positions, where the history has them: the point is then located
+        // and placed in double-double (locate_in_dd), so a tet flat or turned over at the
+        // doubles alone holds its own points. A history without them maps as it did.
+        const bool lows = !e.positions_lo.empty() || !e.moved_lo.empty();
+        const Positions zero(e.positions.size(), Eigen::Vector3d::Zero());
+        const Positions L_before = lows && !e.positions_lo.empty() ? e.positions_lo : zero;
+        const Positions L_after = lows ? e.positions_after_lo() : zero;
+        const Positions& L1 = forward ? L_before : L_after;
+        const Positions& L2 = forward ? L_after : L_before;
         std::map<Tet, uint32_t> region_after;
         for (size_t t = 0; t < T2.size(); ++t) region_after[sorted(T2[t])] = R2[t];
         std::shared_ptr<const OpMap> om;
@@ -1631,9 +1645,10 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
         for (const size_t n : cand) {
             // the tet of the point's region holding it
             const bool any = pts[n].region == VolumePoint::kAnyRegion;
-            const auto loc = locate_in(T1, X1, pts[n].position, [&](size_t t) {
-                return any || R1[t] == pts[n].region;
-            });
+            const auto accept = [&](size_t t) { return any || R1[t] == pts[n].region; };
+            const bool dd_point = lows || !pts[n].lo.isZero(0);
+            const auto loc = dd_point ? locate_in_dd(T1, X1, L1, pts[n].position, pts[n].lo, accept)
+                                      : locate_in(T1, X1, pts[n].position, accept);
             if (!loc) continue;
             const size_t bt = loc->tet;
             const double best = loc->min_coordinate;
@@ -1671,13 +1686,23 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
                 if (!om->keeps_surface) pts[n].region = it->second;
             }
             // in a tet no pair maps and whose corners stay: the point stays, exactly
-            if (!mapped && t == t0 &&
-                std::all_of(t.begin(), t.end(), [&](Vid v) { return X1[v] == X2[v]; })) {
+            if (!mapped && t == t0 && std::all_of(t.begin(), t.end(), [&](Vid v) {
+                    return X1[v] == X2[v] && (!lows || L1[v] == L2[v]);
+                })) {
+                continue;
+            }
+            if (lows) {
+                Vector3dd y = Vector3dd::Constant(dd(0.));
+                for (int c = 0; c < 4; ++c) {
+                    const Vector3dd x = to_dd(X2[t[c]], L2[t[c]]);
+                    for (int d = 0; d < 3; ++d) y[d] += dd::times(x[d], b[c]);
+                }
+                move_point(n, hi_of(y), lo_of(y));
                 continue;
             }
             Eigen::Vector3d y = Eigen::Vector3d::Zero();
             for (int c = 0; c < 4; ++c) y += b[c] * X2[t[c]];
-            move_point(n, y);
+            move_point(n, y, Eigen::Vector3d::Zero());
         }
     }
     std::lock_guard<std::mutex> lock(m_shared->mutex);

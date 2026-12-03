@@ -191,9 +191,7 @@ Smoothing can still stretch an edge a little past 4/3, so to keep the edges unde
 about 3/4 of it, for a denser mesh. With a `sizing_mesh`, the bounded
 [coarsening pass](../reference/tetwild.md#coarsen_pass)
 ([`coarsen_unbounded`](../reference/tetwild.md#coarsen_unbounded) off) stops at 0.8 of the field's
-length rather than of the global one. Neither option works with
-[`use_legacy_code`](../reference/tetwild.md#use_legacy_code), whose operations would ignore it: the
-run is refused.
+length rather than of the global one.
 
 ### The quality target: `stop_energy`
 

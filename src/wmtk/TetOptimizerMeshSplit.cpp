@@ -347,25 +347,20 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
 
     /// containment: the new surface triangles must stay inside the envelope
     //
-    // Every other operation that moves or creates surface geometry tests this --- collapse
-    // in collapse_edge_before/after, all four swaps in their *_after --- and split did not.
-    // The comment above claiming it "checks orientation and the envelope" was wrong: this
-    // file contained no envelope query at all.
-    //
-    // It matters because split is the operation that CREATES surface vertices, and it puts
-    // the new one at the chord midpoint. On a curved region the midpoint of a chord lies off
-    // the surface by about L^2/8R, so a long enough edge over a tight enough curve places it
-    // outside the envelope the moment it is created, and nothing afterwards is obliged to
-    // bring it back. Smoothing is the only operation that could, and with
-    // quality_veto_on_surface it refuses whenever the pull-back worsens an incident element.
-    //
-    // Measured on Thingi10K 243014 (exact envelope, serial): 19 of 24702 surface vertices
-    // outside the envelope by iteration 12 --- a silent violation of the containment
-    // invariant, invisible in the sweep because DEBUG_hausdorff is off by default.
-    //
     // The face split is (v1,v2,other) -> (v1,v_id,other) + (v2,v_id,other), which is the same
     // pair of new triangles the attribute update below writes -- with the parent's attributes,
     // which are therefore what the halves are checked with (their own slots are not written yet).
+    //
+    // A split never refuses here: it throws. The halves are parts of the parent face and are held
+    // to its envelope, so if the parent is inside it so are they, and a failure means containment
+    // was broken before this split. A refusal hid that, and need not end (the 2D twin,
+    // TriOptimizerMeshSplit.cpp, has the measurement). The one failure with the parent inside is
+    // rounding: the double midpoint of a parent lying within rounding of the envelope's boundary.
+    // It throws too, and says so.
+    //
+    // Until 2026-12 this was a refusal. The check came in after Thingi10K 243014 (exact envelope,
+    // serial) measured 19 of 24702 surface vertices outside the envelope by iteration 12, a
+    // violation invisible in the sweep because DEBUG_hausdorff is off by default.
     if (cache.is_edge_on_surface) {
         for (const auto& info : cache.changed_faces) {
             if (!info.first.m_is_surface_fs) continue;
@@ -380,19 +375,20 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
                 }
             }
             if (n_shared != 2) continue; // face does not contain the split edge
-            if (surface_triangle_is_outside(v1_id, v_id, other, info.first)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
+            if (surface_triangle_is_outside(v1_id, v_id, other, info.first) ||
+                surface_triangle_is_outside(v2_id, v_id, other, info.first)) {
+                log_and_throw_error(
+                    "split of ({},{}) produced a surface triangle outside the envelope, a half of "
+                    "({},{},{}): {}",
                     v1_id,
-                    v2_id);
-                return false;
-            }
-            if (surface_triangle_is_outside(v2_id, v_id, other, info.first)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
+                    v2_id,
                     v1_id,
-                    v2_id);
-                return false;
+                    v2_id,
+                    other,
+                    surface_triangle_is_outside(v1_id, v2_id, other, info.first)
+                        ? "the face is itself outside it, so containment was broken before this "
+                          "split"
+                        : "the face is inside it, so the rounded midpoint is off by rounding");
             }
         }
     }

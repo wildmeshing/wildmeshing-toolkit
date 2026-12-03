@@ -281,6 +281,9 @@ public:
     size_t m_tags_count = 0;
     std::map<int64_t, std::string> m_tag_id_to_name;
     std::map<std::string, int64_t> m_tag_name_to_id;
+    /// The tags that are overlays (simwild's overlay_tags): laid over the background or a body,
+    /// so that a cell with no tag but overlays is the background.
+    std::set<int64_t> m_overlay_tag_ids;
 
     /**
      * @name Feature-point anchors
@@ -1002,6 +1005,10 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    void rounded_outside_operations(const std::vector<size_t>& vids) override
+    {
+        history_record_moves(vids);
+    }
 
 public:
     bool is_edge_on_surface(const Tuple& loc) const;

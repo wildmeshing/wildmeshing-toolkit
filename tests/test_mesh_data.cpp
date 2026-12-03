@@ -74,6 +74,7 @@ void equal(const MeshData& a, const MeshData& b)
             const auto& y = b.at(name);
             REQUIRE(x.values.index() == y.values.index());
             REQUIRE(x.labels == y.labels);
+            REQUIRE(x.overlays == y.overlays);
             REQUIRE(x.doubles() == y.doubles());
         }
     };
@@ -442,6 +443,33 @@ TEST_CASE("MSH physical groups are exactly the labels a mesh carries", "[mesh_da
     // A mesh without tags gets no groups at all.
     mesh.cells[CellType::Tetrahedron].attributes.erase("tags");
     REQUIRE(io::to_msh(mesh).physical_groups.empty());
+}
+TEST_CASE("MSH tags keep which labels are overlays, and groups alone do not", "[mesh_data][io]")
+{
+    // body, box over the body, box over the background
+    DataMatrix<uint8_t> member(2, 3);
+    member << 1, 1, 0, 0, 1, 1;
+    auto mesh = two_tets(member, {"body", "box", "ambient"});
+    mesh.cells[CellType::Tetrahedron].attributes["tags"].overlays = {"box"};
+    REQUIRE_NOTHROW(mesh.validate());
+    const auto spec = io::to_msh(mesh);
+    equal(mesh, io::from_msh(spec)); // the overlays come back from the element data
+    TempMesh file(".msh");
+    io::write_mesh(file.path, mesh);
+    equal(mesh, io::read_mesh(file.path));
+    // A file with the groups alone (gmsh's, another tool's) cannot say which are overlays.
+    auto groups_only = spec;
+    groups_only.element_data.clear();
+    const auto loaded = io::from_msh(groups_only);
+    const auto& tags = loaded.cell(CellType::Tetrahedron).attributes.at("tags");
+    REQUIRE(tags.labels == std::vector<std::string>{"body", "box", "ambient"});
+    REQUIRE(tags.overlays.empty());
+    // Overlays must be some of the labels, once each, in their order.
+    auto bad = mesh;
+    bad.cells[CellType::Tetrahedron].attributes["tags"].overlays = {"lid"};
+    REQUIRE_THROWS(bad.validate());
+    bad.cells[CellType::Tetrahedron].attributes["tags"].overlays = {"box", "body"};
+    REQUIRE_THROWS(bad.validate());
 }
 TEST_CASE("MSH field headers do not grow with the labels", "[mesh_data][io]")
 {

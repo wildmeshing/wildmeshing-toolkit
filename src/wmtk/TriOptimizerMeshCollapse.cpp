@@ -394,8 +394,7 @@ bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
     }
     // vertex attr
     VA[v2_id].m_is_on_surface = VA.at(v1_id).m_is_on_surface || VA.at(v2_id).m_is_on_surface;
-    VA[v2_id].m_sizing_scalar =
-        std::min(VA.at(v1_id).m_sizing_scalar, VA.at(v2_id).m_sizing_scalar);
+    // v2 keeps its own sizing scalar, as in 3D (TetOptimizerMesh::collapse_edge_after()).
     // no need to update on_bbox_faces
     // Edges renamed in place keep their slot but not their vertex pair; re-express their
     // direction against the new one, before the merged link edges below overwrite theirs.
