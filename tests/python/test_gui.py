@@ -498,7 +498,36 @@ def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch
     assert order() == ["mesh", "fix", "seal", "offset"]
 
 
-def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkeypatch):
+def typed_and_clicked(monkeypatch, shown):
+    """The panel's path fields and buttons driven by hand: text typed into a field (typing:
+    label -> text) lets go of it in the frame it is typed; a button whose label leads `clicks` is
+    clicked, once. Each path field's (hint, value) as drawn is appended to shown[label]."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    field, let_go, button = imgui.InputTextWithHint, imgui.IsItemDeactivatedAfterEdit, \
+        imgui.Button
+    typing, clicks, released = {}, [], []
+
+    def text(label, hint, value):
+        shown.setdefault(label, []).append((hint, value))
+        if label in typing:
+            released.append(True)
+            return True, typing.pop(label)
+        return field(label, hint, value)
+
+    def click(label):
+        pressed = button(label)
+        if clicks and label == clicks[0]:
+            clicks.pop(0)
+            return True
+        return pressed
+    monkeypatch.setattr(imgui, "InputTextWithHint", text)
+    monkeypatch.setattr(imgui, "IsItemDeactivatedAfterEdit",
+                        lambda: bool(released and released.pop()) or let_go())
+    monkeypatch.setattr(imgui, "Button", click)
+    return typing, clicks
+
+
+def test_save_checkpoint_writes_the_shown_result_and_keeps_its_path(tmp_path, monkeypatch):
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     box(tmp_path)
     b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
@@ -509,6 +538,7 @@ def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkey
         b.set_option("remesh", key, value)
     with pytest.raises(ValueError, match="run it first"):
         b.save_checkpoint("remesh", "remesh.msh")
+    gui.run_window(b, "mock")  # the panel takes in what the run finishes
     run(b)
     result = b.pipeline.results["remesh"]
     b.save_checkpoint("remesh", "out/remesh.msh")
@@ -518,32 +548,95 @@ def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkey
     assert np.array_equal(checkpoint.load(stem)["mesh"]["V"],
                           result["outputs"]["mesh"]["V"])
     assert os.path.exists(f"{stem}.log")
-    assert "save" not in b.stage("remesh") and not (tmp_path / "p.json").exists()
+    # The path is the stage's save, which the pipeline file keeps once saved; not an edit.
+    assert b.stage("remesh")["save"] == "out/remesh" and not (tmp_path / "p.json").exists()
+    assert b.status["remesh"] == "run"
+    b.save_checkpoint("remesh", "out/remesh")  # with or without .msh; it holds this result
+    checkpoint.save(result["outputs"], str(tmp_path / "other"), key="another result")
     with pytest.raises(ValueError, match="already there"):
-        b.save_checkpoint("remesh", "out/remesh")  # with or without .msh
-    b.save_checkpoint("remesh", "out/remesh", overwrite=True)
+        b.save_checkpoint("remesh", "other.msh")
+    b.save_checkpoint("remesh", "other", overwrite=True)
+    assert checkpoint.verified(str(tmp_path / "other"))["key"] == result["key"]
+    b.save(str(tmp_path / "p.json"))
+    assert Pipeline.load(str(tmp_path / "p.json")).stages[0]["save"] == "other"
+    b.set_save("remesh", "")
+    assert "save" not in b.stage("remesh")
 
-    # In the window: the field starts at the stage's name; a second "save checkpoint" asks,
-    # and "overwrite" writes.
-    imgui = pytest.importorskip("polyscope.imgui")
-    button, text = imgui.Button, imgui.InputText
-    clicks, seen, fields = ["save checkpoint##checkpointremesh"] * 2 + ["overwrite"], [], {}
-
-    def click(label):
-        pressed = button(label)
-        if clicks and label == clicks[0]:
-            seen.append((clicks.pop(0), b.message))
-            return True
-        return pressed
-    monkeypatch.setattr(imgui, "Button", click)
-    monkeypatch.setattr(imgui, "InputText", lambda label, v: (
-        fields.__setitem__(label, v), text(label, v))[1])
-    gui.run_window(b, "mock")
-    assert fields["##checkpointremesh"] == "remesh.msh"
-    assert not clicks
-    assert seen[1][1] == "saved remesh.msh"  # the first: nothing was there
-    assert b.message == "saved remesh.msh"
+    # In the window: none set, the field shows the stage's name as its hint, and "save
+    # checkpoint" writes there and sets it. Typed, the field sets the save once it lets go; over a
+    # file holding another result, "save checkpoint" asks, and "overwrite" writes.
+    shown = {}
+    typing, clicks = typed_and_clicked(monkeypatch, shown)
+    polyscope.show(1)
+    assert shown["##saveremesh"][-1] == ("remesh.msh", "")
+    clicks.append("save checkpoint##checkpointremesh")
+    polyscope.show(1)
+    assert b.message == "saved remesh.msh" and b.stage("remesh")["save"] == "remesh"
     assert checkpoint.verified(str(tmp_path / "remesh"))["key"] == result["key"]
+    checkpoint.save(result["outputs"], str(tmp_path / "foreign"), key="another result")
+    typing["##saveremesh"] = "foreign.msh"
+    polyscope.show(2)
+    assert b.stage("remesh")["save"] == "foreign"
+    assert shown["##saveremesh"][-1] == ("remesh.msh", "foreign.msh")
+    # It asks: "overwrite" is the popup's (opened and answered in one show(): the mock closes a
+    # popup between two).
+    clicks += ["save checkpoint##checkpointremesh", "overwrite"]
+    polyscope.show(2)
+    assert not clicks and b.message == "saved foreign.msh"
+    assert checkpoint.verified(str(tmp_path / "foreign"))["key"] == result["key"]
+    typing["##saveremesh"] = ""
+    polyscope.show(1)
+    assert "save" not in b.stage("remesh")
+
+
+def test_a_simulation_stage_has_a_frames_field_that_sets_save_frames(tmp_path, monkeypatch):
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("remesh", "isotropic_remeshing")
+    b.add_stage("sim", "polyfem_sim")
+    with pytest.raises(ValueError, match="only a simulation"):
+        b.set_frames("remesh", "f")
+    with pytest.raises(ValueError, match="run it first"):
+        b.save_frames("sim", "f")
+    # The simulation's result, without PolyFEM: a tet, and its one frame moved up by 0.5.
+    tet = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+           "vertex_attributes": {"displacement_1": np.tile([0.0, 0.0, 0.5], (4, 1))},
+           "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                     "attributes": {}}}}
+    b.pipeline.results["sim"] = {"outputs": {"mesh": tet}, "report": {"time": [0.1]},
+                                 "key": "result key", "source": "run", "log": None}
+
+    # Only the simulation has the field. None set, "write frames" writes into the hint's
+    # folder and sets it; typed, the field sets the folder; over frames the stage did not
+    # write, "write frames" asks; emptied, none.
+    shown = {}
+    typing, clicks = typed_and_clicked(monkeypatch, shown)
+    gui.run_window(b, "mock")
+    assert shown["##save_framessim"][-1] == ("sim_frames", "")
+    assert "##save_framesremesh" not in shown and "##saveremesh" in shown
+    clicks.append("write frames##framessim")
+    polyscope.show(1)
+    assert b.message == "saved sim_frames" and b.stage("sim")["save_frames"] == "sim_frames"
+    assert sorted(os.listdir(tmp_path / "sim_frames")) == ["sim.pvd", "sim_1.vtu",
+                                                           "sim_frames.json"]
+    typing["##save_framessim"] = "out/f"
+    polyscope.show(2)
+    assert b.stage("sim")["save_frames"] == "out/f"
+    assert shown["##save_framessim"][-1] == ("sim_frames", "out/f")
+    (tmp_path / "out" / "f").mkdir(parents=True)
+    (tmp_path / "out" / "f" / "sim.pvd").write_text("not this stage's")
+    clicks += ["write frames##framessim", "overwrite"]  # it asks, as the checkpoint's does
+    polyscope.show(2)
+    assert not clicks and b.message == "saved out/f"
+    assert 'file="sim_1.vtu"' in (tmp_path / "out" / "f" / "sim.pvd").read_text()
+    b.save(str(tmp_path / "p.json"))
+    assert Pipeline.load(str(tmp_path / "p.json")).stages[1]["save_frames"] == "out/f"
+    typing["##save_framessim"] = ""
+    polyscope.show(1)
+    assert "save_frames" not in b.stage("sim")
 
 
 def slow(b, name):

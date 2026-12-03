@@ -35,6 +35,13 @@ stem then hold its checkpoint. A file used for a stage was so written for that s
 has not changed since. A rerun need not give the same bits: with num_threads > 1 the scheduler's
 order varies; the cache keeps one valid run.
 
+A simulation stage (SIMULATIONS) may name a folder, "save_frames": its result's frames go there as
+a ParaView series (write_frames) once per result, whether the stage ran or came from memory, the
+cache or its save; a stage of another component naming one is refused. Neither `save` nor
+`save_frames` is in a key: setting one reruns nothing. Pipeline.load(path, skip) leaves out the
+stages calling a component of `skip`, and the stages reading them, before anything is checked: with
+skip=SIMULATIONS, a module built without PolyFEM runs a pipeline's meshing.
+
 While a component runs, the process's stdout and stderr -- where the C++ log goes -- are
 redirected into <cache>/<key>.log. A failed stage raises StageFailed, keeps its log, and the
 stages after it do not run. With `process` set, each component runs in a process of its own, the
@@ -79,6 +86,10 @@ POLYFEM = {"laplacian_smoothing": ("laplacian_smoothing", "smooth", {"output", "
            "minimum_separation": ("minimum_separation", "separate", {"output", "save_vtu"}),
            "polyfem_sim": ("polyfem_sim", "simulation", set())}
 POLYFEM_OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polyfem_ops")
+# The components that simulate, not mesh: what a headless run's --no-sim leaves out, and the only
+# stages that have frames (save_frames).
+SIMULATIONS = ("polyfem_sim",)
+FRAME = re.compile(r"displacement_(\d+)")  # a simulation's frame (polyfem_sim): its step
 
 
 def _in_process():
@@ -244,6 +255,18 @@ def _refs(value):
             yield from _refs(v)
 
 
+def _without(stages, components):
+    """`stages` without those calling one of `components` and those reading one of those,
+    directly or through others, by any reference (a mesh, a report value, an option): (the stages
+    kept, the names left out, in order)."""
+    out = []
+    for s in stages:
+        if s.get("component") in components or any(
+                r["from"] in out for r in _refs(s.get("options", {}))):
+            out.append(s["name"])
+    return [s for s in stages if s["name"] not in out], out
+
+
 def _replace(value, f):
     """`value` with every reference r replaced by f(r)."""
     if _is_ref(value):
@@ -281,6 +304,99 @@ def read_input(path):
     return {"V": np.array(V, dtype=float).reshape(-1, 3), "vertex_attributes": {},
             "cells": {"edge": {"connectivity": np.array(E, dtype=np.int64).reshape(-1, 2),
                                "attributes": {}}}}
+
+
+def _values(attribute):
+    """An attribute's values: a mesh dictionary's {"values": ...}, or the array itself, as
+    polyfem_sim returns its frames."""
+    return np.asarray(attribute["values"] if isinstance(attribute, dict) else attribute)
+
+
+def _frames_record(folder, name):
+    """The record write_frames() left in `folder` for the frames named `name`; None without one."""
+    try:
+        with open(os.path.join(folder, f"{name}_frames.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def frames_hold(folder, name, key):
+    """Whether `folder` holds the frames write_frames() wrote there as `name` for the result
+    `key`: its record names that key, and each file the record lists is there, of the size
+    written."""
+    rec = _frames_record(folder, name)
+    if rec is None or rec.get("key") != key:
+        return False
+    for file, size in rec.get("files", {}).items():
+        path = os.path.join(folder, file)
+        if not os.path.isfile(path) or os.path.getsize(path) != size:
+            return False
+    return True
+
+
+def write_frames(mesh, report, folder, name, key=None):
+    """A simulation's frames -- polyfem_sim's mesh at rest, a vertex attribute displacement_<step>
+    per step kept -- as a ParaView series in `folder`, made if missing: <name>_<step>.vtu per step,
+    its cells (tets, else the triangles of a 2D run) at the step's positions, with the point field
+    "displacement" (three columns) and a 0/1 cell field per label of the cells' tags (a body),
+    written by wildmeshing.write_mesh; <name>.pvd, each step at its time (report["time"], one per
+    step), else at its step. Then the record <name>_frames.json, `key` and each file's size, which
+    frames_hold() reads; the files the record it replaces listed and this one does not are removed.
+    Returns the .pvd's path."""
+    attributes = mesh.get("vertex_attributes") or {}
+    steps = sorted((int(m.group(1)), a) for a in attributes if (m := FRAME.fullmatch(a)))
+    if not steps:
+        raise ValueError(f"{name}: no frames to write (no vertex attribute displacement_<step>)")
+    cells = mesh["cells"]
+    kind = "tetrahedron" if len(cells.get("tetrahedron", {}).get("connectivity", [])) \
+        else "triangle"
+    block = cells[kind]
+    # The VTU writer takes no labels: a field per body, 1 on its cells.
+    tags = block.get("attributes", {}).get("tags")
+    fields = {}
+    if tags is not None:
+        member = np.asarray(tags["values"]) != 0
+        fields = {label: {"values": member[:, j].astype(np.int64)}
+                  for j, label in enumerate(tags["labels"])}
+    V = np.asarray(mesh["V"], dtype=float)
+    rest = np.zeros((len(V), 3))
+    rest[:, :V.shape[1]] = V
+    time = (report or {}).get("time")
+    if time is None or len(time) != len(steps):
+        time = [step for step, _ in steps]
+    os.makedirs(folder, exist_ok=True)
+    written = []
+    for (step, attribute), t in zip(steps, time):
+        U = _values(attributes[attribute]).astype(float).reshape(len(V), -1)
+        D = np.zeros((len(V), 3))  # the VTU writer refuses a two-column field: a 2D run's
+        D[:, :U.shape[1]] = U
+        file = f"{name}_{step}.vtu"
+        wildmeshing.write_mesh(os.path.join(folder, file), {
+            "V": rest + D, "vertex_attributes": {"displacement": {"values": D}},
+            "cells": {kind: {"connectivity": block["connectivity"], "attributes": fields}}})
+        written.append((float(t), file))
+    pvd = f"{name}.pvd"
+    with open(os.path.join(folder, pvd), "w") as f:
+        f.write('<?xml version="1.0"?>\n'
+                '<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">\n'
+                '  <Collection>\n')
+        for t, file in written:
+            f.write(f'    <DataSet timestep="{t!r}" group="" part="0" file="{file}"/>\n')
+        f.write("  </Collection>\n</VTKFile>\n")
+    files = [pvd] + [file for _, file in written]
+    old = _frames_record(folder, name) or {}
+    # The record last, replaced in one step, as a checkpoint's.
+    record = os.path.join(folder, f"{name}_frames.json")
+    with open(f"{record}.tmp", "w") as f:
+        json.dump({"key": key, "files": {file: os.path.getsize(os.path.join(folder, file))
+                                         for file in files}}, f, indent=1)
+    os.replace(f"{record}.tmp", record)
+    for file in sorted(set(old.get("files", {})) - set(files)):
+        path = os.path.join(folder, file)
+        if os.path.basename(file) == file and os.path.isfile(path):  # only what it wrote there
+            os.remove(path)
+    return os.path.join(folder, pvd)
 
 
 def _holds(stem, key):
@@ -339,6 +455,7 @@ class Pipeline:
         self.process = False
         self.child = None  # that process, while it runs
         self.stopping = False
+        self.skipped = []  # the stages load() left out (its `skip`), in order
         names = set()
         for name in self.inputs:
             check_name(name, names)
@@ -353,6 +470,9 @@ class Pipeline:
                     raise ValueError(f"stage {name}: {stage['component']} needs a wildmeshing "
                                      "built with WMTK_WITH_POLYFEM")
                 raise ValueError(f"stage {name}: unknown component {stage['component']}")
+            if "save_frames" in stage and stage["component"] not in SIMULATIONS:
+                raise ValueError(f"stage {name}: save_frames writes a simulation's frames, and "
+                                 f"{stage['component']} is not one ({', '.join(SIMULATIONS)})")
             for ref in _refs(stage.get("options", {})):
                 if ref["from"] not in names:
                     raise ValueError(f"stage {name}: {ref['from']} is not an input or a stage"
@@ -360,12 +480,18 @@ class Pipeline:
             names.add(name)
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, skip=()):
+        """The pipeline in the file `path`, without the stages calling a component of `skip` and
+        the stages reading them (_without): left out before anything is checked, so that a module
+        without one of those components runs the rest; their names are in `skipped`."""
         with open(path) as f:
             spec = json.load(f)
         root = os.path.dirname(os.path.abspath(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        return cls(spec["stages"], root, spec.get("cache", f"{stem}_cache"), spec.get("inputs"))
+        stages, skipped = _without(spec["stages"], skip)
+        pipeline = cls(stages, root, spec.get("cache", f"{stem}_cache"), spec.get("inputs"))
+        pipeline.skipped = skipped
+        return pipeline
 
     def _resolved(self, stage):
         """The stage's options with each option reference replaced by the value it names: that
@@ -400,10 +526,11 @@ class Pipeline:
         text = json.dumps(parts, sort_keys=True)
         return hashlib.sha256(text.encode()).hexdigest()
 
-    def _call(self, stage, key):
+    def _call(self, stage, key, on_start=None):
         """Run the stage's component on its references, its log into <cache>/<key>.log, and save
-        its checkpoint in the cache. Returns its outputs, its report and the seconds the run took
-        (wall time; with `process`, starting its process and passing the meshes included)."""
+        its checkpoint in the cache; on_start(name, log path) first. Returns its outputs, its
+        report and the seconds the run took (wall time; with `process`, starting its process and
+        passing the meshes included)."""
         meshes = {}
 
         def resolve(ref):
@@ -428,6 +555,8 @@ class Pipeline:
         options = _replace(resolved, resolve)
         os.makedirs(self.cache, exist_ok=True)
         log = os.path.join(self.cache, f"{key}.log")
+        if on_start is not None:
+            on_start(stage["name"], log)
         self.running = stage["name"], log
         start = time.monotonic()
         try:
@@ -488,9 +617,10 @@ class Pipeline:
         if child is not None:
             child.kill()
 
-    def _component(self, stage, key):
+    def _component(self, stage, key, on_start=None):
         """The result of a component stage: from the first of its cache entry and its save stem
-        saved for `key` whose files hash as saved, else from running it; both then hold it."""
+        saved for `key` whose files hash as saved, else from running it (_call, which calls
+        on_start); both then hold it."""
         stems = {"cache": os.path.join(self.cache, key)}
         if "save" in stage:
             stems["save"] = os.path.join(self.root, stage["save"])
@@ -507,7 +637,7 @@ class Pipeline:
                 result.update(key=key, source=source, log=f"{stem}.log")
                 break
         if result is None:
-            outputs, report, seconds = self._call(stage, key)
+            outputs, report, seconds = self._call(stage, key, on_start)
             origin = stems["cache"]
             result = {"outputs": outputs, "report": report, "key": key, "source": "run",
                       "log": f"{origin}.log", "seconds": seconds}
@@ -525,23 +655,43 @@ class Pipeline:
                                 component=rec["component"], options=rec["options"], **timed)
         return result
 
-    def run(self, until=None, on_stage=None):
+    def _frames(self, stage, result):
+        """The frames of a simulation stage's result in its save_frames folder (write_frames),
+        unless the folder holds them (frames_hold); result["frames"] is (the folder, whether they
+        were written now)."""
+        folder = os.path.join(self.root, stage["save_frames"])
+        wrote = not frames_hold(folder, stage["name"], result["key"])
+        if wrote:
+            try:
+                write_frames(result["outputs"]["mesh"], result["report"], folder, stage["name"],
+                             result["key"])
+            except Exception as e:
+                raise RuntimeError(f"stage {stage['name']}: frames not written to {folder}: "
+                                   f"{type(e).__name__}: {e}") from e
+        result["frames"] = folder, wrote
+
+    def run(self, until=None, on_stage=None, on_start=None):
         """Read the inputs, then run the stages in order, through the stage named `until` (all
         without), and return {name: {"outputs", "report", "key", "source", "log"}} for each input
         and stage: source is memory, file, cache, save or run, log the path of the stage's log
         (None for an input); a stage also has "seconds", the wall time its run took (_call),
         kept in its checkpoint record -- except one read from a checkpoint saved before the time
-        was recorded. on_stage(name, result) is called after each."""
+        was recorded -- and a stage with save_frames "frames" (_frames), its frames written once
+        its result is kept. on_start(name, log path) is called when a stage's component starts,
+        on_stage(name, result) after each input and stage."""
         keys = {}
         self.stopping = False
 
-        def done(name, key, fresh, saved=lambda: True):
+        def done(name, key, fresh, saved=lambda: True, after=None):
             # The result in memory while its key is unchanged and its save stem holds it (one
-            # set since it was made does not), else fresh().
+            # set since it was made does not), else fresh(); then after(result).
             old = self.results.get(name)
             result = {**old, "source": "memory"} \
                 if old is not None and old["key"] == key and saved() else fresh()
+            result.pop("frames", None)  # of this run only
             self.results[name] = result
+            if after is not None:
+                after(result)
             if on_stage:
                 on_stage(name, result)
 
@@ -556,8 +706,9 @@ class Pipeline:
             if self.stopping:
                 raise StageStopped(name)
             key = keys[name] = self._key(stage, keys)
-            done(name, key, lambda: self._component(stage, key), lambda: "save" not in stage
-                 or _holds(os.path.join(self.root, stage["save"]), key))
+            done(name, key, lambda: self._component(stage, key, on_start), lambda: "save" not in
+                 stage or _holds(os.path.join(self.root, stage["save"]), key),
+                 (lambda r: self._frames(stage, r)) if "save_frames" in stage else None)
             if name == until:
                 break
         return {name: self.results[name] for name in keys}

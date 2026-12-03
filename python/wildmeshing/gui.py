@@ -3,6 +3,14 @@ and view each stage's result, in one polyscope window -- over wildmeshing.pipeli
 file, its stage keys and cache) and wildmeshing.viewer (the view of each stage).
 
     python -m wildmeshing.gui [<pipeline.json>]
+    python -m wildmeshing.gui <pipeline.json> --headless [--no-sim]
+
+With --headless there is no window, and polyscope is not imported: the pipeline file runs once,
+start to finish, as "run all" runs it -- each component in a process of its own, each stage from
+the cache while it holds the stage's key, so a stage the window ran is not run again, and the
+window takes what a headless run ran from the cache -- printing each stage's log path as it
+starts (run_headless); the exit status is 0 once every stage succeeded. --no-sim, with
+--headless only, leaves out the simulation stages (polyfem_sim) and the stages that read them.
 
 The "pipeline" window lists the inputs first, a table: name (editable; every reference follows a
 rename), file path ("..." for the system's file dialog; a 2D polyline .txt is read as its
@@ -42,9 +50,15 @@ the stage's input does not have; a stage naming its inputs (simwild, tetwild, tr
 the options set are written to the pipeline; "other
 options", folded, lists the others -- a filter, each with its default, its doc as its tooltip,
 "+" to set it; EXPERIMENTAL_ and DEBUG_ ones in a group of their own. "ref" turns a value into a
-reference to an earlier stage's output mesh, report value or option. "save checkpoint" on a
-stage writes the result it shows, then and there, to the .msh named beside it (the stage's name
-at first), asking before it overwrites one; the pipeline file is not changed. "run", "log", "^",
+reference to an earlier stage's output mesh, report value or option. Below a stage's options,
+its checkpoint: its "save" (wildmeshing.pipeline), a .msh relative to the pipeline file that each
+run writes the stage's result to -- set once typed (Enter, or a click elsewhere), none once
+emptied, the stage's name its hint -- and "save checkpoint", which writes the result shown there
+then and there (to the hint's path when none is set, which it then sets), asking before it
+overwrites a file holding another result. A simulation stage (polyfem_sim) has its frames below
+it, alike: its "save_frames", a folder that each run writes the result's frames to as a ParaView
+series (pipeline.write_frames), and "write frames". Neither reruns anything: no key holds
+them. "run", "log", "^",
 "v" and "x" (remove) sit on a stage's line, folded or not. "run" runs the pipeline through that
 stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
@@ -67,6 +81,8 @@ and the window stays.
 
 Needs polyscope (pip install -e ".[viewer]").
 """
+import argparse
+import collections
 import copy
 import functools
 import hashlib
@@ -86,8 +102,9 @@ import wildmeshing as wm
 
 from . import checkpoint
 from . import viewer as _viewer
-from .pipeline import (OPTIONS, Pipeline, StageFailed, StageStopped, _is_ref, _refs, _replace,
-                       check_name, components, read_input, spec)
+from .pipeline import (OPTIONS, SIMULATIONS, Pipeline, StageFailed, StageStopped, _holds, _is_ref,
+                       _refs, _replace, check_name, components, frames_hold, read_input, spec,
+                       write_frames)
 
 ZERO = {"bool": False, "int": 0, "float": 0.0, "string": "", "list": [], "object": {}}
 SCALARS = ("bool", "int", "float", "string")
@@ -464,7 +481,8 @@ class Gui:
         self.thread = None
         self.message = ""
         self.log_stage = None
-        self.checkpoints = {}  # stage -> the .msh its "save checkpoint" field names
+        # stage -> the text its checkpoint field holds while typed in; its frames field's
+        self.checkpoints, self.frame_folders = {}, {}
         # input -> its gizmo's state (place()): "layers" moved with it, "T" their transform as
         # last set, "S" the view's world from the input's frame, "C" the layers' own placement
         # about their centre, "dim", "moved" since written, "target" the one input_transform
@@ -713,19 +731,35 @@ class Gui:
         stem = os.path.join(self.pipeline.root, path)
         return stem[:-len(".msh")] if stem.endswith(".msh") else stem
 
-    def taken(self, path):
-        """Whether save_checkpoint(_, `path`) would overwrite a checkpoint or a mesh."""
+    def taken(self, path, name=None):
+        """Whether save_checkpoint(name, `path`) would overwrite a checkpoint or a mesh: one there
+        that does not hold the stage `name`'s result as shown (as a run writes its `save`)."""
+        result = self.pipeline.results.get(name)
+        if result is not None and _holds(self._stem(path), result["key"]):
+            return False
         return any(os.path.exists(self._stem(path) + s) for s in (".msh", ".json"))
+
+    def set_save(self, name, path):
+        """Set the stage's `save` (wildmeshing.pipeline), the checkpoint each run writes its result
+        to: `path`, a .msh relative to the pipeline's folder, as its stem; "" for none. Not an
+        edit: no key holds it, so nothing reruns."""
+        path = path.strip()
+        stage = self.stage(name)
+        if path:
+            stage["save"] = path[:-len(".msh")] if path.endswith(".msh") else path
+        else:
+            stage.pop("save", None)
 
     def save_checkpoint(self, name, path, overwrite=False):
         """Write the stage's result, the one shown, as the checkpoint at `path` -- a .msh
         relative to the pipeline's folder, and the files wildmeshing.checkpoint writes beside
-        it -- with the record of its cache entry. The pipeline file is not changed. ValueError
-        without a result, or where taken() unless `overwrite`."""
+        it -- with the record of its cache entry; then make `path` the stage's `save` (set_save),
+        which the pipeline file keeps once saved and each run writes. ValueError without a result,
+        or where taken() unless `overwrite`."""
         result = self.pipeline.results.get(name)
         if result is None:
             raise ValueError(f"{name} has no result yet: run it first")
-        if not overwrite and self.taken(path):
+        if not overwrite and self.taken(path, name):
             raise ValueError(f"{path} is already there: not saved")
         rec = checkpoint.record(os.path.join(self.pipeline.cache, result["key"]))
         log = None
@@ -734,6 +768,45 @@ class Gui:
                 log = f.read()
         checkpoint.save(result["outputs"], self._stem(path), result["report"], log,
                         key=result["key"], component=rec["component"], options=rec["options"])
+        self.set_save(name, path)
+
+    def set_frames(self, name, folder):
+        """Set the simulation stage's save_frames: `folder`, relative to the pipeline's folder,
+        where each run writes its result's frames as a ParaView series (pipeline.write_frames);
+        "" for none. Not an edit: no key holds it. ValueError for a stage that does not
+        simulate."""
+        stage = self.stage(name)
+        if stage["component"] not in SIMULATIONS:
+            raise ValueError(f"{name}: only a simulation ({', '.join(SIMULATIONS)}) has frames")
+        folder = folder.strip()
+        if folder:
+            stage["save_frames"] = folder
+        else:
+            stage.pop("save_frames", None)
+
+    def frames_taken(self, name, folder):
+        """Whether save_frames(name, `folder`) would overwrite frames this stage did not write
+        there: its .pvd without the record write_frames() leaves beside it."""
+        path = os.path.join(self.pipeline.root, folder)
+        return os.path.exists(os.path.join(path, f"{name}.pvd")) \
+            and not os.path.exists(os.path.join(path, f"{name}_frames.json"))
+
+    def save_frames(self, name, folder, overwrite=False):
+        """Write the frames of the simulation stage's result, the one shown, into `folder`
+        (relative to the pipeline's folder) as a ParaView series, unless they are there
+        (pipeline.write_frames, frames_hold); then make `folder` its save_frames (set_frames).
+        ValueError without a result, or where frames_taken() unless `overwrite`."""
+        if self.stage(name)["component"] not in SIMULATIONS:
+            raise ValueError(f"{name}: only a simulation ({', '.join(SIMULATIONS)}) has frames")
+        result = self.pipeline.results.get(name)
+        if result is None:
+            raise ValueError(f"{name} has no result yet: run it first")
+        if not overwrite and self.frames_taken(name, folder):
+            raise ValueError(f"{folder} has frames of {name} this stage did not write: not saved")
+        path = os.path.join(self.pipeline.root, folder)
+        if not frames_hold(path, name, result["key"]):
+            write_frames(result["outputs"]["mesh"], result["report"], path, name, result["key"])
+        self.set_frames(name, folder)
 
     def _per_input(self, name):
         """The per-input options the stage sets as lists (not references), in its order."""
@@ -958,6 +1031,8 @@ class Gui:
                 return
             if kind == "done":
                 self.status[name], self.logs[name] = value["source"], value["log"]
+                if value.get("frames", (None, False))[1]:
+                    self.message = f"{name}: frames written to {value['frames'][0]}"
                 if self.viewer is not None and self.viewed.get(name) != value["key"]:
                     # A stage run anew is shown alone, if it has a mesh to show (a tracking run
                     # has none); one unchanged keeps its view.
@@ -1766,7 +1841,7 @@ class Gui:
         try:
             save(path, overwrite)
             self.message = f"saved {path}"
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RuntimeError) as e:  # RuntimeError: a mesh writer's
             self.message = str(e)
 
     def _overwrite(self, popup, text):
@@ -1910,28 +1985,98 @@ class Gui:
             return
         if not removed:
             self._options(stage)
-            psim.PushItemWidth(max(psim.CalcItemWidth() - self._button_width("save checkpoint"),
-                                   psim.GetFrameHeight()))
-            _, path = psim.InputText(f"##checkpoint{name}",
-                                     self.checkpoints.get(name, f"{name}.msh"))
-            psim.PopItemWidth()
-            self.checkpoints[name] = path
-            save = functools.partial(self.save_checkpoint, name)
-            psim.SameLine()
-            psim.BeginDisabled(name not in self.pipeline.results)
-            if psim.Button(f"save checkpoint##checkpoint{name}"):
-                if self.taken(path):
-                    psim.OpenPopup("overwrite?##checkpoint")
-                else:
-                    self._write(save, path, False)
-            if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
-                psim.SetTooltip("Write the result this stage shows to this .msh, relative to the\n"
-                                "pipeline file, and beside it its record (.json), its other\n"
-                                "meshes and its log. The pipeline file is not changed.")
-            psim.EndDisabled()
-            if self._overwrite("overwrite?##checkpoint", f"{path} is already there."):
-                self._write(save, path, True)
+            self._save_row(stage)
+            if stage["component"] in SIMULATIONS:
+                self._frames_row(stage)
         psim.TreePop()
+
+    def _path_row(self, stage, field, typed, hint, tip):
+        """A field holding the stage's path `field` ("save", "save_frames"): what is typed, kept
+        in `typed` while typed in; the stage's own value otherwise, `hint` greyed while it has
+        none. Returns what is typed once the field lets go of it (Enter, or a click elsewhere),
+        else None."""
+        psim = self.psim
+        name = stage["name"]
+        own = stage.get(field, "")
+        if field == "save" and own:
+            own += ".msh"
+        _, typed[name] = psim.InputTextWithHint(f"##{field}{name}", hint, typed.get(name, own))
+        done = typed.pop(name) if psim.IsItemDeactivatedAfterEdit() else None
+        if not psim.IsItemActive():
+            typed.pop(name, None)  # the stage's own value again
+        if psim.IsItemHovered():
+            psim.SetTooltip(tip)
+        return done
+
+    def _save_row(self, stage):
+        """The stage's checkpoint: its `save` as a .msh path (set_save once typed; emptied, none),
+        the stage's name as the hint; beside it "save checkpoint", which writes the result shown
+        to it now (save_checkpoint) -- to the hint's path when none is set, which it then sets --
+        asking before it overwrites a file that holds another result (taken)."""
+        psim = self.psim
+        name = stage["name"]
+        hint = f"{name}.msh"
+        psim.PushItemWidth(max(psim.CalcItemWidth() - self._button_width("save checkpoint"),
+                               psim.GetFrameHeight()))
+        typed = self._path_row(
+            stage, "save", self.checkpoints, hint,
+            "This stage's checkpoint (its \"save\" in the pipeline file): each run writes the\n"
+            "stage's result to this .msh, relative to the pipeline file. Empty: none.")
+        psim.PopItemWidth()
+        if typed is not None:
+            self.set_save(name, typed)
+        path = stage["save"] + ".msh" if "save" in stage else hint
+        save = functools.partial(self.save_checkpoint, name)
+        psim.SameLine()
+        psim.BeginDisabled(name not in self.pipeline.results)
+        if psim.Button(f"save checkpoint##checkpoint{name}"):
+            if self.taken(path, name):
+                psim.OpenPopup("overwrite?##checkpoint")
+            else:
+                self._write(save, path, False)
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("Write the result this stage shows to this .msh now, and beside it\n"
+                            "its record (.json), its other meshes and its log; the field keeps\n"
+                            "the path, and each run writes the stage's result there.")
+        psim.EndDisabled()
+        if self._overwrite("overwrite?##checkpoint", f"{path} is already there."):
+            self._write(save, path, True)
+
+    def _frames_row(self, stage):
+        """A simulation stage's frames: its save_frames folder (set_frames once typed; emptied,
+        none), <name>_frames as the hint; beside it "write frames", which writes the frames of the
+        result shown there now (save_frames) -- into the hint's folder when none is set, which it
+        then sets -- asking before it overwrites frames the stage did not write (frames_taken)."""
+        psim = self.psim
+        name = stage["name"]
+        hint = f"{name}_frames"
+        psim.PushItemWidth(max(psim.CalcItemWidth() - self._button_width("write frames"),
+                               psim.GetFrameHeight()))
+        typed = self._path_row(
+            stage, "save_frames", self.frame_folders, hint,
+            "This simulation's ParaView frames (its \"save_frames\" in the pipeline file): each\n"
+            "run writes the result's frames to this folder, relative to the pipeline file, as\n"
+            f"{name}.pvd and a {name}_<step>.vtu per step. Empty: none.")
+        psim.PopItemWidth()
+        if typed is not None:
+            self._try(self.set_frames, name, typed)
+        folder = stage.get("save_frames", hint)
+        save = functools.partial(self.save_frames, name)
+        psim.SameLine()
+        psim.BeginDisabled(name not in self.pipeline.results)
+        if psim.Button(f"write frames##frames{name}"):
+            if self.frames_taken(name, folder):
+                psim.OpenPopup("overwrite?##frames")
+            else:
+                self._write(save, folder, False)
+        if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
+            psim.SetTooltip("Write the frames of the result this stage shows to this folder now,\n"
+                            "as a ParaView series; the field keeps the folder, and each run\n"
+                            "writes the stage's frames there.")
+        psim.EndDisabled()
+        if self._overwrite("overwrite?##frames", f"{folder} has frames of {name} this stage did "
+                                                 "not write."):
+            self._write(save, folder, True)
 
     def _add(self):
         """The row adding a stage: its component, its name (<n>_<component> until typed over),
@@ -2137,13 +2282,101 @@ def run_window(gui, screenshots=None):
     ps.show(3 if mode == "mock" else None)
 
 
+def run_headless(path, no_sim=False):
+    """Run the pipeline file `path` once, start to finish, as the window's "run all" does -- each
+    component in a process of its own, a stage from the cache while its key is there -- without a
+    window; polyscope is not imported. `no_sim`: without the simulation stages (SIMULATIONS) and
+    the stages reading them (Pipeline.load's skip). Prints the stages left out; a stage's log
+    path when its component starts, then how long it took; for a stage taken from a checkpoint,
+    the source and its log path; the folder a simulation's frames went to (save_frames); a
+    failure, its cause and its log. Returns the exit status: 0 once every stage it ran
+    succeeded, 1 otherwise, 130 when interrupted."""
+    def say(text):
+        print(text, flush=True)
+    try:
+        p = Pipeline.load(path, skip=SIMULATIONS if no_sim else ())
+        with open(path) as f:
+            listed = json.load(f)["stages"]
+    except Exception as e:  # a missing file, a bad pipeline
+        say(f"{path}: {type(e).__name__}: {e}")
+        return 1
+    p.process = True  # as the window: a crash fails only its stage
+    number = {s["name"]: i + 1 for i, s in enumerate(listed)}
+    component = {s["name"]: s["component"] for s in listed}
+
+    def label(name):
+        return f"{number[name]}. {name} ({component[name]})"
+    say(f"pipeline {os.path.abspath(path)}, cache {p.cache}")
+    for name in p.skipped:
+        say(f"{label(name)}: skipped (--no-sim)")
+    sources = collections.Counter()
+
+    def started(name, log):
+        say(f"{label(name)}: running, log {log}")
+
+    def finished(name, result):
+        if name in p.inputs:
+            return
+        sources[result["source"]] += 1
+        if result["source"] == "run":
+            say(f"{label(name)}: done in {_duration(result['seconds'])}")
+        else:
+            say(f"{label(name)}: from the {result['source']}, log {result['log']}")
+        if "frames" in result:
+            folder, wrote = result["frames"]
+            say(f"{label(name)}: frames {'written to' if wrote else 'already in'} {folder}")
+    try:
+        p.run(on_stage=finished, on_start=started)
+    except StageFailed as e:
+        cause = f": {type(e.__cause__).__name__}: {e.__cause__}" if e.__cause__ else ""
+        say(f"{label(e.stage)}: FAILED{cause}")
+        say(f"{label(e.stage)}: log {e.log}")
+        return 1
+    except KeyboardInterrupt:
+        p.stop()  # its component's process too
+        say("interrupted")
+        return 130
+    except Exception as e:  # an input missing, a reference to nothing, frames not written
+        say(f"{type(e).__name__}: {e}")
+        return 1
+    counts = [f"{sources[s]} {what}" for s, what in (("run", "run"), ("cache", "from the cache"),
+                                                       ("save", "from their save")) if sources[s]]
+    counts += [f"{len(p.skipped)} skipped"] * bool(p.skipped)
+    say("done: " + (", ".join(counts) or "no stages"))
+    return 0
+
+
 def main(argv):
-    if argv and os.path.exists(argv[0]):
-        gui = Gui(Pipeline.load(argv[0]), argv[0])
+    """python -m wildmeshing.gui [<pipeline.json>] [--headless [--no-sim]]: the window on the
+    pipeline file -- a new one when there is none -- or, with --headless, its run
+    (run_headless). Returns the exit status."""
+    parser = argparse.ArgumentParser(
+        prog="python -m wildmeshing.gui",
+        description="Build, run and view a pipeline in a window; or, with --headless, run it once "
+                    "without one.")
+    parser.add_argument("pipeline", nargs="?",
+                        help="the pipeline file (.json); the window starts a new one when there is "
+                             "none")
+    parser.add_argument("--headless", action="store_true",
+                        help="run the pipeline once, start to finish, without a window, each stage "
+                             "from the cache while it holds the stage's key")
+    parser.add_argument("--no-sim", action="store_true",
+                        help="with --headless: leave out the simulation stages (polyfem_sim) and "
+                             "the stages that read them")
+    args = parser.parse_args(argv)
+    if args.no_sim and not args.headless:
+        parser.error("--no-sim runs only with --headless")
+    if args.headless:
+        if args.pipeline is None:
+            parser.error("--headless needs a pipeline file")
+        return run_headless(args.pipeline, args.no_sim)
+    if args.pipeline and os.path.exists(args.pipeline):
+        gui = Gui(Pipeline.load(args.pipeline), args.pipeline)
     else:
-        gui = Gui(Pipeline([], os.getcwd()), argv[0] if argv else None)
+        gui = Gui(Pipeline([], os.getcwd()), args.pipeline)
     run_window(gui)
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.exit(main(sys.argv[1:]))
