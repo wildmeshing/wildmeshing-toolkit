@@ -381,7 +381,7 @@ def _duration(seconds):
 
 
 # The remesh passes an offset run reports (each true when it ran), in the order they run.
-REMESH_PASSES = ("remesh_pass_before_growth", "remesh_pass_after_growth", "remesh_pass_post_optim")
+REMESH_PASSES = ("remesh_pass_before_growth", "remesh_pass_after_growth")
 
 
 def _run_notes(report):

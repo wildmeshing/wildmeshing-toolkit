@@ -757,9 +757,9 @@ def test_the_run_column_reads_what_an_offset_run_did_from_its_report():
     assert gui._run_notes({"loop_turns": 9, "converged": True}) == "9 turns, converged"
     assert gui._run_notes({
         "loop_turns": 4, "converged": False, "remesh_pass_before_growth": False,
-        "remesh_pass_after_growth": True, "remesh_pass_post_optim": True}) == (
-        "4 turns, not converged | remesh passes: after growth, post optim")
-    assert gui._run_notes({"loop_turns": 2, "remesh_pass_post_optim": False}) == (
+        "remesh_pass_after_growth": True}) == (
+        "4 turns, not converged | remesh passes: after growth")
+    assert gui._run_notes({"loop_turns": 2, "remesh_pass_after_growth": False}) == (
         "2 turns | remesh passes: none")
 
 

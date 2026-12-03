@@ -1627,10 +1627,9 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
         edge_label_capture(tids, m_edge_label_collapse.local(), v1_id, v2_id);
     }
     // The energy rule's before-half (see CollapseVolume): the sum of tet_energy() over v1's ring,
-    // the cells the collapse changes, and v2's other cells, which it does not. Not in coarsening,
-    // where the engine skips its own collapse rule as well, and not under TetWild's rules
-    // (m_op_rules), where the engine's collapse_quality_allowed() decides.
-    if (!m_coarsen_mode && !tetwild_rules()) {
+    // the cells the collapse changes, and v2's other cells, which it does not. Not under TetWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides.
+    if (!tetwild_rules()) {
         std::vector<size_t> ring1 = get_one_ring_tids_for_vertex(v1_id);
         CollapseVolume& cv = m_collapse_volume.local();
         // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): the new
@@ -1744,10 +1743,7 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     // to be counted under -- CollapseReject lives in the engine, which this does not change, and
     // its app_ops_guard is a before-hook reason, so the [ops accounting] line would report the
     // refusals unattributed. Refused here, the base counts after_connectivity and rolls back.
-    //
-    // Not in coarsening, where the engine skips its own collapse rule as well and judges the
-    // region after re-smoothing.
-    if (!m_coarsen_mode && !tetwild_rules()) {
+    if (!tetwild_rules()) {
         const CollapseVolume& cv = m_collapse_volume.local();
         double after = 0.;
         for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
@@ -1762,20 +1758,6 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
         }
         if (!(after <= cv.before)) { // a NaN refuses
             ++m_volume_reject_collapse;
-            return false;
-        }
-    }
-    // THE COARSENING GUARD: coarsening keeps an absolute bar, because it runs after the loop and
-    // trades elements for nothing but the promise that the result is still good. Every front face
-    // through the survivor needs its two cells under stop_energy and its stencil's RMS error
-    // within front_conv (face_criterion_rel() <= 1). As in 2D.
-    if (m_coarsen_mode && m_offset_potential) {
-        double after = 0.;
-        for (const Tuple& f : offset_surface_faces_live_at(v2_id)) {
-            after = std::max(after, face_criterion_rel(f));
-        }
-        if (after > 1.0) {
-            ++iter_cnt_collapse_offset_reject;
             return false;
         }
     }
@@ -4149,36 +4131,6 @@ TopoOffsetTetMesh::DistanceSplit TopoOffsetTetMesh::distance_deviation_split() c
     }
     s.avg_reachable = (s.n_reachable > 0) ? sum_reachable / s.n_reachable : 0.;
     return s;
-}
-
-double TopoOffsetTetMesh::cell_quality_rel(const size_t tid) const
-{
-    // cell_quality stores AMIPS^3 and stop_energy is a bar on AMIPS, so the cube root is not
-    // optional.
-    return std::cbrt(cell_quality(tid)) / std::max(m_params.stop_energy, 1e-16);
-}
-
-double TopoOffsetTetMesh::amips_rel_at_face(const Tuple& f) const
-{
-    double q = cell_quality_rel(f.tid(*this));
-    if (const auto opp = f.switch_tetrahedron(*this)) {
-        q = std::max(q, cell_quality_rel(opp->tid(*this)));
-    }
-    return q;
-}
-
-double TopoOffsetTetMesh::face_criterion_rel(const Tuple& f) const
-{
-    // The max of the face's AMIPS over stop_energy and, on a live offset face, the root of its
-    // face_offset_term() -- the loop's own face measure, in units of the bar. Sorted corners, as
-    // tet_energy() reads the term. An unmeasurable face fails.
-    const double score = amips_rel_at_face(f);
-    if (!face_is_offset_surface_live(f)) return score;
-    std::array<size_t, 3> v = get_face_vids(f);
-    std::sort(v.begin(), v.end());
-    const double term = face_offset_term(v[0], v[1], v[2]);
-    if (!(term >= 0.)) return std::numeric_limits<double>::infinity();
-    return std::max(score, std::sqrt(term));
 }
 
 size_t TopoOffsetTetMesh::refine_sizing_around_worst(const double max_metric)
@@ -8155,7 +8107,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
     // with the front placed by the offset objective inside the smoothing passes. No envelope
     // holds the front in the loop, neither the operations nor the smoothing; only a TetWild pass
     // holds it to one (build_offset_envelope()).
-    const int a_iters = std::max(1, m_offset_params.max_iterations);
     check_no_vertex_on_both_surfaces("construction");
     audit_surface_containment("construction");
     m_unreachable_cells = 0;
@@ -8344,10 +8295,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
                            const double bar) {
         m_energy_verdict = ec;
         m_converged = true;
-        // Provisional: the final pass below overwrites both when it runs. The verdict at the
-        // end of optimize_offset() requires this AND the front's.
-        m_quality_max_amips = amips;
-        m_quality_converged = amips < bar;
         {
             logger().info(
                 "The front is resolved after {} iteration(s): the turn settled and no front "
@@ -8360,38 +8307,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
                 ec.max_vertex / ec.bar,
                 amips,
                 bar);
-        }
-        if (amips >= bar && !m_offset_params.remesh_pass_post_optim) {
-            // remesh_pass_post_optim false: no final pass; the quality half of the verdict stays
-            // the loop's own (m_quality_*, set above).
-            logger().info(
-                "======== final pass not run (remesh_pass_post_optim false): max AMIPS {:.6g} >= "
-                "stop_energy {} ========",
-                amips,
-                m_params.stop_energy);
-        } else if (amips >= bar) {
-            m_remesh_pass_post_optim_ran = true;
-            logger().info(
-                "======== final pass, TetWild with the front held in its envelope: max AMIPS "
-                "{:.6g} >= stop_energy {} "
-                "========",
-                amips,
-                m_params.stop_energy);
-            m_round = turns + 1;
-            const double final_amips = tetwild_pass("final pass", a_iters);
-            m_quality_max_amips = final_amips;
-            m_quality_converged = final_amips < m_params.stop_energy;
-            logger().log(
-                m_quality_converged ? spdlog::level::info : spdlog::level::warn,
-                "\t[final pass] max element quality {:.4} (stop {:.4}) -> {}",
-                final_amips,
-                optimization_stop_metric(),
-                m_quality_converged ? "ok" : "STILL OVER: the run does not converge");
-            // Under DEBUG_remote_output the "final" frame at the end of optimize_offset() is
-            // this mesh.
-            if (m_offset_params.debug_output && !remote_frames()) {
-                write_optimization_debug_output(fmt::format("end_{}F", turns + 1));
-            }
         }
     };
     // The exit test at entry (Uday 2026-11-23): before any of the loop's work, the test every
@@ -8546,8 +8461,8 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
             write_optimization_debug_output(fmt::format("end_{}S", it + 1));
         }
         // Termination: the settle exit (settled, no front face more than front_conv from the
-        // level set) -- then quality with the front held in its envelope (below). The loop exits
-        // on the FIRST turn that meets it; the energy criterion's measures are diagnostics.
+        // level set). The loop exits on the FIRST turn that meets it; the energy criterion's
+        // measures are diagnostics.
         bool resolved = settle_exit;
         resolved = hold_for_folds(it + 1, resolved);
         if (resolved) {
@@ -8577,9 +8492,6 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its)
     if (remote_frames()) {
         write_debug_frame(fmt::format("{}r{}F_start", m_frame_prefix, m_round));
     }
-    // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs with coarsen_pass, at
-    // the end of every TetWild pass; collapse_after_connectivity()'s coarsening guard judges its
-    // collapses.
     mesh_improvement(max_its);
     logger().info(
         "\t[split order] {}: waited {} | committed off the longest edge {}",
@@ -8614,8 +8526,8 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
     // The offset surface's envelope in this pass only, by `front_envelope`: "half_traced_distance",
     // half the distance the march traced it to (m_construction_distance; nothing marched:
     // envelope_size); every other tracked surface keeps m_envelope (envelope_size).
-    // "envelope_size" / "front_conv": the front held in envelope_size, as the final pass holds it,
-    // or in front_conv, the exit test's bar; for label_growth, whose front is exact when the pass
+    // "envelope_size" / "front_conv": the front held in envelope_size, or in front_conv, the exit
+    // test's bar; for label_growth, whose front is exact when the pass
     // after it starts (remesh_pass_after_growth_envelope). MEASURED
     // (double_sphere, tag_0 in to 0.1, tag_1 held): held to half the traced distance (11-13
     // front_conv), the pass left 93 of 395 front vertices over front_conv; in envelope_size, 8 of
@@ -8623,7 +8535,7 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
     // the march without growth take half the traced distance by default.
     // ONE skip rule for every remesh pass, whatever its envelope (2026-12; until then
     // "half_traced_distance" always ran): it runs only when the max AMIPS is at or over
-    // stop_energy, as the final pass.
+    // stop_energy.
     m_construction_envelope_name = front_envelope;
     m_construction_envelope_eps =
         front_envelope == "front_conv" ? m_offset_params.front_conv
@@ -8634,7 +8546,7 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
     if (!(amips0 >= m_params.stop_energy)) {
         logger().info(
             "======== [optimize construction] not run: max AMIPS {:.6g} < stop_energy {} "
-            "(front envelope \"{}\"; the final pass's condition) ========",
+            "(front envelope \"{}\") ========",
             amips0,
             m_params.stop_energy,
             front_envelope);
@@ -9242,14 +9154,12 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     log_smooth_trace();
     logger().info(
         "splits = {} (offset-edge: {} offered -> {} accepted)  |  collapses = {} ({} removed an "
-        "offset vertex, {} refused by the offset criterion)  |  swaps = {} ({} refused by the "
-        "offset criterion)",
+        "offset vertex)  |  swaps = {} ({} refused by the offset criterion)",
         iter_cnt_split.load(),
         iter_cnt_split_offset_before.load(),
         iter_cnt_split_offset.load(),
         iter_cnt_collapse.load(),
         iter_cnt_collapse_offset_removed.load(),
-        iter_cnt_collapse_offset_reject.load(),
         iter_cnt_swap.load(),
         iter_cnt_swap_offset_reject.load());
 
@@ -9296,33 +9206,18 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     log_worst_dist_vertex();
 
     bool front_ok = false;
-    std::string quality; // quoted again by throw_on_nonconvergence below
-    // The quality half of the verdict is judged only once the front is resolved: the loop sets
-    // m_quality_* at convergence or after the final pass. A run that ends with the front
-    // unresolved never judged it, and printing the defaults read "final quality ok: max AMIPS 0"
-    // on every run stopped at max_rounds (the slot model at 7 turns, 2026-10-06).
-    const auto quality_fact = [&](const bool judged) {
-        return judged ? fmt::format(
-                            "final quality {}: max AMIPS {:.4} vs stop_energy {}",
-                            m_quality_converged ? "ok" : "OVER",
-                            m_quality_max_amips,
-                            m_params.stop_energy)
-                      : fmt::format(
-                            "final quality not judged (the front is not resolved): max AMIPS "
-                            "{:.4} now vs stop_energy {}",
-                            std::get<0>(optimization_quality_stats()),
-                            m_params.stop_energy);
-    };
+    // Element quality is not part of the verdict: a diagnostic, quoted on the verdict line.
+    const std::string quality = fmt::format(
+        "max AMIPS {:.4} (diagnostic; stop_energy {})",
+        std::get<0>(optimization_quality_stats()),
+        m_params.stop_energy);
     {
         // Measured at convergence when the loop converged (see m_energy_verdict), else now.
         const EnergyCriterion ec = m_energy_verdict ? *m_energy_verdict : energy_criterion();
-        // Two criteria, both required: the front resolved -- the loop's settle exit, the one place
-        // that sets m_energy_verdict -- and the final quality under stop_energy (the finishing
-        // pass's verdict; see m_quality_converged). The criterion's measures are diagnostics and
-        // decide nothing.
+        // One criterion: the front resolved -- the loop's settle exit, the one place that sets
+        // m_energy_verdict. The criterion's measures are diagnostics and decide nothing.
         front_ok = m_energy_verdict.has_value();
-        m_converged = front_ok && m_quality_converged;
-        quality = quality_fact(front_ok);
+        m_converged = front_ok;
         {
             logger().info(
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
@@ -9342,8 +9237,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 "the bar (avg {:.4}x), {} | vertices to resolve {} (at the sizing floor {}) | "
                 "front_conv {:.4} || {}",
                 m_converged ? "Converged" : "Optimization did not converge",
-                m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
-                                 : "",
+                m_energy_verdict ? " (front measured at convergence)" : "",
                 front_ok ? "resolved" : "NOT resolved",
                 ec.ring_name(),
                 ec.n_rings,
@@ -9373,7 +9267,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // Offset faces turned from the field, checked UNCONDITIONALLY -- a defect in the delivered
     // mesh, not a debug curiosity, so it is reported whether or not debug_output wrote the
     // per-face field. Run here, at the end of optimize_offset, so it describes the mesh the
-    // driver is about to write: after the finishing pass, not at the loop's verdict. Reported for
+    // driver is about to write. Reported for
     // a run that did not converge too. A face is turned when its normal, out of the band, is more
     // than foldover_angle from the field's normal (front_face_turned()).
     {
@@ -9403,9 +9297,8 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     if (!m_converged && m_offset_params.throw_on_nonconvergence) {
         log_and_throw_error(
             "Optimization did not converge and throw_on_nonconvergence is set: front {} (the "
-            "loop's settle exit), {}. Ran {} of {} iterations; see the warnings above.",
+            "loop's settle exit). Ran {} of {} iterations; see the warnings above.",
             front_ok ? "resolved" : "NOT resolved",
-            quality,
             optimization_metrics.size(),
             m_offset_params.max_iterations);
     }

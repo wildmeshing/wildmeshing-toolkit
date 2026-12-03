@@ -723,10 +723,8 @@ public:
     /// A TetWild pass: every tracked surface held (the final envelopes; the front in its envelope,
     /// smoothed like any held vertex), TetWild's own rules for the operations and the smoother
     /// (m_tetwild_pass, m_op_rules), mesh_improvement(max_its), everything put back and the band regions
-    /// re-derived. Returns the max AMIPS after it. The final pass and
-    /// optimize_construction_pass() both run it; `what` names it in the log. With coarsen_pass,
-    /// mesh_improvement()'s closing coarsening pass (coarsen_mesh()) runs, its collapses judged by
-    /// collapse_after_connectivity()'s coarsening guard.
+    /// re-derived. Returns the max AMIPS after it. optimize_construction_pass() runs it; `what`
+    /// names it in the log.
     double tetwild_pass(const char* what, int max_its);
     /**
      * @brief The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the
@@ -736,7 +734,7 @@ public:
      * Every vertex's sizing scalar is set to 1 first, so the pass starts from the field at 1
      * everywhere. Then tetwild_pass() with the offset surface held in an envelope of eps
      * m_construction_distance / 2 -- half the distance the march traced it to
-     * (m_construction_envelope_eps, this pass only; the final pass keeps envelope_size) -- and
+     * (m_construction_envelope_eps, this pass only) -- and
      * every other tracked surface in m_envelope, under TetWild's own rules (m_op_rules: no band
      * term); then the loop's setup redone on its result (the vertex order). The loop starts from
      * the sizing field the pass leaves. Returns whether it ran: false when skipped, the max AMIPS
@@ -745,7 +743,7 @@ public:
     bool optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
     /// distance the march traced the front to, m_construction_distance / 2. 0 at every other time,
-    /// when build_offset_envelope() takes envelope_size (the final pass included).
+    /// when build_offset_envelope() takes envelope_size.
     double m_construction_envelope_eps = 0.;
     /// Which envelope that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
@@ -771,7 +769,7 @@ public:
      * smoother minimises the vertex's part of E (smoothing_extra_energy()) with this component's
      * solver criterion (smoothing_solver()).
      *
-     * TetWild (every TetWild pass, tetwild_pass(): the remesh passes and the final pass):
+     * TetWild (every TetWild pass, tetwild_pass(): the remesh passes):
      * TetWild's own. The engine's rules
      * on the MAX of AMIPS^3 over those cells: collapse_quality_allowed() and swap_quality_allowed()
      * as the base has them, the base's scores in the 4-4 / 5-6 search and the base's face swap
@@ -801,9 +799,8 @@ public:
     /// no placement satisfies. Called at construction.
     void check_no_vertex_on_both_surfaces(const char* when) const;
 
-    /// TetWild's loop, the front placed inside its smoothing passes, then (when it converged and
-    /// max AMIPS is at or over stop_energy) the final TetWild pass and the verdict. Returns
-    /// whether the loop converged within max_rounds turns.
+    /// TetWild's loop, the front placed inside its smoothing passes. Returns whether the loop
+    /// converged within max_rounds turns.
     bool optimize_offset_loop();
     /**
      * @brief The loop's local_operations(ops): the group's operation passes in one call and then
@@ -1297,7 +1294,7 @@ public:
      *   - Collapse: before = the sum over v1's ring (collapse_before_vertex()); after = the sum
      *     over the survivor's ring less v2's old cells outside v1's ring, which keep their corners
      *     and labels (collapse_after_connectivity()). Refused unless after <= before (a tie passes,
-     *     a NaN refuses). Not in coarsening.
+     *     a NaN refuses).
      *   - Swaps (3-2, 4-4, 5-6, face swap, interior or a flip of a tracked surface): before = the
      *     sum over the replaced cells (swap_before_interior() / swap_before_surface()); refused
      *     unless the sum over the new cells, labels written, is STRICTLY below it
@@ -2108,14 +2105,13 @@ public:
     int m_round = 0;
     /// The turns the last optimize_offset_loop() ran: 0 when the mesh passed the exit test at the
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
-    /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
+    /// too: a remesh pass's mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
     /// Whether each remesh pass ran, for the report under its option's name: not skipped for max
     /// AMIPS < stop_energy, nor turned off, nor (before growth) for a march that reached every
     /// target.
     bool m_remesh_pass_before_growth_ran = false;
     bool m_remesh_pass_after_growth_ran = false;
-    bool m_remesh_pass_post_optim_ran = false;
     /// Monotonic frame counter for the debug timeline.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per
@@ -2152,20 +2148,12 @@ public:
     mutable int m_debug_last_round = -1;
     mutable char m_debug_last_tag = '?';
     mutable std::string m_debug_last_prefix = "?";
-    /// The run's verdict: the front resolved (the loop's settle exit) AND the final quality under
-    /// stop_energy.
-    /// Read by the report and by throw_on_nonconvergence.
+    /// The run's verdict: the front resolved (the loop's settle exit). Element quality is not
+    /// part of it. Read by the report and by throw_on_nonconvergence.
     bool m_converged = false;
-    /// The finishing-pass half of the verdict: max AMIPS < stop_energy once the front is resolved,
-    /// after the final pass when one ran. True when no pass was needed; false when the pass ended
-    /// still over. m_quality_max_amips is the value it was judged on.
-    bool m_quality_converged = true;
-    double m_quality_max_amips = 0.;
 
     std::atomic<int> iter_cnt_split = 0, iter_cnt_collapse = 0, iter_cnt_swap = 0;
     std::atomic<int> iter_cnt_collapse_offset_removed{0};
-    /// Operations refused because they would have left an offset-surface face over tolerance.
-    std::atomic<int> iter_cnt_collapse_offset_reject{0};
     std::atomic<int> iter_cnt_swap_offset_reject{0};
     /// perform_sanity_checks: swaps whose cells the case search or the face gate scored before
     /// they existed (SwapRecord::scored_energy), compared in swap_after_cells() against the same
@@ -2328,8 +2316,7 @@ public:
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
     bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
-    /// The collapse's energy rule (see tet_energy() and the definition), and in coarsening the
-    /// absolute offset bar.
+    /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
         size_t v2,
@@ -2646,7 +2633,7 @@ public:
     /// varies a lot (a band cell's exact integral against an AMIPS term alone).
     static constexpr size_t kDiagnosticChunk = 64;
     /// The turn (1-based) whose operation group is running, 0 outside one: smoothing_pass_done()
-    /// logs only inside a group, so the final pass and coarsening log nothing.
+    /// logs only inside a group, so the remesh passes log nothing.
     int m_energy_step_turn = 0;
     /// The running group's name, and whether its first smoothing pass is still to come.
     const char* m_energy_step_group = "";
@@ -3239,8 +3226,7 @@ public:
     /// Returns settled and no face marked: the loop's exit. See the spec doc.
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
-    /// The energy criterion as measured when the loop converged; the final pass runs after
-    /// it and the verdict must not be re-measured on that mesh.
+    /// The energy criterion as measured when the loop converged, which the verdict reads.
     std::optional<EnergyCriterion> m_energy_verdict;
 
     /// Whether vid is a band vertex the optimizer could still place at target_distance. An
@@ -3253,10 +3239,10 @@ public:
         return !vertex_is_on_domain_boundary(vid);
     }
 
-    /// TetWild's stall-driven sizing refinement, verbatim; final pass only. See the 2D twin.
+    /// TetWild's stall-driven sizing refinement, verbatim; TetWild passes only. See the 2D twin.
     size_t refine_sizing_around_worst(double max_metric) override;
 
-    /// Why the final pass is stuck: a census of the tets stuck-refine is about to chase. The 3D
+    /// Why a TetWild pass is stuck: a census of the tets stuck-refine is about to chase. The 3D
     /// twin of log_stuck_refine_census().
     void log_stuck_refine_census(double max_metric, double filter_energy);
 
@@ -3304,22 +3290,11 @@ public:
     /// demolished the band, and the sizing field cannot refuse a collapse.
     bool optimization_bare_coarsen_passes() const override { return tetwild_rules(); }
 
-    /// Max of the two normalized criteria on this face: AMIPS over stop_energy for the cells it
-    /// separates, and on a live offset face the root of face_offset_term() (the face's RMS
-    /// relative error over its stencil in units of the bar; +inf if unmeasurable). > 1 means it
-    /// fails at least one. The coarsening guard reads it on the survivor's front faces
-    /// (collapse_after_connectivity()).
-    double face_criterion_rel(const Tuple& f) const;
-    /// AMIPS of a cell over stop_energy -- the 3D twin of TriOptimizerMesh::quality_rel().
-    double cell_quality_rel(const size_t tid) const;
-    /// ... and the worst of the (up to two) cells a face separates.
-    double amips_rel_at_face(const Tuple& f) const;
-
 
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see
      * write_debug_frame()), labelled "r<turn><tag><pass>_<op>" / "r<turn><tag>_end", tag S in
-     * the loop and F in the final pass; led by m_frame_prefix (c in the remesh pass).
+     * the loop and F in a TetWild pass; led by m_frame_prefix (c in the remesh pass).
      */
     void write_optimization_debug_output(const std::string& path) override
     {
@@ -3535,8 +3510,7 @@ public:
      * from the cell labels by label_offset_boundary(). The envelopes built before the march
      * (build_envelopes()) still hold the untracked faces' geometry, which does no harm: an envelope
      * refuses only what leaves it, so the extra triangles only let a held face of those labels
-     * within eps of where the covered part was. The 2D twin has no such step: its final pass
-     * rebuilds its tubes from the tags (build_boundary_envelopes()).
+     * within eps of where the covered part was. The 2D twin has no such step.
      */
     void untrack_covered_boundaries();
     /// Whether held face `f` still bounds two regions: the regions of its two cells differ -- a

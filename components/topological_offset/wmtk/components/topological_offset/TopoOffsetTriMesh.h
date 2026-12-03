@@ -573,8 +573,8 @@ public:
      * A simplex can be on both, so this is always their intersection, never an either/or.
      *
      * Separate from m_tag_label_envelopes' intersections because the members differ in
-     * lifetime: the tag envelopes live for the whole run, m_offset_envelope is built for the
-     * final pass. rebuild_offset_envelope() clears this and must keep doing so. Guarded by
+     * lifetime: the tag envelopes live for the whole run, m_offset_envelope is built for each
+     * remesh pass. rebuild_offset_envelope() clears this and must keep doing so. Guarded by
      * m_isect_mutex.
      */
     mutable std::map<LabelIds, std::shared_ptr<Envelope>> m_offset_isect_cache;
@@ -585,17 +585,25 @@ public:
      *
      * The single place the two containment families are composed. `region_labels` dispatches
      * through envelope_for_labels() (itself an intersection for several labels, which is
-     * what pins a junction to the junction); `on_offset` adds m_offset_envelope, in the
-     * frozen-front final pass only. Every operation's containment check reaches this through
-     * surface_envelope_for_edge(), so in the final pass split, collapse and swap hold the offset
+     * what pins a junction to the junction); `on_offset` adds m_offset_envelope, in a
+     * remesh pass only. Every operation's containment check reaches this through
+     * surface_envelope_for_edge(), so in a remesh pass split, collapse and swap hold the offset
      * boundary to its tube; in the loop they do not. The smoother asks with `on_offset` false
      * (smoothing_containment_envelope()): placing the front is what moves the offset boundary,
      * and a tube around where it currently sits would cap how far it can travel. As in 3D.
      */
     std::shared_ptr<Envelope> containment_for(const LabelIds& region_labels, bool on_offset) const;
 
-    /// The final pass: front vertices are not smoothed (see smooth_before()).
+    /// A remesh pass (optimize_construction_pass()): the operations hold the front in
+    /// m_offset_envelope (containment_for()); without m_final_front_tube front vertices are not
+    /// smoothed either (smooth_before()). The name is the removed final pass's.
     bool m_freeze_front = false;
+    /// A remesh pass with the front in its tube (every remesh pass sets it): a front vertex is
+    /// smoothed like a vertex held on a region boundary, pulled to and kept in m_offset_envelope
+    /// (smoothing_energy_envelope(), smoothing_containment_envelope()), by the energy the pass's
+    /// operations read. 3D's remesh passes smooth it under TetWild's rules, AMIPS alone; 2D has no
+    /// such switch (see tri_energy()).
+    bool m_final_front_tube = false;
 
     /// The name a tag prints under.
     std::string envelope_key_name(int64_t tag) const;
@@ -606,7 +614,7 @@ public:
      * boundary -- the input complex included -- is held. The domain wall is in none: the box rule
      * holds it.
      *
-     * Called at load, before the complex is labelled; not at the final pass, which holds the
+     * Called at load, before the complex is labelled; not at a remesh pass, which holds the
      * region boundaries where the load did, as 3D's. The offset tube is separate and unchanged.
      * The tracked-edge flags are left alone: they are the topology the operations maintain.
      * `when` labels the log line.
@@ -659,25 +667,46 @@ public:
     mutable std::array<std::atomic<size_t>, 4> m_crossing_chart_why{};
 
     /**
-     * @brief The tube the offset boundary may not leave during the frozen-front final pass, of
-     * half-width offset_envelope, built from the boundary as the loop left it just before that
-     * pass (containment_for() holds the final pass's operations to it). Null until then: the
+     * @brief The tube the offset boundary may not leave during a remesh pass, of
+     * half-width offset_envelope (or the pass's own), built from the boundary as it is when that
+     * pass starts (containment_for() holds the pass's operations to it). Null until then: the
      * loop holds the offset boundary to no envelope. Unlike m_tag_envelopes, which must never be
      * rebuilt. As in 3D.
      */
     std::shared_ptr<Envelope> m_offset_envelope;
 
     /// Rebuild m_offset_envelope from the current offset-boundary segments, and drop the
-    /// intersections memoized against the old one.
+    /// intersections memoized against the old one. Its eps: m_construction_envelope_eps when a
+    /// remesh pass sets one, else offset_envelope (init()'s envelope_size). As 3D's
+    /// build_offset_envelope().
     void rebuild_offset_envelope();
+    /**
+     * @brief A remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TriWild's
+     * mesh_improvement() on the mesh as constructed, before the loop. As 3D's.
+     *
+     * Every vertex's sizing scalar is set to 1 first. Runs only when the max AMIPS is at or over
+     * stop_energy (returns false otherwise, the mesh untouched). The front is held in its tube
+     * (m_offset_envelope, m_freeze_front and m_final_front_tube), of eps by `front_envelope`:
+     * "half_traced_distance", half the distance the march traced it to; "front_conv"; or
+     * "envelope_size". Every other tracked curve stays in its tubes (m_tag_envelopes). Then the
+     * band regions and the mesh redone on its result. The operations and the smoother read the
+     * loop's energy (tri_energy()); 3D's pass switches to TetWild's rules.
+     */
+    bool optimize_construction_pass(const std::string& front_envelope);
+    /// The front's tube eps while optimize_construction_pass() runs; 0 at every other time. As 3D.
+    double m_construction_envelope_eps = 0.;
+    /// Which tube that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
+    std::string m_construction_envelope_name;
+    /// Whether each remesh pass ran, for the report under its option's name. As 3D.
+    bool m_remesh_pass_before_growth_ran = false;
+    bool m_remesh_pass_after_growth_ran = false;
 
     /// Hard error if any vertex is on both the input complex and the offset boundary -- a state
     /// no placement satisfies. Called at construction.
     void check_no_vertex_on_both_surfaces(const char* when) const;
 
-    /// TriWild's loop, the front placed inside its smoothing passes, then (when it converged and
-    /// max AMIPS is at or over stop_energy) the frozen-front final pass and the verdict. Returns
-    /// whether the loop converged within max_rounds turns. As in 3D.
+    /// TriWild's loop, the front placed inside its smoothing passes. Returns whether the loop
+    /// converged within max_rounds turns. As in 3D.
     bool optimize_offset_loop();
     /**
      * @brief The loop's local_operations(ops): the 2D twin of TopoOffsetTetMesh::loop_group(),
@@ -717,7 +746,7 @@ public:
      * first, at its midpoint, off the front; the spanned triangle is the pinned one, and 3D's
      * spanned face is 2D's spanned edge (codimension 1, every corner on the front, not on the front
      * itself). Rescanned until nothing is left to split, at most kPocketMaxRounds rounds. One
-     * [pocket split] line, `where` naming the pass. A no-op in the final pass (m_freeze_front; 3D:
+     * [pocket split] line, `where` naming the pass. A no-op in a remesh pass (m_freeze_front; 3D:
      * a TetWild pass).
      */
     void front_pocket_split(const std::string& where);
@@ -1066,7 +1095,7 @@ public:
      *   - Collapse: before = the sum over v1's ring (collapse_before_vertex()); after = the sum
      *     over the survivor's ring less v2's old faces outside v1's ring, which keep their corners
      *     and labels (collapse_edge_after()). Refused unless after <= before (a tie passes, a NaN
-     *     refuses). Not in coarsening.
+     *     refuses).
      *   - Swap (the 2D flip, (a,b,c) + (a,b,d) -> (a,c,d) + (b,c,d), always interior: the engine
      *     refuses every tracked edge, so both faces share one label, which the new faces keep):
      *     before = the sum over the two faces (swap_edge_before()); refused unless the sum over
@@ -1087,9 +1116,9 @@ public:
      * its solve (smooth_vertex_under_energy()). As in 3D.
      *
      * WHERE 2D DIFFERS FROM 3D'S RULES, and why:
-     *   - No TetWild rules (3D's m_op_rules) and no TetWild pass (3D's m_tetwild_pass): 2D has no
-     *     remesh pass, and its final pass (m_freeze_front) is the frozen-front pass
-     *     3D replaced; its operations read this energy, band term included.
+     *   - No TetWild rules (3D's m_op_rules) and no TetWild pass (3D's m_tetwild_pass): 2D's
+     *     remesh passes (optimize_construction_pass(), the front in its tube) read this energy,
+     *     band term included.
      *   - BAND TERM THAT CANCELS (band_term_cancels()) is false for every operation but under
      *     "exact_swept", where every rule adds the band term's exact change instead (EXACT SWEPT
      *     CHANGE below), as in 3D.
@@ -1591,11 +1620,8 @@ public:
     int m_round = 0;
     /// The turns the last optimize_offset_loop() ran: 0 when the mesh passed the exit test at the
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
-    /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
+    /// too: mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
-    /// Whether the final pass ran (not skipped for max AMIPS < stop_energy, nor turned off), for
-    /// the report ("remesh_pass_post_optim").
-    bool m_remesh_pass_post_optim_ran = false;
     /// Monotonic frame counter for the debug timeline. Mutable because the write hook is const.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per
@@ -1613,20 +1639,12 @@ public:
     mutable int m_debug_pass = 0;
     mutable int m_debug_last_round = -1;
     mutable char m_debug_last_tag = '?';
-    /// The run's verdict: the front resolved (the loop's settle exit) AND the final quality under
-    /// stop_energy.
-    /// Read by the report and by throw_on_nonconvergence.
+    /// The run's verdict: the front resolved (the loop's settle exit). Element quality is not
+    /// part of it. Read by the report and by throw_on_nonconvergence.
     bool m_converged = false;
-    /// The finishing-pass half of the verdict: max AMIPS < stop_energy once the front is resolved,
-    /// after the final pass when one ran. True when no pass was needed; false when the pass ended
-    /// still over. m_quality_max_amips is the value it was judged on.
-    bool m_quality_converged = true;
-    double m_quality_max_amips = 0.;
 
     std::atomic<int> iter_cnt_split = 0, iter_cnt_collapse = 0, iter_cnt_swap = 0;
     std::atomic<int> iter_cnt_collapse_offset_removed{0};
-    /// Operations refused because they would have left an offset-boundary chord over tolerance.
-    std::atomic<int> iter_cnt_collapse_offset_reject{0};
     std::atomic<int> iter_cnt_swap_offset_reject{0};
     /// The energy rules (see tri_energy()): collapses refused for raising E over the faces they
     /// change, swaps for not strictly lowering it. 3D's m_volume_reject_collapse / _swap.
@@ -1736,8 +1754,8 @@ public:
     bool collapse_edge_before(const Tuple& t) override;
     /**
      * @brief THE ENERGY RULE for a collapse (see tri_energy()), on the real mesh once the
-     * connectivity is committed, then the base's after-hook, the coarsening bar and the sizing
-     * restore. A refusal returns false, which the engine rolls back.
+     * connectivity is committed, then the base's after-hook and the sizing restore. A refusal
+     * returns false, which the engine rolls back.
      *
      * The 3D twin applies the rule in collapse_after_connectivity(), a hook the 2D engine does
      * not have; here it runs as the first thing in the after-hook, BEFORE
@@ -2259,7 +2277,7 @@ public:
      *
      * The shared pass driver's sanity_checks() reports "Edge [a, b] is outside!" but not which
      * envelope refused it, and the answer forks the diagnosis: offset-class (mask 0) means the
-     * final pass moved the offset boundary out of the tube holding it; region-class
+     * remesh pass moved the offset boundary out of the tube holding it; region-class
      * (region labels) means a tag-region boundary has drifted off the input partition, refused by
      * that tag's tube or by the intersection of several at a junction.
      *
@@ -2407,8 +2425,8 @@ public:
 
     /**
      * @brief Class-0 segments -- every region boundary, the input complex and the domain wall
-     * included -- carry a containment requirement, and so does the offset boundary in the
-     * frozen-front final pass: m_offset_envelope holds it where the loop left it (see
+     * included -- carry a containment requirement, and so does the offset boundary in a
+     * remesh pass: m_offset_envelope holds it where the pass found it (see
      * containment_for()).
      *
      * The envelope holds the other tag regions where they are, and the input complex too. That
@@ -2428,7 +2446,7 @@ public:
         // on (held_labels()), in their intersection where there are several -- a junction is
         // pinned to the junction -- and the per-tag tubes hold the as-loaded geometry, the input
         // complex included, every complex simplex lying on tag boundaries. A front segment lies on
-        // no region boundary, and is held by the offset tube in the frozen-front final pass only
+        // no region boundary, and is held by the offset tube in a remesh pass only
         // (containment_for()).
         //
         // Until 2026-11-30 a segment was held by the labels its two ENDPOINTS share, which
@@ -2475,8 +2493,10 @@ public:
      */
     std::shared_ptr<Envelope> smoothing_energy_envelope(const size_t vid) const override
     {
+        // In a remesh pass with the front in its tube (m_final_front_tube), the front's own tube,
+        // a real envelope; in the loop nothing.
         if (m_vertex_extra[vid].m_is_on_offset && !vertex_is_on_region(vid)) {
-            return nullptr;
+            return m_final_front_tube ? m_offset_envelope : nullptr;
         }
         // The member tube the vertex is farthest from, among its labels' (InputEnvelopes::pull(),
         // as the base pulls a vertex on several labels in 3D).
@@ -2491,12 +2511,15 @@ public:
     }
 
     /// ... and it is not contained by the offset tube either: placing the front is what moves
-    /// the offset boundary, so the smoother asks for the region tubes alone. The operations hold
-    /// the offset boundary to its tube through surface_envelope_for_edge() in the final pass; see
-    /// containment_for(). As in 3D.
+    /// the offset boundary, so the smoother asks for the region tubes alone -- but in a remesh
+    /// pass with the front in its tube (m_final_front_tube), where a front vertex is held to it.
+    /// The operations hold the offset boundary to its tube through surface_envelope_for_edge() in
+    /// a remesh pass; see containment_for(). As in 3D.
     std::shared_ptr<Envelope> smoothing_containment_envelope(const size_t vid) const
     {
-        return containment_for(vertex_boundary_labels(vid), /*on_offset=*/false);
+        return containment_for(
+            vertex_boundary_labels(vid),
+            /*on_offset=*/m_final_front_tube && m_vertex_extra[vid].m_is_on_offset);
     }
     /// The smoother holds each tracked segment at a vertex to its own containment, the base's
     /// per-segment answer (surface_envelope_for_edge() above): a held segment to its labels'
@@ -2601,8 +2624,8 @@ public:
     {
         return m_vertex_extra[vid].m_is_on_input && !vertex_boundary_labels(vid).none();
     }
-    /// Whether the smoother places vid against the offset term: a front vertex, outside the
-    /// frozen-front final pass, not held on the input complex (vertex_is_held_on_input()). As in
+    /// Whether the smoother places vid against the offset term: a front vertex, outside a
+    /// remesh pass, not held on the input complex (vertex_is_held_on_input()). As in
     /// 3D. Until the smoother's step of the 2D port, a front vertex any envelope held carried no
     /// offset term.
     bool vertex_carries_offset_term(const size_t vid) const
@@ -2892,8 +2915,7 @@ public:
      */
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
-    /// The energy criterion as measured when the loop converged; the final pass runs after
-    /// it and the verdict must not be re-measured on that mesh.
+    /// The energy criterion as measured when the loop converged, which the verdict reads.
     std::optional<EnergyCriterion> m_energy_verdict;
 
 
@@ -2928,13 +2950,13 @@ public:
      * force-split the worst ones' longest edges, grow the region by rings, lower the
      * per-vertex sizing scalar, grade it outward.
      *
-     * Final pass only: mesh_improvement() is its one caller, and the loop only runs that as the
-     * frozen-front final pass.
+     * Remesh passes only: mesh_improvement() is its one caller, and only
+     * optimize_construction_pass() runs that.
      */
     size_t refine_sizing_around_worst(double max_metric) override;
 
     /**
-     * @brief Why the final pass is stuck: a census of the faces stuck-refine is about to chase.
+     * @brief Why a remesh pass is stuck: a census of the faces stuck-refine is about to chase.
      *
      * Runs from refine_sizing_around_worst(), which only fires once max energy has stalled. The
      * question is whether refinement is even the right response, so it separates four things the
@@ -2960,7 +2982,7 @@ public:
      * @brief For every element above `filter_energy`, why its edges cannot be split.
      *
      * log_stuck_refine_census() answers "what are the bad elements"; this answers "what is
-     * stopping the mesh from fixing them", the question that matters when the final pass refines
+     * stopping the mesh from fixing them", the question that matters when a remesh pass refines
      * somewhere else instead. Attributes each of a bad face's three edges to the first gate that
      * refuses it, in the order the code applies them (TriOptimizerMeshSplit.cpp):
      *
@@ -3054,20 +3076,15 @@ public:
     /// a collapse.
     bool optimization_bare_coarsen_passes() const override { return false; }
 
-    /// Max of the two normalized criteria on this face: AMIPS over stop_energy, and on each live
-    /// chord it carries the root of edge_offset_term() (the chord's RMS relative error over its
-    /// stencil in units of the bar; +inf if unmeasurable). > 1 means it fails at least one. The
-    /// coarsen-mode collapse accept reads it. As in 3D.
-    double face_criterion_rel(const size_t fid) const;
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see
      * write_debug_frame()), labelled "r<turn><tag><pass>_<op>" / "r<turn><tag>_end", tag S in
-     * the loop and F in the final pass. Same scheme as 3D, which also leads a remesh pass's
+     * the loop and F in a remesh pass. Same scheme as 3D, which also leads a remesh pass's
      * frames with "c".
      */
     void write_smoothing_debug_output(const std::string& path) const override
     {
-        const char ph = m_freeze_front ? 'F' : 'S'; // the final pass, or the loop
+        const char ph = m_freeze_front ? 'F' : 'S'; // a remesh pass, or the loop
         if (m_round != m_debug_last_round || ph != m_debug_last_tag) {
             m_debug_last_round = m_round;
             m_debug_last_tag = ph;
