@@ -7359,7 +7359,8 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     and the point of t farthest from c is a corner). L <= d <= U: the two exclude each other.
     //   THE SIGN RULE (one_sided_at_target's, below; until 2026-12 also the mode "one_sided_tips",
     //     for a TIP, a cell with three faces on the other label): a cell whose four corners are
-    //     all within front_conv of the level set flips iff that strictly lowers E. A cell that is not plastic (no eligible cell is, see below) has tet_energy() =
+    //     all within front_conv of the level set flips iff that strictly lowers E. A cell that is
+    //     not plastic (no eligible cell is, see below) has tet_energy() =
     //     cell_energy(): the AMIPS term (w / s^3) vol A^3, from its corners and quality alone, plus
     //     band_cell_term() when it is band (the repulsion term is 0 in the loop: no
     //     m_repulsion_potential). Every other cell's energy reads its own corners and label. So the

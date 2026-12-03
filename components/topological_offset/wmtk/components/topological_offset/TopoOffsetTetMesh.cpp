@@ -2295,8 +2295,7 @@ void TopoOffsetTetMesh::init_band_exact()
     // (growth_splits(), label_cleanup() under FlipSide::Corners); with it on by default
     // (2026-11-25), a run under "corner_bound" threw at growth's first flip pass.
     if (exact_rule || surface_cleanup || m_offset_params.label_growth ||
-        m_offset_params.settle_mark == "max" ||
-        m_offset_params.debug_output) {
+        m_offset_params.settle_mark == "max" || m_offset_params.debug_output) {
         // The band is on the offset side of the input only (ExactBandIntegral's class
         // doc). A face's side is its orient3d against the solid it bounds (m_phi_F_inner,
         // positive: the row's normal points out of the solid): an Out entry's label-1 cells,
@@ -2891,7 +2890,8 @@ void TopoOffsetTetMesh::repulsion_smoothing()
             !m_offset_has_cells[0] ||
             m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "EXPERIMENTAL_repulsion_rounds: supported for a single tet tag offset inward or outward only "
+                "EXPERIMENTAL_repulsion_rounds: supported for a single tet tag offset inward or "
+                "outward only "
                 "(not a surface group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;

@@ -4505,7 +4505,8 @@ TEST_CASE("remesh-pass-keys", "[offset][3d]")
     CHECK_FALSE(by_default.remesh_pass_before_growth);
     CHECK(by_default.remesh_pass_before_growth_envelope == "half_traced_distance");
     CHECK(by_default.remesh_pass_post_optim);
-    CHECK_FALSE(Parameters(injected({{"remesh_pass_after_growth", false}})).remesh_pass_after_growth);
+    CHECK_FALSE(
+        Parameters(injected({{"remesh_pass_after_growth", false}})).remesh_pass_after_growth);
     CHECK(
         Parameters(injected({{"remesh_pass_after_growth_envelope", "envelope_size"}}))
             .remesh_pass_after_growth_envelope == "envelope_size");
@@ -5520,11 +5521,11 @@ TEST_CASE("pocket-split-front-cell-2d", "[offset][2d][pocket_split]")
     // the one pinned cell, no edge of it off the front. Round 1 splits its longest front edge,
     // (x, y), at m = (0.5, 0.5), on the front; both children of P are pinned with the one edge
     // (o, m) off the front, a spanned edge, which round 2 splits at c = (0.25, 0.25), off the
-    // front (by the spanned pass). Left: no pinned cell; P's four descendants, all non-band, around c; the front
-    // the same curve, (x, y) now (x, m) and (m, y). The front edges are tracked as the offset
-    // class here, as the loop tracks them (the fixture tracks none): a split takes the midpoint's
-    // front flag from the split edge's class (split_after_vertex()), which a front-edge split
-    // reads.
+    // front (by the spanned pass). Left: no pinned cell; P's four descendants, all non-band, around
+    // c; the front the same curve, (x, y) now (x, m) and (m, y). The front edges are tracked as the
+    // offset class here, as the loop tracks them (the fixture tracks none): a split takes the
+    // midpoint's front flag from the split edge's class (split_after_vertex()), which a front-edge
+    // split reads.
     Parameters param;
     auto mesh = pocket_mesh_2d(param, {0, 1, 2});
     for (const auto& e : mesh->get_edges()) {
@@ -5795,8 +5796,8 @@ TEST_CASE("surface-energy-keys", "[offset][3d]" + release_only)
     CHECK(screw.coarsen_pass);
     CHECK(screw.coarsen_guard == "no_rise");
     CHECK(screw.label_cleanup == "energy_decrease");
-    // "corner_bound": refused with the "one_sided_at_target" clean-up, the default (no exact integral to
-    // read d through), read with the clean-up off
+    // "corner_bound": refused with the "one_sided_at_target" clean-up, the default (no exact
+    // integral to read d through), read with the clean-up off
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_band_volume_rule", "corner_bound"}})});
     CHECK(
         Parameters{injected(
@@ -8271,13 +8272,12 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
     // front_conv set (a) just above T: exit; (b) just below: no exit, every corner the mark names
     // halved; refine_now false at (b): the same verdict, nothing halved; (c) a turn whose offset
     // energy fell by twice the bar energy: not settled, no exit, nothing halved. "vertex_edge" at
-    // (a) halves the ends of the chords whose midpoint is over and still exits. At two targets: 0.3, where
-    // the march traces the front short of the level set (every vertex 0.175 off), and 0.1, where
-    // it puts every front vertex on it: there the vertex marks' T is 0, (a) runs at half the
-    // chords' midpoint max and (b) has no front_conv to run at.
+    // (a) halves the ends of the chords whose midpoint is over and still exits. At two targets:
+    // 0.3, where the march traces the front short of the level set (every vertex 0.175 off), and
+    // 0.1, where it puts every front vertex on it: there the vertex marks' T is 0, (a) runs at half
+    // the chords' midpoint max and (b) has no front_conv to run at.
     const double target = GENERATE(0.3, 0.1);
-    const std::string mark =
-        GENERATE("max", "rms", "stencil", "vertex", "vertex_edge");
+    const std::string mark = GENERATE("max", "rms", "stencil", "vertex", "vertex_edge");
     INFO("target " << target << ", settle_mark " << mark);
     Parameters param = settle_params_2d(target);
     auto mesh = settle_grid_2d(param);
@@ -8504,9 +8504,7 @@ TEST_CASE("settle-exit-2d", "[offset][2d]")
     std::unique_ptr<TopoOffsetTriMesh> mesh;
     const std::string what = run_loop_2d(
         0.3,
-        {{"max_rounds", 8},
-         {"front_conv_rel", 0.2},
-         {"EXPERIMENTAL_exit_no_folds", no_folds}},
+        {{"max_rounds", 8}, {"front_conv_rel", 0.2}, {"EXPERIMENTAL_exit_no_folds", no_folds}},
         log,
         {{4, 4}},
         {},

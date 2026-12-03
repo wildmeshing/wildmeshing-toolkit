@@ -1992,7 +1992,8 @@ void TopoOffsetTriMesh::repulsion_smoothing()
             !m_offset_has_faces[0] ||
             m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "EXPERIMENTAL_repulsion_rounds: supported for a single face tag offset inward or outward only "
+                "EXPERIMENTAL_repulsion_rounds: supported for a single face tag offset inward or "
+                "outward only "
                 "(not a curve group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;

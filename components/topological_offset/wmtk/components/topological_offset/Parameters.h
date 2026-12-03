@@ -717,8 +717,7 @@ struct Parameters : public wmtk::OptimizerParameters
         // settle_mark "max" or DEBUG_output: refused here rather than at the first
         // clean-up.
         if (label_cleanup != "off" && label_cleanup != "energy_decrease" &&
-            band_volume_rule == "corner_bound" && settle_mark != "max" &&
-            !debug_output) {
+            band_volume_rule == "corner_bound" && settle_mark != "max" && !debug_output) {
             log_and_throw_error(
                 "EXPERIMENTAL_label_cleanup \"{}\" reads the distance through the exact band "
                 "integral, which EXPERIMENTAL_band_volume_rule \"corner_bound\" does not build: "
