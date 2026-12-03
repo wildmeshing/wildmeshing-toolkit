@@ -60,6 +60,15 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     // load params
     Parameters params(json_params);
     params.output_enabled = !component_io.memory();
+    if (!std::isfinite(params.construction_curve_target_distance) ||
+        params.construction_curve_target_distance < 0)
+        log_and_throw_error("construction_curve_target_distance must be finite and nonnegative");
+    if ((params.construction_curve_target_distance > 0 ||
+         params.construction_mode == "per_edge_target") &&
+        params.optimize_offset)
+        log_and_throw_error("per-edge / mixed-radius construction requires optimize_offset false");
+    if (params.construction_curve_target_distance > 0 && params.offsets.size() != 1)
+        log_and_throw_error("construction_curve_target_distance requires one mixed union");
     // Both dimensions: the correspondence is recorded by the march and indexes vertices the
     // optimization would split, collapse and renumber.
     if (params.save_offset_correspondence && params.optimize_offset) {
@@ -145,6 +154,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     }
 
     if (input_data.T_input.cols() == 3) { // input is a 2d tri mesh
+        if (params.construction_curve_target_distance > 0 ||
+            params.construction_mode == "per_edge_target")
+            log_and_throw_error(
+                "per_edge_target and construction_curve_target_distance are 3D only");
         // The 3D branch below, one dimension down, step for step; where 2D differs the comment
         // says why.
         logger().info("Input mesh (2D trimesh): {}", input_path);

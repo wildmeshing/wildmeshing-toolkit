@@ -885,6 +885,7 @@ PrismaticMeshInput reconstruction_state(const PrismaticMeshInput& input)
     r.target_positions = input.target_positions;
     r.input_average_edge_length = input.input_average_edge_length;
     r.target_thickness = input.target_thickness;
+    r.target_thickness_override = input.target_thickness_override;
     r.optimization_iterations = input.optimization_iterations;
     r.jacobian_smoothing_report = input.jacobian_smoothing_report;
     r.background_remeshing_report = input.background_remeshing_report;
@@ -1741,7 +1742,9 @@ static PrismDominantMesh build_shell_hybrid(
         require(mesh->check_mesh_connectivity_validity(), "invalid reconstructed tet connectivity");
         reference.mesh = std::move(mesh);
         label_offset_faces(reference);
+        update_junction_protection_after_reconstruction(input, reference);
         input = std::move(reference);
+        result.report["junction_protection"] = junction_protection_report(input);
     }
     logger().info(
         "Background transition: {} pyramids, {} new kernel points; {} feasible cavities",
@@ -1831,11 +1834,43 @@ PrismDominantMesh adopt_improved_shell_mesh(
         result.cells.push_back(std::move(native));
     }
     std::vector<Interface> interfaces;
+    std::optional<SourceFaces> original_faces;
     for (const auto& [q, owners] : users) {
         require(owners.size() <= 2, "nonmanifold remeshed shell quad");
         if (owners.size() == 2)
             interfaces.push_back(
                 {owners[0].first, owners[1].first, owners[0].second, owners[1].second});
+        else {
+            auto& candidate = candidates[owners[0].first];
+            const size_t side = owners[0].second;
+            const auto faces = cell_faces(candidate.prism);
+            const auto face = std::find_if(faces.begin(), faces.end(), [&](const auto& f) {
+                return f.size() == 4 && sorted(Quad{f[0], f[1], f[2], f[3]}) == q;
+            });
+            require(face != faces.end(), "missing remeshed shell boundary quad");
+            if (planar_convex_quad(reference, *face)) continue;
+            // Changing a nonplanar exterior diagonal changes the domain, even if the
+            // native cell and its corner positions are unchanged. Preserve the source
+            // boundary triangles, just as shell construction's interface solve does.
+            if (!original_faces) original_faces = source_faces(input);
+            std::vector<Tri> boundary;
+            for (size_t omit = 0; omit < 4; ++omit) {
+                Tri triangle;
+                size_t j = 0;
+                for (size_t k = 0; k < 4; ++k)
+                    if (k != omit) triangle[j++] = q[k];
+                const auto old = original_faces->find(triangle);
+                if (old != original_faces->end() && old->second.tets.size() == 1)
+                    boundary.push_back(triangle);
+            }
+            require(
+                boundary.size() == 2,
+                "remeshed nonplanar exterior quad lost its source boundary");
+            const auto triangles = sorted(std::array<Tri, 2>{boundary[0], boundary[1]});
+            for (size_t split = 0; split < candidate.splits.size(); ++split)
+                if (candidate.split_sides[split][side].triangles != triangles)
+                    candidate.admissible_splits &= ~(1u << split);
+        }
     }
     std::vector<size_t> solution;
     size_t failure = 0, decisions = 0;
@@ -1869,9 +1904,11 @@ PrismDominantMesh adopt_improved_shell_mesh(
     reference.fixed_background_vertices.clear();
     label_offset_faces(reference);
     validate_prism_dominant_mesh(reference, result, 0);
+    update_junction_protection_after_reconstruction(input, reference);
     result.report = {
         {"shell_quality_improvement", mesh.report},
-        {"compatible_reference_rebuilt", true}};
+        {"compatible_reference_rebuilt", true},
+        {"junction_protection", junction_protection_report(reference)}};
     input = std::move(reference);
     return result;
 }

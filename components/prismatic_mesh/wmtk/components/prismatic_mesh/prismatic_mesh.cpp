@@ -96,6 +96,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     optimization.smoothing_max_backtracks = json_params["smoothing_max_backtracks"].get<int>();
     optimization.relative_tet_volume_floor = json_params["relative_tet_volume_floor"].get<double>();
     input.relative_tet_volume_floor = optimization.relative_tet_volume_floor;
+    input.target_thickness_override = json_params["shell_target_thickness"].get<double>();
+    if (!std::isfinite(input.target_thickness_override) || input.target_thickness_override < 0)
+        log_and_throw_error("shell_target_thickness must be finite and nonnegative.");
     auto& jacobian = optimization.jacobian_smoothing;
     jacobian.iterations = json_params["jacobian_smoothing_iterations"].get<int>();
     jacobian.target = json_params["jacobian_target"].get<double>();
@@ -109,6 +112,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     background.max_operations = json_params["background_remeshing_max_operations"].get<int>();
     background.max_attempts = json_params["background_remeshing_max_attempts"].get<int>();
     const bool rod_mode = json_params["rod_mode"].get<bool>();
+    if (rod_mode && !quality_improvement)
+        quality_options =
+            QualityImprovementOptions::from_json(json_params["quality_improvement_options"]);
     if (json_params["rod_edge_based"].get<bool>() && !rod_mode)
         log_and_throw_error("rod_edge_based requires rod_mode.");
     if (json_params["rod_background_remeshing"].get<bool>() &&
@@ -235,17 +241,29 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                                   input,
                                   *hybrid,
                                   shell_improved ? &*shell_improved : nullptr,
-                                  optimization.keep_background_mesh)
+                                  optimization.keep_background_mesh,
+                                  quality_options)
                             : improve_prismatic_mesh_quality(input, *hybrid, quality_options);
         improved->report["construction"] = hybrid->report;
     } else if (rod_mode && hybrid && optimization.keep_background_mesh) {
-        auto candidate = finalize_staged_mixed_mesh(input, *hybrid, nullptr, true);
+        auto candidate = finalize_staged_mixed_mesh(input, *hybrid, nullptr, true, quality_options);
         const auto& background = candidate.report["background_relocation"];
+        const auto& rod_tets = candidate.report["rod_tet_remeshing"];
         hybrid->report["background_relocation"] = background;
+        hybrid->report["rod_tet_remeshing"] = rod_tets;
         hybrid->report["final_native_quality"] = candidate.report["final_quality"];
         hybrid->report["final_domain_volume"] = candidate.report["final_domain_volume"];
         hybrid->report["final_material_topology"] = candidate.report["final_material_topology"];
-        if (background.value("accepted", size_t(0)) > 0) improved = std::move(candidate);
+        const auto junction =
+            candidate.report.value("native_joint_optimization", nlohmann::json::object());
+        if (!junction.empty()) hybrid->report["native_joint_optimization"] = junction;
+        const bool junction_moved =
+            junction.value("accepted", size_t(0)) > 0 ||
+            junction.value("boundary_fit", nlohmann::json::object()).value("accepted", size_t(0)) >
+                0;
+        if (background.value("accepted", size_t(0)) > 0 || junction_moved ||
+            rod_tets.value("applied", false))
+            improved = std::move(candidate);
     }
     const auto write_result = [&](const std::filesystem::path& destination,
                                   bool background,

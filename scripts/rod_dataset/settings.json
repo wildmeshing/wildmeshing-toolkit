@@ -1,0 +1,81 @@
+{
+  "preprocessing": {
+    "merge_close_edges": false,
+    "target_length": null,
+    "max_deviation_rel": 0.0001,
+    "corner_angle": 25
+  },
+  "embedding": {
+    "input_names": [
+      "box",
+      "rod"
+    ],
+    "input_type": [
+      "volume",
+      "curve"
+    ],
+    "simplify": false,
+    "length_rel": 0.04,
+    "eps_rel": 0.0001,
+    "max_iterations": 10,
+    "stop_energy": 10,
+    "coarsen_pass": false,
+    "num_threads": 8,
+    "preserve_topology": true
+  },
+  "offset": {
+    "offsets": [
+      {
+        "selection": "rod",
+        "output_tags": [
+          "rod_band"
+        ],
+        "target_distance": 0.01
+      }
+    ],
+    "offset_field": "euclidean",
+    "construction_mode": "per_edge_target",
+    "optimize_offset": false,
+    "save_offset_correspondence": true,
+    "repulsion_smoothing_passes": 0,
+    "repulsion_rounds": 0,
+    "num_threads": 1
+  },
+  "prism": {
+    "rod_mode": true,
+    "rod_radius": 0.01,
+    "prism_dominant": true,
+    "iterations": 5,
+    "keep_background_mesh": true,
+    "ignore_background_mesh": false,
+    "export_input_and_shell": true,
+    "thicknessratio": 0.1,
+    "min_tet_volume": 0,
+    "relative_tet_volume_floor": 0,
+    "jacobian_smoothing_iterations": 0,
+    "transition_smoothing_iterations": 0,
+    "thickness_smoothing_iterations": 0,
+    "background_remeshing": false,
+    "quality_improvement": false,
+    "rod_edge_based": true,
+    "rod_position_iterations": 20,
+    "rod_position_weight": 100.0,
+    "rod_position_smoothing_weight": 0.0,
+    "rod_position_smoothing_iterations": 20,
+    "rod_position_smoothing_geometry_weight": 1000.0,
+    "rod_laplace_weight": 10.0,
+    "rod_background_remeshing": true,
+    "rod_background_remeshing_radius": 0.025,
+    "rod_background_remeshing_target_length": 0.025,
+    "rod_background_remeshing_passes": 2,
+    "rod_background_remeshing_time_limit": 30.0,
+    "rod_joint_smoothing_iterations": 20,
+    "rod_joint_smoothing_weight": 20.0,
+    "rod_joint_geometry_weight": 100.0,
+    "rod_joint_blend_radius_ratio": 0.0,
+    "rod_coupled_optimization_rounds": 1,
+    "rod_coupled_optimization_iterations": 20,
+    "rod_coupled_smoothing_weight": 10.0,
+    "rod_coupled_geometry_weight": 100.0
+  }
+}

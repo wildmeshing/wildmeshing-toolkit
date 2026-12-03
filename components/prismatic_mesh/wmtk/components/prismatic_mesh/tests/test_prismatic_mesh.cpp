@@ -1,6 +1,7 @@
 #include <mshio/mshio.h>
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <chrono>
 #include <fstream>
 #include <wmtk/components/prismatic_mesh/junction_protection.hpp>
@@ -77,6 +78,24 @@ TEST_CASE("input and shell export option writes both formats alongside the main 
     REQUIRE(subset.corr_input_vid == full.corr_input_vid);
     REQUIRE(msh.elements.num_elements == 2);
     REQUIRE(msh.physical_groups.size() == 2);
+}
+
+TEST_CASE("rod joint quality options are read when shell quality improvement is disabled")
+{
+    File file(fixture);
+    File output("");
+    nlohmann::json options = {
+        {"application", "prismatic_mesh"},
+        {"input", file.path.string()},
+        {"output", output.path.string()},
+        {"iterations", 0},
+        {"quality_improvement", false},
+        {"quality_improvement_options", {{"smoothing_target", -1}}}};
+    // A shell-only run still ignores disabled quality options. Rod runs also use
+    // these options in their final joint stage, so they must read and validate them.
+    REQUIRE_NOTHROW(prismatic_mesh(options));
+    options["rod_mode"] = true;
+    REQUIRE_THROWS_WITH(prismatic_mesh(options), "Invalid quality improvement options.");
 }
 
 TEST_CASE("MSH output retains isolated input vertices and compacts unused other vertices")

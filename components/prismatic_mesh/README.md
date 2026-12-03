@@ -1,5 +1,11 @@
 # Prismatic mesh input
 
+`thicknessratio` sets the shell target from the current mean input surface edge length.
+To retain a previously constructed offset's target through reconstruction, set the optional
+`shell_target_thickness` to its absolute single-side normal distance. Zero (the default) uses
+`thicknessratio`; a positive value fixes the shell target independently of edge-length changes.
+`rod_radius` remains the separate absolute rod target radius.
+
 ## Region quality improvement after hybrid construction
 
 Enable the mixed-cell remeshing pipeline with `quality_improvement: true`:
@@ -24,7 +30,8 @@ Enable the mixed-cell remeshing pipeline with `quality_improvement: true`:
     "thickness_weight": 100,
     "thickness_smoothing_weight": 10,
     "thickness_tolerance": 0.05,
-    "thickness_feature_angle": 30
+    "thickness_feature_angle": 30,
+    "preserve_open_boundary": false
   }
 }
 ```
@@ -73,6 +80,26 @@ individual cell qualities may worsen. Projection uses a slab whose relative widt
 is `max(0.25, current_error)`. The height direction is the original optimal normal,
 or the initial column direction if unavailable. It is not nearest-surface distance
 or every incident input face's normal thickness.
+
+`quality_improvement_options.preserve_open_boundary` (default `false`) controls
+open sheet rim curve constraints independently of quality improvement and joint
+smoothing. Set it to `true` to enable the following fitting and projection rules;
+`false` skips curve fitting and curve projections in both the shell and final
+native joint stages, while retaining AMIPS and thickness optimization.
+
+When enabled, open sheet rims use immutable input polylines and their two normal translations
+at the target thickness. Referenced skin vertices slide along these curves;
+feature corners above 30 degrees retain one pinned skin vertex per side, while
+uncollapsed duplicates can slide on the adjacent segments. Skin identification
+requires an offset triangle whose three distinct parents form an input face;
+sharing a rim anchor or normal alone is insufficient. Interior cap points
+at intermediate heights do not bind to a full-height skin curve. Splits propagate
+the references. Initial fitting backtracks to retain positive native cells and
+keeps each cell below the larger of 100 and its pre-fit AMIPS;
+unresolved distances remain explicit in `final_open_boundary_features`. Exports
+include `open_boundary_side`, `open_boundary_target` and
+`open_boundary_curve_distance`; reference segments are recorded in
+`open_boundary_reference_curves` for independent checking.
 
 Thickness error also activates vertices whose incident cells already meet the
 AMIPS target. `thickness_tolerance` defaults to a relative error of `0.05` (5%).
@@ -300,7 +327,20 @@ the original rod vertex rows and mapping. If no compatible handoff exists, the
 shell quality checkpoint is rejected and the valid shell construction is retained;
 the report records the reason. During rod geometry, swaps, local BG remeshing and
 pyramid reconstruction, completed shell cells and their BG pyramid bodies remain
-fixed. The final mesh is validated together. Mixed quality exports retain
+fixed. After native reconstruction, enabled joint smoothing also releases local
+shell/rod surface attachments and neighboring background interior points. This
+pass scores actual native prisms, pyramids and tets with AMIPS, reference-height
+and surface Laplace energy. Input, exterior and distant points stay fixed, as does
+all connectivity. Each move lowers combined energy and retains positive incident
+native cells. When `preserve_open_boundary` is enabled, its curve constraints also
+remain active in this pass. The existing
+`rod_joint_smoothing_iterations` and `rod_joint_smoothing_weight` control this pass,
+with the quality options supplying the AMIPS target and thickness weight.
+With background retained, background-only relocation also runs before this pass
+to reduce extreme transition cells before they dominate its gradient. The
+report records this as `background_before_joints`.
+`native_joint_optimization` records its accepted moves and energy history. The
+final mesh is validated together. Mixed quality exports retain
 `construction_region`, `rod_region`, `joint_one_ring`, and native AMIPS fields.
 
 `rod_background_remeshing` (default false) optionally remeshes pure background
@@ -654,9 +694,15 @@ The open-boundary exclusion applies only to shell-curve endpoints.
 
 `initialize_junction_protection()` captures each connection point's band-tet one-ring
 before rod preprocessing or open-boundary trimming. Collapse cannot remove an offset
-vertex belonging to those original cells; unlock and rod preprocessing cannot split or
-collapse a cell containing a protected center. A check after shared optimization verifies
-that every original protected tet's connectivity survives. This is a no-collapse rule,
+vertex belonging to those cells. Collapse/unlock retain the current protected reference;
+explicit conforming rod refinement may replace it. Shell reconstruction and shell-to-rod
+handoff also refresh the reference after validating their positive, conforming partition,
+unchanged source connections and protected geometry, domain volume, and the topology of
+each connection point's complete and per-material links. The protected vertex set follows
+the accepted current star, including inserted offset vertices. Nonplanar exterior quad
+diagonals remain fixed during handoff. `validated_reconstruction_updates` records these
+accepted reference updates. Subsequent collapse/unlock checks still require every tet in
+the accepted protected reference to survive. This is a no-collapse rule,
 not a blanket freeze of all nonmanifold vertices or of all vertices with the same parent.
 During collapse and target smoothing, protected offset vertices retain their distinct original
 positions instead of following a shared component target that assumes they can collapse.
@@ -666,7 +712,7 @@ AMIPS/thickness passes may relocate no-collapse junction offsets without changin
 or removing vertices. Their incident-cell validity and energy checks still apply. Existing
 rod-attachment/joint and fixed-background position constraints apply separately.
 The hybrid report's `junction_protection` records the two kinds of centers, original
-protected-cell count, no-collapse offset vertices and connectivity verification result.
+current protected-cell count, no-collapse offset vertices and connectivity verification result.
 Output fields `connection_kind` (1 protected rod attachment/joint, 2 off-boundary shell-curve end, 3 both),
 `no_collapse` and `connection_one_ring` make the protected region inspectable.
 
@@ -826,6 +872,8 @@ Each pass visits its starting tau22 candidates once, trying both directions when
 newly created tau22 cells wait for the next iteration. Unsafe tau22 cells may remain.
 Logs and `optimization_iterations[i].unlock` report starting candidates, attempted cells,
 successful operations and remaining tau22 cells.
+
+In rod or mixed runs, this shell unlock skips candidates containing a rod offset vertex.
 
 The optimizer preserves vertex row indices and original IDs. Collapse candidates, unlock
 candidates and smoothing vertices are enumerated from the offset vertices and their stars.
@@ -1007,6 +1055,55 @@ into scalar fields `tet_decomposition_0` through `tet_decomposition_11`: Gmsh vi
 supports 1, 3 or 9 components. The local corner indices remain zero-based and padded with -1.
 The `cell_type` attribute keeps its VTK values (10/13/14); the actual MSH element types are
 4/6/7. Elements are grouped by region and type, with their attributes reordered together.
+
+### Final rod tet quality repair
+
+With `rod_mode` and retained background, `quality_improvement_options.rod_tet_remeshing`
+processes every rod tet region and its adjacent BG tets, including components without bad
+cells. It also runs when shell `quality_improvement` is false. Completed shell cells,
+existing prisms/pyramids, input centerline features and the outer patch boundary stay fixed.
+The rod/BG tet interface may move, split, collapse and swap while retaining material labels,
+region connectivity and interface topology.
+
+The default geometry policy uses distance to the embedded centerline (the union of its
+capsules). It does not project onto the old offset surface, hold to an old-surface envelope,
+or require reverse coverage of the old triangulation. Smoothing minimizes tet AMIPS plus a
+squared relative-radius penalty. Checkpoints compare mean AMIPS plus `radius_weight`
+(default 100) times mean squared relative-radius error on movable interface vertices.
+A broad radial bound prevents runaway positions; the configured radius is a soft fitting
+target, not a guaranteed tolerance. The report records the bound, radius RMS/max errors,
+AMIPS, selected checkpoint and whether the material topology was retained.
+
+The isotropic sizing field starts at `target_length_ratio * rod_radius` (default 0.25).
+In radius mode this applies to every rod tet and `background_rings` shared-vertex rings
+of BG tets (default 2), including healthy cells. Two additional BG rings form a transition
+buffer before the fixed cut boundary. Mutable sizing-core vertices retain this target or
+a finer adaptive size; coarse exterior sizing cannot overwrite it. Immutable input/native
+and cut-boundary edges keep their sizing floors, so those interfaces can limit refinement.
+Fine sizes grade outward through the buffer. Bad cells trigger further local refinement.
+Bounded single-generation split batches share `split_budget`; subsequent collapse, swap
+and AMIPS plus radius smoothing repair the result. Finite pass/time budgets do not
+guarantee quality, sizing or radius convergence. Rejected candidates cannot replace an
+earlier valid state.
+
+Bad rod neighborhoods receive an additional local relaxation: free BG interior vertices
+are smoothed first, followed by the shared interface and rod interiors. All incident rod
+and BG tets participate in each move's energy and positivity checks, including BG cells
+already below the quality threshold. In each radius-mode remeshing batch, bad rod and
+neighboring BG cells get their longest eligible edges split in descending AMIPS order,
+using up to half the batch budget. The remaining budget first serves sizing-core edges
+in descending edge-length/target-length ratio, then the global edge-length queue. This
+lets healthy neighboring BG refine as well as the bad cells. All phases share the same
+batch/total split limits and leave input features, native interfaces and the outer patch
+boundary fixed. The report separates BG interior moves, interface moves, priority and
+sizing-driven splits involving BG cofaces, and sizing-core coverage/target lengths.
+
+`topology_enabled=false` inside `rod_tet_remeshing` runs only coordinate optimization.
+`preserve_offset_surface=true` explicitly selects the previous reference-surface policy
+for comparison; only that policy uses `surface_tolerance_ratio`, projected relocation,
+selection by bad components, and bidirectional old-surface envelope checks. The default
+radius policy requires the embedded centerline; a direct caller without it must supply one
+or explicitly request the legacy policy.
 
 ### Final thickness and prism smoothing
 

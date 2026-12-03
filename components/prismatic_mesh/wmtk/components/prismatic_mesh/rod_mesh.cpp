@@ -134,6 +134,7 @@ PrismaticMeshInput copy_input(const PrismaticMeshInput& input)
     r.fixed_background_vertices = input.fixed_background_vertices;
     r.input_average_edge_length = input.input_average_edge_length;
     r.target_thickness = input.target_thickness;
+    r.target_thickness_override = input.target_thickness_override;
     r.optimization_iterations = input.optimization_iterations;
     r.jacobian_smoothing_report = input.jacobian_smoothing_report;
     r.background_remeshing_report = input.background_remeshing_report;
@@ -302,6 +303,8 @@ void classify_graph(PrismaticMeshInput& input)
                 edges.insert(e);
         }
     }
+    s.surface_edges = surface_edges;
+    s.surface_edges.insert(explicit_surface_edges.begin(), explicit_surface_edges.end());
     s.input_edges.assign(edges.begin(), edges.end());
     std::map<size_t, std::vector<size_t>> incident;
     double sum = 0;
@@ -1588,10 +1591,18 @@ bool is_rod_band_tet(const PrismaticMeshInput& input, size_t tid)
 {
     if (!input.rod_state || input.offset_tet_tags.at(tid) != 1 || input.input_cells.at(tid) == 1)
         return false;
+    std::array<size_t, 4> parents;
+    size_t n = 0;
     for (size_t v : tet_at(input, tid)) {
         const int64_t parent = input.vertex_tags[v] == 1 ? int64_t(v) : input.corr_input_vertex[v];
         if (parent < 0 || !input.rod_state->input_vertices.count(size_t(parent))) return false;
+        parents[n++] = size_t(parent);
     }
+    // A shell face can have a rod attached at every corner. Parent membership alone then
+    // mistakes its complete column for a rod region and steals its offset correspondences.
+    for (const size_t a : parents)
+        for (const size_t b : parents)
+            if (a < b && input.rod_state->surface_edges.count({a, b})) return false;
     return true;
 }
 

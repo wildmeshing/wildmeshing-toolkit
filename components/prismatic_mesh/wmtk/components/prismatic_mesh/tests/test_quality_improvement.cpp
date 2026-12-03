@@ -3,9 +3,11 @@
 #include <chrono>
 #include <wmtk/components/prismatic_mesh/quality/background_optimizer.hpp>
 #include <wmtk/components/prismatic_mesh/quality/bulk.hpp>
+#include <wmtk/components/prismatic_mesh/quality/native_junction.hpp>
 #include <wmtk/components/prismatic_mesh/quality/prism_region.hpp>
 #include <wmtk/components/prismatic_mesh/quality/region_state.hpp>
 #include <wmtk/components/prismatic_mesh/quality_improvement.hpp>
+#include <wmtk/components/prismatic_mesh/rod_mesh.hpp>
 namespace t = wmtk::components::prismatic_mesh::quality;
 namespace native = t::native;
 using Tet = t::Tet;
@@ -54,6 +56,137 @@ t::Mesh mesh(
     return m;
 }
 } // namespace
+
+TEST_CASE(
+    "open shell skins retain translated boundary curves through refinement",
+    "[prismatic_quality][boundary_feature]")
+{
+    auto m = mesh(
+        {{0, 0, 0},
+         {2, 0, 0},
+         {0, 2, 0},
+         {0, 0, .2},
+         {2, 0, .2},
+         {0, 2, .2},
+         {0, 0, -.2},
+         {2, 0, -.2},
+         {0, 2, -.2}},
+        {{6, 2, {0, 1, 2, 3, 4, 5}}, {6, 2, {0, 2, 1, 6, 8, 7}}},
+        {0, 1, 2},
+        {{3, 0}, {4, 1}, {5, 2}, {6, 0}, {7, 1}, {8, 2}});
+    t::Rules rules(m, t::faces_of(m.cells));
+    std::vector<t::V> normals(m.p.size(), t::V::UnitZ());
+    for (size_t v = 6; v < 9; ++v) normals[v] *= -1;
+    t::MixedReference reference(m, .2, .25, normals);
+    auto features = std::make_shared<t::BoundaryFeatures>(m, .2, m.input);
+    REQUIRE(features->segments.size() == 3);
+    reference.set_boundary_features(m, features, m.input);
+    CHECK((reference.project(m, 3, {.3, .4, .7}) - t::V(0, 0, .2)).norm() < 1e-12);
+    CHECK((reference.project(m, 6, {.3, .4, -.7}) - t::V(0, 0, -.2)).norm() < 1e-12);
+    CHECK(reference.tangent(m, 3).norm() == 0);
+    auto cap_reference = reference;
+    cap_reference.boundary_binding[3] = {};
+    cap_reference.height[3] *= .5;
+    cap_reference.bind_boundary(m, 3);
+    CHECK_FALSE(cap_reference.boundary_binding[3].active());
+    auto duplicate_reference = reference;
+    duplicate_reference.boundary_binding[4] = duplicate_reference.boundary_binding[3];
+    duplicate_reference.unique_boundary_corners(m);
+    CHECK(duplicate_reference.boundary_binding[3].corner);
+    CHECK_FALSE(duplicate_reference.boundary_binding[4].corner);
+    CHECK(duplicate_reference.tangent(m, 4).norm() > .5);
+    t::Deadline deadline(10);
+    const auto split =
+        t::surface_splits(m, rules, .25, 1, deadline, nullptr, [&](size_t v, t::native::Edge e) {
+            reference.midpoint(m, v, e);
+        });
+    REQUIRE(split["accepted_seeds"].get<size_t>() > 0);
+    size_t sliding = 0;
+    for (size_t v = 0; v < m.p.size(); ++v) {
+        if (v >= reference.boundary_binding.size() || !reference.boundary_binding[v].active())
+            continue;
+        CHECK((reference.project(m, v, m.p[v]) - m.p[v]).norm() < 1e-10);
+        if (!m.input[v] && !reference.boundary_binding[v].corner) {
+            ++sliding;
+            const auto tangent = reference.tangent(m, v);
+            CHECK((tangent * tangent - tangent).norm() < 1e-12);
+            const auto moved = reference.project(m, v, m.p[v] + t::V(.03, .04, .05));
+            CHECK((features->project(reference.boundary_binding[v], moved) - moved).norm() < 1e-12);
+        }
+    }
+    INFO(split.dump());
+    CHECK(sliding > 0);
+    for (auto c : m.cells) CHECK(std::isfinite(native::quality(m.p, c)));
+    auto volume =
+        mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {{4, 2, {0, 1, 2, 3}}}, {0, 1, 2, 3});
+    CHECK(t::BoundaryFeatures(volume, .1, volume.input).segments.empty());
+}
+
+TEST_CASE(
+    "native junction smoothing releases shared shell vertices with positive mixed cells",
+    "[prismatic_quality][mixed_joint]")
+{
+    auto m = mesh(
+        {{0, 0, 0},
+         {2, 0, 0},
+         {0, 2, 0},
+         {.25, .15, .2},
+         {2, 0, .2},
+         {0, 2, .2},
+         {0, 0, -1},
+         {-.5, -.2, .3},
+         {-.1, -.6, .3},
+         {-.4, -.4, 1}},
+        {{6, 2, {0, 1, 2, 3, 4, 5}},
+         {4, 2, {0, 6, 3, 7}},
+         {4, 2, {0, 6, 7, 8}},
+         {4, 3, {3, 7, 8, 9}}},
+        {0, 1, 2, 6},
+        {{3, 0}, {4, 1}, {5, 2}, {7, 0}, {8, 0}});
+    const auto positions = m.p;
+    const auto cells = m.cells;
+    m.fixed_vertices.assign(m.p.size(), true);
+    const std::set<size_t> selected{3, 7, 8};
+    for (size_t v : selected) m.fixed_vertices[v] = false;
+    t::Rules rules(m, t::faces_of(m.cells));
+    t::InputFreedom freedom(m, rules);
+    CHECK(freedom.tangent[0].norm() == 0); // A fixed input must retain its zero tangent.
+    t::MixedReference reference(m, .2, .2, {});
+    t::Deadline deadline(10);
+    const auto report =
+        t::smooth_native_junctions(m, rules, reference, selected, 8, 18, 100, 1, deadline);
+    REQUIRE(report["accepted"].get<size_t>() > 0);
+    CHECK(report["energy_nonincreasing"] == true);
+    CHECK((m.p[3] - positions[3]).norm() > 0); // Shared vertex of the completed shell prism.
+    for (size_t v = 0; v < m.p.size(); ++v)
+        if (!selected.count(v)) CHECK(m.p[v] == positions[v]);
+    REQUIRE(m.cells.size() == cells.size());
+    for (size_t i = 0; i < m.cells.size(); ++i) {
+        CHECK(m.cells[i].v == cells[i].v);
+        CHECK(m.cells[i].type == cells[i].type);
+        CHECK(m.cells[i].region == cells[i].region);
+        CHECK(std::isfinite(native::quality(m.p, m.cells[i])));
+    }
+    auto features = std::make_shared<t::BoundaryFeatures>(m, .2, m.input);
+    t::MixedReference rim(m, .2, .2, std::vector<t::V>(m.p.size(), t::V::UnitZ()));
+    rim.set_boundary_features(m, features, m.input);
+    CHECK(rim.boundary_binding[3].active());
+    CHECK((rim.project(m, 3, m.p[3]) - m.p[3]).norm() < 1e-12);
+    CHECK_FALSE(rim.boundary_binding[7].active()); // Radial cap, despite the shared rim anchor.
+    CHECK_FALSE(rim.boundary_binding[8].active());
+    std::vector<uint8_t> known_skin(m.p.size(), false);
+    known_skin[7] = true;
+    rim.set_boundary_features(m, features, m.input, known_skin);
+    REQUIRE(rim.boundary_binding[7].active());
+    std::vector<double> limits;
+    for (const auto& c : m.cells) limits.push_back(std::max(100., c.energy));
+    t::fit_boundary_features(m, rim);
+    for (size_t i = 0; i < m.cells.size(); ++i) {
+        CHECK(std::isfinite(native::quality(m.p, m.cells[i])));
+        CHECK(m.cells[i].energy <= limits[i]);
+    }
+}
+
 TEST_CASE(
     "region quality operations preserve geometry and exact positive cells",
     "[prismatic_quality]")
@@ -261,6 +394,13 @@ TEST_CASE("region quality options reject invalid and wrapped budgets", "[prismat
 {
     using Options = wmtk::components::prismatic_mesh::QualityImprovementOptions;
     REQUIRE(Options{}.thickness_weight == 100);
+    REQUIRE_FALSE(Options{}.preserve_open_boundary);
+    REQUIRE_FALSE(Options::from_json(nlohmann::json::object()).preserve_open_boundary);
+    REQUIRE(Options::from_json({{"preserve_open_boundary", true}}).preserve_open_boundary);
+    REQUIRE(
+        Options::from_json({{"preserve_open_boundary", true}}).json()["preserve_open_boundary"] ==
+        true);
+    REQUIRE_THROWS(Options::from_json({{"preserve_open_boundary", "false"}}));
     REQUIRE_THROWS(Options::from_json({{"surface_split_budget", -1}}));
     REQUIRE_THROWS(Options::from_json({{"quality_target", 18}, {"smoothing_target", 20}}));
     REQUIRE_THROWS(Options::from_json({{"time_limit", 0}}));
@@ -436,6 +576,18 @@ TEST_CASE(
     REQUIRE(configuration["thickness_smoothing_weight"] == 10);
     REQUIRE(configuration["thickness_tolerance"] == .05);
     REQUIRE(configuration["thickness_feature_angle"] == 30);
+    REQUIRE(configuration["preserve_open_boundary"] == false);
+    REQUIRE(configuration["rod_tet_remeshing"]["enabled"] == true);
+    REQUIRE(configuration["rod_tet_remeshing"]["split_budget"] == 6000);
+    auto disabled_rod_options = options;
+    disabled_rod_options["quality_improvement_options"]["rod_tet_remeshing"] = {{"enabled", false}};
+    const auto disabled_rod = prismatic_mesh(disabled_rod_options, meshes);
+    REQUIRE(
+        disabled_rod.second["hybrid"]["quality_improvement"]["configuration"]["rod_tet_remeshing"]
+                           ["enabled"] == false);
+    REQUIRE(
+        result.second["hybrid"]["quality_improvement"]["open_boundary_features"]["status"] ==
+        "disabled");
     REQUIRE(result.second["hybrid"]["quality_improvement"].contains("final_energy"));
     REQUIRE(result.second["hybrid"]["quality_improvement"].contains("thickness_target_met"));
     REQUIRE(result.second["hybrid"]["quality_improvement"]["stages"].empty());
@@ -445,6 +597,20 @@ TEST_CASE(
     REQUIRE(
         result.first.at("input_and_shell").cells.at(wmtk::CellType::Prism).connectivity.rows() ==
         1);
+    auto rim_options = options;
+    rim_options["quality_improvement_options"]["preserve_open_boundary"] = true;
+    const auto rim_enabled = prismatic_mesh(rim_options, meshes);
+    REQUIRE(
+        rim_enabled.second["hybrid"]["quality_improvement"]["configuration"]
+                          ["preserve_open_boundary"] == true);
+    REQUIRE_FALSE(
+        rim_enabled.second["hybrid"]["quality_improvement"]["open_boundary_reference_curves"]
+            .empty());
+    REQUIRE(
+        rim_enabled.first.at("mesh")
+            .vertex_attributes.at("open_boundary_side")
+            .doubles()
+            .maxCoeff() > 0);
     auto smoothing_options = options;
     smoothing_options["quality_improvement_options"] = {
         {"cycles", 1},
@@ -483,6 +649,67 @@ TEST_CASE(
     options["rod_mode"] = false;
     options["min_tet_volume"] = 1e-8;
     REQUIRE_THROWS(prismatic_mesh(options, meshes));
+}
+
+TEST_CASE(
+    "open boundary option controls fitting and clears inherited staged constraints",
+    "[prismatic_quality][prismatic_boundary_option]")
+{
+    using namespace wmtk::components::prismatic_mesh;
+    // A conforming background fan makes offset vertex 3 interior to the domain.
+    // Its input anchor is a sheet corner, so enabling the feature must fit it.
+    auto input = construction_fixture(
+        {{-1, -1, 2}},
+        {{0, 1, 4, 6}, {0, 4, 3, 6}, {2, 0, 5, 6}, {0, 3, 5, 6}, {3, 4, 5, 6}});
+    input.vertices.row(3) << .1, .1, 1;
+    for (size_t tid = 3; tid < input.offset_tet_tags.size(); ++tid) input.offset_tet_tags[tid] = -1;
+    input.target_thickness = 1;
+    input.optimal_normals = wmtk::MatrixXd::Zero(input.vertices.rows(), 3);
+    for (size_t v : {3, 4, 5}) input.optimal_normals.row(v) << 0, 0, 1;
+    label_offset_faces(input);
+    PrismDominantMesh hybrid;
+    hybrid.cells = {
+        {HybridCellType::Prism, {0, 1, 2, 3, 4, 5}, {0, 1, 2}},
+        {HybridCellType::Pyramid, {0, 1, 4, 3, 6}, {3, 4}},
+        {HybridCellType::Pyramid, {2, 0, 3, 5, 6}, {5, 6}},
+        {HybridCellType::Tetrahedron, {3, 4, 5, 6}, {7}}};
+    QualityImprovementOptions options;
+    options.cycles = 1;
+    options.topology_enabled = false;
+    options.mixed_smoothing_sweeps = 3;
+    const auto default_result = improve_prismatic_mesh_quality(input, hybrid, options);
+    options.preserve_open_boundary = false;
+    const auto disabled = improve_prismatic_mesh_quality(input, hybrid, options);
+    REQUIRE(disabled.vertices == default_result.vertices);
+    REQUIRE_FALSE(disabled.boundary_features);
+    REQUIRE(
+        std::all_of(
+            disabled.open_boundary_side.begin(),
+            disabled.open_boundary_side.end(),
+            [](int side) { return side == 0; }));
+    REQUIRE((disabled.vertices.row(3).transpose() - t::V(0, 0, 1)).norm() > .01);
+    options.preserve_open_boundary = true;
+    const auto enabled = improve_prismatic_mesh_quality(input, hybrid, options);
+    REQUIRE(enabled.boundary_features);
+    REQUIRE((enabled.vertices.row(3).transpose() - t::V(0, 0, 1)).norm() < 1e-10);
+    REQUIRE(enabled.open_boundary_side[3] > 1);
+    REQUIRE(enabled.report["configuration"]["preserve_open_boundary"] == true);
+    for (const auto& cell : enabled.cells) REQUIRE(std::isfinite(cell.amips));
+
+    // A final-stage override must not retain a previously enabled shell binding.
+    input.vertices = enabled.vertices;
+    input.rod_state = std::make_shared<RodMeshState>();
+    input.rod_state->radius = .1;
+    options.preserve_open_boundary = false;
+    const auto final = finalize_staged_mixed_mesh(input, hybrid, &enabled, false, options);
+    REQUIRE_FALSE(final.boundary_features);
+    REQUIRE(final.vertices == input.vertices);
+    REQUIRE(final.report["preserve_open_boundary"] == false);
+    REQUIRE(final.report["open_boundary_reference_curves"].empty());
+    REQUIRE(
+        std::all_of(final.open_boundary_side.begin(), final.open_boundary_side.end(), [](int side) {
+            return side == 0;
+        }));
 }
 
 namespace {

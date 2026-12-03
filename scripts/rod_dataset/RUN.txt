@@ -1,0 +1,99 @@
+Run from a checkout with its wildmeshing Python bindings built for the active
+Python interpreter. The runner uses NumPy and Python's standard library.
+If the server only built the CLI, enable Python bindings for its active Python
+environment first, using the repository's build instructions (WMTK_PYBIND=ON).
+
+The dataset JSON contains cases with name, rod and box fields. Rod is a pure
+line OBJ and box is a closed volume OBJ. Paths are relative to the dataset JSON.
+Names must be unique. FlowLoops/loop_weaver generation precedes this runner.
+See dataset.example.json for the input format.
+
+From the repository root, using the Python interpreter that built the bindings
+
+  PYTHONPATH="$PWD/build/bin" python scripts/rod_dataset/run.py \
+    --dataset /scratch/dataset.json --output /scratch/rod_results --radii 0.01
+
+All three radii, sharing one embedding per case when contact welding is disabled
+
+  PYTHONPATH="$PWD/build/bin" python scripts/rod_dataset/run.py \
+    --dataset /scratch/dataset.json --output /scratch/rod_results \
+    --radii 0.025 0.02 0.01
+
+To merge rod segments whose closest points are less than the current radius apart
+before embedding, add --merge-close-edges (or set
+preprocessing.merge_close_edges=true in settings.json). For example
+
+  PYTHONPATH="$PWD/build/bin" python scripts/rod_dataset/run.py \
+    --dataset /scratch/dataset.json --output /scratch/rod_merged_results \
+    --radii 0.01 0.005 --merge-close-edges
+
+The merger splits segments at their closest points and welds those points into
+one shared junction at their midpoint. It intentionally changes graph topology.
+It removes duplicate/zero-length edges and repairs crossings and overlaps.
+Contacts already within 2*radius along the graph are local curve/joint neighbors
+and are skipped, except actual intersections/overlaps. Splits within 0.1*radius
+of an endpoint reuse that endpoint to avoid tiny new fragments. Shared-joint arms
+can still merge farther from the joint when they overlap or nearly coincide.
+Resampling follows welding, with one final contact repair after resampling.
+Different radii have separate prepared inputs AND separate embeddings in this
+mode. Prepared inputs are reused only when their geometry, settings and both
+preprocessing scripts match. Contact welding is disabled by default.
+
+To process just an edge mesh, without embedding/offset/prism
+
+  python scripts/rod_dataset/merge_close_edges.py /path/to/rod.obj \
+    --output /path/to/merged --distance 0.01
+
+This writes rod_merged.obj and merge_report.json. Distances use model units;
+use the intended rod radius for --distance.
+
+Select a case for a scheduler job with --case bunny. Schedule different case
+names in separate jobs. Each embedding uses 8 threads by default; set the thread
+count in a copy of settings.json and pass it with --settings. Cases and radii
+run sequentially within each invocation. Repeating a command reuses matching
+checkpoints; stage keys include options, input geometry and the native module.
+
+Use --prepare-only to write resampled input and resolved pipeline JSON files.
+
+Stages and defaults
+  0. With --merge-close-edges, weld contacts using the radius, then resample each
+     radius's repaired graph. Input files and merge reports are in radius_*/input.
+  1. Resample the rod using its original mean edge length. Preserve junctions,
+     endpoints and corners above 25 degrees. Limit curve deviation to 1e-4 of
+     the input rod-plus-box bounding diagonal. Near junctions, shorter edges
+     remain when required to preserve the original graph.
+  2. SimWild embedding with length_rel=0.04, eps_rel=1e-4, max_iterations=10,
+     stop_energy=10 and preserve_topology=true. SimWild can split/collapse
+     centerline edges again. Check embedding/curve_statistics.json.
+  3. Topological offset with per_edge_target, repulsion passes/rounds=0,
+     optimize_offset=false and save_offset_correspondence=true. Radius is an
+     absolute model-coordinate distance. Edges without a root use midpoints.
+  4. Edge-based rod prism construction retaining BG. The prism rod_radius is
+     the same as the offset target. The BG remeshing radius and target edge
+     length remain 0.025 across all three cases, as in the validated sweep.
+     Existing rod position, joint and BG coupling stages remain enabled.
+     Thickness smoothing remains 0; the 20-iteration trial made negligible
+     movement. The proposed final radius-plus-AMIPS optimizer is unimplemented.
+
+The specific rod-position nonfinite-initial-energy failure triggers one retry
+with sorted_marching=true. Its outputs go to radius_*_sorted, preserving the
+original failed attempt. Other failures are recorded and the batch continues.
+
+Outputs per case
+  input/rod_uniform.obj and report.json
+    With contact welding: input/rod_source.obj, radius_*/input/rod_uniform.obj,
+    radius_*/input/report.json, contacts/merge_report.json and preprocessing.json.
+  embedding/checkpoint.msh and checkpoint_envelope.msh
+    With contact welding: radius_*/embedding/checkpoint*.msh.
+  radius_*/offset/checkpoint.msh and checkpoint_envelope.msh
+  radius_*/result_with_background.msh and .vtu
+  radius_*/rod_only.msh and .vtu
+  radius_*/prism_report.json and status.json
+  radius_*.json, run_manifest.json and summary.json
+
+Check status.json for the active native stage log. Inspect native AMIPS for
+tetrahedron, prism and pyramid in summary.json. Native quality group keys use
+region_celltype: region 2 is rod, 3 is BG; celltype 4 is tet, 6 prism, 7 pyramid.
+The summary reports native
+component metrics. This entry point does not perform the separate CGAL surface
+intersection audit used in the local experiment; it records that check as not_run.

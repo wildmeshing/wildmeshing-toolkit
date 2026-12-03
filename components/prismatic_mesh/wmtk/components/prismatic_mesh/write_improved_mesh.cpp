@@ -38,7 +38,8 @@ void write_improved_prismatic_mesh(
     const size_t nv = vertices.size(), nc = rows.size();
     MatrixXd points(nv, 3), base(nv, 3), normals(nv, 3);
     VectorXd labels(nv), ids(nv), corr(nv), original(nv), heights(nv), lengths(nv), projection(nv),
-        error(nv), thickness_constrained(nv);
+        error(nv), thickness_constrained(nv), boundary_side(nv), boundary_error(nv);
+    MatrixXd boundary_target(nv, 3);
     DataMatrix<int64_t> integer_ids(nv, 1), integer_corr(nv, 1);
     // The ASCII MSH reader does not accept NaN tokens. Explicit validity makes
     // finite zeros unambiguous on unconstrained points in every export format.
@@ -58,6 +59,11 @@ void write_improved_prismatic_mesh(
         thickness_constrained[i] = constrained;
         projection[i] = constrained ? (points.row(i) - base.row(i)).dot(normals.row(i)) : 0;
         error[i] = constrained ? projection[i] / heights[i] - 1 : 0;
+        boundary_side[i] = mesh.open_boundary_side.empty() ? 0 : mesh.open_boundary_side.at(v);
+        boundary_error[i] = mesh.open_boundary_error.empty() ? 0 : mesh.open_boundary_error.at(v);
+        boundary_target.row(i) = mesh.open_boundary_target.rows() == mesh.vertices.rows()
+                                     ? mesh.open_boundary_target.row(v)
+                                     : mesh.vertices.row(v);
     }
     VectorXd types(nc), regions(nc), input(nc), offset(nc), amips(nc), full_ids(nc);
     std::vector<paraviewo::CellElement> cells;
@@ -94,6 +100,9 @@ void write_improved_prismatic_mesh(
     point_fields.emplace("projected_height", std::move(projection));
     point_fields.emplace("reference_height_error_ratio", std::move(error));
     point_fields.emplace("thickness_constrained", std::move(thickness_constrained));
+    point_fields.emplace("open_boundary_side", std::move(boundary_side));
+    point_fields.emplace("open_boundary_curve_distance", std::move(boundary_error));
+    point_fields.emplace("open_boundary_target", std::move(boundary_target));
     cell_fields.emplace("cell_type", std::move(types));
     cell_fields.emplace("region", std::move(regions));
     cell_fields.emplace("tag_0", std::move(input));

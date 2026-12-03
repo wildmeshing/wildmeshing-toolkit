@@ -6,6 +6,7 @@
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
+#include "SimplicialComplexBVH.hpp"
 #include "TopoOffsetTetMesh.h"
 
 // clang-format off
@@ -60,8 +61,8 @@ size_t segments_off_triangles(const MatrixXi& E, const MatrixXi& F)
 }
 
 /// The envelope Phi's euclidean twin queries: triangles where there are any, segments (isolated
-/// input points as the degenerate segment (i, i)) otherwise. Nothing is dropped:
-/// init_input_complex_bvh() refuses a complex with triangles and segments or points. Always exact:
+/// input points as the degenerate segment (i, i)) otherwise. Mixed construction uses its own
+/// complete BVH; optimized fields refuse mixed primitives. Always exact:
 /// with eps <= 0 either kind is the query engine alone (the BVH and the copies of the input), the
 /// exact build skipped, and its containment queries throw (Envelope::init).
 std::shared_ptr<Envelope> euclidean_query_envelope(
@@ -2088,24 +2089,73 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     m_phi_point_region.clear();
     for (const int p : P_phi) m_phi_point_region.push_back(comp_of[size_t(p)]);
 
-    // One primitive kind per input complex: triangles (a solid's boundary, a sheet), or segments
-    // and points. The euclidean field's envelope holds one kind (euclidean_query_envelope()),
-    // and it used to keep the triangles of a mixed complex and silently drop its segments and
-    // points. Refused here, before construction.
+    // The optimized field holds one primitive kind. A construction-only union can use the
+    // complete simplicial-complex BVH instead: no segment or point may disappear behind the
+    // triangles when the march measures its distance.
     // Several entries of offsets: one kind per entry, checked with the entries' own primitives
     // below; each piece then has its own engine, field and integral (place_piece()).
+    m_mixed_construction_bvh.reset();
+    m_construction_surface_bvh.reset();
+    m_construction_curve_bvh.reset();
+    m_construction_curve_scale = 1.;
+    m_construction_distance_lipschitz = 1.;
     if (m_phi_F.rows() > 0 && m_offset_params.offsets.size() <= 1) {
         const size_t isolated = segments_off_triangles(m_phi_E, m_phi_F);
         if (isolated > 0 || !m_phi_P.empty()) {
-            log_and_throw_error(
-                "the input complex mixes primitive kinds: {} triangles, {} segments not on a "
-                "triangle, {} isolated points; the offset takes one primitive kind per input "
-                "complex (triangles, or segments and points); change the offsets' selections",
-                m_phi_F.rows(),
-                isolated,
-                m_phi_P.size());
+            if (m_offset_params.optimize_offset || m_offset_params.repulsion_smoothing_passes > 0 ||
+                m_offset_params.repulsion_rounds > 0) {
+                log_and_throw_error(
+                    "the input complex mixes primitive kinds: {} triangles, {} segments not on a "
+                    "triangle, {} isolated points; a mixed union requires optimize_offset=false, "
+                    "repulsion_smoothing_passes=0 and repulsion_rounds=0",
+                    m_phi_F.rows(),
+                    isolated,
+                    m_phi_P.size());
+            }
+            m_mixed_construction_bvh = std::make_shared<SimplicialComplexBVH>();
+            m_mixed_construction_bvh->init(V, T, F, E, P);
+            if (m_offset_params.construction_curve_target_distance > 0) {
+                // E may contain surface edges too. Only maximal segments get the curve radius;
+                // the surface's own boundary edges remain part of its surface-distance query.
+                std::set<std::pair<int, int>> surface_edges;
+                const auto add_edge = [&](int a, int b) {
+                    surface_edges.emplace(std::min(a, b), std::max(a, b));
+                };
+                for (int f = 0; f < F.rows(); ++f)
+                    for (int j = 0; j < 3; ++j) add_edge(F(f, j), F(f, (j + 1) % 3));
+                for (int t = 0; t < T.rows(); ++t)
+                    for (int a = 0; a < 4; ++a)
+                        for (int b = a + 1; b < 4; ++b) add_edge(T(t, a), T(t, b));
+                std::vector<Eigen::Vector2i> maximal_edges;
+                for (int e = 0; e < E.rows(); ++e)
+                    if (!surface_edges.count(
+                            {std::min(E(e, 0), E(e, 1)), std::max(E(e, 0), E(e, 1))}))
+                        maximal_edges.emplace_back(E(e, 0), E(e, 1));
+                MatrixXi curves(maximal_edges.size(), 2);
+                for (size_t e = 0; e < maximal_edges.size(); ++e) curves.row(e) = maximal_edges[e];
+                m_construction_surface_bvh = std::make_shared<SimplicialComplexBVH>();
+                m_construction_curve_bvh = std::make_shared<SimplicialComplexBVH>();
+                m_construction_surface_bvh->init(V, T, F, MatrixXi(0, 2), MatrixXi(0, 1));
+                m_construction_curve_bvh->init(V, MatrixXi(0, 4), MatrixXi(0, 3), curves, P);
+                m_construction_curve_scale = m_offset_params.target_distance /
+                                             m_offset_params.construction_curve_target_distance;
+                m_construction_distance_lipschitz = std::max(1., m_construction_curve_scale);
+                logger().info(
+                    "Construction targets: surface distance {}, curve radius {}; {} maximal "
+                    "segments, {} points; union-distance Lipschitz bound {}",
+                    m_offset_params.target_distance,
+                    m_offset_params.construction_curve_target_distance,
+                    curves.rows(),
+                    P.rows(),
+                    m_construction_distance_lipschitz);
+            }
+            logger().info(
+                "Construction-only mixed input: querying the union of triangles, segments and "
+                "points in one march");
         }
     }
+    if (m_offset_params.construction_curve_target_distance > 0 && !m_construction_curve_bvh)
+        log_and_throw_error("construction_curve_target_distance needs one mixed 3D union");
     // A complex of segments and points (a curve offset's input) bounds no volume: an In entry
     // whose selection has no cells was dropped by label_input_complex(), with a warning.
 
@@ -2276,6 +2326,11 @@ double TopoOffsetTetMesh::input_complex_distance(const Vector3d& p) const
         if (inside != (m_offset_params.direction(0) == Parameters::Offset::Direction::In))
             return 0.;
     }
+    if (m_construction_curve_bvh)
+        return std::min(
+            m_construction_surface_bvh->dist(p),
+            m_construction_curve_scale * m_construction_curve_bvh->dist(p));
+    if (m_mixed_construction_bvh) return m_mixed_construction_bvh->dist(p);
     return std::sqrt(m_input_complex_envelope->squared_distance(p));
 }
 
@@ -3216,6 +3271,14 @@ void TopoOffsetTetMesh::marching_tets()
                 d_max[k],
                 n_marched[k],
                 target);
+        } else if (mode == "per_edge_target") {
+            logger().info(
+                "\t[construction] {}per_edge_target: tracing each edge to target_distance {}; "
+                "maximum common marchable distance {}; only edges without a root fall back "
+                "to their own midpoint",
+                at,
+                target,
+                d_max[k]);
         } else if (mode == "max_marchable_fallback" && d_max[k] > 0.) {
             m_construction_distances[k] = 0.5 * d_max[k];
             logger().info(
@@ -3259,8 +3322,9 @@ void TopoOffsetTetMesh::marching_tets()
         // results, with no word in the log but the info line above. label_growth carries the front
         // to the target after the march, so it reads target_distance (it warned on every
         // growth-alone run until 2026-11-20).
-        if (!reachable[k] && n_marched[k] > 0 && !m_offset_params.optimize_offset &&
-            !m_offset_params.label_growth && m_offset_params.repulsion_smoothing_passes == 0 &&
+        if (!reachable[k] && mode != "per_edge_target" && n_marched[k] > 0 &&
+            !m_offset_params.optimize_offset && !m_offset_params.label_growth &&
+            m_offset_params.repulsion_smoothing_passes == 0 &&
             m_offset_params.repulsion_rounds == 0) {
             logger().warn(
                 "\t[construction] {}optimize_offset false: target_distance {:.6g} has no effect -- "
