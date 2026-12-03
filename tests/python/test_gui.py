@@ -395,12 +395,12 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     imgui = pytest.importorskip("polyscope.imgui")
     small, buttons = imgui.SmallButton, []
     monkeypatch.setattr(imgui, "SmallButton", lambda label: (
-        buttons.append(label), small(label))[1] or label in ("remove##removeb", "log##loga"))
+        buttons.append(label), small(label))[1] or label in ("x##removeb", "log##loga"))
     collapse, folds = imgui.SetNextWindowCollapsed, []
     monkeypatch.setattr(imgui, "SetNextWindowCollapsed", lambda *a: (
         folds.append(a[0]), collapse(*a))[1])
     gui.run_window(b, "mock")  # every stage folded
-    assert {"run##runa", "log##loga", "remove##removea"} <= set(buttons)
+    assert {"run##runa", "log##loga", "x##removea"} <= set(buttons)
     assert [s["name"] for s in b.pipeline.stages] == ["a"]
     assert b.log_stage == "a" and False in folds  # "log" unfolds the log window
     # Unfolded, a stage removed from its line draws nothing more.
@@ -409,6 +409,93 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     gui.run_window(b, "mock")
     assert [s["name"] for s in b.pipeline.stages] == ["a"]
     assert not b.message.startswith("window error")
+
+
+def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch):
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    b.add_stage("offset", "topological_offset")
+    eps = {"from": "mesh", "option": "eps"}
+    b.set_option("offset", "envelope_size", eps)  # not the chain: it stays
+
+    def order():
+        return [s["name"] for s in b.pipeline.stages]
+
+    def reads(name):
+        """The stage its input's mesh and its envelope come from."""
+        options = b.stage(name)["options"]
+        mesh = options["input"][0] if isinstance(options["input"], list) else options["input"]
+        return mesh["from"], options.get("envelope", {}).get("from")
+    assert reads("fix") == ("mesh", "mesh") and reads("offset") == ("fix", "fix")
+
+    # In between: after fix, before offset, which reads it instead.
+    b.add_stage("seal", "simwild", after="fix")
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # One place up: the two swap places in the chain.
+    b.status = {"fix": "run", "seal": "run", "offset": "run"}
+    b.move_stage("offset", up=True)
+    assert order() == ["mesh", "fix", "offset", "seal"]
+    assert reads("offset") == ("fix", "fix") and reads("seal") == ("offset", "offset")
+    assert b.stage("offset")["options"]["envelope_size"] == eps
+    assert b.status == {"fix": "run", "seal": "edited", "offset": "edited"}
+    b.move_stage("offset", up=False)
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # A reference that is not the stage before it stays; each of input and envelope apart.
+    b.set_option("seal", "input", [{"from": "mesh", "output": "mesh"}])
+    b.move_stage("seal", up=True)
+    assert order() == ["mesh", "seal", "fix", "offset"]
+    assert reads("seal") == ("mesh", "mesh")  # its envelope read fix, the stage before it
+    assert reads("fix") == ("seal", "seal") and reads("offset") == ("fix", "fix")
+
+    # The first stage stays first; a move leaving a reference to a stage below is refused.
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("seal", up=True)
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("mesh", up=False)
+    with pytest.raises(ValueError, match="last"):
+        b.move_stage("offset", up=False)
+    b.set_option("offset", "envelope_size", {"from": "fix", "option": "eps"})
+    stages = [dict(s, options=dict(s["options"])) for s in b.pipeline.stages]
+    with pytest.raises(ValueError, match="offset reads fix, which would be below it"):
+        b.move_stage("offset", up=True)
+    assert b.pipeline.stages == stages
+
+    # The window: "^" on a stage's line; "add stage" after the stage chosen, then after the one
+    # just added.
+    imgui = pytest.importorskip("polyscope.imgui")
+    small, button, combo = imgui.SmallButton, imgui.Button, imgui.Combo
+    clicks = {"^##upfix", "add stage"}
+    monkeypatch.setattr(imgui, "SmallButton", lambda label: (
+        small(label), label in clicks and not clicks.discard(label))[1])
+    monkeypatch.setattr(imgui, "Button", lambda label: (
+        button(label), label in clicks and not clicks.discard(label))[1])
+    chosen = ["seal"]  # once: then the window keeps what it has
+    monkeypatch.setattr(imgui, "Combo", lambda label, k, items: (
+        (True, items.index(chosen.pop())) if label == "after##new" and chosen
+        else combo(label, k, items)))
+    b.new.update(name="smooth", kind=pipeline.components().index("simwild"))
+    gui.run_window(b, "mock")
+    assert order() == ["mesh", "fix", "seal", "smooth", "offset"]
+    # seal read mesh, the stage before it: it reads fix now
+    assert reads("fix") == ("mesh", "mesh") and reads("seal") == ("fix", "fix")
+    assert reads("smooth") == ("seal", "seal") and reads("offset") == ("smooth", "smooth")
+    assert b.new["after"] == "smooth"  # the next one goes after it
+
+    # Removed from the chain: the stage after it reads what it read. One another reference
+    # reads, and the first stage while anything reads it, stay.
+    b.remove("smooth")
+    assert order() == ["mesh", "fix", "seal", "offset"] and reads("offset") == ("seal", "seal")
+    with pytest.raises(ValueError, match="offset reads fix$"):
+        b.remove("fix")  # offset's envelope_size
+    with pytest.raises(ValueError, match="mesh is read by"):
+        b.remove("mesh")
+    assert order() == ["mesh", "fix", "seal", "offset"]
 
 
 def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkeypatch):
@@ -580,7 +667,7 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
     log = tmp_path / "s.log"
     log.write_text("\n".join(lines) + "\n")
     b = gui.Gui(Pipeline([], str(tmp_path)))
-    b.logs["s"], b.log_stage, b.unfold_log, b.plotting = str(log), "s", True, True
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
     implot = pytest.importorskip("polyscope.implot")
     line, setup = implot.PlotLine, implot.SetupAxes
     drawn, fits = {}, []
@@ -593,6 +680,134 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
                      "##max relative quality": [25, 0.9, 0.8]}
     # Fit to the data on the frame it was read, then left as zoomed.
     assert fits[:3] == [implot.ImPlotAxisFlags_AutoFit] * 3 and set(fits[3:]) == {0}
+
+
+def test_the_log_plot_reads_the_energy_of_an_offset_log(tmp_path, monkeypatch):
+    p = "[2026-12-02 16:49:15.712] [wmtk] [info] "
+    lines = [
+        p + "\t[energy step] turn 0 start: E 30 | AMIPS term 40 | band term -10",  # construction
+        "========it 0========",
+        p + "==splitting 0==",
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 0 tetwild: E -9 | AMIPS term 1 | band term -10",
+        p + "\t[energy step] turn 1 start: E -9 | AMIPS term 1 | band term -10",  # measured again
+        p + "==collapsing 0==",
+        p + "==smoothing 0==",
+        p + "\t[exact_swept] front moves: 3 solves, accepted at full step 3",
+        p + "\t[energy step] turn 1 ops: E -9.5 | AMIPS term 0.75 | band term -10.25",
+        p + "\t[energy step] turn 2 start: E -9.4 | AMIPS term 0.8 | band term -10.2",  # moved
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 2 ops: E -9.6 | AMIPS term 0.7 | band term -10.3"]
+    steps = [(-0.5, 0, "start", 30.0, 40.0, -10.0), (1.5, 0, "tetwild", -9.0, 1.0, -10.0),
+             (1.5, 1, "start", -9.0, 1.0, -10.0), (3.5, 1, "ops", -9.5, 0.75, -10.25),
+             (3.5, 2, "start", -9.4, 0.8, -10.2), (4.5, 2, "ops", -9.6, 0.7, -10.3)]
+    # Each between the operations it came after and before; an iteration starts at "it 0" and
+    # at each turn's first line.
+    assert gui._energy(lines) == {"steps": steps, "iterations": [0, 2, 4], "swept": True}
+    assert gui._passes(steps) == steps[:2] + steps[3:]  # turn 1's start repeats the line before
+    assert gui._operations(lines)["ops"] == []  # no simwild operations
+
+    log = tmp_path / "s.log"
+    log.write_text("\n".join(lines) + "\n")
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
+    implot = pytest.importorskip("polyscope.implot")
+    line = implot.PlotLine
+    drawn = {}
+    monkeypatch.setattr(implot, "PlotLine", lambda label, xs, ys: (
+        drawn.__setitem__(label, (list(xs), list(ys))), line(label, xs, ys))[1])
+    gui.run_window(b, "mock")
+    bound = " (upper bound: exact_swept)"
+    x = [-0.5, 1.5, 1.5, 3.5, 3.5, 4.5]
+    assert drawn == {f"##E{bound}": (x, [30, -9, -9, -9.5, -9.4, -9.6]),
+                     "##AMIPS term": (x, [40, 1, 1, 0.75, 0.8, 0.7]),
+                     f"##band term{bound}": (x, [-10, -10, -10, -10.25, -10.2, -10.3])}
+    b.by_pass, b.unfold_log = True, True  # a show() after run_window's starts the log folded
+    polyscope.show(1)
+    assert drawn[f"##E{bound}"] == ([0, 1, 2, 3, 4], [30, -9, -9.5, -9.4, -9.6])
+
+
+def test_stats_count_each_body_and_read_amips_as_the_engine():
+    h, z = np.sqrt(3), np.sqrt(2 / 3)
+    V = np.array([(0, 0, 0), (1, 0, 0), (0.5, h / 2, 0), (0.5, h / 6, z), (0.5, h / 6, -z),
+                  (0.5, h / 6, 2 * z)])
+    # The regular tet, it stretched to twice its height (J = diag(1, 1, 2): AMIPS 6 / 2^(2/3)),
+    # its mirror image below the base (regular), and that one turned inside out.
+    tets = np.array([(0, 1, 2, 3), (0, 1, 2, 5), (0, 2, 1, 4), (0, 1, 2, 4)])
+    tags = np.array([(1, 0), (1, 1), (0, 1), (0, 0)], np.uint8)  # an overlay on a, untagged
+    mesh = {"V": V, "cells": {"tetrahedron": {"connectivity": tets, "attributes": {
+        "tags": {"values": tags, "labels": ["a", "b"]}}}}}
+    stretched = 6 / 2 ** (2 / 3)
+    stats = gui._stats(mesh)
+    assert stats["cell"] == "T"
+    assert stats["whole"] == pytest.approx((6, 4, 3, np.inf))
+    assert [b[0] for b in stats["bodies"]] == ["a", "b", viewer.UNTAGGED]
+    assert [b[1:] for b in stats["bodies"]] == [pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((4, 1, np.inf, np.inf))]
+    # A 2D mesh's triangle turned clockwise is inverted; a surface's has no side to turn.
+    tris = np.array([(0, 1, 2), (0, 2, 1)])
+    assert list(gui._amips(V[:3], tris)) == pytest.approx([2, np.inf])
+    surface = np.array([(0, 1, 2), (0, 2, 1), (0, 1, 3)])
+    assert list(gui._amips(V[:4], surface)[:2]) == pytest.approx([2, 2])
+
+
+def test_the_run_column_reads_what_an_offset_run_did_from_its_report():
+    assert gui._run_notes({"#unrounded": 0}) == ""  # not an offset's loop
+    assert gui._run_notes({"loop_turns": 9, "converged": True}) == "9 turns, converged"
+    assert gui._run_notes({
+        "loop_turns": 4, "total_turns": 17, "converged": False, "smart_growth_attempts": 3,
+        "smart_growth_failed": 1, "remesh_pass_before_growth": False,
+        "remesh_pass_after_growth": True, "remesh_pass_post_optim": True}) == (
+        "17 turns (4 in the last loop), not converged | smart growth 3 attempts, 1 failed"
+        " | remesh passes: after growth, post optim")
+    assert gui._run_notes({"loop_turns": 2, "remesh_pass_post_optim": False}) == (
+        "2 turns | remesh passes: none")
+
+
+def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, monkeypatch):
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("remesh", "isotropic_remeshing")
+    for key, value in {"length_rel": 0.3, "eps_rel": 1e-2, "max_iterations": 2,
+                       "num_threads": 0, "use_sample_envelope": False}.items():
+        b.set_option("remesh", key, value)
+    b.add_stage("simplify", "qslim")
+    b.set_option("simplify", "target_rel", 0.6)
+    b.set_option("simplify", "eps_rel", 1e-2)
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    b.log_tab, b.unfold_log = "stats", True
+    gui.run_window(b, "mock")
+    assert shown.count("not run") >= 2  # each frame, both stages
+    b.start(until="remesh")
+    b.thread.join()
+
+    def row(g):
+        """The texts of the remesh row as the window shows them: vertices, cells, min and max
+        AMIPS, time."""
+        shown.clear()
+        g.unfold_log = True  # a show() after run_window's starts the log window folded again
+        polyscope.show(1)
+        v, f, lo, hi = g._stage_stats("remesh")["whole"]
+        want = [f"{v:,}", f"{f:,} F", f"{lo:.4g}", f"{hi:.4g}"]
+        k = next(k for k in range(len(shown)) if shown[k:k + 4] == want)
+        return shown[k:k + 5]  # the "run" column is empty: not an offset
+    mesh = b.pipeline.results["remesh"]["outputs"]["mesh"]
+    first = row(b)
+    faces = len(mesh["cells"]["triangle"]["connectivity"])
+    assert first[:2] == [f"{len(mesh['V']):,}", f"{faces:,} F"]
+    assert first[4].endswith(" s") and "not run" in shown  # remesh ran; simplify did not
+    b.save(str(tmp_path / "p.json"))
+    again = gui.Gui(Pipeline.load(str(tmp_path / "p.json")), str(tmp_path / "p.json"))
+    again.log_tab = "stats"
+    gui.run_window(again, "mock")
+    again.start(until="remesh")
+    again.thread.join()
+    assert row(again) == first  # the same mesh, and its run's time from the cache
 
 
 def test_move_places_an_input_in_input_transform_of_its_simwild_readers(tmp_path):
