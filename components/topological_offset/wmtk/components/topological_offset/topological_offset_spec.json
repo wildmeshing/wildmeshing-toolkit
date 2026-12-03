@@ -33,7 +33,6 @@
       "settle_mark",
       "remesh_pass_after_growth",
       "foldover_angle",
-      "DEBUG_remote_output",
       "DEBUG_stencil",
       "check_manifoldness",
       "save_vtu",
@@ -334,7 +333,7 @@
     "pointer": "/DEBUG_stencil",
     "type": "bool",
     "default": false,
-    "doc": "3D, needs DEBUG_output or DEBUG_remote_output. Also write the front's stencil points with their errors beside every debug frame (<frame>_stencil.vtu)."
+    "doc": "3D, needs DEBUG_output. Also write the front's stencil points with their errors beside every debug frame (<frame>_stencil.vtu)."
   },
   {
     "pointer": "/check_manifoldness",
@@ -353,12 +352,6 @@
     "type": "bool",
     "default": false,
     "doc": "Write a debug .vtu frame after every operation and smoothing pass (<output>_NNNNN.vtu, a ParaView time series), with frame labels in <output>_frames.txt. Hundreds of frames on a real model; changes no result."
-  },
-  {
-    "pointer": "/DEBUG_remote_output",
-    "type": "bool",
-    "default": false,
-    "doc": "3D. Fewer debug frames, for machines short on disk: only the constructed mesh, the remesh passes' iterations, the end of each turn and the final mesh. Turns DEBUG_output on."
   },
   {
     "pointer": "/log_file",

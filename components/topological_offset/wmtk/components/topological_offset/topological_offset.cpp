@@ -305,7 +305,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // label_growth (json, default false; see the spec): the band grown toward the level set
+        // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.
         // It reads d through the exact band integral, which init_offset_potential() builds; with
         // optimize_offset false the grown band is the result.
@@ -576,9 +576,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         mesh.m_init_counts[2] = mesh.get_faces().size();
         mesh.m_init_counts[3] = mesh.tet_size();
 
-        // output input complex and entire mesh as vtu (DEBUG_remote_output: the complex alone)
+        // output input complex and entire mesh as vtu
         if (mesh.m_offset_params.debug_output) {
-            if (mesh.stage_frames()) mesh.write_debug_frame("input");
+            mesh.write_debug_frame("input");
             mesh.write_input_complex(output_filename.string() + "_input_complex");
         }
 
@@ -619,7 +619,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // label_growth (json, default false; see the spec), as in 2D: the band grown toward the
+        // label_growth (json, default true; see the spec), as in 2D: the band grown toward the
         // level set before the optimization, then the checks again on the grown band.
         if (mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();

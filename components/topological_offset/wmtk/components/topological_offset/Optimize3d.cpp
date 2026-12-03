@@ -8387,9 +8387,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
                 final_amips,
                 optimization_stop_metric(),
                 m_quality_converged ? "ok" : "STILL OVER: the run does not converge");
-            // Under DEBUG_remote_output the "final" frame at the end of optimize_offset() is
-            // this mesh.
-            if (m_offset_params.debug_output && !remote_frames()) {
+            if (m_offset_params.debug_output) {
                 write_optimization_debug_output(fmt::format("end_{}F", turns + 1));
             }
         }
@@ -8572,11 +8570,6 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its)
     // TetWild's own rules for the operations and the smoother (m_op_rules).
     const OpRules rules_was = m_op_rules;
     m_op_rules = OpRules::TetWild;
-    // DEBUG_remote_output: the pass's start frame; its iterations' frames come from
-    // optimization_iteration_done().
-    if (remote_frames()) {
-        write_debug_frame(fmt::format("{}r{}F_start", m_frame_prefix, m_round));
-    }
     // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs with coarsen_pass, at
     // the end of every TetWild pass; collapse_after_connectivity()'s coarsening guard judges its
     // collapses.
@@ -9091,17 +9084,19 @@ void TopoOffsetTetMesh::label_growth()
     // every region and every surface between two regions kept its number of pieces and its
     // Euler characteristic at every frame). The clean-up's component check still runs.
     logger().info("\t[label growth] round 0: {} flips", flips);
-    if (stage_frames()) write_debug_frame("label_growth_0_flips");
+    if (m_offset_params.debug_output) write_debug_frame("label_growth_0_flips");
     int round = 0;
     for (;;) {
         ++round;
         const std::string where = fmt::format("label growth round {}", round);
         const std::array<size_t, 3> sp = growth_splits(where);
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_splits", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_splits", round));
         const size_t f = label_cleanup(where, FlipSide::Corners);
         release_covered_face_tags();
         untrack_covered_boundaries();
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_flips", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_flips", round));
         flips += f;
         splits += sp[0];
         refused += sp[1];
@@ -9214,9 +9209,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     optimization_metrics.clear();
 
     // Frame 0 is the mesh as constructed, before the optimization touches it.
-    if (remote_frames()) {
-        write_debug_frame("construction"); // DEBUG_remote_output's first frame
-    } else if (m_params.debug_output) {
+    if (m_params.debug_output) {
         m_debug_pass_name = "construction";
         write_optimization_debug_output(fmt::format("debug_{}", m_debug_print_counter++));
     }
@@ -9366,9 +9359,6 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 quality);
         }
     }
-
-    // DEBUG_remote_output: the final mesh, the one the driver writes.
-    if (remote_frames()) write_debug_frame("final");
 
     // Offset faces turned from the field, checked UNCONDITIONALLY -- a defect in the delivered
     // mesh, not a debug curiosity, so it is reported whether or not debug_output wrote the
