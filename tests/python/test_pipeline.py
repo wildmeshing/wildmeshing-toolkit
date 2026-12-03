@@ -102,14 +102,25 @@ def test_an_unchanged_pipeline_runs_no_component_again(tmp_path, calls):
     assert again["remesh"]["report"]["history"] == first["remesh"]["report"]["history"]
 
 
-def test_a_stage_run_has_the_seconds_it_took_and_a_loaded_one_none(tmp_path):
+def test_a_stage_has_the_seconds_its_run_took_from_memory_cache_or_save(tmp_path):
     path = write(tmp_path, stages())
     p = Pipeline.load(path)
     first = p.run()
-    assert all(first[n]["seconds"] > 0 for n in ["remesh", "simplify_a", "simplify_b", "map"])
+    took = {n: first[n]["seconds"] for n in ["remesh", "simplify_a", "simplify_b", "map"]}
+    assert all(s > 0 for s in took.values())
     assert "seconds" not in first["box"]  # an input is read, not run
-    assert p.run()["remesh"]["seconds"] == first["remesh"]["seconds"]  # from memory: its run's
-    assert "seconds" not in Pipeline.load(path).run()["remesh"]  # from the cache: not timed
+    assert {n: p.run()[n]["seconds"] for n in took} == took  # from memory
+    again = Pipeline.load(path).run()
+    assert {n: again[n]["seconds"] for n in took} == took  # from the cache: in its record
+    assert checkpoint.record(str(tmp_path / "out" / "remesh"))["seconds"] == took["remesh"]
+    # A checkpoint saved before the time was recorded has none.
+    stem = os.path.join(Pipeline.load(path).cache, first["simplify_a"]["key"])
+    with open(f"{stem}.json") as f:
+        rec = json.load(f)
+    del rec["seconds"]
+    with open(f"{stem}.json", "w") as f:
+        json.dump(rec, f)
+    assert "seconds" not in Pipeline.load(path).run()["simplify_a"]
 
 
 def test_an_edit_reruns_the_stage_and_the_stages_reading_it(tmp_path, calls):

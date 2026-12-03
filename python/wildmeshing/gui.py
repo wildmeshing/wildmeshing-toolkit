@@ -45,7 +45,8 @@ options", folded, lists the others -- a filter, each with its default, its doc a
 reference to an earlier stage's output mesh, report value or option. "save checkpoint" on a
 stage writes the result it shows, then and there, to the .msh named beside it (the stage's name
 at first), asking before it overwrites one; the pipeline file is not changed. "run", "log", "^",
-"v" and "x" (remove) sit on a stage's line, folded or not. "run" runs the pipeline through that stage in a background
+"v" and "x" (remove) sit on a stage's line, folded or not. "run" runs the pipeline through that
+stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
 shown alone. Each component runs in a process of its own: a crash fails only its stage, and
@@ -56,8 +57,9 @@ cells above target and max relative quality after each operation, and an offset 
 its AMIPS term and its band term, each where it is measured -- at a group's start and after each
 smoothing pass -- on the operation axis, or one after another ("smoothing pass"); "stats" is a
 table of the stages' results: vertices, cells, min and max AMIPS, whole and per body, and the
-time its run took (a result read from the cache or a save was not timed). Editing is off while a
-run goes on.
+time its run took (kept with its checkpoint; one saved before the time was recorded has none),
+and for an offset its turns, smart growth's attempts and the remesh passes that ran, from its
+report. Editing is off while a run goes on.
 "save" writes the pipeline file, asking first over a file this window has not read, or one
 changed since it read or wrote it; its paths stay relative to the folder the pipeline was loaded
 from (the current folder for a new one). An exception drawing the window shows as its message,
@@ -376,6 +378,32 @@ def _duration(seconds):
     if minutes < 60:
         return f"{minutes} min {s:02d} s"
     return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+# The remesh passes an offset run reports (each true when it ran), in the order they run.
+REMESH_PASSES = ("remesh_pass_before_growth", "remesh_pass_after_growth", "remesh_pass_post_optim")
+
+
+def _run_notes(report):
+    """What an offset run did, as the stats table's "run" column shows it, from its report;
+    "" for a report without "loop_turns" (another component, or an offset without its loop).
+    Its turns -- of every loop when the report has "total_turns" (smart growth runs several),
+    the last loop's in brackets when they differ -- and whether it converged; smart growth's
+    attempts and how many failed; the remesh passes that ran, of those it reports."""
+    if "loop_turns" not in report:
+        return ""
+    last = report["loop_turns"]
+    turns = report.get("total_turns", last)
+    out = [f"{turns} turns" + (f" ({last} in the last loop)" if turns != last else "")
+           + {True: ", converged", False: ", not converged"}.get(report.get("converged"), "")]
+    if report.get("smart_growth_attempts"):
+        out.append(f"smart growth {report['smart_growth_attempts']} attempts, "
+                   f"{report.get('smart_growth_failed', 0)} failed")
+    reported = [k for k in REMESH_PASSES if k in report]
+    if reported:
+        ran = [k[len("remesh_pass_"):].replace("_", " ") for k in reported if report[k]]
+        out.append("remesh passes: " + (", ".join(ran) or "none"))
+    return " | ".join(out)
 
 
 def _stamp(path):
@@ -1049,24 +1077,25 @@ class Gui:
 
     def _stats_table(self):
         """The stages' results, a row each: vertices, cells, min and max AMIPS of its mesh
-        (_stats()) and the time its run took -- "running", "not run", or where a result not run
-        in this session came from; unfolded, a row per body."""
+        (_stats()), the time its run took -- "running", "not run", or where a result whose
+        checkpoint has no time came from -- and what an offset run did (_run_notes()); unfolded,
+        a row per body."""
         psim = self.psim
         running = self.pipeline.running
-        if not psim.BeginTable("stats", 6, psim.ImGuiTableFlags_RowBg
+        if not psim.BeginTable("stats", 7, psim.ImGuiTableFlags_RowBg
                                | psim.ImGuiTableFlags_BordersInnerV
                                | psim.ImGuiTableFlags_ScrollY
                                | psim.ImGuiTableFlags_SizingFixedFit):
             return
         psim.TableSetupScrollFreeze(0, 1)
-        for title in ("stage", "vertices", "cells", "min AMIPS", "max AMIPS", "time"):
+        for title in ("stage", "vertices", "cells", "min AMIPS", "max AMIPS", "time", "run"):
             psim.TableSetupColumn(title)
         psim.TableHeadersRow()
 
-        def cells(row, cell, time):
+        def cells(row, cell, time, notes=""):
             for text in ((f"{row[0]:,}", f"{row[1]:,} {cell or ''}",
                           *("" if np.isnan(a) else f"{a:.4g}" for a in row[2:]))
-                         if row else ("",) * 4) + (time,):
+                         if row else ("",) * 4) + (time, notes):
                 psim.TableNextColumn()
                 psim.TextUnformatted(text)
         for i, stage in enumerate(list(self.pipeline.stages)):
@@ -1086,7 +1115,8 @@ class Gui:
                 f"{i + 1} {name}##stats", psim.ImGuiTreeNodeFlags_SpanAllColumns
                 | (psim.ImGuiTreeNodeFlags_Leaf | psim.ImGuiTreeNodeFlags_NoTreePushOnOpen
                    if leaf else 0))
-            cells(stats["whole"] if stats else None, stats and stats["cell"], time)
+            cells(stats["whole"] if stats else None, stats and stats["cell"], time,
+                  _run_notes(result["report"]) if result else "")
             if unfolded and not leaf:
                 for label, *row in stats["bodies"]:
                     psim.TableNextRow()

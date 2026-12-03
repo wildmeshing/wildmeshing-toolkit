@@ -752,6 +752,19 @@ def test_stats_count_each_body_and_read_amips_as_the_engine():
     assert list(gui._amips(V[:4], surface)[:2]) == pytest.approx([2, 2])
 
 
+def test_the_run_column_reads_what_an_offset_run_did_from_its_report():
+    assert gui._run_notes({"#unrounded": 0}) == ""  # not an offset's loop
+    assert gui._run_notes({"loop_turns": 9, "converged": True}) == "9 turns, converged"
+    assert gui._run_notes({
+        "loop_turns": 4, "total_turns": 17, "converged": False, "smart_growth_attempts": 3,
+        "smart_growth_failed": 1, "remesh_pass_before_growth": False,
+        "remesh_pass_after_growth": True, "remesh_pass_post_optim": True}) == (
+        "17 turns (4 in the last loop), not converged | smart growth 3 attempts, 1 failed"
+        " | remesh passes: after growth, post optim")
+    assert gui._run_notes({"loop_turns": 2, "remesh_pass_post_optim": False}) == (
+        "2 turns | remesh passes: none")
+
+
 def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, monkeypatch):
     box(tmp_path)
     b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
@@ -782,7 +795,7 @@ def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, mo
         v, f, lo, hi = g._stage_stats("remesh")["whole"]
         want = [f"{v:,}", f"{f:,} F", f"{lo:.4g}", f"{hi:.4g}"]
         k = next(k for k in range(len(shown)) if shown[k:k + 4] == want)
-        return shown[k:k + 5]
+        return shown[k:k + 5]  # the "run" column is empty: not an offset
     mesh = b.pipeline.results["remesh"]["outputs"]["mesh"]
     first = row(b)
     faces = len(mesh["cells"]["triangle"]["connectivity"])
@@ -794,7 +807,7 @@ def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, mo
     gui.run_window(again, "mock")
     again.start(until="remesh")
     again.thread.join()
-    assert row(again) == first[:4] + ["(cache)"]  # the same mesh, not timed
+    assert row(again) == first  # the same mesh, and its run's time from the cache
 
 
 def test_move_places_an_input_in_input_transform_of_its_simwild_readers(tmp_path):

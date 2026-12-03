@@ -446,7 +446,8 @@ class Pipeline:
             self.running = None
         seconds = time.monotonic() - start
         checkpoint.save(outputs, os.path.join(self.cache, key), report, key=key,
-                        component=stage["component"], options=_replace(resolved, shown))
+                        component=stage["component"], options=_replace(resolved, shown),
+                        seconds=seconds)
         return outputs, report, seconds
 
     def _in_child(self, stage, options, meshes, log):
@@ -511,6 +512,9 @@ class Pipeline:
             result = {"outputs": outputs, "report": report, "key": key, "source": "run",
                       "log": f"{origin}.log", "seconds": seconds}
         rec = checkpoint.record(origin)
+        # The run's time travels with its checkpoint; one saved before it was recorded has none.
+        timed = {"seconds": rec["seconds"]} if "seconds" in rec else {}
+        result.update(timed)
         for stem in stems.values():
             if stem != origin and not fresh(stem):
                 log = None
@@ -518,16 +522,16 @@ class Pipeline:
                     with open(result["log"]) as f:
                         log = f.read()
                 checkpoint.save(result["outputs"], stem, result["report"], log, key=key,
-                                component=rec["component"], options=rec["options"])
+                                component=rec["component"], options=rec["options"], **timed)
         return result
 
     def run(self, until=None, on_stage=None):
         """Read the inputs, then run the stages in order, through the stage named `until` (all
         without), and return {name: {"outputs", "report", "key", "source", "log"}} for each input
         and stage: source is memory, file, cache, save or run, log the path of the stage's log
-        (None for an input); a stage run in this session also has "seconds", the wall time its
-        run took (_call), kept in memory alone -- a result read from a checkpoint has none.
-        on_stage(name, result) is called after each."""
+        (None for an input); a stage also has "seconds", the wall time its run took (_call),
+        kept in its checkpoint record -- except one read from a checkpoint saved before the time
+        was recorded. on_stage(name, result) is called after each."""
         keys = {}
         self.stopping = False
 
