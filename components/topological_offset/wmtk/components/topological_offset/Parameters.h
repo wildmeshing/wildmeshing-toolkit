@@ -213,9 +213,12 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Construction only (optimize_offset false), 2D and 3D: the output .msh carries the node
     /// field corr_input_vid, each offset vertex's input-complex vertex (see the spec).
     bool save_offset_correspondence = false;
-    /// The march traces a target_distance below the maximum marchable distance; otherwise half
-    /// that distance (marching_tris() / marching_tets()). |d - D| <= tol x D ends the trace.
-    double sphere_trace_target_rel_tol;
+    /// How the marching places the offset (see the spec). A target_distance below the maximum
+    /// marchable distance is traced to; otherwise "max_marchable_fallback" traces to half the
+    /// maximum marchable distance and "midpoint_fallback" splits every marched edge at its
+    /// midpoint. See marching_tris() / marching_tets().
+    std::string construction_mode = "max_marchable_fallback";
+    double sphere_trace_target_rel_tol; ///< |d - D| <= tol x D ends the trace (D: see above)
     /// Smoothing passes before the march that push the outer ends of the marched edges out to
     /// 2 x target_distance; they stop early once every outer end is beyond target_distance +
     /// front_conv. 0 (the default) = off. See the spec doc and
@@ -416,6 +419,7 @@ struct Parameters : public wmtk::OptimizerParameters
                 stencil_order);
         }
         save_offset_correspondence = json_params["save_offset_correspondence"];
+        construction_mode = json_params["construction_mode"];
         sphere_trace_target_rel_tol = json_params["sphere_trace_target_rel_tol"];
         repulsion_smoothing_passes = json_params["EXPERIMENTAL_repulsion_smoothing_passes"];
         repulsion_rounds = json_params["EXPERIMENTAL_repulsion_rounds"];

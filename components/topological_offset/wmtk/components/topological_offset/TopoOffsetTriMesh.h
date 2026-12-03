@@ -138,7 +138,7 @@ class TopoOffsetTriMesh : public wmtk::TriOptimizerMesh
 public: // mode for splitting in marching tets
     enum class EdgeSplitMode {
         Midpoint = 0, // construction: simplicial embedding AND marching_tris
-        SphereTrace = 1, // marching_tris: sphere tracing along the edge to
+        SphereTrace = 1, // marching_tris (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 2 // the optimization phase; the shared engine places the vertex
@@ -1716,9 +1716,10 @@ public:
     size_t m_marching_root_splits = 0, m_marching_midpoint_splits = 0;
     size_t m_marching_trace_steps = 0, m_marching_trace_steps_max = 0;
     /// The distance the marching's sphere trace aims for, per entry of Parameters::offsets: its
-    /// target_distance, or half its maximum marchable distance when the target is not below it
-    /// (see the marching). m_construction_traced[k] false: the entry's marched edges are split at
-    /// their midpoints instead. m_construction_distance is the smallest. As in 3D.
+    /// target_distance, or half its maximum marchable distance under construction_mode
+    /// "max_marchable_fallback" (see the marching). m_construction_traced[k] false: the entry's
+    /// marched edges are split at their midpoints instead. m_construction_distance is the
+    /// smallest. As in 3D.
     std::vector<double> m_construction_distances;
     std::vector<bool> m_construction_traced;
     double m_construction_distance = 0.;
@@ -3266,8 +3267,8 @@ public:
 
     /// Marching triangles: every edge with one endpoint in the input complex (label 1/2) and the
     /// other in the background (label 0) is split -- where d(x) = target_distance along the edge,
-    /// or at half the maximum marchable distance, or at the midpoint (see
-    /// edge_split_sphere_trace()) -- and afterwards every background triangle
+    /// or under construction_mode's fallback at half the maximum marchable distance or at the
+    /// midpoint (see edge_split_sphere_trace()) -- and afterwards every background triangle
     /// still touching a complex frontier vertex (the split-off halves) becomes the band
     /// (label 2).
     void marching_tris();

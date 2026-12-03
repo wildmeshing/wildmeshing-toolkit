@@ -26,6 +26,7 @@
       "stencil_order",
       "EXPERIMENTAL_stencil_type",
       "save_offset_correspondence",
+      "construction_mode",
       "sphere_trace_target_rel_tol",
       "EXPERIMENTAL_repulsion_smoothing_passes",
       "EXPERIMENTAL_repulsion_rounds",
@@ -276,6 +277,16 @@
     "type": "float",
     "default": 0.01,
     "doc": "How close to the target distance the march (and label growth's splits) place a front vertex, as a fraction of that distance; in (0, 1). Smaller is tighter and slower."
+  },
+  {
+    "pointer": "/construction_mode",
+    "type": "string",
+    "default": "max_marchable_fallback",
+    "options": [
+      "max_marchable_fallback",
+      "midpoint_fallback"
+    ],
+    "doc": "What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance."
   },
   {
     "pointer": "/EXPERIMENTAL_repulsion_smoothing_passes",

@@ -9971,8 +9971,8 @@ TEST_CASE("several-offsets-as-alone-2d", "[offset][2d]")
     std::string log;
     const auto joint = run_offsets_2d(g, {{"offsets", all}}, false, &log);
     // Each entry's own construction line, and its own trace.
-    CHECK(log.find("[construction] offsets[0]: maximum marchable distance") != std::string::npos);
-    CHECK(log.find("[construction] offsets[2]: maximum marchable distance") != std::string::npos);
+    CHECK(log.find("[construction] offsets[0]: construction_mode") != std::string::npos);
+    CHECK(log.find("[construction] offsets[2]: construction_mode") != std::string::npos);
     CHECK(log.find("D = each entry's, above") != std::string::npos);
     for (size_t k = 0; k < boxes.size(); ++k) {
         const std::string band = boxes[k].first + "_band";

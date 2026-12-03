@@ -2615,7 +2615,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
 
     // initialize offset
     logger().info("Initializing offset...");
-    // marching_tets() chooses the placement itself and leaves the split mode
+    // marching_tets() chooses the placement itself (construction_mode) and leaves the split mode
     // at Midpoint.
     marching_tets();
 
@@ -3093,12 +3093,12 @@ void TopoOffsetTetMesh::marching_tets()
             n_far_side);
     }
 
-    // Construction. The maximum marchable distance is the smallest
+    // Construction (construction_mode). The maximum marchable distance is the smallest
     // d(outer end) over the marched edges: an edge's inner end is on the complex (d = 0), so by
     // continuity the level set d = D crosses every marched edge for every D up to it, and the
     // sphere trace (edge_split_sphere_trace()) finds it. A target below it is traced to.
-    // Otherwise the march traces to half of it, where every edge holds the level set with room
-    // to spare.
+    // Otherwise "max_marchable_fallback" traces to half of it, where every edge holds the level
+    // set with room to spare, and "midpoint_fallback" splits every marched edge at its midpoint.
     // target_distance itself is untouched: the optimization carries the surface out to it.
     // Per entry of offsets, each on its own marched edges (those out of its complex), its own
     // distance (offset_distance()) and its own target, as if it were the only one: a union of
@@ -3119,6 +3119,7 @@ void TopoOffsetTetMesh::marching_tets()
         ++n_marched[k];
         d_max[k] = std::min(d_max[k], offset_distance(k, m_vertex_attribute[v_out].m_posf));
     }
+    const std::string& mode = m_offset_params.construction_mode;
     m_construction_distances.assign(n_off, 0.);
     m_construction_traced.assign(n_off, true);
     std::vector<bool> reachable(n_off, false);
@@ -3128,23 +3129,25 @@ void TopoOffsetTetMesh::marching_tets()
         reachable[k] = target < d_max[k];
         m_construction_distances[k] = target;
         if (n_marched[k] == 0) {
-            logger().info("\t[construction] {}no edge to march", at);
+            logger().info("\t[construction] {}construction_mode {}: no edge to march", at, mode);
         } else if (reachable[k]) {
             logger().info(
-                "\t[construction] {}maximum marchable distance {:.6g} over "
+                "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} over "
                 "{} marched edges; target_distance {:.6g} is below it, so the march traces to the "
                 "target",
                 at,
+                mode,
                 d_max[k],
                 n_marched[k],
                 target);
-        } else if (d_max[k] > 0.) {
+        } else if (mode == "max_marchable_fallback" && d_max[k] > 0.) {
             m_construction_distances[k] = 0.5 * d_max[k];
             logger().info(
-                "\t[construction] {}maximum marchable distance {:.6g} over "
+                "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} over "
                 "{} marched edges; target_distance {:.6g} is not below it, so the march traces to "
                 "half of it, {:.6g} ({:.4g}x target_distance)",
                 at,
+                mode,
                 d_max[k],
                 n_marched[k],
                 target,
@@ -3152,12 +3155,25 @@ void TopoOffsetTetMesh::marching_tets()
                 m_construction_distances[k] / target);
         } else {
             m_construction_traced[k] = false;
-            logger().warn(
-                "\t[construction] {}maximum marchable distance {} -- a "
-                "marched edge ends on the complex -- so there is nothing to trace to and every "
-                "marched edge is split at its midpoint",
-                at,
-                d_max[k]);
+            if (mode == "max_marchable_fallback") {
+                logger().warn(
+                    "\t[construction] {}construction_mode {}: maximum marchable distance {} -- a "
+                    "marched edge ends on the complex -- so there is nothing to trace to and every "
+                    "marched edge is split at its midpoint",
+                    at,
+                    mode,
+                    d_max[k]);
+            } else {
+                logger().info(
+                    "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} "
+                    "over {} marched edges; target_distance {:.6g} is not below it, so every "
+                    "marched edge is split at its midpoint",
+                    at,
+                    mode,
+                    d_max[k],
+                    n_marched[k],
+                    target);
+            }
         }
         // optimize_offset false: a target the march does not trace to has no effect on the
         // result. Nothing after the march reads target_distance, so every target from the maximum
