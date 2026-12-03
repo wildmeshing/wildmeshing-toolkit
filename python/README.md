@@ -12,7 +12,8 @@ One package, `wildmeshing`:
 - `wildmeshing.pipeline`: a pipeline of components in one JSON file, run in memory, each stage
   cached under a key and saved only where asked (see [Pipelines](#pipelines)).
 - `wildmeshing.gui`: a window to build, run and view a pipeline: `python -m
-  wildmeshing.gui [<pipeline.json>]`. Needs polyscope.
+  wildmeshing.gui [<pipeline.json>]`. Needs polyscope. With `--headless`, the pipeline file runs
+  once without a window, and without polyscope (see [Pipelines](#pipelines)).
 
 The bindings are the compiled module `wildmeshing._core`, built from `python/src`; the
 pure-Python part of the package is `python/wildmeshing`.
@@ -69,6 +70,21 @@ while it hashes as written. Each stage's C++ log is kept next to its checkpoint.
 `python -m wildmeshing.gui bunny.json` edits the same file in a window: inputs, stages and
 their options as each component's spec types them, a run in the background with the log, and a
 view of every stage (tags, envelopes, attributes, correspondences).
+
+`python -m wildmeshing.gui bunny.json --headless` runs the file once, start to finish, without a
+window, as the window's "run all" does: each component in a process of its own, each stage from
+the cache while it holds the stage's key, so a stage the window ran is not run again, and the
+window takes what a headless run ran from the cache. It prints each stage's log path as the stage
+starts, and exits with 1 when a stage fails. `--no-sim` (with `--headless` only) leaves out the
+simulation stages (`polyfem_sim`) and the stages that read them; the others keep their keys, so a
+later full run runs only the simulation.
+
+In the window, a stage's checkpoint field is its `"save"`: typed, it is set, and "save checkpoint"
+writes the result shown there and sets it. A `polyfem_sim` stage may also set `"save_frames":
+"<folder>"` (the field below its checkpoint): each run writes its frames there as a ParaView
+series, `<stage>.pvd` and a `<stage>_<step>.vtu` per step kept -- the mesh at the step's positions,
+its `displacement`, a 0/1 cell field per body -- once per result, from the cache too. Neither
+`save` nor `save_frames` is in a stage's key: setting one reruns nothing.
 
 A `prismatic_mesh` stage selects its regions with two tag expressions, `input_tags` (the volume) and
 `offset_tags` (the bands). Until the C++ component reads these options, the pipeline rebuilds its

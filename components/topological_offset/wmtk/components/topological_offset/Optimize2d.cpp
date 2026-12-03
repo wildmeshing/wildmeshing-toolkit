@@ -3917,6 +3917,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     double max_stencil = 0.;
     size_t n_edge_over = 0, n_edge_floor = 0, n_off_chords = 0;
     double max_edge = 0., max_chord = 0.;
+    size_t n_turned = 0, n_turned_floor = 0;
     std::vector<std::array<size_t, 2>> to_split;
     if (settled) {
         // Per front chord f, how far a point of f lies from the level set: inside_f = delta - min
@@ -4077,6 +4078,27 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                 if (at_floor) ++n_floor;
             }
         }
+        // The turned mark, as in 3D (see there), on a turn whose exit test passes: the ends of
+        // every offset edge turned from the field, fold_test()'s edge half (fold_edge_turned()),
+        // over the edges count_folds() reads (live, not on the domain boundary). Refines only.
+        if (n_marked == 0 && n_gap_over == 0) {
+            for (const Tuple& t : get_edges()) {
+                if (!edge_is_offset_surface_live(t) || !t.switch_face(*this)) continue;
+                const size_t a = t.vid(*this), b = t.switch_vertex(*this).vid(*this);
+                if (!fold_edge_turned(
+                        front_edge_field_angle(a, b),
+                        m_offset_params.foldover_angle)) {
+                    continue;
+                }
+                ++n_turned;
+                bool at_floor = true;
+                for (const size_t v : {a, b}) {
+                    corners.push_back(v);
+                    at_floor = at_floor && m_vertex_attribute[v].m_sizing_scalar <= s_floor;
+                }
+                if (at_floor) ++n_turned_floor;
+            }
+        }
         if (refine_now && !corners.empty()) n_halved = refine_front_by_halving(corners);
         if (refine_now) m_settle_split_edges = to_split;
     }
@@ -4140,6 +4162,17 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             edges.size(),
             max_edge,
             n_edge_floor);
+    }
+    if (settled && n_marked == 0 && n_gap_over == 0) {
+        logger().info(
+            "\t[settle turned] turn {}: the exit test passes; {} offset edges turned from the "
+            "field (more than foldover_angle {} degrees from it at the midpoint, or not "
+            "measurable), their ends refined, {} with both ends at the sizing floor; they do not "
+            "hold the exit, and the refinement acts only if a fold holds it",
+            turn,
+            n_turned,
+            m_offset_params.foldover_angle,
+            n_turned_floor);
     }
     // The listed chords do not hold the exit, which stays the vertex test: they are split only if
     // the run goes on (the next turn), and a run that exits leaves them unsplit.
@@ -7541,7 +7574,9 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                     m_offset_params.foldover_angle,
                     fc.ridge_max_angle);
             }
-            if (m_offset_params.exit_no_folds && fc.folds > 0) resolved = false;
+            const bool held = resolved && m_offset_params.exit_no_folds && fc.folds > 0;
+            m_exit_held_by_folds = held ? fc.folds : 0;
+            if (held) resolved = false;
         }
         return resolved;
     };
@@ -8390,6 +8425,8 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     bool front_ok = false;
     std::string floor_fact; // quoted again by throw_on_nonconvergence below
     std::string quality; // and so is this
+    // "resolved" or "NOT resolved", naming the folds that held the exit (m_exit_held_by_folds)
+    std::string front_state;
     // As in 3D: the quality half of the verdict is judged only once the front is resolved, and
     // printing the unjudged defaults read "final quality ok: max AMIPS 0" on every run stopped at
     // max_rounds.
@@ -8418,6 +8455,13 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
         // fact (about refinable sets that do not act) are diagnostics. As in 3D.
         const bool settle = m_offset_params.settle_refinement;
         front_ok = settle ? m_energy_verdict.has_value() : ec.converged();
+        front_state = front_ok ? std::string("resolved")
+                      : m_exit_held_by_folds > 0
+                          ? fmt::format(
+                                "NOT resolved (held by {} fold(s): the exit test passed at "
+                                "the last turn, EXPERIMENTAL_exit_no_folds)",
+                                m_exit_held_by_folds)
+                          : std::string("NOT resolved");
         m_converged = front_ok && m_quality_converged;
         floor_fact = settle ? std::string() : ec.sizing_floor_fact();
         quality = quality_fact(front_ok);
@@ -8426,7 +8470,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
                 "no front chord more than front_conv from the level set); the measures on the next "
                 "line are diagnostics",
-                front_ok ? "resolved" : "NOT resolved");
+                front_state);
         }
         if (ec.ring_exit) {
             // front_measure "vertex_ring": the ring measure is what was tested; the chord and
@@ -8442,7 +8486,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
                 m_converged ? "Converged" : "Optimization did not converge",
                 m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
                                  : "",
-                front_ok ? "resolved" : "NOT resolved",
+                front_state,
                 ec.ring_name(),
                 ec.n_rings,
                 ec.max_ring,
@@ -8474,7 +8518,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
                 m_converged ? "Converged" : "Optimization did not converge",
                 m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
                                  : "",
-                front_ok ? "resolved" : "NOT resolved",
+                front_state,
                 ec.n_edges,
                 ec.max_edge,
                 ec.avg_edge(),
@@ -8527,7 +8571,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
             "Optimization did not converge and throw_on_nonconvergence is set: front {} (every "
             "{} within the bar, nothing unmeasurable), {}. Ran {} of {} iterations; see the "
             "warnings above.{}{}",
-            front_ok ? "resolved" : "NOT resolved",
+            front_state,
             m_offset_params.front_measure == "vertex_ring" ? "front vertex's ring measure"
                                                            : "chord",
             quality,
