@@ -221,13 +221,13 @@
     "pointer": "/order2_envelope_ratio",
     "type": "float",
     "default": 1.0,
-    "doc": "Radius of the tubes that hold the held surfaces' rims and the edges where labelled regions meet, and of the anchors where those curves end or three meet, as a fraction of envelope_size. 2D: the anchors only."
+    "doc": "Radius of the envelopes that hold the held surfaces' rims and the edges where labelled regions meet, and of the anchors where those curves end or three meet, as a fraction of envelope_size. 2D: the anchors only."
   },
   {
     "pointer": "/feature_envelope_ratio",
     "type": "float",
     "default": 1.0,
-    "doc": "Radius of the tubes that hold the input's curves (a curve offset's segments, edge tags) and of the anchors at their ends, at isolated points and at input points, as a fraction of envelope_size. 2D: the anchors only."
+    "doc": "Radius of the envelopes that hold the input's curves (a curve offset's segments, edge tags) and of the anchors at their ends, at isolated points and at input points, as a fraction of envelope_size. 2D: the anchors only."
   },
   {
     "pointer": "/envelope_size",

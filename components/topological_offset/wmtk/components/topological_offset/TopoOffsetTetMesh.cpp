@@ -436,10 +436,10 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
 bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
 {
     // See the declaration. A cell's regions are its tags, a band cell's its protected tags alone:
-    // the band's own tags replaced the rest (set_offset_tags(), joined_tag()), so a face between a
-    // band cell and a cell of its old region's complement bounds nothing any more -- the front
-    // runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region, and
-    // the faces it uncovers are front, not that region's surface, from the flip on.
+    // the band's own tags replaced the rest (set_offset_tet_tags(), joined_tag()), so a face
+    // between a band cell and a cell of its old region's complement bounds nothing any more -- the
+    // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
+    // and the faces it uncovers are front, not that region's surface, from the flip on.
     const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
     if (opp) {
         const auto regions = [&](const size_t t) {
@@ -2690,11 +2690,6 @@ bool TopoOffsetTetMesh::is_simplicially_embedded() const
     }
 }
 
-bool TopoOffsetTetMesh::tet_is_simp_emb(const Tuple& t) const
-{
-    return wmtk::utils::cell_keeps_embedding(*this, labelled_complex(*this), t);
-}
-
 void TopoOffsetTetMesh::simplicial_embedding()
 {
     // the shared embedding (wmtk/utils/SimplicialEmbedding.hpp) with respect to the labelled
@@ -3029,7 +3024,7 @@ bool TopoOffsetTetMesh::simplex_in_input_complex(const std::vector<size_t>& c) c
 
 bool TopoOffsetTetMesh::repulsion_embedding_kept(const std::vector<size_t>& tids) const
 {
-    // tet_is_simp_emb() on each cell, with the spanned simplex judged by
+    // wmtk::utils::cell_keeps_embedding() on each cell, with the spanned simplex judged by
     // simplex_in_input_complex(): vertex and cell labels are exact during an operation pass, the
     // edge and face labels of new simplices are not.
     for (const size_t tid : tids) {
@@ -3723,10 +3718,9 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // Per vertex, the front's placement. NaN where a field does not apply.
     //   input_distance    d: the exact distance to the input's triangles (band_env below),
     //                     every vertex; NaN before the field exists (the construction frames).
-    //   distance_over_target  d / target_distance, the running loop's (a growth stage's own),
-    //                     every vertex: the settle loop's vertex test (settle_mark
-    //                     "vertex") marks a front vertex where |this - 1| > front_conv /
-    //                     target_distance. NaN where input_distance is.
+    //   distance_over_target  d / target_distance, every vertex: the settle loop's vertex test
+    //                     (settle_mark "vertex") marks a front vertex where |this - 1| >
+    //                     front_conv / target_distance. NaN where input_distance is.
     //   front_error_bars  (d - target_distance) / front_conv at a front vertex: signed, in
     //                     bars, so |.| > 1 is what the settle loop's vertex test marks
     //                     (settle_mark "vertex") and the sign says beyond (+) or

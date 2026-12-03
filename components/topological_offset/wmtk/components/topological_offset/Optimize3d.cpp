@@ -4739,20 +4739,6 @@ double TopoOffsetTetMesh::front_face_field_angle(const size_t a, const size_t b,
     return front_face_angle_to_field(a, b, c, n);
 }
 
-double TopoOffsetTetMesh::front_face_field_angle_in(
-    const size_t a,
-    const size_t b,
-    const size_t c,
-    const size_t band_tid) const
-{
-    // See the declaration.
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    if (!m_input_complex_envelope) return nan;
-    Vector3d n;
-    if (!front_face_out_normal_in(a, b, c, band_tid, n)) return nan;
-    return front_face_angle_to_field(a, b, c, n);
-}
-
 double TopoOffsetTetMesh::front_face_angle_to_field(
     const size_t a,
     const size_t b,
@@ -8396,7 +8382,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
     // turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
     // TetWild pass on the mesh as constructed (optimize_construction_pass(), run before this
     // loop). A mesh that passes it leaves by the exit path of a turn that passed. The settle test
-    // sees a turn of length zero (dE = 0, settled under every settle test); nothing is halved, the
+    // sees a turn of length zero (dE = 0, settled); nothing is halved, the
     // halving answering a turn's operations, and there were none. So a mesh that fails the test
     // runs the loop exactly as without it: the test changes nothing (energy_criterion() writes
     // only its own locals, count_folds() and offset_energy() are const, settle_refinement_turn()
@@ -9365,7 +9351,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // per-face field. Run here, at the end of optimize_offset, so it describes the mesh the
     // driver is about to write: after the finishing pass, not at the loop's verdict. Reported for
     // a run that did not converge too. A face is turned when its normal, out of the band, is more
-    // than foldover_angle from the field's normal (front_face_turned()).
+    // than foldover_angle from the field's normal (turned_face_census()).
     {
         const TurnedFaceCensus fc = turned_face_census();
         if (fc.n_turned > 0) {

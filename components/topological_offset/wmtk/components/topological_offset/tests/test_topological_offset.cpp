@@ -4398,10 +4398,6 @@ TEST_CASE("foldover-face-angle", "[offset][3d]")
     CHECK(mesh.front_face_field_angle(3, 2, 1) == Catch::Approx(0.).margin(1e-6));
     CHECK(mesh.front_face_field_angle(0, 1, 2) == Catch::Approx(away).epsilon(1e-9));
     CHECK(mesh.front_face_field_angle(0, 1, 3) == Catch::Approx(away).epsilon(1e-9));
-    CHECK_FALSE(mesh.front_face_turned(1, 2, 3));
-    CHECK(mesh.front_face_turned(0, 1, 2));
-    mesh.m_offset_params.foldover_angle = 130.;
-    CHECK_FALSE(mesh.front_face_turned(0, 1, 2));
 }
 
 TEST_CASE("op-rules-switch", "[offset][3d]")

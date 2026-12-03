@@ -142,9 +142,9 @@ struct Parameters : public wmtk::OptimizerParameters
     // ---- the convergence epsilon ----
     // front_conv is an ABSOLUTE LENGTH, resolved in init(); if <= 0 it is computed from
     // front_conv_rel, which since 2026-10-21 is a fraction of TARGET_DISTANCE -- the config's,
-    // fixed for the run, every growth stage included (from 2026-09-23 to 2026-10-20 it was a
-    // fraction of the bounding box diagonal). init() refuses a front_conv above target_distance:
-    // an epsilon coarser than the offset it measures cannot decide anything.
+    // fixed for the run (from 2026-09-23 to 2026-10-20 it was a fraction of the bounding box
+    // diagonal). init() refuses a front_conv above target_distance: an epsilon coarser than the
+    // offset it measures cannot decide anything.
     //
     // THE ONE BAR, in 2D and in 3D. One quantity is measured everywhere -- over a simplex's
     // stencil (a face's in 3D, a front chord's in 2D), the RMS of the distance to the level set
@@ -583,8 +583,7 @@ struct Parameters : public wmtk::OptimizerParameters
         }
 
         // The convergence epsilon, absolute or relative; relative to target_distance (resolved
-        // above), the offset it measures. A growth stage changes target_distance later, never
-        // this.
+        // above), the offset it measures.
         // Several entries of offsets: each piece's bar is front_conv_rel of its own distance. An
         // absolute front_conv is one length for every piece, which entries of different distances
         // would each need read in their own units; refused for those until it is (a global

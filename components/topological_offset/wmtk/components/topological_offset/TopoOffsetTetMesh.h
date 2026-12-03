@@ -2054,7 +2054,7 @@ public:
      * faces along the field, 180 where it faces back toward the input. NaN where it cannot be
      * measured: no band cell, a degenerate face, no input envelope yet, or a zero gradient.
      * The face is turned from the field when the angle exceeds foldover_angle
-     * (front_face_turned()); a fold needs such a face (fold_test()). Debug frames write both per
+     * (turned_face_census()); a fold needs such a face (fold_test()). Debug frames write both per
      * face on the _off file; the end of optimize_offset() counts the turned faces. The 2D code
      * still labels vertices (TopoOffsetTriMesh).
      */
@@ -2066,8 +2066,6 @@ public:
     /// front_face_out_normal() with the face's band cell given: `band_tid`, a band cell holding
     /// the face (no lookup, so it reads that cell alone).
     bool front_face_out_normal_in(size_t a, size_t b, size_t c, size_t band_tid, Vector3d& n) const;
-    /// front_face_field_angle() with the face's band cell given (front_face_out_normal_in()).
-    double front_face_field_angle_in(size_t a, size_t b, size_t c, size_t band_tid) const;
     /// The angle front_face_field_angle() reports, for face (a, b, c) with normal `n` out of the
     /// band: against grad d at the centroid; NaN without an input envelope or a gradient.
     double front_face_angle_to_field(size_t a, size_t b, size_t c, const Vector3d& n) const;
@@ -2080,13 +2078,6 @@ public:
     static double band_side_dihedral(const Vector3d& n1, const Vector3d& n2, const Vector3d& t)
     {
         return 180. - std::atan2(n1.cross(n2).dot(t), n1.dot(n2)) * 180. / M_PI;
-    }
-    /// A front face turned from the field: front_face_field_angle() > foldover_angle; an
-    /// unmeasurable face is not one. A property of one face, not a fold (fold_test(), which takes
-    /// an unmeasurable face as turned).
-    bool front_face_turned(size_t a, size_t b, size_t c) const
-    {
-        return front_face_field_angle(a, b, c) > m_offset_params.foldover_angle;
     }
     /// The offset surface's faces turned from the field: over offset_surface_faces(), the faces
     /// whose front_face_field_angle() exceeds foldover_angle, the unmeasurable ones (NaN, not
@@ -2586,9 +2577,9 @@ public:
     }
     /// repulsion_rounds: whether the complex is still simplicially embedded around the cells
     /// `tids` an operation just made -- no cell off the complex has complex vertices spanning a
-    /// simplex off the complex (tet_is_simp_emb()'s test, decided from the cells' labels, which
-    /// the operations carry, instead of the edge and face labels, which they do not). A collapse
-    /// or a swap that breaks it is refused. Defined in TopoOffsetTetMesh.cpp.
+    /// simplex off the complex (wmtk::utils::cell_keeps_embedding()'s test, decided from the
+    /// cells' labels, which the operations carry, instead of the edge and face labels, which they
+    /// do not). A collapse or a swap that breaks it is refused. Defined in TopoOffsetTetMesh.cpp.
     bool repulsion_embedding_kept(const std::vector<size_t>& tids) const;
     /// Whether the simplex on the vertices `c` (2 or 3 of them) is in the input complex, from the
     /// cells: for Out in a cell of the complex (label), for In on the body's boundary (between a
@@ -3486,7 +3477,6 @@ public:
 
     //// simplicial embedding stuff
     bool is_simplicially_embedded() const;
-    bool tet_is_simp_emb(const Tuple& t) const;
     void simplicial_embedding();
     //// simplicial embedding stuff
 
