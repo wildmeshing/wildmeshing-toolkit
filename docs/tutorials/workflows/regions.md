@@ -145,7 +145,9 @@ input is a file name relative to the file: put it next to `sphere.obj`.
 python -m wildmeshing.gui workflow_regions.json
 ```
 
-The window runs the stages and shows each one's result; without a window,
+The window runs the stages and shows each one's result. Without a window,
+`python -m wildmeshing.gui workflow_regions.json --headless` runs them once, start to finish,
+each stage from the cache when the window already ran it; in Python,
 `Pipeline.load("workflow_regions.json").run()` from `wildmeshing.pipeline`.
 
 ## Splitting the overlap instead

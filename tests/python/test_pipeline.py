@@ -6,18 +6,24 @@ result side by side, and a tracking run on its history.
 - Editing a stage reruns it and the stages below that read it, nothing else.
 - A save is used only for the key it was saved for and while its files hash as saved.
 - A checkpoint without a record loads as before; a stage's log holds the C++ log lines.
+- A headless run (python -m wildmeshing.gui --headless, which needs no polyscope) runs the file
+  once, then takes it from the cache; --no-sim leaves out the simulation and what reads it.
+- A simulation's save_frames is a ParaView series, written once per result.
 
 Needs the wildmeshing bindings; no external data. Each run takes milliseconds."""
+import base64
 import collections
 import json
 import os
+import re
 import shutil
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
 
 import wildmeshing as wm
-from wildmeshing import checkpoint, pipeline
+from wildmeshing import checkpoint, gui, pipeline
 from wildmeshing.pipeline import Pipeline, StageFailed, read_input
 
 COMPONENTS = ["isotropic_remeshing", "qslim", "tracking"]
@@ -271,6 +277,9 @@ def test_a_stage_refers_only_to_the_inputs_and_the_stages_above_it(tmp_path):
         Pipeline.load(write(tmp_path, [s[1], s[0]]))
     with pytest.raises(ValueError, match="a file is an input"):
         Pipeline.load(write(tmp_path, [{"name": "box2", "file": "box.obj"}]))
+    with pytest.raises(ValueError, match="stage remesh: unknown key save_dir; a stage has name, "
+                                         "component, options, save, save_frames"):
+        Pipeline.load(write(tmp_path, [{**s[0], "save_dir": "out"}]))
     for name in ["a.b", "a b", "box"]:  # a label a tag expression cannot read; one taken
         with pytest.raises(ValueError, match="letters, digits"):
             Pipeline([{"name": name, "component": "qslim", "options": {}}], str(tmp_path),
@@ -393,3 +402,187 @@ def test_a_polyfem_stage_has_no_file_options_and_its_key_holds_the_ops_sources(m
     before = p._key(smooth, keys), p._key(remesh, keys)
     monkeypatch.setattr(pipeline, "_polyfem_ops_hash", "other sources")
     assert p._key(smooth, keys) != before[0] and p._key(remesh, keys) == before[1]
+
+
+def test_headless_runs_the_file_once_then_takes_it_from_the_cache(tmp_path, capsys):
+    # Each component in a process of its own, as the window runs it; a stage's log path printed
+    # as it starts.
+    path = write(tmp_path, stages()[:2])
+    assert gui.main([path, "--headless"]) == 0
+    out = capsys.readouterr().out
+    log = re.search(r"^1\. remesh \(isotropic_remeshing\): running, log (\S+)$", out, re.M)[1]
+    assert os.path.dirname(log) == str(tmp_path / "p_cache") and os.path.exists(log)
+    assert re.search(r"^2\. simplify_a \(qslim\): done in \S+ s$", out, re.M)
+    assert out.endswith("done: 2 run\n")
+    assert checkpoint.verified(str(tmp_path / "out" / "remesh"))  # its save, as the window's
+
+    assert gui.main([path, "--headless"]) == 0
+    out = capsys.readouterr().out
+    assert "running" not in out and out.endswith("done: 2 from the cache\n")
+    assert f"1. remesh (isotropic_remeshing): from the cache, log {log}\n" in out
+
+
+def test_headless_names_a_failed_stage_its_cause_and_its_log(tmp_path, capsys):
+    bad = {"name": "bad", "component": "tracking", "options": {"operation": "bogus"}}
+    assert gui.main([write(tmp_path, [stages()[0], bad]), "--headless"]) == 1
+    out = capsys.readouterr().out
+    assert re.search(r"^2\. bad \(tracking\): FAILED: \w+: ", out, re.M)
+    with open(re.search(r"^2\. bad \(tracking\): log (\S+)$", out, re.M)[1]) as f:
+        assert '"bogus"' in f.read()
+    assert "done:" not in out
+    assert gui.main([str(tmp_path / "none.json"), "--headless"]) == 1
+    assert "FileNotFoundError" in capsys.readouterr().out
+
+
+def test_no_sim_runs_only_headless(tmp_path, capsys):
+    for argv in ([write(tmp_path, stages()), "--no-sim"], ["--headless"]):
+        with pytest.raises(SystemExit) as stopped:
+            gui.main(argv)
+        assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert "--no-sim runs only with --headless" in err and "--headless needs a pipeline" in err
+
+
+def sim_stages():
+    """The remeshing, a simulation of it, a stage reading the simulation, and one reading the
+    remeshing below them."""
+    remesh = stages()[0]
+    del remesh["save"]
+    return [remesh,
+            {"name": "sim", "component": "polyfem_sim", "save_frames": "frames",
+             "options": {"input": ref("remesh"), "bodies": ["tag_0"]}},
+            {"name": "after", "component": "qslim",
+             "options": {"input": ref("sim"), "eps_rel": 1e-2, "target_rel": 0.9}},
+            {"name": "side", "component": "qslim",
+             "options": {"input": ref("remesh"), "eps_rel": 1e-2, "target_rel": 0.9}}]
+
+
+def test_no_sim_leaves_out_the_simulation_and_what_reads_it(tmp_path, capsys, monkeypatch):
+    # On a module without PolyFEM: refused as it is, its meshing run with --no-sim.
+    path = write(tmp_path, sim_stages())
+    monkeypatch.setattr(pipeline, "_in_process", lambda: False)
+    assert gui.main([path, "--headless"]) == 1
+    assert "sim: polyfem_sim needs a wildmeshing built with WMTK_WITH_POLYFEM" in \
+        capsys.readouterr().out
+    assert gui.main([path, "--headless", "--no-sim"]) == 0
+    out = capsys.readouterr().out
+    assert "2. sim (polyfem_sim): skipped (--no-sim)\n3. after (qslim): skipped (--no-sim)\n" in out
+    assert re.search(r"^4\. side \(qslim\): done in ", out, re.M)
+    assert out.endswith("done: 2 run, 2 skipped\n")
+    assert not (tmp_path / "frames").exists()
+
+    # The stages kept have the keys they have in the whole pipeline: its run takes them from the
+    # cache.
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    whole = Pipeline.load(path)
+    with open(tmp_path / "box.obj", "rb") as f:
+        keys = {"box": pipeline.hashlib.sha256(f.read()).hexdigest()}
+    for stage in whole.stages:
+        keys[stage["name"]] = whole._key(stage, keys)
+    for name in ["remesh", "side"]:
+        assert checkpoint.verified(os.path.join(whole.cache, keys[name]))["key"] == keys[name]
+    skipped = Pipeline.load(path, skip=pipeline.SIMULATIONS)
+    assert [s["name"] for s in skipped.stages] == ["remesh", "side"]
+    assert skipped.skipped == ["sim", "after"] and whole.skipped == []
+
+
+# A simulation's result without PolyFEM: two tets of the bodies a and b, at rest, and a frame per
+# step kept, the vertices moved 0.1 * step along x; the steps' times 0.1 * step.
+TETS = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], dtype=float),
+        "cells": {"tetrahedron": {
+            "connectivity": np.array([[0, 1, 2, 3], [1, 2, 3, 4]], dtype=np.int64),
+            "attributes": {"tags": {"values": np.array([[1, 0], [0, 1]], dtype=np.uint8),
+                                    "labels": ["a", "b"]}}}}}
+
+
+def simulated(steps):
+    frames = {f"displacement_{k}": np.tile([0.1 * k, 0.0, 0.0], (5, 1)) for k in steps}
+    return ({"mesh": {**TETS, "vertex_attributes": frames}},
+            {"steps": list(steps), "time": [0.1 * k for k in steps], "max_displacement": 0.1})
+
+
+@pytest.fixture
+def simulations(monkeypatch):
+    """polyfem_sim a component, its runs counted, each giving simulated(options["kept"])."""
+    count = collections.Counter()
+    invoke = pipeline._invoke
+
+    def fake(component, options, meshes):
+        if component != "polyfem_sim":
+            return invoke(component, options, meshes)
+        count["polyfem_sim"] += 1
+        return simulated(options["kept"])
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    monkeypatch.setattr(pipeline, "_invoke", fake)
+    return count
+
+
+def vtu_array(path, name):
+    """An array of a VTU paraviewo wrote (base64: a UInt64 byte count, then the values): its points
+    for "Points", else its field `name`; a row per point or cell."""
+    piece = ET.parse(path).getroot().find("UnstructuredGrid/Piece")
+    array = piece.find("Points/DataArray") if name == "Points" else next(
+        a for a in piece.iter("DataArray") if a.get("Name") == name)
+    raw = base64.b64decode(array.text.strip())
+    values = np.frombuffer(raw[8:], {"Float64": np.float64}[array.get("type")])
+    return values.reshape(-1, int(array.get("NumberOfComponents", 1)))
+
+
+def test_save_frames_writes_a_paraview_series_once_per_result(tmp_path, simulations):
+    sim = {"name": "sim", "component": "polyfem_sim", "save_frames": "out/frames",
+           "options": {"input": ref("box"), "bodies": ["a", "b"], "kept": [0, 2]}}
+    path = write(tmp_path, [sim])
+    p = Pipeline.load(path)
+    folder = tmp_path / "out" / "frames"
+    assert p.run()["sim"]["frames"] == (str(folder), True)
+    assert sorted(os.listdir(folder)) == ["sim.pvd", "sim_0.vtu", "sim_2.vtu", "sim_frames.json"]
+    assert re.findall(r'timestep="([^"]+)" group="" part="0" file="([^"]+)"',
+                      (folder / "sim.pvd").read_text()) == [("0.0", "sim_0.vtu"),
+                                                            ("0.2", "sim_2.vtu")]
+    moved = np.tile([0.2, 0.0, 0.0], (5, 1))
+    assert np.allclose(vtu_array(folder / "sim_2.vtu", "Points"), TETS["V"] + moved)
+    assert np.allclose(vtu_array(folder / "sim_2.vtu", "displacement"), moved)
+    assert vtu_array(folder / "sim_2.vtu", "a").ravel().tolist() == [1, 0]  # a field per body
+    assert vtu_array(folder / "sim_2.vtu", "b").ravel().tolist() == [0, 1]
+
+    # Again, from memory, and in a new Pipeline from the cache: the frames are there, not
+    # written again.
+    stamps = {f: os.stat(folder / f).st_mtime_ns for f in os.listdir(folder)}
+    again = p.run()["sim"]
+    assert again["source"] == "memory" and again["frames"] == (str(folder), False)
+    fresh = Pipeline.load(path).run()["sim"]
+    assert fresh["source"] == "cache" and fresh["frames"] == (str(folder), False)
+    assert {f: os.stat(folder / f).st_mtime_ns for f in os.listdir(folder)} == stamps
+    assert simulations["polyfem_sim"] == 1
+
+    # Another result replaces them, the frames it does not have removed.
+    p.stages[0]["options"]["kept"] = [0, 1]
+    assert p.run()["sim"]["frames"] == (str(folder), True)
+    assert sorted(os.listdir(folder)) == ["sim.pvd", "sim_0.vtu", "sim_1.vtu", "sim_frames.json"]
+
+
+def test_save_frames_set_after_the_run_is_written_by_the_next(tmp_path, simulations):
+    sim = {"name": "sim", "component": "polyfem_sim",
+           "options": {"input": ref("box"), "bodies": ["a"], "kept": [3]}}
+    p = Pipeline.load(write(tmp_path, [sim]))
+    assert "frames" not in p.run()["sim"]
+    p.stages[0]["save_frames"] = "later"
+    r = p.run()["sim"]
+    assert r["source"] == "memory" and r["frames"] == (str(tmp_path / "later"), True)
+    assert simulations["polyfem_sim"] == 1 and (tmp_path / "later" / "sim_3.vtu").exists()
+
+
+def test_save_frames_is_for_a_simulation_and_a_2d_one_is_written_in_its_plane(tmp_path):
+    with pytest.raises(ValueError, match="save_frames writes a simulation's frames, and "
+                                         "isotropic_remeshing is not one"):
+        Pipeline.load(write(tmp_path, [{**stages()[0], "save_frames": "f"}]))
+    # A 2D run's triangles, its displacement two columns: three in the file, z 0.
+    square = {"V": np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float),
+              "vertex_attributes": {"displacement_1": np.tile([0.5, -0.5], (4, 1))},
+              "cells": {"triangle": {"connectivity": np.array([[0, 1, 2], [0, 2, 3]]),
+                                     "attributes": {}}}}
+    pvd = pipeline.write_frames(square, {"time": [0.25]}, str(tmp_path / "f2"), "flat")
+    assert 'timestep="0.25"' in open(pvd).read()
+    vtu = tmp_path / "f2" / "flat_1.vtu"
+    assert np.allclose(vtu_array(vtu, "displacement"), np.tile([0.5, -0.5, 0.0], (4, 1)))
+    assert np.allclose(vtu_array(vtu, "Points")[:, 2], 0.0)
