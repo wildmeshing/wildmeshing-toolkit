@@ -157,16 +157,6 @@ public:
     int label = 0; // label: 0=default, 1=input, 2=offset
     CellTag tag;
     double m_quality = 0; // AMIPS energy, kept up to date by smoothing
-    /**
-     * Rest shape of a plastic cell (TopoOffsetTetMesh::cell_is_plastic(), use_rest_pose): the
-     * tet's corners as last stamped, in the oriented order. Stamped for every plastic cell when
-     * the loop starts and after every smoothing pass (smoothing_pass_done()), and, in
-     * the operations, for every cell a split or a swap creates or a collapse changes, at the
-     * change and before the operation's energy rule reads it -- so every rule reads up-to-date
-     * rests. Read only while the cell is plastic.
-     */
-    bool rest_valid = false;
-    std::array<Vector3d, 4> rest_pos;
 };
 
 
@@ -780,8 +770,8 @@ public:
      * m_construction_distance / 2 -- half the distance the march traced it to, d_0 when
      * growth_mode applies (m_construction_envelope_eps, this pass only; the final pass
      * keeps envelope_size) -- and every other tracked surface in m_envelope, under TetWild's own
-     * rules (m_op_rules: no band term); then the loop's setup redone on its result (vertex order,
-     * plastic rests). The loop starts from the sizing field the pass leaves. Returns whether it
+     * rules (m_op_rules: no band term); then the loop's setup redone on its result (the vertex
+     * order). The loop starts from the sizing field the pass leaves. Returns whether it
      * ran: false when skipped, the max AMIPS under stop_energy.
      */
     bool optimize_construction_pass(const std::string& front_envelope);
@@ -826,8 +816,8 @@ public:
     /// (surface_envelope_for_face(), face_is_held()); a front vertex is smoothed like every other
     /// held vertex, pulled to and contained in its envelope (smoothing_energy_envelope()); every
     /// cell's energy, where it is still read (tet_energy(): the logs and frames), is its
-    /// equilateral AMIPS term alone, no band term; the plastic medium is off; and the operations
-    /// and the smoother follow TetWild's own rules (m_op_rules, set there too).
+    /// equilateral AMIPS term alone, no band term; and the operations and the smoother follow
+    /// TetWild's own rules (m_op_rules, set there too).
     bool m_tetwild_pass = false;
 
     /**
@@ -1046,8 +1036,7 @@ public:
      * @brief The optimization's setup that label growth also reads, run once by whichever of
      * label_growth() and optimize_offset() comes first: the optimization split mode, the front
      * face classes (label_offset_boundary()), the membership and DEBUG_held_topology's baselines,
-     * the vertex order (the clean-up re-derives it at the flipped cells' corners) and the plastic
-     * medium (the clean-up's eligibility reads it).
+     * and the vertex order (the clean-up re-derives it at the flipped cells' corners).
      */
     void prepare_front();
     bool m_front_prepared = false;
@@ -1435,12 +1424,7 @@ public:
      * march, while the repulsion runs (m_repulsion_potential set), a cell also carries
      * repulsion_cell_term(); there is no band then. A cell's energy depends on its own four
      * corners and its label alone: an operation changes the energy of the cells it changes and
-     * of no other -- except under use_rest_pose, where a plastic cell's (cell_is_plastic(), outside
-     * the band and the complex) AMIPS term is vol A^3 against its stamped rest
-     * (TetAttributes::rest_pos, VolAMIPSEnergy3D::value_of()), so a restamp changes it too: every
-     * plastic cell after each smoothing pass, and the cells an operation makes or changes at that
-     * operation. All-plastic operations are decided as exact ties (plastic_tie()), not by
-     * comparing the sums.
+     * of no other.
      *
      * WHERE IT IS COMPARED: always as the SUM of tet_energy() over the cells an operation changes,
      * before against after, the cells summed in the same order each time -- in the loop. In a
@@ -2122,54 +2106,6 @@ public:
     /// Whether tet `tid` is part of the offset BAND (as opposed to the input complex).
     bool cell_is_offset_band(const size_t tid) const { return m_tet_attribute[tid].label == 2; }
 
-    // ------- the plastic medium (use_rest_pose) -------
-
-    /// Set while the loop runs under use_rest_pose (not in the final pass, which is TetWild's
-    /// regular-tet AMIPS).
-    bool m_plastic_active = false;
-    /// Every cell outside the offset band and the input complex (cell_in_region() false), while
-    /// the plastic medium is active: its AMIPS term in tet_energy() and in the smoother is
-    /// against its stamped rest shape (TetAttributes::rest_pos) instead of the regular tet. The
-    /// band and the complex are elastic.
-    bool cell_is_plastic(const size_t tid) const
-    {
-        return m_plastic_active && !cell_in_region(tid);
-    }
-    /// The rest edge matrix of a plastic cell with a valid rest, columns rest_pos[k] -
-    /// rest_pos[0] in the oriented order; false when the cell is not plastic, has no rest, or the
-    /// rest holds no shape (det <= 0) -- the cell is then measured against the regular tet.
-    bool plastic_rest(const size_t tid, Eigen::Matrix3d& R) const;
-    /// Stamp rest := current for every plastic cell; called when the loop starts and after every
-    /// smoothing pass (smoothing_pass_done()). A no-op while the plastic medium is off.
-    void stamp_plastic_rests();
-    /// Stamp one cell's rest := its current corners (oriented order). For the cells a split or a
-    /// swap creates and a collapse changes, before the operation's energy rule; a no-op unless
-    /// the cell is plastic.
-    void stamp_rest_cell(size_t tid);
-    /// Whether every cell of `tids` is plastic (cell_is_plastic()). False for an empty set.
-    bool all_plastic(const std::vector<size_t>& tids) const;
-    /**
-     * @brief THE PLASTIC TIE: whether an operation's energy is exactly the same before and after.
-     * `before` are the cells it replaces (live, read in its before-hook), `after_labels` the
-     * labels of the cells it will make or change. True when the plastic medium is on, every
-     * before cell is plastic (all_plastic()) and every after cell is plastic (a label other than
-     * 1 and 2: no band cell, no input-complex cell). The rests are up to date at every rule --
-     * restamped after every smoothing pass and, in the operations, on every cell made or changed
-     * -- so the before cells are at their rests and the after cells are stamped before any rule
-     * reads them.
-     *
-     * Then every cell on both sides has A = 3 and an AMIPS term of (w / s^3) 27 vol, no band term,
-     * and the operation retriangulates one region of one total volume: the two sums of
-     * tet_energy() are EQUAL in exact arithmetic. Floating point does not reproduce it --
-     * measured on 2000 perturbed all-plastic collapses with VolAMIPSEnergy3D::value_of()'s
-     * arithmetic, the relative difference had median 3.5e-16 and max 3.1e-15, after > before in
-     * 876, after < before in 858, an exact tie in 266 -- so the rules take the equality instead
-     * of comparing: a swap is refused outright (its rule is strict), a collapse is not gated by
-     * the energy (a tie passes) and answers only to the length gate, the inversion test and the
-     * other refusals.
-     */
-    bool plastic_tie(const std::vector<size_t>& before, const std::vector<int>& after_labels) const;
-
     /// The 3D optimization phase: split / collapse / swap / smooth on the shared driver.
     void optimize_offset(const std::filesystem::path& output_file);
 
@@ -2627,7 +2563,8 @@ public:
      * the interior can still pinch its two sides together. The offset asks unconditionally.
      */
     bool collapse_edge_before(const Tuple& t) override;
-    /// The coarsening bar, the sizing restore and the rest re-stamp, after the base accepted.
+    /// After the base accepted: the repulsion rounds' embedding check (repulsion_embedding_kept())
+    /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
     bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
     /// The collapse's energy rule (see tet_energy() and the definition), and in coarsening the
@@ -2801,9 +2738,6 @@ public:
     /// tet_energy(). Reported and reset per pass beside the Newton counters. Kept apart from
     /// m_smooth_rejects.quality, which the non-front veto also counts.
     std::atomic<size_t> m_front_veto_asked{0}, m_front_veto_fired{0};
-    /// EXPERIMENTAL_damping, per pass: smoothing moves accepted, and how many of them ended on the
-    /// bound (count_damped_move()). Reported and reset beside the Newton counters.
-    std::atomic<size_t> m_damping_moves{0}, m_damping_bounded{0};
     /// The repulsion passes and rounds (repulsion_smoothing()), set only while they run: the
     /// Euclidean field at level 2 x target_distance. Null otherwise, so every other path is
     /// untouched.
@@ -2911,15 +2845,8 @@ public:
     void log_smoothing_pass_accounting() override;
     /**
      * @brief The engine's end-of-pass hook (TetOptimizerMesh::smooth_all_vertices() calls it after
-     * EVERY smoothing pass, in every path: a group's passes and pre_smooth): use_rest_pose
-     * restamps the plastic rests here -- between passes and after the last, never before the
-     * first. With the operations stamping the cells they make or change, every rule reads rests
-     * that are up to date. A no-op while the plastic medium is off (the final pass, coarsening,
-     * the repulsion passes).
-     *
-     * Inside a turn's operation group it also logs the pass's [energy step] line
-     * (log_energy_step()), before the restamp, and a "stamp" line after it when the plastic
-     * medium is on: a restamp changes the plastic cells' energy without moving anything.
+     * EVERY smoothing pass, in every path). Inside a turn's operation group it logs the pass's
+     * [energy step] line (log_energy_step()).
      */
     void smoothing_pass_done() override
     {
@@ -2927,8 +2854,6 @@ public:
             log_energy_step(m_energy_step_first ? m_energy_step_group : "smooth");
             m_energy_step_first = false;
         }
-        stamp_plastic_rests();
-        if (m_energy_step_turn > 0 && m_plastic_active) log_energy_step("stamp");
     }
     /**
      * @brief Log-only: "[energy step] turn N <step>: E | AMIPS term | band term", E = the sum of
@@ -2960,7 +2885,7 @@ public:
     /// varies a lot (a band cell's exact integral against an AMIPS term alone).
     static constexpr size_t kDiagnosticChunk = 64;
     /// The turn (1-based) whose operation group is running, 0 outside one: smoothing_pass_done()
-    /// logs only inside a group, so pre_smooth, the final pass and coarsening log nothing.
+    /// logs only inside a group, so the final pass and coarsening log nothing.
     int m_energy_step_turn = 0;
     /// The running group's name, and whether its first smoothing pass is still to come.
     const char* m_energy_step_group = "";
@@ -3020,9 +2945,6 @@ public:
     {
         double before = 0.;
         std::vector<size_t> v2_only;
-        /// use_rest_pose: plastic_tie() of the collapse -- the rule's two sums are equal in exact
-        /// arithmetic, so the energy does not gate it.
-        bool tie = false;
         /// band_term_cancels() for v1's ring: both sums leave the band term out.
         bool band_cancels = false;
         /// EXPERIMENTAL_band_volume_rule "surface": the offset faces through v1 or v2 before
@@ -3210,22 +3132,6 @@ public:
      * tet_energy() over the ring may not rise. See Optimize3d.cpp.
      */
     bool smooth_vertex_under_energy(const Tuple& t, bool front);
-    /// EXPERIMENTAL_damping: the longest move one smoothing solve may make at vid,
-    /// EXPERIMENTAL_damping_factor (default 0.5) times the shortest edge from vid to a vertex of its
-    /// one-ring, at the positions before the solve; the three smoothers above pass it as
-    /// SmoothVertexOptions::max_step. Infinity when damping is off or not active
-    /// (damping_active()).
-    double damping_step(size_t vid) const;
-    /// EXPERIMENTAL_damping acts in the loop's smoothing passes only: never in a TetWild pass
-    /// (m_tetwild_pass: the remesh passes, the final pass) nor in the repulsion passes
-    /// before the march (m_repulsion_potential).
-    bool damping_active() const
-    {
-        return m_offset_params.damping && !m_tetwild_pass && !m_repulsion_potential;
-    }
-    /// EXPERIMENTAL_damping: counts an accepted move from x0 in m_damping_moves, and in
-    /// m_damping_bounded when it ended on the bound (within a relative 1e-9 of max_step).
-    void count_damped_move(size_t vid, const Vector3d& x0, double max_step);
     /// The energy's AMIPS term over vid's one-ring, (w / s^3) sum vol AMIPS^3 (band_amips_weight(),
     /// vol_amips3()), in the smoother's form (CubedAMIPSEnergy3D).
     std::shared_ptr<polysolve::nonlinear::Problem> amips3_energy(size_t vid) const;
@@ -3576,18 +3482,6 @@ public:
     /// more than front_conv from the level set, when `refine_now`. Logs the turn's [settle] line.
     /// Returns settled and no face marked: the loop's exit. See the spec doc.
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
-
-    /// Spread the refinement just made at `seeds` to the vertices around them, the way
-    /// sizing_gradation_mode says: "ring" is the base gradation_smooth_sizing(grade, seeds),
-    /// "distance" is grade_sizing_by_distance(seeds) and ignores `grade`. Every place the
-    /// offset lowers the field goes through here.
-    void grade_sizing(double grade, const std::vector<size_t>& seeds);
-    /// TetWild's gradation, ported from tetwild::TetWild::adjust_sizing_field: a breadth-first
-    /// walk out of the seeds over mesh neighbours; every vertex reached within R = 1.8 l of its
-    /// nearest seed has its scalar multiplied by 0.5 + 0.5 dist / R, the walk stops at vertices
-    /// farther than R, and the result is floored at the sizing floor. The seeds themselves keep
-    /// the scalar the caller gave them. Returns the number of vertices lowered.
-    size_t grade_sizing_by_distance(const std::vector<size_t>& seeds);
 
     /// The energy criterion as measured when the loop converged; the final pass runs after
     /// it and the verdict must not be re-measured on that mesh.
@@ -3972,7 +3866,7 @@ public:
         // per held (_surf) face: the sum of 2^label over its labels, the envelope that holds it
         VectorXd held_by;
         // per cell
-        VectorXd amips, tet_e, amips_term, band_term, band_gap, plastic;
+        VectorXd amips, tet_e, amips_term, band_term, band_gap;
         std::vector<MatrixXd> tags;
         std::vector<std::string> tag_names;
         // per vertex
@@ -4135,9 +4029,6 @@ private:
      * labels, so their energy, and are in neither sum.
      */
     mutable wmtk::threading::enumerable_thread_specific<double> m_swap_energy_before;
-    /// use_rest_pose: operations decided by plastic_tie() -- swaps refused outright, collapses
-    /// passed by the energy rule. Per group, for the [band volume energy] line.
-    mutable std::atomic<int> m_plastic_tie_swap{0}, m_plastic_tie_collapse{0};
     /**
      * @brief The swap in flight on this thread, as candidate_energy() and the sanity check read it
      * (see tet_energy(), CANDIDATE CELLS). Filled by swap_record_fill(), which
@@ -4198,24 +4089,6 @@ public:
     size_t get_order_of_vertex(const size_t vid) const override;
     /// Compute the vertex order for every vertex.
     void init_vertex_order();
-
-private: // helpers
-    /// sort edge simplices in place by decreasing edge length
-    void sort_edges_by_length(std::vector<simplex::Edge>& edges)
-    {
-        std::sort(
-            edges.begin(),
-            edges.end(),
-            [this](const simplex::Edge& e1, const simplex::Edge& e2) {
-                double len1 = (m_vertex_attribute[e1.vertices()[0]].m_posf -
-                               m_vertex_attribute[e1.vertices()[1]].m_posf)
-                                  .norm();
-                double len2 = (m_vertex_attribute[e2.vertices()[0]].m_posf -
-                               m_vertex_attribute[e2.vertices()[1]].m_posf)
-                                  .norm();
-                return len1 > len2;
-            });
-    }
 
 public: // helpers
     /// all one-ring vertices through input simplices (labelled 1 or 2)

@@ -3102,12 +3102,6 @@ void TopoOffsetTetMesh::marching_tets()
             n_far_side);
     }
 
-    // sort edges (split longest first), should give better output mesh quality
-    if (m_offset_params.sorted_marching) {
-        logger().info("\tSorting edges by length...");
-        sort_edges_by_length(e_to_split);
-    }
-
     // Construction (construction_mode). The maximum marchable distance is the smallest
     // d(outer end) over the marched edges: an edge's inner end is on the complex (d = 0), so by
     // continuity the level set d = D crosses every marched edge for every D up to it, and the
@@ -3848,13 +3842,11 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //                    volume: the corner bound's overestimate of the cell's mean of d, in bars
     //                    (front_conv). >= 0 up to rounding outside rule-(a) pieces. NaN outside
     //                    the band or when the exact integral is not built.
-    //   plastic          1 for a plastic cell (cell_is_plastic(), use_rest_pose), else 0.
     fr.amips = VectorXd::Constant(tets.size(), std::numeric_limits<double>::quiet_NaN());
     fr.tet_e = fr.amips;
     fr.amips_term = fr.amips;
     fr.band_term = fr.amips;
     fr.band_gap = fr.amips;
-    fr.plastic = VectorXd::Zero(tets.size());
     fr.labels = VectorXd::Zero(vert_capacity());
     fr.order = VectorXd::Zero(vert_capacity());
     fr.vid = VectorXd::Zero(vert_capacity());
@@ -3905,7 +3897,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             fr.tags[m_tags_count](k, 0) = (TA[t_id].label == 2) ? 1 : 0;
             const double a3 = get_quality(tets[k]);
             if (a3 < MAX_ENERGY) fr.amips[k] = std::cbrt(a3);
-            fr.plastic[k] = cell_is_plastic(t_id) ? 1. : 0.;
             // The energy reads the band term, which needs the input's triangles and one region
             // (band_cell_term()); the construction frames are written before they exist.
             if (!energy_fields) continue;
@@ -4355,7 +4346,6 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         writer.add_cell_field("amips_term", fr.amips_term);
         writer.add_cell_field("band_term", fr.band_term);
         writer.add_cell_field("band_gap_bars", fr.band_gap);
-        writer.add_cell_field("plastic", fr.plastic);
         for (size_t i = 0; i < fr.tag_names.size(); i++) {
             writer.add_cell_field(fr.tag_names[i], fr.tags[i]);
         }

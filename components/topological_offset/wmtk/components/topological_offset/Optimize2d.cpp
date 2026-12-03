@@ -18,7 +18,6 @@
 #include <limits>
 #include <map>
 #include <numeric>
-#include <queue>
 #include <set>
 #include <vector>
 
@@ -952,9 +951,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::amips3_energy(
     const size_t vid) const
 {
     // See the declaration. The faces exactly as the shared smoother assembles them for its own
-    // AMIPS term (smooth_vertex_2d()): the moving vertex first, winding preserved. 3D's plastic
-    // cells (use_rest_pose, VolAMIPSEnergy3D against a stamped rest) have no twin: no 2D face's
-    // energy reads a rest (tri_energy()).
+    // AMIPS term (smooth_vertex_2d()): the moving vertex first, winding preserved.
     std::vector<std::array<double, 6>> cells;
     for (const size_t fid : get_one_ring_fids_for_vertex(vid)) {
         const std::array<size_t, 3> vs = oriented_tri_vids(fid);
@@ -1149,15 +1146,14 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
         // in their tubes and the region sides, and lowers E (the ring's AMIPS terms plus the exact
         // swept band change) is taken; none, no move. The level set enters only through E. A
         // vertex with no chart takes the engine's projected step. As 3D (Uday 2026-11-25: the
-        // chart in 2D too), whose measurement motivates it; where 2D differs: no max_step (2D
-        // damps no step). Containment is asked of every try, the step going on to shorter ones, as
-        // 3D since 2026-11-27. Until 2026-11-25 the step went toward the
-        // curve's crossing point, its nearest point on B projected along grad d onto the level set
-        // and back (MEASURED then, double disk, tag_1 held regions, tag_0 offset to 0.05 by label
-        // growth, front_conv_rel 0.002, 2026-11-23: converged at turn 9 against the engine's
-        // step's 15). It also retired the held-segment split (2026-11-17 to 11-23), restored
-        // below on 2026-11-27 with 3D's held-face split: a try on B can still leave a segment out
-        // of its tube where B bends between its ends.
+        // chart in 2D too), whose measurement motivates it. Containment is asked of every try, the
+        // step going on to shorter ones, as 3D since 2026-11-27. Until 2026-11-25 the step went
+        // toward the curve's crossing point, its nearest point on B projected along grad d onto the
+        // level set and back (MEASURED then, double disk, tag_1 held regions, tag_0 offset to 0.05
+        // by label growth, front_conv_rel 0.002, 2026-11-23: converged at turn 9 against the
+        // engine's step's 15). It also retired the held-segment split (2026-11-17 to 11-23),
+        // restored below on 2026-11-27 with 3D's held-face split: a try on B can still leave a
+        // segment out of its tube where B bends between its ends.
         const auto crossing_step = [&]() -> bool {
             const int piece = place_piece(&vid, 1);
             const std::shared_ptr<const ExactBandIntegral2D>& be = band_exact_for(piece);
@@ -3519,7 +3515,7 @@ size_t TopoOffsetTriMesh::refine_front_by_halving(const std::vector<size_t>& ver
             changed.push_back(v);
         }
     }
-    grade_sizing(m_offset_params.sizing_gradation, changed);
+    gradation_smooth_sizing(m_offset_params.sizing_gradation, changed);
     return changed.size();
 }
 
@@ -3767,119 +3763,6 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     return settled && n_marked == 0;
 }
 
-void TopoOffsetTriMesh::grade_sizing(double grade, const std::vector<size_t>& seeds)
-{
-    if (seeds.empty()) return;
-    if (m_offset_params.sizing_gradation_mode == "distance") {
-        grade_sizing_by_distance(seeds);
-    } else {
-        gradation_smooth_sizing(grade, seeds);
-    }
-}
-
-size_t TopoOffsetTriMesh::grade_sizing_by_distance(const std::vector<size_t>& seeds)
-{
-    // Ported statement for statement from tetwild::TetWild::adjust_sizing_field (the attic/
-    // directory, since deleted; read attic/app/tetwild/TetWild.cpp at 2371c13fe8), one
-    // dimension down: the same R, the same ramp, the same breadth-first walk that stops at R,
-    // the same floor. Two parts of that function are NOT ported on purpose:
-    //   - the seeds are not multiplied. TetWild's seeds are the worst tets' vertices and the
-    //     0.5 at dist 0 IS their refinement; here the caller has just set each seed's scalar to
-    //     the value it wants, and halving it again would refine the seed twice.
-    //   - the 1.5x recovery TetWild applies to every vertex outside the ball. That is TetWild's
-    //     stall response coarsening the field back, not gradation; here it would undo the
-    //     front's resolution on every call.
-    // TetWild finds the nearest seed with geogram's nearest-neighbour search; a uniform grid of
-    // cell size R does the same job exactly for the only question asked, "which seed within R
-    // is nearest", without the dependency.
-    if (seeds.empty()) return 0;
-    const double l = std::max(m_params.l, 1e-16);
-    const double R = 1.8 * l;
-    const double refine_scalar = 0.5;
-    const double s_floor =
-        std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
-
-    std::vector<char> is_seed(vert_capacity(), 0);
-    std::vector<Vector2d> pts;
-    pts.reserve(seeds.size());
-    for (const size_t v : seeds) {
-        if (is_seed[v]) continue;
-        is_seed[v] = 1;
-        pts.push_back(m_vertex_attribute[v].m_posf);
-    }
-    // grid of cell size R: every seed within R of a query lies in the query's cell or one of
-    // its 8 neighbours.
-    Vector2d lo = pts[0];
-    for (const Vector2d& p : pts) lo = lo.cwiseMin(p);
-    auto cell_of = [&](const Vector2d& p) {
-        return std::array<int64_t, 2>{
-            static_cast<int64_t>(std::floor((p[0] - lo[0]) / R)),
-            static_cast<int64_t>(std::floor((p[1] - lo[1]) / R))};
-    };
-    std::map<std::array<int64_t, 2>, std::vector<size_t>> grid;
-    for (size_t i = 0; i < pts.size(); ++i) grid[cell_of(pts[i])].push_back(i);
-    auto nearest_seed_dist = [&](const Vector2d& p) {
-        const auto c = cell_of(p);
-        double best2 = std::numeric_limits<double>::infinity();
-        for (int64_t dx = -1; dx <= 1; ++dx)
-            for (int64_t dy = -1; dy <= 1; ++dy) {
-                const auto it = grid.find({c[0] + dx, c[1] + dy});
-                if (it == grid.end()) continue;
-                for (const size_t i : it->second)
-                    best2 = std::min(best2, (p - pts[i]).squaredNorm());
-            }
-        return std::sqrt(std::max(best2, 0.));
-    };
-
-    std::vector<double> scale_multipliers(vert_capacity(), 1.0);
-    std::vector<char> visited(vert_capacity(), 0);
-    std::queue<size_t> v_queue;
-    for (const size_t v : seeds) v_queue.push(v);
-    size_t n_reached = 0;
-    while (!v_queue.empty()) {
-        const size_t vid = v_queue.front();
-        v_queue.pop();
-        if (visited[vid]) continue;
-        visited[vid] = 1;
-        const double dist = nearest_seed_dist(m_vertex_attribute[vid].m_posf);
-        if (dist > R) continue; // outside the R-ball: not graded, and the walk stops here
-        ++n_reached;
-        scale_multipliers[vid] = std::min(
-            scale_multipliers[vid],
-            dist / R * (1 - refine_scalar) + refine_scalar); // linear interpolate
-        for (const size_t n_vid : get_one_ring_vids_for_vertex_duplicate(vid)) {
-            if (visited[n_vid]) continue;
-            v_queue.push(n_vid);
-        }
-    }
-
-    size_t n_lowered = 0;
-    size_t n_floored = 0;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!visited[vid] || is_seed[vid] || scale_multipliers[vid] >= 1.) continue;
-        double& sc = m_vertex_attribute[vid].m_sizing_scalar;
-        double ns = sc * scale_multipliers[vid];
-        if (ns < s_floor) {
-            ns = s_floor;
-            ++n_floored;
-        }
-        if (ns < sc) {
-            sc = ns;
-            ++n_lowered;
-        }
-    }
-    logger().info(
-        "\t[gradation] distance (TetWild): {} seeds, {} vertices within R = 1.8 l = {:.6g} of "
-        "one, {} lowered by the 0.5 .. 1 ramp ({} at the floor {:.6g})",
-        pts.size(),
-        n_reached,
-        R,
-        n_lowered,
-        n_floored,
-        s_floor);
-    return n_lowered;
-}
-
 std::pair<double, double> TopoOffsetTriMesh::compute_distance_deviation() const
 {
     const std::vector<bool> on_band = band_vertex_mask();
@@ -4006,7 +3889,7 @@ size_t TopoOffsetTriMesh::refine_sizing_around_worst(const double max_metric)
         m_params.stuck_refine_factor,
         m_params.stuck_refine_min_scalar,
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
-    grade_sizing(m_params.stuck_refine_gradation, refined);
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 
     logger().info(
         "[stuck-refine A] worst {} tris (max energy {:.4}, filter {:.4}), refined {} of {} "
@@ -6585,8 +6468,8 @@ void TopoOffsetTriMesh::loop_group(const std::array<int, 4>& ops, const std::str
     // pass. Besides the splits this moves the rounding sweep from after the k-th smoothing pass to
     // after each, and adds each call's lines. As in 3D.
     if (ops[0] > 0 || ops[1] > 0 || ops[2] > 0) local_operations({{ops[0], ops[1], ops[2], 0}});
-    // EXPERIMENTAL_label_cleanup: after the operation passes (none in pre_smooth), before the
-    // pocket splits of the first smoothing pass. A flip with f = 1 edge on the other label (3D: 1
+    // EXPERIMENTAL_label_cleanup: after the operation passes, before the pocket splits of the
+    // first smoothing pass. A flip with f = 1 edge on the other label (3D: 1
     // or 2 faces) leaves the triangle with all three corners on the front -- a pinned cell, which
     // those splits handle -- and a triangle flipped with f = 2 (3D's f = 3) was a pinned cell
     // before its flip; the smoothing pass then moves the new front in the same turn. Under
@@ -7155,7 +7038,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         return true;
     };
     // The exit test at entry (Uday 2026-11-23), as in 3D (see there for why): before any of the
-    // loop's work, pre_smooth included, the test every turn ends with, reported as turn 0 (2D
+    // loop's work, the test every turn ends with, reported as turn 0 (2D
     // has no TetWild pass before the loop). A mesh that passes it leaves by the exit path of a
     // turn that passed. The settle test sees a turn of length zero (dE = 0, settled); nothing is
     // halved, so a mesh that fails the test runs the loop exactly as without it (the test changes
@@ -7172,17 +7055,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         const bool resolved =
             hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
         if (resolved) return leave(0, ec, amips, bar);
-    }
-    if (m_offset_params.pre_smooth) {
-        // One smoothing block on the constructed mesh before turn 1's split pass: the same
-        // block every operation group is followed by. Frames are r0S*.
-        m_round = 0;
-        logger().info(
-            "\t[pre_smooth] one smoothing block before turn 1: {} interleaved smoothing pass(es)",
-            k);
-        // Through loop_group(), as in 3D: the pocket splits precede each of its smoothing passes
-        // too.
-        loop_group({{0, 0, 0, k}}, "pre_smooth");
     }
     for (int it = 0; it < budget; ++it) {
         m_round = it + 1;

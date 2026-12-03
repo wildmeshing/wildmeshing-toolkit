@@ -25,7 +25,6 @@
       "front_conv_rel",
       "stencil_order",
       "EXPERIMENTAL_stencil_type",
-      "sorted_marching",
       "save_offset_correspondence",
       "construction_mode",
       "sphere_trace_target_rel_tol",
@@ -34,8 +33,6 @@
       "EXPERIMENTAL_repulsion_rounds",
       "EXPERIMENTAL_band_volume_rule",
       "settle_mark",
-      "EXPERIMENTAL_damping",
-      "EXPERIMENTAL_damping_factor",
       "remesh_pass_after_growth",
       "growth_mode",
       "linear_growth_steps",
@@ -55,7 +52,6 @@
       "interleaved_smoothing",
       "interleaved_smoothing_passes",
       "colored_smoothing",
-      "pre_smooth",
       "max_iterations",
       "length_rel",
       "length",
@@ -65,7 +61,6 @@
       "min_sizing_scalar",
       "max_sizing_scalar",
       "sizing_gradation",
-      "sizing_gradation_mode",
       "split_high_valence_threshold",
       "coarsen_pass",
       "coarsen_unbounded",
@@ -98,7 +93,6 @@
       "remesh_pass_post_optim",
       "keep_protected_crossings",
       "perform_sanity_checks",
-      "use_rest_pose",
       "EXPERIMENTAL_exit_no_folds",
       "envelope"
     ]
@@ -282,12 +276,6 @@
     "doc": "3D. Which points stencil_order samples on a front face. subdivision (default): the corners and the subdivision lattice. interior: interior points only. fem: the nodes of the order-k Lagrange triangle, area-weighted. interior and fem need stencil_order >= 1."
   },
   {
-    "pointer": "/sorted_marching",
-    "type": "bool",
-    "default": false,
-    "doc": "March the edges in decreasing order of length. Slower; may improve quality."
-  },
-  {
     "pointer": "/save_offset_correspondence",
     "type": "bool",
     "default": false,
@@ -371,19 +359,6 @@
     ],
     "default": "vertex_edge",
     "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. stencil: a face with any stencil point front_conv or more off."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_damping",
-    "type": "bool",
-    "default": false,
-    "doc": "3D. Limit every smoothing move in the loop to EXPERIMENTAL_damping_factor times the vertex's shortest edge. Not in the remesh passes or the repulsion passes."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_damping_factor",
-    "type": "float",
-    "min": 0,
-    "default": 0.5,
-    "doc": "3D, with EXPERIMENTAL_damping true (another value is refused otherwise). The damping bound as a fraction of the vertex's shortest edge; > 0."
   },
   {
     "pointer": "/remesh_pass_after_growth",
@@ -535,12 +510,6 @@
     "doc": "With num_threads > 0: smooth by classes of non-adjacent vertices, so the result does not depend on the thread count. Off by default: on the offset it left more folds."
   },
   {
-    "pointer": "/pre_smooth",
-    "type": "bool",
-    "default": false,
-    "doc": "Run one smoothing block before the loop's first turn, so the front moves toward the target distance before it is first measured."
-  },
-  {
     "pointer": "/coarsen_pass",
     "type": "bool",
     "default": false,
@@ -668,17 +637,7 @@
     "pointer": "/sizing_gradation",
     "type": "float",
     "default": 2.0,
-    "doc": "Neighbouring vertices' sizing values may differ by at most this factor; <= 1 = no gradation. Read with sizing_gradation_mode \"ring\"."
-  },
-  {
-    "pointer": "/sizing_gradation_mode",
-    "type": "string",
-    "default": "ring",
-    "options": [
-      "ring",
-      "distance"
-    ],
-    "doc": "How a lowered sizing value spreads to the vertices around it. ring (default): ring by ring, capped by sizing_gradation. distance: a ramp over a fixed distance from the seed, as TetWild does, so the refinement stays local however coarse the mesh around it."
+    "doc": "Neighbouring vertices' sizing values may differ by at most this factor; <= 1 = no gradation."
   },
   {
     "pointer": "/split_high_valence_threshold",
@@ -788,12 +747,6 @@
     "type": "bool",
     "default": false,
     "doc": "After every operation pass, check that no element is inverted and no held surface left its envelope. Slow; for debugging."
-  },
-  {
-    "pointer": "/use_rest_pose",
-    "default": false,
-    "type": "bool",
-    "doc": "3D. true: the loop measures the AMIPS of cells outside the band and the input against their own recent shape (a plastic background), so they resist only what a pass deforms. false (default): against the regular tet. Off in the remesh passes."
   },
   {
     "pointer": "/envelope",

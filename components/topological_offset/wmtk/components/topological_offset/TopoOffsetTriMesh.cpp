@@ -2201,12 +2201,6 @@ void TopoOffsetTriMesh::marching_tris()
             blocked.size());
     }
 
-    // sort edges by length
-    if (m_offset_params.sorted_marching) {
-        logger().info("\tSorting edges by length...");
-        sort_edges_by_length(e_to_split);
-    }
-
     // Construction (construction_mode). The maximum marchable distance is the smallest
     // d(outer end) over the marched edges: an edge's inner end is on the complex (d = 0), so by
     // continuity the level set d = D crosses every marched edge for every D up to it, and the

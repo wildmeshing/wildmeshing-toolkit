@@ -38,8 +38,6 @@ bool TopoOffsetTetMesh::smooth_repulsion_vertex(const Tuple& t)
     opts.s_envelope = m_s_envelope;
     opts.two_stage = false;
     opts.quality_veto = false;
-    opts.max_step = damping_step(vid); // EXPERIMENTAL_damping; infinity when off
-    const Vector3d x0 = std::as_const(m_vertex_attribute)[vid].m_posf;
     auto& solver = m_solver.local();
     smoothing_solver();
     // The front veto's rule (see tet_energy()): the sum of the per-tet energy over the ring --
@@ -59,7 +57,6 @@ bool TopoOffsetTetMesh::smooth_repulsion_vertex(const Tuple& t)
         ++m_smooth_rejects.quality;
         return false;
     }
-    count_damped_move(vid, x0, opts.max_step);
     return true;
 }
 

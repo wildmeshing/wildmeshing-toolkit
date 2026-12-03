@@ -1216,8 +1216,6 @@ public:
      *   - BAND TERM THAT CANCELS (band_term_cancels()) is false for every operation but under
      *     "exact_swept", where every rule adds the band term's exact change instead (EXACT SWEPT
      *     CHANGE below), as in 3D.
-     *   - use_rest_pose: 2D has no plastic medium; every face's AMIPS term is against the regular
-     *     triangle.
      */
     double tri_energy(size_t fid, bool band_term = true) const;
     /// Whether an operation whose old faces are `fids` leaves the band term unchanged exactly, so
@@ -1898,8 +1896,8 @@ public:
     /// The collapse energy rule's before-half, per thread (collapse_before_vertex()): the sum of
     /// tri_energy() over v1's ring, the faces the collapse reshapes or removes, and the faces of
     /// v2's ring outside it, sorted, which keep their slots, corners and labels and so their
-    /// energy. The 3D twin is CollapseVolume, less its "surface" and use_rest_pose fields (not
-    /// ported, see tri_energy()).
+    /// energy. The 3D twin is CollapseVolume, less its "surface" field (not ported, see
+    /// tri_energy()).
     struct CollapseVolume
     {
         double before = 0.;
@@ -3075,18 +3073,6 @@ public:
     /// test; 3D's face_stencil_max_sq().
     double edge_stencil_max_sq(const std::array<size_t, 2>& e) const;
 
-    /// Spread the refinement just made at `seeds` to the vertices around them, the way
-    /// sizing_gradation_mode says: "ring" is the base gradation_smooth_sizing(grade, seeds),
-    /// "distance" is grade_sizing_by_distance(seeds) and ignores `grade`. Every place the
-    /// offset lowers the field goes through here.
-    void grade_sizing(double grade, const std::vector<size_t>& seeds);
-    /// TetWild's gradation, ported from tetwild::TetWild::adjust_sizing_field: a breadth-first
-    /// walk out of the seeds over mesh neighbours; every vertex reached within R = 1.8 l of its
-    /// nearest seed has its scalar multiplied by 0.5 + 0.5 dist / R, the walk stops at vertices
-    /// farther than R, and the result is floored at the sizing floor. The seeds themselves keep
-    /// the scalar the caller gave them. Returns the number of vertices lowered.
-    size_t grade_sizing_by_distance(const std::vector<size_t>& seeds);
-
     /// The energy criterion as measured when the loop converged; the final pass runs after
     /// it and the verdict must not be re-measured on that mesh.
     std::optional<EnergyCriterion> m_energy_verdict;
@@ -3608,26 +3594,6 @@ private:
         FaceSnapshot2d split_fattr; // split face attributes
     };
     wmtk::threading::enumerable_thread_specific<FaceSplitCache> face_split_cache;
-
-private: // helpers
-    /**
-     * @brief sort vector of edge simplices in place by decreasing length
-     */
-    void sort_edges_by_length(std::vector<simplex::Edge>& edges)
-    {
-        std::sort(
-            edges.begin(),
-            edges.end(),
-            [this](const simplex::Edge& e1, const simplex::Edge& e2) {
-                double len1 = (m_vertex_attribute[e1.vertices()[0]].m_posf -
-                               m_vertex_attribute[e1.vertices()[1]].m_posf)
-                                  .squaredNorm();
-                double len2 = (m_vertex_attribute[e2.vertices()[0]].m_posf -
-                               m_vertex_attribute[e2.vertices()[1]].m_posf)
-                                  .squaredNorm();
-                return len1 > len2;
-            });
-    }
 
 public: // helpers
     /**

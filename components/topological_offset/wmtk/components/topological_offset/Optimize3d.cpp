@@ -24,7 +24,6 @@
 #include <limits>
 #include <map>
 #include <numeric>
-#include <queue>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -373,71 +372,12 @@ double TopoOffsetTetMesh::tet_energy(const size_t tid, const bool band_term) con
 {
     // See the declaration. get_quality() is the base's: AMIPS^3 or MAX_ENERGY.
     const double a3 = get_quality(tuple_from_tet(tid));
-    const std::array<size_t, 4> vids = oriented_tet_vids(tid);
-    Eigen::Matrix3d R;
-    if (a3 < MAX_ENERGY && plastic_rest(tid, R)) {
-        // use_rest_pose: a plastic cell's AMIPS term is vol A^3 against its stamped rest, the
-        // number the smoother's VolAMIPSEnergy3D minimises. Never a band cell (cell_is_plastic()).
-        std::array<Vector3d, 4> p;
-        for (int k = 0; k < 4; ++k) p[size_t(k)] = m_vertex_attribute[vids[size_t(k)]].m_posf;
-        const double v = VolAMIPSEnergy3D::value_of(p, R);
-        if (!std::isfinite(v)) return MAX_ENERGY;
-        double e = band_amips_weight() * v;
-        if (m_repulsion_potential) e += repulsion_cell_term(vids);
-        return e;
-    }
     // In a TetWild pass a cell's energy is its AMIPS term alone (m_tetwild_pass); there only the
     // logs and frames read it, the rules being TetWild's own (m_op_rules).
-    return cell_energy(vids, a3, band_term && !m_tetwild_pass && cell_is_offset_band(tid));
-}
-
-bool TopoOffsetTetMesh::plastic_rest(const size_t tid, Eigen::Matrix3d& R) const
-{
-    // See the declaration. The rest's corners are in the oriented order, as the cell's are.
-    if (!cell_is_plastic(tid)) return false;
-    const TetAttributes& ta = m_tet_attribute[tid];
-    if (!ta.rest_valid) return false;
-    for (int k = 1; k < 4; ++k) R.col(k - 1) = ta.rest_pos[size_t(k)] - ta.rest_pos[0];
-    return R.determinant() > 0.;
-}
-
-void TopoOffsetTetMesh::stamp_rest_cell(const size_t tid)
-{
-    // See the declaration.
-    if (!cell_is_plastic(tid)) return;
-    TetAttributes& x = m_tet_attribute[tid];
-    const auto vs = oriented_tet_vids(tid);
-    for (int i = 0; i < 4; ++i) x.rest_pos[size_t(i)] = m_vertex_attribute[vs[size_t(i)]].m_posf;
-    x.rest_valid = true;
-}
-
-void TopoOffsetTetMesh::stamp_plastic_rests()
-{
-    // See the declaration.
-    if (!m_plastic_active) return;
-    for (const Tuple& t : get_tets()) stamp_rest_cell(t.tid(*this));
-}
-
-bool TopoOffsetTetMesh::all_plastic(const std::vector<size_t>& tids) const
-{
-    // See the declaration.
-    if (tids.empty()) return false;
-    for (const size_t tid : tids) {
-        if (!cell_is_plastic(tid)) return false;
-    }
-    return true;
-}
-
-bool TopoOffsetTetMesh::plastic_tie(
-    const std::vector<size_t>& before,
-    const std::vector<int>& after_labels) const
-{
-    // See the declaration.
-    if (!m_plastic_active || after_labels.empty()) return false;
-    for (const int l : after_labels) {
-        if (l == 1 || l == 2) return false; // an elastic cell: the band or the input complex
-    }
-    return all_plastic(before);
+    return cell_energy(
+        oriented_tet_vids(tid),
+        a3,
+        band_term && !m_tetwild_pass && cell_is_offset_band(tid));
 }
 
 double TopoOffsetTetMesh::global_energy() const
@@ -469,8 +409,8 @@ double TopoOffsetTetMesh::offset_energy() const
 
 std::pair<double, double> TopoOffsetTetMesh::energy_parts() const
 {
-    // See the declaration. A band cell is never plastic (cell_is_plastic()), so its tet_energy()
-    // is cell_energy(vids, A^3, true): the AMIPS part (plus the repulsion term, 0 in the loop)
+    // See the declaration. A band cell's tet_energy() is cell_energy(vids, A^3, true): the AMIPS
+    // part (plus the repulsion term, 0 in the loop)
     // and band_cell_term(), evaluated here apart rather than calling both tet_energy() and
     // band_cell_term(), which would evaluate the band term twice. Per cell k (get_tets() order):
     // its AMIPS part, and its band term where it has one (has_band[k]).
@@ -824,20 +764,6 @@ double TopoOffsetTetMesh::candidate_energy(const std::array<size_t, 4>& vids)
     const SwapRecord& rec = m_swap_record.local();
     const int label = candidate_label(vids);
     const double a3 = get_quality(vids);
-    // use_rest_pose: a plastic cell the swap creates is stamped at creation (swap_after_cells()),
-    // so it reads A = 3 against its own shape -- scored with tet_energy()'s arithmetic for such a
-    // cell, value_of() with the rest equal to the cell itself.
-    if (m_plastic_active && label != 1 && label != 2 && a3 < MAX_ENERGY) {
-        std::array<Vector3d, 4> p;
-        for (int k = 0; k < 4; ++k) p[size_t(k)] = m_vertex_attribute[vids[size_t(k)]].m_posf;
-        Eigen::Matrix3d R;
-        for (int k = 1; k < 4; ++k) R.col(k - 1) = p[size_t(k)] - p[0];
-        const double v = VolAMIPSEnergy3D::value_of(p, R);
-        if (!std::isfinite(v)) return MAX_ENERGY;
-        double e = band_amips_weight() * v;
-        if (m_repulsion_potential) e += repulsion_cell_term(vids);
-        return e;
-    }
     // A swap whose band term cancels leaves it out (tet_energy(), BAND TERM THAT CANCELS), as a
     // TetWild pass leaves it out of every cell.
     const CellTag tag = candidate_tag(vids);
@@ -932,12 +858,6 @@ bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
     if (!swap_capture_tag(tids)) return false;
     // The energy rule's before-half (see swap_after_cells()): the sum over the ring. A cell's
     // energy is its own corners' and label's, so no cell outside the ring changes energy.
-    // use_rest_pose: every new cell takes the ring's one label; an all-plastic swap is an exact
-    // tie (plastic_tie()), which the strict rule refuses -- outright, before any case is scored.
-    if (plastic_tie(tids, {m_swap_label.local()})) {
-        ++m_plastic_tie_swap;
-        return false;
-    }
     // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): a ring of
     // band cells has label 2, the label every new cell takes.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
@@ -1068,18 +988,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // replaces. A cell's energy is its own corners' and label's, so the cells beyond the ring --
     // a 3-2's cells beyond (a,c,d) and (b,c,d) among them, whose faces it hands to the other
     // side -- keep theirs.
-    // use_rest_pose: each new cell takes a side captured from the ring's vertices; an all-plastic
-    // flip is an exact tie (plastic_tie()), which the strict rule refuses -- outright.
-    {
-        std::vector<int> after_labels;
-        for (const auto& [v, side] : m_swap_sides.local().by_vertex) {
-            after_labels.push_back(side.second);
-        }
-        if (plastic_tie(tids, after_labels)) {
-            ++m_plastic_tie_swap;
-            return swap_reject(SwapReject::app_sag_raised);
-        }
-    }
     // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): a ring of
     // band cells has only band sides, and every new cell takes one or the flip is refused.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
@@ -1157,34 +1065,8 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::amips3_energy(
     // See the declaration. The cells exactly as the shared smoother assembles them for its own
     // AMIPS term (smooth_vertex_3d()): the moving vertex first, orientation preserved.
     std::vector<std::array<double, 12>> cells;
-    // use_rest_pose: a plastic cell with a valid rest goes to VolAMIPSEnergy3D against that rest,
-    // exactly as tet_energy() reads it; every other cell to CubedAMIPSEnergy3D.
-    std::vector<VolAMIPSEnergy3D::Cell> plastic;
     for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
-        const std::array<size_t, 4> orig = oriented_tet_vids(tid);
-        const auto vs = wmtk::orient_preserve_tet_reorder(orig, vid);
-        Eigen::Matrix3d R_orig;
-        if (plastic_rest(tid, R_orig)) {
-            // The rest's corners re-ordered as vs is: rest_pos is in orig's order.
-            const TetAttributes& ta = m_tet_attribute[tid];
-            std::array<int, 4> from{};
-            for (int k = 0; k < 4; ++k) {
-                for (int j = 0; j < 4; ++j) {
-                    if (orig[size_t(j)] == vs[size_t(k)]) from[size_t(k)] = j;
-                }
-            }
-            Eigen::Matrix3d R;
-            for (int k = 1; k < 4; ++k) {
-                R.col(k - 1) = ta.rest_pos[size_t(from[size_t(k)])] - ta.rest_pos[size_t(from[0])];
-            }
-            std::array<Vector3d, 3> q;
-            for (int k = 1; k < 4; ++k) q[size_t(k - 1)] = m_vertex_attribute[vs[k]].m_posf;
-            VolAMIPSEnergy3D::Cell c;
-            if (VolAMIPSEnergy3D::cell(q, R, c)) {
-                plastic.push_back(c);
-                continue;
-            }
-        }
+        const auto vs = wmtk::orient_preserve_tet_reorder(oriented_tet_vids(tid), vid);
         std::array<double, 12> c;
         for (int k = 0; k < 4; ++k) {
             for (int j = 0; j < 3; ++j) c[size_t(k * 3 + j)] = m_vertex_attribute[vs[k]].m_posf[j];
@@ -1192,12 +1074,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::amips3_energy(
         cells.push_back(c);
     }
     // (w / s^3) sum vol AMIPS^3, the energy's AMIPS term -- a volume, as the band term is.
-    auto elastic = std::make_shared<CubedAMIPSEnergy3D>(std::move(cells), band_amips_weight());
-    if (plastic.empty()) return elastic;
-    auto sum = std::make_shared<optimization::EnergySum>();
-    sum->add_energy(elastic);
-    sum->add_energy(std::make_shared<VolAMIPSEnergy3D>(std::move(plastic), band_amips_weight()));
-    return sum;
+    return std::make_shared<CubedAMIPSEnergy3D>(std::move(cells), band_amips_weight());
 }
 
 bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool front)
@@ -1224,7 +1101,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     // The engine's veto compares AMIPS^3 alone (smoothing_cell_energy()), and a front vertex must
     // be free to worsen its ring's shape on the way to the level set: off; the energy's veto below.
     opts.quality_veto = false;
-    opts.max_step = damping_step(vid); // EXPERIMENTAL_damping; infinity when off
     const Vector3d x0 = std::as_const(m_vertex_attribute)[vid].m_posf;
     // The rule is E itself: the sum of tet_energy() over the ring may not rise (a tie passes, a
     // NaN refuses). Read before the solve and after it, on the mesh: a smoothing move changes no
@@ -1375,34 +1251,7 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         }
     }
     record_change(true);
-    count_damped_move(vid, x0, opts.max_step);
     return true;
-}
-
-double TopoOffsetTetMesh::damping_step(const size_t vid) const
-{
-    // See the declaration. Every edge at vid lies in a cell of its one-ring, so the ring's corners
-    // other than vid are exactly its neighbours.
-    if (!damping_active()) return std::numeric_limits<double>::infinity();
-    const Vector3d& x = m_vertex_attribute[vid].m_posf;
-    double shortest = std::numeric_limits<double>::infinity();
-    for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
-        for (const size_t u : oriented_tet_vids(tid)) {
-            if (u != vid) shortest = std::min(shortest, (m_vertex_attribute[u].m_posf - x).norm());
-        }
-    }
-    return m_offset_params.damping_factor * shortest;
-}
-
-void TopoOffsetTetMesh::count_damped_move(
-    const size_t vid,
-    const Vector3d& x0,
-    const double max_step)
-{
-    if (!damping_active()) return;
-    ++m_damping_moves;
-    const double moved = (std::as_const(m_vertex_attribute)[vid].m_posf - x0).norm();
-    if (moved >= max_step * (1. - 1e-9)) ++m_damping_bounded;
 }
 
 double TopoOffsetTetMesh::swap_edge_44_energy(
@@ -1693,9 +1542,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         for (const size_t t : tids) {
             m_tet_attribute[t].tag = tag;
             m_tet_attribute[t].label = label;
-            // use_rest_pose: a cell the swap creates is stamped at creation, before the energy
-            // rule reads it (candidate_energy() scores it the same way).
-            stamp_rest_cell(t);
         }
         close_labels(tids);
         if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
@@ -1728,7 +1574,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         if (side == nullptr) return swap_reject(SwapReject::app_after_no_side);
         m_tet_attribute[t].tag = side->first;
         m_tet_attribute[t].label = side->second;
-        stamp_rest_cell(t); // created by the swap: stamped at creation, as above
     }
     // The two new surface faces take what the two old ones carried (swap_before_surface()).
     for (const auto& f :
@@ -1898,17 +1743,6 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
             band_swept_faces(v1_id, cv.swept_x1, cv.swept_faces);
             cv.swept_pieces = band_cell_pieces(ring1);
         }
-        // use_rest_pose: the cells the collapse changes are v1's cells without v2, each keeping
-        // its label; when they and the whole ring are plastic, the collapse is an exact tie
-        // (plastic_tie()).
-        std::vector<int> after_labels;
-        for (const size_t tid : ring1) {
-            const auto vs = oriented_tet_vids(tid);
-            if (std::find(vs.begin(), vs.end(), v2_id) == vs.end()) {
-                after_labels.push_back(m_tet_attribute[tid].label);
-            }
-        }
-        cv.tie = plastic_tie(ring1, after_labels);
         std::sort(ring1.begin(), ring1.end());
         cv.v2_only.clear();
         for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
@@ -2047,39 +1881,26 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     //
     // Not in coarsening, where the engine skips its own collapse rule as well and judges the
     // region after re-smoothing.
-    //
-    // use_rest_pose: every cell the collapse changed is stamped first, at the change and before
-    // the rule reads it, as split and swap stamp the cells they make. An exact tie
-    // (plastic_tie(), decided in collapse_before_vertex()) is not gated by the energy; it is
-    // still refused for a cell the engine cannot score. Coarsening runs in the final pass, where
-    // the plastic medium is off.
     if (!m_coarsen_mode && !tetwild_rules()) {
         const CollapseVolume& cv = m_collapse_volume.local();
         double after = 0.;
-        bool scoreable = true;
         for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
             if (std::binary_search(cv.v2_only.begin(), cv.v2_only.end(), tid)) continue;
-            stamp_rest_cell(tid);
-            if (cv.tie) {
-                scoreable = scoreable && get_quality(tuple_from_tet(tid)) < MAX_ENERGY;
-            } else {
-                after += tet_energy(tid, !cv.band_cancels);
-            }
+            after += tet_energy(tid, !cv.band_cancels);
         }
         // EXPERIMENTAL_band_volume_rule "surface": the survivor's offset faces, the collapse's
         // whole change of the face term (see collapse_before_vertex()).
-        if (!cv.tie && surface_energy()) after += surface_term_at(v2_id);
-        if (!cv.tie && swept_rule()) { // "exact_swept": the band term's change
+        if (surface_energy()) after += surface_term_at(v2_id);
+        if (swept_rule()) { // "exact_swept": the band term's change
             // v1's cells that v2 joins keep their slots: the change of their pieces
             // (band_relabel_change()) reads them in v2's ring, where v2's other cells have none
             after += band_swept_sum(cv.swept_x1, cv.swept_x2, cv.swept_faces) +
                      band_relabel_change(get_one_ring_tids_for_vertex(v2_id), cv.swept_pieces);
         }
-        if (cv.tie ? !scoreable : !(after <= cv.before + cv.surface_before)) { // a NaN refuses
+        if (!(after <= cv.before + cv.surface_before)) { // a NaN refuses
             ++m_volume_reject_collapse;
             return false;
         }
-        if (cv.tie) ++m_plastic_tie_collapse;
     }
     // EXPERIMENTAL_coarsen_guard "bar" (the default): coarsening keeps an absolute bar besides,
     // because it runs after the loop and trades elements for nothing but the promise that the
@@ -2232,13 +2053,6 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
         if (cell_quality(tid) >= MAX_ENERGY) ++m_deg_split_created;
         if (q >= kNeedleQuality) report_needle("SPLIT", tid, parent_q);
         record_flatness("SPLIT", cache.parent_flatness, tid);
-    }
-
-    // use_rest_pose: every cell at the midpoint was created by this split and the snapshot copy
-    // gave each the parent's rest -- re-stamp, or a child measures itself against a tet twice its
-    // size.
-    for (const size_t tid : get_one_ring_tids_for_vertex(v_id)) {
-        stamp_rest_cell(tid);
     }
 }
 
@@ -2443,7 +2257,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // a ring already inverted in floats has nothing to optimize from
         for (const size_t tid : get_one_ring_tids_for_vertex(vid))
             if (is_inverted_f(tuple_from_tet(tid))) return false;
-        const double max_step = damping_step(vid);
         // The chart. B: the region side (build_region_sides(): B's input, as the boundary of the
         // regions it bounds) nearest the vertex, within the pull envelope's width of it. The patch:
         // its faces meeting the one-ring's box and edge-connected to the face under the vertex (the
@@ -2643,12 +2456,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         } catch (const std::exception&) {
             // a failed line search: the position reached is still the best found
         }
-        // the engine's max_step, on the solved point's distance from the start
-        {
-            Eigen::VectorXd xs;
-            if (chart->map(uv, xs) && (Vector3d(xs) - x0).norm() > max_step)
-                uv = uv0 + (uv - uv0) * (max_step / (Vector3d(xs) - x0).norm());
-        }
         va.m_posf = x0;
         va.set_pos_to_posf();
         // try k: the chart's point at 2^-k of the solved step from the start
@@ -2726,8 +2533,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             if (!try_at(k, y)) continue;
             va.m_posf = y;
             if (!((va.m_posf - x0).norm() > 0.)) continue;
-            // a try farther than max_step is not a candidate (the engine's)
-            if ((va.m_posf - x0).norm() > max_step) continue;
             va.set_pos_to_posf();
             bool inverted = false;
             for (const size_t tid : ring) inverted = inverted || is_inverted(tuple_from_tet(tid));
@@ -2990,16 +2795,6 @@ void TopoOffsetTetMesh::log_smoothing_pass_accounting()
             m_swept_derivs.swept_tets.exchange(0),
             m_swept_derivs.swept_x0.exchange(0),
             m_swept_derivs.ring_cells.exchange(0));
-    }
-    if (damping_active()) {
-        const size_t bounded = m_damping_bounded.exchange(0);
-        const size_t moves = m_damping_moves.exchange(0);
-        logger().info(
-            "\t[damping] {} of {} accepted smoothing moves ended on the bound ({} x the shortest "
-            "edge at the vertex)",
-            bounded,
-            moves,
-            m_offset_params.damping_factor);
     }
     {
         // Diagnostic: where the front solves stop (see m_front_grad_abs). Bins are log10 of the
@@ -4321,7 +4116,7 @@ size_t TopoOffsetTetMesh::refine_front_by_halving(const std::vector<size_t>& ver
             changed.push_back(v);
         }
     }
-    grade_sizing(m_offset_params.sizing_gradation, changed);
+    gradation_smooth_sizing(m_offset_params.sizing_gradation, changed);
     return changed.size();
 }
 
@@ -4605,122 +4400,6 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     return settled && n_marked == 0;
 }
 
-void TopoOffsetTetMesh::grade_sizing(double grade, const std::vector<size_t>& seeds)
-{
-    if (seeds.empty()) return;
-    if (m_offset_params.sizing_gradation_mode == "distance") {
-        grade_sizing_by_distance(seeds);
-    } else {
-        gradation_smooth_sizing(grade, seeds);
-    }
-}
-
-size_t TopoOffsetTetMesh::grade_sizing_by_distance(const std::vector<size_t>& seeds)
-{
-    // Ported statement for statement from tetwild::TetWild::adjust_sizing_field (the attic/
-    // directory, since deleted; read attic/app/tetwild/TetWild.cpp at 2371c13fe8): the same R,
-    // the same ramp, the same breadth-first walk that stops at R, the same floor. Two parts of
-    // that function are NOT ported on purpose:
-    //   - the seeds are not multiplied. TetWild's seeds are the worst tets' vertices and the
-    //     0.5 at dist 0 IS their refinement; here the caller has just set each seed's scalar to
-    //     the value it wants, and halving it again would refine the seed twice.
-    //   - the 1.5x recovery TetWild applies to every vertex outside the ball. That is TetWild's
-    //     stall response coarsening the field back, not gradation; here it would undo the
-    //     front's resolution on every call.
-    // TetWild finds the nearest seed with geogram's nearest-neighbour search; a uniform grid of
-    // cell size R does the same job exactly for the only question asked, "which seed within R
-    // is nearest", without the dependency.
-    if (seeds.empty()) return 0;
-    const double l = std::max(m_params.l, 1e-16);
-    const double R = 1.8 * l;
-    const double refine_scalar = 0.5;
-    const double s_floor =
-        std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
-
-    std::vector<char> is_seed(vert_capacity(), 0);
-    std::vector<Vector3d> pts;
-    pts.reserve(seeds.size());
-    for (const size_t v : seeds) {
-        if (is_seed[v]) continue;
-        is_seed[v] = 1;
-        pts.push_back(m_vertex_attribute[v].m_posf);
-    }
-    // grid of cell size R: every seed within R of a query lies in the query's cell or one of
-    // its 26 neighbours.
-    Vector3d lo = pts[0];
-    for (const Vector3d& p : pts) lo = lo.cwiseMin(p);
-    auto cell_of = [&](const Vector3d& p) {
-        return std::array<int64_t, 3>{
-            static_cast<int64_t>(std::floor((p[0] - lo[0]) / R)),
-            static_cast<int64_t>(std::floor((p[1] - lo[1]) / R)),
-            static_cast<int64_t>(std::floor((p[2] - lo[2]) / R))};
-    };
-    std::map<std::array<int64_t, 3>, std::vector<size_t>> grid;
-    for (size_t i = 0; i < pts.size(); ++i) grid[cell_of(pts[i])].push_back(i);
-    auto nearest_seed_dist = [&](const Vector3d& p) {
-        const auto c = cell_of(p);
-        double best2 = std::numeric_limits<double>::infinity();
-        for (int64_t dx = -1; dx <= 1; ++dx)
-            for (int64_t dy = -1; dy <= 1; ++dy)
-                for (int64_t dz = -1; dz <= 1; ++dz) {
-                    const auto it = grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
-                    if (it == grid.end()) continue;
-                    for (const size_t i : it->second)
-                        best2 = std::min(best2, (p - pts[i]).squaredNorm());
-                }
-        return std::sqrt(std::max(best2, 0.));
-    };
-
-    std::vector<double> scale_multipliers(vert_capacity(), 1.0);
-    std::vector<char> visited(vert_capacity(), 0);
-    std::queue<size_t> v_queue;
-    for (const size_t v : seeds) v_queue.push(v);
-    std::vector<size_t> cache_one_ring;
-    size_t n_reached = 0;
-    while (!v_queue.empty()) {
-        const size_t vid = v_queue.front();
-        v_queue.pop();
-        if (visited[vid]) continue;
-        visited[vid] = 1;
-        const double dist = nearest_seed_dist(m_vertex_attribute[vid].m_posf);
-        if (dist > R) continue; // outside the R-ball: not graded, and the walk stops here
-        ++n_reached;
-        scale_multipliers[vid] = std::min(
-            scale_multipliers[vid],
-            dist / R * (1 - refine_scalar) + refine_scalar); // linear interpolate
-        for (const size_t n_vid : get_one_ring_vids_for_vertex_adj(vid, cache_one_ring)) {
-            if (visited[n_vid]) continue;
-            v_queue.push(n_vid);
-        }
-    }
-
-    size_t n_lowered = 0;
-    size_t n_floored = 0;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!visited[vid] || is_seed[vid] || scale_multipliers[vid] >= 1.) continue;
-        double& sc = m_vertex_attribute[vid].m_sizing_scalar;
-        double ns = sc * scale_multipliers[vid];
-        if (ns < s_floor) {
-            ns = s_floor;
-            ++n_floored;
-        }
-        if (ns < sc) {
-            sc = ns;
-            ++n_lowered;
-        }
-    }
-    logger().info(
-        "\t[gradation] distance (TetWild): {} seeds, {} vertices within R = 1.8 l = {:.6g} of "
-        "one, {} lowered by the 0.5 .. 1 ramp ({} at the floor {:.6g})",
-        pts.size(),
-        n_reached,
-        R,
-        n_lowered,
-        n_floored,
-        s_floor);
-    return n_lowered;
-}
-
 std::pair<double, double> TopoOffsetTetMesh::compute_distance_deviation() const
 {
     const std::vector<bool> on_band = band_vertex_mask();
@@ -4845,7 +4524,7 @@ size_t TopoOffsetTetMesh::refine_sizing_around_worst(const double max_metric)
         m_params.stuck_refine_factor,
         m_params.stuck_refine_min_scalar,
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
-    grade_sizing(m_params.stuck_refine_gradation, refined);
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 
     logger().info(
         "[stuck-refine A] worst {} tets (max energy {:.4}, filter {:.4}), refined {} of {} "
@@ -5887,8 +5566,8 @@ void TopoOffsetTetMesh::loop_group(const std::array<int, 4>& ops, const std::str
     // from after the k-th smoothing pass to after each, and adds each call's energy and time
     // lines.
     if (ops[0] > 0 || ops[1] > 0 || ops[2] > 0) local_operations({{ops[0], ops[1], ops[2], 0}});
-    // EXPERIMENTAL_label_cleanup: after the operation passes (none in pre_smooth), before the
-    // condition-1 splits of the first smoothing pass. A flip with f = 1 or 2 faces on the other
+    // EXPERIMENTAL_label_cleanup: after the operation passes, before the condition-1 splits of
+    // the first smoothing pass. A flip with f = 1 or 2 faces on the other
     // label leaves the cell with all four corners on the front -- a pinned cell, which those
     // splits handle -- and one with f = 3 removes a pinned cell (the flipped cell had all four
     // corners on the front; afterwards three); the smoothing pass then moves the new front in the
@@ -7359,9 +7038,8 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     and the point of t farthest from c is a corner). L <= d <= U: the two exclude each other.
     //   THE SIGN RULE (one_sided_at_target's, below; until 2026-12 also the mode "one_sided_tips",
     //     for a TIP, a cell with three faces on the other label): a cell whose four corners are
-    //     all within front_conv of the level set flips iff that strictly lowers E. A cell that is
-    //     not plastic (no eligible cell is, see below) has tet_energy() =
-    //     cell_energy(): the AMIPS term (w / s^3) vol A^3, from its corners and quality alone, plus
+    //     all within front_conv of the level set flips iff that strictly lowers E. A cell's
+    //     tet_energy() is cell_energy(): the AMIPS term (w / s^3) vol A^3, from its corners and quality alone, plus
     //     band_cell_term() when it is band (the repulsion term is 0 in the loop: no
     //     m_repulsion_potential). Every other cell's energy reads its own corners and label. So the
     //     flip changes E by exactly +b(t) (to band) or -b(t) (to non-band): non-band -> band iff
@@ -7403,8 +7081,8 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // The face term's change if t flips (EXPERIMENTAL_band_volume_rule "surface"): a face of t
     // shared with a cell of t's own label becomes a front face, one shared with a cell of the
     // other label stops being one; an input-complex neighbour or none makes no front face either
-    // way. An eligible cell is not plastic, so its AMIPS term does not read the label: this is the
-    // flip's whole change of E. True iff the faces' term strictly falls.
+    // way. A cell's AMIPS term does not read its label: this is the flip's whole change of E. True
+    // iff the faces' term strictly falls.
     const auto surface_flip_lowers = [&](const size_t tid) {
         return label_flip_surface_change(tid) < 0.;
     };
@@ -7526,28 +7204,27 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         // EXPERIMENTAL_band_volume_rule "surface": no cell carries an offset term, and the flip
         // changes which of t's faces are front faces -- before, those shared with a cell of the
         // other label; after, those shared with a cell of t's own (an input-complex neighbour
-        // never makes one). An eligible cell is not plastic, so its AMIPS term does not read the
-        // label: the flip changes E by the faces' term alone, and is taken iff that strictly
-        // falls. Every flip lowers E, so the passes still end.
+        // never makes one). A cell's AMIPS term does not read its label: the flip changes E by
+        // the faces' term alone, and is taken iff that strictly falls. Every flip lowers E, so
+        // the passes still end.
         if (surface_energy()) return surface_flip_lowers(tid);
         const double b = band_cell_term(vs, as);
         return band ? b > 0. : b < 0.;
     };
 
     // ELIGIBILITY: two labels only, so that the topology test sees everything t touches. Every
-    // cell sharing a vertex with t is band or non-band (no input-complex cell) and not plastic (its
-    // AMIPS term would read the label). And no corner of t is where a held surface -- a tag
-    // boundary or the box (vertex_is_on_region()) -- and the front already meet (m_is_on_offset).
-    // Only the construction makes such contact (the held objects' test below never lets the loop
-    // make it): where the input complex meets another region or the box. There its faces between
-    // band and non-band are both held and front, the construction gives them the offset surface's
-    // class, and the held objects' test cannot see the held surface they lie on -- until such a
-    // face has a class of its own (double_sphere's junction). Every other corner, on the input
-    // complex, a held curve or point, a held surface or the box, the held objects' test decides
-    // (2026-11-10). Until then every corner on the input complex, a tracked surface, the box or
-    // the mesh boundary was refused, because the topology test reads cells only and a flip it
-    // allows can still join the front to the wall at one vertex -- which the held objects' test
-    // reads.
+    // cell sharing a vertex with t is band or non-band (no input-complex cell). And no corner of t
+    // is where a held surface -- a tag boundary or the box (vertex_is_on_region()) -- and the front
+    // already meet (m_is_on_offset). Only the construction makes such contact (the held objects'
+    // test below never lets the loop make it): where the input complex meets another region or the
+    // box. There its faces between band and non-band are both held and front, the construction
+    // gives them the offset surface's class, and the held objects' test cannot see the held surface
+    // they lie on -- until such a face has a class of its own (double_sphere's junction). Every
+    // other corner, on the input complex, a held curve or point, a held surface or the box, the
+    // held objects' test decides (2026-11-10). Until then every corner on the input complex, a
+    // tracked surface, the box or the mesh boundary was refused, because the topology test reads
+    // cells only and a flip it allows can still join the front to the wall at one vertex -- which
+    // the held objects' test reads.
     const auto eligible = [&](const size_t tid) {
         for (const size_t v : oriented_tet_vids(tid)) {
             if (!growth_rule && vertex_is_on_region(v) && m_vertex_extra[v].m_is_on_offset) {
@@ -7565,7 +7242,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 const int l = label_of(s);
                 // Label growth: the region test sees the input complex's cells as a region too,
                 // so they need not be kept away from t.
-                if ((!growth_rule && l != 0 && l != 2) || cell_is_plastic(s)) return false;
+                if (!growth_rule && l != 0 && l != 2) return false;
             }
         }
         if (growth_rule && m_track_feature_edges) {
@@ -8365,7 +8042,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             bool blocked = false, inside = false;
             double bsum = 0.;
             for (const size_t t : U) {
-                if (flipped[t] || cell_is_plastic(t)) blocked = true;
+                if (flipped[t]) blocked = true;
                 const std::array<size_t, 4> vs = oriented_tet_vids(t);
                 for (const size_t u : vs) {
                     if (u != v && inside_corner(u)) inside = true;
@@ -9318,8 +8995,8 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         }
         return true;
     };
-    // The exit test at entry (Uday 2026-11-23): before any of the loop's work, pre_smooth
-    // included, the test every turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
+    // The exit test at entry (Uday 2026-11-23): before any of the loop's work, the test every
+    // turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
     // TetWild pass on the mesh as constructed (optimize_construction_pass(), run before this
     // loop). A mesh that passes it leaves by the exit path of a turn that passed. The settle test
     // sees a turn of length zero (dE = 0, settled under every settle test); nothing is halved, the
@@ -9343,18 +9020,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         const bool resolved =
             hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
         if (resolved) return leave(0, ec, amips, bar);
-    }
-    // One turn of grace after the field is lowered: refine_front_by_halving() lowers sizing
-    // scalars at the end of a turn, and the split pass
-    // that realizes them does not run until the NEXT turn.
-    if (m_offset_params.pre_smooth) {
-        // One smoothing block on the constructed mesh before turn 1's split pass: the same
-        // block every operation group is followed by. Frames are r0S*.
-        m_round = 0;
-        logger().info(
-            "\t[pre_smooth] one smoothing block before turn 1: {} interleaved smoothing pass(es)",
-            k);
-        loop_group({{0, 0, 0, k}}, "pre_smooth");
     }
     op_accounting_reset(); // the [ops accounting] lines are per turn, from turn 1's first op
     m_split_order_waits = 0; // and so are the [split order] lines
@@ -9382,7 +9047,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
             }
             const int vol_c0 = m_volume_reject_collapse.load(),
                       vol_s0 = m_volume_reject_swap.load();
-            const int tie_c0 = m_plastic_tie_collapse.load(), tie_s0 = m_plastic_tie_swap.load();
             const int fold_c0 = m_turned_reject_collapse.load(),
                       fold_s0 = m_turned_reject_swap.load(),
                       fold_m0 = m_turned_reject_smooth.load();
@@ -9425,15 +9089,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                         m_turned_reject_collapse.load() - fold_c0,
                         m_turned_reject_swap.load() - fold_s0,
                         m_turned_reject_smooth.load() - fold_m0);
-                }
-                if (m_plastic_active) {
-                    logger().info(
-                        "\t[plastic tie] turn {} {} group: {} swaps refused outright, {} collapses "
-                        "not gated by the energy (all-plastic, plastic_tie())",
-                        it + 1,
-                        group_names[gi],
-                        m_plastic_tie_swap.load() - tie_s0,
-                        m_plastic_tie_collapse.load() - tie_c0);
                 }
             }
         }
@@ -9534,15 +9189,12 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, cons
     // The final envelopes -- the front's envelope (build_final_envelopes()); every other tracked
     // surface stays in the loop's envelopes, where build_envelopes() captured it. TetWild's own
     // rules (m_op_rules: the smoother's raw AMIPS sum, the operations' max of AMIPS^3), no band
-    // term, no plastic medium (AMIPS against the regular tet); the front smoothed inside its
-    // envelope like any held vertex.
+    // term; the front smoothed inside its envelope like any held vertex.
     build_final_envelopes();
     m_tetwild_pass = true;
     // TetWild's own rules for the operations and the smoother (m_op_rules).
     const OpRules rules_was = m_op_rules;
     m_op_rules = OpRules::TetWild;
-    const bool plastic_was = m_plastic_active;
-    m_plastic_active = false;
     // DEBUG_remote_output: the pass's start frame; its iterations' frames come from
     // optimization_iteration_done().
     if (remote_frames()) {
@@ -9595,7 +9247,6 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, cons
         what,
         m_split_order_waits.exchange(0),
         m_split_off_longest.exchange(0));
-    m_plastic_active = plastic_was;
     m_op_rules = rules_was;
     m_tetwild_pass = false;
     assign_band_regions();
@@ -9674,12 +9325,11 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
     const double amips1 =
         tetwild_pass("optimize construction", std::max(1, m_offset_params.max_iterations));
     m_construction_envelope_eps = 0.;
-    // The loop's setup, redone on what the pass left: a compact mesh, the band regions on it, the
-    // vertex order, and under use_rest_pose the rests the loop measures plastic cells against.
+    // The loop's setup, redone on what the pass left: a compact mesh, the band regions on it and
+    // the vertex order.
     consolidate_mesh();
     assign_band_regions();
     init_vertex_order();
-    stamp_plastic_rests();
     log_energy_step("tetwild");
     if (m_params.debug_output) write_optimization_debug_output("end_construction_tetwild");
     m_frame_prefix.clear();
@@ -10083,21 +9733,6 @@ void TopoOffsetTetMesh::prepare_front()
     held_topology_check("construction"); // DEBUG_held_topology's baseline
 
     init_vertex_order();
-
-    // use_rest_pose: the plastic medium (cell_is_plastic()) -- every cell outside the band and
-    // the input complex measures its AMIPS against its rest shape, stamped here so the first
-    // operations already have one. Off, every cell is measured against the regular tet.
-    m_plastic_active = m_offset_params.use_rest_pose;
-    stamp_plastic_rests();
-    if (m_plastic_active) {
-        logger().info(
-            "[plastic] use_rest_pose true: AMIPS of every cell outside the band and the input "
-            "complex against its rest shape: stamped now, after every smoothing pass, and on every "
-            "cell a split or swap creates or a collapse changes; all-plastic operations decided "
-            "as exact ties; off in the final pass");
-    } else {
-        logger().info("[plastic] use_rest_pose false: equilateral AMIPS for every cell");
-    }
 }
 
 double TopoOffsetTetMesh::bisection_on_edge(
@@ -10557,8 +10192,8 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
 {
     logger().info("Optimizing offset (3D)...");
 
-    // The optimization split mode, the front face classes, the baselines, the vertex order and
-    // the plastic medium; label_growth() may have run them already.
+    // The optimization split mode, the front face classes, the baselines and the vertex order;
+    // label_growth() may have run them already.
     prepare_front();
 
     logger().info(

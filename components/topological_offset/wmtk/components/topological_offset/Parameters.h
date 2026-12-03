@@ -189,10 +189,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// needs band_volume_rule "surface"). 2D (TopoOffsetTriMesh::label_cleanup()): every mode but
     /// "energy_decrease", whose "surface" face term 2D has not.
     std::string label_cleanup = "one_sided_at_target";
-    /// 3D: the medium outside the band and the input complex is plastic during the loop -- its
-    /// AMIPS term against a rest shape stamped before every operation group and smoothing block.
-    /// false: equilateral AMIPS for every cell. See the spec doc.
-    bool use_rest_pose = false;
     /// The outer loop's budget in turns. The loop leaves on the front test; this is only the
     /// guard.
     int max_rounds = 30;
@@ -223,7 +219,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// lumped area weights (fem_face_stencil_weights()). "interior" and "fem" need stencil_order
     /// >= 1. See the spec doc. 2D does not read it.
     std::string stencil_type = "subdivision";
-    bool sorted_marching;
     /// Construction only (optimize_offset false), 2D and 3D: the output .msh carries the node
     /// field corr_input_vid, each offset vertex's input-complex vertex (see the spec).
     bool save_offset_correspondence = false;
@@ -281,15 +276,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// integral -- settled when O_g = int over the front of (d - target_distance)^2 fell by less
     /// than front_conv^2 times the front's area, O_g of a front one front_conv off everywhere.
     std::string settle_test = "stall";
-    /// EXPERIMENTAL (2026-10-15), 3D: every smoothing solve of the loop may move its vertex at
-    /// most damping_factor times the shortest edge at the vertex (to any vertex of its one-ring),
-    /// measured from where the solve started (TopoOffsetTetMesh::damping_step(),
-    /// SmoothVertexOptions::max_step). Never in a TetWild pass or the repulsion passes
-    /// (TopoOffsetTetMesh::damping_active()). See the spec doc.
-    bool damping = false;
-    /// EXPERIMENTAL (2026-10-15), 3D, with damping: the bound as a factor of the shortest edge at
-    /// the vertex. 0.5 (the default) = half, the bound damping had before the key existed.
-    double damping_factor = 0.5;
     /// remesh_pass_after_growth (see the spec), 3D, with optimize_offset: before the loop,
     /// TetWild's own pass on the mesh after label growth (after the march when label_growth is
     /// false), from the sizing field at 1 everywhere, the offset surface held as
@@ -421,16 +407,8 @@ struct Parameters : public wmtk::OptimizerParameters
     double max_sizing_scalar;
     // gradation cap: neighboring vertices' sizing scalars may differ by at most this factor,
     // enforced by propagating the refinement outward (monotone, only ever lowers a
-    // neighbor's scalar). <= 1 disables gradation entirely. Only used by "ring" mode.
+    // neighbor's scalar). <= 1 disables gradation entirely.
     double sizing_gradation;
-    /// See the spec: how a lowered sizing scalar spreads to the vertices around it. "ring" =
-    /// the base gradation_smooth_sizing, ring by ring at sizing_gradation x per ring;
-    /// "distance" = TetWild's adjust_sizing_field ramp, a factor 0.5 at a seed rising linearly
-    /// to 1 at distance 1.8 l, applied within that ball only.
-    std::string sizing_gradation_mode;
-    /// See the spec: true runs one smoothing block (the fixed interleaved count) before the first
-    /// turn of the loop.
-    bool pre_smooth;
 
     VectorXd box_min;
     VectorXd box_max;
@@ -499,7 +477,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 stencil_type,
                 stencil_order);
         }
-        sorted_marching = json_params["sorted_marching"];
         save_offset_correspondence = json_params["save_offset_correspondence"];
         construction_mode = json_params["construction_mode"];
         sphere_trace_target_rel_tol = json_params["sphere_trace_target_rel_tol"];
@@ -542,17 +519,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 "\"surface\" (this config has \"{}\"): leave it out",
                 settle_stall_eps,
                 band_volume_rule);
-        }
-        damping = json_params["EXPERIMENTAL_damping"];
-        damping_factor = json_params["EXPERIMENTAL_damping_factor"];
-        if (!(damping_factor > 0.)) {
-            log_and_throw_error("EXPERIMENTAL_damping_factor must be > 0, not {}", damping_factor);
-        }
-        // 0.5 is the spec's default: a factor set to anything else means damping was intended.
-        if (!damping && damping_factor != 0.5) {
-            log_and_throw_error(
-                "EXPERIMENTAL_damping_factor {} needs EXPERIMENTAL_damping true",
-                damping_factor);
         }
         remesh_pass_after_growth = json_params["remesh_pass_after_growth"];
         growth_mode = json_params["growth_mode"];
@@ -619,8 +585,6 @@ struct Parameters : public wmtk::OptimizerParameters
         min_sizing_scalar = json_params["min_sizing_scalar"];
         max_sizing_scalar = json_params["max_sizing_scalar"];
         sizing_gradation = json_params["sizing_gradation"];
-        sizing_gradation_mode = json_params["sizing_gradation_mode"];
-        pre_smooth = json_params["pre_smooth"];
 
         // ---- inherited from wmtk::OptimizerParameters ----
         debug_output = json_params["DEBUG_output"];
@@ -725,7 +689,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 "the clean-up \"off\", or another rule",
                 label_cleanup);
         }
-        use_rest_pose = json_params["use_rest_pose"];
         max_rounds = json_params["max_rounds"];
         w_amips = json_params["w_amips"];
         smoothing_mode = json_params["smoothing_mode"];

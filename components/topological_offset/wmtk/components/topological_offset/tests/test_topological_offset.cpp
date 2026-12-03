@@ -1670,15 +1670,12 @@ TEST_CASE("smoothing-objective-is-the-ring-energy", "[offset][3d]")
     // cell), and a star of eight band cells around a vertex inside the band, which is on no front
     // face but carries the band term of all eight. Each vertex is moved to three nearby positions;
     // the objective's gradient and Hessian against central differences. The engine's ring hook
-    // (smoothing_ring_energy(), the projected step's test) is the same ring sum. use_rest_pose:
-    // on the first fixture again with the plastic medium on, background cell 2 against a stamped
-    // rest that its corner c2 has since left -- tet_energy() reads the rest, and the objective
-    // still is the ring sum. Under both band rules, "corner_bound" (the default until 2026-10-29)
-    // and "exact". Under "exact" the star's band term does not move with its inner vertex (BAND
-    // TERM THAT CANCELS, tet_energy()): the eight cells tile the star, whose union is fixed. The
-    // objective there leaves it out -- it is the AMIPS term (amips3_energy()) -- so the ring sum
-    // less the objective is the band term, which is checked to keep its value and to have no
-    // derivatives.
+    // (smoothing_ring_energy(), the projected step's test) is the same ring sum. Under both band
+    // rules, "corner_bound" (the default until 2026-10-29) and "exact". Under "exact" the star's
+    // band term does not move with its inner vertex (BAND TERM THAT CANCELS, tet_energy()): the
+    // eight cells tile the star, whose union is fixed. The objective there leaves it out -- it is
+    // the AMIPS term (amips3_energy()) -- so the ring sum less the objective is the band term,
+    // which is checked to keep its value and to have no derivatives.
     Eigen::MatrixXd V1(6, 3);
     V1 << 0., 0., 0.37, // a
         0., 0., 1.13, // b
@@ -1720,17 +1717,11 @@ TEST_CASE("smoothing-objective-is-the-ring-energy", "[offset][3d]")
         {V2, T2, std::vector<int>(8, 2), 0, true}};
     for (size_t fi = 0; fi < fixtures.size(); ++fi) {
         const Fixture& fx = fixtures[fi];
-        for (const auto& [rule, w, s, plastic] :
-             std::vector<std::tuple<std::string, double, double, bool>>{
-                 {"corner_bound", 1., 3., false},
-                 {"corner_bound", Parameters().offset_amips_weight, 100., false},
-                 {"corner_bound", 1., 3., true},
-                 {"corner_bound", Parameters().offset_amips_weight, 100., true},
-                 {"exact", 1., 3., false},
-                 {"exact", Parameters().offset_amips_weight, 100., false},
-                 {"exact", 1., 3., true},
-                 {"exact", Parameters().offset_amips_weight, 100., true}}) {
-            if (plastic && fi != 0) continue; // fixture 1 is all band: nothing plastic
+        for (const auto& [rule, w, s] : std::vector<std::tuple<std::string, double, double>>{
+                 {"corner_bound", 1., 3.},
+                 {"corner_bound", Parameters().offset_amips_weight, 100.},
+                 {"exact", 1., 3.},
+                 {"exact", Parameters().offset_amips_weight, 100.}}) {
             Parameters param;
             param.band_volume_rule = rule;
             param.offset_amips_weight = w;
@@ -1742,40 +1733,6 @@ TEST_CASE("smoothing-objective-is-the-ring-energy", "[offset][3d]")
                 mesh->m_vertex_extra[v].m_is_on_offset =
                     !mesh->offset_surface_faces_live_at(v).empty();
             }
-            if (plastic) {
-                mesh->m_plastic_active = true;
-                mesh->stamp_plastic_rests();
-                REQUIRE(mesh->cell_is_plastic(2));
-                REQUIRE(!mesh->cell_is_plastic(0)); // band
-                REQUIRE(!mesh->cell_is_plastic(3)); // input complex
-                // The exact tie's test: plastic cells only; not a band cell, not an empty set.
-                REQUIRE(mesh->all_plastic({size_t(2)}));
-                REQUIRE(!mesh->all_plastic({size_t(0)}));
-                REQUIRE(!mesh->all_plastic({size_t(2), size_t(0)}));
-                REQUIRE(!mesh->all_plastic({}));
-                // The tie needs both sides plastic: an after cell in the band or the complex
-                // breaks it.
-                REQUIRE(mesh->plastic_tie({size_t(2)}, {0}));
-                REQUIRE(!mesh->plastic_tie({size_t(2)}, {0, 2}));
-                REQUIRE(!mesh->plastic_tie({size_t(2)}, {1}));
-                REQUIRE(!mesh->plastic_tie({size_t(2), size_t(3)}, {0}));
-                REQUIRE(!mesh->plastic_tie({size_t(2)}, {}));
-                // c2 leaves its stamped rest, so cell 2 is off its minimum.
-                mesh->set_vertex_position(
-                    4,
-                    mesh->m_vertex_attribute[4].m_posf + Vector3d(0.03, -0.02, 0.025));
-                Eigen::Matrix3d R;
-                REQUIRE(mesh->plastic_rest(2, R));
-                const auto p = corners(*mesh, 2);
-                const double rest_term = w / (s * s * s) * VolAMIPSEnergy3D::value_of(p, R);
-                const double a3 = mesh->TetOptimizerMesh::get_quality(mesh->oriented_tet_vids(2));
-                const double vol =
-                    std::abs((p[1] - p[0]).dot((p[2] - p[0]).cross(p[3] - p[0]))) / 6.;
-                INFO("w " << w << ", s " << s << ", plastic cell 2");
-                CHECK(mesh->tet_energy(2) == Catch::Approx(rest_term).epsilon(1e-10));
-                CHECK(
-                    std::abs(rest_term - w / (s * s * s) * vol * a3) > 1e-3 * std::abs(rest_term));
-            }
             for (size_t v = 0; v < size_t(fx.V.rows()); ++v) {
                 const std::vector<size_t> ring = mesh->get_one_ring_tids_for_vertex(v);
                 const auto ring_energy = [&]() {
@@ -1785,8 +1742,8 @@ TEST_CASE("smoothing-objective-is-the-ring-energy", "[offset][3d]")
                 };
                 const bool front = mesh->vertex_carries_offset_term(v);
                 INFO(
-                    "fixture " << fi << ", " << rule << ", w " << w << ", s " << s << ", plastic "
-                               << plastic << ", vertex " << v << (front ? " (front)" : ""));
+                    "fixture " << fi << ", " << rule << ", w " << w << ", s " << s << ", vertex "
+                               << v << (front ? " (front)" : ""));
                 REQUIRE(front == (v != fx.not_front));
                 REQUIRE(!mesh->vertex_is_held(v));
                 if (v == fx.not_front) {
@@ -2314,8 +2271,8 @@ TEST_CASE("smoothing-objective-is-the-ring-energy-2d", "[offset][2d]")
     // faces tile the star, whose union is fixed; it is checked to keep its value and to have no
     // derivatives. Where 2D differs: 3D leaves that constant out of the objective (BAND TERM
     // THAT CANCELS, band_term_cancels(), false in 2D), 2D keeps it, so the objective there is the
-    // ring sum itself; no plastic case (no 2D face's energy reads a rest, tri_energy()). The
-    // engine's ring hook (smoothing_ring_energy(), the projected step's test) is the same ring sum.
+    // ring sum itself. The engine's ring hook (smoothing_ring_energy(), the projected step's test)
+    // is the same ring sum.
     const Eigen::MatrixXd V1 = fan_vertices();
     const std::vector<std::array<int, 3>> F1 = {{{0, 1, 2}}, {{0, 2, 3}}, {{0, 3, 4}}, {{0, 4, 1}}};
     // Beyond the end (10, 0), where d is the distance to the end and curved: above the segment's
@@ -3531,17 +3488,17 @@ bool frames_identical(const TopoOffsetTetMesh::VtuFrame& a, const TopoOffsetTetM
               same(a.E, b.E) && a.tag_names == b.tag_names && a.tags.size() == b.tags.size();
     for (size_t i = 0; ok && i < a.tags.size(); ++i) ok = same(a.tags[i], b.tags[i]);
     for (const auto m :
-         {&TopoOffsetTetMesh::VtuFrame::amips,      &TopoOffsetTetMesh::VtuFrame::tet_e,
-          &TopoOffsetTetMesh::VtuFrame::amips_term, &TopoOffsetTetMesh::VtuFrame::band_term,
-          &TopoOffsetTetMesh::VtuFrame::band_gap,   &TopoOffsetTetMesh::VtuFrame::plastic,
-          &TopoOffsetTetMesh::VtuFrame::labels,     &TopoOffsetTetMesh::VtuFrame::order,
-          &TopoOffsetTetMesh::VtuFrame::vid,        &TopoOffsetTetMesh::VtuFrame::sizing,
-          &TopoOffsetTetMesh::VtuFrame::in_dist,    &TopoOffsetTetMesh::VtuFrame::dist_ratio,
-          &TopoOffsetTetMesh::VtuFrame::front_err,  &TopoOffsetTetMesh::VtuFrame::front_change,
-          &TopoOffsetTetMesh::VtuFrame::f_err,      &TopoOffsetTetMesh::VtuFrame::f_len,
-          &TopoOffsetTetMesh::VtuFrame::f_inside,   &TopoOffsetTetMesh::VtuFrame::f_outside,
-          &TopoOffsetTetMesh::VtuFrame::f_fold,     &TopoOffsetTetMesh::VtuFrame::f_field_angle,
-          &TopoOffsetTetMesh::VtuFrame::f_dihedral, &TopoOffsetTetMesh::VtuFrame::ring}) {
+         {&TopoOffsetTetMesh::VtuFrame::amips,         &TopoOffsetTetMesh::VtuFrame::tet_e,
+          &TopoOffsetTetMesh::VtuFrame::amips_term,    &TopoOffsetTetMesh::VtuFrame::band_term,
+          &TopoOffsetTetMesh::VtuFrame::band_gap,      &TopoOffsetTetMesh::VtuFrame::labels,
+          &TopoOffsetTetMesh::VtuFrame::order,         &TopoOffsetTetMesh::VtuFrame::vid,
+          &TopoOffsetTetMesh::VtuFrame::sizing,        &TopoOffsetTetMesh::VtuFrame::in_dist,
+          &TopoOffsetTetMesh::VtuFrame::dist_ratio,    &TopoOffsetTetMesh::VtuFrame::front_err,
+          &TopoOffsetTetMesh::VtuFrame::front_change,  &TopoOffsetTetMesh::VtuFrame::f_err,
+          &TopoOffsetTetMesh::VtuFrame::f_len,         &TopoOffsetTetMesh::VtuFrame::f_inside,
+          &TopoOffsetTetMesh::VtuFrame::f_outside,     &TopoOffsetTetMesh::VtuFrame::f_fold,
+          &TopoOffsetTetMesh::VtuFrame::f_field_angle, &TopoOffsetTetMesh::VtuFrame::f_dihedral,
+          &TopoOffsetTetMesh::VtuFrame::ring}) {
         ok = ok && same(a.*m, b.*m);
     }
     ok = ok && same(a.S, b.S) && same(a.S_cells, b.S_cells);
@@ -4112,7 +4069,6 @@ TEST_CASE("frame-gather-threads-identical", "[offset][3d]")
         {"amips_term", &fs.amips_term, &ft.amips_term},
         {"band_term", &fs.band_term, &ft.band_term},
         {"band_gap_bars", &fs.band_gap, &ft.band_gap},
-        {"plastic", &fs.plastic, &ft.plastic},
         {"labels", &fs.labels, &ft.labels},
         {"order", &fs.order, &ft.order},
         {"vid", &fs.vid, &ft.vid},
@@ -4364,37 +4320,6 @@ TEST_CASE("save-offset-correspondence-2d", "[offset][2d][correspondence]")
         return mesh.m_input_complex_bvh->dist(Vector2d(p.x(), p.y()));
     });
     std::filesystem::remove(out.string() + ".msh");
-}
-
-TEST_CASE("damping-factor-key", "[offset][3d]")
-{
-    // EXPERIMENTAL_damping_factor through the spec, as the app reads it: the default 0.5 (half
-    // the shortest edge, EXPERIMENTAL_damping's bound before the key existed), a value read
-    // through, and the two refusals -- a factor that is not > 0, and a factor other than the
-    // default with EXPERIMENTAL_damping false.
-    const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
-    const auto injected = [&](nlohmann::json j) {
-        j["application"] = "topological_offset";
-        j["input"] = "unused.msh";
-        if (!j.contains("offsets"))
-            j["offsets"] = nlohmann::json::array({{{"selection", "tag_0"}}});
-        jse::JSE spec_engine;
-        spec_engine.strict = true;
-        REQUIRE(spec_engine.verify_json(j, spec));
-        return spec_engine.inject_defaults(j, spec);
-    };
-    const Parameters by_default(injected(nlohmann::json::object()));
-    CHECK_FALSE(by_default.damping);
-    CHECK(by_default.damping_factor == 0.5);
-    const Parameters set(
-        injected({{"EXPERIMENTAL_damping", true}, {"EXPERIMENTAL_damping_factor", 0.1}}));
-    CHECK(set.damping);
-    CHECK(set.damping_factor == 0.1);
-    const nlohmann::json without_damping = injected({{"EXPERIMENTAL_damping_factor", 0.1}});
-    CHECK_THROWS(Parameters{without_damping});
-    const nlohmann::json zero =
-        injected({{"EXPERIMENTAL_damping", true}, {"EXPERIMENTAL_damping_factor", 0.}});
-    CHECK_THROWS(Parameters{zero});
 }
 
 TEST_CASE("growth-mode-keys", "[offset][3d]" + release_only)
@@ -4816,45 +4741,6 @@ TEST_CASE("op-rules-switch", "[offset][3d]")
     CHECK(
         mesh.smoothing_ring_energy(ring, true) ==
         mesh.TetOptimizerMesh::smoothing_ring_energy(ring, true));
-}
-
-TEST_CASE("damping-loop-only", "[offset][3d]")
-{
-    // EXPERIMENTAL_damping bounds the loop's smoothing solves only: damping_step() is
-    // damping_factor x the shortest edge at the vertex there, and infinity in a TetWild pass
-    // (m_tetwild_pass: the remesh passes, the final pass) and
-    // with damping off. The unit tet: every edge at vertex 0 has length 1.
-    Eigen::Matrix<double, Eigen::Dynamic, 3> V(4, 3);
-    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1;
-    Eigen::MatrixXi T(1, 4);
-    T << 0, 1, 2, 3;
-    MatrixSi Tags(1, 3);
-    std::vector<std::string> tag_names = {"a", "b", "c"};
-    for (int i = 0; i < 3; i++) Tags.coeffRef(0, i) = T0_TAGS.count(tag_names[i]) ? 1 : 0;
-    MatrixXd V_env_dummy;
-    MatrixXi F_env_dummy;
-    const double inf = std::numeric_limits<double>::infinity();
-    {
-        Parameters param;
-        param.damping = true;
-        param.damping_factor = 0.25;
-        TopoOffsetTetMesh mesh(param, 0);
-        mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, tag_names);
-        REQUIRE(mesh.damping_active());
-        CHECK(mesh.damping_step(0) == 0.25);
-        mesh.m_tetwild_pass = true;
-        CHECK_FALSE(mesh.damping_active());
-        CHECK(mesh.damping_step(0) == inf);
-        mesh.m_tetwild_pass = false;
-        CHECK(mesh.damping_step(0) == 0.25);
-    }
-    {
-        Parameters param;
-        TopoOffsetTetMesh mesh(param, 0);
-        mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, tag_names);
-        CHECK_FALSE(mesh.damping_active());
-        CHECK(mesh.damping_step(0) == inf);
-    }
 }
 
 TEST_CASE("construction-splits-carry-sizing", "[split_op][3d]")
@@ -6012,7 +5898,7 @@ TEST_CASE("final-coarsening-guard", "[offset][3d]" + release_only)
     // the test was written at) are kept only if neither the max AMIPS over the cells they change
     // nor the offset face term over the offset faces they change rises (ties pass). On the 5 x 5 x
     // 5 grid constructed at 0.2, set up as tetwild_pass()
-    // sets it up (the final envelopes, TetWild's rules, no plastic medium), edges are tried as
+    // sets it up (the final envelopes, TetWild's rules), edges are tried as
     // single coarsening collapses (coarsen_collapse_edge()), any edge first, then with a front
     // vertex as v1. Before each try the guard's verdict is predicted on its own: the cells the
     // collapse reshapes are v1's ring without the cells at v2, v1 renamed v2, their AMIPS read off
@@ -6054,7 +5940,6 @@ TEST_CASE("final-coarsening-guard", "[offset][3d]" + release_only)
         mesh->build_final_envelopes();
         mesh->m_tetwild_pass = true;
         mesh->m_op_rules = TopoOffsetTetMesh::OpRules::TetWild;
-        mesh->m_plastic_active = false;
         for (const auto& t : mesh->get_tets()) {
             mesh->m_tet_attribute[t.tid(*mesh)].m_quality = mesh->get_quality(t);
         }
