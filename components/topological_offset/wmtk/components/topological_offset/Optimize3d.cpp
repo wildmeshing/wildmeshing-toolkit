@@ -5079,10 +5079,10 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     }
     if (settled && n_marked == 0 && n_gap_over == 0) {
         logger().info(
-            "\t[settle turned] turn {}: the exit test passes; {} offset faces turned from the field "
-            "(more than foldover_angle {} degrees from it at the centroid, or not measurable), "
-            "their corners refined, {} with every corner at the sizing floor; they do not hold the "
-            "exit, and the refinement acts only if a fold holds it",
+            "\t[settle turned] turn {}: the exit test passes; {} offset faces turned from the "
+            "field (more than foldover_angle {} degrees from it at the centroid, or not "
+            "measurable), their corners refined, {} with every corner at the sizing floor; they do "
+            "not hold the exit, and the refinement acts only if a fold holds it",
             turn,
             n_turned,
             m_offset_params.foldover_angle,

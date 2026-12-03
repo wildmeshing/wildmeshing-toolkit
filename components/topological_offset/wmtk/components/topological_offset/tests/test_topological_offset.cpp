@@ -6622,9 +6622,8 @@ TEST_CASE("settle-turned-mark", "[offset][3d]" + release_only)
         for (const size_t v : front) {
             const double r =
                 mesh->m_offset_potential->relative_residual(mesh->m_vertex_attribute[v].m_posf);
-            worst_vertex = std::max(
-                worst_vertex,
-                std::abs(mesh->m_offset_params.target_distance * r));
+            worst_vertex =
+                std::max(worst_vertex, std::abs(mesh->m_offset_params.target_distance * r));
         }
         REQUIRE(worst_vertex > 0.);
         const double fc_c = worst_vertex * (1. - 1e-6);
@@ -8603,11 +8602,11 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
 TEST_CASE("settle-turned-mark-2d", "[offset][2d]")
 {
     // The 2D twin of settle-turned-mark: a turn whose exit test passes halves the ends of every
-    // offset edge turned from the field (fold_edge_turned()), and refines only. On settle_grid_2d() at 0.3
-    // with front_conv so large that no distance test marks anything, one turn at foldover_angle
-    // (a) 180: exit, nothing lowered; (b) below every edge's field angle (the fixture's chords all
-    // follow the field, d = |x|, so no angle splits them): exit, every end of every edge halved;
-    // refine_now false: exit, nothing lowered.
+    // offset edge turned from the field (fold_edge_turned()), and refines only. On settle_grid_2d()
+    // at 0.3 with front_conv so large that no distance test marks anything, one turn at
+    // foldover_angle (a) 180: exit, nothing lowered; (b) below every edge's field angle (the
+    // fixture's chords all follow the field, d = |x|, so no angle splits them): exit, every end of
+    // every edge halved; refine_now false: exit, nothing lowered.
     CHECK(TopoOffsetTriMesh::fold_edge_turned(30.0001, 30.));
     CHECK_FALSE(TopoOffsetTriMesh::fold_edge_turned(30., 30.));
     CHECK(TopoOffsetTriMesh::fold_edge_turned(std::numeric_limits<double>::quiet_NaN(), 30.));
