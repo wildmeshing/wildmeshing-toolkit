@@ -1959,7 +1959,15 @@ public:
     {
         if (!(n0.dot(n1) < -std::cos(angle * M_PI / 180.))) return FoldTest::none;
         const double a0 = field_angle(0), a1 = field_angle(1);
-        return !(a0 <= angle) || !(a1 <= angle) ? FoldTest::fold : FoldTest::ridge_edge;
+        return fold_face_turned(a0, angle) || fold_face_turned(a1, angle) ? FoldTest::fold
+                                                                          : FoldTest::ridge_edge;
+    }
+    /// fold_test()'s face half: a face whose field angle (front_face_field_angle()) is over
+    /// `angle` or not measurable (NaN). Every fold has such a face; settle_refinement_turn()'s
+    /// turned mark refines the faces it holds for.
+    static bool fold_face_turned(const double field_angle, const double angle)
+    {
+        return !(field_angle <= angle);
     }
     /// The edges of the offset surface with exactly two offset faces, sorted by fold_test(): the
     /// folds, and the ridge edges with the largest field angle among their faces. `fold_faces`,
@@ -3226,13 +3234,20 @@ public:
     /// test at the loop's entry, a turn of length zero; set to the offset energy now). Only a
     /// settled turn tests the front faces (min_triangle_distance()
     /// and, settle_mark "max", ExactBandIntegral::max_distance()) and halves the corners of those
-    /// more than front_conv from the level set, when `refine_now`. Logs the turn's [settle] line.
+    /// more than front_conv from the level set, when `refine_now`. A turn whose exit test passes
+    /// also halves the corners of every offset face turned from the field (fold_face_turned()),
+    /// which refines only: it neither counts as marked nor holds the exit, and acts only when a
+    /// fold holds the exit (EXPERIMENTAL_exit_no_folds). Logs the turn's [settle] line.
     /// Returns settled and no face marked: the loop's exit. See the spec doc.
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
     /// The energy criterion as measured when the loop converged; the final pass runs after
     /// it and the verdict must not be re-measured on that mesh.
     std::optional<EnergyCriterion> m_energy_verdict;
+    /// The folds that held the exit at the loop's last exit test (EXPERIMENTAL_exit_no_folds: the
+    /// test passed, a fold remained); 0 when the test failed on its own or nothing held it. The
+    /// verdict names them.
+    size_t m_exit_held_by_folds = 0;
 
     /// Whether vid is a band vertex the optimizer could still place at target_distance. An
     /// offset vertex held on the input complex is pinned (vertex_is_held_on_input()), as is one

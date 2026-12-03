@@ -324,7 +324,7 @@
       "vertex_edge"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit."
   },
   {
     "pointer": "/remesh_pass_after_growth",
@@ -585,7 +585,7 @@
     "pointer": "/EXPERIMENTAL_exit_no_folds",
     "type": "bool",
     "default": true,
-    "doc": "Do not exit the loop on a turn whose front has a fold (see foldover_angle); the loop goes on instead. Ridges, where two faces both follow the field, do not count."
+    "doc": "Do not exit the loop on a turn whose front has a fold (see foldover_angle); the loop goes on instead. Ridges, where two faces both follow the field, do not count. Such a turn refines the turned faces (see settle_mark); a run still held by folds at the end reports front NOT resolved (held by N folds)."
   },
   {
     "pointer": "/remesh_pass_after_growth_envelope",

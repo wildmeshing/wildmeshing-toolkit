@@ -2177,7 +2177,16 @@ public:
     {
         if (!(n0.dot(n1) < -std::cos(angle * M_PI / 180.))) return FoldTest::none;
         const double a0 = field_angle(0), a1 = field_angle(1);
-        return !(a0 <= angle) || !(a1 <= angle) ? FoldTest::fold : FoldTest::ridge_vertex;
+        return fold_edge_turned(a0, angle) || fold_edge_turned(a1, angle) ? FoldTest::fold
+                                                                          : FoldTest::ridge_vertex;
+    }
+    /// fold_test()'s edge half: an offset edge whose field angle (front_edge_field_angle()) is
+    /// over `angle` or not measurable (NaN). Every fold has such an edge;
+    /// settle_refinement_turn()'s turned mark refines the edges it holds for. 3D's
+    /// fold_face_turned().
+    static bool fold_edge_turned(const double field_angle, const double angle)
+    {
+        return !(field_angle <= angle);
     }
     /// The vertices of the offset curve with exactly two offset edges, sorted by fold_test(): the
     /// folds, and the ridge vertices with the largest field angle among their edges.
@@ -2879,12 +2888,18 @@ public:
      *   - "vertex_edge": "vertex", and both ends of a chord whose ends are within front_conv and
      *     whose midpoint is not are halved, not holding the exit. 3D tests the edges of its front
      *     faces; 2D's front edges are its chords.
+     * The turned mark as in 3D: a turn whose exit test passes also halves the ends of every
+     * offset edge turned from the field (fold_edge_turned()), which refines only: it neither
+     * counts as marked nor holds the exit, and acts only when a fold holds the exit.
      */
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
     /// The energy criterion as measured when the loop converged; the final pass runs after
     /// it and the verdict must not be re-measured on that mesh.
     std::optional<EnergyCriterion> m_energy_verdict;
+    /// The folds that held the exit at the loop's last exit test; 0 when the test failed on its
+    /// own or nothing held it. As 3D's.
+    size_t m_exit_held_by_folds = 0;
 
 
     /// Whether vid is a band vertex the optimizer could still place at target_distance.
