@@ -80,7 +80,7 @@ def trace_paths(points, edges, corner_angle):
     return paths, fixed
 
 
-def resample_path(points, target, tolerance):
+def resample_path(points, target, tolerance, min_segments=1):
     source_s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
     length = source_s[-1]
     divisions = max(1, round(length / target))
@@ -90,6 +90,10 @@ def resample_path(points, target, tolerance):
     positions = np.column_stack([np.interp(samples, source_s, axis) for axis in points.T])
     positions[[0, -1]] = points[[0, -1]]
     end = np.searchsorted(samples, samples + 1.5 * target, side='right')
+    if min_segments > 1:
+        # Distinct paths between the same two junctions must retain an interior
+        # vertex instead of both becoming the same edge and deleting a cycle.
+        end[0] = min(end[0], len(samples) - 1)
     source_left = np.searchsorted(source_s, samples, side='right')
     source_right = np.searchsorted(source_s, samples, side='left')
     if np.array_equal(points[0], points[-1]):
@@ -183,8 +187,10 @@ def remesh(points, edges, paths, fixed, target, tolerances):
     segments = []
     segment_paths = []
     max_deviation = 0.
+    endpoint_pairs = Counter(tuple(sorted((path[0], path[-1]))) for path in paths)
     for number, (path, tolerance) in enumerate(zip(paths, tolerances)):
-        positions, deviation = resample_path(points[path], target, tolerance)
+        minimum = 2 if endpoint_pairs[tuple(sorted((path[0], path[-1])))] > 1 else 1
+        positions, deviation = resample_path(points[path], target, tolerance, minimum)
         max_deviation = max(max_deviation, deviation)
         start = len(vertices)
         vertices.extend(positions[1:-1])

@@ -850,8 +850,15 @@ ImprovedHybridMesh finalize_staged_mixed_mesh(
         joints.insert(
             input.rod_state->interface_vertices.begin(),
             input.rod_state->interface_vertices.end());
-        result.report["rod_tet_remeshing"] =
-            q::remesh_rod_tet_regions(result, input.rod_state->radius, tet_options, joints);
+        std::vector<std::array<Vector3d, 2>> centerline;
+        for (const auto& e : input.rod_state->input_edges)
+            centerline.push_back({input.vertices.row(e[0]), input.vertices.row(e[1])});
+        result.report["rod_tet_remeshing"] = q::remesh_rod_tet_regions(
+            result,
+            input.rod_state->radius,
+            tet_options,
+            joints,
+            centerline);
     } else {
         result.report["rod_tet_remeshing"] = {
             {"applied", false},

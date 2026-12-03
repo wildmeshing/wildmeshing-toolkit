@@ -1,5 +1,6 @@
 {
   "preprocessing": {
+    "merge_close_edges": false,
     "target_length": null,
     "max_deviation_rel": 0.0001,
     "corner_angle": 25

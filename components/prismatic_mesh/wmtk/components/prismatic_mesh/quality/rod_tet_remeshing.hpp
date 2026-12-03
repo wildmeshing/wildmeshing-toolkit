@@ -12,6 +12,7 @@ nlohmann::json remesh_rod_tet_regions(
     ImprovedHybridMesh& mesh,
     double radius,
     const RodTetRemeshingOptions& options,
-    const std::set<size_t>& joint_vertices = {});
+    const std::set<size_t>& joint_vertices = {},
+    const std::vector<std::array<Vector3d, 2>>& centerline = {});
 
 } // namespace wmtk::components::prismatic_mesh::quality

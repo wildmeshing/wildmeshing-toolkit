@@ -13,12 +13,14 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 
 import numpy as np
 
 from resample import read_obj, resample_file, statistics
+from merge_close_edges import merge_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -56,20 +58,90 @@ def prepare_case(case, root, settings):
     output.mkdir(parents=True, exist_ok=True)
     rod, box = Path(case['rod']), Path(case['box'])
     config = copy.deepcopy(settings['preprocessing'])
+    merge_enabled = config.pop('merge_close_edges', False)
+    if not isinstance(merge_enabled, bool):
+        raise ValueError('preprocessing.merge_close_edges must be a boolean')
     config['max_deviation'] = config.pop('max_deviation_rel') * geometry_scale(rod, box)
-    report = resample_file(rod, output/'input', **config)
+    if merge_enabled:
+        # Contacts change with radius, so they must precede each radius's own
+        # resampling/embedding. Exact source crossings are intentionally repairable.
+        points, edges = read_obj(rod)
+        length = np.linalg.norm(points[edges[:, 1]] - points[edges[:, 0]], axis=1)
+        target = config['target_length']
+        target = float(length[length > 0].mean()) if target is None and np.any(length > 0) else target
+        if target is None or not np.isfinite(target) or target <= 0:
+            raise ValueError('Expected a positive resampling target length')
+        source = output/'input/rod_source.obj'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        if source.resolve() != rod.resolve():
+            shutil.copyfile(rod, source)
+        report = {'target_length': target, 'before': statistics(points, edges, target),
+                  'state': 'merge_and_resample_per_radius'}
+        save_json(output/'input/report.json', report)
+    else:
+        report = resample_file(rod, output/'input', **config)
     save_json(output/'input/provenance.json', {
         'rod': str(rod), 'rod_sha256': sha256(rod),
         'box': str(box), 'box_sha256': sha256(box),
-        'preprocessing': config, 'script_sha256': sha256(HERE/'resample.py'),
+        'preprocessing': {**config, 'merge_close_edges': merge_enabled},
+        'script_sha256': sha256(HERE/'resample.py'),
+        'edge_merger_sha256': sha256(HERE/'merge_close_edges.py'),
     })
-    print(f"{case['name']}: resampled {report['before']['edges']} -> {report['after']['edges']} edges",
-          flush=True)
+    if merge_enabled:
+        print(f"{case['name']}: prepared {report['before']['edges']} source edges for per-radius welding",
+              flush=True)
+    else:
+        print(f"{case['name']}: resampled {report['before']['edges']} -> {report['after']['edges']} edges",
+              flush=True)
     return output
 
 
+def prepare_radius_input(case, output, settings, radius):
+    if not settings['preprocessing'].get('merge_close_edges', False):
+        return output/'input/rod_uniform.obj'
+    directory = output / ('radius_' + format(radius, '.12g').replace('.', 'p')) / 'input'
+    source = output/'input/rod_source.obj'
+    if not source.exists():
+        source = Path(case['rod'])
+    config = copy.deepcopy(settings['preprocessing'])
+    config.pop('merge_close_edges', None)
+    config['max_deviation'] = config.pop('max_deviation_rel') * geometry_scale(source, Path(case['box']))
+    if config['target_length'] is None:
+        vertices, edges = read_obj(source)
+        lengths = np.linalg.norm(vertices[edges[:, 1]] - vertices[edges[:, 0]], axis=1)
+        config['target_length'] = float(lengths[lengths > 0].mean())
+    provenance = {'source': str(source), 'source_sha256': sha256(source),
+                  'distance': radius, 'resampling': config,
+                  'runner_sha256': sha256(Path(__file__)),
+                  'edge_merger_sha256': sha256(HERE/'merge_close_edges.py'),
+                  'resampler_sha256': sha256(HERE/'resample.py')}
+    key = hashlib.sha256(json.dumps(provenance, sort_keys=True).encode()).hexdigest()
+    record = directory/'preprocessing.json'
+    path = directory/'rod_uniform.obj'
+    if record.exists() and path.exists() and (directory/'report.json').exists():
+        cached = json.loads(record.read_text())
+        if cached.get('key') == key and cached.get('output_sha256') == sha256(path):
+            return path
+    merged, first = merge_file(source, directory/'contacts', radius)
+    report = resample_file(merged, directory, **config)
+    # Resampling shortcuts may create a new contact. Weld once more as the final
+    # geometric step so the actual embedding input has no unresolved contacts.
+    final, last = merge_file(path, directory/'final_contacts', radius)
+    shutil.copyfile(final, path)
+    points, edges = read_obj(path)
+    report['after'] = statistics(points, edges, report['target_length'])
+    report['contact_merge'] = first
+    report['post_resampling_contact_merge'] = last
+    save_json(directory/'report.json', report)
+    save_json(record, {'key': key, **provenance, 'output_sha256': sha256(path)})
+    print(f"{case['name']} r={radius:g}: welded {first['merges']} + {last['merges']} contacts; "
+          f"{len(edges)} input edges", flush=True)
+    return path
+
+
 def pipeline_spec(case, output, settings, radius, sorted_marching):
-    directory = 'radius_' + format(radius, '.12g').replace('.', 'p')
+    radius_directory = 'radius_' + format(radius, '.12g').replace('.', 'p')
+    directory = radius_directory
     if sorted_marching:
         directory += '_sorted'
     embedding = copy.deepcopy(settings['embedding'])
@@ -83,11 +155,15 @@ def pipeline_spec(case, output, settings, radius, sorted_marching):
     prism = copy.deepcopy(settings['prism'])
     prism.update(input={'from': 'offset', 'output': 'mesh'}, input_tags='box & !box',
                  offset_tags='rod_band', rod_radius=radius)
+    rod_input = prepare_radius_input(case, output, settings, radius)
+    embedding_save = (f'{radius_directory}/embedding/checkpoint'
+                      if settings['preprocessing'].get('merge_close_edges', False)
+                      else 'embedding/checkpoint')
     spec = {
         'cache': 'cache',
-        'inputs': {'box': case['box'], 'rod': str(output/'input/rod_uniform.obj')},
+        'inputs': {'box': case['box'], 'rod': str(rod_input)},
         'stages': [
-            {'name': 'embedding', 'component': 'simwild', 'save': 'embedding/checkpoint', 'options': embedding},
+            {'name': 'embedding', 'component': 'simwild', 'save': embedding_save, 'options': embedding},
             {'name': 'offset', 'component': 'topological_offset',
              'save': f'{directory}/offset/checkpoint', 'options': offset},
             {'name': 'prism', 'component': 'prismatic_mesh',
@@ -148,6 +224,7 @@ def run_radius(case, output, settings, radius, wm, Pipeline):
     attempts = []
     for sorted_marching in (False, True):
         config, directory = pipeline_spec(case, output, settings, radius, sorted_marching)
+        spec = json.loads(config.read_text())
         directory.mkdir(parents=True, exist_ok=True)
         status = {'radius': radius, 'sorted_marching': sorted_marching,
                   'config': str(config), 'state': 'running', 'stages': {}}
@@ -162,8 +239,9 @@ def run_radius(case, output, settings, radius, wm, Pipeline):
             status['stages'][name] = {'source': stage['source'], 'log': stage['log']}
             save_json(directory/f'{name}_report.json', stage['report'])
             if name == 'embedding':
-                target = json.loads((output/'input/report.json').read_text())['target_length']
-                save_json(output/'embedding/curve_statistics.json',
+                input_report = Path(spec['inputs']['rod']).parent/'report.json'
+                target = json.loads(input_report.read_text())['target_length']
+                save_json(output/Path(spec['stages'][0]['save']).parent/'curve_statistics.json',
                           embedding_statistics(stage['outputs']['mesh'], target))
             if name == 'prism':
                 hybrid = stage['report'].get('hybrid', {})
@@ -240,12 +318,16 @@ def main():
     parser.add_argument('--radii', nargs='+', type=float, default=[.010])
     parser.add_argument('--case', action='append', help='Repeat to select cases, e.g. in Slurm')
     parser.add_argument('--prepare-only', action='store_true', help='Write prepared input and pipeline JSONs')
+    parser.add_argument('--merge-close-edges', action='store_true',
+                        help='Weld segment contacts closer than rod radius before each embedding')
     args = parser.parse_args()
     if not all(math.isfinite(r) and r > 0 for r in args.radii):
         parser.error('--radii must be finite and positive')
     if len(args.radii) != len(set(args.radii)):
         parser.error('--radii contains duplicates')
     settings = json.loads(args.settings.read_text())
+    if args.merge_close_edges:
+        settings['preprocessing']['merge_close_edges'] = True
     cases = read_cases(args.dataset.resolve(), args.case)
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -254,7 +336,8 @@ def main():
         import wildmeshing as wm
         from wildmeshing.pipeline import Pipeline
     provenance = {'settings': settings, 'radii': args.radii,
-                  'runner_sha256': sha256(Path(__file__)), 'resampler_sha256': sha256(HERE/'resample.py')}
+                  'runner_sha256': sha256(Path(__file__)), 'resampler_sha256': sha256(HERE/'resample.py'),
+                  'edge_merger_sha256': sha256(HERE/'merge_close_edges.py')}
     if wm:
         provenance['native_module_sha256'] = sha256(Path(wm._core.__file__))
     failed = False

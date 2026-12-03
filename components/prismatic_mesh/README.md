@@ -873,6 +873,8 @@ newly created tau22 cells wait for the next iteration. Unsafe tau22 cells may re
 Logs and `optimization_iterations[i].unlock` report starting candidates, attempted cells,
 successful operations and remaining tau22 cells.
 
+In rod or mixed runs, this shell unlock skips candidates containing a rod offset vertex.
+
 The optimizer preserves vertex row indices and original IDs. Collapse candidates, unlock
 candidates and smoothing vertices are enumerated from the offset vertices and their stars.
 After each accepted collapse, only the two endpoint stars are synchronized, with deleted cell
@@ -1053,6 +1055,55 @@ into scalar fields `tet_decomposition_0` through `tet_decomposition_11`: Gmsh vi
 supports 1, 3 or 9 components. The local corner indices remain zero-based and padded with -1.
 The `cell_type` attribute keeps its VTK values (10/13/14); the actual MSH element types are
 4/6/7. Elements are grouped by region and type, with their attributes reordered together.
+
+### Final rod tet quality repair
+
+With `rod_mode` and retained background, `quality_improvement_options.rod_tet_remeshing`
+processes every rod tet region and its adjacent BG tets, including components without bad
+cells. It also runs when shell `quality_improvement` is false. Completed shell cells,
+existing prisms/pyramids, input centerline features and the outer patch boundary stay fixed.
+The rod/BG tet interface may move, split, collapse and swap while retaining material labels,
+region connectivity and interface topology.
+
+The default geometry policy uses distance to the embedded centerline (the union of its
+capsules). It does not project onto the old offset surface, hold to an old-surface envelope,
+or require reverse coverage of the old triangulation. Smoothing minimizes tet AMIPS plus a
+squared relative-radius penalty. Checkpoints compare mean AMIPS plus `radius_weight`
+(default 100) times mean squared relative-radius error on movable interface vertices.
+A broad radial bound prevents runaway positions; the configured radius is a soft fitting
+target, not a guaranteed tolerance. The report records the bound, radius RMS/max errors,
+AMIPS, selected checkpoint and whether the material topology was retained.
+
+The isotropic sizing field starts at `target_length_ratio * rod_radius` (default 0.25).
+In radius mode this applies to every rod tet and `background_rings` shared-vertex rings
+of BG tets (default 2), including healthy cells. Two additional BG rings form a transition
+buffer before the fixed cut boundary. Mutable sizing-core vertices retain this target or
+a finer adaptive size; coarse exterior sizing cannot overwrite it. Immutable input/native
+and cut-boundary edges keep their sizing floors, so those interfaces can limit refinement.
+Fine sizes grade outward through the buffer. Bad cells trigger further local refinement.
+Bounded single-generation split batches share `split_budget`; subsequent collapse, swap
+and AMIPS plus radius smoothing repair the result. Finite pass/time budgets do not
+guarantee quality, sizing or radius convergence. Rejected candidates cannot replace an
+earlier valid state.
+
+Bad rod neighborhoods receive an additional local relaxation: free BG interior vertices
+are smoothed first, followed by the shared interface and rod interiors. All incident rod
+and BG tets participate in each move's energy and positivity checks, including BG cells
+already below the quality threshold. In each radius-mode remeshing batch, bad rod and
+neighboring BG cells get their longest eligible edges split in descending AMIPS order,
+using up to half the batch budget. The remaining budget first serves sizing-core edges
+in descending edge-length/target-length ratio, then the global edge-length queue. This
+lets healthy neighboring BG refine as well as the bad cells. All phases share the same
+batch/total split limits and leave input features, native interfaces and the outer patch
+boundary fixed. The report separates BG interior moves, interface moves, priority and
+sizing-driven splits involving BG cofaces, and sizing-core coverage/target lengths.
+
+`topology_enabled=false` inside `rod_tet_remeshing` runs only coordinate optimization.
+`preserve_offset_surface=true` explicitly selects the previous reference-surface policy
+for comparison; only that policy uses `surface_tolerance_ratio`, projected relocation,
+selection by bad components, and bidirectional old-surface envelope checks. The default
+radius policy requires the embedded centerline; a direct caller without it must supply one
+or explicitly request the legacy policy.
 
 ### Final thickness and prism smoothing
 

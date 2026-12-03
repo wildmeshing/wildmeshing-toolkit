@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <wmtk/components/prismatic_mesh/prismatic_mesh.hpp>
+#include <wmtk/components/prismatic_mesh/rod_mesh.hpp>
 
 using namespace wmtk::components::prismatic_mesh;
 
@@ -111,6 +112,31 @@ TEST_CASE("unlock leaves an unmarked background tau22 out of the shell schedule"
     REQUIRE(stats.remaining == 0);
     REQUIRE(data.tetrahedra == cells);
     REQUIRE(data.offset_tet_tags == std::vector<int>{-1, 1, 1, 1});
+}
+
+TEST_CASE("shell unlock remains scheduled with rod state but skips rod-owned candidates")
+{
+    auto data = fixture();
+    data.rod_state = std::make_shared<RodMeshState>();
+    bool rod_owned = false;
+    SECTION("shell candidates still unlock when rod state is present") {}
+    SECTION("rod candidates retain their original connectivity")
+    {
+        data.rod_state->input_vertices = {0, 1};
+        rod_owned = true;
+    }
+    const auto vertices = data.vertices;
+    const auto cells = data.tetrahedra;
+    const auto source_ids = data.source_vertex_ids;
+    const auto stats = unlock_tau22(data, 1e-6);
+    REQUIRE(stats.candidates == 1);
+    REQUIRE(stats.attempted == (rod_owned ? 0 : 1));
+    REQUIRE(stats.unlocked == (rod_owned ? 0 : 1));
+    REQUIRE(stats.remaining == (rod_owned ? 1 : 0));
+    REQUIRE(data.vertices == vertices);
+    REQUIRE(data.source_vertex_ids == source_ids);
+    if (rod_owned) REQUIRE(data.tetrahedra == cells);
+    check_mesh(data, 1e-6);
 }
 
 TEST_CASE("unlock uses each symmetric cross edge and preserves every original vertex attribute")

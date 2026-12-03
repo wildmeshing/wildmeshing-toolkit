@@ -485,50 +485,80 @@
         "pointer": "/quality_improvement_options/rod_tet_remeshing",
         "type": "object",
         "default": {},
-        "optional": ["enabled", "bad_quality_threshold", "target_length_ratio", "background_rings", "passes", "smoothing_sweeps", "split_budget", "time_limit"],
-        "doc": "Final local rod tet plus background remeshing after native reconstruction and background relocation. Requires rod_mode and kept background; also runs when shell quality_improvement is false. Completed shell cells, prisms/pyramids, input centerline edges and the patch cut boundary stay fixed. Rod/BG tet interfaces may split, collapse, swap and move while retaining region topology. Uses AMIPS smoothing without a thickness penalty and a sizing transition at fixed boundaries. Returns an improving valid checkpoint or keeps the original mesh; finite budgets do not guarantee quality or sizing convergence. topology_enabled=false disables this stage."
+        "optional": ["enabled", "topology_enabled", "preserve_offset_surface", "radius_weight", "bad_quality_threshold", "target_length_ratio", "background_rings", "passes", "smoothing_sweeps", "split_budget", "split_batch_size", "surface_tolerance_ratio", "time_limit"],
+        "doc": "Final local rod tet plus background quality repair after native reconstruction and background relocation. Requires rod_mode and kept background; also runs when shell quality_improvement is false. By default all rod tet regions and adjacent BG are remeshed using AMIPS plus an embedded-centerline radius field; old-surface projection, envelope and reverse coverage are disabled. Completed shell cells, prisms/pyramids, input centerline edges and the patch cut boundary stay fixed. Rod/BG tet interfaces may split, collapse, swap and move while retaining region topology. Pure projected-gradient relocation precedes the optional collapse/swap warm-up and AMIPS smoothing. Every checkpoint must preserve material topology; the legacy preserve_offset_surface policy additionally checks bidirectional old-surface coverage. Invalid later proposals retain the best earlier result. Remaining bad tets seed bounded single-generation refinement batches; each batch restores the best complete checkpoint and rebuilds fixed-edge sizing floors and grading on the current topology. Stop when the selected patch meets bad_quality_threshold or budgets expire. Reports quality_target_reached and remaining_bad_rod_tets separately from successful checkpoint adoption; finite budgets do not guarantee quality or sizing convergence. topology_enabled=false disables this stage."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/enabled",
         "type": "bool",
         "default": true,
-        "doc": "Enable final rod/BG tet remeshing. Cases without bad rod tets are unchanged."
+        "doc": "Enable final rod/BG tet remeshing. Radius mode processes every rod tet region, including components without an initial bad tet."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/topology_enabled",
+        "type": "bool",
+        "default": true,
+        "doc": "Run the existing collapse/swap warm-up and remeshing batches after pure projected-gradient relocation. False runs only relocation with unchanged connectivity; input, completed shell, native-cell and cut-boundary vertices remain fixed. This nested option is separate from the outer quality_improvement_options.topology_enabled gate."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/preserve_offset_surface",
+        "type": "bool",
+        "default": false,
+        "doc": "Legacy geometry policy. False remeshes all rod tet regions and adjacent BG using an embedded-centerline radius field, with no old-surface projection, envelope or reverse-coverage constraint. True selects bad components and retains the previous fixed-reference-surface policy. Radius mode requires the embedded centerline."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/radius_weight",
+        "type": "float",
+        "default": 100.0,
+        "doc": "Positive weight of mean squared relative radius error in the radius-driven objective: mean tet AMIPS plus radius_weight times mean interface-vertex (distance_to_centerline / rod_radius - 1)^2. Applies to movable rod/BG interface vertices; fixed input, native and cut interfaces stay fixed. A broad radial bound prevents runaway motion; radius fitting is a soft objective, not a guaranteed tolerance."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/bad_quality_threshold",
         "type": "float",
         "default": 100.0,
-        "doc": "Finite raw AMIPS activation threshold greater than 3. Select complete rod tet face-connected components containing a tet above this threshold."
+        "doc": "Finite raw AMIPS activation threshold greater than 3. Used for quality reporting and adaptive sizing refinement. Default radius mode selects all rod tet regions; the legacy surface mode selects components containing a bad tet."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/target_length_ratio",
         "type": "float",
         "default": 0.25,
-        "doc": "Positive multiplier of the configured rod radius for the interior target edge length. Fixed-interface and cut-boundary sizes are raised to match immutable edges, then graded toward this interior target."
+        "doc": "Positive multiplier of rod_radius for the initial target edge length. Radius mode assigns this or a finer adaptive size to mutable vertices in all rod tets and background_rings of BG, including healthy cells. Immutable interface/cut edges retain larger sizing floors where necessary. Fine sizing grades outward through two extra BG transition rings. Repeated batches refine bad neighborhoods down to one eighth of the nominal length. Finite budgets do not guarantee that actual edge lengths reach the targets."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/background_rings",
         "type": "int",
         "default": 2,
-        "doc": "Number of shared-vertex tet neighborhood expansions, in [1,10]. Includes nearby rod and BG tets while excluding completed shell and input-volume cells."
+        "doc": "Number of shared-vertex BG tet rings receiving the rod sizing field, in [1,10], default 2. In radius mode all cells in these rings receive sizing regardless of AMIPS; two additional BG rings form a transition buffer before the fixed cut boundary. Completed shell and input-volume cells remain excluded. Legacy surface mode uses this as its patch expansion count without the extra buffer."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/passes",
         "type": "int",
         "default": 4,
-        "doc": "Number of split/collapse/swap/smoothing passes after an unrestricted-length collapse/swap warm-up, in [0,100]. Zero disables the stage."
+        "doc": "Maximum projected-gradient relocation rounds before topology changes, and maximum subsequent remeshing batches, in [0,100]. Relocation stops on no accepted improvement or the quality target. Each remeshing batch starts from the best geometrically valid checkpoint, reselects remaining bad tets and refreshes sizing. Zero disables the stage."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/smoothing_sweeps",
         "type": "int",
         "default": 1,
-        "doc": "AMIPS smoothing sweeps per pass, in [0,100]. Input and fixed native/cut interfaces cannot move; zero disables smoothing."
+        "doc": "Smoothing sweeps per initial relocation round, after warm-up and in each remeshing batch, in [0,100]. Radius mode also relaxes bad rod neighborhoods before relocation and before/after remeshing: BG interiors first, then shared interfaces and rod interiors. All incident rod and BG tets enter the AMIPS energy and positivity checks, including good BG neighbors. Radius-mode smoothing adds the interface radius energy without old-surface projection. Legacy reference-mode relocation normalizes the one-ring gradient, projects surface candidates and limits cumulative displacement. Input and fixed native/cut interfaces cannot move; zero disables smoothing."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/split_budget",
         "type": "int",
         "default": 6000,
         "doc": "Nonnegative total committed edge-split budget shared by all passes, not a per-pass budget."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/split_batch_size",
+        "type": "int",
+        "default": 256,
+        "doc": "Positive maximum number of edge splits per batch, bounded by remaining split_budget. In radius mode, up to half first serves bad rod and neighboring BG cells in descending AMIPS order; the remaining budget first serves fine-core sizing violations in descending edge-length/target-length ratio, then the global length queue. All phases share the same limit. Newly inserted vertices are excluded from further splitting until the next batch so collapse, swap and smoothing can repair the result first. Rejected batches consume total split budget."
+    },
+    {
+        "pointer": "/quality_improvement_options/rod_tet_remeshing/surface_tolerance_ratio",
+        "type": "float",
+        "default": 0.01,
+        "doc": "Positive hard surface-envelope width relative to rod_radius. Capture the original rod material boundary once before repair; all batches reuse it. Only applies when preserve_offset_surface=true. Legacy surface operations and projected AMIPS smoothing stay inside its exact triangle envelope. Final adoption checks full-triangle containment in both directions. On ordinary reference face interiors, radius error cannot exceed the larger of this tolerance and the reference face's existing radius error; joint/crease points follow the reference surface. This bounds added shape deviation and does not certify that an already noisy input attains the nominal radius. The radius test uses the embedded centerline when supplied; the surface envelope applies in all cases."
     },
     {
         "pointer": "/quality_improvement_options/rod_tet_remeshing/time_limit",
