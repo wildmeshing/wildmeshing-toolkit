@@ -174,14 +174,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
     /// (TopoOffsetTetMesh::fold_test()) remains.
     bool exit_no_folds = true;
-    /// EXPERIMENTAL_coarsen_guard (see the spec), 3D, read only with coarsen_pass: what judges a
-    /// coarsening collapse. "bar" (the default): the survivor's offset faces must stay within the
-    /// bar, face_criterion_rel() <= 1, and the front is collapsed only by length-limited passes.
-    /// "no_rise" (2026-10-28): the max AMIPS of the cells a collapse changes may not rise, nor the
-    /// offset error of the faces it changes (collapse_after_connectivity()); front vertices are
-    /// collapsed too, only the final pass coarsens, and the coarsening runs after a loop that
-    /// converges without a final pass.
-    std::string coarsen_guard = "bar";
     /// EXPERIMENTAL_label_cleanup (see the spec), 3D: after each operation group's operation
     /// passes, cells on the wrong side of the level set flip between band and non-band where the
     /// flip keeps both labels' topology (TopoOffsetTetMesh::label_cleanup()). "off" (band rule
@@ -327,10 +319,7 @@ struct Parameters : public wmtk::OptimizerParameters
     /// exceeds its bar energy, X_f = (1/2 delta) int_f (d - delta)^2 cos(theta) dA >
     /// front_conv^2 area(f) / (2 delta), i.e. the mean over f of (d - delta)^2 cos(theta) exceeds
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
-    /// 3-edge-midpoint rule. "stencil" (2026-10-28): a face with a point of its offset stencil
-    /// (stencil_order, EXPERIMENTAL_stencil_type) at or beyond front_conv, (d - target_distance)^2
-    /// >= front_conv^2, or unmeasurable, has its corners' sizing halved; the exit needs none, i.e.
-    /// every stencil point within front_conv. See the spec doc.
+    /// 3-edge-midpoint rule. See the spec doc.
     std::string settle_mark = "vertex_edge";
     std::string output_path; // no extension
     bool save_vtu;
@@ -447,10 +436,9 @@ struct Parameters : public wmtk::OptimizerParameters
         foldover_angle = json_params["foldover_angle"];
         settle_mark = json_params["settle_mark"];
         if (settle_mark != "max" && settle_mark != "rms" && settle_mark != "vertex" &&
-            settle_mark != "vertex_edge" && settle_mark != "stencil") {
+            settle_mark != "vertex_edge") {
             log_and_throw_error(
-                "settle_mark is \"max\", \"rms\", \"vertex\", \"vertex_edge\" or "
-                "\"stencil\", not \"{}\"",
+                "settle_mark is \"max\", \"rms\", \"vertex\" or \"vertex_edge\", not \"{}\"",
                 settle_mark);
         }
         output_path = json_params["output"];
@@ -498,18 +486,6 @@ struct Parameters : public wmtk::OptimizerParameters
         coarsen_smooth_ring = json_params["coarsen_smooth_ring"];
         coarsen_global_smoothing_passes = json_params["coarsen_global_smoothing_passes"];
         coarsen_max_rounds = json_params["coarsen_max_rounds"];
-        coarsen_guard = json_params["EXPERIMENTAL_coarsen_guard"];
-        if (coarsen_guard != "bar" && coarsen_guard != "no_rise") {
-            log_and_throw_error(
-                "EXPERIMENTAL_coarsen_guard is \"bar\" or \"no_rise\", not \"{}\"",
-                coarsen_guard);
-        }
-        if (coarsen_guard != "bar" && !coarsen_pass) {
-            log_and_throw_error(
-                "EXPERIMENTAL_coarsen_guard \"{}\" is read only with coarsen_pass true: set it, or "
-                "leave the guard out",
-                coarsen_guard);
-        }
         stuck_refine_stall_eps = json_params["stuck_refine_stall_eps"];
         stuck_refine_cooldown = json_params["stuck_refine_cooldown"];
         stuck_refine_num_worst = json_params["stuck_refine_num_worst"];

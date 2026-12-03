@@ -2036,7 +2036,7 @@ void BandVolumeEnergy2D::hessian(const TVector& xv, MatrixXd& hess)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The face stencils and the face term on them
+// The face stencils
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -2190,33 +2190,6 @@ const std::vector<std::array<double, 3>>& interior_face_stencil(const int order)
     auto it = more.find(order);
     if (it == more.end()) it = more.emplace(order, build_interior_face_stencil(order)).first;
     return it->second;
-}
-
-double stencil_face_term(
-    const OffsetPotential3D& pot,
-    const std::vector<std::array<double, 3>>& stencil,
-    const std::vector<double>* point_weights,
-    const double weight,
-    const Eigen::Vector3d& a,
-    const Eigen::Vector3d& b,
-    const Eigen::Vector3d& c)
-{
-    // See the declaration: W times the area times the mean of r^2 over the stencil, plain or
-    // weighted by the points' area weights.
-    if (stencil.empty()) return 0.;
-    double m = 0.;
-    const double ns = double(stencil.size());
-    for (size_t k = 0; k < stencil.size(); ++k) {
-        const auto& w = stencil[k];
-        const double r = pot.relative_residual(w[0] * a + w[1] * b + w[2] * c);
-        if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
-        if (point_weights) {
-            m += (*point_weights)[k] * (r * r);
-        } else {
-            m += r * r / ns;
-        }
-    }
-    return weight * (0.5 * (b - a).cross(c - a).norm() * m);
 }
 
 } // namespace wmtk::components::topological_offset

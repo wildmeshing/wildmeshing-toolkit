@@ -5272,14 +5272,14 @@ TEST_CASE("spanned-split-edge-2d", "[offset][2d][pocket_split]")
 
 TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
 {
-    // The energy's, the stencil's and the coarsening guard's keys through the spec, as the app
-    // reads it: the defaults ("exact_swept", offset_amips_weight 1, label_cleanup
-    // "one_sided_at_target", exit_no_folds on, interleaved_smoothing off, coarsen_pass off,
-    // stencil_order 1 with EXPERIMENTAL_stencil_type "subdivision", EXPERIMENTAL_coarsen_guard
-    // "bar", DEBUG_stencil off), each opt-in read through, and the refusals (a negative weight,
-    // the spec's min; the "one_sided_at_target" clean-up under "corner_bound"; "interior" / "fem"
-    // at order 0; "no_rise" without coarsen_pass; DEBUG_stencil without DEBUG_output; the removed
-    // band rule "surface" and its keys).
+    // The energy's and the stencil's keys through the spec, as the app reads it: the defaults
+    // ("exact_swept", offset_amips_weight 1, label_cleanup "one_sided_at_target", exit_no_folds
+    // on, interleaved_smoothing off, coarsen_pass off, stencil_order 1 with
+    // EXPERIMENTAL_stencil_type "subdivision", DEBUG_stencil off), each opt-in read through, and
+    // the refusals (a negative weight, the spec's min; the "one_sided_at_target" clean-up under
+    // "corner_bound"; "interior" / "fem" at order 0; DEBUG_stencil without DEBUG_output; the
+    // removed band rule "surface", coarsening guard "no_rise" and settle_mark "stencil", and
+    // their keys).
     const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
     const auto with_app = [](nlohmann::json j) {
         j["application"] = "topological_offset";
@@ -5301,7 +5301,6 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK(by_default.exit_no_folds);
     CHECK_FALSE(by_default.interleaved_smoothing);
     CHECK_FALSE(by_default.coarsen_pass);
-    CHECK(by_default.coarsen_guard == "bar");
     CHECK_FALSE(by_default.debug_stencil);
     CHECK(by_default.stencil_order == 1);
     CHECK(by_default.stencil_type == "subdivision");
@@ -5313,7 +5312,6 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK(in_class.exit_no_folds == by_default.exit_no_folds);
     CHECK(in_class.stencil_order == by_default.stencil_order);
     CHECK(in_class.stencil_type == by_default.stencil_type);
-    CHECK(in_class.coarsen_guard == by_default.coarsen_guard);
     CHECK(in_class.debug_stencil == by_default.debug_stencil);
     const Parameters weighted(injected({{"offset_amips_weight", 0.25}}));
     CHECK(weighted.offset_amips_weight == 0.25);
@@ -5325,12 +5323,10 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
          {"EXPERIMENTAL_exit_no_folds", true},
          {"interleaved_smoothing", false},
          {"num_smoothing_passes", 2},
-         {"coarsen_pass", true},
-         {"EXPERIMENTAL_coarsen_guard", "no_rise"}}));
+         {"coarsen_pass", true}}));
     CHECK(opt_ins.stencil_type == "fem");
     CHECK(opt_ins.stencil_order == 5);
     CHECK(opt_ins.coarsen_pass);
-    CHECK(opt_ins.coarsen_guard == "no_rise");
     // "corner_bound": refused with the "one_sided_at_target" clean-up, the default (no exact
     // integral to read d through), read with the clean-up off
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_band_volume_rule", "corner_bound"}})});
@@ -5359,9 +5355,6 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_stencil_type", "lagrange"}}), spec));
     const Parameters interior(injected({{"EXPERIMENTAL_stencil_type", "interior"}}));
     CHECK(interior.stencil_type == "interior");
-    // EXPERIMENTAL_coarsen_guard: "no_rise" needs coarsen_pass; anything else refused
-    CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_coarsen_guard", "no_rise"}})});
-    CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_coarsen_guard", "max"}}), spec));
     // DEBUG_stencil needs DEBUG_output (or DEBUG_remote_output, which sets it)
     CHECK_THROWS(Parameters{injected({{"DEBUG_stencil", true}})});
     CHECK(Parameters{injected({{"DEBUG_stencil", true}, {"DEBUG_output", true}})}.debug_stencil);
@@ -5375,421 +5368,9 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK_FALSE(strict.verify_json(with_app({{"settle_stall_eps", 0.1}}), spec));
     CHECK_FALSE(
         strict.verify_json(with_app({{"EXPERIMENTAL_label_cleanup", "energy_decrease"}}), spec));
-}
-
-TEST_CASE("final-coarsening-guard", "[offset][3d]" + release_only)
-{
-    // The coarsening collapses (coarsen_mesh(), since 2026-10-28) under EXPERIMENTAL_coarsen_guard
-    // "no_rise" (with coarsen_pass, the "fem" stencil at order 5 and the "exact" rule, the values
-    // the test was written at) are kept only if neither the max AMIPS over the cells they change
-    // nor the offset face term over the offset faces they change rises (ties pass). On the 5 x 5 x
-    // 5 grid constructed at 0.2, set up as tetwild_pass()
-    // sets it up (the final envelopes, TetWild's rules), edges are tried as
-    // single coarsening collapses (coarsen_collapse_edge()), any edge first, then with a front
-    // vertex as v1. Before each try the guard's verdict is predicted on its own: the cells the
-    // collapse reshapes are v1's ring without the cells at v2, v1 renamed v2, their AMIPS read off
-    // those corners; the offset faces through v2 after it come from the cells' labels (live when
-    // one side is band and the other neither band nor input complex, or a band face on the domain
-    // boundary); a face listed before and after drops out of both sums. Per try: a kept collapse
-    // was predicted to pass both halves and leaves exactly the predicted faces at v2; a refusal
-    // by the AMIPS half was predicted to raise the max; one by the offset half to keep the max
-    // and fail its offset test. The offset test, under the default settle_mark: the sum of the
-    // face terms rises; under settle_mark "stencil": the max over the new faces'
-    // stencil points of (d - delta)^2 (read point by point off the potential here) is at or over
-    // front_conv^2 and above that max over the removed faces. Some kept collapses change offset
-    // faces (a v1 off the front merged into a front v2); under the sum, on this grid, every front
-    // v1 that reaches the guard is refused, by either half. Sum: (a) at the defaults and (b) at
-    // stop_energy 1 and front_conv 1e-12, under which the old threshold guard (every cell under
-    // stop_energy, every stencil point within front_conv) refused every collapse: the same
-    // collapses are kept and refused at both. "stencil": (c) front_conv 1e6, every point under
-    // it: the offset half refuses nothing (front v1 collapses that pass the guard are still
-    // refused after it on this grid, by the engine's later checks); (d) front_conv 1e-12,
-    // none under it: refusals by the offset half (a rise of the max); (e) the defaults.
-    const GridInput g = grid_input(5);
-    // The mesh holds its Parameters by reference: each lives as long as the test.
-    std::vector<std::unique_ptr<Parameters>> params;
-    const auto build = [&](const char* name, const char* mark) {
-        params.push_back(
-            std::make_unique<Parameters>(construction_params(
-                {{"offsets",
-                  nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
-                 {"num_threads", 0},
-                 {"settle_mark", mark},
-                 {"EXPERIMENTAL_band_volume_rule", "exact"},
-                 {"EXPERIMENTAL_stencil_type", "fem"},
-                 {"stencil_order", 5},
-                 {"coarsen_pass", true},
-                 {"EXPERIMENTAL_coarsen_guard", "no_rise"}},
-                g.V)));
-        auto mesh =
-            grid_offset_mesh(g, *params.back(), std::filesystem::temp_directory_path() / name);
-        mesh->build_final_envelopes();
-        mesh->m_tetwild_pass = true;
-        mesh->m_op_rules = TopoOffsetTetMesh::OpRules::TetWild;
-        for (const auto& t : mesh->get_tets()) {
-            mesh->m_tet_attribute[t.tid(*mesh)].m_quality = mesh->get_quality(t);
-        }
-        return mesh;
-    };
-    using Face = std::array<size_t, 3>;
-    struct Prediction
-    {
-        bool amips_ok = false, offset_ok = false;
-        std::set<Face> after;
-    };
-    const auto predict = [](const TopoOffsetTetMesh& mesh, const size_t v1, const size_t v2) {
-        Prediction p;
-        double a_before = 0., a_after = 0.;
-        std::vector<std::pair<std::array<size_t, 4>, size_t>> cells; // corners after, slot
-        const std::vector<size_t> ring1 = mesh.get_one_ring_tids_for_vertex(v1);
-        for (const size_t tid : ring1) {
-            a_before = std::max(a_before, mesh.get_quality(mesh.tuple_from_tet(tid)));
-            std::array<size_t, 4> vs = mesh.oriented_tet_vids(tid);
-            if (std::find(vs.begin(), vs.end(), v2) != vs.end()) continue; // dies
-            *std::find(vs.begin(), vs.end(), v1) = v2;
-            a_after = std::max(a_after, mesh.get_quality(vs));
-            cells.push_back({vs, tid});
-        }
-        for (const size_t tid : mesh.get_one_ring_tids_for_vertex(v2)) {
-            if (std::find(ring1.begin(), ring1.end(), tid) == ring1.end()) {
-                cells.push_back({mesh.oriented_tet_vids(tid), tid});
-            }
-        }
-        p.amips_ok = a_after <= a_before;
-        std::map<Face, std::vector<size_t>> sides;
-        for (const auto& [vs, tid] : cells) {
-            for (int skip = 0; skip < 4; ++skip) {
-                if (vs[size_t(skip)] == v2) continue;
-                Face f;
-                int n = 0;
-                for (int k = 0; k < 4; ++k) {
-                    if (k != skip) f[size_t(n++)] = vs[size_t(k)];
-                }
-                std::sort(f.begin(), f.end());
-                sides[f].push_back(tid);
-            }
-        }
-        for (const auto& [f, ts] : sides) {
-            const bool a = mesh.cell_is_offset_band(ts[0]);
-            if (ts.size() == 1) {
-                if (a) p.after.insert(f);
-            } else if (
-                a != mesh.cell_is_offset_band(ts[1]) &&
-                !mesh.cell_is_input_complex(a ? ts[1] : ts[0])) {
-                p.after.insert(f);
-            }
-        }
-        std::vector<Face> f1, f2;
-        mesh.live_offset_faces_at(v1, f1);
-        mesh.live_offset_faces_at(v2, f2);
-        std::set<Face> before(f1.begin(), f1.end());
-        before.insert(f2.begin(), f2.end());
-        const bool stencil = mesh.m_offset_params.settle_mark == "stencil";
-        const double delta = mesh.m_offset_params.target_distance;
-        const auto stencil_max = [&](const Face& f) {
-            double m = 0.;
-            for (const auto& w : mesh.face_stencil()) {
-                Vector3d q = Vector3d::Zero();
-                for (int j = 0; j < 3; ++j) {
-                    q += w[size_t(j)] * mesh.m_vertex_attribute[f[size_t(j)]].m_posf;
-                }
-                const double r = mesh.m_offset_potential->relative_residual(q);
-                m = std::isfinite(r) ? std::max(m, (delta * r) * (delta * r))
-                                     : std::numeric_limits<double>::infinity();
-            }
-            return m;
-        };
-        double s_before = 0., s_after = 0.;
-        for (const Face& f : before) {
-            if (p.after.count(f)) continue;
-            if (stencil)
-                s_before = std::max(s_before, stencil_max(f));
-            else
-                s_before += mesh.surface_face_term(f[0], f[1], f[2]);
-        }
-        for (const Face& f : p.after) {
-            if (before.count(f)) continue;
-            if (stencil)
-                s_after = std::max(s_after, stencil_max(f));
-            else
-                s_after += mesh.surface_face_term(f[0], f[1], f[2]);
-        }
-        const double fc = mesh.m_offset_params.front_conv;
-        p.offset_ok = std::isfinite(s_after) &&
-                      (stencil ? s_after < fc * fc || s_after <= s_before : s_after <= s_before);
-        return p;
-    };
-    struct Tally
-    {
-        size_t kept = 0, kept_faces_changed = 0, refused_amips = 0, refused_offset = 0, wrong = 0,
-               face_mismatch = 0;
-        bool operator==(const Tally& o) const
-        {
-            return kept == o.kept && kept_faces_changed == o.kept_faces_changed &&
-                   refused_amips == o.refused_amips && refused_offset == o.refused_offset;
-        }
-    };
-    const auto sweep = [&](TopoOffsetTetMesh& mesh, const bool front_only, const size_t max_kept) {
-        Tally t;
-        bool progress = true;
-        while (progress && t.kept < max_kept) {
-            progress = false;
-            for (const auto& e : mesh.get_edges()) {
-                const size_t v1 = e.vid(mesh), v2 = e.switch_vertex(mesh).vid(mesh);
-                const bool front = mesh.m_vertex_extra[v1].m_is_on_offset;
-                if (front_only && !front) continue;
-                const Prediction p = predict(mesh, v1, v2);
-                std::set<Face> faces_before;
-                {
-                    std::vector<Face> f1, f2;
-                    mesh.live_offset_faces_at(v1, f1);
-                    mesh.live_offset_faces_at(v2, f2);
-                    faces_before.insert(f1.begin(), f1.end());
-                    faces_before.insert(f2.begin(), f2.end());
-                }
-                const size_t ra = mesh.m_coarsen_reject_amips.load();
-                const size_t ro = mesh.m_coarsen_reject_offset.load();
-                std::vector<TetMesh::Tuple> nt;
-                const bool kept = mesh.coarsen_collapse_edge(e, nt);
-                if (mesh.m_coarsen_reject_amips.load() > ra) {
-                    ++t.refused_amips;
-                    if (p.amips_ok) ++t.wrong;
-                }
-                if (mesh.m_coarsen_reject_offset.load() > ro) {
-                    ++t.refused_offset;
-                    if (!p.amips_ok || p.offset_ok) ++t.wrong;
-                }
-                if (!kept) continue;
-                ++t.kept;
-                if (!(p.amips_ok && p.offset_ok)) ++t.wrong;
-                std::vector<Face> now;
-                mesh.live_offset_faces_at(v2, now);
-                if (std::set<Face>(now.begin(), now.end()) != p.after) ++t.face_mismatch;
-                if (faces_before != p.after) ++t.kept_faces_changed;
-                progress = true;
-                break;
-            }
-        }
-        return t;
-    };
-    const auto run = [&](const char* name, const char* mark, const double stop, const double fc) {
-        auto mesh = build(name, mark);
-        if (stop > 0.) mesh->m_params.stop_energy = stop;
-        if (fc > 0.) mesh->m_offset_params.front_conv = fc;
-        const Tally o = sweep(*mesh, false, 40);
-        const Tally f = sweep(*mesh, true, 20); // front vertices as v1
-        INFO(
-            name << ": kept " << o.kept << " (" << o.kept_faces_changed
-                 << " changing offset faces), refused by AMIPS " << o.refused_amips
-                 << ", by the offset term " << o.refused_offset << " | front v1: kept " << f.kept
-                 << ", refused by AMIPS " << f.refused_amips << ", by the offset term "
-                 << f.refused_offset);
-        CHECK(o.kept > 0);
-        CHECK(o.kept_faces_changed > 0);
-        CHECK(o.refused_amips > 0);
-        CHECK(f.refused_amips > 0);
-        CHECK(o.wrong + f.wrong == 0);
-        CHECK(o.face_mismatch + f.face_mismatch == 0);
-        CHECK(mesh->check_mesh_connectivity_validity());
-        return std::make_pair(o, f);
-    };
-    const auto wide = run("wmtk_offset_coarsen_defaults", "vertex_edge", 0., 0.);
-    const auto tight = run("wmtk_offset_coarsen_tight", "vertex_edge", 1., 1e-12);
-    CHECK(wide.first.refused_offset > 0);
-    CHECK(wide.second.refused_offset > 0);
-    CHECK(wide.first == tight.first);
-    CHECK(wide.second == tight.second);
-    const auto st_open = run("wmtk_offset_coarsen_stencil_open", "stencil", 0., 1e6);
-    CHECK(st_open.first.refused_offset + st_open.second.refused_offset == 0);
-    const auto st_tight = run("wmtk_offset_coarsen_stencil_tight", "stencil", 0., 1e-12);
-    CHECK(st_tight.first.refused_offset + st_tight.second.refused_offset > 0);
-    run("wmtk_offset_coarsen_stencil_defaults", "stencil", 0., 0.);
-    // (d) The final coarsening alone (tetwild_pass(what, 0, true): no iterations, the loop's
-    // setup put back afterwards), at wide bounds on a mesh as the loop leaves it: collapses are
-    // kept, the cell count falls, the pass's state is undone; with coarsen_pass off it does
-    // nothing.
-    {
-        params.push_back(
-            std::make_unique<Parameters>(construction_params(
-                {{"offsets",
-                  nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
-                 {"num_threads", 0},
-                 {"EXPERIMENTAL_band_volume_rule", "exact"},
-                 {"EXPERIMENTAL_stencil_type", "fem"},
-                 {"stencil_order", 5},
-                 {"coarsen_pass", true},
-                 {"EXPERIMENTAL_coarsen_guard", "no_rise"}},
-                g.V)));
-        params.back()->stop_energy = 1e12;
-        params.back()->front_conv = 1e6;
-        auto mesh = grid_offset_mesh(
-            g,
-            *params.back(),
-            std::filesystem::temp_directory_path() / "wmtk_offset_coarsen_alone");
-        for (const auto& t : mesh->get_tets()) {
-            mesh->m_tet_attribute[t.tid(*mesh)].m_quality = mesh->get_quality(t);
-        }
-        REQUIRE(mesh->m_params.coarsen_pass);
-        REQUIRE(mesh->coarsen_no_rise());
-        const size_t n0 = mesh->get_tets().size();
-        mesh->m_params.coarsen_pass = false;
-        mesh->tetwild_pass("test coarsening", 0, true);
-        CHECK(mesh->get_tets().size() == n0);
-        mesh->m_params.coarsen_pass = true;
-        mesh->tetwild_pass("test coarsening", 0, true);
-        CHECK(mesh->m_coarsen_stats.accepted > 0);
-        CHECK(mesh->get_tets().size() < n0);
-        CHECK_FALSE(mesh->m_tetwild_pass);
-        CHECK(mesh->m_op_rules == TopoOffsetTetMesh::OpRules::Loop);
-        CHECK(mesh->m_params.coarsen_pass);
-        CHECK(mesh->check_mesh_connectivity_validity());
-    }
-}
-
-TEST_CASE("settle-mark-stencil", "[offset][3d]" + release_only)
-{
-    // settle_mark "stencil" (2026-10-28): on a settled turn a front face with a point
-    // of its offset stencil at or beyond front_conv, (d - delta)^2 >= front_conv^2, has its corners
-    // halved and holds the exit, so the loop exits only with every stencil point within front_conv.
-    // On the 5 x 5 x 5 grid constructed at 0.2 (the FEM stencil at order 5 and the "exact" rule,
-    // the values the test was written at), the per-face max
-    // of (d - delta)^2 is computed here point by point from the potential; O* is its max. One turn
-    // of the settle test (e_prev = O*, so the turn settles) is run with front_conv set (a) just
-    // above sqrt(O*): exit, nothing halved; (b) just below: no exit, the corners of exactly the
-    // faces at the max halved; (c) at the median face: no exit, every corner of a face over
-    // halved; refine_now false: the same verdicts, nothing halved. (d) The default "vertex_edge"
-    // at (b)'s front_conv, where every front vertex is within it: exit -- the stencil points it
-    // does not test are over.
-    {
-        const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
-        jse::JSE spec_engine;
-        spec_engine.strict = true;
-        nlohmann::json j = {
-            {"application", "topological_offset"},
-            {"input", "unused.msh"},
-            {"offsets", nlohmann::json::array({{{"selection", "tag_0"}}})},
-            {"settle_mark", "stencil"}};
-        REQUIRE(spec_engine.verify_json(j, spec));
-        nlohmann::json in = spec_engine.inject_defaults(j, spec);
-        CHECK(Parameters(in).settle_mark == "stencil");
-        j["settle_mark"] = "stencils";
-        CHECK_FALSE(spec_engine.verify_json(j, spec));
-        in["settle_mark"] = "stencils";
-        CHECK_THROWS(Parameters{in});
-    }
-    const GridInput g = grid_input(5);
-    std::vector<std::unique_ptr<Parameters>> params;
-    const auto build = [&](const char* mark, const char* name) {
-        params.push_back(
-            std::make_unique<Parameters>(construction_params(
-                {{"offsets",
-                  nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
-                 {"num_threads", 0},
-                 {"settle_mark", mark},
-                 {"EXPERIMENTAL_band_volume_rule", "exact"},
-                 {"EXPERIMENTAL_stencil_type", "fem"},
-                 {"stencil_order", 5}},
-                g.V)));
-        return grid_offset_mesh(g, *params.back(), std::filesystem::temp_directory_path() / name);
-    };
-    auto mesh = build("stencil", "wmtk_offset_settle_stencil");
-    REQUIRE(mesh->m_offset_params.settle_mark == "stencil");
-    REQUIRE(mesh->m_offset_params.stencil_type == "fem");
-    const double delta = mesh->m_offset_params.target_distance;
-    const auto faces = mesh->offset_surface_faces();
-    REQUIRE(!faces.empty());
-    std::vector<double> m(faces.size(), 0.);
-    for (size_t k = 0; k < faces.size(); ++k) {
-        for (const auto& w : mesh->face_stencil()) {
-            Vector3d q = Vector3d::Zero();
-            for (int j = 0; j < 3; ++j) {
-                q += w[size_t(j)] * mesh->m_vertex_attribute[faces[k][size_t(j)]].m_posf;
-            }
-            const double r = mesh->m_offset_potential->relative_residual(q);
-            REQUIRE(std::isfinite(r));
-            m[k] = std::max(m[k], (delta * r) * (delta * r));
-        }
-        CHECK(mesh->face_stencil_max_sq(faces[k]) == m[k]);
-    }
-    const double o_star = *std::max_element(m.begin(), m.end());
-    CHECK(mesh->stencil_max_sq_error() == o_star);
-    REQUIRE(o_star > 0.);
-
-    const size_t nv = mesh->vert_capacity();
-    std::vector<double> s0(nv);
-    for (size_t v = 0; v < nv; ++v) s0[v] = mesh->m_vertex_attribute[v].m_sizing_scalar;
-    const double s_floor = std::max(
-        mesh->m_offset_params.min_sizing_scalar,
-        mesh->m_offset_params.min_edge_length / mesh->m_params.l);
-    struct Turn
-    {
-        bool exit = false;
-        size_t lowered = 0, corners_not_halved = 0, corners = 0;
-    };
-    const auto turn = [&](TopoOffsetTetMesh& me, const double fc, const bool refine) {
-        me.m_offset_params.front_conv = fc;
-        double e_prev = me.offset_energy();
-        Turn t;
-        t.exit = me.settle_refinement_turn(1, e_prev, refine);
-        std::set<size_t> corners;
-        for (size_t k = 0; k < faces.size(); ++k) {
-            if (!(m[k] < fc * fc)) corners.insert(faces[k].begin(), faces[k].end());
-        }
-        t.corners = corners.size();
-        for (size_t v = 0; v < nv; ++v) {
-            double& s = me.m_vertex_attribute[v].m_sizing_scalar;
-            if (s < s0[v]) ++t.lowered;
-            if (corners.count(v) && !(s <= std::max(0.5 * s0[v], s_floor))) ++t.corners_not_halved;
-            s = s0[v]; // put back for the next turn
-        }
-        return t;
-    };
-    {
-        const Turn a = turn(*mesh, std::sqrt(o_star) * (1. + 1e-6), true);
-        CHECK(a.exit);
-        CHECK(a.corners == 0);
-        CHECK(a.lowered == 0);
-    }
-    const double fc_b = std::sqrt(o_star) * (1. - 1e-6);
-    {
-        const Turn b = turn(*mesh, fc_b, true);
-        INFO("corners of the faces at the max " << b.corners << ", lowered " << b.lowered);
-        CHECK_FALSE(b.exit);
-        CHECK(b.corners >= 3);
-        CHECK(b.corners_not_halved == 0);
-        CHECK(b.lowered >= b.corners);
-        const Turn b0 = turn(*mesh, fc_b, false);
-        CHECK_FALSE(b0.exit);
-        CHECK(b0.lowered == 0);
-    }
-    {
-        std::vector<double> sorted = m;
-        std::sort(sorted.begin(), sorted.end());
-        const double fc_c = std::sqrt(sorted[sorted.size() / 2]);
-        REQUIRE(fc_c > 0.);
-        const Turn c = turn(*mesh, fc_c, true);
-        INFO("corners of the faces over " << c.corners << ", lowered " << c.lowered);
-        CHECK_FALSE(c.exit);
-        CHECK(c.corners > 3);
-        CHECK(c.corners_not_halved == 0);
-        CHECK(c.lowered >= c.corners);
-    }
-    {
-        auto def = build("vertex_edge", "wmtk_offset_settle_vertex_edge");
-        double worst_vertex = 0.;
-        std::set<size_t> front;
-        for (const auto& f : faces) front.insert(f.begin(), f.end());
-        for (const size_t v : front) {
-            const double r =
-                def->m_offset_potential->relative_residual(def->m_vertex_attribute[v].m_posf);
-            worst_vertex = std::max(worst_vertex, std::abs(delta * r));
-        }
-        INFO("worst front vertex " << worst_vertex << ", front_conv " << fc_b);
-        REQUIRE(worst_vertex < fc_b);
-        def->m_offset_params.front_conv = fc_b;
-        double e_prev = def->offset_energy();
-        CHECK(def->settle_refinement_turn(1, e_prev, false));
-    }
+    // ... and so are the coarsening guard key and settle_mark "stencil"
+    CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_coarsen_guard", "bar"}}), spec));
+    CHECK_FALSE(strict.verify_json(with_app({{"settle_mark", "stencil"}}), spec));
 }
 
 TEST_CASE("memory-output-with-offset-front", "[offset][3d][io]")
@@ -7554,11 +7135,11 @@ Parameters settle_params_2d(const double target)
 
 TEST_CASE("settle-marks-2d", "[offset][2d]")
 {
-    // The 2D twin of settle-mark-stencil, for every settle_mark. On the fixture
+    // Every settle_mark in 2D. On the fixture
     // (settle_grid_2d(), d = |x|), each mark's measure per front chord or vertex is computed here
     // from d alone: "max" max(delta - min over the chord of |x|, max of |x| at its ends - delta);
     // "rms" the 2-point Gauss mean of (|x| - delta)^2 n.(x / |x|), n the chord's normal out of
-    // its band face; "stencil" the max over the chord's stencil of (delta r)^2 from the field;
+    // its band face;
     // "vertex" | |v| - delta |; "vertex_edge" adds the chords whose ends are within front_conv
     // and whose midpoint is not. T is the max of the measure that holds the
     // exit. One turn of the settle test (e_prev = the offset energy, so the turn settles) with
@@ -7570,7 +7151,7 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
     // 0.1, where it puts every front vertex on it: there the vertex marks' T is 0, (a) runs at half
     // the chords' midpoint max and (b) has no front_conv to run at.
     const double target = GENERATE(0.3, 0.1);
-    const std::string mark = GENERATE("max", "rms", "stencil", "vertex", "vertex_edge");
+    const std::string mark = GENERATE("max", "rms", "vertex", "vertex_edge");
     INFO("target " << target << ", settle_mark " << mark);
     Parameters param = settle_params_2d(target);
     auto mesh = settle_grid_2d(param);
@@ -7584,8 +7165,8 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
         const double t = std::clamp(-a.dot(ab) / ab.squaredNorm(), 0., 1.);
         return (a + t * ab).norm();
     };
-    // Per chord: the max mark, the rms mean, the stencil max, the midpoint error.
-    std::vector<double> m_max(edges.size()), m_rms(edges.size()), m_sten(edges.size());
+    // Per chord: the max mark, the rms mean, the midpoint error.
+    std::vector<double> m_max(edges.size()), m_rms(edges.size());
     std::vector<double> m_mid(edges.size());
     for (size_t k = 0; k < edges.size(); ++k) {
         const Vector2d a = pos(edges[k][0]), b = pos(edges[k][1]);
@@ -7600,15 +7181,6 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
             q += 0.5 * (x.norm() - delta) * (x.norm() - delta) * n.dot(x / x.norm());
         }
         m_rms[k] = std::sqrt(std::max(q, 0.));
-        double s = 0.;
-        const OffsetPotential2D& pot = mesh->potential_for_edge(edges[k][0], edges[k][1]);
-        mesh->for_each_edge_sample(a, b, [&](const Vector2d& x, double, double) {
-            const double r = pot.relative_residual(x);
-            REQUIRE(std::isfinite(r));
-            s = std::max(s, (delta * r) * (delta * r));
-        });
-        CHECK(mesh->edge_stencil_max_sq(edges[k]) == s);
-        m_sten[k] = std::sqrt(s);
     }
     std::set<size_t> front;
     for (const auto& e : edges) front.insert(e.begin(), e.end());
@@ -7617,9 +7189,7 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
     double v_max = 0.;
     for (const auto& [v, x] : m_vtx) v_max = std::max(v_max, x);
     const bool vertex_marks = mark == "vertex" || mark == "vertex_edge";
-    const std::vector<double>& chord_measure = mark == "max"   ? m_max
-                                               : mark == "rms" ? m_rms
-                                                               : m_sten;
+    const std::vector<double>& chord_measure = mark == "max" ? m_max : m_rms;
     const double T =
         vertex_marks ? v_max : *std::max_element(chord_measure.begin(), chord_measure.end());
     const double mid_max = *std::max_element(m_mid.begin(), m_mid.end());
@@ -7645,9 +7215,7 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
         std::set<size_t> c;
         if (!vertex_marks) {
             for (size_t k = 0; k < edges.size(); ++k) {
-                const bool over = mark == "stencil" ? !(m_sten[k] * m_sten[k] < fc * fc)
-                                  : mark == "rms"   ? m_rms[k] * m_rms[k] > fc * fc
-                                                    : m_max[k] > fc;
+                const bool over = mark == "rms" ? m_rms[k] * m_rms[k] > fc * fc : m_max[k] > fc;
                 if (over) c.insert(edges[k].begin(), edges[k].end());
             }
             return c;

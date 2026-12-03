@@ -550,16 +550,6 @@ public:
             return m_offset_params.front_conv_frac();
         return front_conv_of(r) / std::max(region_delta(r), 1e-16);
     }
-    /// The factor that puts a relative residual r of face f's piece in the run's units, |d -
-    /// delta| for one entry: delta itself with one entry (`delta`, the run's), front_conv /
-    /// front_conv_frac_of(the face's piece) with several, so that the run's measures in lengths
-    /// (stencil_max_sq_error()) compared against front_conv^2 compare
-    /// each face's r against its own piece's bar.
-    double run_units_scale(const std::array<size_t, 3>& f, const double delta) const
-    {
-        if (m_offset_params.offsets.size() <= 1) return delta;
-        return m_offset_params.front_conv / front_conv_frac_of(place_piece(f.data(), 3));
-    }
     const OffsetPotential3D& potential_for(const size_t vid) const
     {
         if (m_offset_params.offsets.size() > 1) return potential_for_region(place_piece(&vid, 1));
@@ -581,15 +571,6 @@ public:
             return potential_for_region(place_piece(e.data(), 2));
         }
         return potential_for_region(edge_region(va, vb));
-    }
-    /// The field of the face (a, b, c) of the offset surface: potential_for_face()'s, by its
-    /// vertices; the whole complex's with one entry.
-    const OffsetPotential3D& potential_for_face_vids(const size_t a, const size_t b, const size_t c)
-        const
-    {
-        if (m_offset_params.offsets.size() <= 1) return *m_offset_potential;
-        const std::array<size_t, 3> f{{a, b, c}};
-        return potential_for_region(place_piece(f.data(), 3));
     }
     /// The field of the band cell a live offset face belongs to.
     const OffsetPotential3D& potential_for_face(const Tuple& f) const;
@@ -743,14 +724,10 @@ public:
     /// smoothed like any held vertex), TetWild's own rules for the operations and the smoother
     /// (m_tetwild_pass, m_op_rules), mesh_improvement(max_its), everything put back and the band regions
     /// re-derived. Returns the max AMIPS after it. The final pass and
-    /// optimize_construction_pass() both run it; `what` names it in the log. `coarsen` (the final
-    /// pass's): mesh_improvement()'s closing coarsening pass (coarsen_mesh()) runs, if coarsen_pass
-    /// allows it, its collapses kept only where the max AMIPS over the changed cells does not rise
-    /// and the changed faces pass the offset half (collapse_after_connectivity()); one
-    /// [coarsening] line logs it. max_its 0: no iterations and no bare sweeps, the coarsening
-    /// alone -- the "final coarsening" the loop runs when it converges at the final target with
-    /// max AMIPS already under stop_energy (no final pass).
-    double tetwild_pass(const char* what, int max_its, bool coarsen = false);
+    /// optimize_construction_pass() both run it; `what` names it in the log. With coarsen_pass,
+    /// mesh_improvement()'s closing coarsening pass (coarsen_mesh()) runs, its collapses judged by
+    /// collapse_after_connectivity()'s coarsening guard.
+    double tetwild_pass(const char* what, int max_its);
     /**
      * @brief The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the
      * mesh as constructed, before the loop. Called by optimize_offset() after the "construction"
@@ -1797,31 +1774,6 @@ public:
     /// What the settle test compares (settle_refinement_turn()).
     double offset_energy() const;
 
-    /**
-     * @name The offset faces' stencil measures (face_stencil(): stencil_order,
-     * EXPERIMENTAL_stencil_type), read by the coarsening guard (EXPERIMENTAL_coarsen_guard
-     * "no_rise", coarsen_no_rise()) and settle_mark "stencil".
-     * @{
-     */
-    /// W = L / front_conv_frac()^2, L the bounding box diagonal (diag_l): W A_f mean r^2, r =
-    /// (d - delta) / delta, is L (A_f / |S|) sum (d - delta)^2 / front_conv^2, 1 per unit area at
-    /// front_conv off the level set.
-    double surface_term_weight(int piece = -1) const;
-    /// W A_f m_f of triangle (a, b, c), m_f the stencil's mean of r^2 (stencil_face_term()), its
-    /// corners read in ascending vertex order so every reader gets the same number; +inf where a
-    /// stencil point is unmeasurable; 0 without a potential. The coarsening guard's face term.
-    double surface_face_term(size_t a, size_t b, size_t c) const;
-    /// O*: the max over every live offset face's stencil points of (d - delta)^2, a squared
-    /// length; +inf when a point is unmeasurable, 0 without a front or a potential. The coarsening
-    /// guard's log line reads it.
-    double stencil_max_sq_error() const;
-    /// The max over face f's stencil points (face_stencil()) of (d - delta)^2, +inf when a point is
-    /// unmeasurable, 0 without a potential: one face's share of O* (stencil_max_sq_error() is its
-    /// max over the front), and settle_mark "stencil"'s test.
-    double face_stencil_max_sq(const std::array<size_t, 3>& f) const;
-    /// The live offset faces through vid, as sorted vertex triples (for_each_live_offset_face_at()).
-    void live_offset_faces_at(size_t vid, std::vector<std::array<size_t, 3>>& out) const;
-    /** @} */
     /// 1 / front_conv_frac()^2: the factor that turns a squared relative error into a squared
     /// error in units of the tolerance. The scale of face_offset_term() and of the repulsion term.
     double offset_term_weight(const int piece = -1) const
@@ -2700,8 +2652,6 @@ public:
     const char* m_energy_step_group = "";
     bool m_energy_step_first = false;
 
-    /// The exit test's ring measure of every vertex (energy_criterion()), face for face.
-    std::vector<double> front_ring_measures() const;
     /// The engine calls this at the start of local_operations() and after each operation pass
     /// that ran; DEBUG_held_topology hooks the operation passes here. Log-only.
     void update_attributes() override;
@@ -3354,51 +3304,17 @@ public:
     /// demolished the band, and the sizing field cannot refuse a collapse.
     bool optimization_bare_coarsen_passes() const override { return tetwild_rules(); }
 
-    /// EXPERIMENTAL_coarsen_guard "no_rise" (2026-10-28): coarsening judged by
-    /// collapse_after_connectivity()'s no-rise guard, and run only for the final target (see the
-    /// spec). "bar" (the default): face_criterion_rel() <= 1 on the survivor's offset faces.
-    bool coarsen_no_rise() const { return m_offset_params.coarsen_guard == "no_rise"; }
-
     /// Max of the two normalized criteria on this face: AMIPS over stop_energy for the cells it
     /// separates, and on a live offset face the root of face_offset_term() (the face's RMS
     /// relative error over its stencil in units of the bar; +inf if unmeasurable). > 1 means it
-    /// fails at least one. The coarsen-mode collapse accept reads it (EXPERIMENTAL_coarsen_guard
-    /// "bar").
+    /// fails at least one. The coarsening guard reads it on the survivor's front faces
+    /// (collapse_after_connectivity()).
     double face_criterion_rel(const Tuple& f) const;
     /// AMIPS of a cell over stop_energy -- the 3D twin of TriOptimizerMesh::quality_rel().
     double cell_quality_rel(const size_t tid) const;
     /// ... and the worst of the (up to two) cells a face separates.
     double amips_rel_at_face(const Tuple& f) const;
 
-    /// The engine's coarsening region test (the region's max quality_rel() may not rise).
-    /// EXPERIMENTAL_coarsen_guard "no_rise": on a clamped scale, AMIPS over stop_energy but never
-    /// below 1, so every cell under stop_energy reads the same 1. collapse_after_connectivity()'s
-    /// coarsening guard (the max AMIPS over the cells a collapse changes may not rise) decides;
-    /// with no smoothing inside a collapse (coarsen_local_smoothing_passes 0, the default) the
-    /// region's max cannot rise after a collapse the guard keeps, so this test never refuses one.
-    /// "bar": the engine's own. In 3D only the coarsening reads quality_rel().
-    double quality_rel(const size_t tid) const override
-    {
-        if (!coarsen_no_rise()) return TetOptimizerMesh::quality_rel(tid);
-        return std::max(1., std::cbrt(cell_quality(tid)) / m_params.stop_energy);
-    }
-    /// The coarsening guard's refusals in the running TetWild pass (collapse_after_connectivity()):
-    /// the max AMIPS over the changed cells rose; the offset face term over the changed faces rose
-    /// (under settle_mark "stencil": a stencil point of the new faces at or beyond
-    /// front_conv, their max above the removed faces').
-    std::atomic<size_t> m_coarsen_reject_amips{0}, m_coarsen_reject_offset{0};
-    /// The coarsening guard's before-half (collapse_before_vertex(), coarsen_mesh()'s collapses
-    /// only), read back by collapse_after_connectivity(): the largest get_quality() (AMIPS^3) over
-    /// v1's ring, the cells the collapse reshapes or removes; v2's cells outside that ring, which
-    /// it leaves as they are; and the live offset faces through v1 or v2 (sorted vertex triples,
-    /// sorted), every face the collapse can change.
-    struct CoarsenCollapse
-    {
-        double amips3_before = 0.;
-        std::vector<size_t> v2_only;
-        std::vector<std::array<size_t, 3>> faces_before;
-    };
-    mutable wmtk::threading::enumerable_thread_specific<CoarsenCollapse> m_coarsen_collapse;
 
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see

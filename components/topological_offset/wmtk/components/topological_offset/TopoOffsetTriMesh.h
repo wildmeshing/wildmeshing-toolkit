@@ -524,16 +524,6 @@ public:
             return m_offset_params.front_conv_frac();
         return front_conv_of(r) / std::max(region_delta(r), 1e-16);
     }
-    /// The factor that puts a relative residual of chord e's piece in the run's units, |d - delta|
-    /// for one entry: delta itself with one entry (`delta`, the run's), front_conv /
-    /// front_conv_frac_of(the chord's piece) with several, so that a run-wide measure in lengths
-    /// (edge_stencil_max_sq()) compared against front_conv^2 compares each chord's against its
-    /// own piece's bar. 3D's run_units_scale() on a face.
-    double run_units_scale(const std::array<size_t, 2>& e, const double delta) const
-    {
-        if (m_offset_params.offsets.size() <= 1) return delta;
-        return m_offset_params.front_conv / front_conv_frac_of(place_piece(e.data(), 2));
-    }
 
     /**
      * @brief One containment envelope per input tag, ambient included. Both phases.
@@ -2049,8 +2039,6 @@ public:
     static constexpr int kGradBins = 22;
     std::array<std::atomic<size_t>, kGradBins> m_front_grad_abs{}, m_front_grad_rel{};
 
-    /// The exit test's ring measure of every vertex (energy_criterion()), chord for chord.
-    std::vector<double> front_ring_measures() const;
     /// The engine calls this at the start of local_operations() and after each operation pass
     /// that ran; DEBUG_held_topology hooks the operation passes here. Log-only.
     void update_attributes() override;
@@ -2901,16 +2889,8 @@ public:
      *   - "vertex_edge": "vertex", and both ends of a chord whose ends are within front_conv and
      *     whose midpoint is not are halved, not holding the exit. 3D tests the edges of its front
      *     faces; 2D's front edges are its chords.
-     *   - "stencil": a point of f's stencil (for_each_edge_sample()) at or beyond front_conv, or
-     *     unmeasurable (edge_stencil_max_sq()). 3D reads its interior face stencil
-     *     (EXPERIMENTAL_stencil_type); 2D's chord stencil holds the ends.
      */
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
-    /// The max over front chord e's stencil points (for_each_edge_sample()) of (d - delta)^2, as
-    /// (delta r)^2, r the field's relative_residual() on e's piece (potential_for_edge()); +inf
-    /// when a point is unmeasurable, 0 without a potential. settle_mark "stencil"'s
-    /// test; 3D's face_stencil_max_sq().
-    double edge_stencil_max_sq(const std::array<size_t, 2>& e) const;
 
     /// The energy criterion as measured when the loop converged; the final pass runs after
     /// it and the verdict must not be re-measured on that mesh.

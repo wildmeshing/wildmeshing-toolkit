@@ -1180,25 +1180,4 @@ const std::vector<std::array<double, 3>>& fem_face_stencil(int order);
  */
 const std::vector<double>& fem_face_stencil_weights(int order);
 
-/**
- * @brief The face term of triangle (a, b, c) on its stencil:
- *
- *     weight * A * m,   A = |(b - a) x (c - a)| / 2,
- *     m = (1 / |S|) sum over the stencil points q_k = w_k0 a + w_k1 b + w_k2 c of r(q_k)^2,
- *
- * r = (d - delta) / delta the potential's relative_residual(), the stencil interior_face_stencil(),
- * fem_face_stencil() or the subdivision lattice. With `point_weights` (not null; the points' area
- * weights in the stencil's order, fem_face_stencil_weights()) m = sum_k point_weights[k] r_k^2.
- * +inf where a sample is not finite; 0 for an empty stencil. TopoOffsetTetMesh::surface_face_term()
- * reads it.
- */
-double stencil_face_term(
-    const OffsetPotential3D& pot,
-    const std::vector<std::array<double, 3>>& stencil,
-    const std::vector<double>* point_weights,
-    double weight,
-    const Eigen::Vector3d& a,
-    const Eigen::Vector3d& b,
-    const Eigen::Vector3d& c);
-
 } // namespace wmtk::components::topological_offset

@@ -4123,7 +4123,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //   signed_error          r: negative inside the level set, positive beyond it.
     //   distance_over_target  1 + r = d / target_distance.
     //   sq_error              (d - target_distance)^2, a squared length: its max over the file is
-    //                         O* (stencil_max_sq_error()).
+    //                         the front's worst stencil-point error, squared.
     //   face                  the point's face, its index in offset_surface_faces().
     //   point                 its index in the face's stencil.
     // Written only under DEBUG_stencil; not without an offset potential or with no offset face.
@@ -4163,7 +4163,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                         fr.S_cells(i, 0) = i;
                         fr.s_face[i] = double(f);
                         fr.s_point[i] = double(k);
-                        // stencil_max_sq_error()'s own expression, so sq_error's max is O* exactly
+                        // (d - delta)^2 as (delta r)^2, r the field's relative residual
                         const double r = m_offset_potential->relative_residual(q);
                         if (!std::isfinite(r)) continue;
                         const double sq = (target * r) * (target * r);

@@ -1657,31 +1657,6 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
         }
         std::sort(cv.v2_only.begin(), cv.v2_only.end());
     }
-    // THE COARSENING GUARD's before-half (CoarsenCollapse; the rule in
-    // collapse_after_connectivity()): the max AMIPS over v1's ring and the offset faces through
-    // v1 or v2, as they are now.
-    if (m_coarsen_mode && coarsen_no_rise()) {
-        CoarsenCollapse& cc = m_coarsen_collapse.local();
-        std::vector<size_t> ring1 = get_one_ring_tids_for_vertex(v1_id);
-        cc.amips3_before = 0.;
-        for (const size_t tid : ring1) {
-            cc.amips3_before = std::max(cc.amips3_before, get_quality(tuple_from_tet(tid)));
-        }
-        std::sort(ring1.begin(), ring1.end());
-        cc.v2_only.clear();
-        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
-            if (!std::binary_search(ring1.begin(), ring1.end(), tid)) cc.v2_only.push_back(tid);
-        }
-        std::sort(cc.v2_only.begin(), cc.v2_only.end());
-        cc.faces_before.clear();
-        if (m_offset_potential) {
-            std::vector<std::array<size_t, 3>> f2;
-            live_offset_faces_at(v1_id, cc.faces_before);
-            live_offset_faces_at(v2_id, f2);
-            cc.faces_before.insert(cc.faces_before.end(), f2.begin(), f2.end());
-            wmtk::vector_unique(cc.faces_before);
-        }
-    }
     // Diagnostic: the flattest cell this collapse is about to reshape, read back by
     // record_flatness() in collapse_after_vertex().
     {
@@ -1726,13 +1701,8 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
 
     // The front is always length-limited, whatever the pass says: it deliberately has no
     // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    // Except in coarsening under EXPERIMENTAL_coarsen_guard "no_rise" (the final TetWild pass,
-    // since 2026-10-28): the front is held in its envelope there, and
-    // collapse_after_connectivity() holds the faces a collapse changes to the offset error (its
-    // face term, or its stencil points under settle_mark "stencil"). The bare
-    // coarsening sweeps (no length gate, no such guard) still leave the front alone.
-    if (!m_collapse_limit_length && !(m_coarsen_mode && coarsen_no_rise()) &&
-        VE[v1_id].m_is_on_offset) {
+    // The coarsening sweeps (no length gate) never remove a front vertex.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
         return collapse_reject(CollapseReject::app_front_unlimited);
     }
 
@@ -1795,10 +1765,11 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
             return false;
         }
     }
-    // EXPERIMENTAL_coarsen_guard "bar" (the default): coarsening keeps an absolute bar besides,
-    // because it runs after the loop and trades elements for nothing but the promise that the
-    // result is still good. As in 2D.
-    if (m_coarsen_mode && !coarsen_no_rise() && m_offset_potential) {
+    // THE COARSENING GUARD: coarsening keeps an absolute bar, because it runs after the loop and
+    // trades elements for nothing but the promise that the result is still good. Every front face
+    // through the survivor needs its two cells under stop_energy and its stencil's RMS error
+    // within front_conv (face_criterion_rel() <= 1). As in 2D.
+    if (m_coarsen_mode && m_offset_potential) {
         double after = 0.;
         for (const Tuple& f : offset_surface_faces_live_at(v2_id)) {
             after = std::max(after, face_criterion_rel(f));
@@ -1806,77 +1777,6 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
         if (after > 1.0) {
             ++iter_cnt_collapse_offset_reject;
             return false;
-        }
-    }
-    // EXPERIMENTAL_coarsen_guard "no_rise": THE COARSENING GUARD (coarsen_mesh()'s collapses;
-    // Spencer, 2026-10-28: "refuses any
-    // collapse that increases max amips in the before / after sets, or increases the offset error
-    // integral across the before / after faces on the front ... amips should reject if the max
-    // increases, offset error should reject if its sum increases"). A collapse moves no vertex,
-    // and coarsen_local_smoothing_passes is 0 by default, so what it changed is exact:
-    //   AMIPS: the max of get_quality() (AMIPS^3, the same order as AMIPS) over the cells it
-    //     reshaped -- the survivor's ring less v2's untouched cells -- may not exceed the max over
-    //     v1's old ring (the cells it reshaped or removed). A tie passes.
-    //   offset, over the offset faces through the survivor that were not there before (after)
-    //     and the faces through v1 or v2 before that are gone now (before); a face in both lists
-    //     has the same corners at the same places and drops out of both sides; an unmeasurable
-    //     face after (+inf) refuses:
-    //     - settle_mark "stencil" (Spencer, 2026-10-28: "the max squared error across
-    //       stencil points does not increase to above front_conv^2 ... so long as all stencil
-    //       points are still under the tol, the collapse is fine"): the max over the after faces'
-    //       stencil points of (d - delta)^2 (face_stencil_max_sq()) is under front_conv^2, or no
-    //       larger than that max over the before faces. The exit tolerance of that mode, kept.
-    //     - otherwise: the face term (surface_face_term(), W A_f sum_k mu_k r_k^2, the stencil's
-    //       integral of (d - delta)^2 up to the constant W) summed over the after faces may not
-    //       exceed the sum over the before faces. A tie passes.
-    // No AMIPS threshold: a collapse may leave a cell over stop_energy provided the max over the
-    // cells it changed does not rise.
-    if (m_coarsen_mode && coarsen_no_rise()) {
-        const CoarsenCollapse& cc = m_coarsen_collapse.local();
-        double amips3_after = 0.;
-        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
-            if (std::binary_search(cc.v2_only.begin(), cc.v2_only.end(), tid)) continue;
-            amips3_after = std::max(amips3_after, get_quality(tuple_from_tet(tid)));
-        }
-        if (!(amips3_after <= cc.amips3_before)) {
-            ++m_coarsen_reject_amips;
-            return false;
-        }
-        if (m_offset_potential) {
-            std::vector<std::array<size_t, 3>> after;
-            live_offset_faces_at(v2_id, after);
-            wmtk::vector_unique(after);
-            const auto& before = cc.faces_before;
-            const bool stencil_max = m_offset_params.settle_mark == "stencil";
-            // A sum of face terms, or under "stencil" a max of face_stencil_max_sq().
-            const auto face_value = [&](const std::array<size_t, 3>& f) {
-                return stencil_max ? face_stencil_max_sq(f) : surface_face_term(f[0], f[1], f[2]);
-            };
-            const auto fold = [stencil_max](double& acc, const double x) {
-                acc = stencil_max ? std::max(acc, x) : acc + x;
-            };
-            double s_before = 0., s_after = 0.;
-            size_t i = 0, j = 0;
-            while (i < before.size() || j < after.size()) {
-                if (j == after.size() || (i < before.size() && before[i] < after[j])) {
-                    fold(s_before, face_value(before[i]));
-                    ++i;
-                } else if (i == before.size() || after[j] < before[i]) {
-                    fold(s_after, face_value(after[j]));
-                    ++j;
-                } else {
-                    ++i;
-                    ++j;
-                }
-            }
-            const double fc2 = m_offset_params.front_conv * m_offset_params.front_conv;
-            const bool offset_ok =
-                stencil_max ? s_after < fc2 || s_after <= s_before : s_after <= s_before;
-            if (!std::isfinite(s_after) || !offset_ok) {
-                ++iter_cnt_collapse_offset_reject;
-                ++m_coarsen_reject_offset;
-                return false;
-            }
         }
     }
     return true;
@@ -2614,36 +2514,6 @@ void TopoOffsetTetMesh::audit_surface_containment(const std::string& when) const
         n_held,
         n_tracked);
     show(bad, "OUT BY", "");
-}
-
-std::vector<double> TopoOffsetTetMesh::front_ring_measures() const
-{
-    // energy_criterion()'s ring measure, face for face: one face_offset_term() per offset face
-    // with three front corners, added to each corner; an unmeasurable face leaves its corners
-    // without a ring measure.
-    const auto front = [&](const size_t vid) {
-        return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
-    };
-    std::vector<double> sum(vert_capacity(), 0.);
-    std::vector<size_t> n(vert_capacity(), 0);
-    std::vector<char> bad(vert_capacity(), 0);
-    for (const auto& f : offset_surface_faces()) {
-        if (!front(f[0]) || !front(f[1]) || !front(f[2])) continue;
-        const double term = face_offset_term(f[0], f[1], f[2]);
-        for (const size_t u : f) {
-            if (term < 0.) {
-                bad[u] = 1;
-            } else {
-                sum[u] += term;
-                ++n[u];
-            }
-        }
-    }
-    std::vector<double> r(vert_capacity(), std::numeric_limits<double>::quiet_NaN());
-    for (size_t v = 0; v < vert_capacity(); ++v) {
-        if (!bad[v] && n[v] > 0) r[v] = std::sqrt(sum[v] / double(n[v]));
-    }
-    return r;
 }
 
 void TopoOffsetTetMesh::update_attributes()
@@ -4046,9 +3916,6 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     const bool rms_mode = m_offset_params.settle_mark == "rms";
     const bool edge_mode = m_offset_params.settle_mark == "vertex_edge";
     const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode;
-    const bool stencil_mode = m_offset_params.settle_mark == "stencil";
-    size_t n_over_stencil = 0;
-    double max_stencil = 0.;
     size_t n_front_edges = 0, n_edge_over = 0, n_edge_floor = 0;
     double max_edge = 0.;
     if (settled) {
@@ -4078,7 +3945,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             const double inside =
                 delta_f - min_triangle_distance(env_f, m_input_complex_pad, p[0], p[1], p[2]);
             const double outside =
-                (m_band_exact && !rms_mode && !vertex_mode && !stencil_mode
+                (m_band_exact && !rms_mode && !vertex_mode
                      ? band_exact_for(piece_f)->max_distance(p)
                      : min_max_corner_distance(env_f, m_input_complex_pad, p.data(), 3)) -
                 delta_f;
@@ -4110,17 +3977,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             max_rms = std::max(max_rms, std::sqrt(std::max(q, 0.)) / eps_f);
             n_over_max += over_max;
             n_over_rms += over_rms;
-            // settle_mark "stencil": a point of f's stencil (face_stencil()) at or
-            // beyond front_conv, (d - delta)^2 >= front_conv^2, or unmeasurable -- f's share of
-            // O*, so no face is marked exactly when O* < front_conv^2.
-            bool over_stencil = false;
-            if (stencil_mode) {
-                const double m = face_stencil_max_sq(f);
-                max_stencil = std::max(max_stencil, std::sqrt(m) / eps);
-                over_stencil = !(m < eps * eps);
-                n_over_stencil += over_stencil;
-            }
-            if (vertex_mode || !(stencil_mode ? over_stencil : rms_mode ? over_rms : over_max)) {
+            if (vertex_mode || !(rms_mode ? over_rms : over_max)) {
                 continue;
             }
             ++n_marked;
@@ -4212,7 +4069,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
         settled ? fmt::format(
                       " | marked {} {} of {} by the {} test (max test: {} faces over, max "
                       "inside {:.4} bars, max outside {:.4} bars; rms test: {} faces over, max "
-                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars{}), {}, {} "
+                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars), {}, {} "
                       "marked {} at the sizing floor {:.4g}{}",
                       n_marked,
                       vertex_mode ? "vertices" : "faces",
@@ -4226,11 +4083,6 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
                       max_rms,
                       n_over_vertex,
                       max_vertex,
-                      stencil_mode ? fmt::format(
-                                         "; stencil test: {} faces over, max {:.4} bars",
-                                         n_over_stencil,
-                                         max_stencil)
-                                   : std::string(),
                       refine_now  ? fmt::format("halved {} vertices", n_halved)
                       : turn == 0 ? std::string("no halving (the exit test at entry)")
                                   : std::string("no halving (this loop does not refine)"),
@@ -4750,84 +4602,6 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
     // See for_each_live_offset_face_at(): any face at all.
     return for_each_live_offset_face_at(vid, [](const std::array<size_t, 3>&, size_t) {
         return true;
-    });
-}
-
-// ---------------------------------------------------------------------------------------------
-// The offset faces' stencil measures: the face term and the stencil max (see the declarations)
-// ---------------------------------------------------------------------------------------------
-
-double TopoOffsetTetMesh::surface_term_weight(const int piece) const
-{
-    // L / front_conv_frac()^2, L the bounding box diagonal: L int (d - delta)^2 / front_conv^2 dS
-    // over a face, 1 per unit area at front_conv off the level set.
-    const double f = front_conv_frac_of(piece);
-    return m_offset_params.diag_l / (f * f);
-}
-
-double TopoOffsetTetMesh::surface_face_term(const size_t a, const size_t b, const size_t c) const
-{
-    if (!m_offset_potential) return 0.;
-    std::array<size_t, 3> v{{a, b, c}};
-    std::sort(v.begin(), v.end());
-    const auto& VA = std::as_const(m_vertex_attribute);
-    const int piece = m_offset_params.offsets.size() > 1 ? place_piece(v.data(), 3) : -1;
-    return stencil_face_term(
-        potential_for_face_vids(v[0], v[1], v[2]),
-        face_stencil(),
-        face_stencil_weights(),
-        surface_term_weight(piece),
-        VA[v[0]].m_posf,
-        VA[v[1]].m_posf,
-        VA[v[2]].m_posf);
-}
-
-double TopoOffsetTetMesh::stencil_max_sq_error() const
-{
-    // See the declaration. (d - delta)^2 = (delta r)^2, r the potential's relative_residual() =
-    // (d - delta) / delta, delta the running loop's target_distance (the field's own level,
-    // target_level(), is 1: the euclidean field's value is d / delta). Per face on the mesh's
-    // threads, the max taken over the faces afterwards (a max does not depend on the order).
-    if (!m_offset_potential) return 0.;
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) e[k] = face_stencil_max_sq(faces[k]);
-    });
-    double o = 0.;
-    for (const double x : e) o = std::max(o, x);
-    return o;
-}
-
-double TopoOffsetTetMesh::face_stencil_max_sq(const std::array<size_t, 3>& f) const
-{
-    if (!m_offset_potential) return 0.;
-    const double delta = m_offset_params.target_distance;
-    const auto& VA = std::as_const(m_vertex_attribute);
-    const Vector3d& p0 = VA[f[0]].m_posf;
-    const Vector3d& p1 = VA[f[1]].m_posf;
-    const Vector3d& p2 = VA[f[2]].m_posf;
-    // Several entries of offsets: r on the face's piece's field, in the run's units
-    // (run_units_scale()).
-    const OffsetPotential3D& pot = potential_for_face_vids(f[0], f[1], f[2]);
-    const double scale = run_units_scale(f, delta);
-    double m = 0.;
-    for (const auto& w : face_stencil()) {
-        const double r = pot.relative_residual(w[0] * p0 + w[1] * p1 + w[2] * p2);
-        if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
-        m = std::max(m, (scale * r) * (scale * r));
-    }
-    return m;
-}
-
-void TopoOffsetTetMesh::live_offset_faces_at(
-    const size_t vid,
-    std::vector<std::array<size_t, 3>>& out) const
-{
-    out.clear();
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, size_t) {
-        out.push_back(f);
-        return false;
     });
 }
 
@@ -8604,7 +8378,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
                 amips,
                 m_params.stop_energy);
             m_round = turns + 1;
-            const double final_amips = tetwild_pass("final pass", a_iters, true);
+            const double final_amips = tetwild_pass("final pass", a_iters);
             m_quality_max_amips = final_amips;
             m_quality_converged = final_amips < m_params.stop_energy;
             logger().log(
@@ -8617,29 +8391,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
             // this mesh.
             if (m_offset_params.debug_output && !remote_frames()) {
                 write_optimization_debug_output(fmt::format("end_{}F", turns + 1));
-            }
-        } else if (m_params.coarsen_pass && coarsen_no_rise()) {
-            // No final pass is needed, and the coarsening runs anyway under
-            // EXPERIMENTAL_coarsen_guard "no_rise" (Spencer, 2026-10-28: "coarsening happens
-            // regardless of whether the final tetwild pass is done"): the final pass's setup
-            // and guard, coarsen_mesh() alone.
-            logger().info(
-                "======== final coarsening, the front held in its envelope (no final pass: "
-                "max AMIPS {:.6g} < stop_energy {}) ========",
-                amips,
-                m_params.stop_energy);
-            m_round = turns + 1;
-            const double after = tetwild_pass("final coarsening", 0, true);
-            m_quality_max_amips = after;
-            m_quality_converged = after < m_params.stop_energy;
-            logger().log(
-                m_quality_converged ? spdlog::level::info : spdlog::level::warn,
-                "\t[final coarsening] max element quality {:.4} (stop {:.4}) -> {}",
-                after,
-                optimization_stop_metric(),
-                m_quality_converged ? "ok" : "OVER: the run does not converge");
-            if (m_offset_params.debug_output && !remote_frames()) {
-                write_optimization_debug_output(fmt::format("end_{}C", turns + 1));
             }
         }
     };
@@ -8810,7 +8561,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
     return false;
 }
 
-double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, const bool coarsen)
+double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its)
 {
     // The final envelopes -- the front's envelope (build_final_envelopes()); every other tracked
     // surface stays in the loop's envelopes, where build_envelopes() captured it. TetWild's own
@@ -8826,48 +8577,10 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, cons
     if (remote_frames()) {
         write_debug_frame(fmt::format("{}r{}F_start", m_frame_prefix, m_round));
     }
-    // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs where coarsen_pass
-    // allows it: under EXPERIMENTAL_coarsen_guard "bar" (the default) at the end of every TetWild
-    // pass; under "no_rise" only where the caller asks for it -- the final pass, or the final
-    // coarsening -- the construction pass never coarsening. Its collapses are judged by
-    // collapse_after_connectivity()'s coarsening guard.
-    const bool no_rise = coarsen_no_rise();
-    const bool coarsen_was = m_params.coarsen_pass;
-    if (no_rise) m_params.coarsen_pass = coarsen && coarsen_was;
-    m_coarsen_reject_amips = 0;
-    m_coarsen_reject_offset = 0;
-    const double o_star_before = no_rise && m_params.coarsen_pass ? stencil_max_sq_error() : 0.;
-    if (max_its > 0 || !no_rise) {
-        mesh_improvement(max_its);
-    } else {
-        // No iterations (the loop converged under stop_energy, so there is no final pass): the
-        // coarsening alone, on the vertex partition mesh_improvement() would have computed first.
-        compute_vertex_partition_morton();
-        coarsen_mesh();
-    }
-    if (no_rise && m_params.coarsen_pass) {
-        const double o_star = stencil_max_sq_error();
-        const double fc = m_offset_params.front_conv;
-        const auto bars = [fc](const double o) { return fc > 0. ? std::sqrt(o) / fc : 0.; };
-        logger().info(
-            "\t[coarsening] {}: {} collapses accepted | refused {} for raising the max AMIPS of "
-            "the cells they change, {} for {} | max stencil-point |d - delta| at the pass's "
-            "start {:.4g}, after {:.4g} ({:.4g} -> {:.4g} bars, front_conv {:.6g})",
-            what,
-            m_coarsen_stats.accepted,
-            m_coarsen_reject_amips.load(),
-            m_coarsen_reject_offset.load(),
-            m_offset_params.settle_mark == "stencil"
-                ? "a stencil point of the faces they make at or beyond front_conv, above the max "
-                  "of the faces they remove (settle_mark \"stencil\")"
-                : "raising the offset face term of the faces they change",
-            std::sqrt(o_star_before),
-            std::sqrt(o_star),
-            bars(o_star_before),
-            bars(o_star),
-            fc);
-    }
-    m_params.coarsen_pass = coarsen_was;
+    // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs with coarsen_pass, at
+    // the end of every TetWild pass; collapse_after_connectivity()'s coarsening guard judges its
+    // collapses.
+    mesh_improvement(max_its);
     logger().info(
         "\t[split order] {}: waited {} | committed off the longest edge {}",
         what,

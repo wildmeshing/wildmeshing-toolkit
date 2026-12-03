@@ -1370,36 +1370,6 @@ double TopoOffsetTriMesh::front_vertex_normal_gradient(const size_t vid) const
     return g.norm();
 }
 
-std::vector<double> TopoOffsetTriMesh::front_ring_measures() const
-{
-    // energy_criterion()'s ring measure, chord for chord: one edge_offset_term() per front chord
-    // with two front ends, added to each end; an unmeasurable chord leaves its ends without a
-    // ring measure. As in 3D.
-    const auto front = [&](const size_t vid) {
-        return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
-    };
-    std::vector<double> sum(vert_capacity(), 0.);
-    std::vector<size_t> n(vert_capacity(), 0);
-    std::vector<char> bad(vert_capacity(), 0);
-    for (const auto& e : offset_surface_edges()) {
-        if (!front(e[0]) || !front(e[1])) continue;
-        const double term = edge_offset_term(e[0], e[1]);
-        for (const size_t u : e) {
-            if (term < 0.) {
-                bad[u] = 1;
-            } else {
-                sum[u] += term;
-                ++n[u];
-            }
-        }
-    }
-    std::vector<double> r(vert_capacity(), std::numeric_limits<double>::quiet_NaN());
-    for (size_t v = 0; v < vert_capacity(); ++v) {
-        if (!bad[v] && n[v] > 0) r[v] = std::sqrt(sum[v] / double(n[v]));
-    }
-    return r;
-}
-
 void TopoOffsetTriMesh::update_attributes()
 {
     TriOptimizerMesh::update_attributes();
@@ -3470,31 +3440,6 @@ size_t TopoOffsetTriMesh::refine_front_by_halving(const std::vector<size_t>& ver
     return changed.size();
 }
 
-double TopoOffsetTriMesh::edge_stencil_max_sq(const std::array<size_t, 2>& e) const
-{
-    // See the declaration. (d - delta)^2 = (delta r)^2, r the potential's relative_residual() =
-    // (d - delta) / delta. Several entries of offsets: r on the chord's piece's field, in the
-    // run's units (run_units_scale()). As in 3D.
-    if (!m_offset_potential) return 0.;
-    const double delta = run_units_scale(e, m_offset_params.target_distance);
-    const OffsetPotential2D& pot = potential_for_edge(e[0], e[1]);
-    double m = 0.;
-    bool unmeasurable = false;
-    for_each_edge_sample(
-        m_vertex_attribute[e[0]].m_posf,
-        m_vertex_attribute[e[1]].m_posf,
-        [&](const Vector2d& q, double, double) {
-            if (unmeasurable) return;
-            const double r = pot.relative_residual(q);
-            if (!std::isfinite(r)) {
-                unmeasurable = true;
-                return;
-            }
-            m = std::max(m, (delta * r) * (delta * r));
-        });
-    return unmeasurable ? std::numeric_limits<double>::infinity() : m;
-}
-
 bool TopoOffsetTriMesh::settle_refinement_turn(
     const int turn,
     double& e_prev,
@@ -3536,9 +3481,6 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     const bool rms_mode = m_offset_params.settle_mark == "rms";
     const bool edge_mode = m_offset_params.settle_mark == "vertex_edge";
     const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode;
-    const bool stencil_mode = m_offset_params.settle_mark == "stencil";
-    size_t n_over_stencil = 0;
-    double max_stencil = 0.;
     size_t n_edge_over = 0, n_edge_floor = 0;
     double max_edge = 0.;
     if (settled) {
@@ -3546,8 +3488,8 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
         // over f of d, exact (ExactBandIntegral2D::min_distance()); outside_f = max over f of d,
         // minus delta, exact up to rounding (ExactBandIntegral2D::max_distance(): f cut by the
         // input's nearest-feature regions, the max at a piece's end; an upper bound only on
-        // rule-(a) pieces). A chord with either over eps has its ends halved. settle_mark "rms",
-        // "vertex" and "stencil" only log outside_f and keep the former bound (distance_bound()).
+        // rule-(a) pieces). A chord with either over eps has its ends halved. settle_mark "rms" and
+        // "vertex" only log outside_f and keep the former bound (distance_bound()).
         // Each test at its place's own target distance and bar (region_delta(), front_conv_of()):
         // with one entry, the run's.
         std::vector<size_t> corners;
@@ -3560,8 +3502,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                 {m_vertex_attribute[f[0]].m_posf, m_vertex_attribute[f[1]].m_posf}};
             const double inside = delta_f - eb_f.min_distance(p);
             const double outside =
-                (!rms_mode && !vertex_mode && !stencil_mode ? eb_f.max_distance(p)
-                                                            : eb_f.distance_bound(p)) -
+                (!rms_mode && !vertex_mode ? eb_f.max_distance(p) : eb_f.distance_bound(p)) -
                 delta_f;
             max_inside = std::max(max_inside, inside / eps_f);
             max_outside = std::max(max_outside, outside / eps_f);
@@ -3585,16 +3526,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             max_rms = std::max(max_rms, std::sqrt(std::max(q, 0.)) / eps_f);
             n_over_max += over_max;
             n_over_rms += over_rms;
-            // settle_mark "stencil": a point of f's stencil at or beyond front_conv,
-            // (d - delta)^2 >= front_conv^2, or unmeasurable.
-            bool over_stencil = false;
-            if (stencil_mode) {
-                const double m = edge_stencil_max_sq(f);
-                max_stencil = std::max(max_stencil, std::sqrt(m) / eps);
-                over_stencil = !(m < eps * eps);
-                n_over_stencil += over_stencil;
-            }
-            if (vertex_mode || !(stencil_mode ? over_stencil : rms_mode ? over_rms : over_max)) {
+            if (vertex_mode || !(rms_mode ? over_rms : over_max)) {
                 continue;
             }
             ++n_marked;
@@ -3673,7 +3605,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
         settled ? fmt::format(
                       " | marked {} {} of {} by the {} test (max test: {} chords over, max "
                       "inside {:.4} bars, max outside {:.4} bars; rms test: {} chords over, max "
-                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars{}), {}, {} "
+                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars), {}, {} "
                       "marked {} at the sizing floor {:.4g}{}",
                       n_marked,
                       vertex_mode ? "vertices" : "chords",
@@ -3687,11 +3619,6 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                       max_rms,
                       n_over_vertex,
                       max_vertex,
-                      stencil_mode ? fmt::format(
-                                         "; stencil test: {} chords over, max {:.4} bars",
-                                         n_over_stencil,
-                                         max_stencil)
-                                   : std::string(),
                       refine_now  ? fmt::format("halved {} vertices", n_halved)
                       : turn == 0 ? std::string("no halving (the exit test at entry)")
                                   : std::string("no halving (this loop does not refine)"),

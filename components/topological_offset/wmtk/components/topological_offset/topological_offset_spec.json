@@ -62,7 +62,6 @@
       "coarsen_global_smoothing_passes",
       "coarsen_smooth_ring",
       "coarsen_local_smoothing_passes",
-      "EXPERIMENTAL_coarsen_guard",
       "stuck_refine_stall_eps",
       "stuck_refine_cooldown",
       "stuck_refine_num_worst",
@@ -312,11 +311,10 @@
       "max",
       "rms",
       "vertex",
-      "vertex_edge",
-      "stencil"
+      "vertex_edge"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. stencil: a face with any stencil point front_conv or more off."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar."
   },
   {
     "pointer": "/remesh_pass_after_growth",
@@ -438,7 +436,7 @@
     "pointer": "/coarsen_pass",
     "type": "bool",
     "default": false,
-    "doc": "At the end of each remesh pass, collapse edges while every element stays under stop_energy and every front face within front_conv (3D: see EXPERIMENTAL_coarsen_guard). Off by default: it can dominate the run time."
+    "doc": "At the end of each remesh pass, collapse edges where every front face through the surviving vertex keeps its cells under stop_energy and its stencil's RMS error within front_conv, and the worst element nearby gets no worse. Never removes a front vertex. Off by default: it can dominate the run time."
   },
   {
     "pointer": "/coarsen_unbounded",
@@ -469,16 +467,6 @@
     "type": "int",
     "default": 0,
     "doc": "Smoothing sweeps over a candidate collapse's ring before it is judged; 0 = none (slow above 0). Read with coarsen_pass true."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_coarsen_guard",
-    "type": "string",
-    "options": [
-      "bar",
-      "no_rise"
-    ],
-    "default": "bar",
-    "doc": "3D, read only with coarsen_pass true (refused otherwise). What judges a coarsening collapse. bar (default): every element under stop_energy and every front face within front_conv after it, at the end of every remesh pass. no_rise: the max AMIPS may not rise and the front's error may not grow, run once after the loop converges."
   },
   {
     "pointer": "/stuck_refine_stall_eps",
@@ -626,7 +614,7 @@
     "pointer": "/remesh_pass_post_optim",
     "type": "bool",
     "default": true,
-    "doc": "After the loop converges, run the final remesh pass, when max AMIPS is at or over stop_energy. 3D holds the front within envelope_size; 2D freezes it. false: no final pass, and the quality verdict is the loop's. EXPERIMENTAL_coarsen_guard \"no_rise\"'s coarsening runs either way."
+    "doc": "After the loop converges, run the final remesh pass, when max AMIPS is at or over stop_energy. 3D holds the front within envelope_size; 2D freezes it. false: no final pass, and the quality verdict is the loop's."
   },
   {
     "pointer": "/keep_protected_crossings",
