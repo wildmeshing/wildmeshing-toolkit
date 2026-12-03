@@ -313,6 +313,17 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
     std::string settle_mark = "vertex_edge";
+    /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
+    /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.
+    std::string settle_exit_test(const std::string& element) const
+    {
+        if (settle_mark == "max") {
+            return "every point of every front " + element + " within front_conv of the level set";
+        }
+        if (settle_mark == "rms")
+            return "every front " + element + "'s RMS error within front_conv";
+        return "every front vertex within front_conv of the level set";
+    }
     std::string output_path; // no extension
     bool save_vtu;
 

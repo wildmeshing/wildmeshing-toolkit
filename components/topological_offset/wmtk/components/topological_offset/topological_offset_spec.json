@@ -232,7 +232,7 @@
     "pointer": "/front_conv",
     "type": "float",
     "default": -1.0,
-    "doc": "The convergence tolerance: how far the front may be from the target distance, in mesh units. <= 0: use front_conv_rel. Must not exceed target_distance; with offsets of different distances give front_conv_rel instead."
+    "doc": "The convergence tolerance, in mesh units: the loop exits once settle_mark's test holds the front within it (by default every front vertex within front_conv of the target distance; points between vertices are not held to it). <= 0: use front_conv_rel. Must not exceed target_distance; with offsets of different distances give front_conv_rel instead."
   },
   {
     "pointer": "/front_conv_rel",

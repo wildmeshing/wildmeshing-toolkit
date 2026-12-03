@@ -8948,7 +8948,9 @@ TEST_CASE("remesh-pass-before-growth-2d", "[offset][2d]")
     // remesh_pass_before_growth in 2D, inside label_growth() as in 3D: on the settle fixture the
     // march traced p's front to 0.125, short of its target 0.3, so the pass runs, at stop_energy
     // 2.01; with the traced distance set to the target (a march that reached it) it is not run.
-    // Off (the default) it never runs.
+    // Off (the default) it never runs. Under perform_sanity_checks, so the membership check after
+    // the pass (check_offset_membership(), which throws on a mismatch) compares the front's flags
+    // the operations kept with the labels.
     for (const bool reached : {true, false}) {
         for (const bool on : {true, false}) {
             INFO("reached " << reached << ", remesh_pass_before_growth " << on);
@@ -8957,6 +8959,7 @@ TEST_CASE("remesh-pass-before-growth-2d", "[offset][2d]")
             mesh->m_offset_params.remesh_pass_before_growth = on;
             mesh->m_offset_params.max_iterations = 3;
             mesh->m_params.stop_energy = 2.01;
+            mesh->m_params.perform_sanity_checks = true;
             REQUIRE(mesh->m_construction_distances.size() == 1);
             REQUIRE(mesh->m_construction_distances[0] < mesh->offset_target(0));
             if (reached) {

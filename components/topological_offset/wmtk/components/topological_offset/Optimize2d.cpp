@@ -6257,7 +6257,10 @@ void TopoOffsetTriMesh::label_growth()
     // remesh_pass_before_growth_envelope says. Not run when the march already traced every entry
     // to its target_distance: growth has nothing to carry, and half the traced distance would let
     // the pass push the front up to half the target beyond the level set, where growth, which
-    // only advances, cannot bring it back. As in 3D.
+    // only advances, cannot bring it back. The pass redoes the loop's setup on what it left (a
+    // compact mesh, the band regions); the operations keep the front's flags and classes, which
+    // prepare_front() set once above, and the sanity check after the pass compares them with the
+    // labels. As in 3D.
     if (m_offset_params.remesh_pass_before_growth) {
         bool reached = !m_construction_distances.empty();
         for (size_t k = 0; k < m_construction_distances.size(); ++k)
@@ -6269,7 +6272,9 @@ void TopoOffsetTriMesh::label_growth()
         } else {
             m_remesh_pass_before_growth_ran =
                 optimize_construction_pass(m_offset_params.remesh_pass_before_growth_envelope);
-            prepare_front();
+            if (m_remesh_pass_before_growth_ran) {
+                check_offset_membership("remesh pass before growth");
+            }
         }
     }
     // Round 0 flips; every later round splits, then flips, so the flips take in the pieces its
@@ -6727,22 +6732,24 @@ bool TopoOffsetTriMesh::optimize_offset_loop()
     // computed for the turn line only. settle_e_prev is the offset energy at the end of the
     // previous turn, for turn 1 before its first group. As in 3D.
     double settle_e_prev = 0.;
-    // The turn line: max AMIPS, the exit test's measure and the diagnostics, at the end of every
-    // turn and for the exit test at entry (turn 0).
+    // The turn line: max AMIPS and the diagnostics, at the end of every turn and for the exit test
+    // at entry (turn 0). The exit test is the settle test's (settle_refinement_turn(), its
+    // [settle] line). As in 3D.
     const auto log_turn_line = [&](const int turn,
                                    const double amips,
                                    const double bar,
                                    const EnergyCriterion& ec) {
         {
-            // The ring measure; the chord measure and the vertex measure are diagnostics.
+            // The ring, chord and vertex measures: diagnostics.
             const Vector2d rx = ec.worst_ring_vid != static_cast<size_t>(-1)
                                     ? m_vertex_attribute[ec.worst_ring_vid].m_posf
                                     : Vector2d::Zero();
             logger().info(
-                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | {} max "
+                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | diagnostic (the exit test "
+                "is the [settle] line's): {} max "
                 "{:.4}x the bar (avg {:.4}x) (worst v{} at ({:.4}, {:.4})) over {} "
-                "front vertices, {} rings unmeasurable, {} unmeasurable in all (the exit test) | "
-                "diagnostic: chords max {:.4}x (avg {:.4}x), {} chords over the bar of {}; front "
+                "front vertices, {} rings unmeasurable, {} unmeasurable in all | "
+                "chords max {:.4}x (avg {:.4}x), {} chords over the bar of {}; front "
                 "vertices max {:.4}x (avg {:.4}x), {} not placed of {} | vertices over the bar: "
                 "{}, refinable {} (at the sizing floor {}) ========",
                 turn,
@@ -6837,11 +6844,13 @@ bool TopoOffsetTriMesh::optimize_offset_loop()
         m_converged = true;
         {
             logger().info(
-                "The front is resolved after {} iteration(s): the turn settled and no front "
-                "chord is more than front_conv from the level set; front chords max {:.4}x with "
+                "The front is resolved after {} iteration(s): the turn settled with {} "
+                "(settle_mark \"{}\"); front chords max {:.4}x with "
                 "{} over the bar (diagnostic); front vertices max {:.4}x (diagnostic); max AMIPS "
                 "{:.4} against stop {:.4}",
                 turns,
+                m_offset_params.settle_exit_test("chord"),
+                m_offset_params.settle_mark,
                 ec.max_edge / ec.bar,
                 ec.n_edges_over,
                 ec.max_vertex / ec.bar,
@@ -7010,6 +7019,11 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
         m_remesh_pass_after_growth_ran = optimize_construction_pass(
             m_offset_params.label_growth ? m_offset_params.remesh_pass_after_growth_envelope
                                          : std::string("half_traced_distance"));
+        // perform_sanity_checks only: the front's flags, kept by the operations, against the
+        // labels, as after every turn. As in 3D.
+        if (m_remesh_pass_after_growth_ran) {
+            check_offset_membership("remesh pass after growth");
+        }
     }
 
     optimize_offset_loop();
@@ -7090,17 +7104,18 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
         {
             logger().info(
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
-                "no front chord more than front_conv from the level set); the measures on the next "
-                "line are diagnostics",
-                front_ok ? "resolved" : "NOT resolved");
+                "{}, settle_mark \"{}\"); the measures on the next line are diagnostics",
+                front_ok ? "resolved" : "NOT resolved",
+                m_offset_params.settle_exit_test("chord"),
+                m_offset_params.settle_mark);
         }
         {
-            // The ring measure, then the chord and vertex measures.
+            // The ring, chord and vertex measures: diagnostics.
             logger().log(
                 m_converged ? spdlog::level::info : spdlog::level::warn,
-                "{}{}: front {} -- tested (every front vertex's {} within the bar, nothing "
-                "unmeasurable): {} rings max {:.4}x the bar (avg {:.4}x), {} rings "
-                "unmeasurable, {} unmeasurable in all | diagnostic, not tested: {} chords max "
+                "{}{}: front {} by the settle exit | diagnostic, not tested: {}: {} rings max "
+                "{:.4}x the bar (avg {:.4}x), {} rings "
+                "unmeasurable, {} unmeasurable in all; {} chords max "
                 "{:.4}x the bar (avg {:.4}x), {} chords over the bar; {} front vertices max {:.4}x "
                 "the bar (avg {:.4}x), {} | vertices to resolve {} (at the sizing floor {}) | "
                 "front_conv {:.4} || {}",
