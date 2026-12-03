@@ -386,8 +386,6 @@ double TopoOffsetTetMesh::global_energy() const
     // AMIPS^3: every live tet's tet_energy() once.
     double s = 0.;
     for (const Tuple& t : get_tets()) s += tet_energy(t.tid(*this));
-    // EXPERIMENTAL_band_volume_rule "surface": the offset term on the front's faces.
-    if (surface_energy() && m_offset_potential && !m_tetwild_pass) s += surface_term_total();
     return s;
 }
 
@@ -397,8 +395,6 @@ double TopoOffsetTetMesh::offset_energy() const
     // test reads this, not E: E's AMIPS term changes wherever the mesh is improved, the front
     // moving or not. Measured 2026-10-14 (serial, Geneva settings): splits raised E through the
     // AMIPS term by 0.7-3.6 bar energies per turn on the cube outward.
-    // EXPERIMENTAL_band_volume_rule "surface": the face term instead.
-    if (surface_energy()) return m_offset_potential ? surface_term_total() : 0.;
     double s = 0.;
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
@@ -417,13 +413,10 @@ std::pair<double, double> TopoOffsetTetMesh::energy_parts() const
     const std::vector<Tuple> tets = get_tets();
     std::vector<double> amips_k(tets.size(), 0.), band_k(tets.size(), 0.);
     std::vector<char> has_band(tets.size(), 0);
-    // EXPERIMENTAL_band_volume_rule "surface": every cell's tet_energy() is its AMIPS part (no
-    // cell carries an offset term), and the second part is the face term.
-    const bool surface = surface_energy();
     diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t b, const size_t e) {
         for (size_t k = b; k < e; ++k) {
             const size_t tid = tets[k].tid(*this);
-            if (surface || !cell_is_offset_band(tid)) {
+            if (!cell_is_offset_band(tid)) {
                 amips_k[k] = tet_energy(tid);
                 continue;
             }
@@ -444,7 +437,6 @@ std::pair<double, double> TopoOffsetTetMesh::energy_parts() const
         amips += amips_k[k];
         if (has_band[k]) band += band_k[k];
     }
-    if (surface && m_offset_potential && !m_tetwild_pass) band = surface_term_total();
     return {amips, band};
 }
 
@@ -986,15 +978,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (tetwild_rules()) return true;
     const bool band_cancels = band_term_cancels(tids);
     m_swap_energy_before.local() = tet_energy_sum(tids, !band_cancels);
-    // EXPERIMENTAL_band_volume_rule "surface": a flip of the offset surface also trades its two
-    // faces (a,b,c), (a,b,d) for (a,c,d), (b,c,d), the same four whichever cells the 4-4 / 5-6
-    // case search picks, at positions the swap does not move. Their change is folded into the
-    // before-half, so every reader of it -- the case search's gates and swap_after_cells()'s
-    // rule -- compares the cells' sum against (cells before) - (faces after - faces before).
-    if (surface_energy() && m_swap_sides.local().worthwhile) {
-        m_swap_energy_before.local() -= (surface_face_term(a, c, d) + surface_face_term(b, c, d)) -
-                                        (surface_face_term(a, b, c) + surface_face_term(a, b, d));
-    }
     // What the 4-4 / 5-6 case search reads candidate cells' labels from; see SwapRecord. After
     // swap_capture_surface_sides(), whose sides the new cells take.
     if (current_op_kind() != OpKind::swap_32)
@@ -1110,17 +1093,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         opts.smoothing_mode == optimization::SmoothVertexOptions::SmoothingMode::Projected &&
         m_vertex_attribute[vid].m_is_on_surface && smoothing_energy_envelope(vid) != nullptr;
     const std::vector<size_t> ring = get_one_ring_tids_for_vertex(vid);
-    // EXPERIMENTAL_band_volume_rule "surface": a front vertex moves its offset faces too; their
-    // term joins both sides of the rule, and the projected step reads it through
-    // smoothing_ring_energy(), which needs the vertex's name -- FRONT: not named, so its projected
-    // step compares the ring without the term, and the veto adds it on both sides.
-    const bool surface = surface_energy() && m_vertex_extra[vid].m_is_on_offset;
-    if (!front) m_smoothing_vid.local() = vid;
-    struct ClearVid
-    {
-        size_t& v;
-        ~ClearVid() { v = size_t(-1); }
-    } clear_vid{m_smoothing_vid.local()};
     // "exact_swept": the projected step compares smoothing_ring_energy(), which takes the band
     // term's change from the position at its first call on this vertex; every other move is
     // accepted by swept_accept() (EXACT SWEPT CHANGE), from the ring's AMIPS part before. The
@@ -1130,8 +1102,7 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     const bool swept = swept_rule();
     if (swept) m_swept_stored.local().vid = vid;
     const double amips_before = swept && !projected ? tet_energy_sum(ring, false) : 0.;
-    const double before =
-        projected || swept ? 0. : tet_energy_sum(ring) + (surface ? surface_term_at(vid) : 0.);
+    const double before = projected || swept ? 0. : tet_energy_sum(ring);
     // BAND TERM THAT CANCELS (tet_energy()) for the move: the ring's cells tile the star of vid,
     // whose link does not move, and smooth_vertex_3d() refuses a move that inverts one, so a
     // ring of band cells clear of the input's bisectors at the old position and at the new one
@@ -1219,7 +1190,7 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         }
     } else if (!projected) {
         const bool cancels = cancels_before && band_term_cancels(ring);
-        const double after = tet_energy_sum(ring, !cancels) + (surface ? surface_term_at(vid) : 0.);
+        const double after = tet_energy_sum(ring, !cancels);
         if (!(after <= (cancels ? before_no_band : before))) { // a NaN refuses; a tie passes
             if (front) ++m_front_veto_fired;
             return refuse();
@@ -1666,19 +1637,6 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
         // cells are ring1's cells without v2, in their own slots with their own labels.
         cv.band_cancels = band_term_cancels(ring1);
         cv.before = tet_energy_sum(ring1, !cv.band_cancels);
-        // EXPERIMENTAL_band_volume_rule "surface": every offset face through v1 or v2, each once.
-        // A face through v2 alone that the collapse leaves unchanged is in the survivor's sum
-        // after too; one through v1 is moved onto v2 or dies; one whose cell across dies may
-        // join or leave the front -- all read again at the survivor.
-        cv.surface_before = 0.;
-        if (surface_energy()) {
-            std::vector<std::array<size_t, 3>> f1, f2;
-            live_offset_faces_at(v1_id, f1);
-            live_offset_faces_at(v2_id, f2);
-            for (const auto& f : f2) f1.push_back(f);
-            wmtk::vector_unique(f1);
-            for (const auto& f : f1) cv.surface_before += surface_face_term(f[0], f[1], f[2]);
-        }
         // "exact_swept": v1's boundary faces of each B_r, for the band term's change, v1 moving
         // onto v2 in all its cells (EXACT SWEPT CHANGE; the cells through v2 go flat), and the
         // pieces of v1's band cells. The collapse changes no cell's label: v1's other cells keep
@@ -1826,16 +1784,13 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
             if (std::binary_search(cv.v2_only.begin(), cv.v2_only.end(), tid)) continue;
             after += tet_energy(tid, !cv.band_cancels);
         }
-        // EXPERIMENTAL_band_volume_rule "surface": the survivor's offset faces, the collapse's
-        // whole change of the face term (see collapse_before_vertex()).
-        if (surface_energy()) after += surface_term_at(v2_id);
         if (swept_rule()) { // "exact_swept": the band term's change
             // v1's cells that v2 joins keep their slots: the change of their pieces
             // (band_relabel_change()) reads them in v2's ring, where v2's other cells have none
             after += band_swept_sum(cv.swept_x1, cv.swept_x2, cv.swept_faces) +
                      band_relabel_change(get_one_ring_tids_for_vertex(v2_id), cv.swept_pieces);
         }
-        if (!(after <= cv.before + cv.surface_before)) { // a NaN refuses
+        if (!(after <= cv.before)) { // a NaN refuses
             ++m_volume_reject_collapse;
             return false;
         }
@@ -2406,11 +2361,10 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         const std::vector<size_t> ring = get_one_ring_tids_for_vertex(vid);
         // E's change, as the band rule reads it: "exact_swept" the ring's AMIPS terms plus the
         // exact swept band change (swept_accept()'s), every other rule the ring's sum of
-        // tet_energy() (smooth_vertex_under_energy()'s veto), with the face term under "surface".
+        // tet_energy() (smooth_vertex_under_energy()'s veto).
         const bool swept = swept_rule() && be;
         const double amips_before = tet_energy_sum(ring, false);
-        const double e_before =
-            swept ? 0. : tet_energy_sum(ring) + (surface_energy() ? surface_term_at(vid) : 0.);
+        const double e_before = swept ? 0. : tet_energy_sum(ring);
         std::vector<SweptFacesOfPiece> pieces;
         if (swept) band_swept_faces(vid, x0, pieces);
         const std::vector<std::pair<size_t, int>> ring_pieces =
@@ -2490,8 +2444,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
                 }
                 dE = dA + dB;
             } else {
-                dE = tet_energy_sum(ring) + (surface_energy() ? surface_term_at(vid) : 0.) -
-                     e_before;
+                dE = tet_energy_sum(ring) - e_before;
             }
             if (dE < 0.) {
                 if (!contained()) {
@@ -4062,12 +4015,10 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
 {
     const double delta = m_offset_params.target_distance;
     const double eps = m_offset_params.front_conv;
-    // no AMIPS: see offset_energy(). EXPERIMENTAL_band_volume_rule "surface": O*, the max over
-    // every front face's stencil points of (d - delta)^2 (HackMD "settlement option 2").
-    const double e_now = settle_metric();
+    // no AMIPS: see offset_energy().
+    const double e_now = offset_energy();
     // e_prev NaN: no turn behind the test, the exit test at the loop's entry -- a turn of length
-    // zero, dE = 0, settled under every settle test below (dE < b; O* < front_conv^2, or
-    // 0 <= settle_stall_eps (O* - front_conv^2); 0 < front_conv^2 A).
+    // zero, dE = 0, settled (dE < b).
     const double de = std::isnan(e_prev) ? 0. : e_prev - e_now;
     e_prev = e_now;
     const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
@@ -4082,24 +4033,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     // set, per unit area int_0^eps s / delta ds = eps^2 / (2 delta). A turn whose E fell by less
     // has settled: the front no longer moves by a bar.
     const double bar_energy = eps * eps * area / (2. * delta);
-    // EXPERIMENTAL_band_volume_rule "surface" (Spencer 2026-10-27, HackMD "settlement option 2":
-    // "exactly the same as tetwild, except ... max offset error across points instead of max
-    // amips across tets"): TetWild's stall test, TetOptimizerMesh::optimization_stalled()
-    // (prev - cur) <= stall_eps (cur - target), on O* = the max over the stencil points of
-    // (d - delta)^2 with target front_conv^2. And O* < front_conv^2 -- every stencil point within
-    // the tolerance -- settles outright (his answer): there the stall test would settle only a
-    // rise, and a front that keeps improving inside the tolerance could never exit. A rise settles.
-    const double o_bound = eps * eps;
-    // EXPERIMENTAL_settle_test "bar" (Spencer 2026-10-27: the volume rules' test "but with our
-    // surface integral"): the same bar, on O_g = int (d - delta)^2 dS -- a front lying eps off
-    // everywhere has O_g = eps^2 A, so a turn whose O_g fell by less has settled.
-    const bool surface_bar = surface_energy() && m_offset_params.settle_test == "bar";
-    const double surface_bar_energy = o_bound * area;
-    const bool settled =
-        surface_bar ? de < surface_bar_energy
-        : surface_energy()
-            ? (e_now < o_bound || de <= m_offset_params.settle_stall_eps * (e_now - o_bound))
-            : de < bar_energy;
+    const bool settled = de < bar_energy;
     m_turn_settled = settled; // check_level_set_reachable()
     // The floor of refine_front_by_halving().
     const double l = std::max(m_params.l, 1e-300);
@@ -4267,28 +4201,12 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     // for good, hence the warning, every turn such faces exist.
     logger().log(
         n_floor > 0 ? spdlog::level::warn : spdlog::level::info,
-        "\t[settle] turn {}: {} {:.10g}, its fall {:.4g}, {} (front "
-        "area {:.6g}), "
-        "settled {}{}",
+        "\t[settle] turn {}: offset energy {:.10g}, its fall {:.4g}, bar energy b {:.4g} (front "
+        "area {:.6g}), settled {}{}",
         turn,
-        surface_bar        ? "surface integral of (d - delta)^2 O_g"
-        : surface_energy() ? "max stencil-point (d - delta)^2 O*"
-                           : "offset energy",
         e_now,
         de,
-        surface_bar ? fmt::format(
-                          "bar front_conv^2 x front area {:.4g} (EXPERIMENTAL_settle_test \"bar\")",
-                          surface_bar_energy)
-        : surface_energy()
-            ? fmt::format(
-                  "{:.4g} bars at worst; bound front_conv^2 {:.4g}, stall bar {:.4g} "
-                  "(settle_stall_eps {} x (O* - front_conv^2)){}",
-                  std::sqrt(std::max(e_now, 0.)) / eps,
-                  o_bound,
-                  m_offset_params.settle_stall_eps * (e_now - o_bound),
-                  m_offset_params.settle_stall_eps,
-                  e_now < o_bound ? ", every stencil point within the tolerance" : "")
-            : fmt::format("bar energy b {:.4g}", bar_energy),
+        bar_energy,
         area,
         settled ? "yes" : "no",
         settled ? fmt::format(
@@ -4836,15 +4754,13 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
 }
 
 // ---------------------------------------------------------------------------------------------
-// EXPERIMENTAL_band_volume_rule "surface": the face term (see the declarations)
+// The offset faces' stencil measures: the face term and the stencil max (see the declarations)
 // ---------------------------------------------------------------------------------------------
 
 double TopoOffsetTetMesh::surface_term_weight(const int piece) const
 {
-    // L / front_conv_frac()^2, L the bounding box diagonal: L int (d - delta)^2 / front_conv^2 dS,
-    // a volume like the AMIPS term, both integrands 1 at convergence. Unweighted since 2026-10-28
-    // (Spencer: "the amips term has weight w_a, and the offset term has no weight. This way w_a is
-    // the ratio between the two"); it was (1 - w) L / front_conv_frac()^2.
+    // L / front_conv_frac()^2, L the bounding box diagonal: L int (d - delta)^2 / front_conv^2 dS
+    // over a face, 1 per unit area at front_conv off the level set.
     const double f = front_conv_frac_of(piece);
     return m_offset_params.diag_l / (f * f);
 }
@@ -4856,7 +4772,7 @@ double TopoOffsetTetMesh::surface_face_term(const size_t a, const size_t b, cons
     std::sort(v.begin(), v.end());
     const auto& VA = std::as_const(m_vertex_attribute);
     const int piece = m_offset_params.offsets.size() > 1 ? place_piece(v.data(), 3) : -1;
-    return SurfaceOffsetError3D::face_value(
+    return stencil_face_term(
         potential_for_face_vids(v[0], v[1], v[2]),
         face_stencil(),
         face_stencil_weights(),
@@ -4864,63 +4780,6 @@ double TopoOffsetTetMesh::surface_face_term(const size_t a, const size_t b, cons
         VA[v[0]].m_posf,
         VA[v[1]].m_posf,
         VA[v[2]].m_posf);
-}
-
-double TopoOffsetTetMesh::surface_term_at(const size_t vid) const
-{
-    double s = 0.;
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, size_t) {
-        s += surface_face_term(f[0], f[1], f[2]);
-        return false;
-    });
-    return s;
-}
-
-double TopoOffsetTetMesh::surface_term_total() const
-{
-    // offset_surface_faces() order, summed serially; each face evaluated on the mesh's threads.
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) {
-            e[k] = surface_face_term(faces[k][0], faces[k][1], faces[k][2]);
-        }
-    });
-    double s = 0.;
-    for (const double x : e) s += x;
-    return s;
-}
-
-double TopoOffsetTetMesh::surface_integral_raw() const
-{
-    // See the declaration: SurfaceOffsetError3D::face_value() with weight delta^2, so W A_f mean
-    // r^2 = A_f mean (d - delta)^2, r = (d - delta) / delta; delta the running loop's
-    // target_distance. Per face on the mesh's threads, summed serially in face order. Several
-    // entries of offsets: r on the face's own piece's field, relative to that piece's distance,
-    // and delta the run's, so the sum is in the run's units and front_conv^2 = (front_conv_rel
-    // delta)^2 bounds each face by its own piece's front_conv_rel.
-    if (!m_offset_potential) return 0.;
-    const auto& stencil = face_stencil();
-    const std::vector<double>* point_weights = face_stencil_weights();
-    const double delta = m_offset_params.target_distance;
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    const auto& VA = std::as_const(m_vertex_attribute);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) {
-            e[k] = SurfaceOffsetError3D::face_value(
-                potential_for_face_vids(faces[k][0], faces[k][1], faces[k][2]),
-                stencil,
-                point_weights,
-                run_units_scale(faces[k], delta) * run_units_scale(faces[k], delta),
-                VA[faces[k][0]].m_posf,
-                VA[faces[k][1]].m_posf,
-                VA[faces[k][2]].m_posf);
-        }
-    });
-    double s = 0.;
-    for (const double x : e) s += x;
-    return s;
 }
 
 double TopoOffsetTetMesh::stencil_max_sq_error() const
@@ -4948,8 +4807,8 @@ double TopoOffsetTetMesh::face_stencil_max_sq(const std::array<size_t, 3>& f) co
     const Vector3d& p0 = VA[f[0]].m_posf;
     const Vector3d& p1 = VA[f[1]].m_posf;
     const Vector3d& p2 = VA[f[2]].m_posf;
-    // Several entries of offsets: r on the face's piece's field, in the run's units, as in
-    // surface_integral_raw() (run_units_scale()).
+    // Several entries of offsets: r on the face's piece's field, in the run's units
+    // (run_units_scale()).
     const OffsetPotential3D& pot = potential_for_face_vids(f[0], f[1], f[2]);
     const double scale = run_units_scale(f, delta);
     double m = 0.;
@@ -5359,7 +5218,6 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
         const std::vector<Tuple> tets = get_tets();
         std::vector<double> amips_k(tets.size(), 0.), vol_k(tets.size(), 0.);
         std::vector<char> has_band(tets.size(), 0);
-        const bool surface = surface_energy();
         diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t b, const size_t e) {
             for (size_t k = b; k < e; ++k) {
                 const size_t tid = tets[k].tid(*this);
@@ -5367,7 +5225,7 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
                 const double amips3 = get_quality(tets[k]);
                 amips_k[k] = amips3 >= MAX_ENERGY ? MAX_ENERGY
                                                   : band_amips_weight() * vol_amips3(vids, amips3);
-                if (surface || !cell_is_offset_band(tid)) continue;
+                if (!cell_is_offset_band(tid)) continue;
                 vol_k[k] = band_cell_term(vids);
                 has_band[k] = 1;
             }
@@ -5377,8 +5235,6 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
             amips += amips_k[k];
             if (has_band[k]) vol += vol_k[k];
         }
-        // EXPERIMENTAL_band_volume_rule "surface": the offset column is the face term.
-        if (surface_energy()) vol = surface_term_total();
         std::ofstream f(m_offset_params.output_path + "_energy.txt", std::ios::app);
         if (f) f << fmt::format("{:05d}\t{}\t{:.17g}\t{:.17g}\n", idx, label, vol, amips);
     }
@@ -5871,24 +5727,6 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
             n_split_faces,
             sp_edges.size(),
             sp_faces.size()));
-}
-
-double TopoOffsetTetMesh::label_flip_surface_change(const size_t tid) const
-{
-    // See the declaration.
-    const int own = m_tet_attribute[tid].label;
-    double now = 0., flipped = 0.;
-    for (int j = 0; j < 4; ++j) {
-        const Tuple ft = tuple_from_face(tid, j);
-        const std::optional<Tuple> o = ft.switch_tetrahedron(*this);
-        if (!o) continue;
-        const int lo = m_tet_attribute[o->tid(*this)].label;
-        if (lo == 1) continue;
-        const auto fv = get_face_vids(ft);
-        const double s = surface_face_term(fv[0], fv[1], fv[2]);
-        (lo == own ? flipped : now) += s;
-    }
-    return flipped - now;
 }
 
 bool TopoOffsetTetMesh::held_object_face(const Tuple& f) const
@@ -6901,21 +6739,13 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     if (!growth_rule && (mode == "off" || m_tetwild_pass)) return 0;
     if (star_side && m_tetwild_pass) return 0;
     const bool at_target = !growth_rule && mode == "one_sided_at_target";
-    // "energy_decrease" (2026-10-28, Spencer: "if adding/removing the tet from/into the band is
-    // topologically allowed, and doing so decreases the global offset surface energy ... do so.
-    // Do not require the corners to be at target already"): under EXPERIMENTAL_band_volume_rule
-    // "surface" only (Parameters refuses it otherwise). No side test, no corner gate: every cell
-    // with a front face whose flip strictly lowers the face term of its four faces (see
-    // wants_flip()), eligible and topologically allowed, flips; a cell may flip again in a later
-    // pass, every flip strictly lowering E.
-    const bool energy_decrease = !growth_rule && mode == "energy_decrease";
-    // one_sided reads d through the exact integral's searches (init_offset_potential() builds it).
-    if (!m_band_exact && !energy_decrease) {
+    // one_sided reads d through the exact integral's searches (init_band_exact() builds it).
+    if (!m_band_exact) {
         log_and_throw_error(
             "EXPERIMENTAL_label_cleanup \"one_sided_at_target\" reads the distance to the input "
             "through the exact band integral, which this run did not build: it needs "
-            "EXPERIMENTAL_band_volume_rule \"exact\", \"front_flux\" or \"surface\", "
-            "settle_mark \"max\", or DEBUG_output");
+            "EXPERIMENTAL_band_volume_rule \"exact\", \"exact_swept\" or \"front_flux\", "
+            "label_growth, settle_mark \"max\", or DEBUG_output");
     }
     const auto label_of = [this](const size_t tid) { return m_tet_attribute[tid].label; };
 
@@ -6981,14 +6811,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     0.42 and 0.64 from b at delta 0.3 and 0.4. The two exclude each other.
     //     Read at the corners alone, it does not say the whole cell is on that side: d is not
     //     linear on t. The optimization removes that. As 2D.
-    // The face term's change if t flips (EXPERIMENTAL_band_volume_rule "surface"): a face of t
-    // shared with a cell of t's own label becomes a front face, one shared with a cell of the
-    // other label stops being one; an input-complex neighbour or none makes no front face either
-    // way. A cell's AMIPS term does not read its label: this is the flip's whole change of E. True
-    // iff the faces' term strictly falls.
-    const auto surface_flip_lowers = [&](const size_t tid) {
-        return label_flip_surface_change(tid) < 0.;
-    };
 
     // The tag the flipped cell takes, of the label it joins. The band: the one tag of the band
     // cells at t's corners (two pieces' bands, of two tags, refuse). The non-band: that of t's
@@ -7063,10 +6885,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         // Never across an In entry's complex: a non-band cell outside its selection is off the
         // side the band grows on (cell_off_offset_side()).
         if (!band && cell_off_offset_side(tid, place_piece(vs.data(), 4, as))) return false;
-        if (energy_decrease) {
-            if (get_quality(tuple_from_tet(tid)) >= MAX_ENERGY) return false;
-            return surface_flip_lowers(tid);
-        }
         // The cell's piece's target distance, its front_conv (front_conv_rel of it) and its
         // integral (one entry: the run's and the whole complex's).
         const int piece = place_piece(vs.data(), 4, as);
@@ -7104,13 +6922,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             if (!(std::abs(band_exact.distance(q) - delta) <= front_conv)) return false;
         }
         if (get_quality(tuple_from_tet(tid)) >= MAX_ENERGY) return false;
-        // EXPERIMENTAL_band_volume_rule "surface": no cell carries an offset term, and the flip
-        // changes which of t's faces are front faces -- before, those shared with a cell of the
-        // other label; after, those shared with a cell of t's own (an input-complex neighbour
-        // never makes one). A cell's AMIPS term does not read its label: the flip changes E by
-        // the faces' term alone, and is taken iff that strictly falls. Every flip lowers E, so
-        // the passes still end.
-        if (surface_energy()) return surface_flip_lowers(tid);
         const double b = band_cell_term(vs, as);
         return band ? b > 0. : b < 0.;
     };
@@ -7494,7 +7305,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         const CellType a = type_of(tid);
         for (const size_t s : group) {
             if (!(type_of(s) == a) || !eligible(s)) return {};
-            if (flipped[s] && !energy_decrease) return {};
+            if (flipped[s]) return {};
         }
         std::vector<std::pair<int, CellTag>> saved;
         for (const size_t s : group)
@@ -7627,7 +7438,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         if (faces.size() != 1) return std::nullopt;
         const std::optional<size_t> n = view.cell_across(tid, faces[0]);
         if (!n || !eligible(*n)) return std::nullopt;
-        if (flipped[*n] && !energy_decrease) return std::nullopt;
+        if (flipped[*n]) return std::nullopt;
         const int l0 = m_tet_attribute[tid].label;
         const CellTag tag0 = m_tet_attribute[tid].tag;
         m_tet_attribute[tid].label = l0 == 2 ? 0 : 2;
@@ -7721,11 +7532,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         // The tests are pure reads, so the order they are asked in decides only what is counted:
         // the side test first, so that the counts are of cells on the other side.
         for (const size_t tid : cands) {
-            // EXPERIMENTAL_band_volume_rule "surface": the tip / at-target rule reads the faces'
-            // term, which depends on the neighbours' labels, so a flip next door can ask a cell
-            // to flip back (MEASURED: piece08, 8 threads, turn 4: "cell 189689 flips a second
-            // time"). A cell flips at most once per clean-up: one already flipped is not asked.
-            if (surface_energy() && !energy_decrease && flipped[tid]) continue;
             if (!wants_flip(tid)) continue;
             ++n_want;
             if (!eligible(tid)) {
@@ -7791,7 +7597,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 }
                 continue;
             }
-            if (flipped[tid] && !energy_decrease) {
+            if (flipped[tid]) {
                 log_and_throw_error(
                     "[label cleanup] {}: cell {} flips a second time; its side test reads its own "
                     "corners alone, which the clean-up does not move",
@@ -7805,17 +7611,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             ++n_now;
         }
         if (n_now == 0) break;
-        // energy_decrease lets a cell flip again; each flip strictly lowers E, so the passes end,
-        // but a cap keeps a rounding-level cycle from spinning.
-        if (energy_decrease && passes >= kEnergyDecreasePasses) {
-            logger().warn(
-                "\t[label cleanup] {}: energy_decrease stopped after {} passes with {} flips in "
-                "the last one",
-                where,
-                passes,
-                n_now);
-            break;
-        }
     }
     // THE WHOLE-STAR RETREAT (2026-11-24). Growth only adds
     // cells to the band: its splits run from a front vertex into the non-band, so every piece's
@@ -7910,7 +7705,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // ... refused by: cone, contact, energy, no held surface, a face across it, a side's tags, a
     // cell on it, the halves, the envelope, a split onto an end
     std::array<size_t, 10> n_dry_by{};
-    if (star_side && !surface_energy()) {
+    if (star_side) {
         std::vector<size_t> cand;
         for (const Tuple& vt : get_vertices()) {
             const size_t v = vt.vid(*this);
@@ -8855,7 +8650,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
     // sees a turn of length zero (dE = 0, settled under every settle test); nothing is halved, the
     // halving answering a turn's operations, and there were none. So a mesh that fails the test
     // runs the loop exactly as without it: the test changes nothing (energy_criterion() writes
-    // only its own locals, count_folds() and settle_metric() are const, settle_refinement_turn()
+    // only its own locals, count_folds() and offset_energy() are const, settle_refinement_turn()
     // halves only with refine_now). Why: label_growth can hand the loop a front
     // that already passes, and the loop ran at least one turn on it. MEASURED (screw15_in at 0.25
     // delta_1, label_growth, 7adaf0973a): every one of growth's 6876 front vertices on the level
@@ -8895,11 +8690,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
             if (m_band_exact) m_band_exact->reserve_values(2 * tet_capacity());
             for (const auto& eb : m_region_band_exact) eb->reserve_values(2 * tet_capacity());
             const double energy_before_group = global_energy();
-            // EXPERIMENTAL_band_volume_rule "surface": the settle test reads O*, the max over the
-            // stencil points of (d - delta)^2 (stencil_max_sq_error()), not the energy.
-            if (it == 0 && gi == 0) {
-                settle_e_prev = settle_metric();
-            }
+            if (it == 0 && gi == 0) settle_e_prev = offset_energy();
             const int vol_c0 = m_volume_reject_collapse.load(),
                       vol_s0 = m_volume_reject_swap.load();
             if (gi == 1) needle_scan("collapse pass");

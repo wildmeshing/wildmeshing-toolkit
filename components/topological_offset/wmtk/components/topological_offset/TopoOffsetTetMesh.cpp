@@ -2287,15 +2287,11 @@ void TopoOffsetTetMesh::init_band_exact()
     const bool exact_rule = m_offset_params.band_volume_rule == "exact" ||
                             m_offset_params.band_volume_rule == "front_flux" ||
                             m_offset_params.band_volume_rule == "exact_swept";
-    // EXPERIMENTAL_band_volume_rule "surface" with EXPERIMENTAL_label_cleanup: the clean-up
-    // reads d through the integral's searches (distance(), distance_bound()), nothing else.
-    const bool surface_cleanup =
-        m_offset_params.band_volume_rule == "surface" && m_offset_params.label_cleanup != "off";
     // label_growth: growth's splits and flips read d through the integral's searches
     // (growth_splits(), label_cleanup() under FlipSide::Corners); with it on by default
     // (2026-11-25), a run under "corner_bound" threw at growth's first flip pass.
-    if (exact_rule || surface_cleanup || m_offset_params.label_growth ||
-        m_offset_params.settle_mark == "max" || m_offset_params.debug_output) {
+    if (exact_rule || m_offset_params.label_growth || m_offset_params.settle_mark == "max" ||
+        m_offset_params.debug_output) {
         // The band is on the offset side of the input only (ExactBandIntegral's class
         // doc). A face's side is its orient3d against the solid it bounds (m_phi_F_inner,
         // positive: the row's normal points out of the solid): an Out entry's label-1 cells,
@@ -3776,9 +3772,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             if (!(e < MAX_ENERGY)) continue;
             fr.tet_e[k] = e;
             fr.amips_term[k] = e;
-            // EXPERIMENTAL_band_volume_rule "surface": no cell carries a band term (the fields
-            // band_term and band_gap_bars stay NaN).
-            if (surface_energy() || !cell_is_offset_band(t_id)) continue;
+            if (!cell_is_offset_band(t_id)) continue;
             const std::array<size_t, 4> vids = oriented_tet_vids(t_id);
             const double b = band_cell_term(vids);
             fr.band_term[k] = b;
@@ -4118,7 +4112,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // stencil points (ported 2026-10-28 from spenbert/offsets-surface-error b185ec9ca5, Spencer:
     // "port the stencil file"): the _stencil file, a point cloud of one vertex cell per stencil
     // point of every offset face (offset_surface_faces() order, face_stencil() at stencil_order:
-    // the points the "surface" rule's face term, its O* settle test and every face measure read;
+    // the points every face measure reads;
     // under EXPERIMENTAL_stencil_type "interior" no point is shared between faces, under "fem" a
     // corner or edge point appears once per face holding it). Point data, NaN where the field
     // cannot measure:
@@ -4129,7 +4123,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //   signed_error          r: negative inside the level set, positive beyond it.
     //   distance_over_target  1 + r = d / target_distance.
     //   sq_error              (d - target_distance)^2, a squared length: its max over the file is
-    //                         O*, the "surface" rule's settle metric (stencil_max_sq_error()).
+    //                         O* (stencil_max_sq_error()).
     //   face                  the point's face, its index in offset_surface_faces().
     //   point                 its index in the face's stencil.
     // Written only under DEBUG_stencil; not without an offset potential or with no offset face.

@@ -3509,7 +3509,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     }
     const double delta = m_offset_params.target_distance;
     const double eps = m_offset_params.front_conv;
-    const double e_now = settle_metric(); // no AMIPS: see offset_energy()
+    const double e_now = offset_energy(); // no AMIPS: see offset_energy()
     // e_prev NaN: no turn behind the test, the exit test at the loop's entry -- a turn of length
     // zero, dE = 0, settled (dE < b). As in 3D.
     const double de = std::isnan(e_prev) ? 0. : e_prev - e_now;
@@ -5404,15 +5404,9 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     const std::string mode = corners ? "label_growth" : m_offset_params.label_cleanup;
     if (!corners && (mode == "off" || m_freeze_front)) return 0;
     const bool at_target = !corners && mode == "one_sided_at_target";
-    // "energy_decrease" reads the "surface" rule's face term (3D: label_flip_surface_change()),
-    // which 2D has not: refused. "one_sided_at_target" flips by the sign of a
-    // triangle's band term b(t) (band_cell_term()), which tri_energy() carries since the energy
-    // step of the 2D lock-step port (see wants_flip()).
-    if (mode == "energy_decrease") {
-        log_and_throw_error(
-            "EXPERIMENTAL_label_cleanup \"energy_decrease\" in 2D: it flips by the \"surface\" "
-            "rule's face term, which has no 2D port; 2D runs \"one_sided_at_target\" or \"off\"");
-    }
+    // "one_sided_at_target" flips by the sign of a triangle's band term b(t) (band_cell_term()),
+    // which tri_energy() carries since the energy step of the 2D lock-step port (see
+    // wants_flip()).
     // one_sided reads d through the exact integral's searches (init_offset_potential() builds it).
     if (!m_band_exact) {
         log_and_throw_error(
@@ -6898,7 +6892,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop()
     // has no TetWild pass before the loop). A mesh that passes it leaves by the exit path of a
     // turn that passed. The settle test sees a turn of length zero (dE = 0, settled); nothing is
     // halved, so a mesh that fails the test runs the loop exactly as without it (the test changes
-    // nothing: energy_criterion() writes only its own locals, count_folds() and settle_metric()
+    // nothing: energy_criterion() writes only its own locals, count_folds() and offset_energy()
     // are const, settle_refinement_turn() halves only with refine_now).
     m_iterations_used = 0;
     m_loop_turns = 0;
@@ -6923,7 +6917,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop()
             // E before and after each group, the descent check (a collapse or swap group may not
             // raise it; a split group may). As in 3D.
             const double energy_before_group = global_energy();
-            if (it == 0 && gi == 0) settle_e_prev = settle_metric();
+            if (it == 0 && gi == 0) settle_e_prev = offset_energy();
             const int energy_c0 = iter_cnt_collapse_energy_reject.load();
             const int energy_s0 = iter_cnt_swap_energy_reject.load();
             if (gi == 1) needle_scan("collapse pass");

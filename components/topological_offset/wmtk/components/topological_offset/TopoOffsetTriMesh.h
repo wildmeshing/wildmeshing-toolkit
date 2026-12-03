@@ -763,8 +763,7 @@ public:
      * each flip every value derived from labels at the triangle's closure is re-derived (the
      * closed labels, the front class of its edges, the front flags of its corners); after the
      * passes the band-region map. One [label cleanup] line. Called by loop_group() after the
-     * operation passes; a no-op with the key "off". "energy_decrease" reads the "surface" rule's
-     * face term, which 2D has not, and is refused (see the definition).
+     * operation passes; a no-op with the key "off".
      *
      * `side` picks the side test: the key's mode (Cleanup), or label growth's corner rule
      * (Corners, label_growth()): a non-band triangle joins the band iff every corner is inside
@@ -1276,7 +1275,7 @@ public:
      * position at the `stored` call (EXACT SWEPT CHANGE). The step takes the first projected
      * position where it is strictly below its value before the move. Read on the mesh as it is in
      * both calls (tri_energy() reads the corners' positions). As 3D's (8c2416e117); 2D has no
-     * TetWild rules and refuses the "surface" rule, so neither of 3D's other branches exists here.
+     * TetWild rules, so 3D's other branch does not exist here.
      */
     double smoothing_ring_energy(const std::vector<size_t>& ring, const bool stored) const override
     {
@@ -1340,11 +1339,9 @@ public:
      *     (d_P - delta) / delta (band_cell_corner_bound()) -- an upper bound on the exact part (d
      *     <= d_P, and the convex d_P lies below its linear interpolant) that no split raises; see
      *     the 3D twin for the measurements behind the corner bound and the min over all.
-     * "front_flux" and "surface" are not ported, and are refused here, at the first band face,
-     * rather than read as another rule: "front_flux"'s front form changes how the smoother
-     * evaluates the band term (until 2026-11-12 2D ran it as "exact", which its doc does not
-     * say); "surface" puts no term on a face (3D: cell_energy() skips it, every rule adding the
-     * front's face terms beside), and its face terms are not ported. The face's own piece's
+     * "front_flux" is not ported, and is refused here, at the first band face, rather than read
+     * as another rule: its front form changes how the smoother evaluates the band term (until
+     * 2026-11-12 2D ran it as "exact", which its doc does not say). The face's own piece's
      * distance and integral (place_piece(); the run's and the whole complex's with one entry), as
      * 3D's.
      */
@@ -1369,7 +1366,7 @@ public:
     }
     /// The band rule band_cell_term() and the smoother's band term (band_volume_energy_at())
     /// read: true for "exact" and "exact_swept", which takes its term, false for "corner_bound";
-    /// any other rule ("front_flux", "surface") has no 2D port and throws.
+    /// any other rule ("front_flux") has no 2D port and throws.
     bool band_rule_exact() const
     {
         const std::string& rule = m_offset_params.band_volume_rule;
@@ -1419,11 +1416,10 @@ public:
     /// The sum of tri_energy() over `fids`, in their order: what every rule compares.
     double tri_energy_sum(const std::vector<size_t>& fids, bool band_term = true) const;
     /// E, the sum of tri_energy() over every live face (get_faces() order): the [band volume
-    /// energy] lines' and the label clean-up's. 3D's global_energy(), without its "surface" face
-    /// terms, which 2D refuses (band_cell_term()).
+    /// energy] lines' and the label clean-up's. 3D's global_energy().
     double global_energy() const;
     /// The offset energy: band_cell_term() summed over the band faces, E without its AMIPS term.
-    /// What the settle test compares (settle_metric(), settle_refinement_turn()): E's AMIPS term
+    /// What the settle test compares (settle_refinement_turn()): E's AMIPS term
     /// changes wherever the mesh is improved, the front moving or not. As in 3D, whose
     /// measurement motivates it (2026-10-14, the cube outward: splits raised E through the AMIPS
     /// term by 0.7-3.6 bar energies per turn).
@@ -1442,12 +1438,6 @@ public:
     /// engine has not; the turn is passed for the same reason (3D keeps it in a member the hook
     /// reads).
     void log_energy_step(int turn, const char* step) const;
-    /// What the settle test compares turn to turn: offset_energy(), as 3D's under the volume
-    /// rules. 3D's other metrics -- O* (the EXPERIMENTAL_settle_test "stall" test with
-    /// settle_stall_eps) and O_g ("bar") -- are the "surface" rule's, which Parameters.h refuses
-    /// under every other rule and 2D refuses itself (band_cell_term()): they have no 2D twin
-    /// until "surface" has one.
-    double settle_metric() const { return offset_energy(); }
     /// 1 / front_conv_frac()^2: the factor that turns a squared relative error into a squared
     /// error in units of the tolerance. The weight of the front smoother's offset terms, and the
     /// scale of edge_offset_term(). `piece`: the place's (place_piece()), whose bar it is in; -1,
@@ -1769,8 +1759,7 @@ public:
     /// The collapse energy rule's before-half, per thread (collapse_before_vertex()): the sum of
     /// tri_energy() over v1's ring, the faces the collapse reshapes or removes, and the faces of
     /// v2's ring outside it, sorted, which keep their slots, corners and labels and so their
-    /// energy. The 3D twin is CollapseVolume, less its "surface" field (not ported, see
-    /// tri_energy()).
+    /// energy. The 3D twin is CollapseVolume.
     struct CollapseVolume
     {
         double before = 0.;
@@ -3243,7 +3232,7 @@ public:
      * @brief The exact band integral over the input's segments and points (ExactBandIntegral2D,
      * on m_phi_V, m_phi_E, m_phi_P, m_phi_E_inner), built only where something reads it, as 3D's
      * TopoOffsetTetMesh::init_band_exact(): the band rules "exact" and "exact_swept" ("front_flux"
-     * has no 2D port), "surface" with a label clean-up, settle_mark "max", DEBUG_output -- and,
+     * has no 2D port), label_growth, settle_mark "max", DEBUG_output -- and,
      * where 2D differs, "corner_bound": its min over the input's primitives
      * (ExactBandIntegral2D::min_mean_distance()) is 3D's search on the input envelope, which 2D
      * does not have; and the settle test under every settle_mark, whose tests 3D

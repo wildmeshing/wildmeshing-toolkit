@@ -553,7 +553,7 @@ public:
     /// The factor that puts a relative residual r of face f's piece in the run's units, |d -
     /// delta| for one entry: delta itself with one entry (`delta`, the run's), front_conv /
     /// front_conv_frac_of(the face's piece) with several, so that the run's measures in lengths
-    /// (stencil_max_sq_error(), surface_integral_raw()) compared against front_conv^2 compare
+    /// (stencil_max_sq_error()) compared against front_conv^2 compare
     /// each face's r against its own piece's bar.
     double run_units_scale(const std::array<size_t, 3>& f, const double delta) const
     {
@@ -1115,14 +1115,6 @@ public:
     size_t m_held_stale_order2 = 0;
     size_t m_held_topology_changes = 0;
     /** @} */
-    /// EXPERIMENTAL_band_volume_rule "surface": how much the face term changes if cell tid's
-    /// label flips (band <-> background): + its faces shared with a cell of its own label (they
-    /// become front faces), - its faces shared with a cell of the other label (they stop being
-    /// front faces); a face on an input-complex cell or on the domain boundary counts neither way.
-    /// What label_cleanup()'s surface flips compare against 0.
-    double label_flip_surface_change(size_t tid) const;
-    /// EXPERIMENTAL_label_cleanup "energy_decrease": the most passes one clean-up runs.
-    static constexpr int kEnergyDecreasePasses = 100;
     static constexpr int kPocketMaxRounds = 10;
     /// Set while front_pocket_split() splits: split_edge_before() skips the longest-edge order.
     bool m_pocket_splitting = false;
@@ -1638,12 +1630,6 @@ public:
                    band_relabel_change(tids, st.cell_pieces);
         }
         for (const Tuple& loc : ring) s += tet_energy(loc.tid(*this));
-        // EXPERIMENTAL_band_volume_rule "surface": the offset faces through the vertex move with
-        // it (smooth_vertex_under_energy() names it off the front).
-        if (surface_energy()) {
-            const size_t vid = m_smoothing_vid.local();
-            if (vid != size_t(-1) && m_vertex_extra[vid].m_is_on_offset) s += surface_term_at(vid);
-        }
         return s;
     }
     /// vol AMIPS^3 of a valid cell from its AMIPS^3 and edge lengths, never from a determinant:
@@ -1786,9 +1772,7 @@ public:
     {
         if (amips3 >= MAX_ENERGY) return MAX_ENERGY;
         double a = band_amips_weight() * vol_amips3(vids, amips3);
-        // EXPERIMENTAL_band_volume_rule "surface": no cell carries an offset term; it lives on the
-        // front's faces (surface_face_term()), which every rule adds beside the cells' sums.
-        if (band && !surface_energy()) a += band_cell_term(vids, tag);
+        if (band) a += band_cell_term(vids, tag);
         if (m_repulsion_potential) a += repulsion_cell_term(vids);
         return a;
     }
@@ -1807,68 +1791,36 @@ public:
     /// ([band volume energy]).
     mutable std::atomic<int> m_volume_reject_collapse{0}, m_volume_reject_swap{0};
 
-    /// E, the sum of tet_energy() over every live tet: the [band volume energy] lines'. Under
-    /// EXPERIMENTAL_band_volume_rule "surface" plus surface_term_total().
+    /// E, the sum of tet_energy() over every live tet: the [band volume energy] lines'.
     double global_energy() const;
-    /// The offset energy: band_cell_term() summed over the band cells, E without its AMIPS term;
-    /// under "surface" surface_term_total(). What the settle test compares
-    /// (settle_refinement_turn()).
+    /// The offset energy: band_cell_term() summed over the band cells, E without its AMIPS term.
+    /// What the settle test compares (settle_refinement_turn()).
     double offset_energy() const;
 
     /**
-     * @name EXPERIMENTAL_band_volume_rule "surface" (2026-10-27, Spencer's HackMD "Global surface
-     * integral", revised the same day; offset weight 1 since 2026-10-28): E = (w / s^3) sum_t V_t
-     * A(t)^3 + L / front_conv^2
-     * sum over the front's faces of O(f), L the bounding box diagonal, O(f) = (A_f / |S|) sum over the stencil points x_i
-     * (face_stencil(): stencil_order, EXPERIMENTAL_stencil_type) of (d(x_i) - delta)^2. No cell
-     * carries an offset term (cell_energy()); every rule adds the faces it changes beside its
-     * cells' sums: a collapse the offset faces through its two ends before against the survivor's
-     * after, a flip of the offset surface its two faces out and two in, a split the faces on the
-     * edge against the new vertex's, a smoothing move the faces through the vertex. A face outside
-     * those is unchanged by the operation and left out of both sides.
+     * @name The offset faces' stencil measures (face_stencil(): stencil_order,
+     * EXPERIMENTAL_stencil_type), read by the coarsening guard (EXPERIMENTAL_coarsen_guard
+     * "no_rise", coarsen_no_rise()) and settle_mark "stencil".
      * @{
      */
-    bool surface_energy() const { return m_offset_params.band_volume_rule == "surface"; }
     /// W = L / front_conv_frac()^2, L the bounding box diagonal (diag_l): W A_f mean r^2, r =
-    /// (d - delta) / delta, is L (A_f / |S|) sum
-    /// (d - delta)^2 / front_conv^2 -- a volume, as the AMIPS term (w / s^3) V A^3 is, both
-    /// integrands 1 at convergence (HackMD, 2026-10-27 revision).
+    /// (d - delta) / delta, is L (A_f / |S|) sum (d - delta)^2 / front_conv^2, 1 per unit area at
+    /// front_conv off the level set.
     double surface_term_weight(int piece = -1) const;
-    /// W A_f m_f of triangle (a, b, c), its corners read in ascending vertex order so every
-    /// reader gets the same number (SurfaceOffsetError3D::face_value()); +inf where a stencil
-    /// point is unmeasurable; 0 without a potential.
+    /// W A_f m_f of triangle (a, b, c), m_f the stencil's mean of r^2 (stencil_face_term()), its
+    /// corners read in ascending vertex order so every reader gets the same number; +inf where a
+    /// stencil point is unmeasurable; 0 without a potential. The coarsening guard's face term.
     double surface_face_term(size_t a, size_t b, size_t c) const;
-    /// surface_face_term() summed over the live offset faces through vid.
-    double surface_term_at(size_t vid) const;
-    /// ... over every live offset face.
-    double surface_term_total() const;
-    /// O*, the settle test's metric under "surface" (HackMD "settlement option 2"): the max over
-    /// every live offset face's stencil points (face_stencil(), stencil_order) of
-    /// (d - delta)^2, a squared length; +inf when a point is unmeasurable, 0 without a front or
-    /// a potential.
+    /// O*: the max over every live offset face's stencil points of (d - delta)^2, a squared
+    /// length; +inf when a point is unmeasurable, 0 without a front or a potential. The coarsening
+    /// guard's log line reads it.
     double stencil_max_sq_error() const;
     /// The max over face f's stencil points (face_stencil()) of (d - delta)^2, +inf when a point is
     /// unmeasurable, 0 without a potential: one face's share of O* (stencil_max_sq_error() is its
     /// max over the front), and settle_mark "stencil"'s test.
     double face_stencil_max_sq(const std::array<size_t, 3>& f) const;
-    /// O_g = int over the front of (d - delta)^2 dS by the faces' stencils, sum_f (A_f / |S|)
-    /// sum_k (d(x_k) - delta)^2: the face term without its weight, a squared length times an
-    /// area; EXPERIMENTAL_settle_test "bar"'s metric. +inf where a point is unmeasurable.
-    double surface_integral_raw() const;
-    /// What the settle test compares turn to turn: offset_energy() under the volume rules; under
-    /// "surface" stencil_max_sq_error() (EXPERIMENTAL_settle_test "stall") or
-    /// surface_integral_raw() ("bar").
-    double settle_metric() const
-    {
-        if (!surface_energy()) return offset_energy();
-        return m_offset_params.settle_test == "bar" ? surface_integral_raw()
-                                                    : stencil_max_sq_error();
-    }
     /// The live offset faces through vid, as sorted vertex triples (for_each_live_offset_face_at()).
     void live_offset_faces_at(size_t vid, std::vector<std::array<size_t, 3>>& out) const;
-    /// The vertex the shared smoother is placing on this thread, for smoothing_ring_energy()
-    /// (which is handed the ring alone); size_t(-1) outside smooth_vertex_under_energy() and at a front vertex.
-    mutable wmtk::threading::enumerable_thread_specific<size_t> m_smoothing_vid{size_t(-1)};
     /** @} */
     /// 1 / front_conv_frac()^2: the factor that turns a squared relative error into a squared
     /// error in units of the tolerance. The scale of face_offset_term() and of the repulsion term.
@@ -2804,9 +2756,6 @@ public:
         std::vector<size_t> v2_only;
         /// band_term_cancels() for v1's ring: both sums leave the band term out.
         bool band_cancels = false;
-        /// EXPERIMENTAL_band_volume_rule "surface": the offset faces through v1 or v2 before
-        /// (surface_face_term()), against the survivor's after.
-        double surface_before = 0.;
         /// "exact_swept": v1's boundary faces of each B_r (band_swept_faces()), the two
         /// positions, and the pieces of v1's band cells (band_cell_pieces()), taken on the mesh
         /// before; the change is integrated in collapse_after_connectivity(),
@@ -3581,7 +3530,7 @@ public:
     /// The exact band integral, m_band_exact, on the input triangles (m_phi_V, m_phi_F,
     /// m_phi_F_inner, m_input_complex_envelope), built only where something reads it: the band
     /// rules "exact", "front_flux" and "exact_swept" (with its value table and the bisector
-    /// search), "surface" with a label clean-up, settle_mark "max", DEBUG_output.
+    /// search), label_growth, settle_mark "max", DEBUG_output.
     /// init_offset_potential() calls it.
     void init_band_exact();
 

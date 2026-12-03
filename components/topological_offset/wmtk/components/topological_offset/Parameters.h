@@ -185,9 +185,8 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_label_cleanup (see the spec), 3D: after each operation group's operation
     /// passes, cells on the wrong side of the level set flip between band and non-band where the
     /// flip keeps both labels' topology (TopoOffsetTetMesh::label_cleanup()). "off" (band rule
-    /// "corner_bound" needs it), "one_sided_at_target" (the default) or "energy_decrease" (it
-    /// needs band_volume_rule "surface"). 2D (TopoOffsetTriMesh::label_cleanup()): every mode but
-    /// "energy_decrease", whose "surface" face term 2D has not.
+    /// "corner_bound" needs it) or "one_sided_at_target" (the default). 2D
+    /// (TopoOffsetTriMesh::label_cleanup()): the same modes.
     std::string label_cleanup = "one_sided_at_target";
     /// The outer loop's budget in turns. The loop leaves on the front test; this is only the
     /// guard.
@@ -251,21 +250,7 @@ struct Parameters : public wmtk::OptimizerParameters
     /// by Reynolds' transport theorem over the band's boundary faces, or the ring cells' where a
     /// curved bisector crosses one), and its move is accepted on it, halved up to 4 times.
     /// See the spec doc and TopoOffsetTetMesh, EXACT SWEPT CHANGE.
-    /// "surface" (2026-10-27): no band term; the offset term is a surface integral over the
-    /// front, L / front_conv^2 (L the bounding box diagonal) sum over the offset faces of
-    /// (A_f / |S|) sum over the stencil of (d - target_distance)^2
-    /// (TopoOffsetTetMesh::surface_face_term()). See the spec doc.
     std::string band_volume_rule = "exact_swept";
-    /// EXPERIMENTAL_band_volume_rule "surface" only: the settle test's stall threshold. O* = the
-    /// max over the front's stencil points of (d - target_distance)^2; a turn is settled when O*
-    /// < front_conv^2 or O*_prev - O* <= settle_stall_eps (O* - front_conv^2) -- TetWild's stall
-    /// test on the max offset error. See the spec doc.
-    double settle_stall_eps = 0.1;
-    /// EXPERIMENTAL_band_volume_rule "surface" only: which settle test. "stall" (the default):
-    /// O* stall test above (settle_stall_eps). "bar": the volume rules' bar test on the surface
-    /// integral -- settled when O_g = int over the front of (d - target_distance)^2 fell by less
-    /// than front_conv^2 times the front's area, O_g of a front one front_conv off everywhere.
-    std::string settle_test = "stall";
     /// remesh_pass_after_growth (see the spec), 3D, with optimize_offset: before the loop,
     /// TetWild's own pass on the mesh after label growth (after the march when label_growth is
     /// false), from the sizing field at 1 everywhere, the offset surface held as
@@ -452,39 +437,10 @@ struct Parameters : public wmtk::OptimizerParameters
         repulsion_rounds = json_params["EXPERIMENTAL_repulsion_rounds"];
         band_volume_rule = json_params["EXPERIMENTAL_band_volume_rule"];
         if (band_volume_rule != "corner_bound" && band_volume_rule != "exact" &&
-            band_volume_rule != "front_flux" && band_volume_rule != "exact_swept" &&
-            band_volume_rule != "surface") {
+            band_volume_rule != "front_flux" && band_volume_rule != "exact_swept") {
             log_and_throw_error(
-                "EXPERIMENTAL_band_volume_rule is \"corner_bound\", \"exact\", \"front_flux\", "
-                "\"exact_swept\" or \"surface\", not \"{}\"",
-                band_volume_rule);
-        }
-        settle_stall_eps = json_params["settle_stall_eps"];
-        settle_test = json_params["EXPERIMENTAL_settle_test"];
-        if (settle_test != "stall" && settle_test != "bar") {
-            log_and_throw_error(
-                "EXPERIMENTAL_settle_test is \"stall\" or \"bar\", not \"{}\"",
-                settle_test);
-        }
-        if (band_volume_rule != "surface" && settle_test != "stall") {
-            log_and_throw_error(
-                "EXPERIMENTAL_settle_test \"{}\" is read only under "
-                "EXPERIMENTAL_band_volume_rule \"surface\" (this config has \"{}\"): leave it "
-                "out",
-                settle_test,
-                band_volume_rule);
-        }
-        if (settle_test == "bar" && settle_stall_eps != 0.1) {
-            log_and_throw_error(
-                "settle_stall_eps ({}) is read only by EXPERIMENTAL_settle_test \"stall\": leave "
-                "it out under \"bar\"",
-                settle_stall_eps);
-        }
-        if (band_volume_rule != "surface" && settle_stall_eps != 0.1) {
-            log_and_throw_error(
-                "settle_stall_eps ({}) is read only under EXPERIMENTAL_band_volume_rule "
-                "\"surface\" (this config has \"{}\"): leave it out",
-                settle_stall_eps,
+                "EXPERIMENTAL_band_volume_rule is \"corner_bound\", \"exact\", \"front_flux\" "
+                "or \"exact_swept\", not \"{}\"",
                 band_volume_rule);
         }
         remesh_pass_after_growth = json_params["remesh_pass_after_growth"];
@@ -586,26 +542,17 @@ struct Parameters : public wmtk::OptimizerParameters
         remesh_pass_post_optim = json_params["remesh_pass_post_optim"];
         keep_protected_crossings = json_params["keep_protected_crossings"];
         label_cleanup = json_params["EXPERIMENTAL_label_cleanup"];
-        if (label_cleanup != "off" && label_cleanup != "one_sided_at_target" &&
-            label_cleanup != "energy_decrease") {
+        if (label_cleanup != "off" && label_cleanup != "one_sided_at_target") {
             log_and_throw_error(
-                "EXPERIMENTAL_label_cleanup is \"off\", \"one_sided_at_target\" or "
-                "\"energy_decrease\", not \"{}\"",
+                "EXPERIMENTAL_label_cleanup is \"off\" or \"one_sided_at_target\", not \"{}\"",
                 label_cleanup);
         }
-        // "energy_decrease" reads the face term of EXPERIMENTAL_band_volume_rule "surface".
-        if (label_cleanup == "energy_decrease" && band_volume_rule != "surface") {
-            log_and_throw_error(
-                "EXPERIMENTAL_label_cleanup \"energy_decrease\" needs "
-                "EXPERIMENTAL_band_volume_rule \"surface\" (this config has \"{}\")",
-                band_volume_rule);
-        }
         // "one_sided_at_target" reads d through the exact band integral, which
-        // init_offset_potential() builds under the "exact", "front_flux" and "surface" rules,
-        // settle_mark "max" or DEBUG_output: refused here rather than at the first
+        // init_band_exact() builds under the "exact", "exact_swept" and "front_flux" rules,
+        // label_growth, settle_mark "max" or DEBUG_output: refused here rather than at the first
         // clean-up.
-        if (label_cleanup != "off" && label_cleanup != "energy_decrease" &&
-            band_volume_rule == "corner_bound" && settle_mark != "max" && !debug_output) {
+        if (label_cleanup != "off" && band_volume_rule == "corner_bound" && settle_mark != "max" &&
+            !debug_output) {
             log_and_throw_error(
                 "EXPERIMENTAL_label_cleanup \"{}\" reads the distance through the exact band "
                 "integral, which EXPERIMENTAL_band_volume_rule \"corner_bound\" does not build: "

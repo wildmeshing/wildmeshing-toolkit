@@ -64,8 +64,6 @@
       "coarsen_local_smoothing_passes",
       "EXPERIMENTAL_coarsen_guard",
       "stuck_refine_stall_eps",
-      "settle_stall_eps",
-      "EXPERIMENTAL_settle_test",
       "stuck_refine_cooldown",
       "stuck_refine_num_worst",
       "stuck_refine_rings",
@@ -302,28 +300,10 @@
       "corner_bound",
       "exact",
       "front_flux",
-      "exact_swept",
-      "surface"
+      "exact_swept"
     ],
     "default": "exact_swept",
-    "doc": "3D (2D: corner_bound, exact, exact_swept). The energy's band term: each band cell's share of the integral of (d - target_distance) / target_distance over the band. exact_swept (default): the exact integral, each operation judged by the exact change it makes. exact: the exact integral per cell. corner_bound: an upper bound from the cell's corners, cheapest. front_flux: exact's energy, the front smoothed with a flux form. surface: no band term; the squared distance error integrated over the front's faces instead."
-  },
-  {
-    "pointer": "/settle_stall_eps",
-    "type": "float",
-    "default": 0.1,
-    "min": 0.0,
-    "doc": "3D, band rule \"surface\" with EXPERIMENTAL_settle_test \"stall\" only. A turn settles when the worst stencil-point error drops over the turn by at most this fraction of its excess over the tolerance."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_settle_test",
-    "type": "string",
-    "options": [
-      "stall",
-      "bar"
-    ],
-    "default": "stall",
-    "doc": "3D, band rule \"surface\" only. When a turn counts as settled. stall (default): the worst stencil-point error stops improving (see settle_stall_eps). bar: the front's integrated squared error fell by less than front_conv^2 times the front's area."
+    "doc": "3D (2D: corner_bound, exact, exact_swept). The energy's band term: each band cell's share of the integral of (d - target_distance) / target_distance over the band. exact_swept (default): the exact integral, each operation judged by the exact change it makes. exact: the exact integral per cell. corner_bound: an upper bound from the cell's corners, cheapest. front_flux: exact's energy, the front smoothed with a flux form."
   },
   {
     "pointer": "/settle_mark",
@@ -607,7 +587,7 @@
     "type": "float",
     "default": 1.0,
     "min": 0.0,
-    "doc": "Weight of the AMIPS (quality) term against the band term in the energy the loop minimises. Under band rule \"surface\": the ratio of the AMIPS term to the front's face term."
+    "doc": "Weight of the AMIPS (quality) term against the band term in the energy the loop minimises."
   },
   {
     "pointer": "/EXPERIMENTAL_exit_no_folds",
@@ -659,11 +639,10 @@
     "type": "string",
     "options": [
       "off",
-      "one_sided_at_target",
-      "energy_decrease"
+      "one_sided_at_target"
     ],
     "default": "one_sided_at_target",
-    "doc": "After each turn's operations, switch cells on the band boundary between band and non-band so the front follows the level set, keeping the topology of the band and of every held object. one_sided_at_target (default): a cell switches if it lies wholly on the other side of the level set, or if its corners are all within front_conv of it and the switch lowers the energy. energy_decrease (3D, band rule \"surface\" only): any switch that lowers the energy. off: none in the loop (label growth still switches cells). Under band rule \"corner_bound\", only off is accepted unless settle_mark is \"max\" or DEBUG_output is on."
+    "doc": "After each turn's operations, switch cells on the band boundary between band and non-band so the front follows the level set, keeping the topology of the band and of every held object. one_sided_at_target (default): a cell switches if it lies wholly on the other side of the level set, or if its corners are all within front_conv of it and the switch lowers the energy. off: none in the loop (label growth still switches cells). Under band rule \"corner_bound\", only off is accepted unless settle_mark is \"max\" or DEBUG_output is on."
   },
   {
     "pointer": "/DEBUG_held_topology",
