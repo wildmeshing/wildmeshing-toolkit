@@ -2086,7 +2086,7 @@ bool TopoOffsetTriMesh::simplex_in_input_complex(const size_t a, const size_t b)
 
 bool TopoOffsetTriMesh::repulsion_embedding_kept(const std::vector<size_t>& fids) const
 {
-    // tri_is_simp_emb() on each face, with the spanned edge judged by
+    // wmtk::utils::cell_keeps_embedding() on each face, with the spanned edge judged by
     // simplex_in_input_complex(): vertex and face labels are exact during an operation pass, the
     // edge labels of new edges are not. As in 3D.
     for (const size_t fid : fids) {
@@ -2132,12 +2132,6 @@ bool TopoOffsetTriMesh::is_simplicially_embedded() const
             bad_tris);
         return false;
     }
-}
-
-
-bool TopoOffsetTriMesh::tri_is_simp_emb(const Tuple& t) const
-{
-    return wmtk::utils::cell_keeps_embedding(*this, labelled_complex(*this), t);
 }
 
 

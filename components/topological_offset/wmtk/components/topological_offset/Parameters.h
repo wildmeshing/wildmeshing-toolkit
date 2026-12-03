@@ -142,9 +142,9 @@ struct Parameters : public wmtk::OptimizerParameters
     // ---- the convergence epsilon ----
     // front_conv is an ABSOLUTE LENGTH, resolved in init(); if <= 0 it is computed from
     // front_conv_rel, which since 2026-10-21 is a fraction of TARGET_DISTANCE -- the config's,
-    // fixed for the run, every growth stage included (from 2026-09-23 to 2026-10-20 it was a
-    // fraction of the bounding box diagonal). init() refuses a front_conv above target_distance:
-    // an epsilon coarser than the offset it measures cannot decide anything.
+    // fixed for the run (from 2026-09-23 to 2026-10-20 it was a fraction of the bounding box
+    // diagonal). init() refuses a front_conv above target_distance: an epsilon coarser than the
+    // offset it measures cannot decide anything.
     //
     // THE ONE BAR, in 2D and in 3D. One quantity is measured everywhere -- over a simplex's
     // stencil (a face's in 3D, a front chord's in 2D), the RMS of the distance to the level set
@@ -299,11 +299,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// face test alone gives the debug frames' per-face field_angle_turned and the end-of-run
     /// [turned faces] count. See the spec doc.
     double foldover_angle = 30.;
-    /// DEBUG (2026-10-20), 3D: debug frames for a remote machine short on space -- overrides
-    /// DEBUG_output (sets it, so every debug computation runs) and writes only the constructed
-    /// mesh, each TetWild pass's start and every iteration of it, the end of the construction
-    /// TetWild pass, the end of every turn of the loop, and the final mesh. See the spec doc.
-    bool debug_remote_output = false;
     /// DEBUG (2026-10-29), 3D, with DEBUG_output: every debug frame also writes <frame>_stencil.vtu,
     /// one point per stencil point of every offset face with its offset error. See the spec doc.
     bool debug_stencil = false;
@@ -453,15 +448,10 @@ struct Parameters : public wmtk::OptimizerParameters
 
         // ---- inherited from wmtk::OptimizerParameters ----
         debug_output = json_params["DEBUG_output"];
-        debug_remote_output = json_params["DEBUG_remote_output"];
-        // DEBUG_remote_output overrides DEBUG_output: everything debug output computes is on, and
-        // the frames follow the remote schedule (TopoOffsetTetMesh::remote_frames()).
-        if (debug_remote_output) debug_output = true;
         debug_stencil = json_params["DEBUG_stencil"];
         if (debug_stencil && !debug_output) {
             log_and_throw_error(
-                "DEBUG_stencil writes a file beside every debug frame: it needs DEBUG_output (or "
-                "DEBUG_remote_output)");
+                "DEBUG_stencil writes a file beside every debug frame: it needs DEBUG_output");
         }
         lr = json_params["length_rel"];
         l = json_params["length"];
@@ -582,8 +572,7 @@ struct Parameters : public wmtk::OptimizerParameters
         }
 
         // The convergence epsilon, absolute or relative; relative to target_distance (resolved
-        // above), the offset it measures. A growth stage changes target_distance later, never
-        // this.
+        // above), the offset it measures.
         // Several entries of offsets: each piece's bar is front_conv_rel of its own distance. An
         // absolute front_conv is one length for every piece, which entries of different distances
         // would each need read in their own units; refused for those until it is (a global

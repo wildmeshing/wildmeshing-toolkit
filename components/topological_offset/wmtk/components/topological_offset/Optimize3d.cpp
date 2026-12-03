@@ -4691,20 +4691,6 @@ double TopoOffsetTetMesh::front_face_field_angle(const size_t a, const size_t b,
     return front_face_angle_to_field(a, b, c, n);
 }
 
-double TopoOffsetTetMesh::front_face_field_angle_in(
-    const size_t a,
-    const size_t b,
-    const size_t c,
-    const size_t band_tid) const
-{
-    // See the declaration.
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    if (!m_input_complex_envelope) return nan;
-    Vector3d n;
-    if (!front_face_out_normal_in(a, b, c, band_tid, n)) return nan;
-    return front_face_angle_to_field(a, b, c, n);
-}
-
 double TopoOffsetTetMesh::front_face_angle_to_field(
     const size_t a,
     const size_t b,
@@ -8313,7 +8299,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop()
     // turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
     // TetWild pass on the mesh as constructed (optimize_construction_pass(), run before this
     // loop). A mesh that passes it leaves by the exit path of a turn that passed. The settle test
-    // sees a turn of length zero (dE = 0, settled under every settle test); nothing is halved, the
+    // sees a turn of length zero (dE = 0, settled); nothing is halved, the
     // halving answering a turn's operations, and there were none. So a mesh that fails the test
     // runs the loop exactly as without it: the test changes nothing (energy_criterion() writes
     // only its own locals, count_folds() and offset_energy() are const, settle_refinement_turn()
@@ -8487,11 +8473,6 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its)
     // TetWild's own rules for the operations and the smoother (m_op_rules).
     const OpRules rules_was = m_op_rules;
     m_op_rules = OpRules::TetWild;
-    // DEBUG_remote_output: the pass's start frame; its iterations' frames come from
-    // optimization_iteration_done().
-    if (remote_frames()) {
-        write_debug_frame(fmt::format("{}r{}F_start", m_frame_prefix, m_round));
-    }
     mesh_improvement(max_its);
     logger().info(
         "\t[split order] {}: waited {} | committed off the longest edge {}",
@@ -9003,17 +8984,19 @@ void TopoOffsetTetMesh::label_growth()
     // every region and every surface between two regions kept its number of pieces and its
     // Euler characteristic at every frame). The clean-up's component check still runs.
     logger().info("\t[label growth] round 0: {} flips", flips);
-    if (stage_frames()) write_debug_frame("label_growth_0_flips");
+    if (m_offset_params.debug_output) write_debug_frame("label_growth_0_flips");
     int round = 0;
     for (;;) {
         ++round;
         const std::string where = fmt::format("label growth round {}", round);
         const std::array<size_t, 3> sp = growth_splits(where);
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_splits", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_splits", round));
         const size_t f = label_cleanup(where, FlipSide::Corners);
         release_covered_face_tags();
         untrack_covered_boundaries();
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_flips", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_flips", round));
         flips += f;
         splits += sp[0];
         refused += sp[1];
@@ -9126,9 +9109,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     optimization_metrics.clear();
 
     // Frame 0 is the mesh as constructed, before the optimization touches it.
-    if (remote_frames()) {
-        write_debug_frame("construction"); // DEBUG_remote_output's first frame
-    } else if (m_params.debug_output) {
+    if (m_params.debug_output) {
         m_debug_pass_name = "construction";
         write_optimization_debug_output(fmt::format("debug_{}", m_debug_print_counter++));
     }
@@ -9261,15 +9242,12 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
         }
     }
 
-    // DEBUG_remote_output: the final mesh, the one the driver writes.
-    if (remote_frames()) write_debug_frame("final");
-
     // Offset faces turned from the field, checked UNCONDITIONALLY -- a defect in the delivered
     // mesh, not a debug curiosity, so it is reported whether or not debug_output wrote the
     // per-face field. Run here, at the end of optimize_offset, so it describes the mesh the
     // driver is about to write. Reported for
     // a run that did not converge too. A face is turned when its normal, out of the band, is more
-    // than foldover_angle from the field's normal (front_face_turned()).
+    // than foldover_angle from the field's normal (turned_face_census()).
     {
         const TurnedFaceCensus fc = turned_face_census();
         if (fc.n_turned > 0) {

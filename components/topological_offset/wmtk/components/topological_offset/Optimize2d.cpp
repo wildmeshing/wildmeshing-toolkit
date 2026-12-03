@@ -247,8 +247,7 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     }
 
     // A flip across a junction would detach the new diagonal from one of the boundaries the old
-    // edge lay on: refuse when the endpoints' labels differ from the apexes'. 3D twin: the
-    // face_mask comparison in swap_before_surface().
+    // edge lay on: refuse when the endpoints' labels differ from the apexes'.
     if (edge_boundary_labels({{t.vid(*this), t.switch_vertex(*this).vid(*this)}}) !=
         edge_boundary_labels({{c, d}})) {
         return false;
@@ -463,18 +462,6 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
     // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
     return true;
-}
-
-std::vector<TopoOffsetTriMesh::Tuple> TopoOffsetTriMesh::offset_surface_edges_live_at(
-    const size_t vid) const
-{
-    std::vector<Tuple> result;
-    std::set<size_t> seen;
-    for (const Tuple& e : get_one_ring_edges_for_vertex(tuple_from_vertex(vid))) {
-        if (!seen.insert(e.eid(*this)).second) continue;
-        if (edge_is_offset_surface_live(e)) result.push_back(e);
-    }
-    return result;
 }
 
 bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
@@ -4085,7 +4072,7 @@ double TopoOffsetTriMesh::front_edge_field_angle_in(
     const size_t b,
     const size_t band_fid) const
 {
-    // See the declaration. As 3D's front_face_field_angle_in() and front_face_angle_to_field().
+    // See the declaration. As 3D's front_face_field_angle() and front_face_angle_to_field().
     const double nan = std::numeric_limits<double>::quiet_NaN();
     if (!m_band_exact) return nan;
     Vector2d n;
@@ -7147,7 +7134,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     // at the end of optimize_offset, so it describes the mesh the driver is about to write.
     // Reported for a run that did not converge too.
     // An edge is turned when its normal, out of the band, is more than foldover_angle from the
-    // field's normal (front_edge_turned()). As 3D's [turned faces], but for its pointer to the
+    // field's normal (turned_edge_census()). As 3D's [turned faces], but for its pointer to the
     // debug frames' per-face field_angle_turned, which 2D's frames do not write per edge. Until the
     // growth step of the 2D lock-step port this block counted the folds (fold_test()) as
     // [foldover], the [exit folds] line's count.

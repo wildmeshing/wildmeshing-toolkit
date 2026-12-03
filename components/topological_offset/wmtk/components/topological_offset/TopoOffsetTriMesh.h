@@ -2041,9 +2041,9 @@ public:
     }
     /// repulsion_rounds: whether the complex is still simplicially embedded around the faces
     /// `fids` an operation just made -- no face off the complex has complex vertices spanning an
-    /// edge off the complex (tri_is_simp_emb()'s test, decided from the faces' labels, which the
-    /// operations carry, instead of the edge labels, which they do not). A collapse or a swap
-    /// that breaks it is refused. Defined in TopoOffsetTriMesh.cpp. As in 3D.
+    /// edge off the complex (wmtk::utils::cell_keeps_embedding()'s test, decided from the faces'
+    /// labels, which the operations carry, instead of the edge labels, which they do not). A
+    /// collapse or a swap that breaks it is refused. Defined in TopoOffsetTriMesh.cpp. As in 3D.
     bool repulsion_embedding_kept(const std::vector<size_t>& fids) const;
     /// Whether the edge (a, b) is in the input complex, from the faces: for Out an edge of a face
     /// of the complex (label), for In on the body's boundary (between a body face and another, or
@@ -2143,9 +2143,6 @@ public:
     mutable wmtk::threading::enumerable_thread_specific<
         std::vector<std::pair<std::array<size_t, 3>, int>>>
         m_swap_old_band;
-    /// The live offset-boundary edges incident to vid, deduplicated. The 3D twin is
-    /// offset_surface_faces_live_at().
-    std::vector<Tuple> offset_surface_edges_live_at(size_t vid) const;
     /// Every live offset-boundary edge as a sorted vertex pair. The 3D twin is
     /// offset_surface_faces().
     std::vector<std::array<size_t, 2>> offset_surface_edges() const;
@@ -2219,8 +2216,7 @@ public:
     /// front_edge_out_normal() with the edge's band face given: `band_fid`, a band face holding
     /// the edge (no lookup, so it reads that face alone). 3D's front_face_out_normal_in().
     bool front_edge_out_normal_in(size_t a, size_t b, size_t band_fid, Vector2d& n) const;
-    /// front_edge_field_angle() with the edge's band face given (front_edge_out_normal_in()). 3D's
-    /// front_face_field_angle_in().
+    /// front_edge_field_angle() with the edge's band face given (front_edge_out_normal_in()).
     double front_edge_field_angle_in(size_t a, size_t b, size_t band_fid) const;
     /**
      * @brief The field angle of offset edge (a, b): the angle, in degrees, between its unit
@@ -2240,13 +2236,6 @@ public:
     /// opposite test alone at a fixed angle, which called every ridge vertex a fold, as 3D's
     /// "real fold" did before 2026-11-02.
     std::vector<char> offset_surface_foldover_labels() const;
-    /// An offset edge turned from the field: front_edge_field_angle() > foldover_angle; an
-    /// unmeasurable edge is not one. A property of one edge, not a fold (fold_test(), which takes
-    /// an unmeasurable edge as turned). 3D's front_face_turned().
-    bool front_edge_turned(const size_t a, const size_t b) const
-    {
-        return front_edge_field_angle(a, b) > m_offset_params.foldover_angle;
-    }
     /// The offset curve's edges turned from the field: over offset_surface_edges(), the edges
     /// whose front_edge_field_angle() exceeds foldover_angle, the unmeasurable ones (NaN, not
     /// counted as turned), and the worst angle with its edge's midpoint. The end-of-run
@@ -2349,7 +2338,7 @@ public:
     }
 
     /// A segment lies on a boundary only if both ends do: the intersection of its endpoints'
-    /// labels. The 2D twin of face_mask(), which intersects three.
+    /// labels.
     LabelIds edge_boundary_labels(const std::array<size_t, 2>& vids) const
     {
         return common_labels(vertex_boundary_labels(vids[0]), vertex_boundary_labels(vids[1]));
@@ -3335,12 +3324,6 @@ public:
      * entire mesh
      */
     bool is_simplicially_embedded() const;
-
-    /**
-     * @brief check if a triangle satisfies simpicial embedding criteria w.r.t. input complex
-     * (simplices labelled 1)
-     */
-    bool tri_is_simp_emb(const Tuple& t) const;
 
     /**
      * @brief make mesh a simplicial embedding of the input complex (simplices labelled 1)

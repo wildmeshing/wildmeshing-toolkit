@@ -104,7 +104,7 @@ public:
      * the offset region, < 0 inside, non-finite where it cannot be measured.
      *
      * THE number the 3D loop's measures square and compare against front_conv_frac()
-     * (TopoOffsetTetMesh::face_conv_ratio(), front_vertex_conv_ratio(), edge_conv_ratio()), so
+     * (TopoOffsetTetMesh::front_vertex_conv_ratio(), face_offset_term()), so
      * that under every field those measures are lengths over the length bar front_conv. The loop
      * used to form the relative FIELD error (Phi - c)/c itself, which is this number only for the
      * Euclidean field -- see SmoothOffsetPotential::relative_residual() for what it was for the

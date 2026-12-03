@@ -4397,33 +4397,6 @@ TEST_CASE("foldover-face-angle", "[offset][3d]")
     CHECK(mesh.front_face_field_angle(3, 2, 1) == Catch::Approx(0.).margin(1e-6));
     CHECK(mesh.front_face_field_angle(0, 1, 2) == Catch::Approx(away).epsilon(1e-9));
     CHECK(mesh.front_face_field_angle(0, 1, 3) == Catch::Approx(away).epsilon(1e-9));
-    CHECK_FALSE(mesh.front_face_turned(1, 2, 3));
-    CHECK(mesh.front_face_turned(0, 1, 2));
-    mesh.m_offset_params.foldover_angle = 130.;
-    CHECK_FALSE(mesh.front_face_turned(0, 1, 2));
-}
-
-TEST_CASE("debug-remote-output-key", "[offset][3d]")
-{
-    // DEBUG_remote_output: off by default; true overrides DEBUG_output (sets it), so every debug
-    // computation runs while the frames follow the remote schedule.
-    const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
-    const auto injected = [&](nlohmann::json j) {
-        j["application"] = "topological_offset";
-        j["input"] = "unused.msh";
-        if (!j.contains("offsets"))
-            j["offsets"] = nlohmann::json::array({{{"selection", "tag_0"}}});
-        jse::JSE spec_engine;
-        spec_engine.strict = true;
-        REQUIRE(spec_engine.verify_json(j, spec));
-        return spec_engine.inject_defaults(j, spec);
-    };
-    const Parameters by_default(injected(nlohmann::json::object()));
-    CHECK_FALSE(by_default.debug_remote_output);
-    CHECK_FALSE(by_default.debug_output);
-    const Parameters remote(injected({{"DEBUG_remote_output", true}, {"DEBUG_output", false}}));
-    CHECK(remote.debug_remote_output);
-    CHECK(remote.debug_output);
 }
 
 TEST_CASE("op-rules-switch", "[offset][3d]")
@@ -5352,12 +5325,10 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_stencil_type", "lagrange"}}), spec));
     const Parameters interior(injected({{"EXPERIMENTAL_stencil_type", "interior"}}));
     CHECK(interior.stencil_type == "interior");
-    // DEBUG_stencil needs DEBUG_output (or DEBUG_remote_output, which sets it)
+    // DEBUG_stencil needs DEBUG_output; DEBUG_remote_output is gone: the spec refuses it
     CHECK_THROWS(Parameters{injected({{"DEBUG_stencil", true}})});
     CHECK(Parameters{injected({{"DEBUG_stencil", true}, {"DEBUG_output", true}})}.debug_stencil);
-    CHECK(
-        Parameters{injected({{"DEBUG_stencil", true}, {"DEBUG_remote_output", true}})}
-            .debug_stencil);
+    CHECK_FALSE(strict.verify_json(with_app({{"DEBUG_remote_output", true}}), spec));
     // the band rule "surface", its settle keys and the "energy_decrease" clean-up are gone: the
     // spec refuses them
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_band_volume_rule", "surface"}}), spec));

@@ -289,11 +289,6 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
     // the last one until another thread splits, and get_vertices() skips removed slots, so its
     // size undercounts once a collapse has run without a consolidate in between.
     const size_t v_id = t.switch_vertex(*this).vid(*this);
-    // std::vector<size_t> opp_vids;
-    // for (const auto& pair : cache.opp_v_fattr) {
-    //     opp_vids.push_back(pair.first);
-    // }
-    // size_t v_id = edge_split_get_new_vid(cache.v1_id, cache.v2_id, opp_vids);
     m_vertex_extra[v_id] = cache.new_v_extra;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
