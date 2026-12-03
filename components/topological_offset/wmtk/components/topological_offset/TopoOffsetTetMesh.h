@@ -781,9 +781,10 @@ public:
      * growth_mode applies (m_construction_envelope_eps, this pass only; the final pass
      * keeps envelope_size) -- and every other tracked surface in m_envelope, under TetWild's own
      * rules (m_op_rules: no band term); then the loop's setup redone on its result (vertex order,
-     * plastic rests). The loop starts from the sizing field the pass leaves.
+     * plastic rests). The loop starts from the sizing field the pass leaves. Returns whether it
+     * ran: false when skipped, the max AMIPS under stop_energy.
      */
-    void optimize_construction_pass(const std::string& front_envelope);
+    bool optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
     /// distance the march traced the front to, m_construction_distance / 2. 0 at every other time,
     /// when build_offset_envelope() takes envelope_size (the final pass included).
@@ -2400,6 +2401,19 @@ public:
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
     /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
+    /// The turns of every optimize_offset_loop() of the run -- under linear or smart growth each
+    /// stage's and attempt's, a failed attempt's too -- for the report ("total_turns").
+    int m_total_turns = 0;
+    /// growth_mode "smart": the attempts after level 0, and those that failed (each put the stored
+    /// mesh back). For the report ("smart_growth_attempts", "smart_growth_failed").
+    int m_smart_growth_attempts = 0;
+    int m_smart_growth_failed = 0;
+    /// Whether each remesh pass ran, for the report under its option's name: not skipped for max
+    /// AMIPS < stop_energy, nor turned off, nor (before growth) for a march that reached every
+    /// target.
+    bool m_remesh_pass_before_growth_ran = false;
+    bool m_remesh_pass_after_growth_ran = false;
+    bool m_remesh_pass_post_optim_ran = false;
     /// Monotonic frame counter for the debug timeline.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per

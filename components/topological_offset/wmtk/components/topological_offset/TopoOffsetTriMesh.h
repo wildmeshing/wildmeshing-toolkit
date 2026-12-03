@@ -1727,6 +1727,16 @@ public:
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
     /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
+    /// The turns of every optimize_offset_loop() of the run -- under linear or smart growth each
+    /// stage's and attempt's, a failed attempt's too -- for the report ("total_turns").
+    int m_total_turns = 0;
+    /// growth_mode "smart": the attempts after level 0, and those that failed (each put the stored
+    /// mesh back). For the report ("smart_growth_attempts", "smart_growth_failed").
+    int m_smart_growth_attempts = 0;
+    int m_smart_growth_failed = 0;
+    /// Whether the final pass ran (not skipped for max AMIPS < stop_energy, nor turned off), for
+    /// the report ("remesh_pass_post_optim").
+    bool m_remesh_pass_post_optim_ran = false;
     /// Monotonic frame counter for the debug timeline. Mutable because the write hook is const.
     mutable size_t m_debug_seq = 0;
     /// DEBUG_output: the label of each debug frame, indexed by its sequence number, and, per
