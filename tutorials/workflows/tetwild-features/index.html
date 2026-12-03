@@ -3590,7 +3590,9 @@ JSON example names its meshes: put it next to the three <code>tetwild_features_*
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>python<span class="w"> </span>-m<span class="w"> </span>wildmeshing.gui<span class="w"> </span>workflow_tetwild_features.json
 </code></pre></div>
-<p>The window runs the stages and shows each one's result; without a window,
+<p>The window runs the stages and shows each one's result. Without a window,
+<code>python -m wildmeshing.gui workflow_tetwild_features.json --headless</code> runs them once, start to finish,
+each stage from the cache when the window already ran it; in Python,
 <code>Pipeline.load("workflow_tetwild_features.json").run()</code> from <code>wildmeshing.pipeline</code>.</p>
 </div>
 <div class="tabbed-block">
