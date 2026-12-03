@@ -1943,6 +1943,8 @@ Static Public Member Functions</h2></td></tr>
 template&lt;typename FieldAngle &gt; </td></tr>
 <tr class="memitem:a8bfe9d5e6a707a6ffab1c763a3227c7c"><td class="memTemplItemLeft" align="right" valign="top">static <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaed714d99fe6cb040cfe5fafba6b56b2">FoldTest</a>&#160;</td><td class="memTemplItemRight" valign="bottom"><b>fold_test</b> (const Vector3d &amp;n0, const Vector3d &amp;n1, const FieldAngle &amp;field_angle, const double angle)</td></tr>
 <tr class="separator:a8bfe9d5e6a707a6ffab1c763a3227c7c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:acb376fabda5d9e9e0963eedfc425e350" id="r_acb376fabda5d9e9e0963eedfc425e350"><td class="memItemLeft" align="right" valign="top">static bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#acb376fabda5d9e9e0963eedfc425e350">fold_face_turned</a> (const double field_angle, const double angle)</td></tr>
+<tr class="separator:acb376fabda5d9e9e0963eedfc425e350"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aad65dba69fd2a45b26241d1933f605cd" id="r_aad65dba69fd2a45b26241d1933f605cd"><td class="memItemLeft" align="right" valign="top">static double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aad65dba69fd2a45b26241d1933f605cd">band_side_dihedral</a> (const Vector3d &amp;n1, const Vector3d &amp;n2, const Vector3d &amp;t)</td></tr>
 <tr class="separator:aad65dba69fd2a45b26241d1933f605cd"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae423d5b6274facd94f2d21ababf4bd3a" id="r_ae423d5b6274facd94f2d21ababf4bd3a"><td class="memItemLeft" align="right" valign="top">static void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae423d5b6274facd94f2d21ababf4bd3a">write_debug_pvd</a> (const std::string &amp;out, const <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_debug_timeline.html">DebugTimeline</a> &amp;timeline)</td></tr>
@@ -2467,6 +2469,8 @@ std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><
 <tr class="separator:aeb83e425a7206b93729971f2fd98ed37"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a21602f96b98ac4e3ba1abcb22c8703e4" id="r_a21602f96b98ac4e3ba1abcb22c8703e4"><td class="memItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_energy_criterion.html">EnergyCriterion</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a21602f96b98ac4e3ba1abcb22c8703e4">m_energy_verdict</a></td></tr>
 <tr class="separator:a21602f96b98ac4e3ba1abcb22c8703e4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aeed30484b5a553cae4ca5d3758b60754" id="r_aeed30484b5a553cae4ca5d3758b60754"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aeed30484b5a553cae4ca5d3758b60754">m_exit_held_by_folds</a> = 0</td></tr>
+<tr class="separator:aeed30484b5a553cae4ca5d3758b60754"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0249f2146b9a9340434447f4c7ec6ed7" id="r_a0249f2146b9a9340434447f4c7ec6ed7"><td class="memItemLeft" align="right" valign="top"><a id="a0249f2146b9a9340434447f4c7ec6ed7" name="a0249f2146b9a9340434447f4c7ec6ed7"></a>
 std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_deg_split_created</b> {0}</td></tr>
 <tr class="separator:a0249f2146b9a9340434447f4c7ec6ed7"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -5462,6 +5466,43 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
+<a id="acb376fabda5d9e9e0963eedfc425e350" name="acb376fabda5d9e9e0963eedfc425e350"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#acb376fabda5d9e9e0963eedfc425e350">&#9670;&#160;</a></span>fold_face_turned()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">static bool wmtk::components::topological_offset::TopoOffsetTetMesh::fold_face_turned </td>
+          <td>(</td>
+          <td class="paramtype">const double&#160;</td>
+          <td class="paramname"><em>field_angle</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const double&#160;</td>
+          <td class="paramname"><em>angle</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">static</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>fold_test()'s face half: a face whose field angle (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a6b88a5bd6272a6dcd46a3d2f360c4342" title="The field angle of front face (a, b, c): the angle, in degrees, between its unit normal,...">front_face_field_angle()</a>) is over <code>angle</code> or not measurable (NaN). Every fold has such a face; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa2e0df7851739ebad24d59af60a980b8">settle_refinement_turn()</a>'s turned mark refines the faces it holds for. </p>
+
+</div>
+</div>
 <a id="ab29d66172c84dcca60e7ab8bc001338a" name="ab29d66172c84dcca60e7ab8bc001338a"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ab29d66172c84dcca60e7ab8bc001338a">&#9670;&#160;</a></span>for_each_face_sample()</h2>
 
@@ -8195,7 +8236,7 @@ template&lt;typename F &gt; </div>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>EXPERIMENTAL_settle_refinement, one turn, after energy_criterion(): settled when the offset energy (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2fc5deb12d1f7cda1677b5d255c5fc5c">offset_energy()</a>, no AMIPS) fell by less than the bar energy b = front_conv^2 A / (2 target_distance) since <code>e_prev</code> (the offset energy at the end of the previous turn, turn 1: before its first group; NaN: no turn behind the test, the exit test at the loop's entry, a turn of length zero; set to the offset energy now). Only a settled turn tests the front faces (min_triangle_distance() and, settle_mark "max", <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral.html#a91cb66444b13a130bf1bba226a9147d4" title="max over the triangle f of d (exact_mesh.max_on_triangle), the settle loop&#39;s max test....">ExactBandIntegral::max_distance()</a>) and halves the corners of those more than front_conv from the level set, when <code>refine_now</code>. Logs the turn's [settle] line. Returns settled and no face marked: the loop's exit. See the spec doc. </p>
+<p>EXPERIMENTAL_settle_refinement, one turn, after energy_criterion(): settled when the offset energy (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2fc5deb12d1f7cda1677b5d255c5fc5c">offset_energy()</a>, no AMIPS) fell by less than the bar energy b = front_conv^2 A / (2 target_distance) since <code>e_prev</code> (the offset energy at the end of the previous turn, turn 1: before its first group; NaN: no turn behind the test, the exit test at the loop's entry, a turn of length zero; set to the offset energy now). Only a settled turn tests the front faces (min_triangle_distance() and, settle_mark "max", <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral.html#a91cb66444b13a130bf1bba226a9147d4" title="max over the triangle f of d (exact_mesh.max_on_triangle), the settle loop&#39;s max test....">ExactBandIntegral::max_distance()</a>) and halves the corners of those more than front_conv from the level set, when <code>refine_now</code>. A turn whose exit test passes also halves the corners of every offset face turned from the field (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#acb376fabda5d9e9e0963eedfc425e350">fold_face_turned()</a>), which refines only: it neither counts as marked nor holds the exit, and acts only when a fold holds the exit (EXPERIMENTAL_exit_no_folds). Logs the turn's [settle] line. Returns settled and no face marked: the loop's exit. See the spec doc. </p>
 
 </div>
 </div>
@@ -11206,6 +11247,21 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
       </table>
 </div><div class="memdoc">
 <p>The energy criterion as measured when the loop converged; the final pass runs after it and the verdict must not be re-measured on that mesh. </p>
+
+</div>
+</div>
+<a id="aeed30484b5a553cae4ca5d3758b60754" name="aeed30484b5a553cae4ca5d3758b60754"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aeed30484b5a553cae4ca5d3758b60754">&#9670;&#160;</a></span>m_exit_held_by_folds</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTetMesh::m_exit_held_by_folds = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The folds that held the exit at the loop's last exit test (EXPERIMENTAL_exit_no_folds: the test passed, a fold remained); 0 when the test failed on its own or nothing held it. The verdict names them. </p>
 
 </div>
 </div>

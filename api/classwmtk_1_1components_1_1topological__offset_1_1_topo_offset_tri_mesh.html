@@ -1524,6 +1524,8 @@ Static Public Member Functions</h2></td></tr>
 template&lt;typename FieldAngle &gt; </td></tr>
 <tr class="memitem:a7035e82f8c053ed98c2f6aa62b6f3ef7"><td class="memTemplItemLeft" align="right" valign="top">static <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a4d3461510c179a2e19b7b43f2f376210">FoldTest</a>&#160;</td><td class="memTemplItemRight" valign="bottom"><b>fold_test</b> (const Vector2d &amp;n0, const Vector2d &amp;n1, const FieldAngle &amp;field_angle, const double angle)</td></tr>
 <tr class="separator:a7035e82f8c053ed98c2f6aa62b6f3ef7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad69ab1dec8da8c1333654a31ad330a95" id="r_ad69ab1dec8da8c1333654a31ad330a95"><td class="memItemLeft" align="right" valign="top">static bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad69ab1dec8da8c1333654a31ad330a95">fold_edge_turned</a> (const double field_angle, const double angle)</td></tr>
+<tr class="separator:ad69ab1dec8da8c1333654a31ad330a95"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a83fbf885a71f026e8f67b8435d557319" id="r_a83fbf885a71f026e8f67b8435d557319"><td class="memItemLeft" align="right" valign="top"><a id="a83fbf885a71f026e8f67b8435d557319" name="a83fbf885a71f026e8f67b8435d557319"></a>
 static <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><b>common_labels</b> (const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;a, const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;b)</td></tr>
 <tr class="memdesc:a83fbf885a71f026e8f67b8435d557319"><td class="mdescLeft">&#160;</td><td class="mdescRight">The labels <code>a</code> and <code>b</code> share. <br /></td></tr>
@@ -1953,6 +1955,8 @@ std::atomic&lt; int &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m
 <tr class="separator:a1961ddfde66289e2c550fc5f349b33ad"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6b018d69a6229478b05361575b7b6963" id="r_a6b018d69a6229478b05361575b7b6963"><td class="memItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_energy_criterion.html">EnergyCriterion</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a6b018d69a6229478b05361575b7b6963">m_energy_verdict</a></td></tr>
 <tr class="separator:a6b018d69a6229478b05361575b7b6963"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a04c25158d6d2323ced96a1d11b9c2453" id="r_a04c25158d6d2323ced96a1d11b9c2453"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a04c25158d6d2323ced96a1d11b9c2453">m_exit_held_by_folds</a> = 0</td></tr>
+<tr class="separator:a04c25158d6d2323ced96a1d11b9c2453"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa616d80377ff2cba6dfe234ba4a2f447" id="r_aa616d80377ff2cba6dfe234ba4a2f447"><td class="memItemLeft" align="right" valign="top"><a id="aa616d80377ff2cba6dfe234ba4a2f447" name="aa616d80377ff2cba6dfe234ba4a2f447"></a>
 std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_deg_split_created</b> {0}</td></tr>
 <tr class="separator:aa616d80377ff2cba6dfe234ba4a2f447"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -4064,6 +4068,43 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
       </table>
 </div><div class="memdoc">
 <p>Label connected simplicial complex components (simplices labelled 1 or 2) and return their number. The driver compares the count before and after construction. As in 3D. </p>
+
+</div>
+</div>
+<a id="ad69ab1dec8da8c1333654a31ad330a95" name="ad69ab1dec8da8c1333654a31ad330a95"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ad69ab1dec8da8c1333654a31ad330a95">&#9670;&#160;</a></span>fold_edge_turned()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">static bool wmtk::components::topological_offset::TopoOffsetTriMesh::fold_edge_turned </td>
+          <td>(</td>
+          <td class="paramtype">const double&#160;</td>
+          <td class="paramname"><em>field_angle</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const double&#160;</td>
+          <td class="paramname"><em>angle</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">static</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>fold_test()'s edge half: an offset edge whose field angle (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#abe238c9cda40a4aab5db5788a5174d1b" title="The field angle of offset edge (a, b): the angle, in degrees, between its unit normal out of its band...">front_edge_field_angle()</a>) is over <code>angle</code> or not measurable (NaN). Every fold has such an edge; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a63133533abe79b04a88afee64a74c6ec" title="EXPERIMENTAL_settle_refinement, one turn, after energy_criterion(): the 2D twin of TopoOffsetTetMesh:...">settle_refinement_turn()</a>'s turned mark refines the edges it holds for. 3D's fold_face_turned(). </p>
 
 </div>
 </div>
@@ -6465,7 +6506,7 @@ stopping the mesh from fixing them", the question that matters when the final pa
 <li>"vertex": |d(v) - delta| &gt; front_conv at a front vertex v; its own scalar is halved.</li>
 <li>"vertex_edge": "vertex", and both ends of a chord whose ends are within front_conv and whose midpoint is not are halved, not holding the exit. 3D tests the edges of its front faces; 2D's front edges are its chords.</li>
 <li>"vertex_split": "vertex", and such a chord (ends within, midpoint not) is listed to be split. 3D lists the worst-midpoint edge of a face whose corners are within but an edge midpoint or its centroid is not; a chord's one edge is itself and its centroid its midpoint, so 2D's "vertex_edge" and "vertex_split" test the same points and differ in the remedy alone, as 3D's do.</li>
-<li>"stencil": a point of f's stencil (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa6d6b39a3f2e89cf49ee875db4be7da1" title="The stencil_order stencil a chord is sampled on, handed to visit one point at a time as (point,...">for_each_edge_sample()</a>) at or beyond front_conv, or unmeasurable (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a2f8222177def67d7df5767f1492ce17d">edge_stencil_max_sq()</a>). 3D reads its interior face stencil (EXPERIMENTAL_stencil_type); 2D's chord stencil holds the ends. EXPERIMENTAL_gap_refinement as in 3D: a band face with a front corner whose corner mean (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral2_d.html#a2e66032fc16b78209ad659edeefa35b2">ExactBandIntegral2D::min_mean_distance()</a>) exceeds d at its centroid by front_conv has its corners halved, and holds the exit. </li>
+<li>"stencil": a point of f's stencil (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aa6d6b39a3f2e89cf49ee875db4be7da1" title="The stencil_order stencil a chord is sampled on, handed to visit one point at a time as (point,...">for_each_edge_sample()</a>) at or beyond front_conv, or unmeasurable (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a2f8222177def67d7df5767f1492ce17d">edge_stencil_max_sq()</a>). 3D reads its interior face stencil (EXPERIMENTAL_stencil_type); 2D's chord stencil holds the ends. EXPERIMENTAL_gap_refinement as in 3D: a band face with a front corner whose corner mean (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral2_d.html#a2e66032fc16b78209ad659edeefa35b2">ExactBandIntegral2D::min_mean_distance()</a>) exceeds d at its centroid by front_conv has its corners halved, and holds the exit. The turned mark as in 3D: a turn whose exit test passes also halves the ends of every offset edge turned from the field (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad69ab1dec8da8c1333654a31ad330a95">fold_edge_turned()</a>), which refines only: it neither counts as marked nor holds the exit, and acts only when a fold holds the exit. </li>
 </ul>
 
 </div>
@@ -8533,6 +8574,21 @@ false) - amips_before) plus <a class="el" href="classwmtk_1_1components_1_1topol
       </table>
 </div><div class="memdoc">
 <p>The energy criterion as measured when the loop converged; the final pass runs after it and the verdict must not be re-measured on that mesh. </p>
+
+</div>
+</div>
+<a id="a04c25158d6d2323ced96a1d11b9c2453" name="a04c25158d6d2323ced96a1d11b9c2453"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a04c25158d6d2323ced96a1d11b9c2453">&#9670;&#160;</a></span>m_exit_held_by_folds</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTriMesh::m_exit_held_by_folds = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The folds that held the exit at the loop's last exit test; 0 when the test failed on its own or nothing held it. As 3D's. </p>
 
 </div>
 </div>
