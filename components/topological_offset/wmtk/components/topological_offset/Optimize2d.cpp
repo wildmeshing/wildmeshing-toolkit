@@ -7117,6 +7117,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                 amips,
                 m_params.stop_energy);
         } else if (amips >= bar) {
+            m_remesh_pass_post_optim_ran = true;
             logger().info(
                 "======== final pass, front frozen: max AMIPS {:.6g} >= stop_energy {} "
                 "========",
@@ -7187,6 +7188,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         m_round = it + 1;
         m_iterations_used = it + 1;
         m_loop_turns = it + 1;
+        ++m_total_turns;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             // E before and after each group, the descent check (a collapse or swap group may not
             // raise it; a split group may). As in 3D.
@@ -7543,6 +7545,7 @@ void TopoOffsetTriMesh::smart_growth()
         const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
         set_targets(t, /*level0=*/false);
         m_frame_prefix = fmt::format("s{}a{}", level, attempt);
+        ++m_smart_growth_attempts;
         logger().info(
             "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
             "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
@@ -7599,6 +7602,7 @@ void TopoOffsetTriMesh::smart_growth()
         case SmartGrowthSchedule::Next::Retry:
         case SmartGrowthSchedule::Next::GiveUp:
             ++n_reverted;
+            ++m_smart_growth_failed;
             m_converged = false;
             m_energy_verdict.reset();
             restore_snapshot(snap);

@@ -9982,6 +9982,46 @@ TEST_CASE("offset-direction-permissible-pairs", "[offset][3d]")
     CHECK(!cells_tagged(out, "b_band").empty());
 }
 
+TEST_CASE("offset-report-counts", "[offset][3d]")
+{
+    // The report's counts on offset-direction-in-optimized's box, one turn: every loop's turns
+    // (total_turns: one loop, no growth), smart growth's attempts (none), and whether each remesh
+    // pass ran. A remesh pass runs only when the max AMIPS is at or over stop_energy: at 1e10 none
+    // does; at 20 the pass after growth does (MEASURED: max AMIPS 23.89 when it starts, 6.88
+    // after; at the default 100 it does not run). The final pass runs only once the loop resolves
+    // the front, which its one turn does not here. The pass before growth is off by default.
+    const std::array<int, 6> a = {{1, 3, 1, 3, 1, 3}};
+    for (const double stop : {1e10, 20.}) {
+        INFO("stop_energy " << stop);
+        const nlohmann::json j = {
+            {"input", "m"},
+            {"offsets",
+             nlohmann::json::array(
+                 {{{"selection", "a"},
+                   {"direction", "in"},
+                   {"output_tags", {"a_band"}},
+                   {"target_distance", 0.1}}})},
+            {"front_conv_rel", 0.005},
+            {"envelope_size_rel", 1e-4},
+            {"stop_energy", stop},
+            {"max_rounds", 1},
+            {"num_threads", 1},
+            {"throw_on_nonconvergence", false}};
+        ComponentResult res;
+        REQUIRE_NOTHROW(
+            res = components::topological_offset::topological_offset(
+                j,
+                {{"m", box_grid({{"a", a}})}}));
+        const nlohmann::json& r = res.second;
+        CHECK(r.at("total_turns") == r.at("loop_turns"));
+        CHECK(r.at("smart_growth_attempts") == 0);
+        CHECK(r.at("smart_growth_failed") == 0);
+        CHECK(r.at("remesh_pass_before_growth") == false);
+        CHECK(r.at("remesh_pass_after_growth") == (stop == 20.));
+        CHECK(r.at("remesh_pass_post_optim") == false);
+    }
+}
+
 TEST_CASE("offset-direction-in-optimized", "[offset][3d]")
 {
     // One box inward through the optimization: every band cell stays in the box and every input
@@ -11723,6 +11763,20 @@ TEST_CASE("growth-modes-in-the-loop-2d", "[offset][2d]" + release_only)
     }
     if (c.mode == "none") CHECK(log.find("growth]") == std::string::npos);
     CHECK(mesh->m_converged);
+    // The report's counts: every loop's turns (one loop without growth); smart growth's
+    // attempts and failures, as many as the log's attempt and failure lines.
+    const auto occurrences = [&](const std::string& key) {
+        int n = 0;
+        for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1)) ++n;
+        return n;
+    };
+    CHECK(mesh->m_total_turns >= mesh->m_loop_turns);
+    if (c.mode == "none") CHECK(mesh->m_total_turns == mesh->m_loop_turns);
+    CHECK(
+        mesh->m_smart_growth_attempts ==
+        occurrences("======== [smart growth] level ") - (c.mode == "smart" ? 1 : 0)); // level 0's
+    CHECK(mesh->m_smart_growth_failed == occurrences(" failed (not converged in "));
+    if (c.mode == "smart") CHECK(mesh->m_smart_growth_attempts >= 1);
 }
 
 namespace {

@@ -9270,6 +9270,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 amips,
                 m_params.stop_energy);
         } else if (amips >= bar) {
+            m_remesh_pass_post_optim_ran = true;
             logger().info(
                 "======== final pass, TetWild with the front held in its envelope: max AMIPS "
                 "{:.6g} >= stop_energy {} "
@@ -9364,6 +9365,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         m_round = it + 1;
         m_iterations_used = it + 1;
         m_loop_turns = it + 1;
+        ++m_total_turns;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             ++m_smooth_group; // see VertexExtra::m_front_change
             // E before and after each group, the descent check (a collapse or swap group may not
@@ -9600,7 +9602,7 @@ double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, cons
     return std::get<0>(optimization_quality_stats());
 }
 
-void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_envelope)
+bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_envelope)
 {
     // See the declaration and the spec doc (remesh_pass_before_growth, remesh_pass_after_growth).
     const auto t0 = std::chrono::steady_clock::now();
@@ -9648,7 +9650,7 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
             m_params.stop_energy,
             front_envelope);
         m_construction_envelope_eps = 0.;
-        return;
+        return false;
     }
     logger().info(
         "======== [optimize construction] TetWild on the mesh as constructed, from the sizing "
@@ -9701,6 +9703,7 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
         s_min,
         s_max,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return true;
 }
 
 TopoOffsetTetMesh::MeshSnapshot TopoOffsetTetMesh::take_snapshot()
@@ -9969,6 +9972,7 @@ void TopoOffsetTetMesh::smart_growth()
         const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
         set_targets(t, /*level0=*/false);
         m_frame_prefix = fmt::format("s{}a{}", level, attempt);
+        ++m_smart_growth_attempts;
         logger().info(
             "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
             "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
@@ -10025,6 +10029,7 @@ void TopoOffsetTetMesh::smart_growth()
         case SmartGrowthSchedule::Next::Retry:
         case SmartGrowthSchedule::Next::GiveUp:
             ++n_reverted;
+            ++m_smart_growth_failed;
             m_converged = false;
             m_energy_verdict.reset();
             restore_snapshot(snap);
@@ -10448,7 +10453,8 @@ void TopoOffsetTetMesh::label_growth()
                 "\t[optimize construction] the pass before growth not run: the march traced every "
                 "entry to its target_distance");
         } else {
-            optimize_construction_pass(m_offset_params.remesh_pass_before_growth_envelope);
+            m_remesh_pass_before_growth_ran =
+                optimize_construction_pass(m_offset_params.remesh_pass_before_growth_envelope);
             prepare_front();
         }
     }
@@ -10611,7 +10617,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // 6 front vertices marked over the bar, and folds 1, 0, 0, 0, 1; with no pass at all the 11
     // double_sphere cases' fronts passed the entry test in 10 (the pass after growth only).
     if (m_offset_params.remesh_pass_after_growth) {
-        optimize_construction_pass(
+        m_remesh_pass_after_growth_ran = optimize_construction_pass(
             m_offset_params.label_growth ? m_offset_params.remesh_pass_after_growth_envelope
                                          : std::string("half_traced_distance"));
     }

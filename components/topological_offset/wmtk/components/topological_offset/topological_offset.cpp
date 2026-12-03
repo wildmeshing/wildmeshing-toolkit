@@ -420,6 +420,13 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 // The turns of the last loop (under incremental or smart growth, the last stage's);
                 // 0: the mesh passed the exit test at the loop's entry.
                 report["loop_turns"] = mesh.m_loop_turns;
+                // Every loop's turns (linear and smart growth run several; a failed attempt's
+                // count), smart growth's attempts after level 0 and those that failed, and whether
+                // each remesh pass ran (under its option's name).
+                report["total_turns"] = mesh.m_total_turns;
+                report["smart_growth_attempts"] = mesh.m_smart_growth_attempts;
+                report["smart_growth_failed"] = mesh.m_smart_growth_failed;
+                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
@@ -736,6 +743,15 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 // The turns of the last loop (under incremental or smart growth, the last stage's);
                 // 0: the mesh passed the exit test at the loop's entry.
                 report["loop_turns"] = mesh.m_loop_turns;
+                // Every loop's turns (linear and smart growth run several; a failed attempt's
+                // count), smart growth's attempts after level 0 and those that failed, and whether
+                // each remesh pass ran (under its option's name).
+                report["total_turns"] = mesh.m_total_turns;
+                report["smart_growth_attempts"] = mesh.m_smart_growth_attempts;
+                report["smart_growth_failed"] = mesh.m_smart_growth_failed;
+                report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
+                report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
+                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
