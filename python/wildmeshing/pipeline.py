@@ -37,7 +37,8 @@ order varies; the cache keeps one valid run.
 
 A simulation stage (SIMULATIONS) may name a folder, "save_frames": its result's frames go there as
 a ParaView series (write_frames) once per result, whether the stage ran or came from memory, the
-cache or its save; a stage of another component naming one is refused. Neither `save` nor
+cache or its save; a stage of another component naming one is refused. A stage has only the keys
+STAGE_KEYS (name, component, options, save, save_frames): any other is refused. Neither `save` nor
 `save_frames` is in a key: setting one reruns nothing. Pipeline.load(path, skip) leaves out the
 stages calling a component of `skip`, and the stages reading them, before anything is checked: with
 skip=SIMULATIONS, a module built without PolyFEM runs a pipeline's meshing.
@@ -89,6 +90,9 @@ POLYFEM_OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polyfem_
 # The components that simulate, not mesh: what a headless run's --no-sim leaves out, and the only
 # stages that have frames (save_frames).
 SIMULATIONS = ("polyfem_sim",)
+# The keys a stage may have: any other is refused, so that a misspelt one (a save_dir for
+# save_frames) does not go unnoticed.
+STAGE_KEYS = ("name", "component", "options", "save", "save_frames")
 FRAME = re.compile(r"displacement_(\d+)")  # a simulation's frame (polyfem_sim): its step
 
 
@@ -470,6 +474,10 @@ class Pipeline:
                     raise ValueError(f"stage {name}: {stage['component']} needs a wildmeshing "
                                      "built with WMTK_WITH_POLYFEM")
                 raise ValueError(f"stage {name}: unknown component {stage['component']}")
+            unknown = [k for k in stage if k not in STAGE_KEYS]
+            if unknown:
+                raise ValueError(f"stage {name}: unknown key{'s' if len(unknown) > 1 else ''} "
+                                 f"{', '.join(unknown)}; a stage has {', '.join(STAGE_KEYS)}")
             if "save_frames" in stage and stage["component"] not in SIMULATIONS:
                 raise ValueError(f"stage {name}: save_frames writes a simulation's frames, and "
                                  f"{stage['component']} is not one ({', '.join(SIMULATIONS)})")

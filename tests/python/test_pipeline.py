@@ -277,6 +277,9 @@ def test_a_stage_refers_only_to_the_inputs_and_the_stages_above_it(tmp_path):
         Pipeline.load(write(tmp_path, [s[1], s[0]]))
     with pytest.raises(ValueError, match="a file is an input"):
         Pipeline.load(write(tmp_path, [{"name": "box2", "file": "box.obj"}]))
+    with pytest.raises(ValueError, match="stage remesh: unknown key save_dir; a stage has name, "
+                                         "component, options, save, save_frames"):
+        Pipeline.load(write(tmp_path, [{**s[0], "save_dir": "out"}]))
     for name in ["a.b", "a b", "box"]:  # a label a tag expression cannot read; one taken
         with pytest.raises(ValueError, match="letters, digits"):
             Pipeline([{"name": name, "component": "qslim", "options": {}}], str(tmp_path),
