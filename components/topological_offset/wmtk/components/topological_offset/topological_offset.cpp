@@ -147,10 +147,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // The 3D branch below, one dimension down, step for step; where 2D differs the comment
         // says why.
         logger().info("Input mesh (2D trimesh): {}", input_path);
-        // Several entries of offsets and growth_mode run as in 3D, in the mesh's own steps below:
-        // each entry labelled alone (label_input_complex()), its march, field and integral its
-        // own, and the growth stages and attempts in optimize_offset() (linear_growth(),
-        // smart_growth(), which puts the mesh back after a failed attempt as 3D does).
+        // Several entries of offsets run as in 3D, in the mesh's own steps below: each entry
+        // labelled alone (label_input_complex()), its march, field and integral its own.
         // A labelled reference: 3D holds to it (below). The 2D offset's envelopes are per-tag
         // tubes around the mesh's own tracked edges (build_boundary_envelopes()), with no route
         // to build them around a reference's segments, and its segments given to
@@ -417,15 +415,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["converged"] = mesh.m_converged;
                 report["offset_level"] = mesh.m_offset_potential->target_level();
                 report["offset_dhat"] = mesh.m_offset_potential->dhat();
-                // The turns of the last loop (under incremental or smart growth, the last stage's);
-                // 0: the mesh passed the exit test at the loop's entry.
+                // The loop's turns; 0: the mesh passed the exit test at the loop's entry. Then
+                // whether each remesh pass ran (under its option's name).
                 report["loop_turns"] = mesh.m_loop_turns;
-                // Every loop's turns (linear and smart growth run several; a failed attempt's
-                // count), smart growth's attempts after level 0 and those that failed, and whether
-                // each remesh pass ran (under its option's name).
-                report["total_turns"] = mesh.m_total_turns;
-                report["smart_growth_attempts"] = mesh.m_smart_growth_attempts;
-                report["smart_growth_failed"] = mesh.m_smart_growth_failed;
                 report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
@@ -740,15 +732,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["converged"] = mesh.m_converged;
                 report["offset_level"] = mesh.m_offset_potential->target_level();
                 report["offset_dhat"] = mesh.m_offset_potential->dhat();
-                // The turns of the last loop (under incremental or smart growth, the last stage's);
-                // 0: the mesh passed the exit test at the loop's entry.
+                // The loop's turns; 0: the mesh passed the exit test at the loop's entry. Then
+                // whether each remesh pass ran (under its option's name).
                 report["loop_turns"] = mesh.m_loop_turns;
-                // Every loop's turns (linear and smart growth run several; a failed attempt's
-                // count), smart growth's attempts after level 0 and those that failed, and whether
-                // each remesh pass ran (under its option's name).
-                report["total_turns"] = mesh.m_total_turns;
-                report["smart_growth_attempts"] = mesh.m_smart_growth_attempts;
-                report["smart_growth_failed"] = mesh.m_smart_growth_failed;
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
                 report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;

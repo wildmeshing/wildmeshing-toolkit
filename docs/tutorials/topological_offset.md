@@ -61,7 +61,7 @@ It prints `1556 -> 4802 tets, 2094 in the band`. The log says how the band was p
 passed its checks:
 
 ```text
-[construction] construction_mode max_marchable_fallback: maximum marchable distance 0.49254 over 592 marched edges; target_distance 0.4 is below it, so the march traces to the target
+[construction] maximum marchable distance 0.49254 over 592 marched edges; target_distance 0.4 is below it, so the march traces to the target
 Offset region manifold check passed.
 connected components check passed. (# components=1)
 ```
@@ -296,10 +296,9 @@ counted before and after the construction, and a change stops the run
   [`throw_on_nonconvergence`](../reference/topological_offset.md#throw_on_nonconvergence) makes it
   an error instead.
 - **The target is beyond the cells.** When the log says the march traces to half of the maximum
-  marchable distance, the constructed front is short of the target, and only the optimization
-  carries it out, which is slow. Pick a target below that distance where the offset allows it;
-  [`growth_mode`](../reference/topological_offset.md#growth_mode) sets how the optimization grows
-  the front.
+  marchable distance, the constructed front is short of the target;
+  [`label_growth`](../reference/topological_offset.md#label_growth), on by default, carries it
+  out to the target before the optimization.
 - **A surface group that does not lie on mesh faces.** The group's faces are found
   geometrically. On `double_sphere.msh`, only 129 of the mesh's faces lie within the group's
   envelope, in 36 pieces, so the complex is a scatter of patches; the log line above says so.

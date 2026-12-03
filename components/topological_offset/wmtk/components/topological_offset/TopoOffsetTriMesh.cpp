@@ -1660,7 +1660,7 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
 
     // initialize offset
     logger().info("Initializing offset...");
-    // marching_tris() chooses the placement itself (construction_mode) and leaves the split mode
+    // marching_tris() chooses the placement itself and leaves the split mode
     // at Midpoint.
     marching_tris();
     m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Midpoint;
@@ -2201,12 +2201,12 @@ void TopoOffsetTriMesh::marching_tris()
             blocked.size());
     }
 
-    // Construction (construction_mode). The maximum marchable distance is the smallest
+    // Construction. The maximum marchable distance is the smallest
     // d(outer end) over the marched edges: an edge's inner end is on the complex (d = 0), so by
     // continuity the level set d = D crosses every marched edge for every D up to it, and the
     // sphere trace (edge_split_sphere_trace()) finds it. A target below it is traced to.
-    // Otherwise "max_marchable_fallback" traces to half of it, where every edge holds the level
-    // set with room to spare, and "midpoint_fallback" splits every marched edge at its midpoint.
+    // Otherwise the march traces to half of it, where every edge holds the level set with room
+    // to spare.
     // target_distance itself is untouched: the optimization carries the surface out to it.
     // Per entry of offsets, each on its own marched edges (those out of its complex), its own
     // distance (offset_distance()) and its own target, as if it were the only one: a union of
@@ -2228,7 +2228,6 @@ void TopoOffsetTriMesh::marching_tris()
         ++n_marched[k];
         d_max[k] = std::min(d_max[k], offset_distance(k, m_vertex_attribute[v_out].m_posf));
     }
-    const std::string& mode = m_offset_params.construction_mode;
     m_construction_distances.assign(n_off, 0.);
     m_construction_traced.assign(n_off, true);
     std::vector<bool> reachable(n_off, false);
@@ -2238,25 +2237,23 @@ void TopoOffsetTriMesh::marching_tris()
         reachable[k] = target < d_max[k];
         m_construction_distances[k] = target;
         if (n_marched[k] == 0) {
-            logger().info("\t[construction] {}construction_mode {}: no edge to march", at, mode);
+            logger().info("\t[construction] {}no edge to march", at);
         } else if (reachable[k]) {
             logger().info(
-                "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} over "
+                "\t[construction] {}maximum marchable distance {:.6g} over "
                 "{} marched edges; target_distance {:.6g} is below it, so the march traces to the "
                 "target",
                 at,
-                mode,
                 d_max[k],
                 n_marched[k],
                 target);
-        } else if (mode == "max_marchable_fallback" && d_max[k] > 0.) {
+        } else if (d_max[k] > 0.) {
             m_construction_distances[k] = 0.5 * d_max[k];
             logger().info(
-                "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} over "
+                "\t[construction] {}maximum marchable distance {:.6g} over "
                 "{} marched edges; target_distance {:.6g} is not below it, so the march traces to "
                 "half of it, {:.6g} ({:.4g}x target_distance)",
                 at,
-                mode,
                 d_max[k],
                 n_marched[k],
                 target,
@@ -2264,149 +2261,24 @@ void TopoOffsetTriMesh::marching_tris()
                 m_construction_distances[k] / target);
         } else {
             m_construction_traced[k] = false;
-            if (mode == "max_marchable_fallback") {
-                logger().warn(
-                    "\t[construction] {}construction_mode {}: maximum marchable distance {} -- a "
-                    "marched edge ends on the complex -- so there is nothing to trace to and every "
-                    "marched edge is split at its midpoint",
-                    at,
-                    mode,
-                    d_max[k]);
-            } else {
-                logger().info(
-                    "\t[construction] {}construction_mode {}: maximum marchable distance {:.6g} "
-                    "over {} marched edges; target_distance {:.6g} is not below it, so every "
-                    "marched edge is split at its midpoint",
-                    at,
-                    mode,
-                    d_max[k],
-                    n_marched[k],
-                    target);
-            }
+            logger().warn(
+                "\t[construction] {}maximum marchable distance {} -- a "
+                "marched edge ends on the complex -- so there is nothing to trace to and every "
+                "marched edge is split at its midpoint",
+                at,
+                d_max[k]);
         }
     }
     // One mode for the splits: the sphere trace if any entry traces; an entry that does not is
     // split at its midpoints all the same (marching_split_edge_before(), m_construction_traced).
     // The run-level distance is the smallest entry's. As in 3D.
-    bool any_traced = false, any_marched = false, any_unreachable = false;
+    bool any_traced = false;
     for (size_t k = 0; k < n_off; ++k) {
         any_traced = any_traced || m_construction_traced[k];
-        any_marched = any_marched || n_marched[k] > 0;
-        any_unreachable = any_unreachable || (n_marched[k] > 0 && !reachable[k]);
     }
     m_construction_distance =
         *std::min_element(m_construction_distances.begin(), m_construction_distances.end());
     m_edge_split_mode = any_traced ? EdgeSplitMode::SphereTrace : EdgeSplitMode::Midpoint;
-    const double target = offset_target(0);
-
-    // init_optimize, only when the target is not below the maximum marchable distance:
-    // optimize_offset() opens with a loop without refinement. A target below it is marched to and
-    // the run is the ordinary one. Several entries: when one of them is not. As in 3D.
-    if (m_offset_params.init_optimize && any_marched) {
-        const std::string which = n_off > 1 ? "an entry's " : "";
-        if (any_unreachable) {
-            m_init_optimize = true;
-            logger().info(
-                "\t[init_optimize] {}target_distance is not below the maximum marchable distance, "
-                "so the loop opens with a stencil_order {} loop without refinement, then the same "
-                "stencil with refinement",
-                which,
-                m_offset_params.stencil_order);
-        } else {
-            logger().info(
-                "\t[init_optimize] not done: target_distance is below the maximum marchable "
-                "distance; the offset is marched to the target and the loop runs with refinement "
-                "as usual");
-        }
-    }
-
-    // growth_mode: the loop grows the offset from the distance traced here, when that is below
-    // the target (optimize_offset(): linear_growth(), smart_growth()). As in 3D.
-    m_growth_start = 0.;
-    const std::string& growth = m_offset_params.growth_mode;
-    m_growth_starts.clear();
-    if (growth != "none" && m_offset_params.optimize_offset && n_off > 1) {
-        // Several entries: each entry grows from its own d_0 to its own target, all in one
-        // schedule (linear_growth(), smart_growth()): an entry the march traced to its target
-        // stays at it, and so does one it could not trace (split at its midpoints: at no single
-        // distance to grow from).
-        m_growth_starts.assign(n_off, 0.);
-        bool grows = false;
-        for (size_t k = 0; k < n_off; ++k) {
-            const double target_k = offset_target(k);
-            const bool from_below = n_marched[k] > 0 && !reachable[k] && m_construction_traced[k];
-            m_growth_starts[k] = from_below ? m_construction_distances[k] : target_k;
-            grows = grows || from_below;
-            if (n_marched[k] > 0 && !reachable[k] && !m_construction_traced[k]) {
-                logger().warn(
-                    "\t[growth] offsets[{}]: every marched edge is split at its midpoint, so its "
-                    "front is at no single distance to grow from; it is held at its "
-                    "target_distance {:.6g}",
-                    k,
-                    target_k);
-            }
-            logger().info(
-                "\t[growth] offsets[{}]: from {:.6g} to its target_distance {:.6g}{}",
-                k,
-                m_growth_starts[k],
-                target_k,
-                from_below ? "" : " (no growth: it starts at its target)");
-        }
-        if (grows) {
-            m_growth_start = *std::min_element(m_growth_starts.begin(), m_growth_starts.end());
-        } else {
-            m_growth_starts.clear();
-            logger().info(
-                "\t[growth] not done: every entry starts at its target; the loop runs as usual");
-        }
-    } else if (growth != "none" && m_offset_params.optimize_offset) {
-        // "linear" (and "individual_op_reject", one step of it) keeps the log tag of its
-        // EXPERIMENTAL_incremental_growth days.
-        const bool stepped = growth == "linear" || growth == "individual_op_reject";
-        const std::string tag = stepped ? "incremental growth" : "smart growth";
-        if (e_to_split.empty()) {
-            logger().info(
-                "\t[{}] not done: no edge to march; the loop runs at target_distance as usual",
-                tag);
-        } else if (reachable[0]) {
-            logger().info(
-                "\t[{}] not done: the march traces to target_distance itself; the loop runs at it "
-                "as usual",
-                tag);
-        } else if (m_edge_split_mode != EdgeSplitMode::SphereTrace) {
-            logger().warn(
-                "\t[{}] not done: every marched edge is split at its midpoint, so the front is at "
-                "no single distance to grow from; the loop runs at target_distance as usual",
-                tag);
-        } else if (stepped) {
-            m_growth_start = m_construction_distance;
-            const int n = growth == "linear" ? m_offset_params.linear_growth_steps : 1;
-            logger().info(
-                "\t[incremental growth] {} loops: at the traced distance {:.6g} first, then in {} "
-                "step(s) of {:.6g} to target_distance {:.6g}, each to convergence{}",
-                n + 1,
-                m_growth_start,
-                n,
-                (target - m_growth_start) / double(n),
-                target,
-                growth == "individual_op_reject"
-                    ? " (growth_mode individual_op_reject: collapses and smoothing moves that "
-                      "raise the offset edges turned from the field are refused)"
-                    : "");
-        } else {
-            m_growth_start = m_construction_distance;
-            logger().info(
-                "\t[smart growth] the loop at the traced distance {:.6g} first (up to max_rounds "
-                "{} turns), then attempts toward target_distance {:.6g} of up to "
-                "smart_growth_attempts {} turns each, halving the step after each failure (up to "
-                "smart_growth_max_fails {} per converged distance)",
-                m_growth_start,
-                m_offset_params.max_rounds,
-                target,
-                m_offset_params.smart_growth_attempts,
-                m_offset_params.smart_growth_max_fails);
-        }
-    }
 
     // actually split edges
     std::vector<Tuple> garbage;

@@ -388,18 +388,6 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
 bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
     const size_t v2_id = collapse_cache.local().v2_id;
-    // growth_mode "individual_op_reject": the edges through the survivor are every offset edge
-    // the collapse changed (it moves no vertex); refused, the engine rolls the collapse back, as
-    // for the energy rule below and in the same place, before the base's hook. As in 3D
-    // (collapse_after_connectivity()).
-    if (const int before = m_collapse_turned_before.local(); before >= 0) {
-        std::set<std::array<size_t, 2>> f;
-        turned_front_edges_at(v2_id, f);
-        if (int(f.size()) > before) {
-            ++m_turned_reject_collapse;
-            return false;
-        }
-    }
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
@@ -487,20 +475,6 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return false;
-    }
-    // growth_mode "individual_op_reject": the turned edges through the two ends, for
-    // collapse_edge_after(); -1 (no rule) when neither end is on the front. As in 3D.
-    {
-        const auto& cc = collapse_cache.local();
-        int& turned = m_collapse_turned_before.local();
-        turned = -1;
-        if (turned_reject_active() &&
-            (m_vertex_extra[cc.v1_id].m_is_on_offset || m_vertex_extra[cc.v2_id].m_is_on_offset)) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(cc.v1_id, f);
-            turned_front_edges_at(cc.v2_id, f);
-            turned = int(f.size());
-        }
     }
     // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
     // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
@@ -1125,17 +1099,6 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // only outside the final pass: smooth_before() refuses it while m_freeze_front is set. As in
     // 3D.
     if (ve.m_is_on_offset) {
-        // growth_mode "individual_op_reject": the turned offset edges through vid before the
-        // move, which may not raise them (every edge it changes goes through vid). As in 3D, but
-        // around smooth_vertex_under_energy() rather than after its veto inside it, so that the 2D
-        // smoother's own edits (the exact_swept step) merge with this one: the same test at the
-        // same point of the move, after the veto passed.
-        int turned_before = -1;
-        if (turned_reject_active()) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(vid, f);
-            turned_before = int(f.size());
-        }
         // THE CROSSING STEP, 3D's smooth_after() one dimension down: a vertex on the front and on a
         // held curve B -- a crossing of the front with it -- belongs where B meets the level set,
         // and E is lowest on B there. The step minimises E over B itself: the solver's unknown is
@@ -1382,19 +1345,9 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
             return false;
         };
         // smoothing_mode "penalty": no projection, the vertex's energy holding both pulls, as 3D.
-        bool ok = vertex_is_on_region(vid) && m_params.smoothing_mode != "penalty"
-                      ? crossing_step()
-                      : smooth_vertex_under_energy(t, true);
-        if (ok && turned_before >= 0) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(vid, f);
-            if (int(f.size()) > turned_before) {
-                ++m_turned_reject_smooth;
-                --m_smooth_rejects.accepted;
-                ++m_smooth_rejects.quality;
-                ok = false;
-            }
-        }
+        const bool ok = vertex_is_on_region(vid) && m_params.smoothing_mode != "penalty"
+                            ? crossing_step()
+                            : smooth_vertex_under_energy(t, true);
         if (ok) ++m_smooth_trace.offset_accepted;
         return ok;
     }
@@ -3275,9 +3228,7 @@ int TopoOffsetTriMesh::face_piece(const size_t* vids, const CellTag* tag) const
         for (const size_t k : competing) {
             const double d = side_distance(k, c);
             if (!(d < std::numeric_limits<double>::infinity())) continue;
-            const double delta = m_offset_levels.empty()
-                                     ? m_offset_params.offsets[k].target_distance
-                                     : m_offset_levels[k];
+            const double delta = m_offset_params.offsets[k].target_distance;
             const double s = (d - delta) / delta;
             if (s < own_s) {
                 own_s = s;
@@ -4312,53 +4263,6 @@ TopoOffsetTriMesh::TurnedEdgeCensus TopoOffsetTriMesh::turned_edge_census() cons
         }
     }
     return c;
-}
-
-void TopoOffsetTriMesh::turned_front_edges_at(
-    const size_t vid,
-    std::set<std::array<size_t, 2>>& out) const
-{
-    // See the declaration. The live offset edges through vid found as vertex_has_live_offset_edge()
-    // finds them, pairing the edges within vid's face list: an edge with one face in the list is
-    // on the domain boundary, the band's when that face is a band face.
-    const std::vector<size_t>& ring = get_one_ring_fids_for_vertex(vid);
-    struct Side
-    {
-        size_t other; ///< the edge's other end
-        size_t fid;
-    };
-    std::vector<Side> sides;
-    sides.reserve(2 * ring.size());
-    for (const size_t fid : ring) {
-        for (const size_t w : oriented_tri_vids(fid)) {
-            if (w != vid) sides.push_back({w, fid});
-        }
-    }
-    std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) {
-        return a.other != b.other ? a.other < b.other : a.fid < b.fid;
-    });
-    for (size_t i = 0; i < sides.size();) {
-        size_t j = i + 1;
-        while (j < sides.size() && sides[j].other == sides[i].other) ++j;
-        const size_t fa = sides[i].fid;
-        const std::array<size_t, 2> edge{{vid, sides[i].other}};
-        int64_t band = -1;
-        if (j - i == 1) {
-            if (face_is_offset_band(fa) && !band_edge_on_in_complex(fa, size_t(-1), edge))
-                band = int64_t(fa);
-        } else {
-            const size_t fb = sides[i + 1].fid;
-            const bool a = face_is_offset_band(fa), b = face_is_offset_band(fb);
-            if (a != b && !face_is_input_complex(a ? fb : fa) &&
-                !band_edge_on_in_complex(a ? fa : fb, a ? fb : fa, edge))
-                band = int64_t(a ? fa : fb);
-        }
-        if (band >= 0 && front_edge_field_angle_in(vid, sides[i].other, size_t(band)) >
-                             m_offset_params.foldover_angle) {
-            out.insert({{std::min(vid, sides[i].other), std::max(vid, sides[i].other)}});
-        }
-        i = j;
-    }
 }
 
 std::vector<char> TopoOffsetTriMesh::offset_surface_foldover_labels() const
@@ -6757,12 +6661,7 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
             sp_edges.size()));
 }
 
-bool TopoOffsetTriMesh::optimize_offset_loop(
-    const bool final_stage,
-    const bool refine,
-    const std::string& label,
-    const int max_turns,
-    const bool turned_free)
+bool TopoOffsetTriMesh::optimize_offset_loop()
 {
     // One loop: TriWild's operation groups (split / collapse / swap, each followed by smoothing)
     // with the front placed by the offset objective inside the smoothing passes. No offset tube
@@ -6772,7 +6671,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
     check_no_vertex_on_both_surfaces("construction");
     log_region_edge_mask_health("construction");
     audit_surface_containment("construction");
-    // Each loop judges its own target (the init_optimize loop, growth_mode's stages). As in 3D.
     m_unreachable_cells = 0;
     needle_scan("after construction, before the loop");
     assign_band_regions();
@@ -6791,10 +6689,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         "\t[offset envelope] the loop's operations and smoothing do not hold the offset boundary "
         "to an envelope; the final pass does (eps {:.6g})",
         m_offset_params.offset_envelope);
-    // max_turns > 0: growth_mode "smart"'s attempt (smart_growth_attempts) in place of max_rounds.
-    // As in 3D.
-    const int budget = max_turns > 0 ? max_turns : std::max(1, m_offset_params.max_rounds);
-    const char* budget_name = max_turns > 0 ? "smart_growth_attempts" : "max_rounds";
+    const int budget = std::max(1, m_offset_params.max_rounds);
     // One turn is TriWild's operation groups, run here rather than through mesh_improvement().
     // What mesh_improvement() adds and is left out here on purpose is its stall response, which
     // refines around the worst elements: a moving front stretches cells by design.
@@ -6934,45 +6829,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
     const auto leave = [&](const int turns,
                            const EnergyCriterion& ec,
                            const double amips,
-                           const double bar) -> bool {
-        // turned_free (growth_mode "smart"): a converged loop with an offset edge turned from the
-        // field has failed, judged here, before the verdict and the final pass, which it does not
-        // get. As in 3D.
-        if (turned_free) {
-            const TurnedEdgeCensus fc = turned_edge_census();
-            if (fc.n_turned > 0) {
-                logger().warn(
-                    "[{}] converged at target_distance {:.6g} after {} turn(s), but {} of {} "
-                    "offset edges are turned from the field (more than foldover_angle {} degrees "
-                    "from grad d; the worst {:.4g} degrees, at ({:.4}, {:.4}))",
-                    label,
-                    m_offset_params.target_distance,
-                    turns,
-                    fc.n_turned,
-                    fc.n_edges,
-                    m_offset_params.foldover_angle,
-                    fc.worst,
-                    fc.worst_at[0],
-                    fc.worst_at[1]);
-                return false;
-            }
-        }
-        if (!final_stage) {
-            // The init_optimize loop ends here; the final pass and the verdict belong to the
-            // ordinary loop that follows it.
-            logger().info(
-                "[{}] converged at target_distance {:.6g} after {} turn(s): {}{} max {:.4}x the "
-                "bar over {} front vertices, max AMIPS {:.4}",
-                label,
-                m_offset_params.target_distance,
-                turns,
-                "settled, no front chord over the bar; diagnostic: ",
-                ec.ring_name(),
-                ec.max_ring / ec.bar,
-                ec.n_vertices,
-                amips);
-            return true;
-        }
+                           const double bar) {
         m_energy_verdict = ec;
         m_converged = true;
         // Provisional: the final pass below overwrites both when it runs. The verdict at the
@@ -7035,7 +6892,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                 write_smoothing_debug_output(fmt::format("end_{}F", turns + 1));
             }
         }
-        return true;
     };
     // The exit test at entry (Uday 2026-11-23), as in 3D (see there for why): before any of the
     // loop's work, the test every turn ends with, reported as turn 0 (2D
@@ -7054,13 +6910,15 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         double no_turn = std::numeric_limits<double>::quiet_NaN(); // a turn of length zero
         const bool resolved =
             hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
-        if (resolved) return leave(0, ec, amips, bar);
+        if (resolved) {
+            leave(0, ec, amips, bar);
+            return true;
+        }
     }
     for (int it = 0; it < budget; ++it) {
         m_round = it + 1;
         m_iterations_used = it + 1;
         m_loop_turns = it + 1;
-        ++m_total_turns;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             // E before and after each group, the descent check (a collapse or swap group may not
             // raise it; a split group may). As in 3D.
@@ -7068,8 +6926,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
             if (it == 0 && gi == 0) settle_e_prev = settle_metric();
             const int energy_c0 = iter_cnt_collapse_energy_reject.load();
             const int energy_s0 = iter_cnt_swap_energy_reject.load();
-            const int fold_c0 = m_turned_reject_collapse.load(),
-                      fold_m0 = m_turned_reject_smooth.load();
             if (gi == 1) needle_scan("collapse pass");
             if (!interleaved) needle_scan("combined ops pass");
             log_energy_step(it + 1, "start");
@@ -7095,17 +6951,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                 iter_cnt_swap_energy_reject.load() - energy_s0,
                 iter_cnt_collapse_energy_reject.load(),
                 iter_cnt_swap_energy_reject.load());
-            if (turned_reject_active()) {
-                // As in 3D, without its flips (turned_reject_active()).
-                logger().info(
-                    "\t[op reject] turn {} {} group: refused for raising the offset edges turned "
-                    "from the field (growth_mode individual_op_reject): {} collapses, {} "
-                    "smoothing moves",
-                    it + 1,
-                    group_names[gi],
-                    m_turned_reject_collapse.load() - fold_c0,
-                    m_turned_reject_smooth.load() - fold_m0);
-            }
         }
         consolidate_mesh();
         assign_band_regions();
@@ -7122,7 +6967,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         // the key is off, which is the default.
         check_offset_membership(fmt::format("turn {}", it + 1).c_str());
         // The settle test, the chord test and the halving; true when the loop may exit.
-        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, refine);
+        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, /*refine_now=*/true);
         // At a settled turn the last clean-up's refusals are no longer the front on its way.
         if (m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
         // The turn's "end" frame is written HERE, after the refinement, not before it: it is the
@@ -7135,377 +6980,15 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         // measures are diagnostics. As in 3D.
         bool resolved = settle_exit;
         resolved = hold_for_folds(it + 1, resolved);
-        if (resolved) return leave(it + 1, ec, amips, bar);
+        if (resolved) {
+            leave(it + 1, ec, amips, bar);
+            return true;
+        }
     }
     check_level_set_reachable("the loop's end");
-    logger().warn(
-        "The loop did not converge in {} turns ({}){}",
-        budget,
-        budget_name,
-        label.empty() ? std::string()
-                      : fmt::format(
-                            " -- {} at target_distance {:.6g}",
-                            label,
-                            m_offset_params.target_distance));
+    logger().warn("The loop did not converge in {} turns (max_rounds)", budget);
     log_front_profile(energy_criterion().worst_vid);
     return false;
-}
-
-TopoOffsetTriMesh::MeshSnapshot TopoOffsetTriMesh::take_snapshot()
-{
-    // See the declaration.
-    if (m_track_feature_points) {
-        log_and_throw_error(
-            "take_snapshot: feature-point tracking is on, and the image does not hold its "
-            "collection");
-    }
-    consolidate_mesh();
-    MeshSnapshot s;
-    s.n_vertices = vert_capacity();
-    const size_t n_faces = tri_capacity();
-    s.faces.resize(n_faces);
-    for (size_t f = 0; f < n_faces; ++f) s.faces[f] = oriented_tri_vids(f);
-    // The live slots of a collection, [0, n): consolidate_mesh() packed them there.
-    const auto head = [](const auto& c, const size_t n) {
-        return std::vector(c.m_attributes.begin(), c.m_attributes.begin() + std::ptrdiff_t(n));
-    };
-    s.vertex = head(m_vertex_attribute, s.n_vertices);
-    s.vertex_extra = head(m_vertex_extra, s.n_vertices);
-    s.edge = head(m_edge_attribute, 3 * n_faces);
-    s.edge_extra = head(m_edge_extra, 3 * n_faces);
-    s.face = head(m_face_attribute, n_faces);
-    s.face_extra = head(m_face_extra, n_faces);
-    restore_snapshot(s);
-    return s;
-}
-
-void TopoOffsetTriMesh::restore_snapshot(const MeshSnapshot& s)
-{
-    // See the declaration. init_with_isolated_vertices() leaves every collection cleared and
-    // sized to the new capacity, at least the live count, so the copies fit.
-    init_with_isolated_vertices(s.n_vertices, s.faces);
-    const auto put = [](auto& c, const auto& v) {
-        std::copy(v.begin(), v.end(), c.m_attributes.begin());
-    };
-    put(m_vertex_attribute, s.vertex);
-    put(m_vertex_extra, s.vertex_extra);
-    put(m_edge_attribute, s.edge);
-    put(m_edge_extra, s.edge_extra);
-    put(m_face_attribute, s.face);
-    put(m_face_extra, s.face_extra);
-    assign_band_regions(/*log=*/false);
-}
-
-double TopoOffsetTriMesh::growth_stage_target(
-    const double d0,
-    const double delta,
-    const int k,
-    const int n)
-{
-    return k >= n ? delta : d0 + double(k) * (delta - d0) / double(n);
-}
-
-void TopoOffsetTriMesh::linear_growth()
-{
-    // See the declaration and the spec doc (growth_mode "linear"). Between stages only
-    // target_distance changes, and what init_offset_potential() builds on it: the field, the
-    // per-piece fields, the exact integral. Every other reader of target_distance (the band term,
-    // the settle test, the measures, the front smoother) asks for it when it runs, and no pass is
-    // running here. As in 3D.
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    // growth_mode "individual_op_reject": d_0, then target_distance, nothing between.
-    const int n = m_offset_params.growth_mode == "linear" ? m_offset_params.linear_growth_steps : 1;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): stage k at each entry's own stage target, from
-    // its d_0 to its target_distance (region_delta() reads them, m_offset_levels); the run's
-    // target the smallest. One entry: target_distance itself.
-    const bool several = !m_growth_starts.empty();
-    const auto set_stage = [&](const int k) {
-        if (!several) {
-            set_target(growth_stage_target(d0, delta, k, n));
-            return;
-        }
-        m_offset_levels.resize(m_growth_starts.size());
-        for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-            m_offset_levels[e] = growth_stage_target(
-                m_growth_starts[e],
-                m_offset_params.offsets[e].target_distance,
-                k,
-                n);
-            logger().info(
-                "\t[incremental growth] stage {} / {}: offsets[{}] at {:.6g} (its target_distance "
-                "{:.6g})",
-                k,
-                n,
-                e,
-                m_offset_levels[e],
-                m_offset_params.offsets[e].target_distance);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto set_final = [&]() {
-        m_offset_levels.clear();
-        set_target(delta);
-    };
-    std::string done; // the stages before the last, for the last one's header
-    for (int k = 0; k < n; ++k) {
-        set_stage(k);
-        m_frame_prefix = fmt::format("g{}", k);
-        logger().info(
-            "======== [incremental growth] stage {} / {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}){} ========",
-            k,
-            n,
-            m_offset_params.target_distance,
-            m_offset_params.target_distance / delta,
-            delta,
-            k == 0 ? ", the distance the march traced to" : "");
-        // Parameters::init() refuses front_conv above target_distance itself; a stage's target
-        // below it is not refused, only said.
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[incremental growth] stage {} / {}: front_conv {:.6g} exceeds the stage's "
-                "target_distance {:.6g}, so its tests read nearly every front vertex as within "
-                "the bar",
-                k,
-                n,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-        const bool converged = optimize_offset_loop(
-            /*final_stage=*/false,
-            /*refine=*/true,
-            fmt::format("incremental growth stage {} / {}", k, n));
-        // The loop sets m_iterations_used every turn, and a stage before the last has no final
-        // pass to reset it: its turns.
-        done += fmt::format(
-            "{}stage {} at {:.6g} in {} turn(s)",
-            k == 0 ? "" : ", ",
-            k,
-            m_offset_params.target_distance,
-            m_iterations_used);
-        m_converged = false;
-        m_energy_verdict.reset();
-        if (!converged) {
-            m_frame_prefix.clear();
-            // The verdict and the report measure this mesh against target_distance itself.
-            set_final();
-            logger().warn(
-                "[incremental growth] stage {} / {} at target_distance {:.6g} did not converge in "
-                "max_rounds {} turns: the run stops here, stages {}..{} not run; the verdict "
-                "measures this mesh against target_distance {:.6g}",
-                k,
-                n,
-                growth_stage_target(d0, delta, k, n),
-                m_offset_params.max_rounds,
-                k + 1,
-                n,
-                delta);
-            return;
-        }
-    }
-    m_frame_prefix.clear();
-    set_final();
-    logger().info(
-        "======== [incremental growth] stage {} / {}: target_distance {:.6g}, the ordinary loop "
-        "(converged before it: {}) ========",
-        n,
-        n,
-        delta,
-        done);
-    optimize_offset_loop();
-}
-
-void TopoOffsetTriMesh::smart_growth()
-{
-    // See the declaration and the spec doc (growth_mode "smart"). As in linear_growth(), only
-    // target_distance changes between loops, and what init_offset_potential() builds on it. As in
-    // 3D.
-    const auto t0 = std::chrono::steady_clock::now();
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    const int attempts = m_offset_params.smart_growth_attempts;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): one schedule per entry, from its d_0 to its
-    // target_distance, advanced in lockstep with sched below (the same successes and failures,
-    // so the same j and level): each loop at each entry's own target (m_offset_levels), the run's
-    // the smallest. One entry: sched alone.
-    const bool several = !m_growth_starts.empty();
-    std::vector<SmartGrowthSchedule> entry_sched;
-    for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-        entry_sched.push_back(
-            {m_growth_starts[e],
-             m_offset_params.offsets[e].target_distance,
-             m_offset_params.smart_growth_max_fails});
-    }
-    const auto set_targets = [&](const double d, const bool level0) {
-        if (!several) {
-            set_target(d);
-            return;
-        }
-        m_offset_levels.resize(entry_sched.size());
-        for (size_t e = 0; e < entry_sched.size(); ++e) {
-            const SmartGrowthSchedule& es = entry_sched[e];
-            m_offset_levels[e] = level0 ? m_growth_starts[e] : es.j == 0 ? es.delta : es.target();
-            logger().info(
-                "\t[smart growth] offsets[{}] at {:.6g} (its target_distance {:.6g})",
-                e,
-                m_offset_levels[e],
-                es.delta);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto report_entries = [&](const bool ok) {
-        for (SmartGrowthSchedule& es : entry_sched) es.report(ok);
-    };
-    // Parameters::init() refuses front_conv above target_distance itself; a smaller loop's target
-    // below it is not refused, only said.
-    const auto warn_front_conv = [&](const std::string& what) {
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[smart growth] {}: front_conv {:.6g} exceeds its target_distance {:.6g}, so its "
-                "tests read nearly every front vertex as within the bar",
-                what,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-    };
-
-    // Level 0: the loop at d_0, from the front as the march left it.
-    set_targets(d0, /*level0=*/true);
-    m_frame_prefix = "s0";
-    logger().info(
-        "======== [smart growth] level 0: target_distance {:.6g} ({:.4g}x target_distance {:.6g}), "
-        "the distance the march traced to; up to max_rounds {} turns ========",
-        d0,
-        d0 / delta,
-        delta,
-        m_offset_params.max_rounds);
-    warn_front_conv("level 0");
-    if (!optimize_offset_loop(/*final_stage=*/false, /*refine=*/true, "smart growth level 0")) {
-        m_frame_prefix.clear();
-        log_and_throw_error(
-            "[smart growth] level 0 at the traced distance {:.6g} did not converge in max_rounds "
-            "{} turns",
-            d0,
-            m_offset_params.max_rounds);
-    }
-    m_converged = false;
-    m_energy_verdict.reset();
-    std::string history = fmt::format("level 0 at {:.6g} in {} turn(s)", d0, m_iterations_used);
-    MeshSnapshot snap = take_snapshot();
-    logger().info(
-        "[smart growth] level 0 converged at target_distance {:.6g}; the mesh is stored (#V {}, "
-        "#F {})",
-        d0,
-        get_vertices().size(),
-        get_faces().size());
-    SmartGrowthSchedule sched{d0, delta, m_offset_params.smart_growth_max_fails};
-    int n_reverted = 0;
-    for (;;) {
-        // j == 0 is target_distance itself, set exactly (not by the formula).
-        const bool at_delta = sched.j == 0;
-        const double t = at_delta ? delta : sched.target();
-        const int level = sched.level, attempt = sched.j + 1;
-        const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
-        set_targets(t, /*level0=*/false);
-        m_frame_prefix = fmt::format("s{}a{}", level, attempt);
-        ++m_smart_growth_attempts;
-        logger().info(
-            "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
-            "turns, converged and free of turned edges to succeed ========",
-            level,
-            attempt,
-            t,
-            t / delta,
-            delta,
-            sched.base,
-            at_delta ? ", the final stage" : "",
-            attempts);
-        warn_front_conv(label);
-        const bool ok = optimize_offset_loop(
-            /*final_stage=*/at_delta,
-            /*refine=*/true,
-            label,
-            attempts,
-            /*turned_free=*/true);
-        // m_loop_turns, not m_iterations_used: the final stage can end in the final pass, whose
-        // mesh_improvement() resets m_iterations_used and counts its own iterations there.
-        const int turns = m_loop_turns;
-        const double base = sched.base;
-        report_entries(ok);
-        switch (sched.report(ok)) {
-        case SmartGrowthSchedule::Next::Done:
-            m_frame_prefix.clear();
-            m_offset_levels.clear(); // each entry at its target_distance
-            logger().info(
-                "[smart growth] target_distance {:.6g} reached: {}, level {} at it in {} turn(s); "
-                "{} failed attempt(s) reverted; {:.3g} s",
-                delta,
-                history,
-                level,
-                turns,
-                n_reverted,
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-            return;
-        case SmartGrowthSchedule::Next::Advance:
-            m_converged = false;
-            m_energy_verdict.reset();
-            history += fmt::format(", level {} at {:.6g} in {} turn(s)", level, t, turns);
-            snap = take_snapshot();
-            logger().info(
-                "[smart growth] level {} converged at target_distance {:.6g} (attempt {}); the "
-                "mesh is stored (#V {}, #F {}), the next attempt is at target_distance {:.6g}",
-                level,
-                t,
-                attempt,
-                get_vertices().size(),
-                get_faces().size(),
-                delta);
-            break;
-        case SmartGrowthSchedule::Next::Retry:
-        case SmartGrowthSchedule::Next::GiveUp:
-            ++n_reverted;
-            ++m_smart_growth_failed;
-            m_converged = false;
-            m_energy_verdict.reset();
-            restore_snapshot(snap);
-            logger().warn(
-                "[smart growth] level {} attempt {} at target_distance {:.6g} failed (not "
-                "converged in {} turn(s), or with turned edges; see above): the mesh is back at "
-                "the converged {:.6g} (#V {}, #F {}){}",
-                level,
-                attempt,
-                t,
-                turns,
-                base,
-                get_vertices().size(),
-                get_faces().size(),
-                sched.j < m_offset_params.smart_growth_max_fails
-                    ? fmt::format("; next attempt at {:.6g}", sched.target())
-                    : std::string());
-            if (sched.j >= m_offset_params.smart_growth_max_fails) {
-                m_frame_prefix.clear();
-                log_and_throw_error(
-                    "[smart growth] {} attempts from the converged distance {:.6g} failed "
-                    "(smart_growth_max_fails), the last at target_distance {:.6g}; converged "
-                    "before: {}",
-                    m_offset_params.smart_growth_max_fails,
-                    base,
-                    t,
-                    history);
-            }
-            break;
-        }
-    }
 }
 
 void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file)
@@ -7565,45 +7048,7 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
         write_smoothing_debug_output(fmt::format("debug_{}", m_debug_print_counter++));
     }
 
-    if (m_init_optimize) {
-        // init_optimize (see marching_tris()): the loop first runs to convergence under
-        // stencil_order without refinement, the sizing field left as it is, and without the final
-        // pass or the verdict; then the ordinary loop below, with its refinement.
-        // target_distance is not touched. As in 3D.
-        m_frame_prefix = "i";
-        // EXPERIMENTAL_init_optimize_stencil_order >= 0: this loop alone runs at that order
-        // (smoothing energy, energy rules, exit test), restored for the loop below. Switched
-        // here, between the loops, where no pass is running.
-        const int stencil_order = m_offset_params.stencil_order;
-        if (m_offset_params.init_optimize_stencil_order >= 0) {
-            m_offset_params.stencil_order = m_offset_params.init_optimize_stencil_order;
-        }
-        logger().info(
-            "======== [init_optimize] target_distance {:.6g}, stencil_order {}, no "
-            "refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-        optimize_offset_loop(/*final_stage=*/false, /*refine=*/false, "init_optimize");
-        m_offset_params.stencil_order = stencil_order;
-        m_frame_prefix.clear();
-        m_converged = false;
-        m_energy_verdict.reset();
-        logger().info(
-            "======== [init_optimize] done; the loop at target_distance {:.6g}, "
-            "stencil_order {}, with refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-    }
-    // growth_mode (see marching_tris()): "linear" in stages, the last of them the ordinary loop at
-    // target_distance; "smart" in attempts, the one that reaches target_distance its final stage.
-    // As in 3D.
-    if (m_growth_start > 0. && m_offset_params.growth_mode == "smart") {
-        smart_growth();
-    } else if (m_growth_start > 0.) {
-        linear_growth();
-    } else {
-        optimize_offset_loop();
-    }
+    optimize_offset_loop();
 
     log_smooth_trace();
     logger().info(

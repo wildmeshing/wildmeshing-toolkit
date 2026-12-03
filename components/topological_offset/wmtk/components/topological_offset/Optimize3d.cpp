@@ -854,7 +854,6 @@ bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
         sides.on_sheet = false;
     }
     m_swap_record.local().clear(); // see SwapRecord
-    m_swap_turned_before.local() = -1; // an interior swap changes no offset face
     if (!swap_capture_tag(tids)) return false;
     // The energy rule's before-half (see swap_after_cells()): the sum over the ring. A cell's
     // energy is its own corners' and label's, so no cell outside the ring changes energy.
@@ -903,7 +902,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
         sides.on_sheet = false;
     }
     m_swap_record.local().clear(); // see SwapRecord
-    m_swap_turned_before.local() = -1; // set below for a flip of the offset surface
 
     // NOT swap_capture_tag(): that is the interior rule, and on this path it can never pass --
     // the ring of a surface flip always spans band and background, which is what makes its faces
@@ -967,12 +965,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // followed through the rest of the swap by [flip funnel]. It is judged by the energy rule like
     // every other swap (swap_after_cells()); no rule of its own.
     if (face_is_offset_surface_live(ftup_abc) && face_is_offset_surface_live(ftup_abd)) {
-        // growth_mode "individual_op_reject": the turned faces among the two the flip replaces
-        // (their band cells are in the ring), for swap_after_cells().
-        if (turned_reject_active()) {
-            m_swap_turned_before.local() =
-                int(face_turned_in(a, b, c, tids)) + int(face_turned_in(a, b, d, tids));
-        }
         SwapSurfaceSides& sides = m_swap_sides.local();
         sides.worthwhile = true;
         sides.kind = static_cast<int>(tids.size());
@@ -1151,14 +1143,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     // one, so the front does not ask.
     const bool cancels_before = !front && !projected && !swept && band_term_cancels(ring);
     const double before_no_band = cancels_before ? tet_energy_sum(ring, false) : 0.;
-    // growth_mode "individual_op_reject": a front vertex moves its offset faces; the move may not
-    // raise the turned ones among them (every face it changes goes through vid).
-    int turned_before = -1;
-    if (turned_reject_active() && m_vertex_extra[vid].m_is_on_offset) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(vid, f);
-        turned_before = int(f.size());
-    }
     // FRONT: the change this solve makes to the vertex's own error, 0 when the move is refused
     // and rolled back (see VertexExtra::m_front_change).
     const double r_before = front ? front_vertex_relative_residual(vid) : 0.;
@@ -1238,15 +1222,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         const double after = tet_energy_sum(ring, !cancels) + (surface ? surface_term_at(vid) : 0.);
         if (!(after <= (cancels ? before_no_band : before))) { // a NaN refuses; a tie passes
             if (front) ++m_front_veto_fired;
-            return refuse();
-        }
-    }
-    // the turned-face test at the position kept
-    if (turned_before >= 0) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(vid, f);
-        if (int(f.size()) > turned_before) {
-            ++m_turned_reject_smooth;
             return refuse();
         }
     }
@@ -1584,18 +1559,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         x.on_sheet = sides.on_sheet;
     }
     close_labels(tids);
-    // growth_mode "individual_op_reject": the flip may not raise the turned faces among the two it
-    // changes -- (a,b,c), (a,b,d) out, (a,c,d), (b,c,d) in, whose band cells are new cells now.
-    // Counted as app_sag_raised, the engine's name for a flip that makes the surface worse.
-    if (const int before = m_swap_turned_before.local(); before >= 0) {
-        const auto& q = sides.abcd;
-        const int after = int(face_turned_in(q[0], q[2], q[3], tids)) +
-                          int(face_turned_in(q[1], q[2], q[3], tids));
-        if (after > before) {
-            ++m_turned_reject_swap;
-            return swap_reject(SwapReject::app_sag_raised);
-        }
-    }
     if (sides.worthwhile) ++funnel_energy;
     if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
         ++m_repulsion_embed_refused;
@@ -1656,20 +1619,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
-    }
-    // growth_mode "individual_op_reject": the turned faces through the two ends, for
-    // collapse_after_connectivity(); -1 (no rule) when neither end is on the front.
-    {
-        const auto& cc = collapse_cache.local();
-        int& turned = m_collapse_turned_before.local();
-        turned = -1;
-        if (turned_reject_active() &&
-            (m_vertex_extra[cc.v1_id].m_is_on_offset || m_vertex_extra[cc.v2_id].m_is_on_offset)) {
-            std::set<std::array<size_t, 3>> f;
-            turned_front_faces_at(cc.v1_id, f);
-            turned_front_faces_at(cc.v2_id, f);
-            turned = int(f.size());
-        }
     }
     // The energy rule's before-half is taken in collapse_before_vertex().
     return true;
@@ -1855,17 +1804,6 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     const size_t v2_id,
     const std::vector<std::array<size_t, 2>>&)
 {
-    // growth_mode "individual_op_reject": the faces through the survivor are every offset face
-    // the collapse changed (it moves no vertex); refused, the base counts after_connectivity and
-    // rolls back, as for the energy rule below.
-    if (const int before = m_collapse_turned_before.local(); before >= 0) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(v2_id, f);
-        if (int(f.size()) > before) {
-            ++m_turned_reject_collapse;
-            return false;
-        }
-    }
     // THE ENERGY RULE for a collapse (see tet_energy()): the sum of tet_energy() over the cells
     // the collapse changed -- the survivor's ring less v2's old cells outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
@@ -3877,11 +3815,10 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply: (d_k - delta_k) / delta_k least,
-    // d_k its one-sided distance (side_distance()), delta_k its target (its stage's, as
-    // region_delta()). Only the entries whose side holds the centroid compete: an In entry's side
-    // is its selection, +infinity outside, and the In selections are disjoint, so where no entry
-    // of another kind competes the one In selection holding the centroid decides, no distance
-    // read.
+    // d_k its one-sided distance (side_distance()), delta_k its target (region_delta()). Only the
+    // entries whose side holds the centroid compete: an In entry's side is its selection, +infinity
+    // outside, and the In selections are disjoint, so where no entry of another kind competes the
+    // one In selection holding the centroid decides, no distance read.
     using Direction = Parameters::Offset::Direction;
     bool all_in = true;
     for (size_t k = 0; k < m_offset_params.offsets.size(); ++k)
@@ -3898,9 +3835,7 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
         for (const size_t k : competing) {
             const double d = side_distance(k, c);
             if (!(d < std::numeric_limits<double>::infinity())) continue;
-            const double delta = m_offset_levels.empty()
-                                     ? m_offset_params.offsets[k].target_distance
-                                     : m_offset_levels[k];
+            const double delta = m_offset_params.offsets[k].target_distance;
             const double s = (d - delta) / delta;
             if (s < own_s) {
                 own_s = s;
@@ -4900,19 +4835,6 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
     });
 }
 
-void TopoOffsetTetMesh::turned_front_faces_at(
-    const size_t vid,
-    std::set<std::array<size_t, 3>>& out) const
-{
-    // See the declaration.
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, const size_t band) {
-        if (front_face_field_angle_in(f[0], f[1], f[2], band) > m_offset_params.foldover_angle) {
-            out.insert(f);
-        }
-        return false;
-    });
-}
-
 // ---------------------------------------------------------------------------------------------
 // EXPERIMENTAL_band_volume_rule "surface": the face term (see the declarations)
 // ---------------------------------------------------------------------------------------------
@@ -5048,25 +4970,6 @@ void TopoOffsetTetMesh::live_offset_faces_at(
         out.push_back(f);
         return false;
     });
-}
-
-bool TopoOffsetTetMesh::face_turned_in(
-    const size_t a,
-    const size_t b,
-    const size_t c,
-    const std::vector<size_t>& cells) const
-{
-    // See the declaration.
-    for (const size_t t : cells) {
-        if (!cell_is_offset_band(t)) continue;
-        const auto tv = oriented_tet_vids(t);
-        const auto has = [&](const size_t v) {
-            return std::find(tv.begin(), tv.end(), v) != tv.end();
-        };
-        if (!has(a) || !has(b) || !has(c)) continue;
-        return front_face_field_angle_in(a, b, c, t) > m_offset_params.foldover_angle;
-    }
-    return false;
 }
 
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
@@ -8677,22 +8580,16 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     return to_band + to_non;
 }
 
-bool TopoOffsetTetMesh::optimize_offset_loop(
-    const bool final_stage,
-    const bool refine,
-    const std::string& label,
-    const int max_turns,
-    const bool turned_free)
+bool TopoOffsetTetMesh::optimize_offset_loop()
 {
     // One loop: TetWild's operation groups (split / collapse / swap, each followed by smoothing)
     // with the front placed by the offset objective inside the smoothing passes. No envelope
     // holds the front in the loop, neither the operations nor the smoothing; only a TetWild pass
     // holds it to one (build_offset_envelope()).
-    const int rounds = std::max(1, m_offset_params.max_rounds);
     const int a_iters = std::max(1, m_offset_params.max_iterations);
     check_no_vertex_on_both_surfaces("construction");
     audit_surface_containment("construction");
-    m_unreachable_cells = 0; // each loop judges its own target (growth_mode's stages)
+    m_unreachable_cells = 0;
     needle_scan("after construction, before the loop");
     assign_band_regions();
     m_front_gradient_reference = front_gradient_linf();
@@ -8712,10 +8609,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         "\t[offset envelope] the loop's operations and smoothing do not hold the offset surface "
         "to an envelope; a TetWild pass does (eps envelope_size {:.6g})",
         m_offset_params.envelope_size);
-    (void)rounds;
-    // max_turns > 0: growth_mode "smart"'s attempt (smart_growth_attempts) in place of max_rounds.
-    const int budget = max_turns > 0 ? max_turns : std::max(1, m_offset_params.max_rounds);
-    const char* budget_name = max_turns > 0 ? "smart_growth_attempts" : "max_rounds";
+    const int budget = std::max(1, m_offset_params.max_rounds);
     // One turn is TetWild's operation groups, run here rather than through mesh_improvement().
     // What mesh_improvement() adds and is left out here on purpose is its stall response, which
     // refines around the worst elements: a moving front stretches cells by design.
@@ -8878,47 +8772,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
     const auto leave = [&](const int turns,
                            const EnergyCriterion& ec,
                            const double amips,
-                           const double bar) -> bool {
-        // turned_free (growth_mode "smart"): a converged loop with an offset face turned from the
-        // field has failed,
-        // judged here, before the verdict and the final TetWild pass, which it does not get.
-        if (turned_free) {
-            const TurnedFaceCensus fc = turned_face_census();
-            if (fc.n_turned > 0) {
-                logger().warn(
-                    "[{}] converged at target_distance {:.6g} after {} turn(s), but {} of {} "
-                    "offset faces are turned from the field (more than foldover_angle {} degrees "
-                    "from "
-                    "grad d; the worst {:.4g} degrees, at ({:.4}, {:.4}, {:.4}))",
-                    label,
-                    m_offset_params.target_distance,
-                    turns,
-                    fc.n_turned,
-                    fc.n_faces,
-                    m_offset_params.foldover_angle,
-                    fc.worst,
-                    fc.worst_at[0],
-                    fc.worst_at[1],
-                    fc.worst_at[2]);
-                return false;
-            }
-        }
-        if (!final_stage) {
-            // The init_optimize loop ends here; the final pass and the verdict belong to the
-            // ordinary loop that follows it.
-            logger().info(
-                "[{}] converged at target_distance {:.6g} after {} turn(s): {}{} max {:.4}x the "
-                "bar over {} front vertices, max AMIPS {:.4}",
-                label,
-                m_offset_params.target_distance,
-                turns,
-                "settled, no front face over the bar; diagnostic: ",
-                ec.ring_name(),
-                ec.max_ring / ec.bar,
-                ec.n_vertices,
-                amips);
-            return true;
-        }
+                           const double bar) {
         m_energy_verdict = ec;
         m_converged = true;
         // Provisional: the final pass below overwrites both when it runs. The verdict at the
@@ -8993,7 +8847,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 write_optimization_debug_output(fmt::format("end_{}C", turns + 1));
             }
         }
-        return true;
     };
     // The exit test at entry (Uday 2026-11-23): before any of the loop's work, the test every
     // turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
@@ -9019,7 +8872,10 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         double no_turn = std::numeric_limits<double>::quiet_NaN(); // a turn of length zero
         const bool resolved =
             hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
-        if (resolved) return leave(0, ec, amips, bar);
+        if (resolved) {
+            leave(0, ec, amips, bar);
+            return true;
+        }
     }
     op_accounting_reset(); // the [ops accounting] lines are per turn, from turn 1's first op
     m_split_order_waits = 0; // and so are the [split order] lines
@@ -9030,7 +8886,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         m_round = it + 1;
         m_iterations_used = it + 1;
         m_loop_turns = it + 1;
-        ++m_total_turns;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             ++m_smooth_group; // see VertexExtra::m_front_change
             // E before and after each group, the descent check (a collapse or swap group may not
@@ -9047,9 +8902,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
             }
             const int vol_c0 = m_volume_reject_collapse.load(),
                       vol_s0 = m_volume_reject_swap.load();
-            const int fold_c0 = m_turned_reject_collapse.load(),
-                      fold_s0 = m_turned_reject_swap.load(),
-                      fold_m0 = m_turned_reject_smooth.load();
             if (gi == 1) needle_scan("collapse pass");
             if (!interleaved) needle_scan("combined ops pass");
             // [energy step] lines: the group's baseline here, then one per smoothing pass from
@@ -9078,18 +8930,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                     energy_after_group - energy_before_group,
                     m_volume_reject_collapse.load() - vol_c0,
                     m_volume_reject_swap.load() - vol_s0);
-                if (turned_reject_active()) {
-                    logger().info(
-                        "\t[op reject] turn {} {} group: refused for raising the offset faces "
-                        "turned from the field (growth_mode individual_op_reject): {} collapses, "
-                        "{} offset-surface "
-                        "flips, {} smoothing moves",
-                        it + 1,
-                        group_names[gi],
-                        m_turned_reject_collapse.load() - fold_c0,
-                        m_turned_reject_swap.load() - fold_s0,
-                        m_turned_reject_smooth.load() - fold_m0);
-                }
             }
         }
         consolidate_mesh();
@@ -9154,7 +8994,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 bad > 8 ? fmt::format(" ({} not listed)", bad - 8) : std::string());
         }
         // The settle test, the face test and the halving; true when the loop may exit.
-        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, refine);
+        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, /*refine_now=*/true);
         // At a settled turn the last clean-up's refusals are no longer the front on its way.
         if (m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
         // The turn's "end" frame is written HERE, after the refinement, not before it: it is the
@@ -9168,18 +9008,13 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         // on the FIRST turn that meets it; the energy criterion's measures are diagnostics.
         bool resolved = settle_exit;
         resolved = hold_for_folds(it + 1, resolved);
-        if (resolved) return leave(it + 1, ec, amips, bar);
+        if (resolved) {
+            leave(it + 1, ec, amips, bar);
+            return true;
+        }
     }
     check_level_set_reachable("the loop's end");
-    logger().warn(
-        "The loop did not converge in {} turns ({}){}",
-        budget,
-        budget_name,
-        label.empty() ? std::string()
-                      : fmt::format(
-                            " -- {} at target_distance {:.6g}",
-                            label,
-                            m_offset_params.target_distance));
+    logger().warn("The loop did not converge in {} turns (max_rounds)", budget);
     log_front_profile(energy_criterion().worst_vid);
     return false;
 }
@@ -9273,9 +9108,8 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
             n_reset);
     }
     // The offset surface's envelope in this pass only, by `front_envelope`: "half_traced_distance",
-    // half the distance the march traced it to (d_0 when growth_mode applies, else
-    // target_distance; nothing marched: envelope_size); every other tracked surface keeps
-    // m_envelope (envelope_size).
+    // half the distance the march traced it to (m_construction_distance; nothing marched:
+    // envelope_size); every other tracked surface keeps m_envelope (envelope_size).
     // "envelope_size" / "front_conv": the front held in envelope_size, as the final pass holds it,
     // or in front_conv, the exit test's bar; for label_growth, whose front is exact when the pass
     // after it starts (remesh_pass_after_growth_envelope). MEASURED
@@ -9354,364 +9188,6 @@ bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
         s_max,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return true;
-}
-
-TopoOffsetTetMesh::MeshSnapshot TopoOffsetTetMesh::take_snapshot()
-{
-    // See the declaration.
-    if (m_track_feature_edges || m_track_feature_points) {
-        log_and_throw_error(
-            "take_snapshot: feature-edge or feature-point tracking is on, and the image does not "
-            "hold their collections");
-    }
-    consolidate_mesh();
-    MeshSnapshot s;
-    s.n_vertices = vert_capacity();
-    const size_t n_tets = tet_capacity();
-    s.tets.resize(n_tets);
-    for (size_t t = 0; t < n_tets; ++t) s.tets[t] = oriented_tet_vids(t);
-    // The live slots of a collection, [0, n): consolidate_mesh() packed them there.
-    const auto head = [](const auto& c, const size_t n) {
-        return std::vector(c.m_attributes.begin(), c.m_attributes.begin() + std::ptrdiff_t(n));
-    };
-    s.vertex = head(m_vertex_attribute, s.n_vertices);
-    s.vertex_extra = head(m_vertex_extra, s.n_vertices);
-    s.face = head(m_face_attribute, 4 * n_tets);
-    s.face_extra = head(m_face_extra, 4 * n_tets);
-    s.edge = head(m_edge_attribute, 6 * n_tets);
-    s.tet = head(m_tet_attribute, n_tets);
-    restore_snapshot(s);
-    return s;
-}
-
-void TopoOffsetTetMesh::restore_snapshot(const MeshSnapshot& s)
-{
-    // See the declaration. init_with_isolated_vertices() leaves every collection cleared and
-    // sized to the new capacity, at least the live count, so the copies fit.
-    init_with_isolated_vertices(s.n_vertices, s.tets);
-    const auto put = [](auto& c, const auto& v) {
-        std::copy(v.begin(), v.end(), c.m_attributes.begin());
-    };
-    put(m_vertex_attribute, s.vertex);
-    put(m_vertex_extra, s.vertex_extra);
-    put(m_face_attribute, s.face);
-    put(m_face_extra, s.face_extra);
-    put(m_edge_attribute, s.edge);
-    put(m_tet_attribute, s.tet);
-    assign_band_regions(/*log=*/false);
-}
-
-double TopoOffsetTetMesh::growth_stage_target(
-    const double d0,
-    const double delta,
-    const int k,
-    const int n)
-{
-    return k >= n ? delta : d0 + double(k) * (delta - d0) / double(n);
-}
-
-void TopoOffsetTetMesh::linear_growth()
-{
-    // See the declaration and the spec doc (growth_mode "linear"). Between stages only
-    // target_distance changes, and what init_offset_potential() builds on it: the field, the
-    // per-piece fields, the exact integral's reach. Every other reader of target_distance (the
-    // band term, the settle test, the measures, the front smoother) asks for it when it runs, and
-    // no pass is running here.
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    // growth_mode "individual_op_reject": d_0, then target_distance, nothing between.
-    const int n = m_offset_params.growth_mode == "linear" ? m_offset_params.linear_growth_steps : 1;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): stage k at each entry's own stage target, from
-    // its d_0 to its target_distance (region_delta() reads them, m_offset_levels); the run's
-    // target the smallest. One entry: target_distance itself, as before.
-    const bool several = !m_growth_starts.empty();
-    const auto set_stage = [&](const int k) {
-        if (!several) {
-            set_target(growth_stage_target(d0, delta, k, n));
-            return;
-        }
-        m_offset_levels.resize(m_growth_starts.size());
-        for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-            m_offset_levels[e] = growth_stage_target(
-                m_growth_starts[e],
-                m_offset_params.offsets[e].target_distance,
-                k,
-                n);
-            logger().info(
-                "\t[incremental growth] stage {} / {}: offsets[{}] at {:.6g} (its target_distance "
-                "{:.6g})",
-                k,
-                n,
-                e,
-                m_offset_levels[e],
-                m_offset_params.offsets[e].target_distance);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto set_final = [&]() {
-        m_offset_levels.clear();
-        set_target(delta);
-    };
-    std::string done; // the stages before the last, for the last one's header
-    for (int k = 0; k < n; ++k) {
-        set_stage(k);
-        m_frame_prefix = fmt::format("g{}", k);
-        logger().info(
-            "======== [incremental growth] stage {} / {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}){} ========",
-            k,
-            n,
-            m_offset_params.target_distance,
-            m_offset_params.target_distance / delta,
-            delta,
-            k == 0 ? ", the distance the march traced to" : "");
-        // Parameters::init() refuses front_conv above target_distance itself; a stage's target
-        // below it is not refused, only said.
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[incremental growth] stage {} / {}: front_conv {:.6g} exceeds the stage's "
-                "target_distance {:.6g}, so its tests read nearly every front vertex as within "
-                "the bar",
-                k,
-                n,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-        const bool converged = optimize_offset_loop(
-            /*final_stage=*/false,
-            /*refine=*/true,
-            fmt::format("incremental growth stage {} / {}", k, n));
-        // The loop sets m_iterations_used every turn, and a stage before the last has no final
-        // pass to reset it: its turns.
-        done += fmt::format(
-            "{}stage {} at {:.6g} in {} turn(s)",
-            k == 0 ? "" : ", ",
-            k,
-            m_offset_params.target_distance,
-            m_iterations_used);
-        m_converged = false;
-        m_energy_verdict.reset();
-        if (!converged) {
-            m_frame_prefix.clear();
-            // The verdict and the report measure this mesh against target_distance itself.
-            set_final();
-            logger().warn(
-                "[incremental growth] stage {} / {} at target_distance {:.6g} did not converge in "
-                "max_rounds {} turns: the run stops here, stages {}..{} not run; the verdict "
-                "measures this mesh against target_distance {:.6g}",
-                k,
-                n,
-                growth_stage_target(d0, delta, k, n),
-                m_offset_params.max_rounds,
-                k + 1,
-                n,
-                delta);
-            return;
-        }
-    }
-    m_frame_prefix.clear();
-    set_final();
-    logger().info(
-        "======== [incremental growth] stage {} / {}: target_distance {:.6g}, the ordinary loop "
-        "(converged before it: {}) ========",
-        n,
-        n,
-        delta,
-        done);
-    optimize_offset_loop();
-}
-
-void TopoOffsetTetMesh::smart_growth()
-{
-    // See the declaration and the spec doc (growth_mode "smart"). As in linear_growth(), only
-    // target_distance changes between loops, and what init_offset_potential() builds on it.
-    const auto t0 = std::chrono::steady_clock::now();
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    const int attempts = m_offset_params.smart_growth_attempts;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): one schedule per entry, from its d_0 to its
-    // target_distance, advanced in lockstep with sched below (the same successes and failures,
-    // so the same j and level): each loop at each entry's own target (m_offset_levels), the run's
-    // the smallest. One entry: sched alone, as before.
-    const bool several = !m_growth_starts.empty();
-    std::vector<SmartGrowthSchedule> entry_sched;
-    for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-        entry_sched.push_back(
-            {m_growth_starts[e],
-             m_offset_params.offsets[e].target_distance,
-             m_offset_params.smart_growth_max_fails});
-    }
-    const auto set_targets = [&](const double d, const bool level0) {
-        if (!several) {
-            set_target(d);
-            return;
-        }
-        m_offset_levels.resize(entry_sched.size());
-        for (size_t e = 0; e < entry_sched.size(); ++e) {
-            const SmartGrowthSchedule& es = entry_sched[e];
-            m_offset_levels[e] = level0 ? m_growth_starts[e] : es.j == 0 ? es.delta : es.target();
-            logger().info(
-                "\t[smart growth] offsets[{}] at {:.6g} (its target_distance {:.6g})",
-                e,
-                m_offset_levels[e],
-                es.delta);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto report_entries = [&](const bool ok) {
-        for (SmartGrowthSchedule& es : entry_sched) es.report(ok);
-    };
-    // Parameters::init() refuses front_conv above target_distance itself; a smaller loop's target
-    // below it is not refused, only said.
-    const auto warn_front_conv = [&](const std::string& what) {
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[smart growth] {}: front_conv {:.6g} exceeds its target_distance {:.6g}, so its "
-                "tests read nearly every front vertex as within the bar",
-                what,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-    };
-
-    // Level 0: the loop at d_0, from the front as the march left it.
-    set_targets(d0, /*level0=*/true);
-    m_frame_prefix = "s0";
-    logger().info(
-        "======== [smart growth] level 0: target_distance {:.6g} ({:.4g}x target_distance {:.6g}), "
-        "the distance the march traced to; up to max_rounds {} turns ========",
-        d0,
-        d0 / delta,
-        delta,
-        m_offset_params.max_rounds);
-    warn_front_conv("level 0");
-    if (!optimize_offset_loop(/*final_stage=*/false, /*refine=*/true, "smart growth level 0")) {
-        m_frame_prefix.clear();
-        log_and_throw_error(
-            "[smart growth] level 0 at the traced distance {:.6g} did not converge in max_rounds "
-            "{} "
-            "turns",
-            d0,
-            m_offset_params.max_rounds);
-    }
-    m_converged = false;
-    m_energy_verdict.reset();
-    std::string history = fmt::format("level 0 at {:.6g} in {} turn(s)", d0, m_iterations_used);
-    MeshSnapshot snap = take_snapshot();
-    logger().info(
-        "[smart growth] level 0 converged at target_distance {:.6g}; the mesh is stored (#V {}, "
-        "#T {})",
-        d0,
-        vertex_size(),
-        tet_size());
-    SmartGrowthSchedule sched{d0, delta, m_offset_params.smart_growth_max_fails};
-    int n_reverted = 0;
-    for (;;) {
-        // j == 0 is target_distance itself, set exactly (not by the formula).
-        const bool at_delta = sched.j == 0;
-        const double t = at_delta ? delta : sched.target();
-        const int level = sched.level, attempt = sched.j + 1;
-        const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
-        set_targets(t, /*level0=*/false);
-        m_frame_prefix = fmt::format("s{}a{}", level, attempt);
-        ++m_smart_growth_attempts;
-        logger().info(
-            "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
-            "turns, converged and free of turned faces to succeed ========",
-            level,
-            attempt,
-            t,
-            t / delta,
-            delta,
-            sched.base,
-            at_delta ? ", the final stage" : "",
-            attempts);
-        warn_front_conv(label);
-        const bool ok = optimize_offset_loop(
-            /*final_stage=*/at_delta,
-            /*refine=*/true,
-            label,
-            attempts,
-            /*turned_free=*/true);
-        // m_loop_turns, not m_iterations_used: the final stage can end in the final pass, whose
-        // mesh_improvement() resets m_iterations_used and counts its own iterations there.
-        const int turns = m_loop_turns;
-        const double base = sched.base;
-        report_entries(ok);
-        switch (sched.report(ok)) {
-        case SmartGrowthSchedule::Next::Done:
-            m_frame_prefix.clear();
-            m_offset_levels.clear(); // each entry at its target_distance
-            logger().info(
-                "[smart growth] target_distance {:.6g} reached: {}, level {} at it in {} turn(s); "
-                "{} failed attempt(s) reverted; {:.3g} s",
-                delta,
-                history,
-                level,
-                turns,
-                n_reverted,
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-            return;
-        case SmartGrowthSchedule::Next::Advance:
-            m_converged = false;
-            m_energy_verdict.reset();
-            history += fmt::format(", level {} at {:.6g} in {} turn(s)", level, t, turns);
-            snap = take_snapshot();
-            logger().info(
-                "[smart growth] level {} converged at target_distance {:.6g} (attempt {}); the "
-                "mesh is stored (#V {}, #T {}), the next attempt is at target_distance {:.6g}",
-                level,
-                t,
-                attempt,
-                vertex_size(),
-                tet_size(),
-                delta);
-            break;
-        case SmartGrowthSchedule::Next::Retry:
-        case SmartGrowthSchedule::Next::GiveUp:
-            ++n_reverted;
-            ++m_smart_growth_failed;
-            m_converged = false;
-            m_energy_verdict.reset();
-            restore_snapshot(snap);
-            logger().warn(
-                "[smart growth] level {} attempt {} at target_distance {:.6g} failed (not "
-                "converged in {} turn(s), or with turned faces; see above): the mesh is back at "
-                "the "
-                "converged {:.6g} (#V {}, #T {}){}",
-                level,
-                attempt,
-                t,
-                turns,
-                base,
-                vertex_size(),
-                tet_size(),
-                sched.j < m_offset_params.smart_growth_max_fails
-                    ? fmt::format("; next attempt at {:.6g}", sched.target())
-                    : std::string());
-            if (sched.j >= m_offset_params.smart_growth_max_fails) {
-                m_frame_prefix.clear();
-                log_and_throw_error(
-                    "[smart growth] {} attempts from the converged distance {:.6g} failed "
-                    "(smart_growth_max_fails), the last at target_distance {:.6g}; converged "
-                    "before: {}",
-                    m_offset_params.smart_growth_max_fails,
-                    base,
-                    t,
-                    history);
-            }
-            break;
-        }
-    }
 }
 
 void TopoOffsetTetMesh::prepare_front()
@@ -10257,37 +9733,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                                          : std::string("half_traced_distance"));
     }
 
-    if (m_init_optimize) {
-        // init_optimize (see marching_tets()): the loop first runs to
-        // convergence under stencil_order without refinement, the sizing field left as it is, and
-        // without the final pass or the verdict; then the ordinary loop below, with its
-        // refinement. target_distance is not touched.
-        m_frame_prefix = "i";
-        logger().info(
-            "======== [init_optimize] target_distance {:.6g}, stencil_order {}, no "
-            "refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-        optimize_offset_loop(/*final_stage=*/false, /*refine=*/false, "init_optimize");
-        m_frame_prefix.clear();
-        m_converged = false;
-        m_energy_verdict.reset();
-        logger().info(
-            "======== [init_optimize] done; the loop at target_distance {:.6g}, "
-            "stencil_order {}, with refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-    }
-
-    // growth_mode (see marching_tets()): "linear" in stages, the last of them the ordinary loop at
-    // target_distance; "smart" in attempts, the one that reaches target_distance its final stage.
-    if (m_growth_start > 0. && m_offset_params.growth_mode == "smart") {
-        smart_growth();
-    } else if (m_growth_start > 0.) {
-        linear_growth();
-    } else {
-        optimize_offset_loop();
-    }
+    optimize_offset_loop();
 
     log_smooth_trace();
     logger().info(

@@ -178,7 +178,7 @@ class TopoOffsetTetMesh : public wmtk::TetOptimizerMesh
 public: // mode for splitting in marching tets
     enum class EdgeSplitMode {
         Midpoint = 0, // construction: simplicial embedding AND marching_tets
-        SphereTrace = 1, // marching_tets (construction_mode): sphere tracing along the edge to
+        SphereTrace = 1, // marching_tets: sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 5 // the optimization phase; the shared engine places the vertex
@@ -518,22 +518,14 @@ public:
     int cell_piece(const size_t* vids, const CellTag* tag = nullptr) const;
     /// The piece nearest to p, by the per-piece envelopes (m_region_envelopes); -1 without them.
     int nearest_piece(const Vector3d& p) const;
-    /// Piece r's target distance: its entry's (m_region_offset), its growth_mode stage's while a
-    /// stage runs (m_offset_levels). The run's (the smallest entry's) for r < 0 and with one entry.
+    /// Piece r's target distance: its entry's (m_region_offset). The run's (the smallest entry's)
+    /// for r < 0 and with one entry.
     double region_delta(const int r) const
     {
         if (m_offset_params.offsets.size() <= 1 || r < 0 || size_t(r) >= m_region_offset.size())
             return m_offset_params.target_distance;
-        const size_t k = size_t(m_region_offset[size_t(r)]);
-        return m_offset_levels.empty() ? m_offset_params.offsets[k].target_distance
-                                       : m_offset_levels[k];
+        return m_offset_params.offsets[size_t(m_region_offset[size_t(r)])].target_distance;
     }
-    /// Several entries, growth_mode: each entry's target in the stage running (region_delta());
-    /// empty outside the stages. One entry: the stages set target_distance itself, as before.
-    std::vector<double> m_offset_levels;
-    /// Several entries, growth_mode: each entry's d_0, the distance its march traced to; its
-    /// target_distance where it traced to that, or could not trace (marching_tets()).
-    std::vector<double> m_growth_starts;
     /// The target distance at a place (place_piece()).
     double place_delta(const size_t* vids, const size_t n) const
     {
@@ -542,8 +534,7 @@ public:
     double vertex_delta(const size_t vid) const { return place_delta(&vid, 1); }
     /// front_conv at a place of piece r: front_conv_rel of its entry's target_distance, each piece
     /// its own (Parameters::init() refuses an absolute front_conv for entries of different
-    /// distances), fixed through growth_mode's stages as front_conv is for one entry; front_conv
-    /// itself with one entry.
+    /// distances); front_conv itself with one entry.
     double front_conv_of(const int r) const
     {
         if (m_offset_params.offsets.size() <= 1 || r < 0 || size_t(r) >= m_region_offset.size())
@@ -762,17 +753,17 @@ public:
     double tetwild_pass(const char* what, int max_its, bool coarsen = false);
     /**
      * @brief The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the
-     * mesh as constructed, before the loop (and
-     * before an init_optimize loop). Called by optimize_offset() after the "construction" frame.
+     * mesh as constructed, before the loop. Called by optimize_offset() after the "construction"
+     * frame.
      *
      * Every vertex's sizing scalar is set to 1 first, so the pass starts from the field at 1
      * everywhere. Then tetwild_pass() with the offset surface held in an envelope of eps
-     * m_construction_distance / 2 -- half the distance the march traced it to, d_0 when
-     * growth_mode applies (m_construction_envelope_eps, this pass only; the final pass
-     * keeps envelope_size) -- and every other tracked surface in m_envelope, under TetWild's own
-     * rules (m_op_rules: no band term); then the loop's setup redone on its result (the vertex
-     * order). The loop starts from the sizing field the pass leaves. Returns whether it
-     * ran: false when skipped, the max AMIPS under stop_energy.
+     * m_construction_distance / 2 -- half the distance the march traced it to
+     * (m_construction_envelope_eps, this pass only; the final pass keeps envelope_size) -- and
+     * every other tracked surface in m_envelope, under TetWild's own rules (m_op_rules: no band
+     * term); then the loop's setup redone on its result (the vertex order). The loop starts from
+     * the sizing field the pass leaves. Returns whether it ran: false when skipped, the max AMIPS
+     * under stop_energy.
      */
     bool optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
@@ -781,36 +772,6 @@ public:
     double m_construction_envelope_eps = 0.;
     /// Which envelope that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
-    /**
-     * @brief An in-memory image of the mesh, to put it back as it was (for growth_mode "smart":
-     * the revert after a failed attempt). Taken on a consolidated mesh: the tets in tid order,
-     * each as oriented_tet_vids() gives it -- the order the face and edge slots (4 tid + j,
-     * 6 tid + j) are keyed on -- and copies of every per-element collection over the live slots:
-     * the vertex group (m_vertex_attribute, m_vertex_extra), the face group (m_face_attribute,
-     * m_face_extra), the edge group (m_edge_attribute) and m_tet_attribute.
-     */
-    struct MeshSnapshot
-    {
-        size_t n_vertices = 0;
-        std::vector<std::array<size_t, 4>> tets;
-        std::vector<VertexAttributes> vertex;
-        std::vector<VertexExtra> vertex_extra;
-        std::vector<FaceAttributes> face;
-        std::vector<FaceExtra> face_extra;
-        std::vector<EdgeAttributes> edge;
-        std::vector<TetAttributes> tet;
-    };
-    /// Consolidate, record the image, and rebuild the mesh from it at once (restore_snapshot()):
-    /// the mesh then IS what a restore gives, so every attempt from the image -- the first, and
-    /// each one after a revert -- starts from identical storage (the rebuild orders each vertex's
-    /// tet fan by tid; consolidation keeps the old order). Refused with feature-edge or
-    /// feature-point tracking on: their collections are not in the image. Between passes only.
-    MeshSnapshot take_snapshot();
-    /// Put the mesh back as `s` holds it: the connectivity rebuilt (init_with_isolated_vertices(),
-    /// which clears the old one and resizes every collection), the collections' live slots copied
-    /// back, the band regions re-derived. Not restored: run counters, the debug-frame sequence.
-    /// Between passes only.
-    void restore_snapshot(const MeshSnapshot& s);
 
     /// Inside tetwild_pass(): every tracked face is held, the offset surface to m_offset_envelope
     /// (surface_envelope_for_face(), face_is_held()); a front vertex is smoothed like every other
@@ -863,21 +824,10 @@ public:
     /// no placement satisfies. Called at construction.
     void check_no_vertex_on_both_surfaces(const char* when) const;
 
-    /// TetWild's loop, the front placed inside its smoothing passes. `final_stage` false is the
-    /// init_optimize loop: it returns on convergence without the final TetWild pass and
-    /// without deciding the verdict.
-    /// `refine` false skips the halving. `label` names the loop in its log. `max_turns` > 0 caps
-    /// the turns in place of max_rounds (growth_mode "smart"'s attempts). `turned_free`: a converged
-    /// turn with any offset face turned from the field (turned_face_census()) ends the loop as not
-    /// converged, before the
-    /// verdict and the final TetWild pass. Returns whether the loop converged (free of turned faces
-    /// when asked) within its turns.
-    bool optimize_offset_loop(
-        bool final_stage = true,
-        bool refine = true,
-        const std::string& label = std::string(),
-        int max_turns = 0,
-        bool turned_free = false);
+    /// TetWild's loop, the front placed inside its smoothing passes, then (when it converged and
+    /// max AMIPS is at or over stop_energy) the final TetWild pass and the verdict. Returns
+    /// whether the loop converged within max_rounds turns.
+    bool optimize_offset_loop();
     /**
      * @brief The loop's local_operations(ops): the group's operation passes in one call and then
      * each of its ops[3] smoothing passes in a call of its own, front_pocket_split() right before
@@ -1191,63 +1141,9 @@ public:
     /// other corners where they are, each as its three vertices (the held-face split).
     std::vector<std::array<size_t, 3>> held_faces_outside_at(size_t vid, const Vector3d& y) const;
 
-    /// init_optimize: optimize_offset() opens with a stencil_order loop
-    /// without refinement. Set by marching_tets(), only when the target is beyond the maximum
-    /// marchable distance.
-    bool m_init_optimize = false;
-    /// Leads every debug frame label: i during the init_optimize loop, g<k> during growth_mode
-    /// "linear"'s stage k < N, s0 / s<L>a<A> during growth_mode "smart"'s level 0 / level L's
-    /// attempt A, empty otherwise.
+    /// Leads every debug frame label: c during the remesh pass (optimize_construction_pass()),
+    /// empty otherwise.
     std::string m_frame_prefix;
-    /// growth_mode "linear": stages k = 0..N (N = linear_growth_steps), stage k at
-    /// growth_stage_target(m_growth_start, target_distance, k, N). Before each stage
-    /// target_distance is set to its target and the field rebuilt on it (init_offset_potential());
-    /// stages before the last are optimize_offset_loop(false, true) to convergence, their frames
-    /// led by g<k>; stage N is the ordinary loop. A stage before the last that does not converge
-    /// stops the run there, target_distance and the field set back for the verdict.
-    void linear_growth();
-    /**
-     * @brief growth_mode "smart": which target to try next from the last converged distance,
-     * and what an attempt's result means. Pure, so it is unit-tested apart from the mesh.
-     *
-     * From `base` (d_0, then each converged distance) the j-th try after j failures is at
-     * base + (delta - base) / 2^j: delta itself first. A success at delta is the end; a success
-     * below it becomes the new base (j and the failures start again); `max_fails` failures from
-     * one base give up.
-     */
-    struct SmartGrowthSchedule
-    {
-        double base; ///< the last converged distance
-        double delta; ///< target_distance
-        int max_fails; ///< smart_growth_max_fails
-        int j = 0; ///< failed attempts from base, so halvings of the step
-        int level = 1; ///< level 0 is the loop at d_0; each success below delta adds one
-        double target() const { return j == 0 ? delta : base + (delta - base) / std::ldexp(1., j); }
-        enum class Next { Done, Advance, Retry, GiveUp };
-        Next report(const bool converged)
-        {
-            if (converged) {
-                if (j == 0) return Next::Done;
-                base = target();
-                j = 0;
-                ++level;
-                return Next::Advance;
-            }
-            ++j;
-            return j >= max_fails ? Next::GiveUp : Next::Retry;
-        }
-    };
-    /// growth_mode "smart" (see the spec doc): the loop at d_0 up to max_rounds turns (throws when
-    /// it does not converge), then attempts of smart_growth_attempts turns each, as
-    /// SmartGrowthSchedule picks their targets, each judged converged and free of faces turned
-    /// from the field (optimize_offset_loop(..., turned_free true)). The mesh is stored (take_snapshot()) after
-    /// level 0 and after every success, and put back (restore_snapshot()) after every failure;
-    /// SmartGrowthSchedule::Next::GiveUp throws. The attempt at target_distance is the final
-    /// stage: on success it runs the final TetWild pass and decides the verdict.
-    void smart_growth();
-    /// Stage k of n's target: d0 + k (delta - d0) / n, so d0 at k = 0, and delta itself at k = n
-    /// (not the formula, which rounding can leave a hair off it).
-    static double growth_stage_target(double d0, double delta, int k, int n);
 
     /// Max over the front vertices of ||grad F . n||, F the vertex's front objective
     /// (front_objective()). Logged as the loop's gradient reference.
@@ -2291,7 +2187,7 @@ public:
     /// The offset surface's faces turned from the field: over offset_surface_faces(), the faces
     /// whose front_face_field_angle() exceeds foldover_angle, the unmeasurable ones (NaN, not
     /// counted as turned), and the worst angle with its face's centroid. The end-of-run
-    /// [turned faces] warning and growth_mode "smart"'s test read it.
+    /// [turned faces] warning reads it.
     struct TurnedFaceCensus
     {
         size_t n_turned = 0, n_faces = 0, n_unmeasured = 0;
@@ -2299,33 +2195,6 @@ public:
         Vector3d worst_at = Vector3d::Zero();
     };
     TurnedFaceCensus turned_face_census() const;
-    /// growth_mode "individual_op_reject": a collapse, a flip of the offset surface or a smoothing
-    /// move that raises the number of offset faces turned from the field (front_face_turned()) among
-    /// the faces it changes is refused. In the loops only: not in a TetWild pass (the
-    /// remesh passes, the final pass), nor before the march.
-    bool turned_reject_active() const
-    {
-        return m_offset_params.growth_mode == "individual_op_reject" && !m_tetwild_pass &&
-               !m_repulsion_potential;
-    }
-    /// The live offset faces through vid turned from the field (front_face_field_angle() >
-    /// foldover_angle), as
-    /// sorted vertex triples, added to `out`. Reads vid's own tet list and its cells only, as
-    /// vertex_has_live_offset_face() does (for_each_live_offset_face_at()), so the operation hooks
-    /// may ask it: the passes' locks always claim vid's list.
-    void turned_front_faces_at(size_t vid, std::set<std::array<size_t, 3>>& out) const;
-    /// Whether face (a, b, c) is turned from the field, its band cell looked for among `cells` (a band cell
-    /// holding it); false when none is.
-    bool face_turned_in(size_t a, size_t b, size_t c, const std::vector<size_t>& cells) const;
-    /// growth_mode "individual_op_reject": the turned faces the collapse / offset-surface flip in
-    /// flight saw before it (turned_front_faces_at(), face_turned_in()), per thread; -1 for no
-    /// rule.
-    mutable wmtk::threading::enumerable_thread_specific<int> m_collapse_turned_before{-1},
-        m_swap_turned_before{-1};
-    /// Operations refused for raising the turned faces (turned_reject_active()), per operation
-    /// group; logged as [op reject].
-    mutable std::atomic<int> m_turned_reject_collapse{0}, m_turned_reject_swap{0},
-        m_turned_reject_smooth{0};
 
     /// {max_dist_err, avg_dist_err, max_phi_residual, avg_phi_residual, max_grad, avg_grad,
     /// max_grad_at_vertex, max_grad_in_face}. One entry for the whole run, as in 2D.
@@ -2337,13 +2206,6 @@ public:
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
     /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
-    /// The turns of every optimize_offset_loop() of the run -- under linear or smart growth each
-    /// stage's and attempt's, a failed attempt's too -- for the report ("total_turns").
-    int m_total_turns = 0;
-    /// growth_mode "smart": the attempts after level 0, and those that failed (each put the stored
-    /// mesh back). For the report ("smart_growth_attempts", "smart_growth_failed").
-    int m_smart_growth_attempts = 0;
-    int m_smart_growth_failed = 0;
     /// Whether each remesh pass ran, for the report under its option's name: not skipped for max
     /// AMIPS < stop_energy, nor turned off, nor (before growth) for a march that reached every
     /// target.
@@ -2541,18 +2403,13 @@ public:
     size_t m_marching_root_splits = 0, m_marching_midpoint_splits = 0;
     size_t m_marching_trace_steps = 0, m_marching_trace_steps_max = 0;
     /// The distance the marching's sphere trace aims for, per entry of Parameters::offsets: its
-    /// target_distance, or half its maximum marchable distance under construction_mode
-    /// "max_marchable_fallback" (see the marching). m_construction_traced[k] false: the entry's
-    /// marched edges are split at their midpoints instead. m_construction_distance is the
-    /// smallest, what the run-level readers take (optimize_construction_pass(), growth_mode).
+    /// target_distance, or half its maximum marchable distance when the target is not below it
+    /// (see the marching). m_construction_traced[k] false: the entry's marched edges are split at
+    /// their midpoints instead. m_construction_distance is the smallest, what the run-level
+    /// readers take (optimize_construction_pass()).
     std::vector<double> m_construction_distances;
     std::vector<bool> m_construction_traced;
     double m_construction_distance = 0.;
-    /// growth_mode "linear" / "smart": d_0, the distance the march traced the front to when that
-    /// is below target_distance (m_construction_distance, half the maximum marchable distance).
-    /// Set by marching_tets() with growth on and optimize_offset true; 0 otherwise, and
-    /// optimize_offset() then runs the loop once, at target_distance.
-    double m_growth_start = 0.;
 
     /**
      * @brief Reject any collapse that violates the substructure link condition, and cache the
@@ -3597,8 +3454,7 @@ public:
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see
      * write_debug_frame()), labelled "r<turn><tag><pass>_<op>" / "r<turn><tag>_end", tag S in
-     * the loop and F in the final pass; led by m_frame_prefix (i during
-     * init_optimize).
+     * the loop and F in the final pass; led by m_frame_prefix (c in the remesh pass).
      */
     void write_optimization_debug_output(const std::string& path) override
     {
@@ -3613,7 +3469,7 @@ public:
             m_debug_pass = 0;
         }
         std::string label = path;
-        // The prefix leads, since the loop after the init_optimize loop restarts at turn 1.
+        // The prefix leads: the remesh pass counts its own iterations from 1.
         const std::string& g = m_frame_prefix;
         if (path.rfind("debug_", 0) == 0) {
             label = fmt::format(
@@ -3763,8 +3619,8 @@ public:
 
     /// Marching tets: every edge with one endpoint in the input complex (label 1/2) and the
     /// other in the background (label 0) is split -- where d(x) = target_distance along the edge,
-    /// or under construction_mode's fallback at half the maximum marchable distance or at the
-    /// midpoint (see edge_split_sphere_trace()) -- and afterwards every background tet
+    /// or at half the maximum marchable distance, or at the midpoint (see
+    /// edge_split_sphere_trace()) -- and afterwards every background tet
     /// still touching a complex frontier vertex (the split-off halves) becomes the band
     /// (label 2).
     void marching_tets();

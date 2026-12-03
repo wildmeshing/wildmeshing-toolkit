@@ -58,8 +58,8 @@ its AMIPS term and its band term, each where it is measured -- at a group's star
 smoothing pass -- on the operation axis, or one after another ("smoothing pass"); "stats" is a
 table of the stages' results: vertices, cells, min and max AMIPS, whole and per body, and the
 time its run took (kept with its checkpoint; one saved before the time was recorded has none),
-and for an offset its turns, smart growth's attempts and the remesh passes that ran, from its
-report. Editing is off while a run goes on.
+and for an offset its turns and the remesh passes that ran, from its report. Editing is off
+while a run goes on.
 "save" writes the pipeline file, asking first over a file this window has not read, or one
 changed since it read or wrote it; its paths stay relative to the folder the pipeline was loaded
 from (the current folder for a new one). An exception drawing the window shows as its message,
@@ -387,18 +387,12 @@ REMESH_PASSES = ("remesh_pass_before_growth", "remesh_pass_after_growth", "remes
 def _run_notes(report):
     """What an offset run did, as the stats table's "run" column shows it, from its report;
     "" for a report without "loop_turns" (another component, or an offset without its loop).
-    Its turns -- of every loop when the report has "total_turns" (smart growth runs several),
-    the last loop's in brackets when they differ -- and whether it converged; smart growth's
-    attempts and how many failed; the remesh passes that ran, of those it reports."""
+    Its loop's turns and whether it converged; the remesh passes that ran, of those it
+    reports."""
     if "loop_turns" not in report:
         return ""
-    last = report["loop_turns"]
-    turns = report.get("total_turns", last)
-    out = [f"{turns} turns" + (f" ({last} in the last loop)" if turns != last else "")
+    out = [f"{report['loop_turns']} turns"
            + {True: ", converged", False: ", not converged"}.get(report.get("converged"), "")]
-    if report.get("smart_growth_attempts"):
-        out.append(f"smart growth {report['smart_growth_attempts']} attempts, "
-                   f"{report.get('smart_growth_failed', 0)} failed")
     reported = [k for k in REMESH_PASSES if k in report]
     if reported:
         ran = [k[len("remesh_pass_"):].replace("_", " ") for k in reported if report[k]]

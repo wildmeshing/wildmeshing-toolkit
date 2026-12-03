@@ -138,7 +138,7 @@ class TopoOffsetTriMesh : public wmtk::TriOptimizerMesh
 public: // mode for splitting in marching tets
     enum class EdgeSplitMode {
         Midpoint = 0, // construction: simplicial embedding AND marching_tris
-        SphereTrace = 1, // marching_tris (construction_mode): sphere tracing along the edge to
+        SphereTrace = 1, // marching_tris: sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 2 // the optimization phase; the shared engine places the vertex
@@ -492,23 +492,14 @@ public:
     /// to, from its vertices' VertexExtra2d::offset (init_input_complex_bvh()). All 0 for one
     /// entry. As in 3D.
     std::vector<int> m_region_offset;
-    /// Piece r's target distance: its entry's (m_region_offset), its growth_mode stage's while a
-    /// stage runs (m_offset_levels). The run's (the smallest entry's) for r < 0 and with one entry.
-    /// As in 3D.
+    /// Piece r's target distance: its entry's (m_region_offset). The run's (the smallest entry's)
+    /// for r < 0 and with one entry. As in 3D.
     double region_delta(const int r) const
     {
         if (m_offset_params.offsets.size() <= 1 || r < 0 || size_t(r) >= m_region_offset.size())
             return m_offset_params.target_distance;
-        const size_t k = size_t(m_region_offset[size_t(r)]);
-        return m_offset_levels.empty() ? m_offset_params.offsets[k].target_distance
-                                       : m_offset_levels[k];
+        return m_offset_params.offsets[size_t(m_region_offset[size_t(r)])].target_distance;
     }
-    /// Several entries, growth_mode: each entry's target in the stage running (region_delta());
-    /// empty outside the stages. One entry: the stages set target_distance itself. As in 3D.
-    std::vector<double> m_offset_levels;
-    /// Several entries, growth_mode: each entry's d_0, the distance its march traced to; its
-    /// target_distance where it traced to that, or could not trace (marching_tris()). As in 3D.
-    std::vector<double> m_growth_starts;
     /// The target distance at a place (place_piece()). As in 3D.
     double place_delta(const size_t* vids, const size_t n) const
     {
@@ -517,8 +508,7 @@ public:
     double vertex_delta(const size_t vid) const { return place_delta(&vid, 1); }
     /// front_conv at a place of piece r: front_conv_rel of its entry's target_distance, each piece
     /// its own (Parameters::init() refuses an absolute front_conv for entries of different
-    /// distances), fixed through growth_mode's stages as front_conv is for one entry; front_conv
-    /// itself with one entry. As in 3D.
+    /// distances); front_conv itself with one entry. As in 3D.
     double front_conv_of(const int r) const
     {
         if (m_offset_params.offsets.size() <= 1 || r < 0 || size_t(r) >= m_region_offset.size())
@@ -695,20 +685,10 @@ public:
     /// no placement satisfies. Called at construction.
     void check_no_vertex_on_both_surfaces(const char* when) const;
 
-    /// TriWild's loop, the front placed inside its smoothing passes. `final_stage` false is the
-    /// init_optimize loop (and a growth_mode stage before the last): it returns on convergence
-    /// without the frozen-front final pass and without deciding the verdict. `refine` false skips
-    /// the halving. `label` names the loop in its log. `max_turns` > 0 caps the turns in place of
-    /// max_rounds (growth_mode "smart"'s attempts). `turned_free`: a converged turn with any
-    /// offset edge turned from the field (turned_edge_census()) ends the loop as not converged,
-    /// before the verdict and the final pass. Returns whether the loop converged (free of turned
-    /// edges when asked) within its turns. As in 3D.
-    bool optimize_offset_loop(
-        bool final_stage = true,
-        bool refine = true,
-        const std::string& label = std::string(),
-        int max_turns = 0,
-        bool turned_free = false);
+    /// TriWild's loop, the front placed inside its smoothing passes, then (when it converged and
+    /// max AMIPS is at or over stop_energy) the frozen-front final pass and the verdict. Returns
+    /// whether the loop converged within max_rounds turns. As in 3D.
+    bool optimize_offset_loop();
     /**
      * @brief The loop's local_operations(ops): the 2D twin of TopoOffsetTetMesh::loop_group(),
      * the same passes in the same order: the group's operation passes in one call, then
@@ -935,98 +915,6 @@ public:
     size_t m_held_topology_changes = 0;
     /** @} */
 
-    /// init_optimize: optimize_offset() opens with a stencil_order loop without refinement. Set
-    /// by marching_tris(), only when the target is beyond the maximum marchable distance.
-    bool m_init_optimize = false;
-    /// Leads every debug frame label: i during the init_optimize loop, g<k> during growth_mode
-    /// "linear"'s stage k < N, s0 / s<L>a<A> during growth_mode "smart"'s level 0 / level L's
-    /// attempt A, empty otherwise. As in 3D.
-    std::string m_frame_prefix;
-    /// growth_mode "linear": stages k = 0..N (N = linear_growth_steps), stage k at
-    /// growth_stage_target(m_growth_start, target_distance, k, N). Before each stage
-    /// target_distance is set to its target and the field rebuilt on it (init_offset_potential());
-    /// stages before the last are optimize_offset_loop(false, true) to convergence, their frames
-    /// led by g<k>; stage N is the ordinary loop. A stage before the last that does not converge
-    /// stops the run there, target_distance and the field set back for the verdict. As in 3D.
-    void linear_growth();
-    /**
-     * @brief growth_mode "smart": which target to try next from the last converged distance,
-     * and what an attempt's result means. Pure, so it is unit-tested apart from the mesh. The 2D
-     * twin of TopoOffsetTetMesh::SmartGrowthSchedule, the same rule.
-     *
-     * From `base` (d_0, then each converged distance) the j-th try after j failures is at
-     * base + (delta - base) / 2^j: delta itself first. A success at delta is the end; a success
-     * below it becomes the new base (j and the failures start again); `max_fails` failures from
-     * one base give up.
-     */
-    struct SmartGrowthSchedule
-    {
-        double base; ///< the last converged distance
-        double delta; ///< target_distance
-        int max_fails; ///< smart_growth_max_fails
-        int j = 0; ///< failed attempts from base, so halvings of the step
-        int level = 1; ///< level 0 is the loop at d_0; each success below delta adds one
-        double target() const { return j == 0 ? delta : base + (delta - base) / std::ldexp(1., j); }
-        enum class Next { Done, Advance, Retry, GiveUp };
-        Next report(const bool converged)
-        {
-            if (converged) {
-                if (j == 0) return Next::Done;
-                base = target();
-                j = 0;
-                ++level;
-                return Next::Advance;
-            }
-            ++j;
-            return j >= max_fails ? Next::GiveUp : Next::Retry;
-        }
-    };
-    /// growth_mode "smart" (see the spec doc): the loop at d_0 up to max_rounds turns (throws when
-    /// it does not converge), then attempts of smart_growth_attempts turns each, as
-    /// SmartGrowthSchedule picks their targets, each judged converged and free of offset edges
-    /// turned from the field (optimize_offset_loop(..., turned_free true)). The mesh is stored
-    /// (take_snapshot()) after level 0 and after every success, and put back (restore_snapshot())
-    /// after every failure; SmartGrowthSchedule::Next::GiveUp throws. The attempt at
-    /// target_distance is the final stage: on success it runs the final pass and decides the
-    /// verdict. As in 3D.
-    void smart_growth();
-    /**
-     * @brief An in-memory image of the mesh, to put it back as it was (for growth_mode "smart":
-     * the revert after a failed attempt). The 2D twin of TopoOffsetTetMesh::MeshSnapshot. Taken
-     * on a consolidated mesh: the faces in fid order, each as oriented_tri_vids() gives it -- the
-     * order the edge slots (3 fid + j) are keyed on -- and copies of every per-element collection
-     * over the live slots: the vertex group (m_vertex_attribute, m_vertex_extra), the edge group
-     * (m_edge_attribute, m_edge_extra) and the face group (m_face_attribute, m_face_extra). 2D has
-     * no cell collection apart from the face group, which holds what 3D's m_tet_attribute does.
-     */
-    struct MeshSnapshot
-    {
-        size_t n_vertices = 0;
-        std::vector<std::array<size_t, 3>> faces;
-        std::vector<VertexAttributes> vertex;
-        std::vector<VertexExtra2d> vertex_extra;
-        std::vector<EdgeAttributes> edge;
-        std::vector<EdgeExtra2d> edge_extra;
-        std::vector<FaceAttributes> face;
-        std::vector<FaceExtra2d> face_extra;
-    };
-    /// Consolidate, record the image, and rebuild the mesh from it at once (restore_snapshot()):
-    /// the mesh then IS what a restore gives, so every attempt from the image -- the first, and
-    /// each one after a revert -- starts from identical storage. As in 3D, where the rebuild sorts
-    /// each vertex's tet fan, which consolidation leaves in its old order; 2D keeps every fan
-    /// sorted, and here the rebuild resets what consolidation keeps: each face's hash, and every
-    /// collection's size beyond the capacity. Refused with feature-point tracking on: its
-    /// collection is not in the image. 3D refuses feature-edge tracking too; 2D has none, its
-    /// tracked curves being the edge group's own tags, which are. Between passes only.
-    MeshSnapshot take_snapshot();
-    /// Put the mesh back as `s` holds it: the connectivity rebuilt (init_with_isolated_vertices(),
-    /// which clears the old one and resizes every collection), the collections' live slots copied
-    /// back, the band regions re-derived. Not restored: run counters, the debug-frame sequence.
-    /// Between passes only. As in 3D.
-    void restore_snapshot(const MeshSnapshot& s);
-    /// Stage k of n's target: d0 + k (delta - d0) / n, so d0 at k = 0, and delta itself at k = n
-    /// (not the formula, which rounding can leave a hair off it). As in 3D.
-    static double growth_stage_target(double d0, double delta, int k, int n);
 
     /// Max over the front vertices of ||grad F . n||, F the vertex's front objective
     /// (front_objective()). Logged as the loop's gradient reference.
@@ -1725,13 +1613,6 @@ public:
     /// loop's entry. Read by the report ("loop_turns"). Not m_iterations_used, which the loop sets
     /// too: the final pass's mesh_improvement() resets that one and counts its own iterations.
     int m_loop_turns = 0;
-    /// The turns of every optimize_offset_loop() of the run -- under linear or smart growth each
-    /// stage's and attempt's, a failed attempt's too -- for the report ("total_turns").
-    int m_total_turns = 0;
-    /// growth_mode "smart": the attempts after level 0, and those that failed (each put the stored
-    /// mesh back). For the report ("smart_growth_attempts", "smart_growth_failed").
-    int m_smart_growth_attempts = 0;
-    int m_smart_growth_failed = 0;
     /// Whether the final pass ran (not skipped for max AMIPS < stop_energy, nor turned off), for
     /// the report ("remesh_pass_post_optim").
     bool m_remesh_pass_post_optim_ran = false;
@@ -1752,7 +1633,6 @@ public:
     mutable int m_debug_pass = 0;
     mutable int m_debug_last_round = -1;
     mutable char m_debug_last_tag = '?';
-    mutable std::string m_debug_last_prefix = "?";
     /// The run's verdict: the front resolved (the loop's settle exit) AND the final quality under
     /// stop_energy.
     /// Read by the report and by throw_on_nonconvergence.
@@ -1856,19 +1736,12 @@ public:
     size_t m_marching_root_splits = 0, m_marching_midpoint_splits = 0;
     size_t m_marching_trace_steps = 0, m_marching_trace_steps_max = 0;
     /// The distance the marching's sphere trace aims for, per entry of Parameters::offsets: its
-    /// target_distance, or half its maximum marchable distance under construction_mode
-    /// "max_marchable_fallback" (see the marching). m_construction_traced[k] false: the entry's
-    /// marched edges are split at their midpoints instead. m_construction_distance is the
-    /// smallest, what the run-level readers take (growth_mode). As in 3D.
+    /// target_distance, or half its maximum marchable distance when the target is not below it
+    /// (see the marching). m_construction_traced[k] false: the entry's marched edges are split at
+    /// their midpoints instead. m_construction_distance is the smallest. As in 3D.
     std::vector<double> m_construction_distances;
     std::vector<bool> m_construction_traced;
     double m_construction_distance = 0.;
-    /// growth_mode "linear" / "smart": d_0, the distance the march traced the front to when that
-    /// is below target_distance (m_construction_distance, half the maximum marchable distance); 0
-    /// when growth_mode does not apply (none, a target the march traces to, no edge marched, or
-    /// the midpoint fallback). Several entries: the smallest entry's d_0 (m_growth_starts). Set by
-    /// marching_tris(), read by optimize_offset(). As in 3D.
-    double m_growth_start = 0.;
 
     /**
      * @brief Reject any collapse that violates the substructure link condition.
@@ -2382,7 +2255,7 @@ public:
     /// The offset curve's edges turned from the field: over offset_surface_edges(), the edges
     /// whose front_edge_field_angle() exceeds foldover_angle, the unmeasurable ones (NaN, not
     /// counted as turned), and the worst angle with its edge's midpoint. The end-of-run
-    /// [turned edges] warning and growth_mode "smart"'s test read it. 3D's turned_face_census().
+    /// [turned edges] warning reads it. 3D's turned_face_census().
     struct TurnedEdgeCensus
     {
         size_t n_turned = 0, n_edges = 0, n_unmeasured = 0;
@@ -2390,29 +2263,6 @@ public:
         Vector2d worst_at = Vector2d::Zero();
     };
     TurnedEdgeCensus turned_edge_census() const;
-    /// growth_mode "individual_op_reject": a collapse or a smoothing move that raises the number of
-    /// offset edges turned from the field (front_edge_turned()) among the edges it changes is
-    /// refused. In the loops only: not in the final pass (m_freeze_front, 3D's TetWild pass), nor
-    /// before the march (the repulsion). As in 3D, whose rule also refuses a flip of the offset
-    /// surface: 2D's swap never flips the front (the base refuses every tracked edge,
-    /// swap_edge_before()), and an interior flip keeps each offset edge's band face on the same
-    /// side of it, so its normal and field angle, and so cannot change which edges are turned.
-    bool turned_reject_active() const
-    {
-        return m_offset_params.growth_mode == "individual_op_reject" && !m_freeze_front &&
-               !m_repulsion_potential;
-    }
-    /// The live offset edges through vid turned from the field (front_edge_field_angle() >
-    /// foldover_angle), as sorted vertex pairs, added to `out`. Reads vid's own face list and the
-    /// faces in it only, as vertex_has_live_offset_edge() does, so the operation hooks may ask it.
-    /// 3D's turned_front_faces_at().
-    void turned_front_edges_at(size_t vid, std::set<std::array<size_t, 2>>& out) const;
-    /// growth_mode "individual_op_reject": the turned edges through the collapse's two ends
-    /// before it (turned_front_edges_at()), per thread; -1 for no rule. As in 3D.
-    mutable wmtk::threading::enumerable_thread_specific<int> m_collapse_turned_before{-1};
-    /// Operations refused for raising the turned edges (turned_reject_active()), per operation
-    /// group; logged as [op reject]. As in 3D, which also counts flips (see turned_reject_active()).
-    mutable std::atomic<int> m_turned_reject_collapse{0}, m_turned_reject_smooth{0};
     void log_smooth_trace() const;
 
 
@@ -3243,32 +3093,27 @@ public:
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see
      * write_debug_frame()), labelled "r<turn><tag><pass>_<op>" / "r<turn><tag>_end", tag S in
-     * the loop and F in the final pass; led by m_frame_prefix (i during init_optimize, g<k> and
-     * s0 / s<L>a<A> during growth_mode's stages). Same scheme as 3D.
+     * the loop and F in the final pass. Same scheme as 3D, which also leads a remesh pass's
+     * frames with "c".
      */
     void write_smoothing_debug_output(const std::string& path) const override
     {
         const char ph = m_freeze_front ? 'F' : 'S'; // the final pass, or the loop
-        if (m_round != m_debug_last_round || ph != m_debug_last_tag ||
-            m_frame_prefix != m_debug_last_prefix) {
+        if (m_round != m_debug_last_round || ph != m_debug_last_tag) {
             m_debug_last_round = m_round;
             m_debug_last_tag = ph;
-            m_debug_last_prefix = m_frame_prefix;
             m_debug_pass = 0;
         }
         std::string label = path;
-        // The prefix leads, since the loop after the init_optimize loop restarts at turn 1.
-        const std::string& g = m_frame_prefix;
         if (path.rfind("debug_", 0) == 0) {
             label = fmt::format(
-                "{}r{}{}{}{}",
-                g,
+                "r{}{}{}{}",
                 m_round,
                 ph,
                 ++m_debug_pass,
                 m_debug_pass_name.empty() ? std::string() : "_" + m_debug_pass_name);
         } else if (path.rfind("end_", 0) == 0) {
-            label = fmt::format("{}r{}{}_end", g, m_round, ph);
+            label = fmt::format("r{}{}_end", m_round, ph);
         }
         const_cast<TopoOffsetTriMesh*>(this)->write_debug_frame(label);
     }
@@ -3463,8 +3308,8 @@ public:
 
     /// Marching triangles: every edge with one endpoint in the input complex (label 1/2) and the
     /// other in the background (label 0) is split -- where d(x) = target_distance along the edge,
-    /// or under construction_mode's fallback at half the maximum marchable distance or at the
-    /// midpoint (see edge_split_sphere_trace()) -- and afterwards every background triangle
+    /// or at half the maximum marchable distance, or at the midpoint (see
+    /// edge_split_sphere_trace()) -- and afterwards every background triangle
     /// still touching a complex frontier vertex (the split-off halves) becomes the band
     /// (label 2).
     void marching_tris();

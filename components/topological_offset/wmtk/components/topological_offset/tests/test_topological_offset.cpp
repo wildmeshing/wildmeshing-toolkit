@@ -3472,49 +3472,6 @@ grid_offset_mesh(const GridInput& g, Parameters& param, const std::filesystem::p
     return mesh;
 }
 
-/// Every array of two frames bit for bit, NaN equal to NaN.
-bool frames_identical(const TopoOffsetTetMesh::VtuFrame& a, const TopoOffsetTetMesh::VtuFrame& b)
-{
-    const auto same = [](const auto& x, const auto& y) {
-        if (x.rows() != y.rows() || x.cols() != y.cols()) return false;
-        for (Eigen::Index i = 0; i < x.size(); ++i) {
-            const double p = double(x.data()[i]), q = double(y.data()[i]);
-            if (std::isnan(p) && std::isnan(q)) continue;
-            if (std::memcmp(&p, &q, sizeof(double)) != 0) return false;
-        }
-        return true;
-    };
-    bool ok = same(a.V, b.V) && same(a.T, b.T) && same(a.F_in, b.F_in) && same(a.F_off, b.F_off) &&
-              same(a.E, b.E) && a.tag_names == b.tag_names && a.tags.size() == b.tags.size();
-    for (size_t i = 0; ok && i < a.tags.size(); ++i) ok = same(a.tags[i], b.tags[i]);
-    for (const auto m :
-         {&TopoOffsetTetMesh::VtuFrame::amips,         &TopoOffsetTetMesh::VtuFrame::tet_e,
-          &TopoOffsetTetMesh::VtuFrame::amips_term,    &TopoOffsetTetMesh::VtuFrame::band_term,
-          &TopoOffsetTetMesh::VtuFrame::band_gap,      &TopoOffsetTetMesh::VtuFrame::labels,
-          &TopoOffsetTetMesh::VtuFrame::order,         &TopoOffsetTetMesh::VtuFrame::vid,
-          &TopoOffsetTetMesh::VtuFrame::sizing,        &TopoOffsetTetMesh::VtuFrame::in_dist,
-          &TopoOffsetTetMesh::VtuFrame::dist_ratio,    &TopoOffsetTetMesh::VtuFrame::front_err,
-          &TopoOffsetTetMesh::VtuFrame::front_change,  &TopoOffsetTetMesh::VtuFrame::f_err,
-          &TopoOffsetTetMesh::VtuFrame::f_len,         &TopoOffsetTetMesh::VtuFrame::f_inside,
-          &TopoOffsetTetMesh::VtuFrame::f_outside,     &TopoOffsetTetMesh::VtuFrame::f_fold,
-          &TopoOffsetTetMesh::VtuFrame::f_field_angle, &TopoOffsetTetMesh::VtuFrame::f_dihedral,
-          &TopoOffsetTetMesh::VtuFrame::ring}) {
-        ok = ok && same(a.*m, b.*m);
-    }
-    ok = ok && same(a.S, b.S) && same(a.S_cells, b.S_cells);
-    for (const auto m :
-         {&TopoOffsetTetMesh::VtuFrame::s_err,
-          &TopoOffsetTetMesh::VtuFrame::s_over,
-          &TopoOffsetTetMesh::VtuFrame::s_signed,
-          &TopoOffsetTetMesh::VtuFrame::s_dist_ratio,
-          &TopoOffsetTetMesh::VtuFrame::s_sq,
-          &TopoOffsetTetMesh::VtuFrame::s_face,
-          &TopoOffsetTetMesh::VtuFrame::s_point}) {
-        ok = ok && same(a.*m, b.*m);
-    }
-    return ok;
-}
-
 /// grid_offset_mesh() with the caller's tags -- tet tags (a column each, named tag_names), face-
 /// tagged triangles (F_tagged, a column of F_tags each, named face_tag_names), the complex
 /// `selection` -- and no field: constructed, the optimization's labels set.
@@ -4155,118 +4112,6 @@ TEST_CASE("construction-target-distance-inert", "[offset][3d]")
     CHECK_FALSE(construct(1.5, true).warned);
 }
 
-TEST_CASE("mesh-snapshot-roundtrip", "[offset][3d]" + release_only)
-{
-    // take_snapshot() / restore_snapshot(): after a restore the mesh is the one the snapshot left,
-    // bit for bit in every frame array, and the same operations from it give the same result
-    // again -- the storage is the same, not only the geometry (the operations depend on the order
-    // of each vertex's tet fan). The grid mesh, serial; the change is a split pass at a lowered
-    // sizing field, which adds vertices and cells.
-    const GridInput g = grid_input();
-    Parameters param = construction_params(
-        {{"offsets", nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
-         {"num_threads", 0},
-         {"EXPERIMENTAL_band_volume_rule", "exact"}},
-        g.V);
-    const std::filesystem::path out =
-        std::filesystem::temp_directory_path() / "wmtk_offset_snapshot";
-    const auto mesh = grid_offset_mesh(g, param, out);
-    // As optimize_offset() sets them before the loop.
-    mesh->m_edge_split_mode = TopoOffsetTetMesh::EdgeSplitMode::Optimization;
-    mesh->init_vertex_order();
-    const TopoOffsetTetMesh::MeshSnapshot snap = mesh->take_snapshot();
-    REQUIRE(mesh->check_mesh_connectivity_validity());
-    const size_t n_v = mesh->get_vertices().size(), n_t = mesh->get_tets().size();
-    const auto frame = [&](const char* name) {
-        return mesh->gather_vtu_frame(out.string() + name);
-    };
-    const auto change = [&]() {
-        for (const auto& v : mesh->get_vertices()) {
-            mesh->m_vertex_attribute[v.vid(*mesh)].m_sizing_scalar = 0.3;
-        }
-        mesh->local_operations({{1, 0, 0, 0}});
-        mesh->consolidate_mesh();
-    };
-    const TopoOffsetTetMesh::VtuFrame before = frame("_before");
-    change();
-    INFO(n_t << " tets before the split pass, " << mesh->get_tets().size() << " after");
-    REQUIRE(mesh->get_tets().size() > n_t);
-    const TopoOffsetTetMesh::VtuFrame changed = frame("_changed");
-    CHECK_FALSE(frames_identical(before, changed)); // the comparison can fail
-
-    mesh->restore_snapshot(snap);
-    CHECK(mesh->check_mesh_connectivity_validity());
-    CHECK(mesh->get_vertices().size() == n_v);
-    CHECK(mesh->get_tets().size() == n_t);
-    CHECK(frames_identical(before, frame("_restored")));
-    change();
-    CHECK(frames_identical(changed, frame("_changed_again")));
-}
-
-TEST_CASE("turned-faces-at-vertex", "[offset][3d]")
-{
-    // growth_mode "individual_op_reject" counts the faces turned from the field per operation with
-    // turned_front_faces_at(), which reads one vertex's own tet list (lock-safe in the operation
-    // passes). Over every vertex it must find exactly the turned faces turned_face_census() finds
-    // over the whole offset surface (offset_surface_faces()). The grid mesh with one front vertex
-    // dragged to the input's centre, which turns its offset faces back toward the input: turned
-    // faces to find.
-    const GridInput g = grid_input();
-    Parameters param = construction_params(
-        {{"offsets", nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
-         {"num_threads", 0},
-         {"EXPERIMENTAL_band_volume_rule", "exact"}},
-        g.V);
-    const std::filesystem::path out =
-        std::filesystem::temp_directory_path() / "wmtk_offset_folded_faces";
-    const auto mesh = grid_offset_mesh(g, param, out);
-    CHECK_FALSE(mesh->turned_reject_active()); // growth_mode "none"
-    const auto census_set = [&]() {
-        std::set<std::array<size_t, 3>> s;
-        for (const auto& f : mesh->offset_surface_faces()) {
-            if (mesh->front_face_turned(f[0], f[1], f[2])) {
-                auto k = f;
-                std::sort(k.begin(), k.end());
-                s.insert(k);
-            }
-        }
-        return s;
-    };
-    const auto per_vertex_set = [&]() {
-        std::set<std::array<size_t, 3>> s;
-        for (const auto& v : mesh->get_vertices()) mesh->turned_front_faces_at(v.vid(*mesh), s);
-        return s;
-    };
-    CHECK(census_set().empty()); // as constructed
-    CHECK(per_vertex_set().empty());
-    size_t front = static_cast<size_t>(-1);
-    for (const auto& v : mesh->get_vertices()) {
-        if (mesh->m_vertex_extra[v.vid(*mesh)].m_is_on_offset) {
-            front = v.vid(*mesh);
-            break;
-        }
-    }
-    REQUIRE(front != static_cast<size_t>(-1));
-    mesh->set_vertex_position(front, Vector3d::Zero());
-    const auto census = census_set();
-    INFO(census.size() << " turned faces");
-    REQUIRE(!census.empty());
-    CHECK(per_vertex_set() == census);
-    CHECK(mesh->turned_face_census().n_turned == census.size());
-    // Every turned face found through the moved vertex goes through it.
-    std::set<std::array<size_t, 3>> at;
-    mesh->turned_front_faces_at(front, at);
-    CHECK(!at.empty());
-    for (const auto& f : at) CHECK(std::find(f.begin(), f.end(), front) != f.end());
-
-    // The rule is on in the loops of growth_mode "individual_op_reject" only.
-    mesh->m_offset_params.growth_mode = "individual_op_reject";
-    CHECK(mesh->turned_reject_active());
-    mesh->m_tetwild_pass = true;
-    CHECK_FALSE(mesh->turned_reject_active());
-    mesh->m_tetwild_pass = false;
-}
-
 TEST_CASE("save-offset-correspondence-2d", "[offset][2d][correspondence]")
 {
     // The 2D twin: a 3 x 3 grid of unit squares, two triangles each along the same diagonal, the
@@ -4320,87 +4165,6 @@ TEST_CASE("save-offset-correspondence-2d", "[offset][2d][correspondence]")
         return mesh.m_input_complex_bvh->dist(Vector2d(p.x(), p.y()));
     });
     std::filesystem::remove(out.string() + ".msh");
-}
-
-TEST_CASE("growth-mode-keys", "[offset][3d]" + release_only)
-{
-    // growth_mode, linear_growth_steps, smart_growth_attempts and smart_growth_max_fails through
-    // the spec, as the app reads them: the defaults (none, 4, 2, 10), values read through, and the
-    // refusals -- an unknown mode, a mode's key at a non-default value under another mode, growth
-    // with construction_mode "midpoint_fallback" or with init_optimize, counts below 1 (the
-    // spec's min), and the two keys growth_mode replaced. Then linear's stage targets.
-    const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
-    const auto with_app = [](nlohmann::json j) {
-        j["application"] = "topological_offset";
-        j["input"] = "unused.msh";
-        if (!j.contains("offsets"))
-            j["offsets"] = nlohmann::json::array({{{"selection", "tag_0"}}});
-        return j;
-    };
-    const auto injected = [&](const nlohmann::json& j) {
-        jse::JSE spec_engine;
-        spec_engine.strict = true;
-        REQUIRE(spec_engine.verify_json(with_app(j), spec));
-        return spec_engine.inject_defaults(with_app(j), spec);
-    };
-    const auto refused_by_spec = [&](const nlohmann::json& j) {
-        jse::JSE spec_engine;
-        spec_engine.strict = true;
-        return !spec_engine.verify_json(with_app(j), spec);
-    };
-    const Parameters by_default(injected(nlohmann::json::object()));
-    CHECK(by_default.growth_mode == "none");
-    CHECK(by_default.linear_growth_steps == 4);
-    CHECK(by_default.smart_growth_attempts == 2);
-    CHECK(by_default.smart_growth_max_fails == 10);
-    const Parameters linear(injected({{"growth_mode", "linear"}, {"linear_growth_steps", 1}}));
-    CHECK(linear.growth_mode == "linear");
-    CHECK(linear.linear_growth_steps == 1);
-    const Parameters smart(injected(
-        {{"growth_mode", "smart"}, {"smart_growth_attempts", 3}, {"smart_growth_max_fails", 5}}));
-    CHECK(smart.growth_mode == "smart");
-    CHECK(smart.smart_growth_attempts == 3);
-    CHECK(smart.smart_growth_max_fails == 5);
-    CHECK(
-        Parameters(injected({{"growth_mode", "individual_op_reject"}})).growth_mode ==
-        "individual_op_reject");
-    CHECK_THROWS(
-        Parameters{
-            injected({{"growth_mode", "individual_op_reject"}, {"linear_growth_steps", 2}})});
-    CHECK(refused_by_spec({{"growth_mode", "exponential"}}));
-    CHECK_THROWS(Parameters{injected({{"linear_growth_steps", 2}})});
-    CHECK_THROWS(Parameters{injected({{"growth_mode", "smart"}, {"linear_growth_steps", 2}})});
-    CHECK_THROWS(Parameters{injected({{"smart_growth_attempts", 3}})});
-    CHECK_THROWS(Parameters{injected({{"growth_mode", "linear"}, {"smart_growth_max_fails", 3}})});
-    for (const char* mode : {"linear", "smart", "individual_op_reject"}) {
-        INFO(mode);
-        CHECK_THROWS(
-            Parameters{
-                injected({{"growth_mode", mode}, {"construction_mode", "midpoint_fallback"}})});
-        CHECK_THROWS(Parameters{injected({{"growth_mode", mode}, {"init_optimize", true}})});
-    }
-    CHECK(refused_by_spec({{"growth_mode", "linear"}, {"linear_growth_steps", 0}}));
-    CHECK(refused_by_spec({{"growth_mode", "smart"}, {"smart_growth_attempts", 0}}));
-    CHECK(refused_by_spec({{"growth_mode", "smart"}, {"smart_growth_max_fails", 0}}));
-    CHECK(refused_by_spec({{"EXPERIMENTAL_incremental_growth", true}}));
-    CHECK(refused_by_spec({{"EXPERIMENTAL_incremental_growth_steps", 4}}));
-
-    // Stage k of n at d0 + k (delta - d0) / n: d0 at k = 0, delta at k = n. With n = 1, two
-    // loops: at d0, then at delta.
-    CHECK(TopoOffsetTetMesh::growth_stage_target(0.3, 0.7, 0, 1) == 0.3);
-    CHECK(TopoOffsetTetMesh::growth_stage_target(0.3, 0.7, 1, 1) == 0.7);
-    const std::vector<double> quarters = {0.5, 1., 1.5, 2., 2.5};
-    for (int k = 0; k <= 4; ++k) {
-        CHECK(TopoOffsetTetMesh::growth_stage_target(0.5, 2.5, k, 4) == quarters[size_t(k)]);
-    }
-    // The last stage is delta itself, which the formula can miss by rounding (in IEEE double,
-    // 0.1 + 3 x (0.9 - 0.1) / 3 = 0.9000000000000001); the stages increase.
-    CHECK(TopoOffsetTetMesh::growth_stage_target(0.1, 0.9, 3, 3) == 0.9);
-    for (int k = 0; k < 7; ++k) {
-        CHECK(
-            TopoOffsetTetMesh::growth_stage_target(0.1, 0.9, k, 7) <
-            TopoOffsetTetMesh::growth_stage_target(0.1, 0.9, k + 1, 7));
-    }
 }
 
 TEST_CASE("remesh-pass-keys", "[offset][3d]")
@@ -4566,43 +4330,6 @@ TEST_CASE("fold-test", "[offset][3d]")
         CHECK(test(within, along, nan) == FT::fold);
         CHECK(test(180., turned, turned) == FT::fold); // flat onto each other
     }
-}
-
-TEST_CASE("smart-growth-schedule", "[offset][3d]")
-{
-    // growth_mode "smart"'s targets and decisions (TopoOffsetTetMesh::SmartGrowthSchedule), apart
-    // from the mesh: from base b the j-th try after j failures is at b + (delta - b) / 2^j, delta
-    // itself first; a success below delta becomes the new base and the next try is at delta
-    // again; max_fails failures from one base give up; a success at delta is the end.
-    using Schedule = TopoOffsetTetMesh::SmartGrowthSchedule;
-    using Next = Schedule::Next;
-    Schedule s{1., 9., 3};
-    CHECK(s.target() == 9.);
-    CHECK(s.report(false) == Next::Retry); // 9 failed
-    CHECK(s.target() == 5.); // 1 + 8 / 2
-    CHECK(s.report(false) == Next::Retry); // 5 failed
-    CHECK(s.target() == 3.); // 1 + 8 / 4
-    CHECK(s.report(true) == Next::Advance); // 3 converged: the new base
-    CHECK(s.base == 3.);
-    CHECK(s.level == 2);
-    CHECK(s.target() == 9.); // delta again
-    CHECK(s.report(false) == Next::Retry);
-    CHECK(s.target() == 6.); // 3 + 6 / 2
-    CHECK(s.report(true) == Next::Advance);
-    CHECK(s.target() == 9.);
-    CHECK(s.report(true) == Next::Done);
-
-    // The count is per base, and the max_fails-th failure gives up.
-    Schedule g{0., 1., 3};
-    CHECK(g.report(false) == Next::Retry);
-    CHECK(g.report(false) == Next::Retry);
-    CHECK(g.report(false) == Next::GiveUp);
-    Schedule h{0., 1., 2};
-    CHECK(h.report(false) == Next::Retry);
-    CHECK(h.report(true) == Next::Advance); // at 0.5
-    CHECK(h.report(false) == Next::Retry); // the count started again
-    CHECK(h.report(false) == Next::GiveUp);
-    CHECK(Schedule{0., 1., 1}.report(false) == Next::GiveUp);
 }
 
 TEST_CASE("foldover-face-angle", "[offset][3d]")
@@ -9187,8 +8914,8 @@ TEST_CASE("driver-refusals-2d", "[offset][2d]")
 {
     // What the 2D driver (topological_offset.cpp) refuses before it builds the mesh: a labelled
     // envelope reference, which 3D holds to and 2D cannot yet (the envelope-passing step of the
-    // port). Several entries of offsets and growth_mode
-    // were refused until 2026-11-11 (the several-offsets-*-run-2d and growth cases).
+    // port). Several entries of offsets were refused until 2026-11-11 (the several-offsets-*-run-2d
+    // cases).
     const MeshData input = grid_2d({{"p", {{4, 4}}}, {"q", {{6, 4}}}});
     nlohmann::json j = {
         {"input", "m"},
@@ -9869,12 +9596,12 @@ TEST_CASE("offset-direction-permissible-pairs", "[offset][3d]")
 
 TEST_CASE("offset-report-counts", "[offset][3d]")
 {
-    // The report's counts on offset-direction-in-optimized's box, one turn: every loop's turns
-    // (total_turns: one loop, no growth), smart growth's attempts (none), and whether each remesh
-    // pass ran. A remesh pass runs only when the max AMIPS is at or over stop_energy: at 1e10 none
-    // does; at 20 the pass after growth does (MEASURED: max AMIPS 23.89 when it starts, 6.88
-    // after; at the default 100 it does not run). The final pass runs only once the loop resolves
-    // the front, which its one turn does not here. The pass before growth is off by default.
+    // The report's counts on offset-direction-in-optimized's box, one turn: the loop's turns and
+    // whether each remesh pass ran. A remesh pass runs only when the max AMIPS is at or over
+    // stop_energy: at 1e10 none does; at 20 the pass after growth does (MEASURED: max AMIPS 23.89
+    // when it starts, 6.88 after; at the default 100 it does not run). The final pass runs only
+    // once the loop resolves the front, which its one turn does not here. The pass before growth is
+    // off by default.
     const std::array<int, 6> a = {{1, 3, 1, 3, 1, 3}};
     for (const double stop : {1e10, 20.}) {
         INFO("stop_energy " << stop);
@@ -9898,9 +9625,7 @@ TEST_CASE("offset-report-counts", "[offset][3d]")
                 j,
                 {{"m", box_grid({{"a", a}})}}));
         const nlohmann::json& r = res.second;
-        CHECK(r.at("total_turns") == r.at("loop_turns"));
-        CHECK(r.at("smart_growth_attempts") == 0);
-        CHECK(r.at("smart_growth_failed") == 0);
+        CHECK(r.contains("loop_turns"));
         CHECK(r.at("remesh_pass_before_growth") == false);
         CHECK(r.at("remesh_pass_after_growth") == (stop == 20.));
         CHECK(r.at("remesh_pass_post_optim") == false);
@@ -10713,43 +10438,18 @@ TEST_CASE("several-offsets-solid-and-curve-optimize", "[offset][3d]" + release_o
     CHECK(n > 0);
 }
 
-TEST_CASE("several-offsets-growth", "[offset][3d]" + release_only)
-{
-    // growth_mode with several entries (linear_growth()): each entry from its own d_0 to its own
-    // target, one schedule. a one cube at 0.1, traced to by the march, stays there; b one cube at
-    // 0.4, above the maximum marchable distance 0.25 (constructed at 0.125), grows in
-    // linear_growth_steps stages 0.125 -> 0.4. Both converge at their own targets. MEASURED
-    // (2026-11-10, 10 turns a stage): a's front mean 0.1019, b's 0.4052 (0.392 .. 0.431).
-    const std::array<int, 6> a = {{1, 1, 3, 3, 3, 3}}, b = {{5, 5, 3, 3, 3, 3}};
-    const nlohmann::json j = {
-        {"input", "m"},
-        {"offsets",
-         nlohmann::json::array(
-             {{{"selection", "a"}, {"output_tags", {"a_band"}}, {"target_distance", 0.1}},
-              {{"selection", "b"}, {"output_tags", {"b_band"}}, {"target_distance", 0.4}}})},
-        {"growth_mode", "linear"},
-        {"max_rounds", 10},
-        {"num_threads", 1},
-        {"throw_on_nonconvergence", false}};
-    const ComponentResult res = components::topological_offset::topological_offset(
-        j,
-        {{"m", box_grid({{"a", a}, {"b", b}})}});
-    CHECK(res.second.value("converged", false));
-}
-
 TEST_CASE("several-offsets-place-readers", "[offset][3d]")
 {
     // Several entries: every reader of a distance or a bar at a place reads its piece's
     // (place_piece()): the piece's entry (m_region_offset), its target (region_delta(),
     // vertex_delta()), its field (potential_for()), its bar (front_conv_of(): front_conv_rel of the
-    // entry's target_distance, fixed through growth_mode's stages; front_conv_frac_of(): that over
-    // the stage's target), the vertex measure (front_vertex_conv_ratio()), the vertex error
-    // (band_vertex_distance_error(), from its own piece) and the face measure
-    // (face_offset_term()). The 3D twin of several-offsets-place-readers-2d. Since 2026-11-12 the
-    // optimization tests check only that a run converged by its exit criterion, so this is the
-    // direct check that each entry's front is read at its own target and bar. Two boxes 0.5
-    // apart, a at 0.1, b at 0.3 (constructed at 0.125), before the loop; then as in a growth
-    // stage with a at 0.1 and b at 0.2 (m_offset_levels).
+    // entry's target_distance; front_conv_frac_of(): that over the target), the vertex measure
+    // (front_vertex_conv_ratio()), the vertex error (band_vertex_distance_error(), from its own
+    // piece) and the face measure (face_offset_term()). The 3D twin of
+    // several-offsets-place-readers-2d. Since 2026-11-12 the optimization tests check only that a
+    // run converged by its exit criterion, so this is the direct check that each entry's front is
+    // read at its own target and bar. Two boxes 0.5 apart, a at 0.1, b at 0.3 (constructed at
+    // 0.125), before the loop.
     const std::array<int, 6> a = {{1, 2, 1, 2, 1, 2}}, b = {{5, 6, 1, 2, 1, 2}};
     // The mesh as the driver builds it before the loop (topological_offset(), 3D, no reference).
     const components::simwild::InputData in =
@@ -10800,49 +10500,42 @@ TEST_CASE("several-offsets-place-readers", "[offset][3d]")
     }
     REQUIRE(!front[0].empty());
     REQUIRE(!front[1].empty());
-    for (const bool stage : {false, true}) {
-        if (stage) mesh->m_offset_levels = {0.1, 0.2};
-        for (int e = 0; e < 2; ++e) {
-            const double target = e == 0 ? 0.1 : 0.3;
-            const double now = stage && e == 1 ? 0.2 : target;
-            const std::array<int, 6>& box = e == 0 ? a : b;
-            INFO("entry " << e << (stage ? ", in a stage" : ""));
-            for (const size_t v : front[size_t(e)]) {
-                const int r = mesh->place_piece(&v, 1);
-                REQUIRE(r >= 0);
-                CHECK(mesh->m_region_offset[size_t(r)] == e);
-                CHECK(mesh->vertex_delta(v) == now);
-                CHECK(mesh->front_conv_of(r) == rel * target);
-                CHECK(mesh->front_conv_frac_of(r) == Catch::Approx(rel * target / now));
-                const Vector3d& p = mesh->m_vertex_attribute[v].m_posf;
-                CHECK(mesh->potential_for(v).delta() == target); // the fields stay built
-                CHECK(
-                    mesh->front_vertex_conv_ratio(v) ==
-                    Catch::Approx(
-                        std::abs(mesh->potential_for(v).relative_residual(p)) /
-                        (rel * target / now)));
-                CHECK(
-                    mesh->band_vertex_distance_error(v) ==
-                    Catch::Approx(std::abs(box_distance(p, box) - now)).margin(1e-12));
-            }
+    for (int e = 0; e < 2; ++e) {
+        const double target = e == 0 ? 0.1 : 0.3;
+        const std::array<int, 6>& box = e == 0 ? a : b;
+        INFO("entry " << e);
+        for (const size_t v : front[size_t(e)]) {
+            const int r = mesh->place_piece(&v, 1);
+            REQUIRE(r >= 0);
+            CHECK(mesh->m_region_offset[size_t(r)] == e);
+            CHECK(mesh->vertex_delta(v) == target);
+            CHECK(mesh->front_conv_of(r) == rel * target);
+            CHECK(mesh->front_conv_frac_of(r) == Catch::Approx(rel));
+            const Vector3d& p = mesh->m_vertex_attribute[v].m_posf;
+            CHECK(mesh->potential_for(v).delta() == target); // the fields stay built
+            CHECK(
+                mesh->front_vertex_conv_ratio(v) ==
+                Catch::Approx(std::abs(mesh->potential_for(v).relative_residual(p)) / rel));
+            CHECK(
+                mesh->band_vertex_distance_error(v) ==
+                Catch::Approx(std::abs(box_distance(p, box) - target)).margin(1e-12));
         }
-        // A face of b's front: its measure in b's bar, the piece-less form in the run's.
-        size_t b_faces = 0;
-        for (const auto& f : mesh->offset_surface_faces()) {
-            const int r = mesh->place_piece(f.data(), 3);
-            if (r < 0 || mesh->m_region_offset[size_t(r)] != 1) continue;
-            ++b_faces;
-            const auto& VA = mesh->m_vertex_attribute;
-            const OffsetPotential3D& pot = mesh->potential_for_edge(f[0], f[1]);
-            const Vector3d &pa = VA[f[0]].m_posf, &pb = VA[f[1]].m_posf, &pc = VA[f[2]].m_posf;
-            const double in_piece = mesh->face_offset_term(pot, pa, pb, pc, r);
-            const double in_run = mesh->face_offset_term(pot, pa, pb, pc);
-            CHECK(mesh->face_offset_term(f[0], f[1], f[2]) == in_piece);
-            const double fr = rel * 0.3 / (stage ? 0.2 : 0.3), f_run = rel;
-            CHECK(in_piece * fr * fr == Catch::Approx(in_run * f_run * f_run));
-        }
-        CHECK(b_faces > 0);
     }
+    // A face of b's front: its measure in b's bar, the piece-less form in the run's.
+    size_t b_faces = 0;
+    for (const auto& f : mesh->offset_surface_faces()) {
+        const int r = mesh->place_piece(f.data(), 3);
+        if (r < 0 || mesh->m_region_offset[size_t(r)] != 1) continue;
+        ++b_faces;
+        const auto& VA = mesh->m_vertex_attribute;
+        const OffsetPotential3D& pot = mesh->potential_for_edge(f[0], f[1]);
+        const Vector3d &pa = VA[f[0]].m_posf, &pb = VA[f[1]].m_posf, &pc = VA[f[2]].m_posf;
+        const double in_piece = mesh->face_offset_term(pot, pa, pb, pc, r);
+        const double in_run = mesh->face_offset_term(pot, pa, pb, pc);
+        CHECK(mesh->face_offset_term(f[0], f[1], f[2]) == in_piece);
+        CHECK(in_piece == Catch::Approx(in_run));
+    }
+    CHECK(b_faces > 0);
 }
 
 namespace {
@@ -11058,8 +10751,8 @@ TEST_CASE("several-offsets-as-alone-2d", "[offset][2d]")
     std::string log;
     const auto joint = run_offsets_2d(g, {{"offsets", all}}, false, &log);
     // Each entry's own construction line, and its own trace.
-    CHECK(log.find("[construction] offsets[0]: construction_mode") != std::string::npos);
-    CHECK(log.find("[construction] offsets[2]: construction_mode") != std::string::npos);
+    CHECK(log.find("[construction] offsets[0]: maximum marchable distance") != std::string::npos);
+    CHECK(log.find("[construction] offsets[2]: maximum marchable distance") != std::string::npos);
     CHECK(log.find("D = each entry's, above") != std::string::npos);
     for (size_t k = 0; k < boxes.size(); ++k) {
         const std::string band = boxes[k].first + "_band";
@@ -11363,490 +11056,15 @@ TEST_CASE("several-offsets-solid-and-curve-optimize-2d", "[offset][2d]" + releas
     CHECK(n > 0);
 }
 
-TEST_CASE("several-offsets-growth-2d", "[offset][2d]" + release_only)
-{
-    // The 2D twin of several-offsets-growth: growth_mode "linear" with several entries
-    // (linear_growth()), each entry from its own d_0 to its own target, one schedule. a one square
-    // at 0.1, traced to by the march, stays there; b one square at 0.4, above the maximum
-    // marchable distance 0.25 (constructed at 0.125), grows in linear_growth_steps stages
-    // 0.125 -> 0.4. Both converge at their own targets. Under EXPERIMENTAL_band_volume_rule
-    // "exact_swept", the default, each piece's swept change (TopoOffsetTriMesh, EXACT SWEPT
-    // CHANGE, several entries; 3D's hung at 455ab9ba66 without it).
-    const Box2d a = {{1, 1, 3, 3}}, b = {{5, 5, 3, 3}};
-    std::string log;
-    const auto mesh = run_offsets_2d(
-        box_grid_2d({{"a", a}, {"b", b}}),
-        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.1), offset_entry_2d("b", 0.4)})},
-         {"growth_mode", "linear"},
-         {"max_rounds", 10}},
-        true,
-        &log);
-    INFO(log.substr(log.size() > 4000 ? log.size() - 4000 : 0));
-    CHECK(mesh->m_growth_starts.empty() == false);
-    CHECK(mesh->m_growth_starts == std::vector<double>{0.1, 0.125});
-    CHECK(mesh->m_offset_levels.empty()); // each entry at its target_distance after the stages
-    CHECK(
-        log.find("[growth] offsets[0]: from 0.1 to its target_distance 0.1 (no growth") !=
-        std::string::npos);
-    CHECK(
-        log.find("[growth] offsets[1]: from 0.125 to its target_distance 0.4") !=
-        std::string::npos);
-    CHECK(
-        log.find(
-            "[incremental growth] stage 1 / 4: offsets[1] at 0.19375 (its target_distance "
-            "0.4)") != std::string::npos);
-    CHECK(
-        log.find("[incremental growth] stage 1 / 4: offsets[0] at 0.1 (its target_distance 0.1)") !=
-        std::string::npos);
-    // Each stage's field for b's piece at b's stage target (region_delta() reads m_offset_levels;
-    // init_region_potentials() logs the level it builds at), a's at 0.1 throughout.
-    for (int k = 0; k <= 4; ++k) {
-        const double level = TopoOffsetTriMesh::growth_stage_target(0.125, 0.4, k, 4);
-        INFO("stage " << k << ": b at " << level);
-        CHECK(log.find(fmt::format(" points, level {} -- the band", level)) != std::string::npos);
-    }
-    CHECK(mesh->m_converged);
-}
-
-TEST_CASE("growth-mode-keys-2d", "[offset][2d]")
-{
-    // The 2D twin of growth-mode-keys: the keys are Parameters' (shared, read the same in both
-    // dimensions; growth-mode-keys checks their defaults and refusals), so this checks the 2D
-    // mesh's stage targets, TopoOffsetTriMesh::growth_stage_target(), as 3D's: stage k of n at
-    // d0 + k (delta - d0) / n, d0 at k = 0, delta itself at k = n; and that growth_mode reaches
-    // the 2D construction: d_0 is recorded (m_growth_start) for every mode but "none", only when
-    // the march traces below the target.
-    CHECK(TopoOffsetTriMesh::growth_stage_target(0.3, 0.7, 0, 1) == 0.3);
-    CHECK(TopoOffsetTriMesh::growth_stage_target(0.3, 0.7, 1, 1) == 0.7);
-    const std::vector<double> quarters = {0.5, 1., 1.5, 2., 2.5};
-    for (int k = 0; k <= 4; ++k) {
-        CHECK(TopoOffsetTriMesh::growth_stage_target(0.5, 2.5, k, 4) == quarters[size_t(k)]);
-    }
-    CHECK(TopoOffsetTriMesh::growth_stage_target(0.1, 0.9, 3, 3) == 0.9);
-    for (int k = 0; k < 7; ++k) {
-        CHECK(
-            TopoOffsetTriMesh::growth_stage_target(0.1, 0.9, k, 7) <
-            TopoOffsetTriMesh::growth_stage_target(0.1, 0.9, k + 1, 7));
-    }
-    // Two squares (the maximum marchable distance 0.25: d_0 = 0.125), at 0.2 (traced to: no
-    // growth) and at 0.4, under each mode, construction only; optimize_offset false records no
-    // growth (growth is the loop's), as in 3D.
-    const BoxGrid2d g = box_grid_2d({{"a", {{3, 4, 3, 4}}}});
-    for (const char* mode : {"none", "linear", "smart", "individual_op_reject"}) {
-        for (const double target : {0.2, 0.4}) {
-            for (const bool optimize : {false, true}) {
-                INFO("growth_mode " << mode << ", target " << target << ", optimize " << optimize);
-                std::string log;
-                const auto mesh = run_offsets_2d(
-                    g,
-                    {{"offsets", nlohmann::json::array({offset_entry_2d("a", target)})},
-                     {"growth_mode", mode},
-                     {"optimize_offset", optimize}},
-                    false,
-                    &log);
-                const bool grows = std::string(mode) != "none" && target > 0.25 && optimize;
-                CHECK(mesh->m_growth_start == (grows ? 0.125 : 0.));
-                CHECK(mesh->m_growth_starts.empty()); // one entry
-                if (std::string(mode) != "none" && optimize && !grows) {
-                    CHECK(
-                        log.find("not done: the march traces to target_distance itself") !=
-                        std::string::npos);
-                }
-            }
-        }
-    }
-}
-
-TEST_CASE("smart-growth-schedule-2d", "[offset][2d]")
-{
-    // The 2D twin of smart-growth-schedule (TopoOffsetTriMesh::SmartGrowthSchedule, the same
-    // rule): from base b the j-th try after j failures is at b + (delta - b) / 2^j, delta itself
-    // first; a success below delta becomes the new base and the next try is at delta again;
-    // max_fails failures from one base give up; a success at delta is the end.
-    using Schedule = TopoOffsetTriMesh::SmartGrowthSchedule;
-    using Next = Schedule::Next;
-    Schedule s{1., 9., 3};
-    CHECK(s.target() == 9.);
-    CHECK(s.report(false) == Next::Retry); // 9 failed
-    CHECK(s.target() == 5.); // 1 + 8 / 2
-    CHECK(s.report(false) == Next::Retry); // 5 failed
-    CHECK(s.target() == 3.); // 1 + 8 / 4
-    CHECK(s.report(true) == Next::Advance); // 3 converged: the new base
-    CHECK(s.base == 3.);
-    CHECK(s.level == 2);
-    CHECK(s.target() == 9.); // delta again
-    CHECK(s.report(false) == Next::Retry);
-    CHECK(s.target() == 6.); // 3 + 6 / 2
-    CHECK(s.report(true) == Next::Advance);
-    CHECK(s.target() == 9.);
-    CHECK(s.report(true) == Next::Done);
-
-    // The count is per base, and the max_fails-th failure gives up.
-    Schedule g{0., 1., 3};
-    CHECK(g.report(false) == Next::Retry);
-    CHECK(g.report(false) == Next::Retry);
-    CHECK(g.report(false) == Next::GiveUp);
-    Schedule h{0., 1., 2};
-    CHECK(h.report(false) == Next::Retry);
-    CHECK(h.report(true) == Next::Advance); // at 0.5
-    CHECK(h.report(false) == Next::Retry); // the count started again
-    CHECK(h.report(false) == Next::GiveUp);
-    CHECK(Schedule{0., 1., 1}.report(false) == Next::GiveUp);
-}
-
-TEST_CASE("turned-edges-at-vertex-2d", "[offset][2d]")
-{
-    // The 2D twin of turned-faces-at-vertex: growth_mode "individual_op_reject" counts the edges
-    // turned from the field per operation with turned_front_edges_at(), which reads one vertex's
-    // own face list (lock-safe in the operation passes). Over every vertex it must find exactly
-    // the turned edges turned_edge_census() finds over the whole offset curve
-    // (offset_surface_edges()). A square at 0.2, constructed, with one front vertex dragged to the
-    // input's centre, which turns its offset edges back toward the input: turned edges to find.
-    auto mesh = run_offsets_2d(
-        box_grid_2d({{"a", {{3, 4, 3, 4}}}}),
-        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.2)})}},
-        false);
-    mesh->label_offset_boundary(); // as optimize_offset() does before the loop
-    CHECK_FALSE(mesh->turned_reject_active()); // growth_mode "none"
-    const auto census_set = [&]() {
-        std::set<std::array<size_t, 2>> s;
-        for (const auto& e : mesh->offset_surface_edges()) {
-            if (mesh->front_edge_turned(e[0], e[1])) s.insert({{e[0], e[1]}});
-        }
-        return s;
-    };
-    const auto per_vertex_set = [&]() {
-        std::set<std::array<size_t, 2>> s;
-        for (const auto& v : mesh->get_vertices()) mesh->turned_front_edges_at(v.vid(*mesh), s);
-        return s;
-    };
-    CHECK(census_set().empty()); // as constructed
-    CHECK(per_vertex_set().empty());
-    CHECK(mesh->turned_edge_census().n_turned == 0);
-    CHECK(mesh->turned_edge_census().n_edges == mesh->offset_surface_edges().size());
-    size_t front = static_cast<size_t>(-1);
-    for (const auto& v : mesh->get_vertices()) {
-        if (mesh->m_vertex_extra[v.vid(*mesh)].m_is_on_offset) {
-            front = v.vid(*mesh);
-            break;
-        }
-    }
-    REQUIRE(front != static_cast<size_t>(-1));
-    mesh->set_vertex_position(front, Vector2d::Zero());
-    const auto census = census_set();
-    INFO(census.size() << " turned edges");
-    REQUIRE(!census.empty());
-    CHECK(per_vertex_set() == census);
-    CHECK(mesh->turned_edge_census().n_turned == census.size());
-    // Every turned edge found through the moved vertex goes through it.
-    std::set<std::array<size_t, 2>> at;
-    mesh->turned_front_edges_at(front, at);
-    CHECK(!at.empty());
-    for (const auto& e : at) CHECK((e[0] == front || e[1] == front));
-
-    // The rule is on in the loops of growth_mode "individual_op_reject" only.
-    mesh->m_offset_params.growth_mode = "individual_op_reject";
-    CHECK(mesh->turned_reject_active());
-    mesh->m_freeze_front = true;
-    CHECK_FALSE(mesh->turned_reject_active());
-    mesh->m_freeze_front = false;
-}
-
-TEST_CASE("growth-modes-in-the-loop-2d", "[offset][2d]" + release_only)
-{
-    // growth_mode through the 2D loop (optimize_offset()), a box of 2 x 2 squares at 0.35, beyond
-    // the maximum marchable distance 0.25, so the march traces to d_0 = 0.125:
-    //   - "linear" over linear_growth_steps 1, 2 and 4: N + 1 loops, stage k at
-    //     growth_stage_target(0.125, 0.35, k, N), each logged, the last the ordinary loop;
-    //   - "individual_op_reject": "linear" with one step, and an [op reject] line per operation
-    //     group in its loops, which refuse smoothing moves (MEASURED at 0.4: 9 and 2 in its last
-    //     loop's two turns);
-    //   - "smart": level 0 at d_0, then the attempt at 0.35 (the final stage), of up to 10 turns
-    //     (smart_growth_attempts; with the default 2 the attempt here is cut off) -- MEASURED
-    //     converged free of turned edges at 0.27 and 0.35, while at 0.3, 0.4, 0.45 and 0.5, on
-    //     this box and on one square, it converges in 2 turns with 1 to 3 chords at the box's
-    //     corners 37 to 47 degrees from the field, which fails it -- with the 2D swap pass's 1e-5
-    //     max-AMIPS filter, dropped 2026-11-12, after which 0.4 converges free of them;
-    //   - "none": no stage, the loop at 0.35.
-    // Each converges, its front at 0.35, the run's target set back to it. The front of a box of
-    // side 0.5 at 0.35 is a rounded square inside [-1, 1]^2.
-    struct Case
-    {
-        std::string mode;
-        int steps;
-    };
-    const Case c = GENERATE(
-        Case{"none", 4},
-        Case{"linear", 1},
-        Case{"linear", 2},
-        Case{"linear", 4},
-        Case{"individual_op_reject", 4},
-        Case{"smart", 4});
-    INFO("growth_mode " << c.mode << ", linear_growth_steps " << c.steps);
-    const double delta = 0.35;
-    nlohmann::json j = {
-        {"offsets", nlohmann::json::array({offset_entry_2d("a", delta)})},
-        {"growth_mode", c.mode},
-        {"max_rounds", 10}};
-    if (c.mode == "linear") j["linear_growth_steps"] = c.steps;
-    if (c.mode == "smart") j["smart_growth_attempts"] = 10;
-    std::string log;
-    const Box2d a = {{3, 4, 3, 4}};
-    const auto mesh = run_offsets_2d(box_grid_2d({{"a", a}}), j, true, &log);
-    INFO(log.substr(log.size() > 4000 ? log.size() - 4000 : 0));
-    CHECK(mesh->m_offset_params.target_distance == delta);
-    CHECK(mesh->m_growth_start == (c.mode == "none" ? 0. : 0.125));
-    if (c.mode == "linear" || c.mode == "individual_op_reject") {
-        const int n = c.mode == "linear" ? c.steps : 1;
-        CHECK(
-            log.find(
-                fmt::format(
-                    "[incremental growth] {} loops: at the traced distance 0.125",
-                    n + 1)) != std::string::npos);
-        for (int k = 0; k < n; ++k) {
-            CHECK(
-                log.find(
-                    fmt::format(
-                        "======== [incremental growth] stage {} / {}: target_distance {:.6g}",
-                        k,
-                        n,
-                        TopoOffsetTriMesh::growth_stage_target(0.125, delta, k, n))) !=
-                std::string::npos);
-        }
-        CHECK(
-            log.find(
-                fmt::format(
-                    "======== [incremental growth] stage {} / {}: target_distance 0.35, the "
-                    "ordinary "
-                    "loop",
-                    n,
-                    n)) != std::string::npos);
-    }
-    CHECK(
-        (log.find("[op reject] turn 1 ") != std::string::npos) ==
-        (c.mode == "individual_op_reject"));
-    if (c.mode == "individual_op_reject") {
-        // The rule acts: the smoothing moves it refused over the run's loops (MEASURED 90 here,
-        // no collapse; at 0.4, 9 and 2 in the last loop's two turns).
-        int refused = 0;
-        const std::string key = " collapses, ";
-        for (size_t at = log.find("[op reject] turn "); at != std::string::npos;
-             at = log.find("[op reject] turn ", at + 1)) {
-            const size_t c0 = log.find(key, at);
-            refused += std::stoi(log.substr(c0 + key.size()));
-        }
-        CHECK(refused > 0);
-    }
-    if (c.mode == "smart") {
-        CHECK(
-            log.find("======== [smart growth] level 0: target_distance 0.125") !=
-            std::string::npos);
-        CHECK(
-            log.find("======== [smart growth] level 1 attempt 1: target_distance 0.35") !=
-            std::string::npos);
-        CHECK(log.find("[smart growth] target_distance 0.35 reached") != std::string::npos);
-    }
-    if (c.mode == "none") CHECK(log.find("growth]") == std::string::npos);
-    CHECK(mesh->m_converged);
-    // The report's counts: every loop's turns (one loop without growth); smart growth's
-    // attempts and failures, as many as the log's attempt and failure lines.
-    const auto occurrences = [&](const std::string& key) {
-        int n = 0;
-        for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1)) ++n;
-        return n;
-    };
-    CHECK(mesh->m_total_turns >= mesh->m_loop_turns);
-    if (c.mode == "none") CHECK(mesh->m_total_turns == mesh->m_loop_turns);
-    CHECK(
-        mesh->m_smart_growth_attempts ==
-        occurrences("======== [smart growth] level ") - (c.mode == "smart" ? 1 : 0)); // level 0's
-    CHECK(mesh->m_smart_growth_failed == occurrences(" failed (not converged in "));
-    if (c.mode == "smart") CHECK(mesh->m_smart_growth_attempts >= 1);
-}
-
-namespace {
-/// A 2D mesh read off its live slots, to compare two meshes bit for bit: the twin of
-/// frames_identical(), which reads 3D's frame arrays (gather_vtu_frame(); the 2D mesh has no frame
-/// gatherer). Each face's corners as stored -- the order its edge slots 3 fid + j are keyed on --
-/// with its region tags and label; each vertex's position, exact position, sizing scalar, flags
-/// and labels; each edge slot's surface tags and label. Not what an operation stamps from a run
-/// counter (VertexExtra2d::m_born_epoch), which a snapshot does not restore.
-struct MeshState2d
-{
-    std::vector<std::array<size_t, 3>> faces;
-    std::vector<std::set<int64_t>> face_tags;
-    std::vector<int> face_label;
-    std::vector<Vector2d> posf;
-    std::vector<Vector2r> pos;
-    std::vector<double> sizing;
-    std::vector<std::array<int64_t, 9>> vertex_flags;
-    std::vector<std::array<int64_t, 6>> edge_flags;
-    std::vector<LabelIds> point_inputs; ///< per vertex
-    std::vector<LabelIds> boundary_labels; ///< per vertex
-    std::vector<LabelIds> edge_labels; ///< per edge slot, as edge_flags
-    bool operator==(const MeshState2d& o) const
-    {
-        return std::tie(
-                   faces,
-                   face_tags,
-                   face_label,
-                   posf,
-                   pos,
-                   sizing,
-                   vertex_flags,
-                   edge_flags,
-                   point_inputs,
-                   boundary_labels,
-                   edge_labels) ==
-               std::tie(
-                   o.faces,
-                   o.face_tags,
-                   o.face_label,
-                   o.posf,
-                   o.pos,
-                   o.sizing,
-                   o.vertex_flags,
-                   o.edge_flags,
-                   o.point_inputs,
-                   o.boundary_labels,
-                   o.edge_labels);
-    }
-};
-
-MeshState2d mesh_state_2d(const TopoOffsetTriMesh& m)
-{
-    MeshState2d s;
-    for (const auto& t : m.get_vertices()) {
-        const size_t v = t.vid(m);
-        const auto& a = m.m_vertex_attribute[v];
-        const VertexExtra2d& x = m.m_vertex_extra[v];
-        s.posf.push_back(a.m_posf);
-        s.pos.push_back(a.pos());
-        s.sizing.push_back(a.m_sizing_scalar);
-        s.point_inputs.push_back(x.point_inputs);
-        s.boundary_labels.push_back(x.m_boundary_labels);
-        s.vertex_flags.push_back(
-            {{a.m_is_rounded,
-              a.m_is_on_surface,
-              x.label,
-              x.offset,
-              x.m_is_on_input,
-              x.m_is_on_offset,
-              x.m_is_on_region,
-              x.m_corr_input_vid,
-              x.m_corr_carried}});
-    }
-    for (const auto& t : m.get_faces()) {
-        const size_t fid = t.fid(m);
-        s.faces.push_back(m.oriented_tri_vids(fid));
-        s.face_tags.push_back(m.m_face_attribute[fid].tags);
-        s.face_label.push_back(m.m_face_extra[fid].label);
-        for (size_t j = 0; j < 3; ++j) {
-            const SurfaceTagAttributes& a = m.m_edge_attribute[3 * fid + j];
-            const EdgeExtra2d& x = m.m_edge_extra[3 * fid + j];
-            s.edge_labels.push_back(a.labels());
-            s.edge_flags.push_back(
-                {{a.m_is_surface_fs,
-                  a.m_is_bbox_fs,
-                  a.m_surface_class,
-                  a.orientation(),
-                  x.label,
-                  x.on_curve}});
-        }
-    }
-    return s;
-}
-} // namespace
-
-TEST_CASE("mesh-snapshot-roundtrip-2d", "[offset][2d]" + release_only)
-{
-    // The 2D twin of mesh-snapshot-roundtrip. take_snapshot() / restore_snapshot(): after a
-    // restore the mesh is the one the snapshot left, bit for bit (mesh_state_2d()), and the same
-    // operations from it give the same result again -- the storage is the same, not only the
-    // geometry. A square at 0.2, constructed, serial; the change is a split pass at a lowered
-    // sizing field, which adds vertices and faces.
-    auto mesh = run_offsets_2d(
-        box_grid_2d({{"a", {{3, 4, 3, 4}}}}),
-        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.2)})},
-         {"EXPERIMENTAL_band_volume_rule", "exact"}},
-        false);
-    // As optimize_offset() sets them before the loop.
-    mesh->m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Optimization;
-    mesh->label_offset_boundary();
-    const TopoOffsetTriMesh::MeshSnapshot snap = mesh->take_snapshot();
-    REQUIRE(mesh->check_mesh_connectivity_validity());
-    const size_t n_v = mesh->get_vertices().size(), n_f = mesh->get_faces().size();
-    const auto change = [&]() {
-        for (const auto& v : mesh->get_vertices()) {
-            mesh->m_vertex_attribute[v.vid(*mesh)].m_sizing_scalar = 0.3;
-        }
-        mesh->local_operations({{1, 0, 0, 0}});
-        mesh->consolidate_mesh();
-    };
-    const MeshState2d before = mesh_state_2d(*mesh);
-    change();
-    INFO(n_f << " faces before the split pass, " << mesh->get_faces().size() << " after");
-    REQUIRE(mesh->get_faces().size() > n_f);
-    const MeshState2d changed = mesh_state_2d(*mesh);
-    CHECK_FALSE(before == changed); // the comparison can fail
-
-    mesh->restore_snapshot(snap);
-    CHECK(mesh->check_mesh_connectivity_validity());
-    CHECK(mesh->get_vertices().size() == n_v);
-    CHECK(mesh->get_faces().size() == n_f);
-    CHECK(mesh_state_2d(*mesh) == before);
-    change();
-    CHECK(mesh_state_2d(*mesh) == changed);
-}
-
-TEST_CASE("smart-growth-attempt-fails-2d", "[offset][2d]" + release_only)
-{
-    // growth_mode "smart": a failed attempt puts the mesh back at the converged distance, as in
-    // 3D, after level 0 converged at d_0 = 0.125. With smart_growth_max_fails 1 the first failure
-    // is the last: the mesh is put back -- the vertex and face counts it was stored with -- and
-    // the run stops with the give-up error. A box of 2 x 2 squares, as in
-    // growth-modes-in-the-loop-2d, failed by design: one turn (smart_growth_attempts 1) at 0.35,
-    // where the front still moves. (Until 2026-11-12 also an attempt at 0.4 that converged with
-    // edges turned from the field, a defect of the 2D swap pass's 1e-5 filter rather than a
-    // failure by design: without the filter it converges free of turned edges.)
-    std::string log;
-    REQUIRE_THROWS_WITH(
-        run_offsets_2d(
-            box_grid_2d({{"a", {{3, 4, 3, 4}}}}),
-            {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.35)})},
-             {"growth_mode", "smart"},
-             {"smart_growth_attempts", 1},
-             {"smart_growth_max_fails", 1},
-             {"max_rounds", 10}},
-            true,
-            &log),
-        Catch::Matchers::ContainsSubstring(
-            "1 attempts from the converged distance 0.125 failed (smart_growth_max_fails)"));
-    // The "(#V n, #F m)" that follows `key` in the log.
-    const auto counts_after = [&](const std::string& key) {
-        const size_t at = log.find(key);
-        REQUIRE(at != std::string::npos);
-        const size_t from = at + key.size();
-        return log.substr(from, log.find(')', from) + 1 - from);
-    };
-    CHECK(
-        counts_after("the mesh is back at the converged 0.125 ") ==
-        counts_after(
-            "[smart growth] level 0 converged at target_distance 0.125; the mesh is "
-            "stored "));
-}
-
 TEST_CASE("several-offsets-place-readers-2d", "[offset][2d]")
 {
     // Several entries: every reader of a distance or a bar at a place reads its piece's
     // (place_piece()): the piece's entry (m_region_offset), its target (region_delta(),
     // vertex_delta()), its field (potential_for()), its bar (front_conv_of(): front_conv_rel of the
-    // entry's target_distance, fixed through growth_mode's stages; front_conv_frac_of(): that over
-    // the stage's target), the vertex measure (front_vertex_conv_ratio()), the vertex error
-    // (band_vertex_distance_error(), from its own piece) and the chord measure
-    // (edge_offset_term()). As in 3D. Two squares 0.5 apart, a at 0.1, b at 0.3 (constructed at
-    // 0.125), before the loop; then as in a growth stage with a at 0.1 and b at 0.2
-    // (m_offset_levels).
+    // entry's target_distance; front_conv_frac_of(): that over the target), the vertex measure
+    // (front_vertex_conv_ratio()), the vertex error (band_vertex_distance_error(), from its own
+    // piece) and the chord measure (edge_offset_term()). As in 3D. Two squares 0.5 apart, a at 0.1,
+    // b at 0.3 (constructed at 0.125), before the loop.
     const Box2d a = {{1, 2, 1, 2}}, b = {{5, 6, 1, 2}};
     auto mesh = run_offsets_2d(
         box_grid_2d({{"a", a}, {"b", b}}),
@@ -11868,45 +11086,37 @@ TEST_CASE("several-offsets-place-readers-2d", "[offset][2d]")
     }
     REQUIRE(!front[0].empty());
     REQUIRE(!front[1].empty());
-    for (const bool stage : {false, true}) {
-        if (stage) mesh->m_offset_levels = {0.1, 0.2};
-        for (int e = 0; e < 2; ++e) {
-            const double target = e == 0 ? 0.1 : 0.3;
-            const double now = stage && e == 1 ? 0.2 : target;
-            const Box2d& box = e == 0 ? a : b;
-            INFO("entry " << e << (stage ? ", in a stage" : ""));
-            for (const size_t v : front[size_t(e)]) {
-                const int r = mesh->place_piece(&v, 1);
-                REQUIRE(r >= 0);
-                CHECK(mesh->m_region_offset[size_t(r)] == e);
-                CHECK(mesh->vertex_delta(v) == now);
-                CHECK(mesh->front_conv_of(r) == rel * target);
-                CHECK(mesh->front_conv_frac_of(r) == Catch::Approx(rel * target / now));
-                const Vector2d& p = mesh->m_vertex_attribute[v].m_posf;
-                CHECK(mesh->potential_for(v).delta() == target); // the fields stay built
-                CHECK(
-                    mesh->front_vertex_conv_ratio(v) ==
-                    Catch::Approx(
-                        std::abs(mesh->potential_for(v).relative_residual(p)) /
-                        (rel * target / now)));
-                CHECK(
-                    mesh->band_vertex_distance_error(v) ==
-                    Catch::Approx(std::abs(box_distance_2d(p, box) - now)).margin(1e-12));
-            }
+    for (int e = 0; e < 2; ++e) {
+        const double target = e == 0 ? 0.1 : 0.3;
+        const Box2d& box = e == 0 ? a : b;
+        INFO("entry " << e);
+        for (const size_t v : front[size_t(e)]) {
+            const int r = mesh->place_piece(&v, 1);
+            REQUIRE(r >= 0);
+            CHECK(mesh->m_region_offset[size_t(r)] == e);
+            CHECK(mesh->vertex_delta(v) == target);
+            CHECK(mesh->front_conv_of(r) == rel * target);
+            CHECK(mesh->front_conv_frac_of(r) == Catch::Approx(rel));
+            const Vector2d& p = mesh->m_vertex_attribute[v].m_posf;
+            CHECK(mesh->potential_for(v).delta() == target); // the fields stay built
+            CHECK(
+                mesh->front_vertex_conv_ratio(v) ==
+                Catch::Approx(std::abs(mesh->potential_for(v).relative_residual(p)) / rel));
+            CHECK(
+                mesh->band_vertex_distance_error(v) ==
+                Catch::Approx(std::abs(box_distance_2d(p, box) - target)).margin(1e-12));
         }
-        // A chord of b's front: its measure in b's bar, the piece-less form in the run's.
-        for (const auto& c : mesh->offset_surface_edges()) {
-            const int r = mesh->place_piece(c.data(), 2);
-            if (r < 0 || mesh->m_region_offset[size_t(r)] != 1) continue;
-            const auto& VA = mesh->m_vertex_attribute;
-            const OffsetPotential2D& pot = mesh->potential_for_edge(c[0], c[1]);
-            const double in_piece =
-                mesh->edge_offset_term(pot, VA[c[0]].m_posf, VA[c[1]].m_posf, r);
-            const double in_run = mesh->edge_offset_term(pot, VA[c[0]].m_posf, VA[c[1]].m_posf);
-            CHECK(mesh->edge_offset_term(c[0], c[1]) == in_piece);
-            const double f = rel * 0.3 / (stage ? 0.2 : 0.3), f_run = rel;
-            CHECK(in_piece * f * f == Catch::Approx(in_run * f_run * f_run));
-        }
+    }
+    // A chord of b's front: its measure in b's bar, the piece-less form in the run's.
+    for (const auto& c : mesh->offset_surface_edges()) {
+        const int r = mesh->place_piece(c.data(), 2);
+        if (r < 0 || mesh->m_region_offset[size_t(r)] != 1) continue;
+        const auto& VA = mesh->m_vertex_attribute;
+        const OffsetPotential2D& pot = mesh->potential_for_edge(c[0], c[1]);
+        const double in_piece = mesh->edge_offset_term(pot, VA[c[0]].m_posf, VA[c[1]].m_posf, r);
+        const double in_run = mesh->edge_offset_term(pot, VA[c[0]].m_posf, VA[c[1]].m_posf);
+        CHECK(mesh->edge_offset_term(c[0], c[1]) == in_piece);
+        CHECK(in_piece == Catch::Approx(in_run));
     }
 }
 
@@ -12303,45 +11513,6 @@ TEST_CASE("several-offsets-solid-and-curve-optimize-run-2d", "[offset][2d]" + re
         }
     }
     CHECK(n > 0);
-}
-
-TEST_CASE("several-offsets-growth-run-2d", "[offset][2d]" + release_only)
-{
-    // The 2D twin of several-offsets-growth, through the driver: growth_mode "linear" with several
-    // entries, each entry from its own d_0 to its own target, one schedule. a one square at 0.1,
-    // traced to by the march, stays there; b one square at 0.4, above the maximum marchable
-    // distance 0.25 (constructed at 0.125), grows in linear_growth_steps stages 0.125 -> 0.4. Both
-    // converge at their own targets. The result json's offset_level is the run-wide euclidean
-    // field's level, 1: d in units of target_distance (EuclideanOffsetPotential2D, m_c = 1, as
-    // 3D's). Under EXPERIMENTAL_band_volume_rule "exact_swept", the default, each piece's swept
-    // change, as several-offsets-growth-2d.
-    const Box2d a = {{1, 1, 3, 3}}, b = {{5, 5, 3, 3}};
-    const ComponentResult res = run_offsets_driver_2d(
-        box_mesh_2d({{"a", a}, {"b", b}}),
-        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.1), offset_entry_2d("b", 0.4)})},
-         {"growth_mode", "linear"},
-         {"max_rounds", 10}});
-    CHECK(res.second.value("converged", false));
-    CHECK(res.second.at("offset_level").get<double>() == Catch::Approx(1.));
-}
-
-TEST_CASE("smart-growth-attempt-fails-run-2d", "[offset][2d]" + release_only)
-{
-    // growth_mode "smart" through the driver: the give-up error of
-    // TopoOffsetTriMesh::smart_growth() reaches the caller. The turn-cap case of
-    // smart-growth-attempt-fails-2d: a box of 2 x 2 squares at 0.35, one turn an attempt
-    // (smart_growth_attempts 1), after level 0 converged at d_0 = 0.125; with
-    // smart_growth_max_fails 1 the first failure is put back and is the last.
-    REQUIRE_THROWS_WITH(
-        run_offsets_driver_2d(
-            box_mesh_2d({{"a", {{3, 4, 3, 4}}}}),
-            {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.35)})},
-             {"growth_mode", "smart"},
-             {"smart_growth_attempts", 1},
-             {"smart_growth_max_fails", 1},
-             {"max_rounds", 10}}),
-        Catch::Matchers::ContainsSubstring(
-            "1 attempts from the converged distance 0.125 failed (smart_growth_max_fails)"));
 }
 
 namespace {

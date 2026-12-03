@@ -26,18 +26,12 @@
       "stencil_order",
       "EXPERIMENTAL_stencil_type",
       "save_offset_correspondence",
-      "construction_mode",
       "sphere_trace_target_rel_tol",
-      "init_optimize",
       "EXPERIMENTAL_repulsion_smoothing_passes",
       "EXPERIMENTAL_repulsion_rounds",
       "EXPERIMENTAL_band_volume_rule",
       "settle_mark",
       "remesh_pass_after_growth",
-      "growth_mode",
-      "linear_growth_steps",
-      "smart_growth_attempts",
-      "smart_growth_max_fails",
       "foldover_angle",
       "DEBUG_remote_output",
       "DEBUG_stencil",
@@ -288,22 +282,6 @@
     "doc": "How close to the target distance the march (and label growth's splits) place a front vertex, as a fraction of that distance; in (0, 1). Smaller is tighter and slower."
   },
   {
-    "pointer": "/construction_mode",
-    "type": "string",
-    "default": "max_marchable_fallback",
-    "options": [
-      "max_marchable_fallback",
-      "midpoint_fallback"
-    ],
-    "doc": "What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance."
-  },
-  {
-    "pointer": "/init_optimize",
-    "type": "bool",
-    "default": false,
-    "doc": "When the march falls short of target_distance (see construction_mode), first run the loop without refinement until it converges, then the ordinary loop. Cannot be combined with a growth_mode other than none."
-  },
-  {
     "pointer": "/EXPERIMENTAL_repulsion_smoothing_passes",
     "type": "int",
     "default": 0,
@@ -367,45 +345,12 @@
     "doc": "3D, with optimize_offset. Before the loop, run a remesh pass (TetWild's quality optimization) on the mesh label growth left, or without label growth on the mesh as marched. The front is held as remesh_pass_after_growth_envelope says (without label growth: within half the distance the march traced it); the other held surfaces stay in their envelopes. Skipped when max AMIPS is already below stop_energy."
   },
   {
-    "pointer": "/growth_mode",
-    "type": "string",
-    "options": [
-      "none",
-      "linear",
-      "smart",
-      "individual_op_reject"
-    ],
-    "default": "none",
-    "doc": "How the loop carries the front out when the march fell short of target_distance (see construction_mode). none (default): one loop at target_distance. linear: a loop at each of linear_growth_steps + 1 evenly spaced distances. smart: converge at the march's distance, then try target_distance, halving the step after each failed attempt (smart_growth_attempts, smart_growth_max_fails). individual_op_reject: one loop at the march's distance, then one at target_distance, refusing operations that turn front faces away from the field. Needs construction_mode max_marchable_fallback; cannot be combined with init_optimize."
-  },
-  {
-    "pointer": "/linear_growth_steps",
-    "type": "int",
-    "min": 1,
-    "default": 4,
-    "doc": "growth_mode \"linear\" only: the number of equal steps from the march's distance to target_distance (N steps = N + 1 loops); >= 1."
-  },
-  {
-    "pointer": "/smart_growth_attempts",
-    "type": "int",
-    "min": 1,
-    "default": 2,
-    "doc": "growth_mode \"smart\" only: the turns each attempt at a larger distance gets to converge; >= 1."
-  },
-  {
-    "pointer": "/smart_growth_max_fails",
-    "type": "int",
-    "min": 1,
-    "default": 10,
-    "doc": "growth_mode \"smart\" only: failed attempts from one converged distance (each halving the step) before the run stops with an error; >= 1."
-  },
-  {
     "pointer": "/foldover_angle",
     "type": "float",
     "default": 30.0,
     "min": 0.0,
     "max": 180.0,
-    "doc": "The angle in degrees that defines a fold of the front: an edge (2D: a vertex) whose two front faces point within this angle of opposite, at least one of them more than this angle from the distance field's direction. Read by EXPERIMENTAL_exit_no_folds, growth_mode's checks, the logs and the debug frames."
+    "doc": "The angle in degrees that defines a fold of the front: an edge (2D: a vertex) whose two front faces point within this angle of opposite, at least one of them more than this angle from the distance field's direction. Read by EXPERIMENTAL_exit_no_folds, the logs and the debug frames."
   },
   {
     "pointer": "/DEBUG_stencil",

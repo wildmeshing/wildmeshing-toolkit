@@ -222,19 +222,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Construction only (optimize_offset false), 2D and 3D: the output .msh carries the node
     /// field corr_input_vid, each offset vertex's input-complex vertex (see the spec).
     bool save_offset_correspondence = false;
-    /// How the marching places the offset (see the spec). A target_distance below the maximum
-    /// marchable distance is traced to; otherwise "max_marchable_fallback" traces to half the
-    /// maximum marchable distance and "midpoint_fallback" splits every marched edge at its
-    /// midpoint. See marching_tris() / marching_tets().
-    std::string construction_mode = "max_marchable_fallback";
-    double sphere_trace_target_rel_tol; ///< |d - D| <= tol x D ends the trace (D: see above)
-    /// Default false. Only when the target is not below the maximum marchable distance (marched
-    /// as construction_mode says): the loop first converges under stencil_order without
-    /// refinement, then under stencil_order with refinement. See the spec doc.
-    bool init_optimize = false;
-    // 2D only: read by the 2D pipeline. No JSON key; the default its key had. The stencil_order
-    // of the 2D init_optimize loop alone; -1 uses stencil_order there too.
-    int init_optimize_stencil_order = -1;
+    /// The march traces a target_distance below the maximum marchable distance; otherwise half
+    /// that distance (marching_tris() / marching_tets()). |d - D| <= tol x D ends the trace.
+    double sphere_trace_target_rel_tol;
     /// Smoothing passes before the march that push the outer ends of the marched edges out to
     /// 2 x target_distance; they stop early once every outer end is beyond target_distance +
     /// front_conv. 0 (the default) = off. See the spec doc and
@@ -328,27 +318,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (2026-11-25) with the 2D release on: the extraction's tagged curve through the carved
     /// vertex came back 0.0566 short (manifold_extraction_carries_tagged_edges_points_2d).
     bool release_covered_tags = true;
-    /// 3D (2026-10-21; "linear" was EXPERIMENTAL_incremental_growth): how the loop grows the
-    /// offset when the march traces the front below target_distance (construction_mode
-    /// "max_marchable_fallback", the target not below the maximum marchable distance), from the
-    /// traced distance d_0. "none": the ordinary loop at target_distance. "linear": loops at d_0
-    /// and at d_0 + k (target_distance - d_0) / linear_growth_steps, each to convergence, the last
-    /// the ordinary loop (TopoOffsetTetMesh::linear_growth()). "smart": a loop at d_0, then
-    /// attempts toward target_distance, reverted and halved when they fail
-    /// (TopoOffsetTetMesh::smart_growth()). "individual_op_reject": loops at d_0 and at
-    /// target_distance (linear with one step), every collapse, offset-surface flip and smoothing
-    /// move that raises the offset faces turned from the field refused
-    /// (TopoOffsetTetMesh::turned_reject_active()).
-    /// See the spec doc.
-    std::string growth_mode = "none";
-    /// growth_mode "linear": N, the steps from d_0 to target_distance, so N + 1 loops. At least 1
-    /// (the spec's min).
-    int linear_growth_steps = 4;
-    /// growth_mode "smart": the turns an attempt gets to converge. At least 1 (the spec's min).
-    int smart_growth_attempts = 2;
-    /// growth_mode "smart": the failed attempts allowed from one converged distance before the run
-    /// gives up (throws). At least 1 (the spec's min).
-    int smart_growth_max_fails = 10;
     /// 3D: the fold predicate's angle (TopoOffsetTetMesh::fold_test()). A fold is an edge with
     /// two offset faces whose normals out of the band are within this many degrees of opposite,
     /// one of them turned from the field: the angle between its normal and the field's normal
@@ -478,9 +447,7 @@ struct Parameters : public wmtk::OptimizerParameters
                 stencil_order);
         }
         save_offset_correspondence = json_params["save_offset_correspondence"];
-        construction_mode = json_params["construction_mode"];
         sphere_trace_target_rel_tol = json_params["sphere_trace_target_rel_tol"];
-        init_optimize = json_params["init_optimize"];
         repulsion_smoothing_passes = json_params["EXPERIMENTAL_repulsion_smoothing_passes"];
         repulsion_rounds = json_params["EXPERIMENTAL_repulsion_rounds"];
         band_volume_rule = json_params["EXPERIMENTAL_band_volume_rule"];
@@ -521,49 +488,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 band_volume_rule);
         }
         remesh_pass_after_growth = json_params["remesh_pass_after_growth"];
-        growth_mode = json_params["growth_mode"];
-        linear_growth_steps = json_params["linear_growth_steps"];
-        smart_growth_attempts = json_params["smart_growth_attempts"];
-        smart_growth_max_fails = json_params["smart_growth_max_fails"];
-        if (growth_mode != "none" && growth_mode != "linear" && growth_mode != "smart" &&
-            growth_mode != "individual_op_reject") {
-            log_and_throw_error(
-                "growth_mode is \"none\", \"linear\", \"smart\" or \"individual_op_reject\", "
-                "not \"{}\"",
-                growth_mode);
-        }
-        // The spec's defaults: a value set to anything else means that mode was intended.
-        if (growth_mode != "linear" && linear_growth_steps != 4) {
-            log_and_throw_error(
-                "linear_growth_steps {} needs growth_mode \"linear\", not \"{}\"",
-                linear_growth_steps,
-                growth_mode);
-        }
-        if (growth_mode != "smart" &&
-            (smart_growth_attempts != 2 || smart_growth_max_fails != 10)) {
-            log_and_throw_error(
-                "smart_growth_attempts {} / smart_growth_max_fails {} need growth_mode \"smart\", "
-                "not \"{}\"",
-                smart_growth_attempts,
-                smart_growth_max_fails,
-                growth_mode);
-        }
-        // Only max_marchable_fallback traces the front below the target, where growth starts;
-        // midpoint_fallback never does.
-        if (growth_mode != "none" && construction_mode != "max_marchable_fallback") {
-            log_and_throw_error(
-                "growth_mode \"{}\" needs construction_mode \"max_marchable_fallback\", not "
-                "\"{}\": growth starts at the distance the march traced the front to, and only "
-                "that mode traces below target_distance",
-                growth_mode,
-                construction_mode);
-        }
-        if (growth_mode != "none" && init_optimize) {
-            log_and_throw_error(
-                "growth_mode \"{}\" and init_optimize both decide the loops that follow a march "
-                "below target_distance: set only one of them",
-                growth_mode);
-        }
         foldover_angle = json_params["foldover_angle"];
         settle_mark = json_params["settle_mark"];
         if (settle_mark != "max" && settle_mark != "rms" && settle_mark != "vertex" &&
