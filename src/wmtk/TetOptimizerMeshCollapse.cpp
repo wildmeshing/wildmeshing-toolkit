@@ -784,6 +784,7 @@ size_t TetOptimizerMesh::coarsen_mesh()
         // 3D leaves the survivor's distance-2 vertices unclaimed, precisely where the
         // composite's smoothing writes cell qualities. Measured as a segfault (concurrent
         // TetAttributes write during the rollback journal's copy) on prism at 10 threads.
+        m_debug_pass_name = "coarsen-collapse";
         const size_t accepted = collapse_all_edges_impl(
             false,
             m_params.coarsen_smooth_ring + 1,
@@ -791,6 +792,21 @@ size_t TetOptimizerMesh::coarsen_mesh()
             /*exact_ball_lock=*/true);
         m_coarsen_mode = false;
         total += accepted;
+
+        // What the collapses left stale, cleared as after every pass of the main loop
+        // (local_operations()): the application re-derives its tracked faces from its own
+        // state, the sizing mesh is re-applied and the surface history resynced. A collapse
+        // merges the faces (v1,l1,l2) and (v2,l1,l2) of each tet it deletes, the surface flag
+        // OR-ed (SurfaceTagAttributes::merge()); where both bound a part one tet thick, the
+        // merged face can lie between two tets of the same tags, which simwild's
+        // update_attributes() unflags. Until 2026-12-02 this pass, the last of
+        // mesh_improvement(), never called it: simwild's end-of-run check reported such faces
+        // (30 to 47 per run on image-simulation's gaussian model, with coarsen_pass only), its
+        // surface history recorded them as tracked, and the later rounds held them as surface.
+        // Before the smoothing below, which reads the flags.
+        if (accepted > 0) {
+            update_attributes_and_history();
+        }
 
         const double e_after_collapse = std::get<0>(optimization_quality_stats());
 
