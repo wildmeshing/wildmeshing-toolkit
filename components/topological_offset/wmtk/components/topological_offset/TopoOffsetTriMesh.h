@@ -600,10 +600,35 @@ public:
     bool m_freeze_front = false;
     /// A remesh pass with the front in its tube (every remesh pass sets it): a front vertex is
     /// smoothed like a vertex held on a region boundary, pulled to and kept in m_offset_envelope
-    /// (smoothing_energy_envelope(), smoothing_containment_envelope()), by the energy the pass's
-    /// operations read. 3D's remesh passes smooth it under TetWild's rules, AMIPS alone; 2D has no
-    /// such switch (see tri_energy()).
+    /// (smoothing_energy_envelope(), smoothing_containment_envelope()), under TriWild's rules
+    /// (m_op_rules), AMIPS alone. As 3D's remesh passes.
     bool m_final_front_tube = false;
+
+    /**
+     * @brief Which rules the operations and the smoother follow -- the one switch for them, as
+     * 3D's TopoOffsetTetMesh::m_op_rules.
+     *
+     * Loop (the default; the loop and the repulsion passes): this component's energy E (see
+     * tri_energy(), WHERE IT IS COMPARED). Every rule compares the SUM of tri_energy() over the
+     * faces an operation changes, before against after: collapses (collapse_before_vertex() /
+     * collapse_edge_after()), swaps (swap_edge_before() / swap_edge_after()), the smoothing veto
+     * and the projected step (smoothing_ring_energy()). The engine's AMIPS rules admit everything
+     * (collapse_quality_allowed(), swap_quality_allowed()), and the smoother minimises the
+     * vertex's part of E (smoothing_extra_energy()) with this component's solver criterion
+     * (smoothing_solver()).
+     *
+     * TriWild (every remesh pass, optimize_construction_pass()): TriWild's own. The engine's
+     * rules on the MAX of AMIPS over those faces: collapse_quality_allowed() and
+     * swap_quality_allowed() as the base has them; no sum rule. The smoother is
+     * TriOptimizerMesh::smooth_after(): the raw sum of AMIPS over the one-ring (no extra energy),
+     * its quality veto and projected step on the ring's max (smoothing_ring_energy() the base's),
+     * the engine's solver criterion (rel_grad_norm_tol 0). TriWild's bare coarsening passes run
+     * too (optimization_bare_coarsen_passes()). A face's energy, where it is still read
+     * (tri_energy(): the logs and frames), is its AMIPS term alone, no band term.
+     */
+    enum class OpRules { Loop, TriWild };
+    OpRules m_op_rules = OpRules::Loop;
+    bool triwild_rules() const { return m_op_rules == OpRules::TriWild; }
 
     /// The name a tag prints under.
     std::string envelope_key_name(int64_t tag) const;
@@ -689,8 +714,8 @@ public:
      * (m_offset_envelope, m_freeze_front and m_final_front_tube), of eps by `front_envelope`:
      * "half_traced_distance", half the distance the march traced it to; "front_conv"; or
      * "envelope_size". Every other tracked curve stays in its tubes (m_tag_envelopes). Then the
-     * band regions and the mesh redone on its result. The operations and the smoother read the
-     * loop's energy (tri_energy()); 3D's pass switches to TetWild's rules.
+     * band regions and the mesh redone on its result. The operations and the smoother follow
+     * TriWild's own rules (m_op_rules), as 3D's pass follows TetWild's.
      */
     bool optimize_construction_pass(const std::string& front_envelope);
     /// The front's tube eps while optimize_construction_pass() runs; 0 at every other time. As 3D.
@@ -1115,10 +1140,11 @@ public:
      * where that sum drops (smoothing_ring_energy()); every other vertex through the veto after
      * its solve (smooth_vertex_under_energy()). As in 3D.
      *
+     * The rules above are the loop's (m_op_rules Loop). In a remesh pass (m_op_rules TriWild)
+     * TriWild's own rules decide instead, and this energy is read only by the logs and frames,
+     * its AMIPS term alone. As in 3D.
+     *
      * WHERE 2D DIFFERS FROM 3D'S RULES, and why:
-     *   - No TetWild rules (3D's m_op_rules) and no TetWild pass (3D's m_tetwild_pass): 2D's
-     *     remesh passes (optimize_construction_pass(), the front in its tube) read this energy,
-     *     band term included.
      *   - BAND TERM THAT CANCELS (band_term_cancels()) is false for every operation but under
      *     "exact_swept", where every rule adds the band term's exact change instead (EXACT SWEPT
      *     CHANGE below), as in 3D.
@@ -1293,11 +1319,13 @@ public:
      * under "exact_swept" the ring's AMIPS terms plus the band term's exact change from the
      * position at the `stored` call (EXACT SWEPT CHANGE). The step takes the first projected
      * position where it is strictly below its value before the move. Read on the mesh as it is in
-     * both calls (tri_energy() reads the corners' positions). As 3D's (8c2416e117); 2D has no
-     * TetWild rules, so 3D's other branch does not exist here.
+     * both calls (tri_energy() reads the corners' positions). Under TriWild's rules (m_op_rules)
+     * the base's max over the ring. As 3D's (8c2416e117).
      */
     double smoothing_ring_energy(const std::vector<size_t>& ring, const bool stored) const override
     {
+        // TriWild's rules (m_op_rules): the base's max over the ring.
+        if (triwild_rules()) return TriOptimizerMesh::smoothing_ring_energy(ring, stored);
         double s = 0.;
         if (!swept_rule()) {
             for (const size_t fid : ring) s += tri_energy(fid);
@@ -2629,11 +2657,14 @@ public:
     /// ring's band faces (band_volume_energy_at(); through front_energy() for a front vertex the
     /// loop places) unless an input envelope holds vid on the input (vertex_is_held_on_input()),
     /// or, in the passes before the march, a repulsion vertex's term once per ring face that
-    /// carries it (repulsion_energy(), repulsion_cell_term()). As in 3D, where TetWild's rules
-    /// give null (2D has none, see tri_energy()).
+    /// carries it (repulsion_energy(), repulsion_cell_term()). Under TriWild's rules (m_op_rules)
+    /// none: null, so the engine's smoother minimises the raw sum of AMIPS over the ring. As in 3D.
     std::shared_ptr<polysolve::nonlinear::Problem> smoothing_extra_energy(
         const size_t vid) const override
     {
+        // TriWild's rules (m_op_rules): no extra energy, so the engine's smoother minimises the
+        // raw sum of AMIPS over the one-ring, as TriWild's does.
+        if (triwild_rules()) return nullptr;
         auto sum = std::make_shared<optimization::EnergySum>();
         sum->add_energy(amips3_energy(vid));
         // Before the march (repulsion_smoothing()) there is no front.
@@ -3002,23 +3033,33 @@ public:
     void log_refine_block_census(const std::string& when, double filter_energy) const;
 
     /**
-     * @brief Admits every collapse: switches off the engine's own AMIPS collapse rule (`q` the
-     * AMIPS of a reshaped face, `ring_max` that of v1's ring), so the energy decides in its place
-     * -- the sum of tri_energy() over the faces the collapse changes, before
-     * (collapse_before_vertex()) against after (collapse_edge_after()). The AMIPS bound cannot
-     * refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum falls. As
-     * 3D's loop rules; 2D has no TetWild rules (see tri_energy()).
+     * @brief In the loop (m_op_rules Loop) admits every collapse: switches off the engine's own
+     * AMIPS collapse rule (`q` the AMIPS of a reshaped face, `ring_max` that of v1's ring), so the
+     * energy decides in its place -- the sum of tri_energy() over the faces the collapse changes,
+     * before (collapse_before_vertex()) against after (collapse_edge_after()). The AMIPS bound
+     * cannot refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum
+     * falls. Under TriWild's rules (a remesh pass), the base's. As 3D's.
      */
-    bool collapse_quality_allowed(size_t, size_t, double, double) const override { return true; }
+    bool collapse_quality_allowed(size_t v1, size_t v2, double q, double ring_max) const override
+    {
+        // TriWild's rules (m_op_rules): the base's, q <= ring_max for a rounded v1.
+        return !triwild_rules() || TriOptimizerMesh::collapse_quality_allowed(v1, v2, q, ring_max);
+    }
 
     /**
-     * @brief Admits every swap: switches off the engine's own AMIPS swap rule (`after` the
-     * largest AMIPS over the two new faces, `before` that of the old ones), so the energy decides
-     * in its place, in swap_edge_after(). The AMIPS bound cannot refuse early, as for the
-     * collapse. A 2D swap never flips the offset boundary (the engine refuses every tracked edge),
-     * so `is_surface_flip` is always false. As 3D's loop rules.
+     * @brief In the loop (m_op_rules Loop) admits every swap: switches off the engine's own
+     * AMIPS swap rule (`after` the largest AMIPS over the two new faces, `before` that of the old
+     * ones), so the energy decides in its place, in swap_edge_after(). The AMIPS bound cannot
+     * refuse early, as for the collapse. Under TriWild's rules (a remesh pass), the base's. A 2D
+     * swap never flips the offset boundary (the engine refuses every tracked edge), so
+     * `is_surface_flip` is always false. As 3D's.
      */
-    bool swap_quality_allowed(double, double, bool) const override { return true; }
+    bool swap_quality_allowed(double after, double before, bool is_surface_flip) const override
+    {
+        // TriWild's rules (m_op_rules): the base's, after < before.
+        return !triwild_rules() ||
+               TriOptimizerMesh::swap_quality_allowed(after, before, is_surface_flip);
+    }
 
     mutable std::atomic<size_t> m_deg_split_created{0};
     size_t m_deg_prev_split_created = 0;
@@ -3060,10 +3101,13 @@ public:
     std::set<std::pair<long, long>> m_stuck_prev_cells;
     size_t m_stuck_calls = 0;
 
-    /// TriWild's bare collapse passes are off for the offset, as TetWild's are in 3D: with no
-    /// length gate the quality test alone demolishes the band, and the sizing field cannot refuse
-    /// a collapse.
-    bool optimization_bare_coarsen_passes() const override { return false; }
+    /// TriWild's bare coarsening passes (collapse + swap with no length gate, before the first
+    /// iteration of mesh_improvement() and after the last): on under TriWild's rules
+    /// (m_op_rules), so in every remesh pass, where the front is held in its tube; a front vertex
+    /// is still not removed by a pass with no length gate (collapse_before_vertex()). Off
+    /// otherwise: in the loop, with no length gate, the quality test alone demolishes the band,
+    /// and the sizing field cannot refuse a collapse. As 3D's.
+    bool optimization_bare_coarsen_passes() const override { return triwild_rules(); }
 
     /**
      * @brief Put the optimization's frames on the run's single debug timeline (see

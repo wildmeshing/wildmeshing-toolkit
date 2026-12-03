@@ -258,6 +258,8 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     // outside the two changes energy. Without the band term when it cancels (tri_energy(), BAND
     // TERM THAT CANCELS): both faces share one label, which the new faces keep. Last, so only a
     // flip every other test admitted pays for it. As in 3D (swap_before_interior()).
+    // TriWild's rules (m_op_rules): no sum rule, so no before-half.
+    if (triwild_rules()) return true;
     const std::vector<size_t> fids = {t.fid(*this), opp->fid(*this)};
     const bool band_cancels = band_term_cancels(fids);
     m_swap_band_cancels.local() = band_cancels;
@@ -372,13 +374,17 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
         ++m_repulsion_embed_refused;
         return false;
     }
-    // "exact_swept": the two sums, without the band term (band_term_cancels()), plus the band
-    // term's change (swap_swept_change()).
-    double after = tri_energy_sum(made, !m_swap_band_cancels.local());
-    if (swept_rule()) after += swap_swept_change(made);
-    if (!(after < m_swap_energy_before.local())) {
-        ++iter_cnt_swap_energy_reject; // a NaN refuses
-        return false;
+    // TriWild's rules (m_op_rules): the engine's max rule decided before this hook
+    // (swap_quality_allowed()); no sum rule. As 3D's.
+    if (!triwild_rules()) {
+        // "exact_swept": the two sums, without the band term (band_term_cancels()), plus the band
+        // term's change (swap_swept_change()).
+        double after = tri_energy_sum(made, !m_swap_band_cancels.local());
+        if (swept_rule()) after += swap_swept_change(made);
+        if (!(after < m_swap_energy_before.local())) {
+            ++iter_cnt_swap_energy_reject; // a NaN refuses
+            return false;
+        }
     }
     ++iter_cnt_swap;
     return true;
@@ -400,7 +406,9 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
     // which counts the collapse as done: a refusal after it would be counted as a collapse and
     // then rolled back. The 3D twin applies the rule in collapse_after_connectivity(), an engine
     // hook 2D does not have; a refusal here returns false and the engine rolls the collapse back.
-    {
+    // Not under TriWild's rules (m_op_rules), where the engine's collapse_quality_allowed()
+    // decides. As 3D's.
+    if (!triwild_rules()) {
         const CollapseVolume& cv = m_collapse_volume.local();
         double after = 0.;
         for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
@@ -467,8 +475,9 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
 bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
 {
     // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
-    // the faces the collapse changes, and v2's other faces, which it does not. As in 3D.
-    {
+    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
+    if (!triwild_rules()) {
         std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
         CollapseVolume& cv = m_collapse_volume.local();
         // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
@@ -862,7 +871,9 @@ polysolve::nonlinear::Solver& TopoOffsetTriMesh::smoothing_solver()
             1,
             opt_logger());
     }
-    solver->stop_criteria().relGradNorm = kSmoothRelGradNormTol;
+    // TriWild's rules (m_op_rules): the engine's own criterion, basic_nonlinear_solver_params'
+    // rel_grad_norm_tol 0. As 3D's.
+    solver->stop_criteria().relGradNorm = triwild_rules() ? 0. : kSmoothRelGradNormTol;
     return *solver;
 }
 
@@ -1060,13 +1071,19 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // The repulsion passes before the march (repulsion_smoothing()); false at every other time.
     if (is_repulsion_vertex(vid)) return smooth_repulsion_vertex(t);
 
+    // TriWild's rules (m_op_rules): TriWild's own smoother, every vertex -- the raw sum of AMIPS
+    // over the ring (smoothing_extra_energy() gives none), its quality veto on the ring's max, a
+    // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
+    // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
+    if (triwild_rules()) return TriOptimizerMesh::smooth_after(t);
+
     // Every vertex, front or not, goes through the shared smoother -- same solver, line search and
     // accept tests -- with the offset's options: its objective is its part of the energy
     // (smoothing_extra_energy), and the veto is on tri_energy() instead of AMIPS, since a front
     // vertex must be able to worsen its ring's shape on the way to the level set but not the
-    // energy, which charges both (see smooth_vertex_under_energy()). In a remesh pass a front
-    // vertex is either refused by smooth_before() (frozen) or, in its tube (m_final_front_tube),
-    // smoothed below like a vertex held on a region boundary. As in 3D.
+    // energy, which charges both (see smooth_vertex_under_energy()). A remesh pass (TriWild's
+    // rules) took the line above; a frozen front (m_freeze_front without m_final_front_tube) is
+    // refused by smooth_before().
     if (ve.m_is_on_offset && !m_final_front_tube) {
         // THE CROSSING STEP, 3D's smooth_after() one dimension down: a vertex on the front and on a
         // held curve B -- a crossing of the front with it -- belongs where B meets the level set,
@@ -2810,11 +2827,13 @@ double TopoOffsetTriMesh::edge_offset_term(const size_t a, const size_t b) const
 
 double TopoOffsetTriMesh::tri_energy(const size_t fid, const bool band_term) const
 {
-    // See the declaration. get_quality() is the base's: AMIPS2D or MAX_ENERGY.
+    // See the declaration. get_quality() is the base's: AMIPS2D or MAX_ENERGY. Under TriWild's
+    // rules (a remesh pass) a face's energy is its AMIPS term alone; there only the logs and
+    // frames read it. As 3D's tet_energy() in a TetWild pass.
     return cell_energy(
         oriented_tri_vids(fid),
         get_quality(fid),
-        band_term && face_is_offset_band(fid));
+        band_term && !triwild_rules() && face_is_offset_band(fid));
 }
 
 double TopoOffsetTriMesh::tri_energy_sum(const std::vector<size_t>& fids, const bool band_term)
@@ -4265,8 +4284,8 @@ bool TopoOffsetTriMesh::optimize_construction_pass(const std::string& front_enve
 {
     // See the declaration and the spec doc (remesh_pass_before_growth, remesh_pass_after_growth).
     // 3D's optimize_construction_pass() line for line, but for what 2D's structure changes: the
-    // pass is mesh_improvement() with the front in its tube (no TetWild rules to switch to), and
-    // 2D has no vertex order to redo.
+    // pass is mesh_improvement() with the front in its tube under TriWild's rules (m_op_rules;
+    // 3D's tetwild_pass()), and 2D has no vertex order to redo.
     const auto t0 = std::chrono::steady_clock::now();
     // The sizing field at 1 everywhere. Nothing before this pass lowers it (the march's splits
     // carry it, at 1), so a vertex that needs resetting here is unexpected: counted and warned.
@@ -4307,9 +4326,9 @@ bool TopoOffsetTriMesh::optimize_construction_pass(const std::string& front_enve
     }
     logger().info(
         "======== [optimize construction] TriWild on the mesh as constructed, from the sizing "
-        "field at 1, under the loop's energy, every tracked curve held (the offset boundary to "
-        "eps {:.6g}, {} {:.6g}; the rest in their tubes): max AMIPS {:.6g}, stop_energy {} | #V "
-        "{}, #F {} ========",
+        "field at 1, under TriWild's own rules (raw AMIPS sum, max-AMIPS guards; no band term), "
+        "every tracked curve held (the offset boundary to eps {:.6g}, {} {:.6g}; the rest in "
+        "their tubes): max AMIPS {:.6g}, stop_energy {} | #V {}, #F {} ========",
         m_construction_envelope_eps > 0. ? m_construction_envelope_eps
                                          : m_offset_params.offset_envelope,
         front_envelope == "front_conv"      ? "front_conv; the traced distance"
@@ -4320,15 +4339,20 @@ bool TopoOffsetTriMesh::optimize_construction_pass(const std::string& front_enve
         m_params.stop_energy,
         get_vertices().size(),
         get_faces().size());
-    // The band regions the pass's energy reads (tri_energy(), through potential_for()), derived
-    // on the mesh as it is: 3D's pass reads no band term, 2D's has no TetWild rules to switch to.
+    // The band regions the start line's energy reads (log_energy_step(), tri_energy(), through
+    // potential_for()), derived on the mesh as it is; the pass's rules read none.
     assign_band_regions();
     log_energy_step(0, "start");
     m_round = 0;
     rebuild_offset_envelope();
     m_freeze_front = true;
     m_final_front_tube = true;
+    // TriWild's own rules for the operations and the smoother (m_op_rules), as 3D's
+    // tetwild_pass().
+    const OpRules rules_was = m_op_rules;
+    m_op_rules = OpRules::TriWild;
     mesh_improvement(std::max(1, m_offset_params.max_iterations));
+    m_op_rules = rules_was;
     m_final_front_tube = false;
     m_freeze_front = false;
     const double amips1 = std::get<0>(optimization_quality_stats());
@@ -6859,8 +6883,8 @@ bool TopoOffsetTriMesh::optimize_offset_loop()
         }
     };
     // The exit test at entry (Uday 2026-11-23), as in 3D (see there for why): before any of the
-    // loop's work, the test every turn ends with, reported as turn 0 (2D
-    // has no TetWild pass before the loop). A mesh that passes it leaves by the exit path of a
+    // loop's work, the test every turn ends with, reported as turn 0 (after the remesh pass after
+    // growth, when it ran, as in 3D). A mesh that passes it leaves by the exit path of a
     // turn that passed. The settle test sees a turn of length zero (dE = 0, settled); nothing is
     // halved, so a mesh that fails the test runs the loop exactly as without it (the test changes
     // nothing: energy_criterion() writes only its own locals, count_folds() and offset_energy()

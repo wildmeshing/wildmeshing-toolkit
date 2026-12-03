@@ -8910,6 +8910,7 @@ TEST_CASE("remesh-pass-widths-2d", "[offset][2d]")
         CHECK(mesh->m_construction_envelope_eps == 0.);
         CHECK_FALSE(mesh->m_freeze_front);
         CHECK_FALSE(mesh->m_final_front_tube);
+        CHECK(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
         double worst = 0.;
         for (const auto& e : mesh->offset_surface_edges()) {
             for (const size_t v : e) {
@@ -8941,6 +8942,87 @@ TEST_CASE("remesh-pass-widths-2d", "[offset][2d]")
             after.push_back(mesh->m_vertex_attribute[v.vid(*mesh)].m_posf);
         CHECK(after == before);
     }
+}
+
+TEST_CASE("op-rules-switch-2d", "[offset][2d]")
+{
+    // The 2D twin of op-rules-switch. m_op_rules: in the loop the engine's AMIPS rules admit
+    // everything and the smoother gets the component's energy; under TriWild's rules (every
+    // remesh pass) the base's own: for a collapse q <= stop_energy or q <= ring_max, for a swap
+    // after < before, no extra energy (the raw AMIPS sum), the base's ring measure, the bare
+    // coarsening passes, a face's energy its AMIPS term alone. A remesh pass runs under them:
+    // optimize_construction_pass() counts no energy-rule refusal and puts the loop's rules back;
+    // the same pass body under the loop's rules counts some (so the check can tell the two
+    // apart). The settle fixture at 0.3.
+    Parameters param = settle_params_2d(0.3);
+    auto mesh = settle_grid_2d(param);
+    size_t vid = size_t(-1), band_fid = size_t(-1);
+    for (const auto& v : mesh->get_vertices()) {
+        if (mesh->m_vertex_attribute[v.vid(*mesh)].m_is_rounded) {
+            vid = v.vid(*mesh);
+            break;
+        }
+    }
+    for (const auto& f : mesh->get_faces()) {
+        const size_t fid = f.fid(*mesh);
+        if (mesh->face_is_offset_band(fid) &&
+            mesh->tri_energy(fid) != mesh->tri_energy(fid, false)) {
+            band_fid = fid;
+            break;
+        }
+    }
+    REQUIRE(vid != size_t(-1));
+    REQUIRE(band_fid != size_t(-1));
+    const std::vector<size_t> ring = mesh->get_one_ring_fids_for_vertex(vid);
+    const double stop = mesh->m_params.stop_energy;
+
+    REQUIRE(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
+    CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, stop));
+    CHECK(mesh->swap_quality_allowed(2., 1., false));
+    CHECK(mesh->smoothing_extra_energy(vid) != nullptr);
+    CHECK_FALSE(mesh->optimization_bare_coarsen_passes());
+
+    mesh->m_op_rules = TopoOffsetTriMesh::OpRules::TriWild;
+    CHECK_FALSE(mesh->collapse_quality_allowed(vid, vid, 2. * stop, stop));
+    CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, 3. * stop));
+    CHECK(mesh->collapse_quality_allowed(vid, vid, stop, 0.));
+    CHECK_FALSE(mesh->swap_quality_allowed(2., 1., false));
+    CHECK_FALSE(mesh->swap_quality_allowed(1., 1., false));
+    CHECK(mesh->swap_quality_allowed(1., 2., false));
+    CHECK(mesh->smoothing_extra_energy(vid) == nullptr);
+    CHECK(mesh->optimization_bare_coarsen_passes());
+    CHECK(
+        mesh->smoothing_ring_energy(ring, true) ==
+        mesh->TriOptimizerMesh::smoothing_ring_energy(ring, true));
+    CHECK(mesh->tri_energy(band_fid) == mesh->tri_energy(band_fid, false));
+    mesh->m_op_rules = TopoOffsetTriMesh::OpRules::Loop;
+
+    mesh->m_offset_params.max_iterations = 3;
+    mesh->m_params.stop_energy = 2.01;
+    const int collapse0 = mesh->iter_cnt_collapse_energy_reject.load();
+    const int swap0 = mesh->iter_cnt_swap_energy_reject.load();
+    REQUIRE(mesh->optimize_construction_pass("front_conv"));
+    CHECK(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
+    CHECK(mesh->iter_cnt_collapse_energy_reject.load() == collapse0);
+    CHECK(mesh->iter_cnt_swap_energy_reject.load() == swap0);
+
+    // The pass's body on a fresh fixture under the loop's rules.
+    auto loop = settle_grid_2d(param);
+    loop->m_params.stop_energy = 2.01;
+    const int loop_collapse0 = loop->iter_cnt_collapse_energy_reject.load();
+    const int loop_swap0 = loop->iter_cnt_swap_energy_reject.load();
+    loop->m_construction_envelope_eps = loop->m_offset_params.front_conv;
+    loop->rebuild_offset_envelope();
+    loop->m_freeze_front = true;
+    loop->m_final_front_tube = true;
+    loop->mesh_improvement(3);
+    loop->m_final_front_tube = false;
+    loop->m_freeze_front = false;
+    loop->m_construction_envelope_eps = 0.;
+    CHECK(
+        loop->iter_cnt_collapse_energy_reject.load() - loop_collapse0 +
+            loop->iter_cnt_swap_energy_reject.load() - loop_swap0 >
+        0);
 }
 
 TEST_CASE("remesh-pass-before-growth-2d", "[offset][2d]")
