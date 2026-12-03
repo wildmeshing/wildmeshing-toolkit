@@ -929,40 +929,66 @@ void TopoOffsetTetMesh::close_labels(const std::vector<size_t>& tids)
     // Several entries: a complex vertex an operation has just made (on a complex edge or face)
     // carries no entry yet (VertexExtra::offset -1), and band_cell_entry() and the boundary test
     // above read it. Its neighbours along the complex's edges say which entries it can be on:
-    // one, and it is that one's; several (it is beside the boundary two In entries share), and
-    // it is on each In entry whose selection, as captured, holds one of its cells (winding
-    // number at the cell's centroid; band_cell_entry() would read the vertex itself) -- shared
-    // (m_shared_vertex_entries) if two or more. MEASURED before (two In boxes sharing a face):
-    // a vertex made on the rim of the shared face, its neighbours on both boxes' outer faces,
-    // took the first box alone, and the second box's band cells there then read as the first's.
+    // one, and it is that one's; one that every neighbour is on (it is on that entry's edge or
+    // face beside a vertex entries share, a rod's or a shell's beside the rod's attachment), and
+    // it is that one's; else (it is on the boundary entries share) it is on each Out or Both
+    // entry its neighbours are on, and on each In one whose selection, as captured, holds one of
+    // its cells (winding number at the cell's centroid; band_cell_entry() would read the vertex
+    // itself) -- shared (m_shared_vertex_entries) if two or more. MEASURED before (two In boxes
+    // sharing a face): a vertex made on the rim of the shared face, its neighbours on both boxes'
+    // outer faces, took the first box alone, and the second box's band cells there then read as
+    // the first's.
     if (m_offset_params.offsets.size() > 1) {
         for (const size_t tid : tids) {
             for (const size_t v : oriented_tet_vids(tid)) {
                 VertexExtra& x = m_vertex_extra[v];
                 if (x.label != 1 || x.offset >= 0 || m_shared_vertex_entries.count(v)) continue;
-                std::set<size_t> around;
+                std::set<size_t> around, common;
+                bool first = true;
                 for (const size_t u : get_one_ring_vids_for_vertex(v)) {
                     const VertexExtra& y = m_vertex_extra[u];
                     if (y.label != 1) continue;
                     if (m_edge_attribute[tuple_from_edge({{v, u}}).eid(*this)].label != 1) continue;
+                    std::set<size_t> of_u;
                     const auto it = m_shared_vertex_entries.find(u);
                     if (it != m_shared_vertex_entries.end()) {
-                        around.insert(it->second.begin(), it->second.end());
+                        of_u.insert(it->second.begin(), it->second.end());
                     } else if (y.offset >= 0) {
-                        around.insert(size_t(y.offset));
+                        of_u.insert(size_t(y.offset));
+                    } else {
+                        continue;
+                    }
+                    around.insert(of_u.begin(), of_u.end());
+                    if (first) {
+                        common = of_u;
+                        first = false;
+                    } else {
+                        std::set<size_t> both;
+                        std::set_intersection(
+                            common.begin(),
+                            common.end(),
+                            of_u.begin(),
+                            of_u.end(),
+                            std::inserter(both, both.begin()));
+                        common = std::move(both);
                     }
                 }
                 if (around.empty()) continue;
-                if (around.size() == 1) {
-                    x.offset = int(*around.begin());
+                if (around.size() == 1 || common.size() == 1) {
+                    x.offset = int(*(around.size() == 1 ? around : common).begin());
                     continue;
                 }
+                const std::set<size_t>& candidates = common.empty() ? around : common;
                 std::set<size_t> on;
+                for (const size_t k : candidates) {
+                    if (m_offset_params.direction(k) != Parameters::Offset::Direction::In)
+                        on.insert(k);
+                }
                 for (const size_t t : get_one_ring_tids_for_vertex(v)) {
                     Vector3d c = Vector3d::Zero();
                     for (const size_t u : oriented_tet_vids(t))
                         c += m_vertex_attribute[u].m_posf / 4.;
-                    for (const size_t k : around) {
+                    for (const size_t k : candidates) {
                         if (k >= m_offset_queries.size()) continue;
                         if (m_offset_params.direction(k) != Parameters::Offset::Direction::In)
                             continue;
@@ -972,7 +998,7 @@ void TopoOffsetTetMesh::close_labels(const std::vector<size_t>& tids)
                             on.insert(k);
                     }
                 }
-                if (on.empty()) on.insert(*around.begin());
+                if (on.empty()) on.insert(*candidates.begin());
                 x.offset = int(*on.begin());
                 if (on.size() >= 2) m_shared_vertex_entries[v] = {on.begin(), on.end()};
             }

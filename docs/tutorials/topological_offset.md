@@ -106,8 +106,9 @@ The input on the left, the result on the right: drag to rotate, scroll to zoom; 
 `{"selection": ..., "output_tags": [...], "target_distance": ...}`; only `selection` is
 required. The runs on this page have one entry. Several entries are independent offsets, each
 with its own band, output tags and distance, built in one march; two selections may share no
-cell, and touch only if both grow inward, each band into its own selection. The other options
-are set once for the run.
+cell, and may touch on their boundaries (a rod welded to a shell): no band enters another
+entry's cells, and where two bands meet each place takes the entry whose level set holds it
+most deeply. The other options are set once for the run.
 
 ### Which side: `selection`, `direction`
 

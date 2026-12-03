@@ -283,16 +283,45 @@ public:
         return true;
     }
     /// The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's,
-    /// or, where v_in is on the boundaries of several In entries that touch
-    /// (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is).
+    /// or, where v_in is on the boundaries of several entries that touch
+    /// (m_shared_vertex_entries), the one whose selection's cells hold v_out (an In entry, or a
+    /// Both entry's inward side: no band enters another entry's cells); v_out in none of them,
+    /// in open space, the Out or Both entry whose level set reaches furthest along the edge --
+    /// d_k(v_out) / target_k least, the rule band cells take (cell_piece()). The first if none.
     size_t edge_entry(const size_t v_in, const size_t v_out) const
     {
         const auto it = m_shared_vertex_entries.find(v_in);
         if (it == m_shared_vertex_entries.end()) return offset_of(v_in);
         for (const size_t k : it->second) {
-            if (vertex_in_selection(k, v_out)) return k;
+            if (k < m_offset_has_cells.size() && m_offset_has_cells[k] &&
+                vertex_in_selection(k, v_out))
+                return k;
         }
-        return it->second.front();
+        size_t best = it->second.front();
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const size_t k : it->second) {
+            if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) continue;
+            const double s =
+                offset_distance(k, m_vertex_attribute[v_out].m_posf) / offset_target(k);
+            if (s < best_s) {
+                best_s = s;
+                best = k;
+            }
+        }
+        return best;
+    }
+    /// The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both
+    /// ends are shared (m_shared_vertex_entries), the first entry both are on.
+    size_t complex_edge_entry(const size_t u, const size_t v) const
+    {
+        const auto iu = m_shared_vertex_entries.find(u);
+        if (iu == m_shared_vertex_entries.end()) return offset_of(u);
+        const auto iv = m_shared_vertex_entries.find(v);
+        if (iv == m_shared_vertex_entries.end()) return offset_of(v);
+        for (const size_t k : iu->second) {
+            if (std::find(iv->second.begin(), iv->second.end(), k) != iv->second.end()) return k;
+        }
+        return offset_of(u);
     }
     /// Whether the edge from a complex vertex v_in (label != 0) to v_out (label 0) leads to the side
     /// of its entry's direction (edge_entry()): always but for In, where v_out must be inside the
@@ -303,13 +332,17 @@ public:
         if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) return true;
         return vertex_in_selection(k, v_out);
     }
-    /// Per complex vertex on the boundaries of several entries (In entries that touch: their
+    /// Per complex vertex on the boundaries of several entries (entries that touch: their
     /// selections share it), those entries, ascending; VertexExtra::offset holds the first.
     /// label_input_complex().
     std::map<size_t, std::vector<size_t>> m_shared_vertex_entries;
-    /// Per In entry, its complex (the selection's boundary) by vertex ids, as label_input_complex()
-    /// labels it: what init_input_complex_bvh() extracts for that entry alone when entries touch,
-    /// a face they share once for each. Empty for other entries.
+    /// Two entries touch and not both are In: their bands can meet off the complex, and
+    /// assign_band_regions() and place_piece() read each place's entry by the level sets.
+    bool m_open_touch = false;
+    /// Per entry, its complex by vertex ids, as label_input_complex() labels it, but for the
+    /// closure of its own cells: what init_input_complex_bvh() extracts for that entry alone where
+    /// entries touch (an In entry's boundary, a sheet, a curve, points), a face two entries share
+    /// once for each.
     struct EntryComplex
     {
         std::set<std::array<size_t, 3>> faces;
@@ -318,10 +351,11 @@ public:
     };
     std::vector<EntryComplex> m_entry_complex;
     /// The entry of a band cell (label 2): its complex vertex's (VertexExtra::offset), or, at a
-    /// vertex several In entries share, the one whose selection holds the cell -- by its tags
+    /// vertex several entries share, the In one whose selection holds the cell -- by its tags
     /// before set_offset_tet_tags() overwrites them; after it, by the output tags it wrote
     /// (m_band_tags_entry), else by the winding number of the selection as captured
-    /// (m_offset_queries). 0 with one entry.
+    /// (m_offset_queries) -- and else the Out or Both one whose level set holds its centroid most
+    /// deeply, (d - target) / target least. 0 with one entry.
     size_t band_cell_entry(size_t tid) const;
     /// After set_offset_tet_tags(): each band cell's tag set as it wrote it (its entry's output
     /// tags), to that entry, for the tag sets exactly one entry writes. The operations carry the
@@ -3931,7 +3965,8 @@ public:
     /// vertices carrying its index (VertexExtra::offset). An entry's complex is its selection S
     /// (label_offset()) for Out, and S's boundary (boundary_of_labels()) for In and Both. Drops an
     /// In entry whose S has no cells, with a warning; then refuses two selections that share a
-    /// cell, or share a vertex unless both are In (m_shared_vertex_entries, m_entry_complex).
+    /// cell, or a vertex inside an In or Both selection; entries that share a vertex touch
+    /// (m_shared_vertex_entries, m_entry_complex, m_open_touch).
     void label_input_complex();
     /// Label entry k's selection alone (label 1) on cleared labels: the closure of the simplices
     /// its expression holds for, each simplex read with its own tags and those of the simplices
