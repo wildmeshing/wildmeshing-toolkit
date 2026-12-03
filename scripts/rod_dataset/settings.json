@@ -36,6 +36,7 @@
     "offset_field": "euclidean",
     "construction_mode": "per_edge_target",
     "optimize_offset": false,
+    "label_growth": false,
     "save_offset_correspondence": true,
     "repulsion_smoothing_passes": 0,
     "repulsion_rounds": 0,

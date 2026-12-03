@@ -314,7 +314,8 @@ counted before and after the construction, and a change stops the run
   above 0 the optimization's result changes slightly from run to run (the tet counts above);
   0 runs sequentially.
 - **For prismatic meshes**, [`save_offset_correspondence`](../reference/topological_offset.md#save_offset_correspondence)
-  records which input vertex each marched vertex came from; it needs `optimize_offset` false.
+  records which input vertex each marched vertex came from; it needs `optimize_offset` and
+  `label_growth` false.
 
 ## See also
 

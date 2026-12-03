@@ -2437,6 +2437,16 @@ void TopoOffsetTriMesh::marching_tris()
                 d_max[k],
                 n_marched[k],
                 target);
+        } else if (mode == "per_edge_target") {
+            // Each edge traced to the target; one without a root on it is split at its midpoint
+            // (marching_split_edge_before()). As in 3D.
+            logger().info(
+                "\t[construction] {}per_edge_target: tracing each edge to target_distance {}; "
+                "maximum common marchable distance {}; only edges without a root fall back "
+                "to their own midpoint",
+                at,
+                target,
+                d_max[k]);
         } else if (mode == "max_marchable_fallback" && d_max[k] > 0.) {
             m_construction_distances[k] = 0.5 * d_max[k];
             logger().info(

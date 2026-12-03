@@ -896,7 +896,13 @@ void TopoOffsetTetMesh::edge_label_assign(
             std::array<size_t, 2> key{{e.vid(*this), switch_vertex(e).vid(*this)}};
             std::sort(key.begin(), key.end());
             const auto it = captured.find(key);
-            m_edge_attribute[e.eid(*this)].label = it != captured.end() ? it->second : 0;
+            if (it != captured.end()) {
+                m_edge_attribute[e.eid(*this)].label = it->second;
+            } else {
+                // a brand-new edge (a swap's) on a possibly recycled slot: the whole record, as
+                // the splits' new edges
+                m_edge_attribute[e.eid(*this)] = EdgeAttributes();
+            }
         }
     }
 }
@@ -1134,7 +1140,9 @@ bool TopoOffsetTetMesh::split_after_cells(
             if (a == v_id || b == v_id) {
                 const size_t u = a == v_id ? b : a;
                 if (u != v1_id && u != v2_id) {
-                    m_edge_attribute[e.eid(*this)].label = 0;
+                    // a brand-new edge on a possibly recycled slot: the whole record, as the face
+                    // and tet splits' new interior edges and 2D's new edges
+                    m_edge_attribute[e.eid(*this)] = EdgeAttributes();
                     continue;
                 }
                 key = split_key;

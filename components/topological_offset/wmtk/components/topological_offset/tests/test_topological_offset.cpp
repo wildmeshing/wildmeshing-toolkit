@@ -722,6 +722,7 @@ TEST_CASE("curve-offset-after-simplicial-face-split", "[offset][3d][split_op]")
         {"optimize_offset", false},
         {"repulsion_smoothing_passes", 0},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 1}};
     ComponentResult result;
     REQUIRE_NOTHROW(
@@ -3157,6 +3158,7 @@ nlohmann::json correspondence_json()
              {{{"selection", "tag_0"}, {"output_tags", {"offset"}}, {"target_distance", 0.2}}})},
         {"optimize_offset", false},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 0}};
 }
 
@@ -3376,6 +3378,12 @@ TEST_CASE("save-offset-correspondence-3d", "[offset][3d][correspondence]")
     REQUIRE_THROWS_WITH(
         components::topological_offset::topological_offset(j),
         Catch::Matchers::ContainsSubstring("save_offset_correspondence requires"));
+    // Nor label growth, whose vertices carry none (2026-12-03).
+    j["optimize_offset"] = false;
+    j["label_growth"] = true;
+    REQUIRE_THROWS_WITH(
+        components::topological_offset::topological_offset(j),
+        Catch::Matchers::ContainsSubstring("requires label_growth false"));
 }
 
 namespace {
@@ -3473,6 +3481,7 @@ MeshData offset_sheet(
                      {{{"selection", sheet}, {"output_tags", {band}}, {"target_distance", 0.1}}})},
                 {"optimize_offset", false},
                 {"save_offset_correspondence", true},
+                {"label_growth", false}, // its vertices carry no correspondence
                 {"protected_tags", protect},
                 {"num_threads", 1}},
                {{"m", m}})
@@ -9635,6 +9644,7 @@ MeshData offset_curve_2d(const MeshData& m, const std::string& curve, const std:
                      {{{"selection", curve}, {"output_tags", {band}}, {"target_distance", 0.1}}})},
                 {"optimize_offset", false},
                 {"save_offset_correspondence", true},
+                {"label_growth", false}, // its vertices carry no correspondence
                 {"num_threads", 1}},
                {{"m", m}})
         .first.at("mesh");
@@ -11114,6 +11124,7 @@ TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
                {"target_distance", 0.05}}})},
         {"optimize_offset", false},
         {"save_offset_correspondence", true},
+        {"label_growth", false}, // its vertices carry no correspondence
         {"num_threads", 1}};
     ComponentResult result;
     REQUIRE_NOTHROW(result = components::topological_offset::topological_offset(j, {{"m", m}}));
@@ -13283,6 +13294,40 @@ TEST_CASE("offset-direction-permissible-pairs-2d", "[offset][2d]")
         if (da == "in") in_front("a", "a_band", ba);
         if (db == "in") in_front("b", "b_band", bb);
     }
+}
+
+TEST_CASE("per-edge-target-2d", "[offset][2d]")
+{
+    // construction_mode per_edge_target in 2D (2026-12-03; 3D only until then): every marched edge
+    // traced to the target, an edge with no root on it split at its midpoint. The square a at 0.3:
+    // its marched edges ending 0.25 from it have no root and are split at their midpoints, 0.125
+    // from it; the diagonals out of its corners end about 0.354 from it and are traced to 0.3.
+    // The default traces every edge to half of 0.25.
+    const Box2d a = {{1, 2, 1, 2}};
+    const auto mesh = run_offsets_2d(
+        box_grid_2d({{"a", a}}),
+        {{"offsets", nlohmann::json::array({offset_entry_2d("a", 0.3)})},
+         {"construction_mode", "per_edge_target"},
+         {"label_growth", false}},
+        false);
+    std::set<std::array<double, 2>> ambient, front;
+    for (const FaceCorners2d& c : faces_tagged_2d(*mesh, "ambient"))
+        ambient.insert(c.begin(), c.end());
+    for (const FaceCorners2d& c : faces_tagged_2d(*mesh, "a_band"))
+        for (const auto& q : c)
+            if (ambient.count(q)) front.insert(q);
+    size_t on_target = 0, midpoints = 0;
+    for (const auto& q : front) {
+        const double d = box_distance_2d(Vector2d(q[0], q[1]), a);
+        if (d == 0.) continue; // on the input
+        INFO("front corner " << q[0] << " " << q[1] << ", distance " << d);
+        const bool traced = std::abs(d - 0.3) <= 0.0101 * 0.3;
+        CHECK((traced || std::abs(d - 0.125) <= 1e-9));
+        on_target += traced;
+        midpoints += !traced;
+    }
+    CHECK(on_target > 0);
+    CHECK(midpoints > 0);
 }
 
 TEST_CASE("offset-direction-in-optimized-2d", "[offset][2d]")

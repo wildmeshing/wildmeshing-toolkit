@@ -306,7 +306,7 @@ class MemoryIO(unittest.TestCase):
         meshes, _ = self.run_memory(
             "topological_offset", dict(input="mesh", envelope="envelope",
                                        offsets=[{"selection": "tag_0", "output_tags": ["offset"]}],
-                                       optimize_offset=False,
+                                       optimize_offset=False, label_growth=False,
                                        save_offset_correspondence=True, check_manifoldness=False,
                                        num_threads=1), meshes)
         self.run_memory("prismatic_mesh", dict(input="mesh", iterations=0), meshes)
