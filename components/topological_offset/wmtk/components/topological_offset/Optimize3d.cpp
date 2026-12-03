@@ -4725,6 +4725,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     size_t n_front_edges = 0, n_edge_over = 0, n_edge_floor = 0;
     size_t n_off_faces = 0, n_off_centroid = 0;
     double max_edge = 0., max_face = 0.;
+    size_t n_turned = 0, n_turned_floor = 0;
     std::vector<std::array<size_t, 2>> to_split;
     if (settled) {
         // Per front face f, how far a point of f lies from the level set: inside_f = delta - min
@@ -4964,6 +4965,38 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
                 if (at_floor) ++n_floor;
             }
         }
+        // The turned mark (2026-12-02), on a turn whose exit test passes (settled, nothing marked,
+        // no gap over): the corners of every offset face turned from the field, fold_test()'s
+        // face half (fold_face_turned()), over the faces count_folds() reads (live, not on the
+        // domain boundary). Such a turn goes on only when EXPERIMENTAL_exit_no_folds holds it for
+        // a fold, and every fold has a turned face, so the loop acts on a fold instead of waiting
+        // on it; the distance tests cannot see one whose points all lie within the bar (a face
+        // narrower than about 2 front_conv / sin(foldover_angle) can turn freely inside it).
+        // Refines only: it neither counts as marked nor holds the exit. MEASURED (p70565 piece13
+        // inward at 0.5 delta_1, 10%, 8 threads, sizing_collapse_min off, 18772b8a57): without it
+        // one fold held the exit from turn 8 to the 30-turn cap with 0 marked every turn; its
+        // turned face was a sliver 2.5 front_conv wide across a crease of the level set, 57
+        // degrees from the field. Why only then: on every settled turn (05d81924de, the same
+        // case, 10 runs per build, none held by a fold) it refined 10-70 transient turned faces a
+        // turn, for 8-15% more tets, and several-offsets-growth took 713 s against 153 s.
+        if (n_marked == 0 && n_gap_over == 0) {
+            for (const Tuple& t : get_faces()) {
+                if (!face_is_offset_surface_live(t) || !t.switch_tetrahedron(*this)) continue;
+                const std::array<size_t, 3> f = get_face_vids(t);
+                if (!fold_face_turned(
+                        front_face_field_angle(f[0], f[1], f[2]),
+                        m_offset_params.foldover_angle)) {
+                    continue;
+                }
+                ++n_turned;
+                bool at_floor = true;
+                for (const size_t v : f) {
+                    corners.push_back(v);
+                    at_floor = at_floor && m_vertex_attribute[v].m_sizing_scalar <= s_floor;
+                }
+                if (at_floor) ++n_turned_floor;
+            }
+        }
         if (refine_now && !corners.empty()) n_halved = refine_front_by_halving(corners);
         if (refine_now) m_settle_split_edges = to_split;
     }
@@ -5043,6 +5076,17 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             n_front_edges,
             max_edge,
             n_edge_floor);
+    }
+    if (settled && n_marked == 0 && n_gap_over == 0) {
+        logger().info(
+            "\t[settle turned] turn {}: the exit test passes; {} offset faces turned from the field "
+            "(more than foldover_angle {} degrees from it at the centroid, or not measurable), "
+            "their corners refined, {} with every corner at the sizing floor; they do not hold the "
+            "exit, and the refinement acts only if a fold holds it",
+            turn,
+            n_turned,
+            m_offset_params.foldover_angle,
+            n_turned_floor);
     }
     // The listed edges do not hold the exit, which stays the vertex test: they are split only if
     // the run goes on (the next turn), and a run that exits leaves them unsplit.
@@ -9755,7 +9799,9 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                     m_offset_params.foldover_angle,
                     fc.ridge_max_angle);
             }
-            if (m_offset_params.exit_no_folds && fc.folds > 0) resolved = false;
+            const bool held = resolved && m_offset_params.exit_no_folds && fc.folds > 0;
+            m_exit_held_by_folds = held ? fc.folds : 0;
+            if (held) resolved = false;
         }
         return resolved;
     };
@@ -11454,6 +11500,8 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     bool front_ok = false;
     std::string floor_fact; // quoted again by throw_on_nonconvergence below
     std::string quality; // and so is this
+    // "resolved" or "NOT resolved", naming the folds that held the exit (m_exit_held_by_folds)
+    std::string front_state;
     // The quality half of the verdict is judged only once the front is resolved: the loop sets
     // m_quality_* at convergence or after the final pass. A run that ends with the front
     // unresolved never judged it, and printing the defaults read "final quality ok: max AMIPS 0"
@@ -11483,6 +11531,13 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
         // fact (about refinable sets that do not act) are diagnostics.
         const bool settle = m_offset_params.settle_refinement;
         front_ok = settle ? m_energy_verdict.has_value() : ec.converged();
+        front_state = front_ok ? std::string("resolved")
+                      : m_exit_held_by_folds > 0
+                          ? fmt::format(
+                                "NOT resolved (held by {} fold(s): the exit test passed at "
+                                "the last turn, EXPERIMENTAL_exit_no_folds)",
+                                m_exit_held_by_folds)
+                          : std::string("NOT resolved");
         m_converged = front_ok && m_quality_converged;
         floor_fact = settle ? std::string() : ec.sizing_floor_fact();
         quality = quality_fact(front_ok);
@@ -11491,7 +11546,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
                 "no front face more than front_conv from the level set); the measures on the next "
                 "line are diagnostics",
-                front_ok ? "resolved" : "NOT resolved");
+                front_state);
         }
         if (ec.ring_exit) {
             // front_measure "vertex_ring": the ring measure is what was tested; the face and
@@ -11508,7 +11563,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 m_converged ? "Converged" : "Optimization did not converge",
                 m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
                                  : "",
-                front_ok ? "resolved" : "NOT resolved",
+                front_state,
                 ec.ring_name(),
                 ec.n_rings,
                 ec.max_ring,
@@ -11540,7 +11595,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 m_converged ? "Converged" : "Optimization did not converge",
                 m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
                                  : "",
-                front_ok ? "resolved" : "NOT resolved",
+                front_state,
                 ec.n_faces,
                 ec.max_face,
                 ec.avg_face(),
@@ -11597,7 +11652,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
             "Optimization did not converge and throw_on_nonconvergence is set: front {} (every "
             "{} within the bar, nothing unmeasurable), {}. Ran {} of {} iterations; see the "
             "warnings above.{}{}",
-            front_ok ? "resolved" : "NOT resolved",
+            front_state,
             m_offset_params.front_measure == "vertex_ring" ? "front vertex's ring measure" : "face",
             quality,
             optimization_metrics.size(),
