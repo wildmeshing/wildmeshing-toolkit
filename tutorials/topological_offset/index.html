@@ -1545,17 +1545,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#the-field-offset_field" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The field: offset_field
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#the-optimization-optimize_offset-front_conv_rel" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3585,17 +3574,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#the-field-offset_field" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        The field: offset_field
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#the-optimization-optimize_offset-front_conv_rel" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3944,10 +3922,6 @@ startup with the largest value allowed. At the default target the two are equal;
 distance is the one from the complex to the nearest far end of an edge that leaves it, so it is
 set by the cells around the selection, and the construction does not change them beforehand: the
 input's resolution decides what the construction can reach.</p>
-<h3 id="the-field-offset_field">The field: <code>offset_field</code><a class="headerlink" href="#the-field-offset_field" title="Permanent link">&para;</a></h3>
-<p><a href="../../reference/topological_offset/#offset_field"><code>offset_field</code></a> is the field the front is placed
-on. <code>euclidean</code>, the default, is the distance to the complex, and the only one available: <code>smooth</code>
-stops with <code>offset_field "smooth" is not available in 3D</code>.</p>
 <h3 id="the-optimization-optimize_offset-front_conv_rel">The optimization: <code>optimize_offset</code>, <code>front_conv_rel</code><a class="headerlink" href="#the-optimization-optimize_offset-front_conv_rel" title="Permanent link">&para;</a></h3>
 <p><a href="../../reference/topological_offset/#optimize_offset"><code>optimize_offset</code></a> (default true) runs the
 optimization after the construction: up to
@@ -4030,10 +4004,9 @@ counted before and after the construction, and a change stops the run
   <a href="../../reference/topological_offset/#throw_on_nonconvergence"><code>throw_on_nonconvergence</code></a> makes it
   an error instead.</li>
 <li><strong>The target is beyond the cells.</strong> When the log says the march traces to half of the maximum
-  marchable distance, the constructed front is short of the target, and only the optimization
-  carries it out, which is slow. Pick a target below that distance where the offset allows it;
-  <a href="../../reference/topological_offset/#growth_mode"><code>growth_mode</code></a> sets how the optimization grows
-  the front.</li>
+  marchable distance, the constructed front is short of the target;
+  <a href="../../reference/topological_offset/#label_growth"><code>label_growth</code></a>, on by default, carries it
+  out to the target before the optimization.</li>
 <li><strong>A surface group that does not lie on mesh faces.</strong> The group's faces are found
   geometrically. On <code>double_sphere.msh</code>, only 129 of the mesh's faces lie within the group's
   envelope, in 36 pieces, so the complex is a scatter of patches; the log line above says so.</li>

@@ -1375,8 +1375,6 @@ virtual double&#160;</td><td class="memItemRight" valign="bottom"><b>optimizatio
 <tr class="memitem:a81844bd0f20483f1cf2912e6ac3415de" id="r_a81844bd0f20483f1cf2912e6ac3415de"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a81844bd0f20483f1cf2912e6ac3415de">optimization_bare_coarsen_passes</a> () const</td></tr>
 <tr class="memdesc:a81844bd0f20483f1cf2912e6ac3415de"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the loop opens with an UNLIMITED-LENGTH collapse pass.  <br /></td></tr>
 <tr class="separator:a81844bd0f20483f1cf2912e6ac3415de"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9e7c900b58fe7ee950712c257e836ff3" id="r_a9e7c900b58fe7ee950712c257e836ff3"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9e7c900b58fe7ee950712c257e836ff3">optimization_iteration_done</a> (int)</td></tr>
-<tr class="separator:a9e7c900b58fe7ee950712c257e836ff3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1beae1cb9f701f1935349fc933dbc216" id="r_a1beae1cb9f701f1935349fc933dbc216"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1beae1cb9f701f1935349fc933dbc216">write_optimization_debug_output</a> (const std::string &amp;path)=0</td></tr>
 <tr class="separator:a1beae1cb9f701f1935349fc933dbc216"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3defe4be474fe66f4f5f929ad0da6576" id="r_a3defe4be474fe66f4f5f929ad0da6576"><td class="memItemLeft" align="right" valign="top"><a id="a3defe4be474fe66f4f5f929ad0da6576" name="a3defe4be474fe66f4f5f929ad0da6576"></a>
@@ -3369,35 +3367,6 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
-<a id="a9e7c900b58fe7ee950712c257e836ff3" name="a9e7c900b58fe7ee950712c257e836ff3"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a9e7c900b58fe7ee950712c257e836ff3">&#9670;&#160;</a></span>optimization_iteration_done()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">virtual void wmtk::TetOptimizerMesh::optimization_iteration_done </td>
-          <td>(</td>
-          <td class="paramtype">int&#160;</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Called at the end of each iteration of mesh_improvement(), after its operation groups and before the stop test (<code>it</code> from 0). No-op by default. </p>
-
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa9a42da655e36ee0e80bf8ebc8fa86da">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
-
-</div>
-</div>
 <a id="ac1381beef82989dd7f01d65d50b33520" name="ac1381beef82989dd7f01d65d50b33520"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ac1381beef82989dd7f01d65d50b33520">&#9670;&#160;</a></span>optimization_quality_stats()</h2>
 
@@ -3728,7 +3697,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>The only quality that is comparable ACROSS cells. Raw cell_quality is not, once an application gives different regions different targets: the loose region's raw ceiling then hides degradation in the strict one, because a strict cell may get much worse and still sit below a number set somewhere it has nothing to do with. Shared code that compares one cell's quality against another's must go through here.</p>
 <p>The cube root is because cell_quality stores AMIPS^3, so that this means the same thing as its 2D twin: AMIPS relative to target, not AMIPS^3 relative to target. TetWild's target is uniform, so this is a monotone function of the raw quality divided by a constant &ndash; neither of which can change the outcome of a before/after comparison, so its behaviour is unchanged. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#afb5c39df96a5304e2b26b530eb47f7bc">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa66b2315f0f82b03a42f59d302fcce6c">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#afb5c39df96a5304e2b26b530eb47f7bc">wmtk::components::simwild::SimWildMesh</a>.</p>
 
 </div>
 </div>
