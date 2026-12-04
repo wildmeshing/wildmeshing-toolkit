@@ -416,9 +416,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["offset_level"] = mesh.m_offset_potential->target_level();
                 report["offset_dhat"] = mesh.m_offset_potential->dhat();
                 // The loop's turns; 0: the mesh passed the exit test at the loop's entry. Then
-                // whether each remesh pass ran (under its option's name).
+                // whether each remesh pass ran (under its option's name). As in 3D.
                 report["loop_turns"] = mesh.m_loop_turns;
-                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
+                report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
+                report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
@@ -737,7 +738,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["loop_turns"] = mesh.m_loop_turns;
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
-                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;

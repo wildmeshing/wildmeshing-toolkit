@@ -4172,8 +4172,8 @@ TEST_CASE("remesh-pass-keys", "[offset][3d]")
     // remesh_pass_after_growth through the spec, as the app reads it: on by default, false read
     // through, and accepted with optimize_offset false (the pass is then never reached). The keys
     // it replaced, and the features removed with them (EXPERIMENTAL_amips_pow,
-    // EXPERIMENTAL_laplacian, EXPERIMENTAL_initial_smoothing_passes), are refused by the strict
-    // spec.
+    // EXPERIMENTAL_laplacian, EXPERIMENTAL_initial_smoothing_passes), and the final pass's
+    // remesh_pass_post_optim, are refused by the strict spec.
     const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
     const auto base = [](nlohmann::json j) {
         j["application"] = "topological_offset";
@@ -4193,7 +4193,6 @@ TEST_CASE("remesh-pass-keys", "[offset][3d]")
     CHECK(by_default.remesh_pass_after_growth_envelope == "front_conv");
     CHECK_FALSE(by_default.remesh_pass_before_growth);
     CHECK(by_default.remesh_pass_before_growth_envelope == "half_traced_distance");
-    CHECK(by_default.remesh_pass_post_optim);
     CHECK_FALSE(
         Parameters(injected({{"remesh_pass_after_growth", false}})).remesh_pass_after_growth);
     CHECK(
@@ -4202,7 +4201,6 @@ TEST_CASE("remesh-pass-keys", "[offset][3d]")
     CHECK(
         Parameters(injected({{"remesh_pass_before_growth_envelope", "front_conv"}}))
             .remesh_pass_before_growth_envelope == "front_conv");
-    CHECK_FALSE(Parameters(injected({{"remesh_pass_post_optim", false}})).remesh_pass_post_optim);
     // the modes each envelope key does not have: refused by the strict spec
     for (const auto& [key, mode] : std::vector<std::pair<std::string, std::string>>{
              {"remesh_pass_after_growth_envelope", "half_traced_distance"},
@@ -4217,7 +4215,8 @@ TEST_CASE("remesh-pass-keys", "[offset][3d]")
     for (const char* removed :
          {"EXPERIMENTAL_construction_tetwild_run",
           "EXPERIMENTAL_refine_construction",
-          "EXPERIMENTAL_amips_pow"}) {
+          "EXPERIMENTAL_amips_pow",
+          "remesh_pass_post_optim"}) {
         INFO(removed);
         jse::JSE spec_engine;
         spec_engine.strict = true;
@@ -5252,7 +5251,7 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     // the refusals (a negative weight, the spec's min; the "one_sided_at_target" clean-up under
     // "corner_bound"; "interior" / "fem" at order 0; DEBUG_stencil without DEBUG_output; the
     // removed band rule "surface", coarsening guard "no_rise" and settle_mark "stencil", and
-    // their keys).
+    // their keys; the coarsening keys, the offset not coarsening).
     const auto spec = jse::embed::wmtk_topological_offset_spec::topological_offset_spec::spec();
     const auto with_app = [](nlohmann::json j) {
         j["application"] = "topological_offset";
@@ -5288,18 +5287,16 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK(in_class.debug_stencil == by_default.debug_stencil);
     const Parameters weighted(injected({{"offset_amips_weight", 0.25}}));
     CHECK(weighted.offset_amips_weight == 0.25);
-    // the stencil and coarsening opt-ins read through together
+    // the stencil opt-ins read through together
     const Parameters opt_ins(injected(
         {{"offset_amips_weight", 100.},
          {"EXPERIMENTAL_stencil_type", "fem"},
          {"stencil_order", 5},
          {"EXPERIMENTAL_exit_no_folds", true},
          {"interleaved_smoothing", false},
-         {"num_smoothing_passes", 2},
-         {"coarsen_pass", true}}));
+         {"num_smoothing_passes", 2}}));
     CHECK(opt_ins.stencil_type == "fem");
     CHECK(opt_ins.stencil_order == 5);
-    CHECK(opt_ins.coarsen_pass);
     // "corner_bound": refused with the "one_sided_at_target" clean-up, the default (no exact
     // integral to read d through), read with the clean-up off
     CHECK_THROWS(Parameters{injected({{"EXPERIMENTAL_band_volume_rule", "corner_bound"}})});
@@ -5342,6 +5339,10 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     // ... and so are the coarsening guard key and settle_mark "stencil"
     CHECK_FALSE(strict.verify_json(with_app({{"EXPERIMENTAL_coarsen_guard", "bar"}}), spec));
     CHECK_FALSE(strict.verify_json(with_app({{"settle_mark", "stencil"}}), spec));
+    // ... and so is the coarsening group: the offset does not coarsen
+    CHECK_FALSE(strict.verify_json(with_app({{"coarsen_pass", true}}), spec));
+    CHECK_FALSE(strict.verify_json(with_app({{"coarsen_unbounded", false}}), spec));
+    CHECK_FALSE(strict.verify_json(with_app({{"coarsen_max_rounds", 1}}), spec));
 }
 
 TEST_CASE("settle-turned-mark", "[offset][3d]" + release_only)
@@ -9003,8 +9004,7 @@ TEST_CASE("offset-report-counts", "[offset][3d]")
     // The report's counts on offset-direction-in-optimized's box, one turn: the loop's turns and
     // whether each remesh pass ran. A remesh pass runs only when the max AMIPS is at or over
     // stop_energy: at 1e10 none does; at 20 the pass after growth does (MEASURED: max AMIPS 23.89
-    // when it starts, 6.88 after; at the default 100 it does not run). The final pass runs only
-    // once the loop resolves the front, which its one turn does not here. The pass before growth is
+    // when it starts, 6.88 after; at the default 100 it does not run). The pass before growth is
     // off by default.
     const std::array<int, 6> a = {{1, 3, 1, 3, 1, 3}};
     for (const double stop : {1e10, 20.}) {
@@ -9032,7 +9032,209 @@ TEST_CASE("offset-report-counts", "[offset][3d]")
         CHECK(r.contains("loop_turns"));
         CHECK(r.at("remesh_pass_before_growth") == false);
         CHECK(r.at("remesh_pass_after_growth") == (stop == 20.));
-        CHECK(r.at("remesh_pass_post_optim") == false);
+        CHECK_FALSE(r.contains("remesh_pass_post_optim"));
+    }
+}
+
+TEST_CASE("offset-report-counts-2d", "[offset][2d]")
+{
+    // The 2D twin of offset-report-counts: the point p offset to 0.3 on grid_2d(), one turn. The
+    // remesh pass after growth runs only when the max AMIPS is at or over stop_energy: at 1e10 it
+    // does not; at 2.01 it does. The pass before growth is off by default; nothing reports the
+    // removed final pass.
+    for (const double stop : {1e10, 2.01}) {
+        INFO("stop_energy " << stop);
+        const nlohmann::json j = {
+            {"input", "m"},
+            {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.3}}})},
+            {"stop_energy", stop},
+            {"max_iterations", 3},
+            {"max_rounds", 1},
+            {"num_threads", 1},
+            {"throw_on_nonconvergence", false}};
+        ComponentResult res;
+        REQUIRE_NOTHROW(
+            res = components::topological_offset::topological_offset(
+                j,
+                {{"m", grid_2d({{"p", {{4, 4}}}})}}));
+        const nlohmann::json& r = res.second;
+        CHECK(r.contains("loop_turns"));
+        CHECK(r.at("remesh_pass_before_growth") == false);
+        CHECK(r.at("remesh_pass_after_growth") == (stop < 10.));
+        CHECK_FALSE(r.contains("remesh_pass_post_optim"));
+    }
+}
+
+TEST_CASE("remesh-pass-widths-2d", "[offset][2d]")
+{
+    // optimize_construction_pass() in 2D, on the settle fixture at 0.3 (p = (0, 0), the march at
+    // its target), 3 iterations: at stop_energy 2.01 it runs, its tube's eps the width it is given
+    // -- front_conv, envelope_size (offset_envelope) or half the traced distance -- and every
+    // front vertex after it within that eps of the front before; the pass's flags back off. At
+    // 1e10 it does not run and leaves the mesh as it was.
+    for (const std::string width : {"front_conv", "envelope_size", "half_traced_distance"}) {
+        INFO("front envelope " << width);
+        Parameters param = settle_params_2d(0.3);
+        auto mesh = settle_grid_2d(param);
+        mesh->m_offset_params.max_iterations = 3;
+        mesh->m_params.stop_energy = 2.01;
+        REQUIRE(mesh->m_construction_distance > 0.);
+        const double eps = width == "front_conv"      ? mesh->m_offset_params.front_conv
+                           : width == "envelope_size" ? mesh->m_offset_params.offset_envelope
+                                                      : 0.5 * mesh->m_construction_distance;
+        std::vector<std::array<Vector2d, 2>> edges0;
+        for (const auto& e : mesh->offset_surface_edges()) {
+            edges0.push_back(
+                {mesh->m_vertex_attribute[e[0]].m_posf, mesh->m_vertex_attribute[e[1]].m_posf});
+        }
+        REQUIRE(!edges0.empty());
+        REQUIRE(mesh->optimize_construction_pass(width));
+        REQUIRE(mesh->m_offset_envelope);
+        CHECK(mesh->m_offset_envelope->eps() == Catch::Approx(eps).epsilon(1e-12));
+        CHECK(mesh->m_construction_envelope_eps == 0.);
+        CHECK_FALSE(mesh->m_freeze_front);
+        CHECK_FALSE(mesh->m_final_front_tube);
+        CHECK(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
+        double worst = 0.;
+        for (const auto& e : mesh->offset_surface_edges()) {
+            for (const size_t v : e) {
+                const Vector2d q = mesh->m_vertex_attribute[v].m_posf;
+                double d = std::numeric_limits<double>::infinity();
+                for (const auto& s0 : edges0) {
+                    const Vector2d ab = s0[1] - s0[0];
+                    const double t = std::clamp((q - s0[0]).dot(ab) / ab.squaredNorm(), 0., 1.);
+                    d = std::min(d, (s0[0] + t * ab - q).norm());
+                }
+                worst = std::max(worst, d);
+            }
+        }
+        INFO("front vertices at most " << worst << " from the front before, eps " << eps);
+        CHECK(worst <= eps * (1. + 1e-9));
+    }
+    {
+        Parameters param = settle_params_2d(0.3);
+        auto mesh = settle_grid_2d(param);
+        mesh->m_params.stop_energy = 1e10;
+        std::vector<Vector2d> before;
+        for (const auto& v : mesh->get_vertices())
+            before.push_back(mesh->m_vertex_attribute[v.vid(*mesh)].m_posf);
+        CHECK_FALSE(mesh->optimize_construction_pass("front_conv"));
+        CHECK_FALSE(mesh->m_offset_envelope);
+        CHECK(mesh->m_construction_envelope_eps == 0.);
+        std::vector<Vector2d> after;
+        for (const auto& v : mesh->get_vertices())
+            after.push_back(mesh->m_vertex_attribute[v.vid(*mesh)].m_posf);
+        CHECK(after == before);
+    }
+}
+
+TEST_CASE("op-rules-switch-2d", "[offset][2d]")
+{
+    // The 2D twin of op-rules-switch. m_op_rules: in the loop the engine's AMIPS rules admit
+    // everything and the smoother gets the component's energy; under TriWild's rules (every
+    // remesh pass) the base's own: for a collapse q <= stop_energy or q <= ring_max, for a swap
+    // after < before, no extra energy (the raw AMIPS sum), the base's ring measure, the bare
+    // coarsening passes, a face's energy its AMIPS term alone. A remesh pass runs under them:
+    // optimize_construction_pass() counts no energy-rule refusal and puts the loop's rules back;
+    // the same pass body under the loop's rules counts some (so the check can tell the two
+    // apart). The settle fixture at 0.3.
+    Parameters param = settle_params_2d(0.3);
+    auto mesh = settle_grid_2d(param);
+    size_t vid = size_t(-1), band_fid = size_t(-1);
+    for (const auto& v : mesh->get_vertices()) {
+        if (mesh->m_vertex_attribute[v.vid(*mesh)].m_is_rounded) {
+            vid = v.vid(*mesh);
+            break;
+        }
+    }
+    for (const auto& f : mesh->get_faces()) {
+        const size_t fid = f.fid(*mesh);
+        if (mesh->face_is_offset_band(fid) &&
+            mesh->tri_energy(fid) != mesh->tri_energy(fid, false)) {
+            band_fid = fid;
+            break;
+        }
+    }
+    REQUIRE(vid != size_t(-1));
+    REQUIRE(band_fid != size_t(-1));
+    const std::vector<size_t> ring = mesh->get_one_ring_fids_for_vertex(vid);
+    const double stop = mesh->m_params.stop_energy;
+
+    REQUIRE(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
+    CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, stop));
+    CHECK(mesh->swap_quality_allowed(2., 1., false));
+    CHECK(mesh->smoothing_extra_energy(vid) != nullptr);
+    CHECK_FALSE(mesh->optimization_bare_coarsen_passes());
+
+    mesh->m_op_rules = TopoOffsetTriMesh::OpRules::TriWild;
+    CHECK_FALSE(mesh->collapse_quality_allowed(vid, vid, 2. * stop, stop));
+    CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, 3. * stop));
+    CHECK(mesh->collapse_quality_allowed(vid, vid, stop, 0.));
+    CHECK_FALSE(mesh->swap_quality_allowed(2., 1., false));
+    CHECK_FALSE(mesh->swap_quality_allowed(1., 1., false));
+    CHECK(mesh->swap_quality_allowed(1., 2., false));
+    CHECK(mesh->smoothing_extra_energy(vid) == nullptr);
+    CHECK(mesh->optimization_bare_coarsen_passes());
+    CHECK(
+        mesh->smoothing_ring_energy(ring, true) ==
+        mesh->TriOptimizerMesh::smoothing_ring_energy(ring, true));
+    CHECK(mesh->tri_energy(band_fid) == mesh->tri_energy(band_fid, false));
+    mesh->m_op_rules = TopoOffsetTriMesh::OpRules::Loop;
+
+    mesh->m_offset_params.max_iterations = 3;
+    mesh->m_params.stop_energy = 2.01;
+    const int collapse0 = mesh->iter_cnt_collapse_energy_reject.load();
+    const int swap0 = mesh->iter_cnt_swap_energy_reject.load();
+    REQUIRE(mesh->optimize_construction_pass("front_conv"));
+    CHECK(mesh->m_op_rules == TopoOffsetTriMesh::OpRules::Loop);
+    CHECK(mesh->iter_cnt_collapse_energy_reject.load() == collapse0);
+    CHECK(mesh->iter_cnt_swap_energy_reject.load() == swap0);
+
+    // The pass's body on a fresh fixture under the loop's rules.
+    auto loop = settle_grid_2d(param);
+    loop->m_params.stop_energy = 2.01;
+    const int loop_collapse0 = loop->iter_cnt_collapse_energy_reject.load();
+    const int loop_swap0 = loop->iter_cnt_swap_energy_reject.load();
+    loop->m_construction_envelope_eps = loop->m_offset_params.front_conv;
+    loop->rebuild_offset_envelope();
+    loop->m_freeze_front = true;
+    loop->m_final_front_tube = true;
+    loop->mesh_improvement(3);
+    loop->m_final_front_tube = false;
+    loop->m_freeze_front = false;
+    loop->m_construction_envelope_eps = 0.;
+    CHECK(
+        loop->iter_cnt_collapse_energy_reject.load() - loop_collapse0 +
+            loop->iter_cnt_swap_energy_reject.load() - loop_swap0 >
+        0);
+}
+
+TEST_CASE("remesh-pass-before-growth-2d", "[offset][2d]")
+{
+    // remesh_pass_before_growth in 2D, inside label_growth() as in 3D: on the settle fixture the
+    // march traced p's front to 0.125, short of its target 0.3, so the pass runs, at stop_energy
+    // 2.01; with the traced distance set to the target (a march that reached it) it is not run.
+    // Off (the default) it never runs. Under perform_sanity_checks, so the membership check after
+    // the pass (check_offset_membership(), which throws on a mismatch) compares the front's flags
+    // the operations kept with the labels.
+    for (const bool reached : {true, false}) {
+        for (const bool on : {true, false}) {
+            INFO("reached " << reached << ", remesh_pass_before_growth " << on);
+            Parameters param = settle_params_2d(0.3);
+            auto mesh = settle_grid_2d(param);
+            mesh->m_offset_params.remesh_pass_before_growth = on;
+            mesh->m_offset_params.max_iterations = 3;
+            mesh->m_params.stop_energy = 2.01;
+            mesh->m_params.perform_sanity_checks = true;
+            REQUIRE(mesh->m_construction_distances.size() == 1);
+            REQUIRE(mesh->m_construction_distances[0] < mesh->offset_target(0));
+            if (reached) {
+                mesh->m_construction_distances[0] = mesh->offset_target(0);
+                mesh->m_construction_distance = mesh->m_construction_distances[0];
+            }
+            mesh->label_growth();
+            CHECK(mesh->m_remesh_pass_before_growth_ran == (on && !reached));
+        }
     }
 }
 
