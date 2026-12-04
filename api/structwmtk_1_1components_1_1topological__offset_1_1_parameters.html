@@ -117,6 +117,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_protected</b> (con
 <tr class="separator:a5c2b4dd3736e27412fe2922c8873be27"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ade8cfd3d2752184e3a977385559819c7" id="r_ade8cfd3d2752184e3a977385559819c7"><td class="memItemLeft" align="right" valign="top">std::set&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#ade8cfd3d2752184e3a977385559819c7">topology_tags</a> (const std::set&lt; int64_t &gt; &amp;tags) const</td></tr>
 <tr class="separator:ade8cfd3d2752184e3a977385559819c7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a46e791241c8d8b903b2c193add1cf54e" id="r_a46e791241c8d8b903b2c193add1cf54e"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a46e791241c8d8b903b2c193add1cf54e">settle_exit_test</a> (const std::string &amp;element) const</td></tr>
+<tr class="separator:a46e791241c8d8b903b2c193add1cf54e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4757df230aa1f1472eb8447844798332" id="r_a4757df230aa1f1472eb8447844798332"><td class="memItemLeft" align="right" valign="top"><a id="a4757df230aa1f1472eb8447844798332" name="a4757df230aa1f1472eb8447844798332"></a>
 &#160;</td><td class="memItemRight" valign="bottom"><b>Parameters</b> (const nlohmann::json &amp;json_params)</td></tr>
 <tr class="separator:a4757df230aa1f1472eb8447844798332"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -209,8 +211,6 @@ int&#160;</td><td class="memItemRight" valign="bottom"><b>stencil_order</b> = 1<
 <tr class="separator:a73b984366026f6a226e87e81e1487a73"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a029193134ad08506bd97a655fda5db7d" id="r_a029193134ad08506bd97a655fda5db7d"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a029193134ad08506bd97a655fda5db7d">remesh_pass_before_growth_envelope</a> = &quot;half_traced_distance&quot;</td></tr>
 <tr class="separator:a029193134ad08506bd97a655fda5db7d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8fa5f4db94a7f19e0dbf748a72995f70" id="r_a8fa5f4db94a7f19e0dbf748a72995f70"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a8fa5f4db94a7f19e0dbf748a72995f70">remesh_pass_post_optim</a> = true</td></tr>
-<tr class="separator:a8fa5f4db94a7f19e0dbf748a72995f70"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1ecfc0aa87dc546020d6e61178621fef" id="r_a1ecfc0aa87dc546020d6e61178621fef"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a1ecfc0aa87dc546020d6e61178621fef">keep_protected_crossings</a> = false</td></tr>
 <tr class="separator:a1ecfc0aa87dc546020d6e61178621fef"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a113900c297b582cb06befa74a990aa49" id="r_a113900c297b582cb06befa74a990aa49"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a113900c297b582cb06befa74a990aa49">release_covered_tags</a> = true</td></tr>
@@ -500,6 +500,33 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
 
 </div>
 </div>
+<a id="a46e791241c8d8b903b2c193add1cf54e" name="a46e791241c8d8b903b2c193add1cf54e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a46e791241c8d8b903b2c193add1cf54e">&#9670;&#160;</a></span>settle_exit_test()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::string wmtk::components::topological_offset::Parameters::settle_exit_test </td>
+          <td>(</td>
+          <td class="paramtype">const std::string &amp;&#160;</td>
+          <td class="paramname"><em>element</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>What the exit test settle_mark applies holds within front_conv, for the log lines that name it. <code>element</code>: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only. </p>
+
+</div>
+</div>
 <a id="ade8cfd3d2752184e3a977385559819c7" name="ade8cfd3d2752184e3a977385559819c7"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ade8cfd3d2752184e3a977385559819c7">&#9670;&#160;</a></span>topology_tags()</h2>
 
@@ -689,7 +716,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Cap of the shared TriWild/TetWild loop, which runs only in the TetWild passes: the final pass, and in 3D the remesh passes (remesh_pass_before_growth, remesh_pass_after_growth). </p>
+<p>Cap of the shared TriWild/TetWild loop, which runs only in the remesh passes (remesh_pass_before_growth, remesh_pass_after_growth). </p>
 
 </div>
 </div>
@@ -824,7 +851,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
         </tr>
       </table>
 </div><div class="memdoc">
-<p>remesh_pass_after_growth (see the spec), 3D, with optimize_offset: before the loop, TetWild's own pass on the mesh after label growth (after the march when label_growth is false), from the sizing field at 1 everywhere, the offset surface held as remesh_pass_after_growth_envelope says (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9748216b85d26bce962efb78cad7160f" title="The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the mesh as constru...">TopoOffsetTetMesh::optimize_construction_pass()</a>). Ignored when optimize_offset is false. See the spec doc. </p>
+<p>remesh_pass_after_growth (see the spec), 2D and 3D, with optimize_offset: before the loop, TetWild's (TriWild's) pass on the mesh after label growth (after the march when label_growth is false), from the sizing field at 1 everywhere, the offset surface held as remesh_pass_after_growth_envelope says (optimize_construction_pass()). Ignored when optimize_offset is false. See the spec doc. </p>
 
 </div>
 </div>
@@ -839,7 +866,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
         </tr>
       </table>
 </div><div class="memdoc">
-<p>remesh_pass_after_growth_envelope (see the spec), 3D, read with label_growth: what the remesh pass after label growth holds the offset surface to, "front_conv" (the default) or "envelope_size". Without label growth the pass after the march holds it to half the distance the march traced it to. Every remesh pass runs only when the max AMIPS is at or over stop_energy, as the final pass. </p>
+<p>remesh_pass_after_growth_envelope (see the spec), read with label_growth: what the remesh pass after label growth holds the offset surface to, "front_conv" (the default) or "envelope_size". Without label growth the pass after the march holds it to half the distance the march traced it to. Every remesh pass runs only when the max AMIPS is at or over stop_energy. </p>
 
 </div>
 </div>
@@ -854,7 +881,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
         </tr>
       </table>
 </div><div class="memdoc">
-<p>remesh_pass_before_growth (see the spec), 3D, read with label_growth: the remesh pass also runs on the march's front, before label growth; whatever remesh_pass_after_growth says. </p>
+<p>remesh_pass_before_growth (see the spec), read with label_growth: the remesh pass also runs on the march's front, before label growth; whatever remesh_pass_after_growth says. </p>
 
 </div>
 </div>
@@ -869,22 +896,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
         </tr>
       </table>
 </div><div class="memdoc">
-<p>remesh_pass_before_growth_envelope (see the spec), 3D, read with label_growth and remesh_pass_before_growth: what that pass holds the offset surface to, "front_conv", "envelope_size" or "half_traced_distance" (the default: half the distance the march traced it to). </p>
-
-</div>
-</div>
-<a id="a8fa5f4db94a7f19e0dbf748a72995f70" name="a8fa5f4db94a7f19e0dbf748a72995f70"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a8fa5f4db94a7f19e0dbf748a72995f70">&#9670;&#160;</a></span>remesh_pass_post_optim</h2>
-
-<div class="memitem">
-<div class="memproto">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Parameters::remesh_pass_post_optim = true</td>
-        </tr>
-      </table>
-</div><div class="memdoc">
-<p>remesh_pass_post_optim (see the spec), 2D and 3D: false skips the final pass (3D: TetWild with the front in its envelope; 2D: the front frozen) after the loop converges. </p>
+<p>remesh_pass_before_growth_envelope (see the spec), read with label_growth and remesh_pass_before_growth: what that pass holds the offset surface to, "front_conv", "envelope_size" or "half_traced_distance" (the default: half the distance the march traced it to). </p>
 
 </div>
 </div>

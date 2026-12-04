@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "Grows a band to a target distance around a selection of a tagged tet or triangle mesh, then optimizes the mesh until the band's front lies at that distance, keeping the band's topology.",
+  "description": "Grows a band to a target distance around a selection of a tagged tet or triangle mesh, then optimizes the mesh until the band's front lies at that distance, keeping the band's topology. Element quality is not guaranteed: remesh after the offset for that.",
   "properties": {
     "application": {
       "type": "string",
@@ -78,7 +78,7 @@
     },
     "throw_on_nonconvergence": {
       "type": "boolean",
-      "description": "Throw when the run ends without converging, instead of warning. Off: a non-converged offset is still written.",
+      "description": "Throw when the loop ends without resolving the front, instead of warning. Element quality is not part of convergence. Off: a non-converged offset is still written.",
       "default": false
     },
     "throw_on_unreachable_level_set": {
@@ -88,7 +88,7 @@
     },
     "optimize_offset": {
       "type": "boolean",
-      "description": "Optimize after the band is built: the loop that places the front at the target distance, then the final pass. false: write the band as built (by the march and label growth); where the march could not trace to the target, the front's distance is then set by the mesh resolution.",
+      "description": "Optimize after the band is built: the loop that places the front at the target distance. false: write the band as built (by the march and label growth); where the march could not trace to the target, the front's distance is then set by the mesh resolution.",
       "default": true
     },
     "label_growth": {
@@ -123,7 +123,7 @@
     },
     "front_conv": {
       "type": "number",
-      "description": "The convergence tolerance: how far the front may be from the target distance, in mesh units. <= 0: use front_conv_rel. Must not exceed target_distance; with offsets of different distances give front_conv_rel instead.",
+      "description": "The convergence tolerance, in mesh units: the loop exits once settle_mark's test holds the front within it (by default every front vertex within front_conv of the target distance; points between vertices are not held to it). <= 0: use front_conv_rel. Must not exceed target_distance; with offsets of different distances give front_conv_rel instead.",
       "default": -1.0
     },
     "front_conv_rel": {
@@ -202,7 +202,7 @@
     },
     "remesh_pass_after_growth": {
       "type": "boolean",
-      "description": "3D, with optimize_offset. Before the loop, run a remesh pass (TetWild's quality optimization) on the mesh label growth left, or without label growth on the mesh as marched. The front is held as remesh_pass_after_growth_envelope says (without label growth: within half the distance the march traced it); the other held surfaces stay in their envelopes. Skipped when max AMIPS is already below stop_energy.",
+      "description": "Read with optimize_offset true. Before the loop, run a remesh pass (TetWild's or TriWild's quality optimization) on the mesh label growth left, or without label growth on the mesh as marched. The front is held as remesh_pass_after_growth_envelope says (without label growth: within half the distance the march traced it); the other held surfaces stay in their envelopes. Skipped when max AMIPS is already below stop_energy.",
       "default": true
     },
     "foldover_angle": {
@@ -269,12 +269,12 @@
     },
     "stop_energy": {
       "type": "number",
-      "description": "Target max AMIPS of the elements, as in tetwild. Every remesh pass runs only when max AMIPS is at or over it and stops once under it; it also scales the energy's AMIPS term. Do not set it far below what the mesh can reach.",
+      "description": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence. Do not set it far below what the mesh can reach.",
       "default": 100.0
     },
     "max_iterations": {
       "type": "integer",
-      "description": "Most iterations of a remesh pass (before and after growth, and the final pass). A pass stops earlier once max AMIPS is below stop_energy.",
+      "description": "Most iterations of a remesh pass (before and after growth). A pass stops earlier once max AMIPS is below stop_energy.",
       "default": 80
     },
     "interleaved_smoothing": {
@@ -291,36 +291,6 @@
       "type": "boolean",
       "description": "With num_threads > 0: smooth by classes of non-adjacent vertices, so the result does not depend on the thread count. Off by default: on the offset it left more folds.",
       "default": false
-    },
-    "coarsen_pass": {
-      "type": "boolean",
-      "description": "At the end of each remesh pass, collapse edges where every front face through the surviving vertex keeps its cells under stop_energy and its stencil's RMS error within front_conv, and the worst element nearby gets no worse. Never removes a front vertex. Off by default: it can dominate the run time.",
-      "default": false
-    },
-    "coarsen_unbounded": {
-      "type": "boolean",
-      "description": "Coarsen as far as the quality bar allows, instead of stopping at the target edge length. Read with coarsen_pass true.",
-      "default": true
-    },
-    "coarsen_max_rounds": {
-      "type": "integer",
-      "description": "Most coarsen-then-smooth rounds; a round that accepts no collapse ends the pass. Read with coarsen_pass true.",
-      "default": 2
-    },
-    "coarsen_global_smoothing_passes": {
-      "type": "integer",
-      "description": "Whole-mesh smoothing passes between coarsening rounds; 0 makes the rounds one. Read with coarsen_pass true.",
-      "default": 1
-    },
-    "coarsen_smooth_ring": {
-      "type": "integer",
-      "description": "Rings of local smoothing after each coarsening collapse. Read with coarsen_pass true.",
-      "default": 1
-    },
-    "coarsen_local_smoothing_passes": {
-      "type": "integer",
-      "description": "Smoothing sweeps over a candidate collapse's ring before it is judged; 0 = none (slow above 0). Read with coarsen_pass true.",
-      "default": 0
     },
     "stuck_refine_stall_eps": {
       "type": "number",
@@ -420,7 +390,7 @@
     },
     "remesh_pass_after_growth_envelope": {
       "type": "string",
-      "description": "3D, read with remesh_pass_after_growth and label_growth true. How far the remesh pass after growth may move the front. front_conv (default): within front_conv of where growth left it. envelope_size: within envelope_size.",
+      "description": "Read with remesh_pass_after_growth and label_growth true. How far the remesh pass after growth may move the front. front_conv (default): within front_conv of where growth left it. envelope_size: within envelope_size.",
       "default": "front_conv",
       "enum": [
         "front_conv",
@@ -429,23 +399,18 @@
     },
     "remesh_pass_before_growth": {
       "type": "boolean",
-      "description": "3D, read with label_growth true. Also run a remesh pass on the march's front before label growth, the front held as remesh_pass_before_growth_envelope says. Skipped when the march already reached every target distance, or when max AMIPS is below stop_energy.",
+      "description": "Read with label_growth true. Also run a remesh pass on the march's front before label growth, the front held as remesh_pass_before_growth_envelope says. Skipped when the march already reached every target distance, or when max AMIPS is below stop_energy.",
       "default": false
     },
     "remesh_pass_before_growth_envelope": {
       "type": "string",
-      "description": "3D, read with label_growth and remesh_pass_before_growth true. How far the remesh pass before growth may move the front. half_traced_distance (default): within half the distance the march traced it. front_conv: within front_conv. envelope_size: within envelope_size.",
+      "description": "Read with label_growth and remesh_pass_before_growth true. How far the remesh pass before growth may move the front. half_traced_distance (default): within half the distance the march traced it. front_conv: within front_conv. envelope_size: within envelope_size.",
       "default": "half_traced_distance",
       "enum": [
         "front_conv",
         "envelope_size",
         "half_traced_distance"
       ]
-    },
-    "remesh_pass_post_optim": {
-      "type": "boolean",
-      "description": "After the loop converges, run the final remesh pass, when max AMIPS is at or over stop_energy. 3D holds the front within envelope_size; 2D freezes it. false: no final pass, and the quality verdict is the loop's.",
-      "default": true
     },
     "keep_protected_crossings": {
       "type": "boolean",
