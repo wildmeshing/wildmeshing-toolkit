@@ -63,7 +63,9 @@ them. "run", "log", "^",
 stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
-shown alone. Each component runs in a process of its own: a crash fails only its stage, and
+shown alone; a simulation as soon as it starts, its slider gaining each frame as it is solved
+(following the newest while on the last), its result replacing the frames so far when it is done.
+Each component runs in a process of its own: a crash fails only its stage, and
 "stop" ends the running one, the stages after it not run. The "log" window holds a stage's log,
 live while it runs, each line in its spdlog level's colour (else its ANSI colour); "clear" hides
 the lines so far, "autoscroll" keeps the newest in view; "plot" shows a simwild log's cells,
@@ -471,6 +473,8 @@ class Gui:
         self.status = {}  # stage -> its last result's source, "edited" or "failed"
         self.logs = {}  # stage -> its log's path
         self.viewed = {}  # stage -> the key of the result the viewer shows
+        # simulation stage -> the mesh at rest of its run whose frames so far the viewer shows
+        self.live = {}
         self.queue = queue.Queue()
         self.thread = None
         self.message = ""
@@ -926,10 +930,12 @@ class Gui:
 
     def start(self, until=None):
         """Run the pipeline through the stage `until` (all without) in a background thread; what
-        it finishes reaches the window through poll()."""
+        it finishes, and a simulation's frames as they are solved, reach the window through
+        poll()."""
         def work():
             try:
-                self.pipeline.run(until, on_stage=lambda n, r: self.queue.put(("done", n, r)))
+                self.pipeline.run(until, on_stage=lambda n, r: self.queue.put(("done", n, r)),
+                                  on_frame=lambda n, *f: self.queue.put(("frame", n, f)))
             except StageFailed as e:
                 self.queue.put(("failed", e.stage, e.log))
             except StageStopped as e:
@@ -1023,7 +1029,11 @@ class Gui:
                 kind, name, value = self.queue.get_nowait()
             except queue.Empty:
                 return
-            if kind == "done":
+            if kind in ("done", "failed", "stopped"):
+                self.live.pop(name, None)
+            if kind == "frame":
+                self._live_frame(name, *value)
+            elif kind == "done":
                 self.status[name], self.logs[name] = value["source"], value["log"]
                 if value.get("frames", (None, False))[1]:
                     self.message = f"{name}: frames written to {value['frames'][0]}"
@@ -1050,6 +1060,22 @@ class Gui:
                 self.message = f"stopped at {name}"
             else:
                 self.message = value
+
+    def _live_frame(self, name, mesh, step, time, displacement):
+        """A frame of the simulation stage `name` while it runs. The first of its run shows the
+        stage alone, at rest, in place of what the viewer showed for it; each frame then goes on
+        its slider (viewer.add_frame). The result replaces this view when the stage is done;
+        stopped or failed, the frames so far stay."""
+        if self.viewer is None:
+            return
+        if self.live.get(name) is not mesh:
+            for other in self.viewer.stages:
+                other["shown"] = False
+            self.viewer.set_stage(name, {"mesh": mesh}, {}, self._input(name),
+                                  folder=self._folder(name))
+            self.live[name] = mesh
+            self.viewed.pop(name, None)  # so that the result replaces this view
+        self.viewer.add_frame(name, step, time, displacement)
 
     def _log_path(self):
         running = self.pipeline.running

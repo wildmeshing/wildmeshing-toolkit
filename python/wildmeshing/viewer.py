@@ -22,7 +22,7 @@ image-simulation's scene_setup shows one: orthographic, panned and zoomed in its
 
 A simulation (polyfem_sim: vertex attributes displacement_<step>, the report's "time") has its
 frames: a slider moves the stage's layers to a frame's positions, "play" steps through them, one
-per frame drawn.
+per frame drawn. While it runs, add_frame() adds each frame as it is solved.
 
 Attributes are shown on demand: per stage, its mesh's numeric attributes but the tags, one entry
 per column with its range, and one "colour by" choice among them, registered on the stage's layers
@@ -521,11 +521,32 @@ class Viewer:
                  # (ticked at first); the transform _place_shown() last gave its layers.
                  "centre": _placed(mesh, self.transform)[1] if mesh.get("cells") else None,
                  "placed": previous["placed"] if previous else True, "drawn_at": None}
+        if mesh.get("cells"):
+            stage["rest"] = mesh["V"], stage["centre"]  # what a frame moves (_frame, add_frame)
         if stage["frames"]:
-            stage["rest"] = mesh["V"], _placed(mesh, self.transform)[1]
-            self._frame(stage, 0)
+            # The frame the stage it replaces showed: the frames so far (add_frame) replaced by
+            # the result keep their place.
+            shown = previous["frames"]["frame"] if previous and previous["frames"] else 0
+            self._frame(stage, min(shown, len(stage["frames"]["steps"]) - 1))
         self.stages.insert(len(self.stages) if old is None else old, stage)
         self.apply()
+
+    def add_frame(self, name, step, time, displacement):
+        """Add a frame to the stage `name` while its simulation runs: its step, its time and its
+        displacements, a row per vertex of the mesh the stage was set with (at rest). The newest
+        frame is drawn while the slider is on the last one, so that it follows the run until
+        moved."""
+        stage = next(s for s in self.stages if s["name"] == name)
+        frames = stage["frames"]
+        if frames is None:
+            frames = stage["frames"] = {"steps": [], "U": [], "time": [], "frame": 0,
+                                        "playing": False}
+        follow = not frames["steps"] or frames["frame"] == len(frames["steps"]) - 1
+        frames["steps"].append(step)
+        frames["U"].append(np.asarray(displacement, float))
+        frames["time"].append(time)
+        if follow and not frames["playing"]:
+            self._frame(stage, len(frames["steps"]) - 1)
 
     def remove_stage(self, name):
         """Remove the stage `name` and its layers; its index, None if there was none."""
