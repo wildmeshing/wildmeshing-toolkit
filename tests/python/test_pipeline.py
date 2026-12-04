@@ -503,15 +503,20 @@ def simulated(steps):
 
 @pytest.fixture
 def simulations(monkeypatch):
-    """polyfem_sim a component, its runs counted, each giving simulated(options["kept"])."""
+    """polyfem_sim a component, its runs counted, each giving simulated(options["kept"]), its
+    frames first to on_frame when given, as polyfem_sim.simulation gives them."""
     count = collections.Counter()
     invoke = pipeline._invoke
 
-    def fake(component, options, meshes):
+    def fake(component, options, meshes, on_frame=None):
         if component != "polyfem_sim":
-            return invoke(component, options, meshes)
+            return invoke(component, options, meshes, on_frame)
         count["polyfem_sim"] += 1
-        return simulated(options["kept"])
+        outputs, report = simulated(options["kept"])
+        rest = {k: v for k, v in outputs["mesh"].items() if k != "vertex_attributes"}
+        for step, t in zip(report["steps"], report["time"]) if on_frame else []:
+            on_frame(rest, step, t, outputs["mesh"]["vertex_attributes"][f"displacement_{step}"])
+        return outputs, report
     monkeypatch.setattr(pipeline, "_in_process", lambda: True)
     monkeypatch.setattr(pipeline, "_invoke", fake)
     return count
@@ -559,6 +564,29 @@ def test_save_frames_writes_a_paraview_series_once_per_result(tmp_path, simulati
     p.stages[0]["options"]["kept"] = [0, 1]
     assert p.run()["sim"]["frames"] == (str(folder), True)
     assert sorted(os.listdir(folder)) == ["sim.pvd", "sim_0.vtu", "sim_1.vtu", "sim_frames.json"]
+
+
+def test_on_frame_gets_a_simulation_s_frames_while_it_runs(tmp_path, simulations):
+    """A simulation stage that runs passes each frame to on_frame, with its name and the mesh at
+    rest: the frames its result then holds. Other stages, and a result from memory or the cache,
+    pass none."""
+    sim = {"name": "sim", "component": "polyfem_sim",
+           "options": {"input": ref("box"), "bodies": ["a", "b"], "kept": [0, 2, 4]}}
+    path = write(tmp_path, [stages()[0], sim])
+    got = []
+    r = Pipeline.load(path).run(on_frame=lambda *frame: got.append(frame))["sim"]
+    assert [(name, step, t) for name, _, step, t, _ in got] == [
+        ("sim", 0, 0.0), ("sim", 2, 0.2), ("sim", 4, 0.4)]
+    mesh = r["outputs"]["mesh"]
+    for _, rest, step, _, displacement in got:
+        assert rest is got[0][1]  # one mesh at rest
+        np.testing.assert_array_equal(rest["V"], mesh["V"])
+        np.testing.assert_array_equal(displacement,
+                                      mesh["vertex_attributes"][f"displacement_{step}"])
+    got.clear()
+    assert Pipeline.load(path).run(on_frame=lambda *frame: got.append(frame))["sim"][
+        "source"] == "cache"
+    assert got == [] and simulations["polyfem_sim"] == 1
 
 
 def test_save_frames_set_after_the_run_is_written_by_the_next(tmp_path, simulations):
