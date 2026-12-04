@@ -246,29 +246,26 @@ struct Parameters : public wmtk::OptimizerParameters
     /// curved bisector crosses one), and its move is accepted on it, halved up to 4 times.
     /// See the spec doc and TopoOffsetTetMesh, EXACT SWEPT CHANGE.
     std::string band_volume_rule = "exact_swept";
-    /// remesh_pass_after_growth (see the spec), 3D, with optimize_offset: before the loop,
-    /// TetWild's own pass on the mesh after label growth (after the march when label_growth is
-    /// false), from the sizing field at 1 everywhere, the offset surface held as
-    /// remesh_pass_after_growth_envelope says (TopoOffsetTetMesh::optimize_construction_pass()).
+    /// remesh_pass_after_growth (see the spec), 2D and 3D, with optimize_offset: before the loop,
+    /// TetWild's (TriWild's) pass on the mesh after label growth (after the march when label_growth
+    /// is false), from the sizing field at 1 everywhere, the offset surface held as
+    /// remesh_pass_after_growth_envelope says (optimize_construction_pass()).
     /// Ignored when optimize_offset is false. See the spec doc.
     bool remesh_pass_after_growth = true;
-    /// remesh_pass_after_growth_envelope (see the spec), 3D, read with label_growth: what the
+    /// remesh_pass_after_growth_envelope (see the spec), read with label_growth: what the
     /// remesh pass after label growth holds the offset surface to, "front_conv" (the default) or
     /// "envelope_size". Without label growth the pass after the march holds it to half the
     /// distance the march traced it to. Every remesh pass runs only when the max AMIPS is at or
-    /// over stop_energy, as the final pass.
+    /// over stop_energy.
     std::string remesh_pass_after_growth_envelope = "front_conv";
-    /// remesh_pass_before_growth (see the spec), 3D, read with label_growth: the remesh pass also
+    /// remesh_pass_before_growth (see the spec), read with label_growth: the remesh pass also
     /// runs on the march's front, before label growth; whatever remesh_pass_after_growth says.
     bool remesh_pass_before_growth = false;
-    /// remesh_pass_before_growth_envelope (see the spec), 3D, read with label_growth and
+    /// remesh_pass_before_growth_envelope (see the spec), read with label_growth and
     /// remesh_pass_before_growth: what that pass holds the offset surface to, "front_conv",
     /// "envelope_size" or "half_traced_distance" (the default: half the distance the march traced
     /// it to).
     std::string remesh_pass_before_growth_envelope = "half_traced_distance";
-    /// remesh_pass_post_optim (see the spec), 2D and 3D: false skips the final pass (3D: TetWild
-    /// with the front in its envelope; 2D: the front frozen) after the loop converges.
-    bool remesh_pass_post_optim = true;
     /// keep_protected_crossings (see the spec), under label_growth. false (the default since
     /// 2026-12-01; Uday: "overlay surfaces held, but two crossings could merge into one"):
     /// protected surfaces stay held, and the front's crossings with them may merge or split.
@@ -319,12 +316,23 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
     std::string settle_mark = "vertex_edge";
+    /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
+    /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.
+    std::string settle_exit_test(const std::string& element) const
+    {
+        if (settle_mark == "max") {
+            return "every point of every front " + element + " within front_conv of the level set";
+        }
+        if (settle_mark == "rms")
+            return "every front " + element + "'s RMS error within front_conv";
+        return "every front vertex within front_conv of the level set";
+    }
     std::string output_path; // no extension
     bool save_vtu;
 
     int num_threads; // number of threads for parallel execution (smoothing, collapse). 0 = serial
-    /// Cap of the shared TriWild/TetWild loop, which runs only in the TetWild passes: the final
-    /// pass, and in 3D the remesh passes (remesh_pass_before_growth, remesh_pass_after_growth).
+    /// Cap of the shared TriWild/TetWild loop, which runs only in the remesh passes
+    /// (remesh_pass_before_growth, remesh_pass_after_growth).
     int max_iterations;
     // NO KEY since 2026-10-20 (offset_envelope / offset_envelope_rel removed): the offset
     // surface's envelope in a TetWild pass has envelope_size's eps, like every other held surface
@@ -471,15 +479,8 @@ struct Parameters : public wmtk::OptimizerParameters
         // skip_good_regions is deliberately not exposed: it would restrict a smoothing pass to
         // cells still far from stop_energy, but the smoother is what places the offset boundary,
         // so a well-shaped yet badly-placed patch is exactly what must not be skipped.
-        // Every key of the coarsening group is copied here, not just the on/off switch: declaring
-        // a key in the spec only makes jse inject its default into the json, so a key nothing
-        // copies into this struct silently keeps whatever OptimizerParameters holds.
-        coarsen_pass = json_params["coarsen_pass"];
-        coarsen_unbounded = json_params["coarsen_unbounded"];
-        coarsen_local_smoothing_passes = json_params["coarsen_local_smoothing_passes"];
-        coarsen_smooth_ring = json_params["coarsen_smooth_ring"];
-        coarsen_global_smoothing_passes = json_params["coarsen_global_smoothing_passes"];
-        coarsen_max_rounds = json_params["coarsen_max_rounds"];
+        // The coarsening group is not in the spec: the offset does not coarsen (coarsen_pass keeps
+        // OptimizerParameters' false); a remesh after the offset does.
         stuck_refine_stall_eps = json_params["stuck_refine_stall_eps"];
         stuck_refine_cooldown = json_params["stuck_refine_cooldown"];
         stuck_refine_num_worst = json_params["stuck_refine_num_worst"];
@@ -509,7 +510,6 @@ struct Parameters : public wmtk::OptimizerParameters
                 "\"half_traced_distance\", not \"{}\"",
                 remesh_pass_before_growth_envelope);
         }
-        remesh_pass_post_optim = json_params["remesh_pass_post_optim"];
         keep_protected_crossings = json_params["keep_protected_crossings"];
         label_cleanup = json_params["EXPERIMENTAL_label_cleanup"];
         if (label_cleanup != "off" && label_cleanup != "one_sided_at_target") {
