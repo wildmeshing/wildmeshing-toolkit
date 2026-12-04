@@ -1309,8 +1309,11 @@ void SimWildMeshTri::update_attributes()
             continue;
         }
 
-        // This edge no longer is on the surface
-        m_edge_attribute[eid].m_is_surface_fs = false;
+        // This edge no longer is on the surface, nor bounds any input: its labels go too, as in
+        // 3D (SimWildMesh::update_attributes() says why).
+        auto& attr = m_edge_attribute[eid];
+        attr.m_is_surface_fs = false;
+        attr.labels_mut().clear();
     }
 
     if (m_params.perform_sanity_checks) {
