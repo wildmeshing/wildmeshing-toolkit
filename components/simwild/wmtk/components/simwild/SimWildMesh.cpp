@@ -283,8 +283,15 @@ void SimWildMesh::update_attributes()
                 continue;
             }
 
-            // This face no longer is on the surface
-            m_face_attribute[face.fid(*this)].m_is_surface_fs = false;
+            // This face no longer is on the surface, nor bounds any input: its labels go too, as
+            // SurfaceTagAttributes::reset() leaves an untracked face. Kept, a collapse merging
+            // this face into a tracked one (SurfaceTagAttributes::merge() unites the labels)
+            // would hold that face to these inputs' envelopes as well, unchecked: a collapse
+            // checks only the faces through the vertex it removes, and the tracked face does not
+            // move. The first check to see it is a later split's, which throws.
+            auto& attr = m_face_attribute[fid];
+            attr.m_is_surface_fs = false;
+            attr.labels_mut().clear();
         }
     }
 

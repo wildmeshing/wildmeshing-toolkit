@@ -6947,6 +6947,13 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 } else if (m_face_attribute[fid].m_surface_class == OFFSET_SURFACE_CLASS) {
                     m_face_attribute[fid].m_is_surface_fs = false;
                     m_face_attribute[fid].m_surface_class = 0; // left at 0 off the surface
+                    // And no labels, as SurfaceTagAttributes::reset() leaves an untracked face.
+                    // A front face carries some only after a merge with a region face. Kept, a
+                    // collapse merging this face into a held one would add them to that face's
+                    // (SurfaceTagAttributes::merge()), holding it to their envelopes too,
+                    // unchecked: a collapse checks only the faces through the vertex it removes,
+                    // and the held face does not move.
+                    m_face_attribute[fid].labels_mut().clear();
                 }
             }
             for (int j = 0; j < 6; ++j) {

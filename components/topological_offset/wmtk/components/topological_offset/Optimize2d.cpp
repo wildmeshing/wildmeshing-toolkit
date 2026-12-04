@@ -5850,6 +5850,8 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
                 } else if (m_edge_attribute[eid].m_surface_class == OFFSET_SURFACE_CLASS) {
                     m_edge_attribute[eid].m_is_surface_fs = false;
                     m_edge_attribute[eid].m_surface_class = 0; // left at 0 off the surface
+                    // And no labels, as in 3D (TopoOffsetTetMesh::label_cleanup() says why).
+                    m_edge_attribute[eid].labels_mut().clear();
                 }
             }
         }
