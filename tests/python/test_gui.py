@@ -849,11 +849,9 @@ def test_the_run_column_reads_what_an_offset_run_did_from_its_report():
     assert gui._run_notes({"#unrounded": 0}) == ""  # not an offset's loop
     assert gui._run_notes({"loop_turns": 9, "converged": True}) == "9 turns, converged"
     assert gui._run_notes({
-        "loop_turns": 4, "total_turns": 17, "converged": False, "smart_growth_attempts": 3,
-        "smart_growth_failed": 1, "remesh_pass_before_growth": False,
+        "loop_turns": 4, "converged": False, "remesh_pass_before_growth": False,
         "remesh_pass_after_growth": True, "remesh_pass_post_optim": True}) == (
-        "17 turns (4 in the last loop), not converged | smart growth 3 attempts, 1 failed"
-        " | remesh passes: after growth, post optim")
+        "4 turns, not converged | remesh passes: after growth, post optim")
     assert gui._run_notes({"loop_turns": 2, "remesh_pass_post_optim": False}) == (
         "2 turns | remesh passes: none")
 

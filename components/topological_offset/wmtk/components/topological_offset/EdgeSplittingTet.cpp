@@ -340,17 +340,6 @@ bool TopoOffsetTetMesh::split_edge_after(const Tuple& t)
 {
     if (m_edge_split_mode == EdgeSplitMode::Optimization) {
         if (!TetOptimizerMesh::split_edge_after(t)) return false;
-        // EXPERIMENTAL_split_energy_gate: the children's tet_energy() -- every cell at the new
-        // vertex, labels inherited -- must sum strictly below the parents' (a NaN refuses). The
-        // engine rolls a refused split back. The loop's gate: TetWild's rules (m_op_rules, every
-        // TetWild pass) have no split rule.
-        // "exact_swept": the AMIPS terms alone, a split leaving B and its band term unchanged
-        if (m_offset_params.split_energy_gate && !tetwild_rules() &&
-            !(tet_energy_sum(get_one_ring_tids_for_vertex(t.vid(*this)), !swept_rule()) <
-              m_split_energy_before.local())) {
-            ++m_volume_reject_split;
-            return false;
-        }
         ++iter_cnt_split;
         // Read from the result, not from a cached flag: the new vertex is on the offset iff
         // split_after_cells() derived it so from the endpoints.
@@ -1008,13 +997,6 @@ bool TopoOffsetTetMesh::split_before_cells(const Tuple& edge, const std::vector<
         for (const Tuple& tt : parents) tids.push_back(tt.tid(*this));
         face_extra_capture(tids, m_face_extra_split.local());
         edge_label_capture(tids, m_edge_label_split.local());
-    }
-    // EXPERIMENTAL_split_energy_gate: the parents' sum of tet_energy(), which split_edge_after()
-    // compares the children's against.
-    if (m_offset_params.split_energy_gate) {
-        std::vector<size_t> tids;
-        for (const Tuple& tt : parents) tids.push_back(tt.tid(*this));
-        m_split_energy_before.local() = tet_energy_sum(tids, !swept_rule());
     }
     return true;
 }

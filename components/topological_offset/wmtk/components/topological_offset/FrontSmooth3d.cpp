@@ -38,8 +38,6 @@ bool TopoOffsetTetMesh::smooth_repulsion_vertex(const Tuple& t)
     opts.s_envelope = m_s_envelope;
     opts.two_stage = false;
     opts.quality_veto = false;
-    opts.max_step = damping_step(vid); // EXPERIMENTAL_damping; infinity when off
-    const Vector3d x0 = std::as_const(m_vertex_attribute)[vid].m_posf;
     auto& solver = m_solver.local();
     smoothing_solver();
     // The front veto's rule (see tet_energy()): the sum of the per-tet energy over the ring --
@@ -59,7 +57,6 @@ bool TopoOffsetTetMesh::smooth_repulsion_vertex(const Tuple& t)
         ++m_smooth_rejects.quality;
         return false;
     }
-    count_damped_move(vid, x0, opts.max_step);
     return true;
 }
 
@@ -161,38 +158,6 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::front_energy(
 {
     // The vertex's part of the energy's band term; see band_volume_energy_at().
     auto sum = std::make_shared<optimization::EnergySum>();
-    // EXPERIMENTAL_band_volume_rule "surface": the face term of the live offset faces through
-    // vid, vid moving (SurfaceOffsetError3D), in place of the band term.
-    if (surface_energy()) {
-        if (!m_offset_potential) return sum;
-        std::vector<std::array<size_t, 3>> faces;
-        live_offset_faces_at(vid, faces);
-        std::vector<SurfaceOffsetError3D::Face> fs;
-        fs.reserve(faces.size());
-        const auto& VA = std::as_const(m_vertex_attribute);
-        for (const auto& f : faces) {
-            std::array<size_t, 2> o{{0, 0}};
-            int n = 0;
-            for (const size_t u : f) {
-                if (u != vid && n < 2) o[size_t(n++)] = u;
-            }
-            if (n != 2) continue;
-            fs.push_back({VA[o[0]].m_posf, VA[o[1]].m_posf});
-        }
-        if (!fs.empty()) {
-            // Several entries of offsets: the vertex's piece's field and bar (one entry: the whole
-            // complex's and the run's).
-            const int piece = m_offset_params.offsets.size() > 1 ? place_piece(&vid, 1) : -1;
-            sum->add_energy(
-                std::make_shared<SurfaceOffsetError3D>(
-                    piece >= 0 ? potential_ptr_for(vid) : m_offset_potential,
-                    std::move(fs),
-                    face_stencil(),
-                    face_stencil_weights(),
-                    surface_term_weight(piece)));
-        }
-        return sum;
-    }
     if (const auto bv = band_volume_energy_at(vid)) sum->add_energy(bv);
     return sum;
 }
@@ -201,9 +166,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::band_volume_en
     const size_t vid) const
 {
     // band_cell_term() of each band cell of the ring, x moving (BandVolumeEnergy3D), and under
-    // "exact_swept" its piece. EXPERIMENTAL_band_volume_rule "surface": no cell carries a band
-    // term.
-    if (surface_energy()) return nullptr;
+    // "exact_swept" its piece.
     const bool swept = swept_rule();
     std::vector<BandVolumeEnergy3D::Cell> cells;
     std::vector<int> cell_piece;
