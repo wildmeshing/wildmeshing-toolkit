@@ -585,12 +585,21 @@ size_t TriOptimizerMesh::coarsen_mesh()
         // writes the quality of its incident faces); with coarsen_local_smoothing_passes at 0
         // it is what the accept test READS, since a face incident to a distance-r vertex has
         // vertices at r+1. Either way the +1 is required.
+        m_debug_pass_name = "coarsen-collapse";
         const size_t accepted = collapse_all_edges_impl(
             false,
             m_params.coarsen_smooth_ring + 1,
             size_t(m_params.coarsen_max_inner_passes));
         m_coarsen_mode = false;
         total += accepted;
+
+        // What the collapses left stale, cleared as after every pass of the main loop
+        // (local_operations()), before the smoothing below reads it. As in 3D, where
+        // TetOptimizerMesh::coarsen_mesh() says why; until 2026-12-02 neither pass did.
+        if (accepted > 0) {
+            update_attributes();
+            apply_sizing_mesh(false);
+        }
 
         m_debug_pass_name = "coarsen-smooth";
         smooth_all_vertices(size_t(m_params.coarsen_global_smoothing_passes));
