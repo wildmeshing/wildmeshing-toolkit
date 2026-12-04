@@ -178,7 +178,7 @@ class TopoOffsetTetMesh : public wmtk::TetOptimizerMesh
 public: // mode for splitting in marching tets
     enum class EdgeSplitMode {
         Midpoint = 0, // construction: simplicial embedding AND marching_tets
-        SphereTrace = 1, // marching_tets: sphere tracing along the edge to
+        SphereTrace = 1, // marching_tets (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 5 // the optimization phase; the shared engine places the vertex
@@ -1956,7 +1956,15 @@ public:
     {
         if (!(n0.dot(n1) < -std::cos(angle * M_PI / 180.))) return FoldTest::none;
         const double a0 = field_angle(0), a1 = field_angle(1);
-        return !(a0 <= angle) || !(a1 <= angle) ? FoldTest::fold : FoldTest::ridge_edge;
+        return fold_face_turned(a0, angle) || fold_face_turned(a1, angle) ? FoldTest::fold
+                                                                          : FoldTest::ridge_edge;
+    }
+    /// fold_test()'s face half: a face whose field angle (front_face_field_angle()) is over
+    /// `angle` or not measurable (NaN). Every fold has such a face; settle_refinement_turn()'s
+    /// turned mark refines the faces it holds for.
+    static bool fold_face_turned(const double field_angle, const double angle)
+    {
+        return !(field_angle <= angle);
     }
     /// The edges of the offset surface with exactly two offset faces, sorted by fold_test(): the
     /// folds, and the ridge edges with the largest field angle among their faces. `fold_faces`,
@@ -2286,10 +2294,10 @@ public:
     size_t m_marching_root_splits = 0, m_marching_midpoint_splits = 0;
     size_t m_marching_trace_steps = 0, m_marching_trace_steps_max = 0;
     /// The distance the marching's sphere trace aims for, per entry of Parameters::offsets: its
-    /// target_distance, or half its maximum marchable distance when the target is not below it
-    /// (see the marching). m_construction_traced[k] false: the entry's marched edges are split at
-    /// their midpoints instead. m_construction_distance is the smallest, what the run-level
-    /// readers take (optimize_construction_pass()).
+    /// target_distance, or half its maximum marchable distance under construction_mode
+    /// "max_marchable_fallback" (see the marching). m_construction_traced[k] false: the entry's
+    /// marched edges are split at their midpoints instead. m_construction_distance is the
+    /// smallest, what the run-level readers take (optimize_construction_pass()).
     std::vector<double> m_construction_distances;
     std::vector<bool> m_construction_traced;
     double m_construction_distance = 0.;
@@ -3213,12 +3221,19 @@ public:
     /// test at the loop's entry, a turn of length zero; set to the offset energy now). Only a
     /// settled turn tests the front faces (min_triangle_distance()
     /// and, settle_mark "max", ExactBandIntegral::max_distance()) and halves the corners of those
-    /// more than front_conv from the level set, when `refine_now`. Logs the turn's [settle] line.
+    /// more than front_conv from the level set, when `refine_now`. A turn whose exit test passes
+    /// also halves the corners of every offset face turned from the field (fold_face_turned()),
+    /// which refines only: it neither counts as marked nor holds the exit, and acts only when a
+    /// fold holds the exit (EXPERIMENTAL_exit_no_folds). Logs the turn's [settle] line.
     /// Returns settled and no face marked: the loop's exit. See the spec doc.
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
     /// The energy criterion as measured when the loop converged, which the verdict reads.
     std::optional<EnergyCriterion> m_energy_verdict;
+    /// The folds that held the exit at the loop's last exit test (EXPERIMENTAL_exit_no_folds: the
+    /// test passed, a fold remained); 0 when the test failed on its own or nothing held it. The
+    /// verdict names them.
+    size_t m_exit_held_by_folds = 0;
 
     /// Whether vid is a band vertex the optimizer could still place at target_distance. An
     /// offset vertex held on the input complex is pinned (vertex_is_held_on_input()), as is one
@@ -3435,8 +3450,8 @@ public:
 
     /// Marching tets: every edge with one endpoint in the input complex (label 1/2) and the
     /// other in the background (label 0) is split -- where d(x) = target_distance along the edge,
-    /// or at half the maximum marchable distance, or at the midpoint (see
-    /// edge_split_sphere_trace()) -- and afterwards every background tet
+    /// or under construction_mode's fallback at half the maximum marchable distance or at the
+    /// midpoint (see edge_split_sphere_trace()) -- and afterwards every background tet
     /// still touching a complex frontier vertex (the split-off halves) becomes the band
     /// (label 2).
     void marching_tets();

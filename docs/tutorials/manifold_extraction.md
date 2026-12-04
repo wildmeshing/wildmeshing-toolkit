@@ -159,7 +159,7 @@ simplices; otherwise every one is cut at half the smallest of those distances (t
 maximum marchable distance). The log says which:
 
 ```text
-[construction] maximum marchable distance 0.0587032 over 356 marched edges; target_distance 0.0674414 is not below it, so the march traces to half of it, 0.0293516 (0.4352x target_distance)
+[construction] construction_mode max_marchable_fallback: maximum marchable distance 0.0587032 over 356 marched edges; target_distance 0.0674414 is not below it, so the march traces to half of it, 0.0293516 (0.4352x target_distance)
 ```
 
 On the two spheres (diagonal 3.37), the default radius, 0.0337, is below that limit, 0.0587:

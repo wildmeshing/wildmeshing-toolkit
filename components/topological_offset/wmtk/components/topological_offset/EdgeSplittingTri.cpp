@@ -118,7 +118,7 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     Vector2d p1 = m_vertex_attribute[cache.v1_id].m_posf;
     Vector2d p2 = m_vertex_attribute[cache.v2_id].m_posf;
     Vector2d p_new;
-    // Midpoint: the plain edge midpoint. SphereTrace (marching_tris()):
+    // Midpoint: the plain edge midpoint. SphereTrace (marching_tris(), see construction_mode):
     // the vertex goes to the point of the edge where d(x) reaches m_construction_distance within
     // the tolerance, and to the midpoint when the trace leaves the edge.
     if (m_edge_split_mode == EdgeSplitMode::Midpoint) {
@@ -230,11 +230,11 @@ bool TopoOffsetTriMesh::sphere_trace_on_edge(
     size_t& steps,
     Rational& fraction) const
 {
-    // Sphere tracing to D on d (the march: entry k's target_distance, or half its maximum
-    // marchable distance, on the distance to entry k's complex; label growth: a piece's target on
-    // the band's distance): d is 1-Lipschitz, so from a point at distance d the level set d = D is
-    // at least D - d away in every direction, and stepping exactly that far along the edge can
-    // never cross it. The step is positive while the trace has not converged
+    // Sphere tracing to D on d (the march: entry k's target_distance, or the construction_mode
+    // fallback, on the distance to entry k's complex; label growth: a piece's target on the
+    // band's distance): d is 1-Lipschitz, so from a point at distance d the level set
+    // d = D is at least D - d away in every direction, and stepping exactly that far along the
+    // edge can never cross it. The step is positive while the trace has not converged
     // (D - d > tol), so t grows by more than tol each time and the loop ends within L / tol
     // steps, one way or the other. Same as 3D.
     const double tol = sphere_trace_tol(D);

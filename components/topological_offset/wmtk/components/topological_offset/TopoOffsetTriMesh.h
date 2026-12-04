@@ -138,7 +138,7 @@ class TopoOffsetTriMesh : public wmtk::TriOptimizerMesh
 public: // mode for splitting in marching tets
     enum class EdgeSplitMode {
         Midpoint = 0, // construction: simplicial embedding AND marching_tris
-        SphereTrace = 1, // marching_tris: sphere tracing along the edge to
+        SphereTrace = 1, // marching_tris (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 2 // the optimization phase; the shared engine places the vertex
@@ -1762,9 +1762,10 @@ public:
     size_t m_marching_root_splits = 0, m_marching_midpoint_splits = 0;
     size_t m_marching_trace_steps = 0, m_marching_trace_steps_max = 0;
     /// The distance the marching's sphere trace aims for, per entry of Parameters::offsets: its
-    /// target_distance, or half its maximum marchable distance when the target is not below it
-    /// (see the marching). m_construction_traced[k] false: the entry's marched edges are split at
-    /// their midpoints instead. m_construction_distance is the smallest. As in 3D.
+    /// target_distance, or half its maximum marchable distance under construction_mode
+    /// "max_marchable_fallback" (see the marching). m_construction_traced[k] false: the entry's
+    /// marched edges are split at their midpoints instead. m_construction_distance is the
+    /// smallest. As in 3D.
     std::vector<double> m_construction_distances;
     std::vector<bool> m_construction_traced;
     double m_construction_distance = 0.;
@@ -2222,7 +2223,16 @@ public:
     {
         if (!(n0.dot(n1) < -std::cos(angle * M_PI / 180.))) return FoldTest::none;
         const double a0 = field_angle(0), a1 = field_angle(1);
-        return !(a0 <= angle) || !(a1 <= angle) ? FoldTest::fold : FoldTest::ridge_vertex;
+        return fold_edge_turned(a0, angle) || fold_edge_turned(a1, angle) ? FoldTest::fold
+                                                                          : FoldTest::ridge_vertex;
+    }
+    /// fold_test()'s edge half: an offset edge whose field angle (front_edge_field_angle()) is
+    /// over `angle` or not measurable (NaN). Every fold has such an edge;
+    /// settle_refinement_turn()'s turned mark refines the edges it holds for. 3D's
+    /// fold_face_turned().
+    static bool fold_edge_turned(const double field_angle, const double angle)
+    {
+        return !(field_angle <= angle);
     }
     /// The vertices of the offset curve with exactly two offset edges, sorted by fold_test(): the
     /// folds, and the ridge vertices with the largest field angle among their edges.
@@ -2932,11 +2942,17 @@ public:
      *   - "vertex_edge": "vertex", and both ends of a chord whose ends are within front_conv and
      *     whose midpoint is not are halved, not holding the exit. 3D tests the edges of its front
      *     faces; 2D's front edges are its chords.
+     * The turned mark as in 3D: a turn whose exit test passes also halves the ends of every
+     * offset edge turned from the field (fold_edge_turned()), which refines only: it neither
+     * counts as marked nor holds the exit, and acts only when a fold holds the exit.
      */
     bool settle_refinement_turn(int turn, double& e_prev, bool refine_now);
 
     /// The energy criterion as measured when the loop converged, which the verdict reads.
     std::optional<EnergyCriterion> m_energy_verdict;
+    /// The folds that held the exit at the loop's last exit test; 0 when the test failed on its
+    /// own or nothing held it. As 3D's.
+    size_t m_exit_held_by_folds = 0;
 
 
     /// Whether vid is a band vertex the optimizer could still place at target_distance.
@@ -3327,8 +3343,8 @@ public:
 
     /// Marching triangles: every edge with one endpoint in the input complex (label 1/2) and the
     /// other in the background (label 0) is split -- where d(x) = target_distance along the edge,
-    /// or at half the maximum marchable distance, or at the midpoint (see
-    /// edge_split_sphere_trace()) -- and afterwards every background triangle
+    /// or under construction_mode's fallback at half the maximum marchable distance or at the
+    /// midpoint (see edge_split_sphere_trace()) -- and afterwards every background triangle
     /// still touching a complex frontier vertex (the split-off halves) becomes the band
     /// (label 2).
     void marching_tris();

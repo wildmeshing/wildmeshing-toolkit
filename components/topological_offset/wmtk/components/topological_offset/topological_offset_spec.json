@@ -26,6 +26,7 @@
       "stencil_order",
       "EXPERIMENTAL_stencil_type",
       "save_offset_correspondence",
+      "construction_mode",
       "sphere_trace_target_rel_tol",
       "EXPERIMENTAL_repulsion_smoothing_passes",
       "EXPERIMENTAL_repulsion_rounds",
@@ -271,6 +272,16 @@
     "doc": "How close to the target distance the march (and label growth's splits) place a front vertex, as a fraction of that distance; in (0, 1). Smaller is tighter and slower."
   },
   {
+    "pointer": "/construction_mode",
+    "type": "string",
+    "default": "max_marchable_fallback",
+    "options": [
+      "max_marchable_fallback",
+      "midpoint_fallback"
+    ],
+    "doc": "What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance."
+  },
+  {
     "pointer": "/EXPERIMENTAL_repulsion_smoothing_passes",
     "type": "int",
     "default": 0,
@@ -306,7 +317,7 @@
       "vertex_edge"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit."
   },
   {
     "pointer": "/remesh_pass_after_growth",
@@ -531,7 +542,7 @@
     "pointer": "/EXPERIMENTAL_exit_no_folds",
     "type": "bool",
     "default": true,
-    "doc": "Do not exit the loop on a turn whose front has a fold (see foldover_angle); the loop goes on instead. Ridges, where two faces both follow the field, do not count."
+    "doc": "Do not exit the loop on a turn whose front has a fold (see foldover_angle); the loop goes on instead. Ridges, where two faces both follow the field, do not count. Such a turn refines the turned faces (see settle_mark); a run still held by folds at the end reports front NOT resolved (held by N folds)."
   },
   {
     "pointer": "/remesh_pass_after_growth_envelope",

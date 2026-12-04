@@ -61,7 +61,7 @@ It prints `1556 -> 4802 tets, 2094 in the band`. The log says how the band was p
 passed its checks:
 
 ```text
-[construction] maximum marchable distance 0.49254 over 592 marched edges; target_distance 0.4 is below it, so the march traces to the target
+[construction] construction_mode max_marchable_fallback: maximum marchable distance 0.49254 over 592 marched edges; target_distance 0.4 is below it, so the march traces to the target
 Offset region manifold check passed.
 connected components check passed. (# components=1)
 ```

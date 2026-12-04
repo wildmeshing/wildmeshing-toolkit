@@ -5345,6 +5345,113 @@ TEST_CASE("offset-energy-keys", "[offset][3d]" + release_only)
     CHECK_FALSE(strict.verify_json(with_app({{"coarsen_max_rounds", 1}}), spec));
 }
 
+TEST_CASE("settle-turned-mark", "[offset][3d]" + release_only)
+{
+    // The turned mark (2026-12-02): a turn whose exit test passes halves the corners of every
+    // offset face turned from the field, fold_test()'s face half (fold_face_turned()), and refines
+    // only. On the 5 x 5 x 5 grid constructed at 0.2 under the default settle_mark, with
+    // front_conv so large that no distance test marks anything, one turn (e_prev = the offset
+    // energy, so it settles) at foldover_angle (a) 180: nothing turned, exit, nothing lowered;
+    // (b) the median of the faces' field angles: exit still, every corner of a turned face
+    // halved; refine_now false: exit, nothing lowered. (c) front_conv just under the worst front
+    // vertex's distance from the level set, so the vertex test marks and the exit test fails: the
+    // turned mark adds nothing, the same vertices lowered at the median as at 180.
+    CHECK(TopoOffsetTetMesh::fold_face_turned(30.0001, 30.));
+    CHECK_FALSE(TopoOffsetTetMesh::fold_face_turned(30., 30.));
+    CHECK(TopoOffsetTetMesh::fold_face_turned(std::numeric_limits<double>::quiet_NaN(), 30.));
+    const GridInput g = grid_input(5);
+    Parameters param = construction_params(
+        {{"offsets", nlohmann::json::array({{{"selection", "tag_0"}, {"target_distance", 0.2}}})},
+         {"num_threads", 0}},
+        g.V);
+    auto mesh =
+        grid_offset_mesh(g, param, std::filesystem::temp_directory_path() / "wmtk_offset_turned");
+    REQUIRE(mesh->m_offset_params.settle_mark == "vertex_edge");
+    mesh->m_offset_params.front_conv = 10. * mesh->m_offset_params.target_distance;
+    // The faces the mark reads (count_folds()'s: live, not on the domain boundary) and their
+    // field angles.
+    std::vector<std::pair<std::array<size_t, 3>, double>> faces;
+    for (const auto& t : mesh->get_faces()) {
+        if (!mesh->face_is_offset_surface_live(t) || !t.switch_tetrahedron(*mesh)) continue;
+        const auto f = mesh->get_face_vids(t);
+        faces.push_back({f, mesh->front_face_field_angle(f[0], f[1], f[2])});
+    }
+    REQUIRE(faces.size() > 2);
+    for (const auto& [f, a] : faces) REQUIRE(std::isfinite(a));
+    std::vector<double> angles;
+    for (const auto& [f, a] : faces) angles.push_back(a);
+    std::sort(angles.begin(), angles.end());
+    const size_t nv = mesh->vert_capacity();
+    std::vector<double> s0(nv);
+    for (size_t v = 0; v < nv; ++v) s0[v] = mesh->m_vertex_attribute[v].m_sizing_scalar;
+    const double s_floor = std::max(
+        mesh->m_offset_params.min_sizing_scalar,
+        mesh->m_offset_params.min_edge_length / mesh->m_params.l);
+    struct Turn
+    {
+        bool exit = false;
+        size_t lowered = 0, not_halved = 0, corners = 0;
+    };
+    const double fc_none = mesh->m_offset_params.front_conv;
+    const auto turn = [&](const double angle, const bool refine, const double fc) {
+        mesh->m_offset_params.foldover_angle = angle;
+        mesh->m_offset_params.front_conv = fc;
+        double e_prev = mesh->offset_energy();
+        Turn t;
+        t.exit = mesh->settle_refinement_turn(1, e_prev, refine);
+        std::set<size_t> corners;
+        for (const auto& [f, a] : faces) {
+            if (a > angle) corners.insert(f.begin(), f.end());
+        }
+        t.corners = corners.size();
+        for (size_t v = 0; v < nv; ++v) {
+            double& s = mesh->m_vertex_attribute[v].m_sizing_scalar;
+            if (s < s0[v]) ++t.lowered;
+            if (corners.count(v) && !(s <= std::max(0.5 * s0[v], s_floor))) ++t.not_halved;
+            s = s0[v]; // put back for the next turn
+        }
+        return t;
+    };
+    {
+        const Turn a = turn(180., true, fc_none);
+        CHECK(a.exit);
+        CHECK(a.corners == 0);
+        CHECK(a.lowered == 0);
+    }
+    const double median = angles[angles.size() / 2];
+    REQUIRE(median < angles.back());
+    {
+        const Turn b = turn(median, true, fc_none);
+        INFO("median field angle " << median << ", corners of turned faces " << b.corners);
+        CHECK(b.exit); // refines only
+        CHECK(b.corners >= 3);
+        CHECK(b.not_halved == 0);
+        CHECK(b.lowered >= b.corners);
+        const Turn b0 = turn(median, false, fc_none);
+        CHECK(b0.exit);
+        CHECK(b0.lowered == 0);
+    }
+    {
+        double worst_vertex = 0.;
+        std::set<size_t> front;
+        for (const auto& [f, a] : faces) front.insert(f.begin(), f.end());
+        for (const size_t v : front) {
+            const double r =
+                mesh->m_offset_potential->relative_residual(mesh->m_vertex_attribute[v].m_posf);
+            worst_vertex =
+                std::max(worst_vertex, std::abs(mesh->m_offset_params.target_distance * r));
+        }
+        REQUIRE(worst_vertex > 0.);
+        const double fc_c = worst_vertex * (1. - 1e-6);
+        const Turn c = turn(median, true, fc_c);
+        const Turn c180 = turn(180., true, fc_c);
+        INFO("worst front vertex " << worst_vertex << ", lowered " << c.lowered);
+        CHECK_FALSE(c.exit);
+        CHECK(c180.lowered > 0);
+        CHECK(c.lowered == c180.lowered);
+    }
+}
+
 TEST_CASE("memory-output-with-offset-front", "[offset][3d][io]")
 {
     // The memory export (collect_memory_output(), the route every run's output takes since the
@@ -7267,6 +7374,83 @@ TEST_CASE("settle-marks-2d", "[offset][2d]")
         CHECK(c.lowered == 0);
         // Half a bar's fall: settled.
         CHECK(turn(fc_a, false, 0.5).settled);
+    }
+}
+
+TEST_CASE("settle-turned-mark-2d", "[offset][2d]")
+{
+    // The 2D twin of settle-turned-mark: a turn whose exit test passes halves the ends of every
+    // offset edge turned from the field (fold_edge_turned()), and refines only. On settle_grid_2d()
+    // at 0.3 with front_conv so large that no distance test marks anything, one turn at
+    // foldover_angle (a) 180: exit, nothing lowered; (b) below every edge's field angle (the
+    // fixture's chords all follow the field, d = |x|, so no angle splits them): exit, every end of
+    // every edge halved; refine_now false: exit, nothing lowered.
+    CHECK(TopoOffsetTriMesh::fold_edge_turned(30.0001, 30.));
+    CHECK_FALSE(TopoOffsetTriMesh::fold_edge_turned(30., 30.));
+    CHECK(TopoOffsetTriMesh::fold_edge_turned(std::numeric_limits<double>::quiet_NaN(), 30.));
+    Parameters param = settle_params_2d(0.3);
+    auto mesh = settle_grid_2d(param);
+    REQUIRE(mesh->m_offset_params.settle_mark == "vertex_edge");
+    mesh->m_offset_params.front_conv = 10. * mesh->m_offset_params.target_distance;
+    std::vector<std::pair<std::array<size_t, 2>, double>> edges;
+    for (const auto& t : mesh->get_edges()) {
+        if (!mesh->edge_is_offset_surface_live(t) || !t.switch_face(*mesh)) continue;
+        const size_t a = t.vid(*mesh), b = t.switch_vertex(*mesh).vid(*mesh);
+        edges.push_back({{{a, b}}, mesh->front_edge_field_angle(a, b)});
+    }
+    REQUIRE(edges.size() > 2);
+    std::vector<double> angles;
+    for (const auto& [e, a] : edges) {
+        REQUIRE(std::isfinite(a));
+        angles.push_back(a);
+    }
+    std::sort(angles.begin(), angles.end());
+    const size_t nv = mesh->vert_capacity();
+    std::vector<double> s0(nv);
+    for (size_t v = 0; v < nv; ++v) s0[v] = mesh->m_vertex_attribute[v].m_sizing_scalar;
+    const double s_floor = std::max(
+        mesh->m_offset_params.min_sizing_scalar,
+        mesh->m_offset_params.min_edge_length / mesh->m_params.l);
+    struct Turn
+    {
+        bool exit = false;
+        size_t lowered = 0, not_halved = 0, ends = 0;
+    };
+    const auto turn = [&](const double angle, const bool refine) {
+        mesh->m_offset_params.foldover_angle = angle;
+        double e_prev = mesh->offset_energy();
+        Turn t;
+        t.exit = mesh->settle_refinement_turn(1, e_prev, refine);
+        std::set<size_t> ends;
+        for (const auto& [e, a] : edges) {
+            if (a > angle) ends.insert(e.begin(), e.end());
+        }
+        t.ends = ends.size();
+        for (size_t v = 0; v < nv; ++v) {
+            double& s = mesh->m_vertex_attribute[v].m_sizing_scalar;
+            if (s < s0[v]) ++t.lowered;
+            if (ends.count(v) && !(s <= std::max(0.5 * s0[v], s_floor))) ++t.not_halved;
+            s = s0[v]; // put back for the next turn
+        }
+        return t;
+    };
+    {
+        const Turn a = turn(180., true);
+        CHECK(a.exit);
+        CHECK(a.ends == 0);
+        CHECK(a.lowered == 0);
+    }
+    const double below = angles.front() - 1.;
+    {
+        const Turn b = turn(below, true);
+        INFO("foldover_angle " << below << ", ends of turned edges " << b.ends);
+        CHECK(b.exit); // refines only
+        CHECK(b.ends >= 2);
+        CHECK(b.not_halved == 0);
+        CHECK(b.lowered >= b.ends);
+        const Turn b0 = turn(below, false);
+        CHECK(b0.exit);
+        CHECK(b0.lowered == 0);
     }
 }
 
@@ -10173,8 +10357,8 @@ TEST_CASE("several-offsets-as-alone-2d", "[offset][2d]")
     std::string log;
     const auto joint = run_offsets_2d(g, {{"offsets", all}}, false, &log);
     // Each entry's own construction line, and its own trace.
-    CHECK(log.find("[construction] offsets[0]: maximum marchable distance") != std::string::npos);
-    CHECK(log.find("[construction] offsets[2]: maximum marchable distance") != std::string::npos);
+    CHECK(log.find("[construction] offsets[0]: construction_mode") != std::string::npos);
+    CHECK(log.find("[construction] offsets[2]: construction_mode") != std::string::npos);
     CHECK(log.find("D = each entry's, above") != std::string::npos);
     for (size_t k = 0; k < boxes.size(); ++k) {
         const std::string band = boxes[k].first + "_band";
