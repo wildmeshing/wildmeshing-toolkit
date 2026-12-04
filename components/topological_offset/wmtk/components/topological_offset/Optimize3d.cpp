@@ -24,7 +24,6 @@
 #include <limits>
 #include <map>
 #include <numeric>
-#include <queue>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -326,13 +325,8 @@ double TopoOffsetTetMesh::face_offset_term(
     //
     // WHY THE FIELD IS ASKED, not (Phi(q) - c)/c formed here. That relative FIELD error is the
     // relative distance error only for a field linear in the distance, as the euclidean one is.
-    // For the smooth field it is the distance error times delta |dPhi/dd| / c = 3.44 at the
-    // default offset_dhat_factor 2, so every face and vertex read 3.44x its real error: on the
-    // cube at target_distance_rel 1e-2 / front_conv_rel 1e-4 that bought an extra halving -- 9
-    // turns, 80054 front faces and 477 s against the euclidean field's 7 turns, 25006 faces and
-    // 75 s on the same offset surface. relative_residual() is the distance to the level set
-    // along the field over target_distance for both fields, and for the euclidean one it is
-    // still (value - c)/c, so that path is unchanged bit for bit.
+    // relative_residual() is the distance to the level set along the field over
+    // target_distance for any field, and for the euclidean one it is still (value - c)/c.
     const double level = pot.target_level();
     if (!(level > 0.)) return -1.;
     double sum = 0.;
@@ -378,71 +372,12 @@ double TopoOffsetTetMesh::tet_energy(const size_t tid, const bool band_term) con
 {
     // See the declaration. get_quality() is the base's: AMIPS^3 or MAX_ENERGY.
     const double a3 = get_quality(tuple_from_tet(tid));
-    const std::array<size_t, 4> vids = oriented_tet_vids(tid);
-    Eigen::Matrix3d R;
-    if (a3 < MAX_ENERGY && plastic_rest(tid, R)) {
-        // use_rest_pose: a plastic cell's AMIPS term is vol A^3 against its stamped rest, the
-        // number the smoother's VolAMIPSEnergy3D minimises. Never a band cell (cell_is_plastic()).
-        std::array<Vector3d, 4> p;
-        for (int k = 0; k < 4; ++k) p[size_t(k)] = m_vertex_attribute[vids[size_t(k)]].m_posf;
-        const double v = VolAMIPSEnergy3D::value_of(p, R);
-        if (!std::isfinite(v)) return MAX_ENERGY;
-        double e = band_amips_weight() * v;
-        if (m_repulsion_potential) e += repulsion_cell_term(vids);
-        return e;
-    }
     // In a TetWild pass a cell's energy is its AMIPS term alone (m_tetwild_pass); there only the
     // logs and frames read it, the rules being TetWild's own (m_op_rules).
-    return cell_energy(vids, a3, band_term && !m_tetwild_pass && cell_is_offset_band(tid));
-}
-
-bool TopoOffsetTetMesh::plastic_rest(const size_t tid, Eigen::Matrix3d& R) const
-{
-    // See the declaration. The rest's corners are in the oriented order, as the cell's are.
-    if (!cell_is_plastic(tid)) return false;
-    const TetAttributes& ta = m_tet_attribute[tid];
-    if (!ta.rest_valid) return false;
-    for (int k = 1; k < 4; ++k) R.col(k - 1) = ta.rest_pos[size_t(k)] - ta.rest_pos[0];
-    return R.determinant() > 0.;
-}
-
-void TopoOffsetTetMesh::stamp_rest_cell(const size_t tid)
-{
-    // See the declaration.
-    if (!cell_is_plastic(tid)) return;
-    TetAttributes& x = m_tet_attribute[tid];
-    const auto vs = oriented_tet_vids(tid);
-    for (int i = 0; i < 4; ++i) x.rest_pos[size_t(i)] = m_vertex_attribute[vs[size_t(i)]].m_posf;
-    x.rest_valid = true;
-}
-
-void TopoOffsetTetMesh::stamp_plastic_rests()
-{
-    // See the declaration.
-    if (!m_plastic_active) return;
-    for (const Tuple& t : get_tets()) stamp_rest_cell(t.tid(*this));
-}
-
-bool TopoOffsetTetMesh::all_plastic(const std::vector<size_t>& tids) const
-{
-    // See the declaration.
-    if (tids.empty()) return false;
-    for (const size_t tid : tids) {
-        if (!cell_is_plastic(tid)) return false;
-    }
-    return true;
-}
-
-bool TopoOffsetTetMesh::plastic_tie(
-    const std::vector<size_t>& before,
-    const std::vector<int>& after_labels) const
-{
-    // See the declaration.
-    if (!m_plastic_active || after_labels.empty()) return false;
-    for (const int l : after_labels) {
-        if (l == 1 || l == 2) return false; // an elastic cell: the band or the input complex
-    }
-    return all_plastic(before);
+    return cell_energy(
+        oriented_tet_vids(tid),
+        a3,
+        band_term && !m_tetwild_pass && cell_is_offset_band(tid));
 }
 
 double TopoOffsetTetMesh::global_energy() const
@@ -451,8 +386,6 @@ double TopoOffsetTetMesh::global_energy() const
     // AMIPS^3: every live tet's tet_energy() once.
     double s = 0.;
     for (const Tuple& t : get_tets()) s += tet_energy(t.tid(*this));
-    // EXPERIMENTAL_band_volume_rule "surface": the offset term on the front's faces.
-    if (surface_energy() && m_offset_potential && !m_tetwild_pass) s += surface_term_total();
     return s;
 }
 
@@ -462,8 +395,6 @@ double TopoOffsetTetMesh::offset_energy() const
     // test reads this, not E: E's AMIPS term changes wherever the mesh is improved, the front
     // moving or not. Measured 2026-10-14 (serial, Geneva settings): splits raised E through the
     // AMIPS term by 0.7-3.6 bar energies per turn on the cube outward.
-    // EXPERIMENTAL_band_volume_rule "surface": the face term instead.
-    if (surface_energy()) return m_offset_potential ? surface_term_total() : 0.;
     double s = 0.;
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
@@ -474,21 +405,18 @@ double TopoOffsetTetMesh::offset_energy() const
 
 std::pair<double, double> TopoOffsetTetMesh::energy_parts() const
 {
-    // See the declaration. A band cell is never plastic (cell_is_plastic()), so its tet_energy()
-    // is cell_energy(vids, A^3, true): the AMIPS part (plus the repulsion term, 0 in the loop)
+    // See the declaration. A band cell's tet_energy() is cell_energy(vids, A^3, true): the AMIPS
+    // part (plus the repulsion term, 0 in the loop)
     // and band_cell_term(), evaluated here apart rather than calling both tet_energy() and
     // band_cell_term(), which would evaluate the band term twice. Per cell k (get_tets() order):
     // its AMIPS part, and its band term where it has one (has_band[k]).
     const std::vector<Tuple> tets = get_tets();
     std::vector<double> amips_k(tets.size(), 0.), band_k(tets.size(), 0.);
     std::vector<char> has_band(tets.size(), 0);
-    // EXPERIMENTAL_band_volume_rule "surface": every cell's tet_energy() is its AMIPS part (no
-    // cell carries an offset term), and the second part is the face term.
-    const bool surface = surface_energy();
     diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t b, const size_t e) {
         for (size_t k = b; k < e; ++k) {
             const size_t tid = tets[k].tid(*this);
-            if (surface || !cell_is_offset_band(tid)) {
+            if (!cell_is_offset_band(tid)) {
                 amips_k[k] = tet_energy(tid);
                 continue;
             }
@@ -509,7 +437,6 @@ std::pair<double, double> TopoOffsetTetMesh::energy_parts() const
         amips += amips_k[k];
         if (has_band[k]) band += band_k[k];
     }
-    if (surface && m_offset_potential && !m_tetwild_pass) band = surface_term_total();
     return {amips, band};
 }
 
@@ -829,20 +756,6 @@ double TopoOffsetTetMesh::candidate_energy(const std::array<size_t, 4>& vids)
     const SwapRecord& rec = m_swap_record.local();
     const int label = candidate_label(vids);
     const double a3 = get_quality(vids);
-    // use_rest_pose: a plastic cell the swap creates is stamped at creation (swap_after_cells()),
-    // so it reads A = 3 against its own shape -- scored with tet_energy()'s arithmetic for such a
-    // cell, value_of() with the rest equal to the cell itself.
-    if (m_plastic_active && label != 1 && label != 2 && a3 < MAX_ENERGY) {
-        std::array<Vector3d, 4> p;
-        for (int k = 0; k < 4; ++k) p[size_t(k)] = m_vertex_attribute[vids[size_t(k)]].m_posf;
-        Eigen::Matrix3d R;
-        for (int k = 1; k < 4; ++k) R.col(k - 1) = p[size_t(k)] - p[0];
-        const double v = VolAMIPSEnergy3D::value_of(p, R);
-        if (!std::isfinite(v)) return MAX_ENERGY;
-        double e = band_amips_weight() * v;
-        if (m_repulsion_potential) e += repulsion_cell_term(vids);
-        return e;
-    }
     // A swap whose band term cancels leaves it out (tet_energy(), BAND TERM THAT CANCELS), as a
     // TetWild pass leaves it out of every cell.
     const CellTag tag = candidate_tag(vids);
@@ -933,16 +846,9 @@ bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
         sides.on_sheet = false;
     }
     m_swap_record.local().clear(); // see SwapRecord
-    m_swap_turned_before.local() = -1; // an interior swap changes no offset face
     if (!swap_capture_tag(tids)) return false;
     // The energy rule's before-half (see swap_after_cells()): the sum over the ring. A cell's
     // energy is its own corners' and label's, so no cell outside the ring changes energy.
-    // use_rest_pose: every new cell takes the ring's one label; an all-plastic swap is an exact
-    // tie (plastic_tie()), which the strict rule refuses -- outright, before any case is scored.
-    if (plastic_tie(tids, {m_swap_label.local()})) {
-        ++m_plastic_tie_swap;
-        return false;
-    }
     // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): a ring of
     // band cells has label 2, the label every new cell takes.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
@@ -988,7 +894,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
         sides.on_sheet = false;
     }
     m_swap_record.local().clear(); // see SwapRecord
-    m_swap_turned_before.local() = -1; // set below for a flip of the offset surface
 
     // NOT swap_capture_tag(): that is the interior rule, and on this path it can never pass --
     // the ring of a surface flip always spans band and background, which is what makes its faces
@@ -1052,12 +957,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // followed through the rest of the swap by [flip funnel]. It is judged by the energy rule like
     // every other swap (swap_after_cells()); no rule of its own.
     if (face_is_offset_surface_live(ftup_abc) && face_is_offset_surface_live(ftup_abd)) {
-        // growth_mode "individual_op_reject": the turned faces among the two the flip replaces
-        // (their band cells are in the ring), for swap_after_cells().
-        if (turned_reject_active()) {
-            m_swap_turned_before.local() =
-                int(face_turned_in(a, b, c, tids)) + int(face_turned_in(a, b, d, tids));
-        }
         SwapSurfaceSides& sides = m_swap_sides.local();
         sides.worthwhile = true;
         sides.kind = static_cast<int>(tids.size());
@@ -1073,33 +972,12 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // replaces. A cell's energy is its own corners' and label's, so the cells beyond the ring --
     // a 3-2's cells beyond (a,c,d) and (b,c,d) among them, whose faces it hands to the other
     // side -- keep theirs.
-    // use_rest_pose: each new cell takes a side captured from the ring's vertices; an all-plastic
-    // flip is an exact tie (plastic_tie()), which the strict rule refuses -- outright.
-    {
-        std::vector<int> after_labels;
-        for (const auto& [v, side] : m_swap_sides.local().by_vertex) {
-            after_labels.push_back(side.second);
-        }
-        if (plastic_tie(tids, after_labels)) {
-            ++m_plastic_tie_swap;
-            return swap_reject(SwapReject::app_sag_raised);
-        }
-    }
     // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): a ring of
     // band cells has only band sides, and every new cell takes one or the flip is refused.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
     if (tetwild_rules()) return true;
     const bool band_cancels = band_term_cancels(tids);
     m_swap_energy_before.local() = tet_energy_sum(tids, !band_cancels);
-    // EXPERIMENTAL_band_volume_rule "surface": a flip of the offset surface also trades its two
-    // faces (a,b,c), (a,b,d) for (a,c,d), (b,c,d), the same four whichever cells the 4-4 / 5-6
-    // case search picks, at positions the swap does not move. Their change is folded into the
-    // before-half, so every reader of it -- the case search's gates and swap_after_cells()'s
-    // rule -- compares the cells' sum against (cells before) - (faces after - faces before).
-    if (surface_energy() && m_swap_sides.local().worthwhile) {
-        m_swap_energy_before.local() -= (surface_face_term(a, c, d) + surface_face_term(b, c, d)) -
-                                        (surface_face_term(a, b, c) + surface_face_term(a, b, d));
-    }
     // What the 4-4 / 5-6 case search reads candidate cells' labels from; see SwapRecord. After
     // swap_capture_surface_sides(), whose sides the new cells take.
     if (current_op_kind() != OpKind::swap_32)
@@ -1162,34 +1040,8 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::amips3_energy(
     // See the declaration. The cells exactly as the shared smoother assembles them for its own
     // AMIPS term (smooth_vertex_3d()): the moving vertex first, orientation preserved.
     std::vector<std::array<double, 12>> cells;
-    // use_rest_pose: a plastic cell with a valid rest goes to VolAMIPSEnergy3D against that rest,
-    // exactly as tet_energy() reads it; every other cell to CubedAMIPSEnergy3D.
-    std::vector<VolAMIPSEnergy3D::Cell> plastic;
     for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
-        const std::array<size_t, 4> orig = oriented_tet_vids(tid);
-        const auto vs = wmtk::orient_preserve_tet_reorder(orig, vid);
-        Eigen::Matrix3d R_orig;
-        if (plastic_rest(tid, R_orig)) {
-            // The rest's corners re-ordered as vs is: rest_pos is in orig's order.
-            const TetAttributes& ta = m_tet_attribute[tid];
-            std::array<int, 4> from{};
-            for (int k = 0; k < 4; ++k) {
-                for (int j = 0; j < 4; ++j) {
-                    if (orig[size_t(j)] == vs[size_t(k)]) from[size_t(k)] = j;
-                }
-            }
-            Eigen::Matrix3d R;
-            for (int k = 1; k < 4; ++k) {
-                R.col(k - 1) = ta.rest_pos[size_t(from[size_t(k)])] - ta.rest_pos[size_t(from[0])];
-            }
-            std::array<Vector3d, 3> q;
-            for (int k = 1; k < 4; ++k) q[size_t(k - 1)] = m_vertex_attribute[vs[k]].m_posf;
-            VolAMIPSEnergy3D::Cell c;
-            if (VolAMIPSEnergy3D::cell(q, R, c)) {
-                plastic.push_back(c);
-                continue;
-            }
-        }
+        const auto vs = wmtk::orient_preserve_tet_reorder(oriented_tet_vids(tid), vid);
         std::array<double, 12> c;
         for (int k = 0; k < 4; ++k) {
             for (int j = 0; j < 3; ++j) c[size_t(k * 3 + j)] = m_vertex_attribute[vs[k]].m_posf[j];
@@ -1197,12 +1049,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTetMesh::amips3_energy(
         cells.push_back(c);
     }
     // (w / s^3) sum vol AMIPS^3, the energy's AMIPS term -- a volume, as the band term is.
-    auto elastic = std::make_shared<CubedAMIPSEnergy3D>(std::move(cells), band_amips_weight());
-    if (plastic.empty()) return elastic;
-    auto sum = std::make_shared<optimization::EnergySum>();
-    sum->add_energy(elastic);
-    sum->add_energy(std::make_shared<VolAMIPSEnergy3D>(std::move(plastic), band_amips_weight()));
-    return sum;
+    return std::make_shared<CubedAMIPSEnergy3D>(std::move(cells), band_amips_weight());
 }
 
 bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool front)
@@ -1229,7 +1076,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     // The engine's veto compares AMIPS^3 alone (smoothing_cell_energy()), and a front vertex must
     // be free to worsen its ring's shape on the way to the level set: off; the energy's veto below.
     opts.quality_veto = false;
-    opts.max_step = damping_step(vid); // EXPERIMENTAL_damping; infinity when off
     const Vector3d x0 = std::as_const(m_vertex_attribute)[vid].m_posf;
     // The rule is E itself: the sum of tet_energy() over the ring may not rise (a tie passes, a
     // NaN refuses). Read before the solve and after it, on the mesh: a smoothing move changes no
@@ -1247,17 +1093,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         opts.smoothing_mode == optimization::SmoothVertexOptions::SmoothingMode::Projected &&
         m_vertex_attribute[vid].m_is_on_surface && smoothing_energy_envelope(vid) != nullptr;
     const std::vector<size_t> ring = get_one_ring_tids_for_vertex(vid);
-    // EXPERIMENTAL_band_volume_rule "surface": a front vertex moves its offset faces too; their
-    // term joins both sides of the rule, and the projected step reads it through
-    // smoothing_ring_energy(), which needs the vertex's name -- FRONT: not named, so its projected
-    // step compares the ring without the term, and the veto adds it on both sides.
-    const bool surface = surface_energy() && m_vertex_extra[vid].m_is_on_offset;
-    if (!front) m_smoothing_vid.local() = vid;
-    struct ClearVid
-    {
-        size_t& v;
-        ~ClearVid() { v = size_t(-1); }
-    } clear_vid{m_smoothing_vid.local()};
     // "exact_swept": the projected step compares smoothing_ring_energy(), which takes the band
     // term's change from the position at its first call on this vertex; every other move is
     // accepted by swept_accept() (EXACT SWEPT CHANGE), from the ring's AMIPS part before. The
@@ -1267,8 +1102,7 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     const bool swept = swept_rule();
     if (swept) m_swept_stored.local().vid = vid;
     const double amips_before = swept && !projected ? tet_energy_sum(ring, false) : 0.;
-    const double before =
-        projected || swept ? 0. : tet_energy_sum(ring) + (surface ? surface_term_at(vid) : 0.);
+    const double before = projected || swept ? 0. : tet_energy_sum(ring);
     // BAND TERM THAT CANCELS (tet_energy()) for the move: the ring's cells tile the star of vid,
     // whose link does not move, and smooth_vertex_3d() refuses a move that inverts one, so a
     // ring of band cells clear of the input's bisectors at the old position and at the new one
@@ -1280,14 +1114,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     // one, so the front does not ask.
     const bool cancels_before = !front && !projected && !swept && band_term_cancels(ring);
     const double before_no_band = cancels_before ? tet_energy_sum(ring, false) : 0.;
-    // growth_mode "individual_op_reject": a front vertex moves its offset faces; the move may not
-    // raise the turned ones among them (every face it changes goes through vid).
-    int turned_before = -1;
-    if (turned_reject_active() && m_vertex_extra[vid].m_is_on_offset) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(vid, f);
-        turned_before = int(f.size());
-    }
     // FRONT: the change this solve makes to the vertex's own error, 0 when the move is refused
     // and rolled back (see VertexExtra::m_front_change).
     const double r_before = front ? front_vertex_relative_residual(vid) : 0.;
@@ -1300,18 +1126,6 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         const int piece = m_offset_params.offsets.size() > 1 ? place_piece(&vid, 1) : -1;
         ve.m_front_change = moved ? std::abs(r_after - r_before) / front_conv_frac_of(piece) : 0.;
     };
-    // FRONT, DEBUG_crossings (log-only): the ring measures this move can change -- of vid and of
-    // every vertex that shares a front face with it -- before the solve.
-    std::vector<size_t> nb;
-    std::vector<double> nb_before;
-    if (front && m_offset_params.debug_crossings) {
-        nb.push_back(vid);
-        for (const Tuple& ft : offset_surface_faces_live_at(vid)) {
-            for (const size_t u : get_face_vids(ft)) nb.push_back(u);
-        }
-        wmtk::vector_unique(nb);
-        for (const size_t u : nb) nb_before.push_back(ring_measure_at(u));
-    }
     // FRONT: the solve's own counter, so DEBUG_output can pin its outcome to vid
     // (m_front_solve_log), folded into the pass's m_newton_front, which therefore counts exactly
     // what passing it in counted. At most one solve (two_stage is off), none when
@@ -1376,61 +1190,14 @@ bool TopoOffsetTetMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         }
     } else if (!projected) {
         const bool cancels = cancels_before && band_term_cancels(ring);
-        const double after = tet_energy_sum(ring, !cancels) + (surface ? surface_term_at(vid) : 0.);
+        const double after = tet_energy_sum(ring, !cancels);
         if (!(after <= (cancels ? before_no_band : before))) { // a NaN refuses; a tie passes
             if (front) ++m_front_veto_fired;
             return refuse();
         }
     }
-    // the turned-face test at the position kept
-    if (turned_before >= 0) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(vid, f);
-        if (int(f.size()) > turned_before) {
-            ++m_turned_reject_smooth;
-            return refuse();
-        }
-    }
     record_change(true);
-    count_damped_move(vid, x0, opts.max_step);
-    if (front && m_offset_params.debug_crossings) {
-        for (size_t k = 0; k < nb.size(); ++k) {
-            const double after = ring_measure_at(nb[k]);
-            if (!(nb_before[k] <= 1.) || !(after > 1.)) continue;
-            if (nb[k] == vid) {
-                ++m_cross_own;
-            } else {
-                ++m_cross_neighbour;
-            }
-        }
-    }
     return true;
-}
-
-double TopoOffsetTetMesh::damping_step(const size_t vid) const
-{
-    // See the declaration. Every edge at vid lies in a cell of its one-ring, so the ring's corners
-    // other than vid are exactly its neighbours.
-    if (!damping_active()) return std::numeric_limits<double>::infinity();
-    const Vector3d& x = m_vertex_attribute[vid].m_posf;
-    double shortest = std::numeric_limits<double>::infinity();
-    for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
-        for (const size_t u : oriented_tet_vids(tid)) {
-            if (u != vid) shortest = std::min(shortest, (m_vertex_attribute[u].m_posf - x).norm());
-        }
-    }
-    return m_offset_params.damping_factor * shortest;
-}
-
-void TopoOffsetTetMesh::count_damped_move(
-    const size_t vid,
-    const Vector3d& x0,
-    const double max_step)
-{
-    if (!damping_active()) return;
-    ++m_damping_moves;
-    const double moved = (std::as_const(m_vertex_attribute)[vid].m_posf - x0).norm();
-    if (moved >= max_step * (1. - 1e-9)) ++m_damping_bounded;
 }
 
 double TopoOffsetTetMesh::swap_edge_44_energy(
@@ -1721,9 +1488,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         for (const size_t t : tids) {
             m_tet_attribute[t].tag = tag;
             m_tet_attribute[t].label = label;
-            // use_rest_pose: a cell the swap creates is stamped at creation, before the energy
-            // rule reads it (candidate_energy() scores it the same way).
-            stamp_rest_cell(t);
         }
         close_labels(tids);
         if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
@@ -1756,7 +1520,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         if (side == nullptr) return swap_reject(SwapReject::app_after_no_side);
         m_tet_attribute[t].tag = side->first;
         m_tet_attribute[t].label = side->second;
-        stamp_rest_cell(t); // created by the swap: stamped at creation, as above
     }
     // The two new surface faces take what the two old ones carried (swap_before_surface()).
     for (const auto& f :
@@ -1767,18 +1530,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         x.on_sheet = sides.on_sheet;
     }
     close_labels(tids);
-    // growth_mode "individual_op_reject": the flip may not raise the turned faces among the two it
-    // changes -- (a,b,c), (a,b,d) out, (a,c,d), (b,c,d) in, whose band cells are new cells now.
-    // Counted as app_sag_raised, the engine's name for a flip that makes the surface worse.
-    if (const int before = m_swap_turned_before.local(); before >= 0) {
-        const auto& q = sides.abcd;
-        const int after = int(face_turned_in(q[0], q[2], q[3], tids)) +
-                          int(face_turned_in(q[1], q[2], q[3], tids));
-        if (after > before) {
-            ++m_turned_reject_swap;
-            return swap_reject(SwapReject::app_sag_raised);
-        }
-    }
     if (sides.worthwhile) ++funnel_energy;
     if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
         ++m_repulsion_embed_refused;
@@ -1817,11 +1568,6 @@ bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
         ++m_region_side_refused;
         return false;
     }
-    // The energy rule has run by now, inside the base's call above (collapse_after_connectivity(),
-    // which says why there); a collapse that reaches this line has passed it.
-    if (m_offset_params.sizing_collapse_min) { // see collapse_edge_before()
-        m_vertex_attribute[v2_id].m_sizing_scalar = m_collapse_survivor_sizing.local();
-    }
     return true;
 }
 
@@ -1831,15 +1577,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     // collapsing_l2 scaled by the endpoints' sizing scalars.
     if (!TetOptimizerMesh::collapse_edge_before(t)) {
         return false;
-    }
-    // The survivor's sizing scalar for sizing_collapse_min = true, the smaller of the two: the
-    // base collapse keeps the survivor's own, and collapse_edge_after() writes this one.
-    // collapse_cache is the base's, filled by the call above; v2 survives.
-    if (m_offset_params.sizing_collapse_min) {
-        const auto& cc = collapse_cache.local();
-        m_collapse_survivor_sizing.local() = std::min(
-            m_vertex_attribute[cc.v1_id].m_sizing_scalar,
-            m_vertex_attribute[cc.v2_id].m_sizing_scalar);
     }
     // the region sides' excess at the two ends before (collapse_edge_after())
     {
@@ -1853,20 +1590,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
-    }
-    // growth_mode "individual_op_reject": the turned faces through the two ends, for
-    // collapse_after_connectivity(); -1 (no rule) when neither end is on the front.
-    {
-        const auto& cc = collapse_cache.local();
-        int& turned = m_collapse_turned_before.local();
-        turned = -1;
-        if (turned_reject_active() &&
-            (m_vertex_extra[cc.v1_id].m_is_on_offset || m_vertex_extra[cc.v2_id].m_is_on_offset)) {
-            std::set<std::array<size_t, 3>> f;
-            turned_front_faces_at(cc.v1_id, f);
-            turned_front_faces_at(cc.v2_id, f);
-            turned = int(f.size());
-        }
     }
     // The energy rule's before-half is taken in collapse_before_vertex().
     return true;
@@ -1914,19 +1637,6 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
         // cells are ring1's cells without v2, in their own slots with their own labels.
         cv.band_cancels = band_term_cancels(ring1);
         cv.before = tet_energy_sum(ring1, !cv.band_cancels);
-        // EXPERIMENTAL_band_volume_rule "surface": every offset face through v1 or v2, each once.
-        // A face through v2 alone that the collapse leaves unchanged is in the survivor's sum
-        // after too; one through v1 is moved onto v2 or dies; one whose cell across dies may
-        // join or leave the front -- all read again at the survivor.
-        cv.surface_before = 0.;
-        if (surface_energy()) {
-            std::vector<std::array<size_t, 3>> f1, f2;
-            live_offset_faces_at(v1_id, f1);
-            live_offset_faces_at(v2_id, f2);
-            for (const auto& f : f2) f1.push_back(f);
-            wmtk::vector_unique(f1);
-            for (const auto& f : f1) cv.surface_before += surface_face_term(f[0], f[1], f[2]);
-        }
         // "exact_swept": v1's boundary faces of each B_r, for the band term's change, v1 moving
         // onto v2 in all its cells (EXACT SWEPT CHANGE; the cells through v2 go flat), and the
         // pieces of v1's band cells. The collapse changes no cell's label: v1's other cells keep
@@ -1940,48 +1650,12 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
             band_swept_faces(v1_id, cv.swept_x1, cv.swept_faces);
             cv.swept_pieces = band_cell_pieces(ring1);
         }
-        // use_rest_pose: the cells the collapse changes are v1's cells without v2, each keeping
-        // its label; when they and the whole ring are plastic, the collapse is an exact tie
-        // (plastic_tie()).
-        std::vector<int> after_labels;
-        for (const size_t tid : ring1) {
-            const auto vs = oriented_tet_vids(tid);
-            if (std::find(vs.begin(), vs.end(), v2_id) == vs.end()) {
-                after_labels.push_back(m_tet_attribute[tid].label);
-            }
-        }
-        cv.tie = plastic_tie(ring1, after_labels);
         std::sort(ring1.begin(), ring1.end());
         cv.v2_only.clear();
         for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
             if (!std::binary_search(ring1.begin(), ring1.end(), tid)) cv.v2_only.push_back(tid);
         }
         std::sort(cv.v2_only.begin(), cv.v2_only.end());
-    }
-    // THE COARSENING GUARD's before-half (CoarsenCollapse; the rule in
-    // collapse_after_connectivity()): the max AMIPS over v1's ring and the offset faces through
-    // v1 or v2, as they are now.
-    if (m_coarsen_mode && coarsen_no_rise()) {
-        CoarsenCollapse& cc = m_coarsen_collapse.local();
-        std::vector<size_t> ring1 = get_one_ring_tids_for_vertex(v1_id);
-        cc.amips3_before = 0.;
-        for (const size_t tid : ring1) {
-            cc.amips3_before = std::max(cc.amips3_before, get_quality(tuple_from_tet(tid)));
-        }
-        std::sort(ring1.begin(), ring1.end());
-        cc.v2_only.clear();
-        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
-            if (!std::binary_search(ring1.begin(), ring1.end(), tid)) cc.v2_only.push_back(tid);
-        }
-        std::sort(cc.v2_only.begin(), cc.v2_only.end());
-        cc.faces_before.clear();
-        if (m_offset_potential) {
-            std::vector<std::array<size_t, 3>> f2;
-            live_offset_faces_at(v1_id, cc.faces_before);
-            live_offset_faces_at(v2_id, f2);
-            cc.faces_before.insert(cc.faces_before.end(), f2.begin(), f2.end());
-            wmtk::vector_unique(cc.faces_before);
-        }
     }
     // Diagnostic: the flattest cell this collapse is about to reshape, read back by
     // record_flatness() in collapse_after_vertex().
@@ -2027,13 +1701,8 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
 
     // The front is always length-limited, whatever the pass says: it deliberately has no
     // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    // Except in coarsening under EXPERIMENTAL_coarsen_guard "no_rise" (the final TetWild pass,
-    // since 2026-10-28): the front is held in its envelope there, and
-    // collapse_after_connectivity() holds the faces a collapse changes to the offset error (its
-    // face term, or its stencil points under EXPERIMENTAL_settle_mark "stencil"). The bare
-    // coarsening sweeps (no length gate, no such guard) still leave the front alone.
-    if (!m_collapse_limit_length && !(m_coarsen_mode && coarsen_no_rise()) &&
-        VE[v1_id].m_is_on_offset) {
+    // The coarsening sweeps (no length gate) never remove a front vertex.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
         return collapse_reject(CollapseReject::app_front_unlimited);
     }
 
@@ -2063,17 +1732,6 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     const size_t v2_id,
     const std::vector<std::array<size_t, 2>>&)
 {
-    // growth_mode "individual_op_reject": the faces through the survivor are every offset face
-    // the collapse changed (it moves no vertex); refused, the base counts after_connectivity and
-    // rolls back, as for the energy rule below.
-    if (const int before = m_collapse_turned_before.local(); before >= 0) {
-        std::set<std::array<size_t, 3>> f;
-        turned_front_faces_at(v2_id, f);
-        if (int(f.size()) > before) {
-            ++m_turned_reject_collapse;
-            return false;
-        }
-    }
     // THE ENERGY RULE for a collapse (see tet_energy()): the sum of tet_energy() over the cells
     // the collapse changed -- the survivor's ring less v2's old cells outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
@@ -2089,44 +1747,29 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     //
     // Not in coarsening, where the engine skips its own collapse rule as well and judges the
     // region after re-smoothing.
-    //
-    // use_rest_pose: every cell the collapse changed is stamped first, at the change and before
-    // the rule reads it, as split and swap stamp the cells they make. An exact tie
-    // (plastic_tie(), decided in collapse_before_vertex()) is not gated by the energy; it is
-    // still refused for a cell the engine cannot score. Coarsening runs in the final pass, where
-    // the plastic medium is off.
     if (!m_coarsen_mode && !tetwild_rules()) {
         const CollapseVolume& cv = m_collapse_volume.local();
         double after = 0.;
-        bool scoreable = true;
         for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
             if (std::binary_search(cv.v2_only.begin(), cv.v2_only.end(), tid)) continue;
-            stamp_rest_cell(tid);
-            if (cv.tie) {
-                scoreable = scoreable && get_quality(tuple_from_tet(tid)) < MAX_ENERGY;
-            } else {
-                after += tet_energy(tid, !cv.band_cancels);
-            }
+            after += tet_energy(tid, !cv.band_cancels);
         }
-        // EXPERIMENTAL_band_volume_rule "surface": the survivor's offset faces, the collapse's
-        // whole change of the face term (see collapse_before_vertex()).
-        if (!cv.tie && surface_energy()) after += surface_term_at(v2_id);
-        if (!cv.tie && swept_rule()) { // "exact_swept": the band term's change
+        if (swept_rule()) { // "exact_swept": the band term's change
             // v1's cells that v2 joins keep their slots: the change of their pieces
             // (band_relabel_change()) reads them in v2's ring, where v2's other cells have none
             after += band_swept_sum(cv.swept_x1, cv.swept_x2, cv.swept_faces) +
                      band_relabel_change(get_one_ring_tids_for_vertex(v2_id), cv.swept_pieces);
         }
-        if (cv.tie ? !scoreable : !(after <= cv.before + cv.surface_before)) { // a NaN refuses
+        if (!(after <= cv.before)) { // a NaN refuses
             ++m_volume_reject_collapse;
             return false;
         }
-        if (cv.tie) ++m_plastic_tie_collapse;
     }
-    // EXPERIMENTAL_coarsen_guard "bar" (the default): coarsening keeps an absolute bar besides,
-    // because it runs after the loop and trades elements for nothing but the promise that the
-    // result is still good. As in 2D.
-    if (m_coarsen_mode && !coarsen_no_rise() && m_offset_potential) {
+    // THE COARSENING GUARD: coarsening keeps an absolute bar, because it runs after the loop and
+    // trades elements for nothing but the promise that the result is still good. Every front face
+    // through the survivor needs its two cells under stop_energy and its stencil's RMS error
+    // within front_conv (face_criterion_rel() <= 1). As in 2D.
+    if (m_coarsen_mode && m_offset_potential) {
         double after = 0.;
         for (const Tuple& f : offset_surface_faces_live_at(v2_id)) {
             after = std::max(after, face_criterion_rel(f));
@@ -2134,77 +1777,6 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
         if (after > 1.0) {
             ++iter_cnt_collapse_offset_reject;
             return false;
-        }
-    }
-    // EXPERIMENTAL_coarsen_guard "no_rise": THE COARSENING GUARD (coarsen_mesh()'s collapses;
-    // Spencer, 2026-10-28: "refuses any
-    // collapse that increases max amips in the before / after sets, or increases the offset error
-    // integral across the before / after faces on the front ... amips should reject if the max
-    // increases, offset error should reject if its sum increases"). A collapse moves no vertex,
-    // and coarsen_local_smoothing_passes is 0 by default, so what it changed is exact:
-    //   AMIPS: the max of get_quality() (AMIPS^3, the same order as AMIPS) over the cells it
-    //     reshaped -- the survivor's ring less v2's untouched cells -- may not exceed the max over
-    //     v1's old ring (the cells it reshaped or removed). A tie passes.
-    //   offset, over the offset faces through the survivor that were not there before (after)
-    //     and the faces through v1 or v2 before that are gone now (before); a face in both lists
-    //     has the same corners at the same places and drops out of both sides; an unmeasurable
-    //     face after (+inf) refuses:
-    //     - EXPERIMENTAL_settle_mark "stencil" (Spencer, 2026-10-28: "the max squared error across
-    //       stencil points does not increase to above front_conv^2 ... so long as all stencil
-    //       points are still under the tol, the collapse is fine"): the max over the after faces'
-    //       stencil points of (d - delta)^2 (face_stencil_max_sq()) is under front_conv^2, or no
-    //       larger than that max over the before faces. The exit tolerance of that mode, kept.
-    //     - otherwise: the face term (surface_face_term(), W A_f sum_k mu_k r_k^2, the stencil's
-    //       integral of (d - delta)^2 up to the constant W) summed over the after faces may not
-    //       exceed the sum over the before faces. A tie passes.
-    // No AMIPS threshold: a collapse may leave a cell over stop_energy provided the max over the
-    // cells it changed does not rise.
-    if (m_coarsen_mode && coarsen_no_rise()) {
-        const CoarsenCollapse& cc = m_coarsen_collapse.local();
-        double amips3_after = 0.;
-        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
-            if (std::binary_search(cc.v2_only.begin(), cc.v2_only.end(), tid)) continue;
-            amips3_after = std::max(amips3_after, get_quality(tuple_from_tet(tid)));
-        }
-        if (!(amips3_after <= cc.amips3_before)) {
-            ++m_coarsen_reject_amips;
-            return false;
-        }
-        if (m_offset_potential) {
-            std::vector<std::array<size_t, 3>> after;
-            live_offset_faces_at(v2_id, after);
-            wmtk::vector_unique(after);
-            const auto& before = cc.faces_before;
-            const bool stencil_max = m_offset_params.settle_mark == "stencil";
-            // A sum of face terms, or under "stencil" a max of face_stencil_max_sq().
-            const auto face_value = [&](const std::array<size_t, 3>& f) {
-                return stencil_max ? face_stencil_max_sq(f) : surface_face_term(f[0], f[1], f[2]);
-            };
-            const auto fold = [stencil_max](double& acc, const double x) {
-                acc = stencil_max ? std::max(acc, x) : acc + x;
-            };
-            double s_before = 0., s_after = 0.;
-            size_t i = 0, j = 0;
-            while (i < before.size() || j < after.size()) {
-                if (j == after.size() || (i < before.size() && before[i] < after[j])) {
-                    fold(s_before, face_value(before[i]));
-                    ++i;
-                } else if (i == before.size() || after[j] < before[i]) {
-                    fold(s_after, face_value(after[j]));
-                    ++j;
-                } else {
-                    ++i;
-                    ++j;
-                }
-            }
-            const double fc2 = m_offset_params.front_conv * m_offset_params.front_conv;
-            const bool offset_ok =
-                stencil_max ? s_after < fc2 || s_after <= s_before : s_after <= s_before;
-            if (!std::isfinite(s_after) || !offset_ok) {
-                ++iter_cnt_collapse_offset_reject;
-                ++m_coarsen_reject_offset;
-                return false;
-            }
         }
     }
     return true;
@@ -2274,13 +1846,6 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
         if (cell_quality(tid) >= MAX_ENERGY) ++m_deg_split_created;
         if (q >= kNeedleQuality) report_needle("SPLIT", tid, parent_q);
         record_flatness("SPLIT", cache.parent_flatness, tid);
-    }
-
-    // use_rest_pose: every cell at the midpoint was created by this split and the snapshot copy
-    // gave each the parent's rest -- re-stamp, or a child measures itself against a tet twice its
-    // size. Before split_edge_after()'s EXPERIMENTAL_split_energy_gate reads the children.
-    for (const size_t tid : get_one_ring_tids_for_vertex(v_id)) {
-        stamp_rest_cell(tid);
     }
 }
 
@@ -2485,7 +2050,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // a ring already inverted in floats has nothing to optimize from
         for (const size_t tid : get_one_ring_tids_for_vertex(vid))
             if (is_inverted_f(tuple_from_tet(tid))) return false;
-        const double max_step = damping_step(vid);
         // The chart. B: the region side (build_region_sides(): B's input, as the boundary of the
         // regions it bounds) nearest the vertex, within the pull envelope's width of it. The patch:
         // its faces meeting the one-ring's box and edge-connected to the face under the vertex (the
@@ -2685,12 +2249,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         } catch (const std::exception&) {
             // a failed line search: the position reached is still the best found
         }
-        // the engine's max_step, on the solved point's distance from the start
-        {
-            Eigen::VectorXd xs;
-            if (chart->map(uv, xs) && (Vector3d(xs) - x0).norm() > max_step)
-                uv = uv0 + (uv - uv0) * (max_step / (Vector3d(xs) - x0).norm());
-        }
         va.m_posf = x0;
         va.set_pos_to_posf();
         // try k: the chart's point at 2^-k of the solved step from the start
@@ -2703,11 +2261,10 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         const std::vector<size_t> ring = get_one_ring_tids_for_vertex(vid);
         // E's change, as the band rule reads it: "exact_swept" the ring's AMIPS terms plus the
         // exact swept band change (swept_accept()'s), every other rule the ring's sum of
-        // tet_energy() (smooth_vertex_under_energy()'s veto), with the face term under "surface".
+        // tet_energy() (smooth_vertex_under_energy()'s veto).
         const bool swept = swept_rule() && be;
         const double amips_before = tet_energy_sum(ring, false);
-        const double e_before =
-            swept ? 0. : tet_energy_sum(ring) + (surface_energy() ? surface_term_at(vid) : 0.);
+        const double e_before = swept ? 0. : tet_energy_sum(ring);
         std::vector<SweptFacesOfPiece> pieces;
         if (swept) band_swept_faces(vid, x0, pieces);
         const std::vector<std::pair<size_t, int>> ring_pieces =
@@ -2768,8 +2325,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             if (!try_at(k, y)) continue;
             va.m_posf = y;
             if (!((va.m_posf - x0).norm() > 0.)) continue;
-            // a try farther than max_step is not a candidate (the engine's)
-            if ((va.m_posf - x0).norm() > max_step) continue;
             va.set_pos_to_posf();
             bool inverted = false;
             for (const size_t tid : ring) inverted = inverted || is_inverted(tuple_from_tet(tid));
@@ -2789,8 +2344,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
                 }
                 dE = dA + dB;
             } else {
-                dE = tet_energy_sum(ring) + (surface_energy() ? surface_term_at(vid) : 0.) -
-                     e_before;
+                dE = tet_energy_sum(ring) - e_before;
             }
             if (dE < 0.) {
                 if (!contained()) {
@@ -2962,124 +2516,12 @@ void TopoOffsetTetMesh::audit_surface_containment(const std::string& when) const
     show(bad, "OUT BY", "");
 }
 
-std::vector<double> TopoOffsetTetMesh::front_ring_measures() const
-{
-    // energy_criterion()'s ring measure, face for face: one face_offset_term() per offset face
-    // with three front corners, added to each corner; an unmeasurable face leaves its corners
-    // without a ring measure.
-    const auto front = [&](const size_t vid) {
-        return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
-    };
-    std::vector<double> sum(vert_capacity(), 0.);
-    std::vector<size_t> n(vert_capacity(), 0);
-    std::vector<char> bad(vert_capacity(), 0);
-    for (const auto& f : offset_surface_faces()) {
-        if (!front(f[0]) || !front(f[1]) || !front(f[2])) continue;
-        const double term = face_offset_term(f[0], f[1], f[2]);
-        for (const size_t u : f) {
-            if (term < 0.) {
-                bad[u] = 1;
-            } else {
-                sum[u] += term;
-                ++n[u];
-            }
-        }
-    }
-    std::vector<double> r(vert_capacity(), std::numeric_limits<double>::quiet_NaN());
-    for (size_t v = 0; v < vert_capacity(); ++v) {
-        if (!bad[v] && n[v] > 0) r[v] = std::sqrt(sum[v] / double(n[v]));
-    }
-    return r;
-}
-
-double TopoOffsetTetMesh::ring_measure_at(const size_t vid) const
-{
-    const auto front = [&](const size_t u) {
-        return m_vertex_extra[u].m_is_on_offset && m_vertex_attribute[u].m_is_rounded;
-    };
-    double sum = 0.;
-    size_t n = 0;
-    for (const Tuple& ft : offset_surface_faces_live_at(vid)) {
-        const auto f = get_face_vids(ft);
-        if (!front(f[0]) || !front(f[1]) || !front(f[2])) continue;
-        const double term = face_offset_term(f[0], f[1], f[2]);
-        if (term < 0.) return std::numeric_limits<double>::quiet_NaN();
-        sum += term;
-        ++n;
-    }
-    return n > 0 ? std::sqrt(sum / double(n)) : std::numeric_limits<double>::quiet_NaN();
-}
-
-void TopoOffsetTetMesh::crossing_snapshot(
-    const std::string& pass,
-    const bool compare,
-    const bool match_positions)
-{
-    std::vector<double> r = front_ring_measures();
-    std::vector<Vector3d> pos(vert_capacity());
-    for (size_t v = 0; v < vert_capacity(); ++v) pos[v] = m_vertex_attribute[v].m_posf;
-    if (compare && m_cross_valid) {
-        size_t up = 0, down = 0, new_over = 0, gone_over = 0, over = 0, n = 0;
-        const size_t n_old = m_cross_ring.size();
-        for (size_t v = 0; v < std::max(n_old, r.size()); ++v) {
-            const double now_r = v < r.size() ? r[v] : std::numeric_limits<double>::quiet_NaN();
-            const double old_r =
-                v < n_old ? m_cross_ring[v] : std::numeric_limits<double>::quiet_NaN();
-            const bool now = std::isfinite(now_r);
-            bool had = std::isfinite(old_r);
-            const bool same =
-                !(had && now && match_positions && v < m_cross_pos.size() && v < pos.size() &&
-                  pos[v] != m_cross_pos[v]);
-            if (now) {
-                ++n;
-                if (now_r > 1.) ++over;
-            }
-            if (had && now && same) {
-                if (old_r <= 1. && now_r > 1.) ++up;
-                if (old_r > 1. && now_r <= 1.) ++down;
-                continue;
-            }
-            if (now && now_r > 1.) ++new_over;
-            if (had && old_r > 1.) ++gone_over;
-        }
-        std::string extra;
-        if (pass == "smooth") {
-            extra = fmt::format(
-                " | smoothing moves that crossed: own {}, neighbour {}",
-                m_cross_own.exchange(0),
-                m_cross_neighbour.exchange(0));
-        }
-        logger().info(
-            "\t[crossings] turn {} {}: up {} (<= 1 -> > 1), down {}, new over {}, gone over {} | "
-            "over now {} of {}{}",
-            m_round,
-            pass,
-            up,
-            down,
-            new_over,
-            gone_over,
-            over,
-            n,
-            extra);
-    }
-    m_cross_ring = std::move(r);
-    m_cross_pos = std::move(pos);
-    m_cross_valid = true;
-}
-
 void TopoOffsetTetMesh::update_attributes()
 {
     TetOptimizerMesh::update_attributes();
     // DEBUG_held_topology: after every pass of the base (split, collapse, swap, smoothing), once
     // the baseline is taken.
     if (m_held_topology) held_topology_check(m_debug_pass_name);
-    if (!m_offset_params.debug_crossings || m_round <= 0) return;
-    const std::string& p = m_debug_pass_name;
-    if (p == "split" || p == "collapse" || p == "swap") {
-        crossing_snapshot(p, true, true);
-    } else if (!m_cross_valid) {
-        crossing_snapshot("start", false, false);
-    }
 }
 
 void TopoOffsetTetMesh::log_smoothing_pass_accounting()
@@ -3115,16 +2557,6 @@ void TopoOffsetTetMesh::log_smoothing_pass_accounting()
             m_swept_derivs.swept_x0.exchange(0),
             m_swept_derivs.ring_cells.exchange(0));
     }
-    if (damping_active()) {
-        const size_t bounded = m_damping_bounded.exchange(0);
-        const size_t moves = m_damping_moves.exchange(0);
-        logger().info(
-            "\t[damping] {} of {} accepted smoothing moves ended on the bound ({} x the shortest "
-            "edge at the vertex)",
-            bounded,
-            moves,
-            m_offset_params.damping_factor);
-    }
     {
         // Diagnostic: where the front solves stop (see m_front_grad_abs). Bins are log10 of the
         // value; the first bin is "<= 0 or below the range".
@@ -3147,7 +2579,6 @@ void TopoOffsetTetMesh::log_smoothing_pass_accounting()
         line("|grad|/|grad_0|", m_front_grad_rel, -14);
     }
     m_newton_front.reset();
-    if (m_offset_params.debug_crossings && m_round > 0) crossing_snapshot("smooth", true, false);
 }
 
 void TopoOffsetTetMesh::log_smooth_trace() const
@@ -3894,22 +3325,12 @@ TopoOffsetTetMesh::DistanceSplit TopoOffsetTetMesh::residual_split() const
     for (const Tuple& v : get_vertices()) {
         const size_t vid = v.vid(*this);
         if (!on_band[vid]) continue;
-        const Vector3d p = m_vertex_attribute[vid].m_posf;
         const double err = front_vertex_residual_length(vid);
         s.max_reachable = std::max(s.max_reachable, err);
         s.max_at_vertex = std::max(s.max_at_vertex, err);
         sum_reachable += err;
         ++s.n_reachable;
-        if (band_vertex_is_reachable(vid)) {
-            if (!potential_for(vid).within_support(p)) {
-                ++s.n_outside_support;
-                const double d = input_complex_distance(p);
-                if (d > s.worst_outside_dist) {
-                    s.worst_outside_dist = d;
-                    s.worst_outside_vid = vid;
-                }
-            }
-        } else {
+        if (!band_vertex_is_reachable(vid)) {
             s.max_pinned = std::max(s.max_pinned, err);
             ++s.n_pinned;
         }
@@ -4020,20 +3441,12 @@ TopoOffsetTetMesh::EnergyCriterion TopoOffsetTetMesh::energy_criterion()
     const auto front = [&](const size_t vid) {
         return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
     };
-    std::vector<char> placed(vert_capacity(), 0);
-    // front_measure "vertex_ring": the ring measure is accumulated per corner from the face
-    // loop's own face_offset_term() calls below, so it judges exactly the face numbers the face
-    // mode does, every face weighted equally. See EnergyCriterion::ring_exit.
-    s.ring_exit = m_offset_params.front_measure == "vertex_ring";
-    // ring_n: the faces summed at each vertex, the denominator of every ring mean.
-    std::vector<double> ring_sum;
-    std::vector<size_t> ring_n;
-    std::vector<char> ring_bad;
-    if (s.ring_exit) {
-        ring_sum.assign(vert_capacity(), 0.);
-        ring_n.assign(vert_capacity(), 0);
-        ring_bad.assign(vert_capacity(), 0);
-    }
+    // The ring measure is accumulated per corner from the face loop's own face_offset_term()
+    // calls below, every face weighted equally. ring_n: the faces summed at each vertex, the
+    // denominator of every ring mean.
+    std::vector<double> ring_sum(vert_capacity(), 0.);
+    std::vector<size_t> ring_n(vert_capacity(), 0);
+    std::vector<char> ring_bad(vert_capacity(), 0);
     for (const Tuple& v : get_vertices()) {
         const size_t vid = v.vid(*this);
         if (!front(vid)) continue;
@@ -4049,11 +3462,7 @@ TopoOffsetTetMesh::EnergyCriterion TopoOffsetTetMesh::energy_criterion()
             ++s.n_unmeasurable;
             continue;
         }
-        if (front_placed_by_ratio(gn)) {
-            placed[vid] = 1;
-        } else {
-            ++s.n_unplaced;
-        }
+        if (!front_placed_by_ratio(gn)) ++s.n_unplaced;
         ++s.n_vertices;
         s.sum_vertex += gn;
         if (gn > s.max_vertex) {
@@ -4066,112 +3475,30 @@ TopoOffsetTetMesh::EnergyCriterion TopoOffsetTetMesh::energy_criterion()
     for (const auto& f : offset_surface_faces()) {
         const size_t va = f[0], vb = f[1], vc = f[2];
         if (!front(va) || !front(vb) || !front(vc)) continue;
-        // ONE call feeds both jobs: this number is the loop's exit test (max_face / faces_ok(),
-        // see converged()) AND what decides which faces the refinement is handed. Under
-        // front_measure "vertex_ring" it feeds both through the ring measure instead. gn is
-        // the root of the face term, the figure the logs print.
+        // ONE call feeds the face measure and the ring measure. gn is the root of the face term,
+        // the figure the logs print.
         const double term = face_offset_term(va, vb, vc);
         const double gn = term < 0. ? -1. : std::sqrt(term); // the sag / bar_length
         if (gn < 0.) {
             ++s.n_unmeasurable;
-            if (s.ring_exit) ring_bad[va] = ring_bad[vb] = ring_bad[vc] = 1;
+            ring_bad[va] = ring_bad[vb] = ring_bad[vc] = 1;
             continue;
         }
-        const Vector3d& pa = m_vertex_attribute[va].m_posf;
-        const Vector3d& pb = m_vertex_attribute[vb].m_posf;
-        const Vector3d& pc = m_vertex_attribute[vc].m_posf;
-        const Vector3d centroid = (pa + pb + pc) / 3.;
-        if (s.ring_exit) {
-            for (const size_t u : {va, vb, vc}) {
-                ring_sum[u] += term;
-                ++ring_n[u];
-            }
-        }
-        // The longest edge is the chord the target is derived from.
-        const std::array<std::pair<size_t, size_t>, 3> es = {{{va, vb}, {vb, vc}, {vc, va}}};
-        size_t la = va, lb = vb;
-        double len = 0.;
-        for (const auto& [u, w] : es) {
-            const double d = (m_vertex_attribute[u].m_posf - m_vertex_attribute[w].m_posf).norm();
-            if (d > len) {
-                len = d;
-                la = u;
-                lb = w;
-            }
+        for (const size_t u : {va, vb, vc}) {
+            ring_sum[u] += term;
+            ++ring_n[u];
         }
         ++s.n_faces;
         s.sum_face += gn;
         if (gn > s.max_face) {
             s.max_face = gn;
         }
-        if (gn > s.bar) {
-            ++s.n_faces_over;
-            const bool corners_placed = placed[va] && placed[vb] && placed[vc];
-            if (corners_placed) ++s.n_faces_over_placed;
-            // Every face over the bar is refinable, placed or not. There is no placement gate:
-            // under one unified measure the corners can be held off the level set BY the sag of
-            // the very faces such a gate would refuse to refine, leaving the loop no lever.
-            // `n_faces_over_placed` and `max_face_placed` are the PLACED subset, for reporting
-            // only. Under the ring measure no face is handed to the refinement: the vertices
-            // are, after this loop.
-            if (!s.ring_exit) {
-                // Refinable only if the rule can still lower a target; judged against the MAX of
-                // the three scalars (the 2D twin uses the max of its chord's two).
-                const double l = std::max(m_params.l, 1e-300);
-                const double s_floor = std::max(
-                    m_offset_params.min_sizing_scalar,
-                    m_offset_params.min_edge_length / l);
-                const size_t lc = (la != va && lb != va) ? va : ((la != vb && lb != vb) ? vb : vc);
-                const double have = std::max(
-                    {m_vertex_attribute[va].m_sizing_scalar,
-                     m_vertex_attribute[vb].m_sizing_scalar,
-                     m_vertex_attribute[vc].m_sizing_scalar});
-                // How short this face's chord would have to become, as a sizing scalar: the
-                // chord rule inverts the sagitta's power law to a length. Refinement itself is
-                // the halving in refine_front_by_halving(), but the question asked here is the
-                // same one either way -- is there any target left below what the corners
-                // already carry, or are they at the floor.
-                const double target =
-                    front_chord_target(la, lb, len, gn * s.bar_length, s.bar_length);
-                const double sn =
-                    std::clamp(target / l, s_floor, m_offset_params.max_sizing_scalar);
-                if (sn < have) {
-                    s.refinable.push_back({la, lb, lc, gn * s.bar_length, len});
-                } else {
-                    // Not handed to the refinement, for one of two reasons. Either the corners
-                    // are at the sizing floor (have <= s_floor): nothing can refine the face and
-                    // it blocks the exit for good. Or the chord target, which is at most half
-                    // the longest edge, is not below have x l: that edge is then at least twice
-                    // the largest target length at the corners, long enough for the split
-                    // pass's length gate, which shortens it with no lowering at all.
-                    ++s.n_at_floor;
-                    s.floor_scalar = s_floor;
-                    s.floor_from_min_edge_length =
-                        m_offset_params.min_edge_length / l > m_offset_params.min_sizing_scalar;
-                    if (gn > s.max_face_at_floor) {
-                        s.max_face_at_floor = gn;
-                        s.worst_at_floor_centroid = centroid;
-                        s.worst_at_floor_scalar = have;
-                    }
-                    if (have <= s_floor) {
-                        ++s.n_corners_at_floor;
-                        if (gn > s.max_face_corners_at_floor) {
-                            s.max_face_corners_at_floor = gn;
-                            s.worst_corners_at_floor_centroid = centroid;
-                        }
-                    }
-                }
-                if (corners_placed && gn > s.max_face_placed) {
-                    s.max_face_placed = gn;
-                    s.worst_placed_centroid = centroid;
-                }
-            }
-        }
+        if (gn > s.bar) ++s.n_faces_over;
     }
-    if (s.ring_exit) {
-        // The ring measure and its refinement. A vertex over the bar is refinable while the
-        // halving can still lower its own scalar -- the floor rule of refine_front_by_halving(),
-        // nothing else: no chord target, no placement gate. One at the floor blocks the exit.
+    {
+        // The ring measure. A vertex over the bar is refinable while the halving can still lower
+        // its own scalar -- the floor rule of refine_front_by_halving(): no chord target, no
+        // placement gate. Diagnostics for the turn line and the verdict.
         const double l = std::max(m_params.l, 1e-300);
         const double s_floor =
             std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
@@ -4197,71 +3524,10 @@ TopoOffsetTetMesh::EnergyCriterion TopoOffsetTetMesh::energy_criterion()
                 s.refinable_vertices.push_back(vid);
             } else {
                 ++s.n_rings_at_floor;
-                s.floor_scalar = s_floor;
-                s.floor_from_min_edge_length =
-                    m_offset_params.min_edge_length / l > m_offset_params.min_sizing_scalar;
-                if (r > s.max_ring_at_floor) {
-                    s.max_ring_at_floor = r;
-                    s.worst_ring_at_floor_pos = m_vertex_attribute[vid].m_posf;
-                }
             }
         }
     }
     return s;
-}
-
-std::string TopoOffsetTetMesh::EnergyCriterion::sizing_floor_fact() const
-{
-    if (ring_exit) {
-        if (n_rings_at_floor == 0) return "";
-        const char* origin =
-            floor_from_min_edge_length ? "min_edge_length / l" : "min_sizing_scalar";
-        return fmt::format(
-            "{} front vertex(es) with the {} over the bar have their sizing scalar at the "
-            "sizing floor {:.4g} (from {}), so they cannot be refined and the loop cannot "
-            "converge on them: worst {:.4}x the bar at ({:.4}, {:.4}, {:.4})",
-            n_rings_at_floor,
-            ring_name(),
-            floor_scalar,
-            origin,
-            max_ring_at_floor,
-            worst_ring_at_floor_pos.x(),
-            worst_ring_at_floor_pos.y(),
-            worst_ring_at_floor_pos.z());
-    }
-    if (n_at_floor == 0) return "";
-    const char* origin = floor_from_min_edge_length ? "min_edge_length / l" : "min_sizing_scalar";
-    if (n_corners_at_floor > 0) {
-        return fmt::format(
-            "{} offset face(s) over the bar have every corner at the sizing floor {:.4g} (from "
-            "{}), so they cannot be refined and the loop cannot converge on them: worst {:.4}x "
-            "the bar at centroid ({:.4}, {:.4}, {:.4}). Of the {} face(s) over the bar with no "
-            "chord target below the largest sizing scalar at their corners, the other {} have a "
-            "longest edge at least twice that target length, which the split pass shortens",
-            n_corners_at_floor,
-            floor_scalar,
-            origin,
-            max_face_corners_at_floor,
-            worst_corners_at_floor_centroid.x(),
-            worst_corners_at_floor_centroid.y(),
-            worst_corners_at_floor_centroid.z(),
-            n_at_floor,
-            n_at_floor - n_corners_at_floor);
-    }
-    return fmt::format(
-        "{} offset face(s) over the bar have no chord target below the largest sizing scalar at "
-        "their corners, and none has its corners at the sizing floor {:.4g} (from {}): each has "
-        "a longest edge at least twice the largest target length at its corners, which the "
-        "split pass shortens, so no refinement is needed; worst {:.4}x the bar at centroid "
-        "({:.4}, {:.4}, {:.4}), corner scalar {:.4g}",
-        n_at_floor,
-        floor_scalar,
-        origin,
-        max_face_at_floor,
-        worst_at_floor_centroid.x(),
-        worst_at_floor_centroid.y(),
-        worst_at_floor_centroid.z(),
-        worst_at_floor_scalar);
 }
 
 double TopoOffsetTetMesh::front_gradient_linf()
@@ -4372,11 +3638,10 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
             own = int(it->second);
     }
     // Else the entry whose level set holds the centroid most deeply: (d_k - delta_k) / delta_k least,
-    // d_k its one-sided distance (side_distance()), delta_k its target (its stage's, as
-    // region_delta()). Only the entries whose side holds the centroid compete: an In entry's side
-    // is its selection, +infinity outside, and the In selections are disjoint, so where no entry
-    // of another kind competes the one In selection holding the centroid decides, no distance
-    // read.
+    // d_k its one-sided distance (side_distance()), delta_k its target (region_delta()). Only the
+    // entries whose side holds the centroid compete: an In entry's side is its selection, +infinity
+    // outside, and the In selections are disjoint, so where no entry of another kind competes the
+    // one In selection holding the centroid decides, no distance read.
     using Direction = Parameters::Offset::Direction;
     bool all_in = true;
     for (size_t k = 0; k < m_offset_params.offsets.size(); ++k)
@@ -4393,9 +3658,7 @@ int TopoOffsetTetMesh::cell_piece(const size_t* vids, const CellTag* tag) const
         for (const size_t k : competing) {
             const double d = side_distance(k, c);
             if (!(d < std::numeric_limits<double>::infinity())) continue;
-            const double delta = m_offset_levels.empty()
-                                     ? m_offset_params.offsets[k].target_distance
-                                     : m_offset_levels[k];
+            const double delta = m_offset_params.offsets[k].target_distance;
             const double s = (d - delta) / delta;
             if (s < own_s) {
                 own_s = s;
@@ -4592,52 +3855,6 @@ void TopoOffsetTetMesh::log_front_profile(const size_t vid)
     }
 }
 
-double TopoOffsetTetMesh::front_chord_target(
-    const size_t va,
-    const size_t vb,
-    const double len,
-    const double sag,
-    const double bar) const
-{
-    // 3/4 L (bar / sag)^(1/p), capped at L/2, with the exponent p measured from how the level
-    // set turns across the chord: 2 on a smooth level set, 1 where the chord straddles a kink.
-    // See the 2D twin for the derivation. The sag fraction a halving leaves is ratio = 2^-p, so
-    // p = -log2(ratio): 1/4 -> 2, 1/2 -> 1. (The 2D twin writes -1 / log2(ratio), which maps
-    // 1/4 to 0.5 and 1/2 to 1 and so over-refines every smooth chord by (sag / bar)^(1..2)
-    // instead of the square root -- affordable on a curve, cubic on a surface. Not mirrored.)
-    double p = 2.;
-    const OffsetPotential3D& pot = potential_for_edge(va, vb);
-    const Vector3d pa = m_vertex_attribute[va].m_posf, pb = m_vertex_attribute[vb].m_posf;
-    const Vector3d ga = pot.gradient(pa), gb = pot.gradient(pb), gm = pot.gradient(0.5 * (pa + pb));
-    const double na = ga.norm(), nb = gb.norm(), nm = gm.norm();
-    if (std::isfinite(na) && na > 0. && std::isfinite(nb) && nb > 0. && std::isfinite(nm) &&
-        nm > 0.) {
-        const Vector3d ua = ga / na, ub = gb / nb, um = gm / nm;
-        const auto turn = [](const Vector3d& u, const Vector3d& v) {
-            return std::atan2(u.cross(v).norm(), u.dot(v));
-        };
-        const double phi = turn(ua, ub);
-        if (phi > 0.) {
-            const double ratio =
-                std::clamp(0.5 * std::max(turn(ua, um), turn(um, ub)) / phi, 0.25, 0.5);
-            p = -std::log2(ratio);
-        }
-    }
-    return std::min(0.75 * len * std::pow(bar / sag, 1. / p), 0.5 * len);
-}
-
-size_t TopoOffsetTetMesh::refine_front_by_halving(
-    const std::vector<EnergyCriterion::Refinable>& faces)
-{
-    // The corners, face by face in the order given; the vertex form halves each once.
-    std::vector<size_t> corners;
-    corners.reserve(3 * faces.size());
-    for (const EnergyCriterion::Refinable& r : faces) {
-        for (const size_t v : {r.a, r.b, r.c}) corners.push_back(v);
-    }
-    return refine_front_by_halving(corners);
-}
-
 size_t TopoOffsetTetMesh::refine_front_by_halving(const std::vector<size_t>& vertices)
 {
     const double l = std::max(m_params.l, 1e-300);
@@ -4657,7 +3874,7 @@ size_t TopoOffsetTetMesh::refine_front_by_halving(const std::vector<size_t>& ver
             changed.push_back(v);
         }
     }
-    grade_sizing(m_offset_params.sizing_gradation, changed);
+    gradation_smooth_sizing(m_offset_params.sizing_gradation, changed);
     return changed.size();
 }
 
@@ -4668,12 +3885,10 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
 {
     const double delta = m_offset_params.target_distance;
     const double eps = m_offset_params.front_conv;
-    // no AMIPS: see offset_energy(). EXPERIMENTAL_band_volume_rule "surface": O*, the max over
-    // every front face's stencil points of (d - delta)^2 (HackMD "settlement option 2").
-    const double e_now = settle_metric();
+    // no AMIPS: see offset_energy().
+    const double e_now = offset_energy();
     // e_prev NaN: no turn behind the test, the exit test at the loop's entry -- a turn of length
-    // zero, dE = 0, settled under every settle test below (dE < b; O* < front_conv^2, or
-    // 0 <= settle_stall_eps (O* - front_conv^2); 0 < front_conv^2 A).
+    // zero, dE = 0, settled (dE < b).
     const double de = std::isnan(e_prev) ? 0. : e_prev - e_now;
     e_prev = e_now;
     const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
@@ -4688,45 +3903,22 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
     // set, per unit area int_0^eps s / delta ds = eps^2 / (2 delta). A turn whose E fell by less
     // has settled: the front no longer moves by a bar.
     const double bar_energy = eps * eps * area / (2. * delta);
-    // EXPERIMENTAL_band_volume_rule "surface" (Spencer 2026-10-27, HackMD "settlement option 2":
-    // "exactly the same as tetwild, except ... max offset error across points instead of max
-    // amips across tets"): TetWild's stall test, TetOptimizerMesh::optimization_stalled()
-    // (prev - cur) <= stall_eps (cur - target), on O* = the max over the stencil points of
-    // (d - delta)^2 with target front_conv^2. And O* < front_conv^2 -- every stencil point within
-    // the tolerance -- settles outright (his answer): there the stall test would settle only a
-    // rise, and a front that keeps improving inside the tolerance could never exit. A rise settles.
-    const double o_bound = eps * eps;
-    // EXPERIMENTAL_settle_test "bar" (Spencer 2026-10-27: the volume rules' test "but with our
-    // surface integral"): the same bar, on O_g = int (d - delta)^2 dS -- a front lying eps off
-    // everywhere has O_g = eps^2 A, so a turn whose O_g fell by less has settled.
-    const bool surface_bar = surface_energy() && m_offset_params.settle_test == "bar";
-    const double surface_bar_energy = o_bound * area;
-    const bool settled =
-        surface_bar ? de < surface_bar_energy
-        : surface_energy()
-            ? (e_now < o_bound || de <= m_offset_params.settle_stall_eps * (e_now - o_bound))
-            : de < bar_energy;
+    const bool settled = de < bar_energy;
     m_turn_settled = settled; // check_level_set_reachable()
     // The floor of refine_front_by_halving().
     const double l = std::max(m_params.l, 1e-300);
     const double s_floor =
         std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
     size_t n_marked = 0, n_floor = 0, n_halved = 0, n_over_max = 0, n_over_rms = 0;
-    size_t n_over_vertex = 0, n_front_vertices = 0, n_gap_cells = 0, n_gap_over = 0;
+    size_t n_over_vertex = 0, n_front_vertices = 0;
     double max_inside = -std::numeric_limits<double>::infinity(), max_outside = max_inside;
-    double max_rms = 0., max_vertex = 0., max_gap = 0.;
+    double max_rms = 0., max_vertex = 0.;
     const bool rms_mode = m_offset_params.settle_mark == "rms";
     const bool edge_mode = m_offset_params.settle_mark == "vertex_edge";
-    const bool split_mode = m_offset_params.settle_mark == "vertex_split";
-    const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode || split_mode;
-    const bool stencil_mode = m_offset_params.settle_mark == "stencil";
-    size_t n_over_stencil = 0;
-    double max_stencil = 0.;
+    const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode;
     size_t n_front_edges = 0, n_edge_over = 0, n_edge_floor = 0;
-    size_t n_off_faces = 0, n_off_centroid = 0;
-    double max_edge = 0., max_face = 0.;
+    double max_edge = 0.;
     size_t n_turned = 0, n_turned_floor = 0;
-    std::vector<std::array<size_t, 2>> to_split;
     if (settled) {
         // Per front face f, how far a point of f lies from the level set: inside_f = delta - min
         // over f of d, exact (min over P of the triangle-triangle distance); outside_f = max over f
@@ -4754,14 +3946,14 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             const double inside =
                 delta_f - min_triangle_distance(env_f, m_input_complex_pad, p[0], p[1], p[2]);
             const double outside =
-                (m_band_exact && !rms_mode && !vertex_mode && !stencil_mode
+                (m_band_exact && !rms_mode && !vertex_mode
                      ? band_exact_for(piece_f)->max_distance(p)
                      : min_max_corner_distance(env_f, m_input_complex_pad, p.data(), 3)) -
                 delta_f;
             max_inside = std::max(max_inside, inside / eps_f);
             max_outside = std::max(max_outside, outside / eps_f);
             const bool over_max = std::max(inside, outside) > eps_f;
-            // EXPERIMENTAL_settle_mark "rms": the mean over f of (d - delta)^2 cos(theta) by the
+            // settle_mark "rms": the mean over f of (d - delta)^2 cos(theta) by the
             // 3-edge-midpoint rule, theta between f's normal out of the band and grad d (signed),
             // against front_conv^2 -- X_f against the bar energy of area(f), the area cancelling.
             // The normal is oriented by the band cell carrying f (its fourth corner is in the
@@ -4786,17 +3978,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             max_rms = std::max(max_rms, std::sqrt(std::max(q, 0.)) / eps_f);
             n_over_max += over_max;
             n_over_rms += over_rms;
-            // EXPERIMENTAL_settle_mark "stencil": a point of f's stencil (face_stencil()) at or
-            // beyond front_conv, (d - delta)^2 >= front_conv^2, or unmeasurable -- f's share of
-            // O*, so no face is marked exactly when O* < front_conv^2.
-            bool over_stencil = false;
-            if (stencil_mode) {
-                const double m = face_stencil_max_sq(f);
-                max_stencil = std::max(max_stencil, std::sqrt(m) / eps);
-                over_stencil = !(m < eps * eps);
-                n_over_stencil += over_stencil;
-            }
-            if (vertex_mode || !(stencil_mode ? over_stencil : rms_mode ? over_rms : over_max)) {
+            if (vertex_mode || !(rms_mode ? over_rms : over_max)) {
                 continue;
             }
             ++n_marked;
@@ -4807,7 +3989,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             }
             if (at_floor) ++n_floor;
         }
-        // EXPERIMENTAL_settle_mark "vertex": a front vertex whose own distance from the level set,
+        // settle_mark "vertex": a front vertex whose own distance from the level set,
         // |d(v) - delta|, exceeds front_conv (d over all input triangles, exact at the vertex). It
         // says nothing about the points of a face between its corners.
         std::vector<size_t> front_vids;
@@ -4820,7 +4002,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
                 env.primitive_distance(nearest_primitive(env, m_input_complex_pad, x), x) -
                 region_delta(piece));
         };
-        std::vector<char> vertex_over(edge_mode || split_mode ? vert_capacity() : 0, 0);
+        std::vector<char> vertex_over(edge_mode ? vert_capacity() : 0, 0);
         for (const size_t v : front_vids) {
             const int piece_v = place_piece(&v, 1);
             const double eps_v = front_conv_of(piece_v);
@@ -4831,17 +4013,17 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             if (!vertex_mode) continue;
             ++n_marked;
             corners.push_back(v);
-            if (edge_mode || split_mode) vertex_over[v] = 1;
+            if (edge_mode) vertex_over[v] = 1;
             if (m_vertex_attribute[v].m_sizing_scalar <= s_floor) ++n_floor;
         }
-        // EXPERIMENTAL_settle_mark "vertex_edge": "vertex", and also both ends of a front edge
+        // settle_mark "vertex_edge": "vertex", and also both ends of a front edge
         // whose two ends are within front_conv of the level set and whose midpoint is not. Such an
         // edge spans a stretch of the level set its corners do not see, which the vertex test
         // passes for good. These marks refine only: they do not count as marked and do not hold
         // the exit, which stays the vertex test. MEASURED (t100033 inward at 0.5 delta_1, 10%):
         // at 1 thread resolved at turn 8 where "vertex" was held by a real fold to the 30-turn cap;
         // at 8 threads resolved at turn 8 in 70 s with 1934 front vertices, against turn 19, 168 s
-        // and 1425 front vertices under "vertex_split" (one run each).
+        // and 1425 front vertices under "vertex_split" (one run each; a mode removed 2026-12).
         if (edge_mode) {
             std::vector<std::array<size_t, 2>> edges;
             edges.reserve(3 * faces.size());
@@ -4871,102 +4053,8 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
                 if (at_floor) ++n_edge_floor;
             }
         }
-        // EXPERIMENTAL_settle_mark "vertex_split": "vertex", and also a front face whose three
-        // corners are within front_conv of the level set but one of its three edge midpoints or its
-        // centroid is not has the edge with the midpoint farthest from the level set split (listed
-        // here; front_pocket_split() splits them before the next turn's first smoothing pass, see
-        // there). Such a face spans a stretch of the level set its corners do not see,
-        // which the vertex test passes for good. The split is the remedy, not a sizing halving:
-        // MEASURED (t100033 inward at 0.5 delta_1, 10%, 1 thread): halving the ends of such edges
-        // resolved it at turn 8 where "vertex" was held by a real fold to the 30-turn cap, with
-        // 1979 front vertices at turn 8 against 549, the halving spreading through the gradation.
-        // Not gated by its energy gain: MEASURED offline on that run's final mesh, a split of any
-        // of its 40 such edges, the new vertex placed anywhere that keeps the cells valid, lowers
-        // the offset energy by at most 0.61 of the settle bar of the edge's two front faces, the
-        // real fold's edge by 0.27 (its cells invert 0.9 front_conv out). In the 5% run that
-        // resolved, the fold went at the collapse the turn after the split.
-        if (split_mode) {
-            std::map<std::array<size_t, 2>, double> mid_err;
-            for (const auto& f : faces) {
-                if (vertex_over[f[0]] || vertex_over[f[1]] || vertex_over[f[2]]) continue;
-                const int piece_f = place_piece(f.data(), 3);
-                const double eps_f = front_conv_of(piece_f);
-                std::array<size_t, 2> worst{{0, 0}};
-                double worst_err = -1.;
-                for (int j = 0; j < 3; ++j) {
-                    const size_t a = f[size_t(j)], b = f[size_t((j + 1) % 3)];
-                    const std::array<size_t, 2> e{{std::min(a, b), std::max(a, b)}};
-                    auto it = mid_err.find(e);
-                    if (it == mid_err.end()) {
-                        it = mid_err
-                                 .emplace(
-                                     e,
-                                     level_set_error(
-                                         0.5 * (m_vertex_attribute[a].m_posf +
-                                                m_vertex_attribute[b].m_posf),
-                                         piece_f))
-                                 .first;
-                    }
-                    if (it->second > worst_err) {
-                        worst_err = it->second;
-                        worst = e;
-                    }
-                }
-                const double c_err = level_set_error(
-                    (m_vertex_attribute[f[0]].m_posf + m_vertex_attribute[f[1]].m_posf +
-                     m_vertex_attribute[f[2]].m_posf) /
-                        3.,
-                    piece_f);
-                const double face_err = std::max(worst_err, c_err);
-                max_face = std::max(max_face, face_err / eps_f);
-                if (!(face_err > eps_f)) continue;
-                ++n_off_faces;
-                if (!(worst_err > eps_f)) ++n_off_centroid;
-                to_split.push_back(worst);
-            }
-            wmtk::vector_unique(to_split);
-        }
-        // EXPERIMENTAL_gap_refinement: a band cell with a front corner whose corner bound may lie
-        // more than a bar above its true integral: md - d(centroid) > front_conv, md the corner
-        // mean of the bounding triangle's distance. Where d is convex on the cell the true mean of
-        // d is at least d(centroid) (Jensen), so Vol (md - d(c)) / delta bounds the gap. The gap
-        // depends on the corners' positions, and the smoother descends it with the energy: on the
-        // cylinder outward (2026-10-09) every fold formed by a move that lowered the bound while
-        // the true integral plus AMIPS rose.
-        if (m_offset_params.gap_refinement) {
-            std::vector<size_t> cells;
-            for (const size_t v : front_vids) {
-                for (const size_t t : get_one_ring_tids_for_vertex(v)) {
-                    if (cell_is_offset_band(t)) cells.push_back(t);
-                }
-            }
-            wmtk::vector_unique(cells);
-            n_gap_cells = cells.size();
-            for (const size_t t : cells) {
-                const auto vs = oriented_tet_vids(t);
-                std::array<Vector3d, 4> p;
-                for (int j = 0; j < 4; ++j) p[size_t(j)] = m_vertex_attribute[vs[size_t(j)]].m_posf;
-                int64_t best = -1;
-                const int piece_t = place_piece(vs.data(), 4);
-                const Envelope& env = *envelope_for(piece_t);
-                const double md = min_mean_distance(env, m_input_complex_pad, p.data(), 4, best);
-                const Vector3d ctr = 0.25 * (p[0] + p[1] + p[2] + p[3]);
-                const double dc =
-                    env.primitive_distance(nearest_primitive(env, m_input_complex_pad, ctr), ctr);
-                const double eps_t = front_conv_of(piece_t);
-                max_gap = std::max(max_gap, (md - dc) / eps_t);
-                if (!(md - dc > eps_t)) continue;
-                ++n_gap_over;
-                bool at_floor = true;
-                for (const size_t v : vs) {
-                    corners.push_back(v);
-                    at_floor = at_floor && m_vertex_attribute[v].m_sizing_scalar <= s_floor;
-                }
-                if (at_floor) ++n_floor;
-            }
-        }
-        // The turned mark (2026-12-02), on a turn whose exit test passes (settled, nothing marked,
-        // no gap over): the corners of every offset face turned from the field, fold_test()'s
+        // The turned mark (2026-12-02), on a turn whose exit test passes (settled, nothing
+        // marked): the corners of every offset face turned from the field, fold_test()'s
         // face half (fold_face_turned()), over the faces count_folds() reads (live, not on the
         // domain boundary). Such a turn goes on only when EXPERIMENTAL_exit_no_folds holds it for
         // a fold, and every fold has a turned face, so the loop acts on a fold instead of waiting
@@ -4979,7 +4067,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
         // degrees from the field. Why only then: on every settled turn (05d81924de, the same
         // case, 10 runs per build, none held by a fold) it refined 10-70 transient turned faces a
         // turn, for 8-15% more tets, and several-offsets-growth took 713 s against 153 s.
-        if (n_marked == 0 && n_gap_over == 0) {
+        if (n_marked == 0) {
             for (const Tuple& t : get_faces()) {
                 if (!face_is_offset_surface_live(t) || !t.switch_tetrahedron(*this)) continue;
                 const std::array<size_t, 3> f = get_face_vids(t);
@@ -4998,40 +4086,23 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             }
         }
         if (refine_now && !corners.empty()) n_halved = refine_front_by_halving(corners);
-        if (refine_now) m_settle_split_edges = to_split;
     }
     // A marked face with every corner at the floor is one nothing will refine: it blocks the exit
     // for good, hence the warning, every turn such faces exist.
     logger().log(
         n_floor > 0 ? spdlog::level::warn : spdlog::level::info,
-        "\t[settle] turn {}: {} {:.10g}, its fall {:.4g}, {} (front "
-        "area {:.6g}), "
-        "settled {}{}",
+        "\t[settle] turn {}: offset energy {:.10g}, its fall {:.4g}, bar energy b {:.4g} (front "
+        "area {:.6g}), settled {}{}",
         turn,
-        surface_bar        ? "surface integral of (d - delta)^2 O_g"
-        : surface_energy() ? "max stencil-point (d - delta)^2 O*"
-                           : "offset energy",
         e_now,
         de,
-        surface_bar ? fmt::format(
-                          "bar front_conv^2 x front area {:.4g} (EXPERIMENTAL_settle_test \"bar\")",
-                          surface_bar_energy)
-        : surface_energy()
-            ? fmt::format(
-                  "{:.4g} bars at worst; bound front_conv^2 {:.4g}, stall bar {:.4g} "
-                  "(settle_stall_eps {} x (O* - front_conv^2)){}",
-                  std::sqrt(std::max(e_now, 0.)) / eps,
-                  o_bound,
-                  m_offset_params.settle_stall_eps * (e_now - o_bound),
-                  m_offset_params.settle_stall_eps,
-                  e_now < o_bound ? ", every stencil point within the tolerance" : "")
-            : fmt::format("bar energy b {:.4g}", bar_energy),
+        bar_energy,
         area,
         settled ? "yes" : "no",
         settled ? fmt::format(
                       " | marked {} {} of {} by the {} test (max test: {} faces over, max "
                       "inside {:.4} bars, max outside {:.4} bars; rms test: {} faces over, max "
-                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars{}{}), {}, {} "
+                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars), {}, {} "
                       "marked {} at the sizing floor {:.4g}{}",
                       n_marked,
                       vertex_mode ? "vertices" : "faces",
@@ -5045,19 +4116,6 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
                       max_rms,
                       n_over_vertex,
                       max_vertex,
-                      m_offset_params.gap_refinement
-                          ? fmt::format(
-                                "; gap test: {} of {} band cells at the front over, max {:.4} bars "
-                                "(refined)",
-                                n_gap_over,
-                                n_gap_cells,
-                                max_gap)
-                          : std::string(),
-                      stencil_mode ? fmt::format(
-                                         "; stencil test: {} faces over, max {:.4} bars",
-                                         n_over_stencil,
-                                         max_stencil)
-                                   : std::string(),
                       refine_now  ? fmt::format("halved {} vertices", n_halved)
                       : turn == 0 ? std::string("no halving (the exit test at entry)")
                                   : std::string("no halving (this loop does not refine)"),
@@ -5077,7 +4135,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             max_edge,
             n_edge_floor);
     }
-    if (settled && n_marked == 0 && n_gap_over == 0) {
+    if (settled && n_marked == 0) {
         logger().info(
             "\t[settle turned] turn {}: the exit test passes; {} offset faces turned from the "
             "field (more than foldover_angle {} degrees from it at the centroid, or not "
@@ -5088,163 +4146,7 @@ bool TopoOffsetTetMesh::settle_refinement_turn(
             m_offset_params.foldover_angle,
             n_turned_floor);
     }
-    // The listed edges do not hold the exit, which stays the vertex test: they are split only if
-    // the run goes on (the next turn), and a run that exits leaves them unsplit.
-    if (split_mode && settled) {
-        logger().info(
-            "\t[settle split] turn {}: {} front faces with every corner within front_conv and an "
-            "edge midpoint or the centroid over (max {:.4} bars), {} of them by the centroid "
-            "alone | {} edges to split (the midpoint farthest from the level set per face) before "
-            "the next turn's first smoothing pass; they do not hold the exit",
-            turn,
-            n_off_faces,
-            max_face,
-            n_off_centroid,
-            to_split.size());
-    }
-    return settled && n_marked == 0 && n_gap_over == 0;
-}
-
-void TopoOffsetTetMesh::grade_sizing(double grade, const std::vector<size_t>& seeds)
-{
-    if (seeds.empty()) return;
-    if (m_offset_params.sizing_gradation_mode == "distance") {
-        grade_sizing_by_distance(seeds);
-    } else {
-        gradation_smooth_sizing(grade, seeds);
-    }
-}
-
-size_t TopoOffsetTetMesh::grade_sizing_by_distance(const std::vector<size_t>& seeds)
-{
-    // Ported statement for statement from tetwild::TetWild::adjust_sizing_field (the attic/
-    // directory, since deleted; read attic/app/tetwild/TetWild.cpp at 2371c13fe8): the same R,
-    // the same ramp, the same breadth-first walk that stops at R, the same floor. Two parts of
-    // that function are NOT ported on purpose:
-    //   - the seeds are not multiplied. TetWild's seeds are the worst tets' vertices and the
-    //     0.5 at dist 0 IS their refinement; here the caller has just set each seed's scalar to
-    //     the value it wants, and halving it again would refine the seed twice.
-    //   - the 1.5x recovery TetWild applies to every vertex outside the ball. That is TetWild's
-    //     stall response coarsening the field back, not gradation; here it would undo the
-    //     front's resolution on every call.
-    // TetWild finds the nearest seed with geogram's nearest-neighbour search; a uniform grid of
-    // cell size R does the same job exactly for the only question asked, "which seed within R
-    // is nearest", without the dependency.
-    if (seeds.empty()) return 0;
-    const double l = std::max(m_params.l, 1e-16);
-    const double R = 1.8 * l;
-    const double refine_scalar = 0.5;
-    const double s_floor =
-        std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
-
-    std::vector<char> is_seed(vert_capacity(), 0);
-    std::vector<Vector3d> pts;
-    pts.reserve(seeds.size());
-    for (const size_t v : seeds) {
-        if (is_seed[v]) continue;
-        is_seed[v] = 1;
-        pts.push_back(m_vertex_attribute[v].m_posf);
-    }
-    // grid of cell size R: every seed within R of a query lies in the query's cell or one of
-    // its 26 neighbours.
-    Vector3d lo = pts[0];
-    for (const Vector3d& p : pts) lo = lo.cwiseMin(p);
-    auto cell_of = [&](const Vector3d& p) {
-        return std::array<int64_t, 3>{
-            static_cast<int64_t>(std::floor((p[0] - lo[0]) / R)),
-            static_cast<int64_t>(std::floor((p[1] - lo[1]) / R)),
-            static_cast<int64_t>(std::floor((p[2] - lo[2]) / R))};
-    };
-    std::map<std::array<int64_t, 3>, std::vector<size_t>> grid;
-    for (size_t i = 0; i < pts.size(); ++i) grid[cell_of(pts[i])].push_back(i);
-    auto nearest_seed_dist = [&](const Vector3d& p) {
-        const auto c = cell_of(p);
-        double best2 = std::numeric_limits<double>::infinity();
-        for (int64_t dx = -1; dx <= 1; ++dx)
-            for (int64_t dy = -1; dy <= 1; ++dy)
-                for (int64_t dz = -1; dz <= 1; ++dz) {
-                    const auto it = grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
-                    if (it == grid.end()) continue;
-                    for (const size_t i : it->second)
-                        best2 = std::min(best2, (p - pts[i]).squaredNorm());
-                }
-        return std::sqrt(std::max(best2, 0.));
-    };
-
-    std::vector<double> scale_multipliers(vert_capacity(), 1.0);
-    std::vector<char> visited(vert_capacity(), 0);
-    std::queue<size_t> v_queue;
-    for (const size_t v : seeds) v_queue.push(v);
-    std::vector<size_t> cache_one_ring;
-    size_t n_reached = 0;
-    while (!v_queue.empty()) {
-        const size_t vid = v_queue.front();
-        v_queue.pop();
-        if (visited[vid]) continue;
-        visited[vid] = 1;
-        const double dist = nearest_seed_dist(m_vertex_attribute[vid].m_posf);
-        if (dist > R) continue; // outside the R-ball: not graded, and the walk stops here
-        ++n_reached;
-        scale_multipliers[vid] = std::min(
-            scale_multipliers[vid],
-            dist / R * (1 - refine_scalar) + refine_scalar); // linear interpolate
-        for (const size_t n_vid : get_one_ring_vids_for_vertex_adj(vid, cache_one_ring)) {
-            if (visited[n_vid]) continue;
-            v_queue.push(n_vid);
-        }
-    }
-
-    size_t n_lowered = 0;
-    size_t n_floored = 0;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!visited[vid] || is_seed[vid] || scale_multipliers[vid] >= 1.) continue;
-        double& sc = m_vertex_attribute[vid].m_sizing_scalar;
-        double ns = sc * scale_multipliers[vid];
-        if (ns < s_floor) {
-            ns = s_floor;
-            ++n_floored;
-        }
-        if (ns < sc) {
-            sc = ns;
-            ++n_lowered;
-        }
-    }
-    logger().info(
-        "\t[gradation] distance (TetWild): {} seeds, {} vertices within R = 1.8 l = {:.6g} of "
-        "one, {} lowered by the 0.5 .. 1 ramp ({} at the floor {:.6g})",
-        pts.size(),
-        n_reached,
-        R,
-        n_lowered,
-        n_floored,
-        s_floor);
-    return n_lowered;
-}
-
-void TopoOffsetTetMesh::check_offset_within_support(const char* when) const
-{
-    report_outside_support(when, residual_split());
-}
-
-void TopoOffsetTetMesh::report_outside_support(const char* when, const DistanceSplit& s) const
-{
-    if (s.n_outside_support == 0) return;
-
-    log_and_throw_error(
-        "{}: {} offset-surface vertices have left the smooth offset potential's support "
-        "(dhat = {} = offset_dhat_factor x target_distance {}). The worst is vertex {} at "
-        "Euclidean distance {} from the input complex, which is {:.2f}x target_distance. Out "
-        "there Phi is identically zero WITH a zero gradient: the smoothing term gives those "
-        "vertices no direction back, their residual saturates instead of growing, and the "
-        "sizing field refines around vertices nothing can move. Raise offset_dhat_factor if "
-        "the offset legitimately has to travel that far, or reduce target_distance.",
-        when,
-        s.n_outside_support,
-        m_offset_potential->dhat(),
-        m_offset_params.target_distance,
-        s.worst_outside_vid,
-        s.worst_outside_dist,
-        s.worst_outside_dist / std::max(m_offset_params.target_distance, 1e-16));
+    return settled && n_marked == 0;
 }
 
 std::pair<double, double> TopoOffsetTetMesh::compute_distance_deviation() const
@@ -5371,7 +4273,7 @@ size_t TopoOffsetTetMesh::refine_sizing_around_worst(const double max_metric)
         m_params.stuck_refine_factor,
         m_params.stuck_refine_min_scalar,
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
-    grade_sizing(m_params.stuck_refine_gradation, refined);
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 
     logger().info(
         "[stuck-refine A] worst {} tets (max energy {:.4}, filter {:.4}), refined {} of {} "
@@ -5747,175 +4649,6 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
     });
 }
 
-void TopoOffsetTetMesh::turned_front_faces_at(
-    const size_t vid,
-    std::set<std::array<size_t, 3>>& out) const
-{
-    // See the declaration.
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, const size_t band) {
-        if (front_face_field_angle_in(f[0], f[1], f[2], band) > m_offset_params.foldover_angle) {
-            out.insert(f);
-        }
-        return false;
-    });
-}
-
-// ---------------------------------------------------------------------------------------------
-// EXPERIMENTAL_band_volume_rule "surface": the face term (see the declarations)
-// ---------------------------------------------------------------------------------------------
-
-double TopoOffsetTetMesh::surface_term_weight(const int piece) const
-{
-    // L / front_conv_frac()^2, L the bounding box diagonal: L int (d - delta)^2 / front_conv^2 dS,
-    // a volume like the AMIPS term, both integrands 1 at convergence. Unweighted since 2026-10-28
-    // (Spencer: "the amips term has weight w_a, and the offset term has no weight. This way w_a is
-    // the ratio between the two"); it was (1 - w) L / front_conv_frac()^2.
-    const double f = front_conv_frac_of(piece);
-    return m_offset_params.diag_l / (f * f);
-}
-
-double TopoOffsetTetMesh::surface_face_term(const size_t a, const size_t b, const size_t c) const
-{
-    if (!m_offset_potential) return 0.;
-    std::array<size_t, 3> v{{a, b, c}};
-    std::sort(v.begin(), v.end());
-    const auto& VA = std::as_const(m_vertex_attribute);
-    const int piece = m_offset_params.offsets.size() > 1 ? place_piece(v.data(), 3) : -1;
-    return SurfaceOffsetError3D::face_value(
-        potential_for_face_vids(v[0], v[1], v[2]),
-        face_stencil(),
-        face_stencil_weights(),
-        surface_term_weight(piece),
-        VA[v[0]].m_posf,
-        VA[v[1]].m_posf,
-        VA[v[2]].m_posf);
-}
-
-double TopoOffsetTetMesh::surface_term_at(const size_t vid) const
-{
-    double s = 0.;
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, size_t) {
-        s += surface_face_term(f[0], f[1], f[2]);
-        return false;
-    });
-    return s;
-}
-
-double TopoOffsetTetMesh::surface_term_total() const
-{
-    // offset_surface_faces() order, summed serially; each face evaluated on the mesh's threads.
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) {
-            e[k] = surface_face_term(faces[k][0], faces[k][1], faces[k][2]);
-        }
-    });
-    double s = 0.;
-    for (const double x : e) s += x;
-    return s;
-}
-
-double TopoOffsetTetMesh::surface_integral_raw() const
-{
-    // See the declaration: SurfaceOffsetError3D::face_value() with weight delta^2, so W A_f mean
-    // r^2 = A_f mean (d - delta)^2, r = (d - delta) / delta; delta the running loop's
-    // target_distance. Per face on the mesh's threads, summed serially in face order. Several
-    // entries of offsets: r on the face's own piece's field, relative to that piece's distance,
-    // and delta the run's, so the sum is in the run's units and front_conv^2 = (front_conv_rel
-    // delta)^2 bounds each face by its own piece's front_conv_rel.
-    if (!m_offset_potential) return 0.;
-    const auto& stencil = face_stencil();
-    const std::vector<double>* point_weights = face_stencil_weights();
-    const double delta = m_offset_params.target_distance;
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    const auto& VA = std::as_const(m_vertex_attribute);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) {
-            e[k] = SurfaceOffsetError3D::face_value(
-                potential_for_face_vids(faces[k][0], faces[k][1], faces[k][2]),
-                stencil,
-                point_weights,
-                run_units_scale(faces[k], delta) * run_units_scale(faces[k], delta),
-                VA[faces[k][0]].m_posf,
-                VA[faces[k][1]].m_posf,
-                VA[faces[k][2]].m_posf);
-        }
-    });
-    double s = 0.;
-    for (const double x : e) s += x;
-    return s;
-}
-
-double TopoOffsetTetMesh::stencil_max_sq_error() const
-{
-    // See the declaration. (d - delta)^2 = (delta r)^2, r the potential's relative_residual() =
-    // (d - delta) / delta, delta the running loop's target_distance (the field's own level,
-    // target_level(), is 1: the euclidean field's value is d / delta). Per face on the mesh's
-    // threads, the max taken over the faces afterwards (a max does not depend on the order).
-    if (!m_offset_potential) return 0.;
-    const std::vector<std::array<size_t, 3>> faces = offset_surface_faces();
-    std::vector<double> e(faces.size(), 0.);
-    diagnostic_parallel_for(faces.size(), kDiagnosticChunk, [&](const size_t b, const size_t en) {
-        for (size_t k = b; k < en; ++k) e[k] = face_stencil_max_sq(faces[k]);
-    });
-    double o = 0.;
-    for (const double x : e) o = std::max(o, x);
-    return o;
-}
-
-double TopoOffsetTetMesh::face_stencil_max_sq(const std::array<size_t, 3>& f) const
-{
-    if (!m_offset_potential) return 0.;
-    const double delta = m_offset_params.target_distance;
-    const auto& VA = std::as_const(m_vertex_attribute);
-    const Vector3d& p0 = VA[f[0]].m_posf;
-    const Vector3d& p1 = VA[f[1]].m_posf;
-    const Vector3d& p2 = VA[f[2]].m_posf;
-    // Several entries of offsets: r on the face's piece's field, in the run's units, as in
-    // surface_integral_raw() (run_units_scale()).
-    const OffsetPotential3D& pot = potential_for_face_vids(f[0], f[1], f[2]);
-    const double scale = run_units_scale(f, delta);
-    double m = 0.;
-    for (const auto& w : face_stencil()) {
-        const double r = pot.relative_residual(w[0] * p0 + w[1] * p1 + w[2] * p2);
-        if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
-        m = std::max(m, (scale * r) * (scale * r));
-    }
-    return m;
-}
-
-void TopoOffsetTetMesh::live_offset_faces_at(
-    const size_t vid,
-    std::vector<std::array<size_t, 3>>& out) const
-{
-    out.clear();
-    for_each_live_offset_face_at(vid, [&](const std::array<size_t, 3>& f, size_t) {
-        out.push_back(f);
-        return false;
-    });
-}
-
-bool TopoOffsetTetMesh::face_turned_in(
-    const size_t a,
-    const size_t b,
-    const size_t c,
-    const std::vector<size_t>& cells) const
-{
-    // See the declaration.
-    for (const size_t t : cells) {
-        if (!cell_is_offset_band(t)) continue;
-        const auto tv = oriented_tet_vids(t);
-        const auto has = [&](const size_t v) {
-            return std::find(tv.begin(), tv.end(), v) != tv.end();
-        };
-        if (!has(a) || !has(b) || !has(c)) continue;
-        return front_face_field_angle_in(a, b, c, t) > m_offset_params.foldover_angle;
-    }
-    return false;
-}
-
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
 {
     m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
@@ -6050,20 +4783,6 @@ double TopoOffsetTetMesh::front_face_field_angle(const size_t a, const size_t b,
     return front_face_angle_to_field(a, b, c, n);
 }
 
-double TopoOffsetTetMesh::front_face_field_angle_in(
-    const size_t a,
-    const size_t b,
-    const size_t c,
-    const size_t band_tid) const
-{
-    // See the declaration.
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    if (!m_input_complex_envelope) return nan;
-    Vector3d n;
-    if (!front_face_out_normal_in(a, b, c, band_tid, n)) return nan;
-    return front_face_angle_to_field(a, b, c, n);
-}
-
 double TopoOffsetTetMesh::front_face_angle_to_field(
     const size_t a,
     const size_t b,
@@ -6190,8 +4909,8 @@ void TopoOffsetTetMesh::build_offset_envelope()
 
     // envelope_size, as init() resolved it: the eps of every held surface's envelope, the offset
     // surface's too (its own key, offset_envelope, went on 2026-10-20).
-    // optimize_construction's pass alone holds the front in its own envelope
-    // (m_construction_envelope_eps, 0 at every other time): EXPERIMENTAL_post_growth_front_envelope
+    // the remesh pass alone holds the front in its own envelope
+    // (m_construction_envelope_eps, 0 at every other time): remesh_pass_after_growth_envelope
     // after label growth, half the traced distance before it or without it.
     const bool construction_envelope = m_construction_envelope_eps > 0.;
     const double eps = construction_envelope ? m_construction_envelope_eps
@@ -6205,7 +4924,7 @@ void TopoOffsetTetMesh::build_offset_envelope()
         m_offset_envelope->use_exact ? "EXACT" : "sampled",
         eps,
         construction_envelope
-            ? fmt::format("{}, optimize_construction's pass only", m_construction_envelope_name)
+            ? fmt::format("{}, the remesh pass only", m_construction_envelope_name)
             : fmt::format(
                   "envelope_size, {:.4} x the bbox diagonal",
                   m_offset_params.envelope_size_rel));
@@ -6303,7 +5022,6 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
         const std::vector<Tuple> tets = get_tets();
         std::vector<double> amips_k(tets.size(), 0.), vol_k(tets.size(), 0.);
         std::vector<char> has_band(tets.size(), 0);
-        const bool surface = surface_energy();
         diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t b, const size_t e) {
             for (size_t k = b; k < e; ++k) {
                 const size_t tid = tets[k].tid(*this);
@@ -6311,7 +5029,7 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
                 const double amips3 = get_quality(tets[k]);
                 amips_k[k] = amips3 >= MAX_ENERGY ? MAX_ENERGY
                                                   : band_amips_weight() * vol_amips3(vids, amips3);
-                if (surface || !cell_is_offset_band(tid)) continue;
+                if (!cell_is_offset_band(tid)) continue;
                 vol_k[k] = band_cell_term(vids);
                 has_band[k] = 1;
             }
@@ -6321,8 +5039,6 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
             amips += amips_k[k];
             if (has_band[k]) vol += vol_k[k];
         }
-        // EXPERIMENTAL_band_volume_rule "surface": the offset column is the face term.
-        if (surface_energy()) vol = surface_term_total();
         std::ofstream f(m_offset_params.output_path + "_energy.txt", std::ios::app);
         if (f) f << fmt::format("{:05d}\t{}\t{:.17g}\t{:.17g}\n", idx, label, vol, amips);
     }
@@ -6408,28 +5124,24 @@ void TopoOffsetTetMesh::write_debug_pvd(const std::string& out, const DebugTimel
 
 void TopoOffsetTetMesh::loop_group(const std::array<int, 4>& ops, const std::string& where)
 {
-    if (!m_offset_params.front_pocket_split) {
-        local_operations(ops);
-        return;
-    }
-    // EXPERIMENTAL_front_pocket_split: the same passes, one call for the operation passes and one
-    // per smoothing pass, as repulsion_rounds runs its groups. Besides the splits this moves the
-    // rounding sweep from after the k-th smoothing pass to after each, and adds each call's energy
-    // and time lines.
+    // The pocket splits: the same passes, one call for the operation passes and one per smoothing
+    // pass, as repulsion_rounds runs its groups. Besides the splits this moves the rounding sweep
+    // from after the k-th smoothing pass to after each, and adds each call's energy and time
+    // lines.
     if (ops[0] > 0 || ops[1] > 0 || ops[2] > 0) local_operations({{ops[0], ops[1], ops[2], 0}});
-    // EXPERIMENTAL_label_cleanup: after the operation passes (none in pre_smooth), before the
-    // condition-1 splits of the first smoothing pass. A flip with f = 1 or 2 faces on the other
+    // EXPERIMENTAL_label_cleanup: after the operation passes, before the condition-1 splits of
+    // the first smoothing pass. A flip with f = 1 or 2 faces on the other
     // label leaves the cell with all four corners on the front -- a pinned cell, which those
     // splits handle -- and one with f = 3 removes a pinned cell (the flipped cell had all four
     // corners on the front; afterwards three); the smoothing pass then moves the new front in the
     // same turn. Under interleaved_smoothing this is once per group, else once per turn.
     if (m_offset_params.label_cleanup != "off" && (ops[0] > 0 || ops[1] > 0 || ops[2] > 0)) {
         label_cleanup(where);
-        // EXPERIMENTAL_star_retreat: after the clean-up, rounds of the retreat splits at held
+        // The star retreat: after the clean-up, rounds of the retreat splits at held
         // front vertices beyond the level set, the surface cut's splits at the stars the last
         // round listed, and the whole-star retreat (see label_cleanup()), until a round
         // splits, retreats and lists nothing.
-        if (m_offset_params.star_retreat && m_offset_params.label_growth) {
+        if (m_offset_params.label_growth) {
             for (int round = 0; round < 8; ++round) {
                 const std::string w = fmt::format("{}, star round {}", where, round);
                 const std::array<size_t, 3> sp = growth_splits(w, true);
@@ -6491,9 +5203,7 @@ std::vector<std::array<size_t, 3>> TopoOffsetTetMesh::held_faces_outside_at(
 
 void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
 {
-    // loop_group() calls this only with the key on; the key is tested here too so that the slot
-    // alone is a no-op with it off (the unit test drives the slot directly).
-    if (!m_offset_params.front_pocket_split || m_tetwild_pass) {
+    if (m_tetwild_pass) {
         m_held_split_moves.clear(); // the held-face split has no slot then
         return;
     }
@@ -6608,7 +5318,7 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
         return false;
     };
 
-    // EXPERIMENTAL_front_spanned_split: the spanned edges and faces (see the spec), split each
+    // The spanned edges and faces (see the declaration), split each
     // round before the pinned cells, lowest dimension first. A face is listed only when its three
     // edges are on the offset surface; one with an edge off it is split by that edge's split.
     const auto on_front = [this](const size_t v) { return m_vertex_extra[v].m_is_on_offset; };
@@ -6626,7 +5336,6 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
                                   std::vector<SpannedFace>& faces) {
         edges.clear();
         faces.clear();
-        if (!m_offset_params.front_spanned_split) return;
         for (const Tuple& e : get_edges()) {
             const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
             if (!on_front(a) || !on_front(b) || edge_is_offset_surface_live(a, b)) continue;
@@ -6674,35 +5383,6 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
         return ok;
     };
 
-    // EXPERIMENTAL_settle_mark "vertex_split": the edges the last settled turn listed
-    // (settle_refinement_turn()), split here, before the pinned cells, so that the smoothing pass
-    // that follows moves the new front vertices in the same turn. Split at the end of the settled
-    // turn instead, the next turn's collapse pass undid them before any smoothing had moved them,
-    // restoring the geometry at no energy cost: MEASURED (t100033 inward at 0.5 delta_1, 10%, 1
-    // thread), 12 of turn 2's 64 split vertices and 1 of turn 3's 44 were where the split put them
-    // after the next collapse pass, and the real folds went 0 at turn 5 to 12 at turn 9. An edge
-    // this turn's operation passes removed (split, or collapsed with an end, whose tet list the
-    // collapse clears) is skipped; the next settled turn tests its faces again. The ids hold: the
-    // mesh is consolidated before the settle test, and no vertex is made between it and here.
-    if (!m_settle_split_edges.empty()) {
-        size_t n_listed = m_settle_split_edges.size(), n_done = 0, n_gone = 0, n_no = 0;
-        for (const std::array<size_t, 2>& e : m_settle_split_edges) {
-            if (get_incident_tids_for_edge(e[0], e[1]).empty()) {
-                ++n_gone;
-                continue;
-            }
-            split_one(e) ? ++n_done : ++n_no;
-        }
-        m_settle_split_edges.clear();
-        logger().info(
-            "\t[settle split] {}: of the {} edges the last settled turn listed, split {}, gone "
-            "(removed by this turn's operation passes) {}, refused {}",
-            where,
-            n_listed,
-            n_done,
-            n_gone,
-            n_no);
-    }
     // THE HELD-FACE SPLIT (m_held_split_moves, listed by the crossing step): each refused vertex
     // found again by its position, the held faces at it that leave their envelope with it at its
     // refused try asked again now, and their edges at it split here, so that the smoothing pass
@@ -6842,35 +5522,15 @@ void TopoOffsetTetMesh::front_pocket_split(const std::string& where)
         left_four,
         pinned.size() - left_six,
         n_band,
-        m_offset_params.front_spanned_split
-            ? fmt::format(
-                  " | spanned edges found {}, split {}; spanned faces (three edges on the offset "
-                  "surface) found {}, edges split for them {}; left {} edges, {} faces",
-                  found_edges,
-                  n_split_edges,
-                  found_faces,
-                  n_split_faces,
-                  sp_edges.size(),
-                  sp_faces.size())
-            : std::string());
-}
-
-double TopoOffsetTetMesh::label_flip_surface_change(const size_t tid) const
-{
-    // See the declaration.
-    const int own = m_tet_attribute[tid].label;
-    double now = 0., flipped = 0.;
-    for (int j = 0; j < 4; ++j) {
-        const Tuple ft = tuple_from_face(tid, j);
-        const std::optional<Tuple> o = ft.switch_tetrahedron(*this);
-        if (!o) continue;
-        const int lo = m_tet_attribute[o->tid(*this)].label;
-        if (lo == 1) continue;
-        const auto fv = get_face_vids(ft);
-        const double s = surface_face_term(fv[0], fv[1], fv[2]);
-        (lo == own ? flipped : now) += s;
-    }
-    return flipped - now;
+        fmt::format(
+            " | spanned edges found {}, split {}; spanned faces (three edges on the offset "
+            "surface) found {}, edges split for them {}; left {} edges, {} faces",
+            found_edges,
+            n_split_edges,
+            found_faces,
+            n_split_faces,
+            sp_edges.size(),
+            sp_faces.size()));
 }
 
 bool TopoOffsetTetMesh::held_object_face(const Tuple& f) const
@@ -7873,7 +6533,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // 1.2e-7 above its optimum against a settle bar of 3.5e-5, so nothing removes them.
     // Label growth (FlipSide::Corners, label_growth()) runs whatever the key says, under its own
     // side rule; the key picks the clean-up's. As 2D.
-    // EXPERIMENTAL_star_retreat (FlipSide::Star): no single-cell flips; the whole-star retreat
+    // The star retreat (FlipSide::Star): no single-cell flips; the whole-star retreat
     // alone.
     const bool star_side = side == FlipSide::Star;
     const bool growth_rule = side == FlipSide::Corners;
@@ -7882,23 +6542,14 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                                                        : m_offset_params.label_cleanup;
     if (!growth_rule && (mode == "off" || m_tetwild_pass)) return 0;
     if (star_side && m_tetwild_pass) return 0;
-    const bool tips = !growth_rule && mode == "one_sided_tips";
     const bool at_target = !growth_rule && mode == "one_sided_at_target";
-    // "energy_decrease" (2026-10-28, Spencer: "if adding/removing the tet from/into the band is
-    // topologically allowed, and doing so decreases the global offset surface energy ... do so.
-    // Do not require the corners to be at target already"): under EXPERIMENTAL_band_volume_rule
-    // "surface" only (Parameters refuses it otherwise). No side test, no corner gate: every cell
-    // with a front face whose flip strictly lowers the face term of its four faces (see
-    // wants_flip()), eligible and topologically allowed, flips; a cell may flip again in a later
-    // pass, every flip strictly lowering E.
-    const bool energy_decrease = !growth_rule && mode == "energy_decrease";
-    // one_sided reads d through the exact integral's searches (init_offset_potential() builds it).
-    if (!m_band_exact && !energy_decrease) {
+    // one_sided reads d through the exact integral's searches (init_band_exact() builds it).
+    if (!m_band_exact) {
         log_and_throw_error(
-            "EXPERIMENTAL_label_cleanup \"one_sided\" reads the distance to the input through the "
-            "exact band integral, which this run did not build: it needs "
-            "EXPERIMENTAL_band_volume_rule \"exact\", \"front_flux\" or \"surface\", "
-            "EXPERIMENTAL_settle_mark \"max\", or DEBUG_output");
+            "EXPERIMENTAL_label_cleanup \"one_sided_at_target\" reads the distance to the input "
+            "through the exact band integral, which this run did not build: it needs "
+            "EXPERIMENTAL_band_volume_rule \"exact\", \"exact_swept\" or \"front_flux\", "
+            "label_growth, settle_mark \"max\", or DEBUG_output");
     }
     const auto label_of = [this](const size_t tid) { return m_tet_attribute[tid].label; };
 
@@ -7922,10 +6573,10 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     (d <= d_P, d_P convex), so d < delta on all of t. band -> non-band iff L(t) > delta,
     //     L = d(c) - max_k |v_k - c|, c the centroid: a lower bound of d on t (d is 1-Lipschitz,
     //     and the point of t farthest from c is a corner). L <= d <= U: the two exclude each other.
-    //   one_sided_tips: one_sided, and also a TIP -- a cell with three faces on the other label
-    //     whose four corners are all within front_conv of the level set -- flips iff that strictly
-    //     lowers E. A cell that is not plastic (no eligible cell is, see below) has tet_energy() =
-    //     cell_energy(): the AMIPS term (w / s^3) vol A^3, from its corners and quality alone, plus
+    //   THE SIGN RULE (one_sided_at_target's, below; until 2026-12 also the mode "one_sided_tips",
+    //     for a TIP, a cell with three faces on the other label): a cell whose four corners are
+    //     all within front_conv of the level set flips iff that strictly lowers E. A cell's
+    //     tet_energy() is cell_energy(): the AMIPS term (w / s^3) vol A^3, from its corners and quality alone, plus
     //     band_cell_term() when it is band (the repulsion term is 0 in the loop: no
     //     m_repulsion_potential). Every other cell's energy reads its own corners and label. So the
     //     flip changes E by exactly +b(t) (to band) or -b(t) (to non-band): non-band -> band iff
@@ -7944,7 +6595,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     one.
     //   one_sided_at_target: one_sided, and also any cell with a front face (1, 2 or 3 faces on
     //     the other label) whose four corners are all within front_conv of the level set, by the
-    //     tip rule's sign of b(t): the tip rule without its three-face condition. MEASURED
+    //     sign rule above. MEASURED
     //     (t126196 inward at 0.5 delta_1, 10%, 8 threads, one_sided_tips): the run hit the
     //     30-turn cap held by 3 real folds; from turn 4 on, the band cells carrying the folds'
     //     faces after the clean-up had all four corners within front_conv and b(t) > 0, all with
@@ -7964,14 +6615,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     //     0.42 and 0.64 from b at delta 0.3 and 0.4. The two exclude each other.
     //     Read at the corners alone, it does not say the whole cell is on that side: d is not
     //     linear on t. The optimization removes that. As 2D.
-    // The face term's change if t flips (EXPERIMENTAL_band_volume_rule "surface"): a face of t
-    // shared with a cell of t's own label becomes a front face, one shared with a cell of the
-    // other label stops being one; an input-complex neighbour or none makes no front face either
-    // way. An eligible cell is not plastic, so its AMIPS term does not read the label: this is the
-    // flip's whole change of E. True iff the faces' term strictly falls.
-    const auto surface_flip_lowers = [&](const size_t tid) {
-        return label_flip_surface_change(tid) < 0.;
-    };
 
     // The tag the flipped cell takes, of the label it joins. The band: the one tag of the band
     // cells at t's corners (two pieces' bands, of two tags, refuse). The non-band: that of t's
@@ -8046,10 +6689,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         // Never across an In entry's complex: a non-band cell outside its selection is off the
         // side the band grows on (cell_off_offset_side()).
         if (!band && cell_off_offset_side(tid, place_piece(vs.data(), 4, as))) return false;
-        if (energy_decrease) {
-            if (get_quality(tuple_from_tet(tid)) >= MAX_ENERGY) return false;
-            return surface_flip_lowers(tid);
-        }
         // The cell's piece's target distance, its front_conv (front_conv_rel of it) and its
         // integral (one entry: the run's and the whole complex's).
         const int piece = place_piece(vs.data(), 4, as);
@@ -8075,43 +6714,35 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             for (const Vector3d& q : p) r = std::max(r, (q - c).norm());
             if (band_exact.distance(c) - r > delta) return true;
         }
-        if (!tips && !at_target) return false;
+        if (!at_target) return false;
         const int other = band ? 0 : 2;
         int faces = 0;
         for (int j = 0; j < 4; ++j) {
             const std::optional<Tuple> o = tuple_from_face(tid, j).switch_tetrahedron(*this);
             if (o && label_of(o->tid(*this)) == other) ++faces;
         }
-        if (tips ? faces != 3 : (faces < 1 || faces > 3)) return false;
+        if (faces < 1 || faces > 3) return false;
         for (const Vector3d& q : p) {
             if (!(std::abs(band_exact.distance(q) - delta) <= front_conv)) return false;
         }
         if (get_quality(tuple_from_tet(tid)) >= MAX_ENERGY) return false;
-        // EXPERIMENTAL_band_volume_rule "surface": no cell carries an offset term, and the flip
-        // changes which of t's faces are front faces -- before, those shared with a cell of the
-        // other label; after, those shared with a cell of t's own (an input-complex neighbour
-        // never makes one). An eligible cell is not plastic, so its AMIPS term does not read the
-        // label: the flip changes E by the faces' term alone, and is taken iff that strictly
-        // falls. Every flip lowers E, so the passes still end.
-        if (surface_energy()) return surface_flip_lowers(tid);
         const double b = band_cell_term(vs, as);
         return band ? b > 0. : b < 0.;
     };
 
     // ELIGIBILITY: two labels only, so that the topology test sees everything t touches. Every
-    // cell sharing a vertex with t is band or non-band (no input-complex cell) and not plastic (its
-    // AMIPS term would read the label). And no corner of t is where a held surface -- a tag
-    // boundary or the box (vertex_is_on_region()) -- and the front already meet (m_is_on_offset).
-    // Only the construction makes such contact (the held objects' test below never lets the loop
-    // make it): where the input complex meets another region or the box. There its faces between
-    // band and non-band are both held and front, the construction gives them the offset surface's
-    // class, and the held objects' test cannot see the held surface they lie on -- until such a
-    // face has a class of its own (double_sphere's junction). Every other corner, on the input
-    // complex, a held curve or point, a held surface or the box, the held objects' test decides
-    // (2026-11-10). Until then every corner on the input complex, a tracked surface, the box or
-    // the mesh boundary was refused, because the topology test reads cells only and a flip it
-    // allows can still join the front to the wall at one vertex -- which the held objects' test
-    // reads.
+    // cell sharing a vertex with t is band or non-band (no input-complex cell). And no corner of t
+    // is where a held surface -- a tag boundary or the box (vertex_is_on_region()) -- and the front
+    // already meet (m_is_on_offset). Only the construction makes such contact (the held objects'
+    // test below never lets the loop make it): where the input complex meets another region or the
+    // box. There its faces between band and non-band are both held and front, the construction
+    // gives them the offset surface's class, and the held objects' test cannot see the held surface
+    // they lie on -- until such a face has a class of its own (double_sphere's junction). Every
+    // other corner, on the input complex, a held curve or point, a held surface or the box, the
+    // held objects' test decides (2026-11-10). Until then every corner on the input complex, a
+    // tracked surface, the box or the mesh boundary was refused, because the topology test reads
+    // cells only and a flip it allows can still join the front to the wall at one vertex -- which
+    // the held objects' test reads.
     const auto eligible = [&](const size_t tid) {
         for (const size_t v : oriented_tet_vids(tid)) {
             if (!growth_rule && vertex_is_on_region(v) && m_vertex_extra[v].m_is_on_offset) {
@@ -8129,7 +6760,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 const int l = label_of(s);
                 // Label growth: the region test sees the input complex's cells as a region too,
                 // so they need not be kept away from t.
-                if ((!growth_rule && l != 0 && l != 2) || cell_is_plastic(s)) return false;
+                if (!growth_rule && l != 0 && l != 2) return false;
             }
         }
         if (growth_rule && m_track_feature_edges) {
@@ -8478,7 +7109,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         const CellType a = type_of(tid);
         for (const size_t s : group) {
             if (!(type_of(s) == a) || !eligible(s)) return {};
-            if (flipped[s] && !energy_decrease) return {};
+            if (flipped[s]) return {};
         }
         std::vector<std::pair<int, CellTag>> saved;
         for (const size_t s : group)
@@ -8611,7 +7242,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         if (faces.size() != 1) return std::nullopt;
         const std::optional<size_t> n = view.cell_across(tid, faces[0]);
         if (!n || !eligible(*n)) return std::nullopt;
-        if (flipped[*n] && !energy_decrease) return std::nullopt;
+        if (flipped[*n]) return std::nullopt;
         const int l0 = m_tet_attribute[tid].label;
         const CellTag tag0 = m_tet_attribute[tid].tag;
         m_tet_attribute[tid].label = l0 == 2 ? 0 : 2;
@@ -8705,11 +7336,6 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         // The tests are pure reads, so the order they are asked in decides only what is counted:
         // the side test first, so that the counts are of cells on the other side.
         for (const size_t tid : cands) {
-            // EXPERIMENTAL_band_volume_rule "surface": the tip / at-target rule reads the faces'
-            // term, which depends on the neighbours' labels, so a flip next door can ask a cell
-            // to flip back (MEASURED: piece08, 8 threads, turn 4: "cell 189689 flips a second
-            // time"). A cell flips at most once per clean-up: one already flipped is not asked.
-            if (surface_energy() && !energy_decrease && flipped[tid]) continue;
             if (!wants_flip(tid)) continue;
             ++n_want;
             if (!eligible(tid)) {
@@ -8775,7 +7401,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 }
                 continue;
             }
-            if (flipped[tid] && !energy_decrease) {
+            if (flipped[tid]) {
                 log_and_throw_error(
                     "[label cleanup] {}: cell {} flips a second time; its side test reads its own "
                     "corners alone, which the clean-up does not move",
@@ -8789,19 +7415,8 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             ++n_now;
         }
         if (n_now == 0) break;
-        // energy_decrease lets a cell flip again; each flip strictly lowers E, so the passes end,
-        // but a cap keeps a rounding-level cycle from spinning.
-        if (energy_decrease && passes >= kEnergyDecreasePasses) {
-            logger().warn(
-                "\t[label cleanup] {}: energy_decrease stopped after {} passes with {} flips in "
-                "the last one",
-                where,
-                passes,
-                n_now);
-            break;
-        }
     }
-    // THE WHOLE-STAR RETREAT (EXPERIMENTAL_star_retreat, 2026-11-24). Growth only adds
+    // THE WHOLE-STAR RETREAT (2026-11-24). Growth only adds
     // cells to the band: its splits run from a front vertex into the non-band, so every piece's
     // other corners are fresh split points the band never touched, and each piece flips alone. The
     // loop must also take cells out, at a held front vertex v beyond the level set: its splits run
@@ -8894,7 +7509,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // ... refused by: cone, contact, energy, no held surface, a face across it, a side's tags, a
     // cell on it, the halves, the envelope, a split onto an end
     std::array<size_t, 10> n_dry_by{};
-    if (star_side && !surface_energy()) {
+    if (star_side) {
         std::vector<size_t> cand;
         for (const Tuple& vt : get_vertices()) {
             const size_t v = vt.vid(*this);
@@ -8929,7 +7544,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
             bool blocked = false, inside = false;
             double bsum = 0.;
             for (const size_t t : U) {
-                if (flipped[t] || cell_is_plastic(t)) blocked = true;
+                if (flipped[t]) blocked = true;
                 const std::array<size_t, 4> vs = oriented_tet_vids(t);
                 for (const size_t u : vs) {
                     if (u != v && inside_corner(u)) inside = true;
@@ -9503,15 +8118,10 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     if (to_band + to_non > 0) {
         // What reads the front beyond the flipped cells' closure: the stored vertex order (the
         // collapse's link condition), from the tracked faces at the vertex, which changed only at
-        // the flipped cells' corners; the band-region map, rebuilt as each turn rebuilds it;
-        // DEBUG_crossings' snapshot, taken here so that the smoothing pass is compared with the
-        // front it starts from.
+        // the flipped cells' corners; the band-region map, rebuilt as each turn rebuilds it.
         wmtk::vector_unique(corners);
         for (const size_t v : corners) m_vertex_attribute[v].m_order = compute_vertex_order(v);
         assign_band_regions(/*log=*/false);
-        if (m_offset_params.debug_crossings && m_round > 0) {
-            crossing_snapshot("label cleanup", true, true);
-        }
         check_offset_membership("label cleanup"); // perform_sanity_checks only
         e1 = global_energy();
         band1 = label_components(2);
@@ -9569,22 +8179,16 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     return to_band + to_non;
 }
 
-bool TopoOffsetTetMesh::optimize_offset_loop(
-    const bool final_stage,
-    const bool refine,
-    const std::string& label,
-    const int max_turns,
-    const bool turned_free)
+bool TopoOffsetTetMesh::optimize_offset_loop()
 {
     // One loop: TetWild's operation groups (split / collapse / swap, each followed by smoothing)
     // with the front placed by the offset objective inside the smoothing passes. No envelope
     // holds the front in the loop, neither the operations nor the smoothing; only a TetWild pass
     // holds it to one (build_offset_envelope()).
-    const int rounds = std::max(1, m_offset_params.max_rounds);
     const int a_iters = std::max(1, m_offset_params.max_iterations);
     check_no_vertex_on_both_surfaces("construction");
     audit_surface_containment("construction");
-    m_unreachable_cells = 0; // each loop judges its own target (growth_mode's stages)
+    m_unreachable_cells = 0;
     needle_scan("after construction, before the loop");
     assign_band_regions();
     m_front_gradient_reference = front_gradient_linf();
@@ -9604,10 +8208,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         "\t[offset envelope] the loop's operations and smoothing do not hold the offset surface "
         "to an envelope; a TetWild pass does (eps envelope_size {:.6g})",
         m_offset_params.envelope_size);
-    (void)rounds;
-    // max_turns > 0: growth_mode "smart"'s attempt (smart_growth_attempts) in place of max_rounds.
-    const int budget = max_turns > 0 ? max_turns : std::max(1, m_offset_params.max_rounds);
-    const char* budget_name = max_turns > 0 ? "smart_growth_attempts" : "max_rounds";
+    const int budget = std::max(1, m_offset_params.max_rounds);
     // One turn is TetWild's operation groups, run here rather than through mesh_improvement().
     // What mesh_improvement() adds and is left out here on purpose is its stall response, which
     // refines around the worst elements: a moving front stretches cells by design.
@@ -9644,11 +8245,9 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                   "(interleaved_smoothing false)",
                   k));
     compute_vertex_partition_morton();
-    // EXPERIMENTAL_settle_refinement: the settle test refines and exits (settle_refinement_turn());
-    // the energy criterion's refinable sets, its sizing-floor warnings and its exit do not act.
-    // settle_e_prev is the offset energy at the end of the previous turn, for turn 1 before its
-    // first group.
-    const bool settle = m_offset_params.settle_refinement;
+    // The settle test refines and exits (settle_refinement_turn()); the energy criterion is
+    // computed for the turn line only. settle_e_prev is the offset energy at the end of the
+    // previous turn, for turn 1 before its first group.
     double settle_e_prev = 0.;
     // The turn line: max AMIPS, the exit test's measure and the diagnostics, at the end of every
     // turn and for the exit test at entry (turn 0).
@@ -9656,12 +8255,8 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                                    const double amips,
                                    const double bar,
                                    const EnergyCriterion& ec) {
-        const Vector3d wx = ec.worst_vid != static_cast<size_t>(-1)
-                                ? m_vertex_attribute[ec.worst_vid].m_posf
-                                : Vector3d::Zero();
-        if (ec.ring_exit) {
-            // front_measure "vertex_ring": the ring measure is the exit test; the face measure
-            // and the vertex measure are the same numbers the face mode prints, as diagnostics.
+        {
+            // The ring measure; the face measure and the vertex measure are diagnostics.
             const Vector3d rx = ec.worst_ring_vid != static_cast<size_t>(-1)
                                     ? m_vertex_attribute[ec.worst_ring_vid].m_posf
                                     : Vector3d::Zero();
@@ -9697,37 +8292,6 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 ec.n_rings_over,
                 ec.refinable_vertices.size(),
                 ec.n_rings_at_floor);
-        } else {
-            logger().info(
-                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | front vertices "
-                "max {:.4}x the bar (avg {:.4}x) (worst v{} at ({:.4}, {:.4}, {:.4})) "
-                "(diagnostic), faces max {:.4}x (avg {:.4}x), {} unmeasurable (the exit test) | {} "
-                "vertices, {} faces | faces over the bar: {}, of which {} with all corners placed "
-                "(worst {:.4}x, centroid ({:.4}, {:.4}, {:.4})) | refinable faces {} (at the "
-                "sizing floor {}) ========",
-                turn,
-                budget,
-                amips,
-                bar,
-                ec.max_vertex,
-                ec.avg_vertex(),
-                ec.worst_vid,
-                wx.x(),
-                wx.y(),
-                wx.z(),
-                ec.max_face,
-                ec.avg_face(),
-                ec.n_unmeasurable,
-                ec.n_vertices,
-                ec.n_faces,
-                ec.n_faces_over,
-                ec.n_faces_over_placed,
-                ec.max_face_placed,
-                ec.worst_placed_centroid.x(),
-                ec.worst_placed_centroid.y(),
-                ec.worst_placed_centroid.z(),
-                ec.refinable.size(),
-                ec.n_at_floor);
         }
     };
     const auto hold_for_folds = [&](const int turn, bool resolved) -> bool {
@@ -9809,94 +8373,36 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
     const auto leave = [&](const int turns,
                            const EnergyCriterion& ec,
                            const double amips,
-                           const double bar) -> bool {
-        // turned_free (growth_mode "smart"): a converged loop with an offset face turned from the
-        // field has failed,
-        // judged here, before the verdict and the final TetWild pass, which it does not get.
-        if (turned_free) {
-            const TurnedFaceCensus fc = turned_face_census();
-            if (fc.n_turned > 0) {
-                logger().warn(
-                    "[{}] converged at target_distance {:.6g} after {} turn(s), but {} of {} "
-                    "offset faces are turned from the field (more than foldover_angle {} degrees "
-                    "from "
-                    "grad d; the worst {:.4g} degrees, at ({:.4}, {:.4}, {:.4}))",
-                    label,
-                    m_offset_params.target_distance,
-                    turns,
-                    fc.n_turned,
-                    fc.n_faces,
-                    m_offset_params.foldover_angle,
-                    fc.worst,
-                    fc.worst_at[0],
-                    fc.worst_at[1],
-                    fc.worst_at[2]);
-                return false;
-            }
-        }
-        if (!final_stage) {
-            // The init_optimize loop ends here; the final pass and the verdict belong to the
-            // ordinary loop that follows it.
-            logger().info(
-                "[{}] converged at target_distance {:.6g} after {} turn(s): {}{} max {:.4}x the "
-                "bar over {} front vertices, max AMIPS {:.4}",
-                label,
-                m_offset_params.target_distance,
-                turns,
-                settle ? "settled, no front face over the bar (EXPERIMENTAL_settle_refinement); "
-                         "diagnostic: "
-                       : "",
-                ec.ring_exit ? std::string(ec.ring_name()) : std::string("faces"),
-                (ec.ring_exit ? ec.max_ring : ec.max_face) / ec.bar,
-                ec.n_vertices,
-                amips);
-            return true;
-        }
+                           const double bar) {
         m_energy_verdict = ec;
         m_converged = true;
         // Provisional: the final pass below overwrites both when it runs. The verdict at the
         // end of optimize_offset() requires this AND the front's.
         m_quality_max_amips = amips;
         m_quality_converged = amips < bar;
-        if (settle) {
+        {
             logger().info(
                 "The front is resolved after {} iteration(s): the turn settled and no front "
-                "face is more than front_conv from the level set "
-                "(EXPERIMENTAL_settle_refinement); offset faces max {:.4}x with {} over the "
-                "bar (diagnostic); front vertices max {:.4}x (diagnostic); max AMIPS {:.4} "
-                "against stop {:.4}",
+                "face is more than front_conv from the level set; offset faces max {:.4}x with "
+                "{} over the bar (diagnostic); front vertices max {:.4}x (diagnostic); max AMIPS "
+                "{:.4} against stop {:.4}",
                 turns,
                 ec.max_face / ec.bar,
                 ec.n_faces_over,
-                ec.max_vertex / ec.bar,
-                amips,
-                bar);
-        } else if (ec.ring_exit) {
-            logger().info(
-                "The front is resolved after {} iteration(s): every front "
-                "vertex's {} within the bar (rings max {:.4}x), nothing unmeasurable; offset "
-                "faces max {:.4}x with {} over the bar (diagnostic); front vertices max {:.4}x "
-                "(diagnostic); max AMIPS {:.4} against stop {:.4}",
-                turns,
-                ec.ring_name(),
-                ec.max_ring / ec.bar,
-                ec.max_face / ec.bar,
-                ec.n_faces_over,
-                ec.max_vertex / ec.bar,
-                amips,
-                bar);
-        } else {
-            logger().info(
-                "The front is resolved after {} iteration(s): every offset face "
-                "within the bar (faces max {:.4}x), nothing unmeasurable; front vertices max "
-                "{:.4}x (diagnostic); max AMIPS {:.4} against stop {:.4}",
-                turns,
-                ec.max_face / ec.bar,
                 ec.max_vertex / ec.bar,
                 amips,
                 bar);
         }
-        if (amips >= bar) {
+        if (amips >= bar && !m_offset_params.remesh_pass_post_optim) {
+            // remesh_pass_post_optim false: no final pass; the quality half of the verdict stays
+            // the loop's own (m_quality_*, set above).
+            logger().info(
+                "======== final pass not run (remesh_pass_post_optim false): max AMIPS {:.6g} >= "
+                "stop_energy {} ========",
+                amips,
+                m_params.stop_energy);
+        } else if (amips >= bar) {
+            m_remesh_pass_post_optim_ran = true;
             logger().info(
                 "======== final pass, TetWild with the front held in its envelope: max AMIPS "
                 "{:.6g} >= stop_energy {} "
@@ -9904,7 +8410,7 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 amips,
                 m_params.stop_energy);
             m_round = turns + 1;
-            const double final_amips = tetwild_pass("final pass", a_iters, true);
+            const double final_amips = tetwild_pass("final pass", a_iters);
             m_quality_max_amips = final_amips;
             m_quality_converged = final_amips < m_params.stop_energy;
             logger().log(
@@ -9913,46 +8419,20 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 final_amips,
                 optimization_stop_metric(),
                 m_quality_converged ? "ok" : "STILL OVER: the run does not converge");
-            // Under DEBUG_remote_output the "final" frame at the end of optimize_offset() is
-            // this mesh.
-            if (m_offset_params.debug_output && !remote_frames()) {
+            if (m_offset_params.debug_output) {
                 write_optimization_debug_output(fmt::format("end_{}F", turns + 1));
             }
-        } else if (m_params.coarsen_pass && coarsen_no_rise()) {
-            // No final pass is needed, and the coarsening runs anyway under
-            // EXPERIMENTAL_coarsen_guard "no_rise" (Spencer, 2026-10-28: "coarsening happens
-            // regardless of whether the final tetwild pass is done"): the final pass's setup
-            // and guard, coarsen_mesh() alone.
-            logger().info(
-                "======== final coarsening, the front held in its envelope (no final pass: "
-                "max AMIPS {:.6g} < stop_energy {}) ========",
-                amips,
-                m_params.stop_energy);
-            m_round = turns + 1;
-            const double after = tetwild_pass("final coarsening", 0, true);
-            m_quality_max_amips = after;
-            m_quality_converged = after < m_params.stop_energy;
-            logger().log(
-                m_quality_converged ? spdlog::level::info : spdlog::level::warn,
-                "\t[final coarsening] max element quality {:.4} (stop {:.4}) -> {}",
-                after,
-                optimization_stop_metric(),
-                m_quality_converged ? "ok" : "OVER: the run does not converge");
-            if (m_offset_params.debug_output && !remote_frames()) {
-                write_optimization_debug_output(fmt::format("end_{}C", turns + 1));
-            }
         }
-        return true;
     };
-    // The exit test at entry (Uday 2026-11-23): before any of the loop's work, pre_smooth
-    // included, the test every turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
+    // The exit test at entry (Uday 2026-11-23): before any of the loop's work, the test every
+    // turn ends with, reported as turn 0 -- in 3D the end of turn 0, the
     // TetWild pass on the mesh as constructed (optimize_construction_pass(), run before this
     // loop). A mesh that passes it leaves by the exit path of a turn that passed. The settle test
-    // sees a turn of length zero (dE = 0, settled under every settle test); nothing is halved, the
+    // sees a turn of length zero (dE = 0, settled); nothing is halved, the
     // halving answering a turn's operations, and there were none. So a mesh that fails the test
     // runs the loop exactly as without it: the test changes nothing (energy_criterion() writes
-    // only its own locals, count_folds() and settle_metric() are const, settle_refinement_turn()
-    // halves and lists splits only with refine_now). Why: label_growth can hand the loop a front
+    // only its own locals, count_folds() and offset_energy() are const, settle_refinement_turn()
+    // halves only with refine_now). Why: label_growth can hand the loop a front
     // that already passes, and the loop ran at least one turn on it. MEASURED (screw15_in at 0.25
     // delta_1, label_growth, 7adaf0973a): every one of growth's 6876 front vertices on the level
     // set, none over front_conv after turn 0 (the worst 0.93 bars), then turn 1's smoothing moved
@@ -9966,22 +8446,12 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
         const EnergyCriterion ec = energy_criterion();
         log_turn_line(0, amips, bar, ec);
         double no_turn = std::numeric_limits<double>::quiet_NaN(); // a turn of length zero
-        const bool resolved = hold_for_folds(
-            0,
-            settle ? settle_refinement_turn(0, no_turn, /*refine_now=*/false) : ec.converged());
-        if (resolved) return leave(0, ec, amips, bar);
-    }
-    // One turn of grace after the field is lowered: refine_front_by_halving() lowers sizing
-    // scalars at the end of a turn, and the split pass
-    // that realizes them does not run until the NEXT turn.
-    if (m_offset_params.pre_smooth) {
-        // One smoothing block on the constructed mesh before turn 1's split pass: the same
-        // block every operation group is followed by. Frames are r0S*.
-        m_round = 0;
-        logger().info(
-            "\t[pre_smooth] one smoothing block before turn 1: {} interleaved smoothing pass(es)",
-            k);
-        loop_group({{0, 0, 0, k}}, "pre_smooth");
+        const bool resolved =
+            hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
+        if (resolved) {
+            leave(0, ec, amips, bar);
+            return true;
+        }
     }
     op_accounting_reset(); // the [ops accounting] lines are per turn, from turn 1's first op
     m_split_order_waits = 0; // and so are the [split order] lines
@@ -10001,17 +8471,9 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
             if (m_band_exact) m_band_exact->reserve_values(2 * tet_capacity());
             for (const auto& eb : m_region_band_exact) eb->reserve_values(2 * tet_capacity());
             const double energy_before_group = global_energy();
-            // EXPERIMENTAL_band_volume_rule "surface": the settle test reads O*, the max over the
-            // stencil points of (d - delta)^2 (stencil_max_sq_error()), not the energy.
-            if (settle && it == 0 && gi == 0) {
-                settle_e_prev = settle_metric();
-            }
+            if (it == 0 && gi == 0) settle_e_prev = offset_energy();
             const int vol_c0 = m_volume_reject_collapse.load(),
-                      vol_s0 = m_volume_reject_swap.load(), vol_p0 = m_volume_reject_split.load();
-            const int tie_c0 = m_plastic_tie_collapse.load(), tie_s0 = m_plastic_tie_swap.load();
-            const int fold_c0 = m_turned_reject_collapse.load(),
-                      fold_s0 = m_turned_reject_swap.load(),
-                      fold_m0 = m_turned_reject_smooth.load();
+                      vol_s0 = m_volume_reject_swap.load();
             if (gi == 1) needle_scan("collapse pass");
             if (!interleaved) needle_scan("combined ops pass");
             // [energy step] lines: the group's baseline here, then one per smoothing pass from
@@ -10032,68 +8494,22 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 logger().info(
                     "\t[band volume energy] turn {} {} group: E {:.10g} -> {:.10g} ({:+.4g}) | "
                     "refused for raising E over the changed cells (the only rule): {} collapses, "
-                    "{} swaps, {} splits",
+                    "{} swaps",
                     it + 1,
                     group_names[gi],
                     energy_before_group,
                     energy_after_group,
                     energy_after_group - energy_before_group,
                     m_volume_reject_collapse.load() - vol_c0,
-                    m_volume_reject_swap.load() - vol_s0,
-                    m_volume_reject_split.load() - vol_p0);
-                if (turned_reject_active()) {
-                    logger().info(
-                        "\t[op reject] turn {} {} group: refused for raising the offset faces "
-                        "turned from the field (growth_mode individual_op_reject): {} collapses, "
-                        "{} offset-surface "
-                        "flips, {} smoothing moves",
-                        it + 1,
-                        group_names[gi],
-                        m_turned_reject_collapse.load() - fold_c0,
-                        m_turned_reject_swap.load() - fold_s0,
-                        m_turned_reject_smooth.load() - fold_m0);
-                }
-                if (m_plastic_active) {
-                    logger().info(
-                        "\t[plastic tie] turn {} {} group: {} swaps refused outright, {} collapses "
-                        "not gated by the energy (all-plastic, plastic_tie())",
-                        it + 1,
-                        group_names[gi],
-                        m_plastic_tie_swap.load() - tie_s0,
-                        m_plastic_tie_collapse.load() - tie_c0);
-                }
+                    m_volume_reject_swap.load() - vol_s0);
             }
         }
         consolidate_mesh();
-        m_cross_valid = false; // DEBUG_crossings: consolidation renumbered the vertices
         assign_band_regions();
         const double amips = std::get<0>(optimization_quality_stats());
         const double bar = optimization_stop_metric();
         const EnergyCriterion ec = energy_criterion();
         log_turn_line(it + 1, amips, bar, ec);
-        // Faces over the bar with every corner at the sizing floor block the exit (they are over
-        // the bar) and no refinement will ever take them, so a run that keeps them never
-        // converges: a warning, every turn they exist. The turn line's "at the sizing floor"
-        // count also holds faces whose corners are ABOVE the floor and whose longest edge the
-        // split pass will shorten -- on the deliverable cube at target_distance_rel 1e-2 /
-        // front_conv_rel 1e-4, every face it counted in turns 2, 4 and 5 (2, 2 and 16) was of
-        // that kind, with corner scalars down to 0.0625 against a floor of 0.002 -- so the same
-        // line says which, at info when none is at the floor. A turn with neither says nothing
-        // beyond its turn line.
-        //
-        // Under the ring measure the same line names the VERTICES over the bar at the floor,
-        // always a warning: the vertex form of the halving has no chord rule, so every vertex it
-        // cannot take is one nothing will ever take.
-        if (!settle && ec.n_at_floor > 0) {
-            logger().log(
-                ec.n_corners_at_floor > 0 ? spdlog::level::warn : spdlog::level::info,
-                "\t[sizing floor] turn {}: {}",
-                it + 1,
-                ec.sizing_floor_fact());
-        }
-        if (!settle && ec.ring_exit && ec.n_rings_at_floor > 0) {
-            logger().warn("\t[sizing floor] turn {}: {}", it + 1, ec.sizing_floor_fact());
-        }
         // Every place a proposed swap can be turned down, counted for this turn. See
         // TetOptimizerMesh::SwapReject: this is instrumentation for why an offset-surface flip
         // is never accepted, and the counters are reset each turn so the line is per-turn.
@@ -10149,176 +8565,61 @@ bool TopoOffsetTetMesh::optimize_offset_loop(
                 checked,
                 bad > 8 ? fmt::format(" ({} not listed)", bad - 8) : std::string());
         }
-        if (!settle && !refine &&
-            (!ec.refinable.empty() || (ec.ring_exit && ec.n_rings_over > 0))) {
-            logger().info(
-                "\t[resolution] turn {}: {} -- no refinement ({} front vertex(es) / {} face(s) "
-                "over the bar left as they are)",
-                it + 1,
-                label,
-                ec.n_rings_over,
-                ec.refinable.size());
-        }
-        if (!settle && refine && !ec.refinable.empty()) {
-            // Refinement is the halving, and only the halving: every refinable face has the
-            // sizing scalar at its corners halved.
-            const size_t n = refine_front_by_halving(ec.refinable);
-            logger().info(
-                "\t[resolution] turn {}: {} front face(s) {} whose RMS "
-                "relative error over {} stencil point(s) is over the bar (worst placed {:.4}x, "
-                "centroid ({:.4}, {:.4}, {:.4})) -> sizing scalar halved at {} vertices",
-                it + 1,
-                ec.refinable.size(),
-                "(placed or not)",
-                stencil_points_per_face(),
-                ec.max_face_placed,
-                ec.worst_placed_centroid.x(),
-                ec.worst_placed_centroid.y(),
-                ec.worst_placed_centroid.z(),
-                n);
-        }
-        if (!settle && refine && ec.ring_exit && ec.n_rings_over > 0) {
-            // front_measure "vertex_ring": the halving takes each vertex over the bar, that
-            // vertex alone. refinable is empty in this mode, so the face line above is silent.
-            const size_t n = refine_front_by_halving(ec.refinable_vertices);
-            logger().info(
-                "\t[resolution] turn {}: {} front vertex(es) whose {} (the RMS of the face "
-                "measures of its incident offset faces, each face weighted equally) is over the "
-                "bar, {} of them at the sizing floor (worst {:.4}x) -> sizing scalar halved at {} "
-                "vertices",
-                it + 1,
-                ec.n_rings_over,
-                ec.ring_name(),
-                ec.n_rings_at_floor,
-                ec.max_ring,
-                n);
-        }
-        // EXPERIMENTAL_settle_refinement: the settle test, the face test and the halving; true
-        // when the loop may exit, which then replaces EnergyCriterion::converged() below.
-        const bool settle_exit = settle && settle_refinement_turn(it + 1, settle_e_prev, refine);
+        // The settle test, the face test and the halving; true when the loop may exit.
+        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, /*refine_now=*/true);
         // At a settled turn the last clean-up's refusals are no longer the front on its way.
-        if (settle && m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
+        if (m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
         // The turn's "end" frame is written HERE, after the refinement, not before it: it is the
         // turn's final state, so what it carries is the sizing field the halving just lowered.
         // 3D ONLY; 2D still writes its end frame before the refinement. See .claude/CLAUDE.md.
         if (m_offset_params.debug_output) {
             write_optimization_debug_output(fmt::format("end_{}S", it + 1));
         }
-        // Termination: every offset face's measure within the bar and nothing unmeasurable
-        // (EnergyCriterion::converged()) -- then quality with the front held in its envelope
-        // (below). The face measure is the one quantity the smoothing minimises and the refinement
-        // reads; the vertex measure is reported on the turn line and in the verdict, and tested
-        // nowhere. Nothing refinable is implied, a refinable face being over the bar. Under
-        // front_measure "vertex_ring" the tested measure is every front vertex's ring measure
-        // instead, and the face measure joins the vertex measure as a diagnostic
-        // (EnergyCriterion::ring_exit).
-        //
-        // The loop exits on the FIRST turn that meets the criterion. It used to additionally
-        // demand that the previous turn lowered no sizing scalar -- one turn of hysteresis,
-        // which given that the exit required an empty refinable set amounted to two
-        // consecutive turns without a lowering, the second of them converged. That was dropped
-        // because it cost many turns waiting for two to line up, and TetWild's loop takes the
-        // same choice: it breaks the moment its max energy is under stop_energy, that number
-        // being a property of the mesh it is holding, where refinable is a request for work on
-        // the next turn.
-        //
-        // EXPERIMENTAL_settle_refinement: the settle exit (settled, no front face more than
-        // front_conv from the level set) in place of converged(); the criterion's measures are
-        // then diagnostics.
-        bool resolved = settle ? settle_exit : ec.converged();
+        // Termination: the settle exit (settled, no front face more than front_conv from the
+        // level set) -- then quality with the front held in its envelope (below). The loop exits
+        // on the FIRST turn that meets it; the energy criterion's measures are diagnostics.
+        bool resolved = settle_exit;
         resolved = hold_for_folds(it + 1, resolved);
-        if (resolved) return leave(it + 1, ec, amips, bar);
+        if (resolved) {
+            leave(it + 1, ec, amips, bar);
+            return true;
+        }
     }
     check_level_set_reachable("the loop's end");
-    logger().warn(
-        "The loop did not converge in {} turns ({}){}",
-        budget,
-        budget_name,
-        label.empty() ? std::string()
-                      : fmt::format(
-                            " -- {} at target_distance {:.6g}",
-                            label,
-                            m_offset_params.target_distance));
+    logger().warn("The loop did not converge in {} turns (max_rounds)", budget);
     log_front_profile(energy_criterion().worst_vid);
     return false;
 }
 
-double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its, const bool coarsen)
+double TopoOffsetTetMesh::tetwild_pass(const char* what, const int max_its)
 {
     // The final envelopes -- the front's envelope (build_final_envelopes()); every other tracked
     // surface stays in the loop's envelopes, where build_envelopes() captured it. TetWild's own
     // rules (m_op_rules: the smoother's raw AMIPS sum, the operations' max of AMIPS^3), no band
-    // term, no plastic medium (AMIPS against the regular tet); the front smoothed inside its
-    // envelope like any held vertex.
+    // term; the front smoothed inside its envelope like any held vertex.
     build_final_envelopes();
     m_tetwild_pass = true;
     // TetWild's own rules for the operations and the smoother (m_op_rules).
     const OpRules rules_was = m_op_rules;
     m_op_rules = OpRules::TetWild;
-    const bool plastic_was = m_plastic_active;
-    m_plastic_active = false;
-    // DEBUG_remote_output: the pass's start frame; its iterations' frames come from
-    // optimization_iteration_done().
-    if (remote_frames()) {
-        write_debug_frame(fmt::format("{}r{}F_start", m_frame_prefix, m_round));
-    }
-    // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs where coarsen_pass
-    // allows it: under EXPERIMENTAL_coarsen_guard "bar" (the default) at the end of every TetWild
-    // pass; under "no_rise" only where the caller asks for it -- the final pass, or the final
-    // coarsening -- the construction pass never coarsening. Its collapses are judged by
-    // collapse_after_connectivity()'s coarsening guard.
-    const bool no_rise = coarsen_no_rise();
-    const bool coarsen_was = m_params.coarsen_pass;
-    if (no_rise) m_params.coarsen_pass = coarsen && coarsen_was;
-    m_coarsen_reject_amips = 0;
-    m_coarsen_reject_offset = 0;
-    const double o_star_before = no_rise && m_params.coarsen_pass ? stencil_max_sq_error() : 0.;
-    if (max_its > 0 || !no_rise) {
-        mesh_improvement(max_its);
-    } else {
-        // No iterations (the loop converged under stop_energy, so there is no final pass): the
-        // coarsening alone, on the vertex partition mesh_improvement() would have computed first.
-        compute_vertex_partition_morton();
-        coarsen_mesh();
-    }
-    if (no_rise && m_params.coarsen_pass) {
-        const double o_star = stencil_max_sq_error();
-        const double fc = m_offset_params.front_conv;
-        const auto bars = [fc](const double o) { return fc > 0. ? std::sqrt(o) / fc : 0.; };
-        logger().info(
-            "\t[coarsening] {}: {} collapses accepted | refused {} for raising the max AMIPS of "
-            "the cells they change, {} for {} | max stencil-point |d - delta| at the pass's "
-            "start {:.4g}, after {:.4g} ({:.4g} -> {:.4g} bars, front_conv {:.6g})",
-            what,
-            m_coarsen_stats.accepted,
-            m_coarsen_reject_amips.load(),
-            m_coarsen_reject_offset.load(),
-            m_offset_params.settle_mark == "stencil"
-                ? "a stencil point of the faces they make at or beyond front_conv, above the max "
-                  "of the faces they remove (EXPERIMENTAL_settle_mark \"stencil\")"
-                : "raising the offset face term of the faces they change",
-            std::sqrt(o_star_before),
-            std::sqrt(o_star),
-            bars(o_star_before),
-            bars(o_star),
-            fc);
-    }
-    m_params.coarsen_pass = coarsen_was;
+    // The coarsening pass at mesh_improvement()'s end (coarsen_mesh()) runs with coarsen_pass, at
+    // the end of every TetWild pass; collapse_after_connectivity()'s coarsening guard judges its
+    // collapses.
+    mesh_improvement(max_its);
     logger().info(
         "\t[split order] {}: waited {} | committed off the longest edge {}",
         what,
         m_split_order_waits.exchange(0),
         m_split_off_longest.exchange(0));
-    m_plastic_active = plastic_was;
     m_op_rules = rules_was;
     m_tetwild_pass = false;
     assign_band_regions();
     return std::get<0>(optimization_quality_stats());
 }
 
-void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_envelope)
+bool TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_envelope)
 {
-    // See the declaration and the spec doc (optimize_construction).
+    // See the declaration and the spec doc (remesh_pass_before_growth, remesh_pass_after_growth).
     const auto t0 = std::chrono::steady_clock::now();
     // The sizing field at 1 everywhere. Nothing before this pass lowers it (the march's splits
     // carry it, at 1), so a vertex that needs resetting here is unexpected: counted and warned.
@@ -10335,33 +8636,35 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
             "\t[optimize construction] {} vertices had a sizing scalar other than 1; set to 1",
             n_reset);
     }
-    // The offset surface's envelope in this pass only: half the distance the march traced it to
-    // (d_0 when growth_mode applies, else target_distance); every other tracked
-    // surface keeps m_envelope (envelope_size). Nothing marched: envelope_size for it too.
-    // "envelope_size" / "front_conv" (EXPERIMENTAL_post_growth_front_envelope, the pass after label
-    // growth): the front held in envelope_size, as the final pass holds it, or in front_conv, the
-    // exit test's bar, and the pass run, as the final pass, only when the max AMIPS is at or over
-    // stop_energy; for label_growth, whose front is exact when the pass starts. MEASURED
+    // The offset surface's envelope in this pass only, by `front_envelope`: "half_traced_distance",
+    // half the distance the march traced it to (m_construction_distance; nothing marched:
+    // envelope_size); every other tracked surface keeps m_envelope (envelope_size).
+    // "envelope_size" / "front_conv": the front held in envelope_size, as the final pass holds it,
+    // or in front_conv, the exit test's bar; for label_growth, whose front is exact when the pass
+    // after it starts (remesh_pass_after_growth_envelope). MEASURED
     // (double_sphere, tag_0 in to 0.1, tag_1 held): held to half the traced distance (11-13
     // front_conv), the pass left 93 of 395 front vertices over front_conv; in envelope_size, 8 of
-    // 1298. The pass before label growth (EXPERIMENTAL_construction_pass_before_growth) holds it to
-    // half the traced distance.
+    // 1298. The pass before label growth (remesh_pass_before_growth_envelope) and the pass after
+    // the march without growth take half the traced distance by default.
+    // ONE skip rule for every remesh pass, whatever its envelope (2026-12; until then
+    // "half_traced_distance" always ran): it runs only when the max AMIPS is at or over
+    // stop_energy, as the final pass.
     m_construction_envelope_name = front_envelope;
-    const bool tight = front_envelope != "half_traced_distance";
     m_construction_envelope_eps =
-        front_envelope == "front_conv"
-            ? m_offset_params.front_conv
-            : (!tight && m_construction_distance > 0. ? 0.5 * m_construction_distance : 0.);
+        front_envelope == "front_conv" ? m_offset_params.front_conv
+        : front_envelope == "half_traced_distance" && m_construction_distance > 0.
+            ? 0.5 * m_construction_distance
+            : 0.;
     const double amips0 = std::get<0>(optimization_quality_stats());
-    if (tight && !(amips0 >= m_params.stop_energy)) {
+    if (!(amips0 >= m_params.stop_energy)) {
         logger().info(
             "======== [optimize construction] not run: max AMIPS {:.6g} < stop_energy {} "
-            "(front envelope \"{}\": the final pass's condition) ========",
+            "(front envelope \"{}\"; the final pass's condition) ========",
             amips0,
             m_params.stop_energy,
             front_envelope);
         m_construction_envelope_eps = 0.;
-        return;
+        return false;
     }
     logger().info(
         "======== [optimize construction] TetWild on the mesh as constructed, from the sizing "
@@ -10370,9 +8673,9 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
         "{:.6g}): max AMIPS {:.6g}, stop_energy {} | #V {}, #T {} ========",
         m_construction_envelope_eps > 0. ? m_construction_envelope_eps
                                          : m_offset_params.envelope_size,
-        front_envelope == "front_conv"
-            ? "front_conv; the traced distance"
-            : (tight ? "envelope_size; the traced distance" : "half the traced distance"),
+        front_envelope == "front_conv"      ? "front_conv; the traced distance"
+        : front_envelope == "envelope_size" ? "envelope_size; the traced distance"
+                                            : "half the traced distance",
         m_construction_distance,
         m_envelope_eps,
         amips0,
@@ -10385,12 +8688,11 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
     const double amips1 =
         tetwild_pass("optimize construction", std::max(1, m_offset_params.max_iterations));
     m_construction_envelope_eps = 0.;
-    // The loop's setup, redone on what the pass left: a compact mesh, the band regions on it, the
-    // vertex order, and under use_rest_pose the rests the loop measures plastic cells against.
+    // The loop's setup, redone on what the pass left: a compact mesh, the band regions on it and
+    // the vertex order.
     consolidate_mesh();
     assign_band_regions();
     init_vertex_order();
-    stamp_plastic_rests();
     log_energy_step("tetwild");
     if (m_params.debug_output) write_optimization_debug_output("end_construction_tetwild");
     m_frame_prefix.clear();
@@ -10414,362 +8716,7 @@ void TopoOffsetTetMesh::optimize_construction_pass(const std::string& front_enve
         s_min,
         s_max,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-}
-
-TopoOffsetTetMesh::MeshSnapshot TopoOffsetTetMesh::take_snapshot()
-{
-    // See the declaration.
-    if (m_track_feature_edges || m_track_feature_points) {
-        log_and_throw_error(
-            "take_snapshot: feature-edge or feature-point tracking is on, and the image does not "
-            "hold their collections");
-    }
-    consolidate_mesh();
-    MeshSnapshot s;
-    s.n_vertices = vert_capacity();
-    const size_t n_tets = tet_capacity();
-    s.tets.resize(n_tets);
-    for (size_t t = 0; t < n_tets; ++t) s.tets[t] = oriented_tet_vids(t);
-    // The live slots of a collection, [0, n): consolidate_mesh() packed them there.
-    const auto head = [](const auto& c, const size_t n) {
-        return std::vector(c.m_attributes.begin(), c.m_attributes.begin() + std::ptrdiff_t(n));
-    };
-    s.vertex = head(m_vertex_attribute, s.n_vertices);
-    s.vertex_extra = head(m_vertex_extra, s.n_vertices);
-    s.face = head(m_face_attribute, 4 * n_tets);
-    s.face_extra = head(m_face_extra, 4 * n_tets);
-    s.edge = head(m_edge_attribute, 6 * n_tets);
-    s.tet = head(m_tet_attribute, n_tets);
-    restore_snapshot(s);
-    return s;
-}
-
-void TopoOffsetTetMesh::restore_snapshot(const MeshSnapshot& s)
-{
-    // See the declaration. init_with_isolated_vertices() leaves every collection cleared and
-    // sized to the new capacity, at least the live count, so the copies fit.
-    init_with_isolated_vertices(s.n_vertices, s.tets);
-    const auto put = [](auto& c, const auto& v) {
-        std::copy(v.begin(), v.end(), c.m_attributes.begin());
-    };
-    put(m_vertex_attribute, s.vertex);
-    put(m_vertex_extra, s.vertex_extra);
-    put(m_face_attribute, s.face);
-    put(m_face_extra, s.face_extra);
-    put(m_edge_attribute, s.edge);
-    put(m_tet_attribute, s.tet);
-    assign_band_regions(/*log=*/false);
-}
-
-double TopoOffsetTetMesh::growth_stage_target(
-    const double d0,
-    const double delta,
-    const int k,
-    const int n)
-{
-    return k >= n ? delta : d0 + double(k) * (delta - d0) / double(n);
-}
-
-void TopoOffsetTetMesh::linear_growth()
-{
-    // See the declaration and the spec doc (growth_mode "linear"). Between stages only
-    // target_distance changes, and what init_offset_potential() builds on it: the field, the
-    // per-piece fields, the exact integral's reach. Every other reader of target_distance (the
-    // band term, the settle test, the measures, the front smoother) asks for it when it runs, and
-    // no pass is running here.
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    // growth_mode "individual_op_reject": d_0, then target_distance, nothing between.
-    const int n = m_offset_params.growth_mode == "linear" ? m_offset_params.linear_growth_steps : 1;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): stage k at each entry's own stage target, from
-    // its d_0 to its target_distance (region_delta() reads them, m_offset_levels); the run's
-    // target the smallest. One entry: target_distance itself, as before.
-    const bool several = !m_growth_starts.empty();
-    const auto set_stage = [&](const int k) {
-        if (!several) {
-            set_target(growth_stage_target(d0, delta, k, n));
-            return;
-        }
-        m_offset_levels.resize(m_growth_starts.size());
-        for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-            m_offset_levels[e] = growth_stage_target(
-                m_growth_starts[e],
-                m_offset_params.offsets[e].target_distance,
-                k,
-                n);
-            logger().info(
-                "\t[incremental growth] stage {} / {}: offsets[{}] at {:.6g} (its target_distance "
-                "{:.6g})",
-                k,
-                n,
-                e,
-                m_offset_levels[e],
-                m_offset_params.offsets[e].target_distance);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto set_final = [&]() {
-        m_offset_levels.clear();
-        set_target(delta);
-    };
-    std::string done; // the stages before the last, for the last one's header
-    for (int k = 0; k < n; ++k) {
-        set_stage(k);
-        m_frame_prefix = fmt::format("g{}", k);
-        logger().info(
-            "======== [incremental growth] stage {} / {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}){} ========",
-            k,
-            n,
-            m_offset_params.target_distance,
-            m_offset_params.target_distance / delta,
-            delta,
-            k == 0 ? ", the distance the march traced to" : "");
-        // Parameters::init() refuses front_conv above target_distance itself; a stage's target
-        // below it is not refused, only said.
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[incremental growth] stage {} / {}: front_conv {:.6g} exceeds the stage's "
-                "target_distance {:.6g}, so its tests read nearly every front vertex as within "
-                "the bar",
-                k,
-                n,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-        const bool converged = optimize_offset_loop(
-            /*final_stage=*/false,
-            /*refine=*/true,
-            fmt::format("incremental growth stage {} / {}", k, n));
-        // The loop sets m_iterations_used every turn, and a stage before the last has no final
-        // pass to reset it: its turns.
-        done += fmt::format(
-            "{}stage {} at {:.6g} in {} turn(s)",
-            k == 0 ? "" : ", ",
-            k,
-            m_offset_params.target_distance,
-            m_iterations_used);
-        m_converged = false;
-        m_energy_verdict.reset();
-        if (!converged) {
-            m_frame_prefix.clear();
-            // The verdict and the report measure this mesh against target_distance itself.
-            set_final();
-            logger().warn(
-                "[incremental growth] stage {} / {} at target_distance {:.6g} did not converge in "
-                "max_rounds {} turns: the run stops here, stages {}..{} not run; the verdict "
-                "measures this mesh against target_distance {:.6g}",
-                k,
-                n,
-                growth_stage_target(d0, delta, k, n),
-                m_offset_params.max_rounds,
-                k + 1,
-                n,
-                delta);
-            return;
-        }
-    }
-    m_frame_prefix.clear();
-    set_final();
-    logger().info(
-        "======== [incremental growth] stage {} / {}: target_distance {:.6g}, the ordinary loop "
-        "(converged before it: {}) ========",
-        n,
-        n,
-        delta,
-        done);
-    optimize_offset_loop();
-}
-
-void TopoOffsetTetMesh::smart_growth()
-{
-    // See the declaration and the spec doc (growth_mode "smart"). As in linear_growth(), only
-    // target_distance changes between loops, and what init_offset_potential() builds on it.
-    const auto t0 = std::chrono::steady_clock::now();
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    const int attempts = m_offset_params.smart_growth_attempts;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): one schedule per entry, from its d_0 to its
-    // target_distance, advanced in lockstep with sched below (the same successes and failures,
-    // so the same j and level): each loop at each entry's own target (m_offset_levels), the run's
-    // the smallest. One entry: sched alone, as before.
-    const bool several = !m_growth_starts.empty();
-    std::vector<SmartGrowthSchedule> entry_sched;
-    for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-        entry_sched.push_back(
-            {m_growth_starts[e],
-             m_offset_params.offsets[e].target_distance,
-             m_offset_params.smart_growth_max_fails});
-    }
-    const auto set_targets = [&](const double d, const bool level0) {
-        if (!several) {
-            set_target(d);
-            return;
-        }
-        m_offset_levels.resize(entry_sched.size());
-        for (size_t e = 0; e < entry_sched.size(); ++e) {
-            const SmartGrowthSchedule& es = entry_sched[e];
-            m_offset_levels[e] = level0 ? m_growth_starts[e] : es.j == 0 ? es.delta : es.target();
-            logger().info(
-                "\t[smart growth] offsets[{}] at {:.6g} (its target_distance {:.6g})",
-                e,
-                m_offset_levels[e],
-                es.delta);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto report_entries = [&](const bool ok) {
-        for (SmartGrowthSchedule& es : entry_sched) es.report(ok);
-    };
-    // Parameters::init() refuses front_conv above target_distance itself; a smaller loop's target
-    // below it is not refused, only said.
-    const auto warn_front_conv = [&](const std::string& what) {
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[smart growth] {}: front_conv {:.6g} exceeds its target_distance {:.6g}, so its "
-                "tests read nearly every front vertex as within the bar",
-                what,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-    };
-
-    // Level 0: the loop at d_0, from the front as the march left it.
-    set_targets(d0, /*level0=*/true);
-    m_frame_prefix = "s0";
-    logger().info(
-        "======== [smart growth] level 0: target_distance {:.6g} ({:.4g}x target_distance {:.6g}), "
-        "the distance the march traced to; up to max_rounds {} turns ========",
-        d0,
-        d0 / delta,
-        delta,
-        m_offset_params.max_rounds);
-    warn_front_conv("level 0");
-    if (!optimize_offset_loop(/*final_stage=*/false, /*refine=*/true, "smart growth level 0")) {
-        m_frame_prefix.clear();
-        log_and_throw_error(
-            "[smart growth] level 0 at the traced distance {:.6g} did not converge in max_rounds "
-            "{} "
-            "turns",
-            d0,
-            m_offset_params.max_rounds);
-    }
-    m_converged = false;
-    m_energy_verdict.reset();
-    std::string history = fmt::format("level 0 at {:.6g} in {} turn(s)", d0, m_iterations_used);
-    MeshSnapshot snap = take_snapshot();
-    logger().info(
-        "[smart growth] level 0 converged at target_distance {:.6g}; the mesh is stored (#V {}, "
-        "#T {})",
-        d0,
-        vertex_size(),
-        tet_size());
-    SmartGrowthSchedule sched{d0, delta, m_offset_params.smart_growth_max_fails};
-    int n_reverted = 0;
-    for (;;) {
-        // j == 0 is target_distance itself, set exactly (not by the formula).
-        const bool at_delta = sched.j == 0;
-        const double t = at_delta ? delta : sched.target();
-        const int level = sched.level, attempt = sched.j + 1;
-        const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
-        set_targets(t, /*level0=*/false);
-        m_frame_prefix = fmt::format("s{}a{}", level, attempt);
-        logger().info(
-            "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
-            "turns, converged and free of turned faces to succeed ========",
-            level,
-            attempt,
-            t,
-            t / delta,
-            delta,
-            sched.base,
-            at_delta ? ", the final stage" : "",
-            attempts);
-        warn_front_conv(label);
-        const bool ok = optimize_offset_loop(
-            /*final_stage=*/at_delta,
-            /*refine=*/true,
-            label,
-            attempts,
-            /*turned_free=*/true);
-        // m_loop_turns, not m_iterations_used: the final stage can end in the final pass, whose
-        // mesh_improvement() resets m_iterations_used and counts its own iterations there.
-        const int turns = m_loop_turns;
-        const double base = sched.base;
-        report_entries(ok);
-        switch (sched.report(ok)) {
-        case SmartGrowthSchedule::Next::Done:
-            m_frame_prefix.clear();
-            m_offset_levels.clear(); // each entry at its target_distance
-            logger().info(
-                "[smart growth] target_distance {:.6g} reached: {}, level {} at it in {} turn(s); "
-                "{} failed attempt(s) reverted; {:.3g} s",
-                delta,
-                history,
-                level,
-                turns,
-                n_reverted,
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-            return;
-        case SmartGrowthSchedule::Next::Advance:
-            m_converged = false;
-            m_energy_verdict.reset();
-            history += fmt::format(", level {} at {:.6g} in {} turn(s)", level, t, turns);
-            snap = take_snapshot();
-            logger().info(
-                "[smart growth] level {} converged at target_distance {:.6g} (attempt {}); the "
-                "mesh is stored (#V {}, #T {}), the next attempt is at target_distance {:.6g}",
-                level,
-                t,
-                attempt,
-                vertex_size(),
-                tet_size(),
-                delta);
-            break;
-        case SmartGrowthSchedule::Next::Retry:
-        case SmartGrowthSchedule::Next::GiveUp:
-            ++n_reverted;
-            m_converged = false;
-            m_energy_verdict.reset();
-            restore_snapshot(snap);
-            logger().warn(
-                "[smart growth] level {} attempt {} at target_distance {:.6g} failed (not "
-                "converged in {} turn(s), or with turned faces; see above): the mesh is back at "
-                "the "
-                "converged {:.6g} (#V {}, #T {}){}",
-                level,
-                attempt,
-                t,
-                turns,
-                base,
-                vertex_size(),
-                tet_size(),
-                sched.j < m_offset_params.smart_growth_max_fails
-                    ? fmt::format("; next attempt at {:.6g}", sched.target())
-                    : std::string());
-            if (sched.j >= m_offset_params.smart_growth_max_fails) {
-                m_frame_prefix.clear();
-                log_and_throw_error(
-                    "[smart growth] {} attempts from the converged distance {:.6g} failed "
-                    "(smart_growth_max_fails), the last at target_distance {:.6g}; converged "
-                    "before: {}",
-                    m_offset_params.smart_growth_max_fails,
-                    base,
-                    t,
-                    history);
-            }
-            break;
-        }
-    }
+    return true;
 }
 
 void TopoOffsetTetMesh::prepare_front()
@@ -10791,21 +8738,6 @@ void TopoOffsetTetMesh::prepare_front()
     held_topology_check("construction"); // DEBUG_held_topology's baseline
 
     init_vertex_order();
-
-    // use_rest_pose: the plastic medium (cell_is_plastic()) -- every cell outside the band and
-    // the input complex measures its AMIPS against its rest shape, stamped here so the first
-    // operations already have one. Off, every cell is measured against the regular tet.
-    m_plastic_active = m_offset_params.use_rest_pose;
-    stamp_plastic_rests();
-    if (m_plastic_active) {
-        logger().info(
-            "[plastic] use_rest_pose true: AMIPS of every cell outside the band and the input "
-            "complex against its rest shape: stamped now, after every smoothing pass, and on every "
-            "cell a split or swap creates or a collapse changes; all-plastic operations decided "
-            "as exact ties; off in the final pass");
-    } else {
-        logger().info("[plastic] use_rest_pose false: equilateral AMIPS for every cell");
-    }
 }
 
 double TopoOffsetTetMesh::bisection_on_edge(
@@ -10845,7 +8777,7 @@ std::array<size_t, 3> TopoOffsetTetMesh::growth_splits(const std::string& where,
     // non-band cell at u: the march's own rule, from the front. It is listed by the first such
     // cell, with that cell's piece's distance, target and front_conv. As 2D, whose measurement
     // motivates the front vertex (rather than a front face) as the condition.
-    // `retreat` (EXPERIMENTAL_star_retreat's rounds): the band's retreat instead -- an edge from a
+    // `retreat` (the star retreat's rounds): the band's retreat instead -- an edge from a
     // front vertex beyond to a vertex inside, in a band cell at it, split at the first point at or
     // beyond the level set -- only from a HELD front vertex more than front_conv beyond the level
     // set, and only one the star retreat listed: smoothing places every free front vertex on the
@@ -11140,18 +9072,19 @@ std::array<size_t, 3> TopoOffsetTetMesh::surface_cut_splits(const std::string& w
 
 void TopoOffsetTetMesh::label_growth()
 {
-    // Euclidean only, as the 3D offset is (the driver refuses offset_field "smooth" in 3D). As 2D.
+    // Euclidean only, as the 3D offset is. As 2D.
     logger().info("Label growth (3D)...");
     prepare_front();
-    // EXPERIMENTAL_construction_pass_before_growth: optimize_construction's TetWild pass on the
-    // march's front too, before growth flips and splits on it, the front held to half the
-    // distance the march traced it to -- the march's rough front, which growth moves on anyway
-    // (Uday 2026-11-25; the pass after growth holds the front to front_conv). Not run when the
+    // remesh_pass_before_growth: the remesh pass (TetWild's) on the march's front, before growth
+    // flips and splits on it, whatever remesh_pass_after_growth says, the front held as
+    // remesh_pass_before_growth_envelope says (by default half the distance the march traced it
+    // to -- the march's rough front, which growth moves on anyway; Uday 2026-11-25; the pass after
+    // growth holds the front to front_conv). Not run when the
     // march already traced every entry to its target_distance: growth has nothing to carry, and
     // half the traced distance would let the pass push the front up to half the target beyond the
     // level set, where growth, which only advances, cannot bring it back. The front's classes and
     // baselines redone on what it left.
-    if (m_offset_params.construction_pass_before_growth && m_offset_params.optimize_construction) {
+    if (m_offset_params.remesh_pass_before_growth) {
         bool reached = !m_construction_distances.empty();
         for (size_t k = 0; k < m_construction_distances.size(); ++k)
             reached = reached && !(m_construction_distances[k] < offset_target(k));
@@ -11160,7 +9093,8 @@ void TopoOffsetTetMesh::label_growth()
                 "\t[optimize construction] the pass before growth not run: the march traced every "
                 "entry to its target_distance");
         } else {
-            optimize_construction_pass("half_traced_distance");
+            m_remesh_pass_before_growth_ran =
+                optimize_construction_pass(m_offset_params.remesh_pass_before_growth_envelope);
             prepare_front();
         }
     }
@@ -11172,84 +9106,6 @@ void TopoOffsetTetMesh::label_growth()
     // (untrack_covered_boundaries()): a face with the band on both sides bounds no region and is
     // no longer held, so the patch where the band passes a held surface grows as the front moves
     // along it. THE REGION TEST (label_cleanup()) reads tags only, so it needs nothing else.
-    // EXPERIMENTAL_resolve_crossing: held surfaces resolve the level set to front_conv near it.
-    // Growth puts the front's crossing with a held surface on that surface's edges, at their exact
-    // crossings, and the crossing edges between them are chords of the curve where the surface
-    // meets the level set; a later vanilla split of one starts its new vertex -- held on the
-    // surface, on the front -- at the chord's midpoint, off the level set by the chord's sag, and
-    // smoothing has to slide it along the surface past the front vertices already on the level
-    // set, which inverts their cells (a free front vertex corrects along the level set's normal and
-    // never meets this). So every edge of a held surface near the level set (an end within one
-    // edge length of it) is split at its midpoint while d along it, at the midpoint, departs from
-    // linear by more than front_conv -- for an edge whose ends are on the curve, exactly the gap of
-    // its midpoint to the curve. Vanilla splits. The departure falls with the edge, but splitting
-    // an edge makes a new edge across each triangle at it about as long as the old one's height, so
-    // a few spots just over the bar can take one split a pass: MEASURED (below) one a pass from
-    // pass 8 on, at 1.06 - 1.29 front_conv; 16 passes cap it. Not in 2D: there a held curve meets
-    // the front at a point.
-    // MEASURED (2026-11-24, double_sphere, tag_0 in to 0.1, tag_1 held, the thin-envelope
-    // setup): 1291 splits in 16 passes (1279 in the first 6); the crossing edges' worst midpoint
-    // gap 12.1 -> 0.94 front_conv; converged at turn 7 with no fold at any turn, against 10 folds
-    // at the turn cap; that setup's 11 cases (with the first 6 passes) all converged, with no fold
-    // after turn 0.
-    if (m_offset_params.resolve_crossing) {
-        size_t total = 0;
-        for (int pass = 0; pass < 16; ++pass) {
-            std::vector<std::array<size_t, 2>> todo;
-            double worst = 0., worst_len = 0.;
-            Vector3d worst_at = Vector3d::Zero();
-            for (const Tuple& et : get_edges()) {
-                const size_t a = et.vid(*this), b = et.switch_vertex(*this).vid(*this);
-                if (!vertex_is_on_region(a) || !vertex_is_on_region(b)) continue;
-                if (m_edge_attribute[et.eid(*this)].label == 1 || !held_object_edge(a, b)) continue;
-                const int pc = place_piece(&a, 1);
-                const std::shared_ptr<const ExactBandIntegral>& be = band_exact_for(pc);
-                if (!be) continue;
-                const Vector3d& xa = m_vertex_attribute[a].m_posf;
-                const Vector3d& xb = m_vertex_attribute[b].m_posf;
-                const double da = be->distance(xa), db = be->distance(xb);
-                const double delta = region_delta(pc);
-                if (std::min(std::abs(da - delta), std::abs(db - delta)) > (xa - xb).norm())
-                    continue;
-                const double dep =
-                    std::abs(be->distance((xa + xb) / 2.) - (da + db) / 2.) / front_conv_of(pc);
-                if (dep > 1.) {
-                    todo.push_back({{a, b}});
-                    if (dep > worst) {
-                        worst = dep;
-                        worst_len = (xa - xb).norm();
-                        worst_at = (xa + xb) / 2.;
-                    }
-                }
-            }
-            size_t n = 0;
-            for (const std::array<size_t, 2>& e : todo) {
-                const Tuple t = tuple_from_edge(e);
-                reserve_free_slots(cell_slot_bound(t), 1); // serial: grow rather than refuse
-                std::vector<Tuple> new_edges;
-                m_pocket_splitting = true; // no longest-edge wait (split_edge_before())
-                n += split_edge(t, new_edges) ? 1 : 0;
-                m_pocket_splitting = false;
-            }
-            total += n;
-            logger().info(
-                "\t[resolve crossing] pass {}: {} held-surface edges near the level set with d "
-                "more than front_conv from linear, {} split | the worst {:.3g} front_conv, length "
-                "{:.3g}, at ({:.4f}, {:.4f}, {:.4f})",
-                pass,
-                todo.size(),
-                n,
-                worst,
-                worst_len,
-                worst_at.x(),
-                worst_at.y(),
-                worst_at.z());
-            if (todo.empty() || n == 0) break;
-        }
-        consolidate_mesh();
-        prepare_front();
-        logger().info("\t[resolve crossing] {} splits", total);
-    }
     size_t flips = label_cleanup("label growth round 0", FlipSide::Corners), splits = 0,
            refused = 0, at_u = 0;
     release_covered_face_tags();
@@ -11260,17 +9116,19 @@ void TopoOffsetTetMesh::label_growth()
     // every region and every surface between two regions kept its number of pieces and its
     // Euler characteristic at every frame). The clean-up's component check still runs.
     logger().info("\t[label growth] round 0: {} flips", flips);
-    if (stage_frames()) write_debug_frame("label_growth_0_flips");
+    if (m_offset_params.debug_output) write_debug_frame("label_growth_0_flips");
     int round = 0;
     for (;;) {
         ++round;
         const std::string where = fmt::format("label growth round {}", round);
         const std::array<size_t, 3> sp = growth_splits(where);
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_splits", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_splits", round));
         const size_t f = label_cleanup(where, FlipSide::Corners);
         release_covered_face_tags();
         untrack_covered_boundaries();
-        if (stage_frames()) write_debug_frame(fmt::format("label_growth_{}_flips", round));
+        if (m_offset_params.debug_output)
+            write_debug_frame(fmt::format("label_growth_{}_flips", round));
         flips += f;
         splits += sp[0];
         refused += sp[1];
@@ -11341,12 +9199,9 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
 {
     logger().info("Optimizing offset (3D)...");
 
-    // The optimization split mode, the front face classes, the baselines, the vertex order and
-    // the plastic medium; label_growth() may have run them already.
+    // The optimization split mode, the front face classes, the baselines and the vertex order;
+    // label_growth() may have run them already.
     prepare_front();
-
-    // The front as constructed must already be inside the potential's support.
-    check_offset_within_support("Offset as constructed");
 
     logger().info(
         "\tOffset criterion: |grad (Phi - c)^2 . n| <= (front_conv / target_distance) {} x "
@@ -11386,15 +9241,13 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     optimization_metrics.clear();
 
     // Frame 0 is the mesh as constructed, before the optimization touches it.
-    if (remote_frames()) {
-        write_debug_frame("construction"); // DEBUG_remote_output's first frame
-    } else if (m_params.debug_output) {
+    if (m_params.debug_output) {
         m_debug_pass_name = "construction";
         write_optimization_debug_output(fmt::format("debug_{}", m_debug_print_counter++));
     }
 
-    // optimize_construction: TetWild on the mesh as constructed, from the sizing field at 1, the
-    // offset surface held in EXPERIMENTAL_post_growth_front_envelope under label_growth
+    // remesh_pass_after_growth: TetWild on the mesh as constructed, from the sizing field at 1, the
+    // offset surface held in remesh_pass_after_growth_envelope under label_growth
     // (optimize_construction_pass()), else in half the traced distance: after growth the front is
     // on the level set when the pass starts, and the pass
     // holds it within front_conv of where growth left it, the exit test's bar, rather than half the
@@ -11403,43 +9256,13 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // piece08_in 0.5d1, label_growth, half the traced distance): at the loop's entry 0, 0, 21, 19,
     // 6 front vertices marked over the bar, and folds 1, 0, 0, 0, 1; with no pass at all the 11
     // double_sphere cases' fronts passed the entry test in 10 (the pass after growth only).
-    if (m_offset_params.optimize_construction) {
-        optimize_construction_pass(
-            m_offset_params.label_growth ? m_offset_params.post_growth_front_envelope
+    if (m_offset_params.remesh_pass_after_growth) {
+        m_remesh_pass_after_growth_ran = optimize_construction_pass(
+            m_offset_params.label_growth ? m_offset_params.remesh_pass_after_growth_envelope
                                          : std::string("half_traced_distance"));
     }
 
-    if (m_init_optimize) {
-        // init_optimize (see marching_tets()): the loop first runs to
-        // convergence under stencil_order without refinement, the sizing field left as it is, and
-        // without the final pass or the verdict; then the ordinary loop below, with its
-        // refinement. target_distance is not touched.
-        m_frame_prefix = "i";
-        logger().info(
-            "======== [init_optimize] target_distance {:.6g}, stencil_order {}, no "
-            "refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-        optimize_offset_loop(/*final_stage=*/false, /*refine=*/false, "init_optimize");
-        m_frame_prefix.clear();
-        m_converged = false;
-        m_energy_verdict.reset();
-        logger().info(
-            "======== [init_optimize] done; the loop at target_distance {:.6g}, "
-            "stencil_order {}, with refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-    }
-
-    // growth_mode (see marching_tets()): "linear" in stages, the last of them the ordinary loop at
-    // target_distance; "smart" in attempts, the one that reaches target_distance its final stage.
-    if (m_growth_start > 0. && m_offset_params.growth_mode == "smart") {
-        smart_growth();
-    } else if (m_growth_start > 0.) {
-        linear_growth();
-    } else {
-        optimize_offset_loop();
-    }
+    optimize_offset_loop();
 
     log_smooth_trace();
     logger().info(
@@ -11498,8 +9321,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     log_worst_dist_vertex();
 
     bool front_ok = false;
-    std::string floor_fact; // quoted again by throw_on_nonconvergence below
-    std::string quality; // and so is this
+    std::string quality; // quoted again by throw_on_nonconvergence below
     // "resolved" or "NOT resolved", naming the folds that held the exit (m_exit_held_by_folds)
     std::string front_state;
     // The quality half of the verdict is judged only once the front is resolved: the loop sets
@@ -11521,16 +9343,11 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     {
         // Measured at convergence when the loop converged (see m_energy_verdict), else now.
         const EnergyCriterion ec = m_energy_verdict ? *m_energy_verdict : energy_criterion();
-        // Two criteria, both required: the front resolved -- the loop's own exit test,
-        // EnergyCriterion::converged() -- and the final quality under stop_energy (the finishing
-        // pass's verdict; see m_quality_converged). The vertex numbers are printed as a
-        // diagnostic and decide nothing.
-        //
-        // EXPERIMENTAL_settle_refinement: the front half is the loop's settle exit, the one place
-        // that sets m_energy_verdict under the key; the criterion's measures and its sizing-floor
-        // fact (about refinable sets that do not act) are diagnostics.
-        const bool settle = m_offset_params.settle_refinement;
-        front_ok = settle ? m_energy_verdict.has_value() : ec.converged();
+        // Two criteria, both required: the front resolved -- the loop's settle exit, the one place
+        // that sets m_energy_verdict -- and the final quality under stop_energy (the finishing
+        // pass's verdict; see m_quality_converged). The criterion's measures are diagnostics and
+        // decide nothing.
+        front_ok = m_energy_verdict.has_value();
         front_state = front_ok ? std::string("resolved")
                       : m_exit_held_by_folds > 0
                           ? fmt::format(
@@ -11539,19 +9356,17 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                                 m_exit_held_by_folds)
                           : std::string("NOT resolved");
         m_converged = front_ok && m_quality_converged;
-        floor_fact = settle ? std::string() : ec.sizing_floor_fact();
         quality = quality_fact(front_ok);
-        if (settle) {
+        {
             logger().info(
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
                 "no front face more than front_conv from the level set); the measures on the next "
                 "line are diagnostics",
                 front_state);
         }
-        if (ec.ring_exit) {
-            // front_measure "vertex_ring": the ring measure is what was tested; the face and
-            // vertex measures are the diagnostics, the face one naming how many faces are still
-            // over the bar at the verdict.
+        {
+            // The ring measure, then the face and vertex measures, the face one naming how many
+            // faces are still over the bar at the verdict.
             logger().log(
                 m_converged ? spdlog::level::info : spdlog::level::warn,
                 "{}{}: front {} -- tested (every front vertex's {} within the bar, nothing "
@@ -11559,7 +9374,7 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 "unmeasurable, {} unmeasurable in all | diagnostic, not tested: {} faces max "
                 "{:.4}x the bar (avg {:.4}x), {} faces over the bar; {} front vertices max {:.4}x "
                 "the bar (avg {:.4}x), {} | vertices to resolve {} (at the sizing floor {}) | "
-                "front_conv {:.4} || {}{}{}",
+                "front_conv {:.4} || {}",
                 m_converged ? "Converged" : "Optimization did not converge",
                 m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
                                  : "",
@@ -11582,47 +9397,16 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
                 ec.refinable_vertices.size(),
                 ec.n_rings_at_floor,
                 m_offset_params.front_conv,
-                quality,
-                floor_fact.empty() ? "" : " || ",
-                floor_fact);
-        } else {
-            logger().log(
-                m_converged ? spdlog::level::info : spdlog::level::warn,
-                "{}{}: front {} -- tested (every face within the bar, nothing unmeasurable): {} "
-                "faces max {:.4}x the bar (avg {:.4}x), {} unmeasurable | diagnostic, not "
-                "tested: {} front vertices max {:.4}x the bar (avg {:.4}x), {} | faces to resolve "
-                "{} (at the sizing floor {}) | front_conv {:.4} || {}{}{}",
-                m_converged ? "Converged" : "Optimization did not converge",
-                m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
-                                 : "",
-                front_state,
-                ec.n_faces,
-                ec.max_face,
-                ec.avg_face(),
-                ec.n_unmeasurable,
-                ec.n_vertices,
-                ec.max_vertex,
-                ec.avg_vertex(),
-                ec.vertices_ok() ? std::string("all placed")
-                                 : fmt::format("{} not placed", ec.n_unplaced),
-                ec.refinable.size(),
-                ec.n_at_floor,
-                m_offset_params.front_conv,
-                quality,
-                floor_fact.empty() ? "" : " || ",
-                floor_fact);
+                quality);
         }
     }
-
-    // DEBUG_remote_output: the final mesh, the one the driver writes.
-    if (remote_frames()) write_debug_frame("final");
 
     // Offset faces turned from the field, checked UNCONDITIONALLY -- a defect in the delivered
     // mesh, not a debug curiosity, so it is reported whether or not debug_output wrote the
     // per-face field. Run here, at the end of optimize_offset, so it describes the mesh the
     // driver is about to write: after the finishing pass, not at the loop's verdict. Reported for
     // a run that did not converge too. A face is turned when its normal, out of the band, is more
-    // than foldover_angle from the field's normal (front_face_turned()).
+    // than foldover_angle from the field's normal (turned_face_census()).
     {
         const TurnedFaceCensus fc = turned_face_census();
         if (fc.n_turned > 0) {
@@ -11649,16 +9433,12 @@ void TopoOffsetTetMesh::optimize_offset(const std::filesystem::path& output_file
     // still names which criterion missed before the throw.
     if (!m_converged && m_offset_params.throw_on_nonconvergence) {
         log_and_throw_error(
-            "Optimization did not converge and throw_on_nonconvergence is set: front {} (every "
-            "{} within the bar, nothing unmeasurable), {}. Ran {} of {} iterations; see the "
-            "warnings above.{}{}",
+            "Optimization did not converge and throw_on_nonconvergence is set: front {} (the "
+            "loop's settle exit), {}. Ran {} of {} iterations; see the warnings above.",
             front_state,
-            m_offset_params.front_measure == "vertex_ring" ? "front vertex's ring measure" : "face",
             quality,
             optimization_metrics.size(),
-            m_offset_params.max_iterations,
-            floor_fact.empty() ? "" : " ",
-            floor_fact);
+            m_offset_params.max_iterations);
     }
 }
 

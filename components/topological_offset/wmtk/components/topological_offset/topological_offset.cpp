@@ -135,7 +135,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 params.offsets[k].selection,
                 params.offsets[k].target_distance);
         }
-        logger().info("offset_dhat_factor: {}", params.offset_dhat_factor);
         logger().info(
             "front_conv: {} ({} x target_distance)",
             params.front_conv,
@@ -148,18 +147,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // The 3D branch below, one dimension down, step for step; where 2D differs the comment
         // says why.
         logger().info("Input mesh (2D trimesh): {}", input_path);
-        // Several entries of offsets and growth_mode run as in 3D, in the mesh's own steps below:
-        // each entry labelled alone (label_input_complex()), its march, field and integral its
-        // own, and the growth stages and attempts in optimize_offset() (linear_growth(),
-        // smart_growth(), which puts the mesh back after a failed attempt as 3D does).
-        // As in 3D: the energy's band term reads the euclidean distance to the input's segments
-        // (ExactBandIntegral2D), and the smooth field has no band term of its own yet.
-        if (params.offset_field != "euclidean") {
-            log_and_throw_error(
-                "offset_field \"{}\" is not available in 2D: the energy's band term reads the "
-                "euclidean distance to the input, and this field has no band term yet",
-                params.offset_field);
-        }
+        // Several entries of offsets run as in 3D, in the mesh's own steps below: each entry
+        // labelled alone (label_input_complex()), its march, field and integral its own.
         // A labelled reference: 3D holds to it (below). The 2D offset's envelopes are per-tag
         // tubes around the mesh's own tracked edges (build_boundary_envelopes()), with no route
         // to build them around a reference's segments, and its segments given to
@@ -316,7 +305,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // label_growth (json, default false; see the spec): the band grown toward the level set
+        // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.
         // It reads d through the exact band integral, which init_offset_potential() builds; with
         // optimize_offset false the grown band is the result.
@@ -337,7 +326,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // The level set out of reach on a held curve's patch, once, as in 3D; after the
             // potential, which builds the exact band integral it reads d through.
             mesh.check_held_patches_reachable();
-            mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);
             mesh.audit_input_curves();
@@ -355,12 +343,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
-            if (mesh.m_offset_params.phi_grid_resolution >= 2) {
-                logger().warn(
-                    "phi_grid_resolution {} ignored: the offset potential is built only for the "
-                    "optimization",
-                    mesh.m_offset_params.phi_grid_resolution);
-            }
         }
         // 3D waits here for its last debug frame, written in the background; 2D writes its
         // frames in the foreground.
@@ -433,9 +415,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["converged"] = mesh.m_converged;
                 report["offset_level"] = mesh.m_offset_potential->target_level();
                 report["offset_dhat"] = mesh.m_offset_potential->dhat();
-                // The turns of the last loop (under incremental or smart growth, the last stage's);
-                // 0: the mesh passed the exit test at the loop's entry.
+                // The loop's turns; 0: the mesh passed the exit test at the loop's entry. Then
+                // whether each remesh pass ran (under its option's name).
                 report["loop_turns"] = mesh.m_loop_turns;
+                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
@@ -464,14 +447,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         wmtk::logger().info("======= finish =========");
     } else { // input is a 3d tet mesh
         logger().info("Input mesh (3D tetmesh): {}", input_path);
-        // The energy's band term reads the euclidean distance to the input's triangles; the
-        // smooth field has no band term of its own yet.
-        if (params.offset_field != "euclidean") {
-            log_and_throw_error(
-                "offset_field \"{}\" is not available in 3D: the energy's band term reads the "
-                "euclidean distance to the input, and this field has no band term yet",
-                params.offset_field);
-        }
         // initialize mesh. A labelled reference is held to (below), not the envelope surface
         // group: its triangles are the first component's input, not a sheet of this mesh.
         const bool reference = input_data.envelope_reference.has_value();
@@ -601,9 +576,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         mesh.m_init_counts[2] = mesh.get_faces().size();
         mesh.m_init_counts[3] = mesh.tet_size();
 
-        // output input complex and entire mesh as vtu (DEBUG_remote_output: the complex alone)
+        // output input complex and entire mesh as vtu
         if (mesh.m_offset_params.debug_output) {
-            if (mesh.stage_frames()) mesh.write_debug_frame("input");
+            mesh.write_debug_frame("input");
             mesh.write_input_complex(output_filename.string() + "_input_complex");
         }
 
@@ -644,7 +619,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // label_growth (json, default false; see the spec), as in 2D: the band grown toward the
+        // label_growth (json, default true; see the spec), as in 2D: the band grown toward the
         // level set before the optimization, then the checks again on the grown band.
         if (mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
@@ -665,7 +640,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             // which builds the per-piece envelopes it reads. A construction-only run stays
             // inspectable. As in 2D.
             mesh.check_held_patches_reachable();
-            mesh.write_phi_grid(output_filename.string(), mesh.m_offset_params.phi_grid_resolution);
 
             mesh.optimize_offset(output_filename);
             mesh.audit_input_curves();
@@ -685,12 +659,6 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
-            if (mesh.m_offset_params.phi_grid_resolution >= 2) {
-                logger().warn(
-                    "phi_grid_resolution {} ignored: the offset potential is built only for the "
-                    "optimization",
-                    mesh.m_offset_params.phi_grid_resolution);
-            }
         }
         // The last debug frame is written in the background (write_debug_frame()); no frame
         // follows, so the run waits for it here.
@@ -764,9 +732,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["converged"] = mesh.m_converged;
                 report["offset_level"] = mesh.m_offset_potential->target_level();
                 report["offset_dhat"] = mesh.m_offset_potential->dhat();
-                // The turns of the last loop (under incremental or smart growth, the last stage's);
-                // 0: the mesh passed the exit test at the loop's entry.
+                // The loop's turns; 0: the mesh passed the exit test at the loop's entry. Then
+                // whether each remesh pass ran (under its option's name).
                 report["loop_turns"] = mesh.m_loop_turns;
+                report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
+                report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
+                report["remesh_pass_post_optim"] = mesh.m_remesh_pass_post_optim_ran;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;

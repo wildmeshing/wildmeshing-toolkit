@@ -83,7 +83,7 @@ SmoothOffsetPotential<DIM>::SmoothOffsetPotential(
         // gradient are both zero: a vertex there gets no direction to move in and the level set
         // Phi = c does not exist. Below 1 there is no level set at all.
         log_and_throw_error(
-            "OffsetPotential: offset_dhat_factor must be > 1 (the offset distance has to lie "
+            "OffsetPotential: dhat_factor must be > 1 (the offset distance has to lie "
             "strictly inside the potential's support), got {}",
             dhat_factor);
     }
@@ -886,132 +886,6 @@ bool CubedAMIPSEnergy3D::is_step_valid(const TVector& /*x0*/, const TVector& x1)
                 Eigen::Vector3d(c[9], c[10], c[11]))) {
             return false;
         }
-    }
-    return true;
-}
-
-
-// ---------------------------------------------------------------------------------------------
-// VolAMIPSEnergy3D
-// ---------------------------------------------------------------------------------------------
-
-namespace {
-/// det(E) and its gradient in x, E's columns q_k - x.
-void vol_amips_det_and_grad(const Eigen::Matrix3d& E, double& g, Eigen::Vector3d& dg)
-{
-    const Eigen::Vector3d e0 = E.col(0), e1 = E.col(1), e2 = E.col(2);
-    g = e0.dot(e1.cross(e2));
-    // d det / d e_k is the k-th cofactor column, and every column moves as -x.
-    dg = -(e1.cross(e2) + e2.cross(e0) + e0.cross(e1));
-}
-} // namespace
-
-Eigen::Matrix3d VolAMIPSEnergy3D::regular_rest()
-{
-    Eigen::Matrix3d R;
-    R.col(0) = Eigen::Vector3d(1., 0., 0.);
-    R.col(1) = Eigen::Vector3d(0.5, std::sqrt(3.) / 2., 0.);
-    R.col(2) = Eigen::Vector3d(0.5, std::sqrt(3.) / 6., std::sqrt(2. / 3.));
-    return R;
-}
-
-bool VolAMIPSEnergy3D::cell(
-    const std::array<Eigen::Vector3d, 3>& q,
-    const Eigen::Matrix3d& R,
-    Cell& out)
-{
-    const double detR = R.determinant();
-    if (!(detR > 0.)) return false;
-    out.q = q;
-    out.rest_inv = R.inverse();
-    out.s = out.rest_inv.transpose() * Eigen::Vector3d::Ones();
-    out.c = detR * detR / 6.;
-    return true;
-}
-
-double VolAMIPSEnergy3D::value_of(const std::array<Eigen::Vector3d, 4>& p, const Eigen::Matrix3d& R)
-{
-    const double detR = R.determinant();
-    if (!(detR > 0.)) return std::numeric_limits<double>::infinity();
-    Eigen::Matrix3d E;
-    for (int k = 0; k < 3; ++k) E.col(k) = p[size_t(k + 1)] - p[0];
-    const double g = E.determinant();
-    if (!(g > 0.)) return std::numeric_limits<double>::infinity();
-    const double f = (E * R.inverse()).squaredNorm();
-    const double v = f * f * f * detR * detR / (6. * g);
-    return std::isfinite(v) ? v : std::numeric_limits<double>::infinity();
-}
-
-VolAMIPSEnergy3D::VolAMIPSEnergy3D(std::vector<Cell> cells, const double weight)
-    : m_cells(std::move(cells))
-    , m_weight(weight)
-{}
-
-double VolAMIPSEnergy3D::eval(
-    const Eigen::Vector3d& x,
-    const int need,
-    Eigen::Vector3d& gr,
-    Eigen::Matrix3d& H) const
-{
-    double E = 0.;
-    gr.setZero();
-    H.setZero();
-    for (const Cell& c : m_cells) {
-        Eigen::Matrix3d Em;
-        for (int j = 0; j < 3; ++j) Em.col(j) = c.q[size_t(j)] - x;
-        double g;
-        Eigen::Vector3d dg;
-        vol_amips_det_and_grad(Em, g, dg);
-        if (!(g > 0.)) return std::numeric_limits<double>::infinity();
-        const Eigen::Matrix3d F = Em * c.rest_inv;
-        const double f = F.squaredNorm();
-        const double f3 = f * f * f;
-        E += c.c * f3 / g;
-        if (need < 1) continue;
-        const Eigen::Vector3d df = -2. * F * c.s;
-        const double f2 = f * f;
-        gr += c.c * (3. * f2 * df / g - f3 * dg / (g * g));
-        if (need < 2) continue;
-        const Eigen::Matrix3d Hf = 2. * c.s.squaredNorm() * Eigen::Matrix3d::Identity();
-        H += c.c * (6. * f * (df * df.transpose()) / g + 3. * f2 * Hf / g -
-                    3. * f2 * (df * dg.transpose() + dg * df.transpose()) / (g * g) +
-                    2. * f3 * (dg * dg.transpose()) / (g * g * g));
-    }
-    E *= m_weight;
-    gr *= m_weight;
-    H *= m_weight;
-    return std::isfinite(E) ? E : std::numeric_limits<double>::infinity();
-}
-
-double VolAMIPSEnergy3D::value(const TVector& xv)
-{
-    Eigen::Vector3d g;
-    Eigen::Matrix3d H;
-    return eval(xv.head<3>(), 0, g, H);
-}
-
-void VolAMIPSEnergy3D::gradient(const TVector& xv, TVector& gradv)
-{
-    Eigen::Vector3d g;
-    Eigen::Matrix3d H;
-    eval(xv.head<3>(), 1, g, H);
-    gradv = g;
-}
-
-void VolAMIPSEnergy3D::hessian(const TVector& xv, MatrixXd& hess)
-{
-    Eigen::Vector3d g;
-    Eigen::Matrix3d H;
-    eval(xv.head<3>(), 2, g, H);
-    hess = H;
-}
-
-bool VolAMIPSEnergy3D::is_step_valid(const TVector& /*x0*/, const TVector& x1)
-{
-    // As CubedAMIPSEnergy3D: the moved vertex may not invert a cell.
-    const Eigen::Vector3d p0 = x1.head(3);
-    for (const Cell& c : m_cells) {
-        if (!wmtk::utils::orient3d(p0, c.q[0], c.q[1], c.q[2])) return false;
     }
     return true;
 }
@@ -2162,7 +2036,7 @@ void BandVolumeEnergy2D::hessian(const TVector& xv, MatrixXd& hess)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The interior face stencil; SurfaceOffsetError3D (EXPERIMENTAL_band_volume_rule "surface")
+// The face stencils
 // ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -2316,144 +2190,6 @@ const std::vector<std::array<double, 3>>& interior_face_stencil(const int order)
     auto it = more.find(order);
     if (it == more.end()) it = more.emplace(order, build_interior_face_stencil(order)).first;
     return it->second;
-}
-
-double SurfaceOffsetError3D::face_value(
-    const OffsetPotential3D& pot,
-    const std::vector<std::array<double, 3>>& stencil,
-    const std::vector<double>* point_weights,
-    const double weight,
-    const Eigen::Vector3d& a,
-    const Eigen::Vector3d& b,
-    const Eigen::Vector3d& c)
-{
-    // See the class doc: W times the area times the mean of r^2 over the stencil, plain or
-    // weighted by the points' area weights.
-    if (stencil.empty()) return 0.;
-    double m = 0.;
-    const double ns = double(stencil.size());
-    for (size_t k = 0; k < stencil.size(); ++k) {
-        const auto& w = stencil[k];
-        const double r = pot.relative_residual(w[0] * a + w[1] * b + w[2] * c);
-        if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
-        if (point_weights) {
-            m += (*point_weights)[k] * (r * r);
-        } else {
-            m += r * r / ns;
-        }
-    }
-    return weight * (0.5 * (b - a).cross(c - a).norm() * m);
-}
-
-SurfaceOffsetError3D::SurfaceOffsetError3D(
-    std::shared_ptr<const OffsetPotential3D> pot,
-    std::vector<Face> faces,
-    const int stencil_order,
-    const double weight)
-    : m_pot(std::move(pot))
-    , m_faces(std::move(faces))
-    , m_stencil(interior_face_stencil(stencil_order))
-    , m_weight(weight)
-{}
-
-SurfaceOffsetError3D::SurfaceOffsetError3D(
-    std::shared_ptr<const OffsetPotential3D> pot,
-    std::vector<Face> faces,
-    const std::vector<std::array<double, 3>>& stencil,
-    const std::vector<double>* point_weights,
-    const double weight)
-    : m_pot(std::move(pot))
-    , m_faces(std::move(faces))
-    , m_stencil(stencil)
-    , m_point_weights(point_weights)
-    , m_weight(weight)
-{}
-
-double SurfaceOffsetError3D::eval(
-    const Eigen::Vector3d& x,
-    const int need,
-    Eigen::Vector3d& g,
-    Eigen::Matrix3d& H) const
-{
-    // See the class doc. The moving vertex is each face's first corner, so q_k's weight on x is
-    // m_stencil[k][0].
-    g.setZero();
-    H.setZero();
-    if (m_stencil.empty()) return 0.;
-    const double ns = double(m_stencil.size());
-    double e = 0.;
-    for (const Face& f : m_faces) {
-        double m = 0.;
-        Eigen::Vector3d gm = Eigen::Vector3d::Zero();
-        Eigen::Matrix3d Hm = Eigen::Matrix3d::Zero();
-        for (size_t k = 0; k < m_stencil.size(); ++k) {
-            const auto& w = m_stencil[k];
-            const Eigen::Vector3d q = w[0] * x + w[1] * f.q1 + w[2] * f.q2;
-            const double r = m_pot->relative_residual(q);
-            if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
-            // the plain mean's arithmetic kept as it was (1 / |S|), the weighted one mu_k
-            if (m_point_weights) {
-                m += (*m_point_weights)[k] * (r * r);
-            } else {
-                m += r * r / ns;
-            }
-            if (need < 1) continue;
-            const double c2 = m_point_weights ? 2. * (*m_point_weights)[k] : 2. / ns;
-            const Eigen::Vector3d gr = w[0] * m_pot->gradient(q) / m_pot->target_level();
-            gm += c2 * r * gr;
-            if (need < 2) continue;
-            Hm += c2 * (gr * gr.transpose() +
-                        (r * w[0] * w[0] / m_pot->target_level()) * m_pot->hessian(q));
-        }
-        const Eigen::Vector3d N = (f.q1 - x).cross(f.q2 - x);
-        const double nn = N.norm();
-        const double A = 0.5 * nn;
-        e += A * m;
-        if (need < 1) continue;
-        Eigen::Vector3d gA = Eigen::Vector3d::Zero();
-        Eigen::Matrix3d HA = Eigen::Matrix3d::Zero();
-        if (nn > 0.) {
-            const Eigen::Vector3d ev = f.q2 - f.q1;
-            Eigen::Matrix3d E;
-            E << 0., -ev.z(), ev.y(), ev.z(), 0., -ev.x(), -ev.y(), ev.x(), 0.;
-            const Eigen::Vector3d gn = E.transpose() * N / nn;
-            gA = 0.5 * gn;
-            HA = 0.5 * (E.transpose() * E - gn * gn.transpose()) / nn;
-        }
-        g += A * gm + m * gA;
-        if (need < 2) continue;
-        H += A * Hm + gA * gm.transpose() + gm * gA.transpose() + m * HA;
-    }
-    g *= m_weight;
-    H *= m_weight;
-    return m_weight * e;
-}
-
-double SurfaceOffsetError3D::value(const TVector& xv)
-{
-    // face_value()'s arithmetic, face by face, so a veto that reads the faces through
-    // TopoOffsetTetMesh::surface_face_term() sees the same numbers up to the summation order.
-    double e = 0.;
-    for (const Face& f : m_faces) {
-        e += face_value(*m_pot, m_stencil, m_point_weights, m_weight, xv.head<3>(), f.q1, f.q2);
-    }
-    return e;
-}
-
-void SurfaceOffsetError3D::gradient(const TVector& xv, TVector& gradv)
-{
-    Eigen::Vector3d g;
-    Eigen::Matrix3d H;
-    eval(xv.head<3>(), 1, g, H);
-    gradv = g;
-}
-
-void SurfaceOffsetError3D::hessian(const TVector& xv, MatrixXd& hess)
-{
-    Eigen::Vector3d g;
-    Eigen::Matrix3d H;
-    eval(xv.head<3>(), 2, g, H);
-    hess = H;
 }
 
 } // namespace wmtk::components::topological_offset

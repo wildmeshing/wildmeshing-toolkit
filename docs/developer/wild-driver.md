@@ -28,8 +28,7 @@ moving tetwild's (3D) and triwild's (2D) implementation into it.
 
 `TetOptimizerMesh::mesh_improvement` in
 [`TetOptimizerMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/TetOptimizerMesh.cpp),
-with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same,
-without `optimization_iteration_done()`:
+with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same:
 
 ```cpp
 compute_vertex_partition_morton();
@@ -55,7 +54,6 @@ for (int it = 0; it < max_its; ++it) {
             if (max_metric < optimization_stop_metric()) break;
         }
     }
-    optimization_iteration_done(it);
 
     // count the rounded vertices: cnt_round of cnt_verts
     if (max_metric < optimization_stop_metric()) {

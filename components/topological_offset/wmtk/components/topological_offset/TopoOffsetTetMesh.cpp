@@ -436,10 +436,10 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
 bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
 {
     // See the declaration. A cell's regions are its tags, a band cell's its protected tags alone:
-    // the band's own tags replaced the rest (set_offset_tags(), joined_tag()), so a face between a
-    // band cell and a cell of its old region's complement bounds nothing any more -- the front
-    // runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region, and
-    // the faces it uncovers are front, not that region's surface, from the flip on.
+    // the band's own tags replaced the rest (set_offset_tet_tags(), joined_tag()), so a face
+    // between a band cell and a cell of its old region's complement bounds nothing any more -- the
+    // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
+    // and the faces it uncovers are front, not that region's surface, from the flip on.
     const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
     if (opp) {
         const auto regions = [&](const size_t t) {
@@ -614,7 +614,7 @@ void TopoOffsetTetMesh::build_envelopes()
         m_envelope->init(verts, tris, m_envelope_eps);
         init_input_envelopes(verts, tris, sets, m_envelope_eps, /*exact=*/true);
     }
-    if (m_offset_params.star_retreat && !m_has_reference) build_region_sides();
+    if (!m_has_reference) build_region_sides();
     logger().info(
         "\t[envelope] {} of {} tracked faces held (every region boundary, the input complex's "
         "included), around {}, {} label envelopes, eps {:.6g}, EXACT",
@@ -2062,7 +2062,7 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     }
 
     // Kept, not built. The extraction must not diverge from the BVH's, so it is done here and
-    // once; the potential itself needs target_distance and offset_dhat_factor.
+    // once; the potential itself needs target_distance.
     m_phi_V = V;
     m_phi_E = E_phi;
     m_phi_F = F_phi;
@@ -2117,15 +2117,13 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     // case on, from the envelope's BVH and its copies of the input. No containment question is
     // asked of it, so its exact structure is unused, and its eps (target_distance) enters no
     // query: a potential built on it at another level (2 delta for the repulsion) reads the same
-    // distance as one built at target_distance. Any other field than "euclidean" (refused by the
-    // 3D app; the unit tests' meshes have none, nor a target_distance) gets the query engine alone
-    // (eps 0).
+    // distance as one built at target_distance.
     m_input_complex_envelope = euclidean_query_envelope(
         m_phi_V,
         m_phi_E,
         m_phi_F,
         m_phi_P,
-        m_offset_params.offset_field == "euclidean" ? m_offset_params.target_distance : 0.);
+        m_offset_params.target_distance);
     m_input_complex_pad = input_pad(m_phi_V);
 
     // input_complex_distance()'s inside test: the winding number with respect to the solid's
@@ -2289,15 +2287,10 @@ void TopoOffsetTetMesh::init_band_exact()
     const bool exact_rule = m_offset_params.band_volume_rule == "exact" ||
                             m_offset_params.band_volume_rule == "front_flux" ||
                             m_offset_params.band_volume_rule == "exact_swept";
-    // EXPERIMENTAL_band_volume_rule "surface" with EXPERIMENTAL_label_cleanup: the clean-up
-    // reads d through the integral's searches (distance(), distance_bound()), nothing else.
-    const bool surface_cleanup =
-        m_offset_params.band_volume_rule == "surface" && m_offset_params.label_cleanup != "off";
     // label_growth: growth's splits and flips read d through the integral's searches
     // (growth_splits(), label_cleanup() under FlipSide::Corners); with it on by default
     // (2026-11-25), a run under "corner_bound" threw at growth's first flip pass.
-    if (exact_rule || surface_cleanup || m_offset_params.label_growth ||
-        (m_offset_params.settle_refinement && m_offset_params.settle_mark == "max") ||
+    if (exact_rule || m_offset_params.label_growth || m_offset_params.settle_mark == "max" ||
         m_offset_params.debug_output) {
         // The band is on the offset side of the input only (ExactBandIntegral's class
         // doc). A face's side is its orient3d against the solid it bounds (m_phi_F_inner,
@@ -2429,76 +2422,45 @@ void TopoOffsetTetMesh::init_offset_potential()
     if (m_phi_V.rows() == 0 || !m_input_complex_envelope) {
         log_and_throw_error("init_offset_potential() called before init_input_complex_bvh()");
     }
-    // Which field defines the offset; see OffsetPotential.hpp and the offset_field parameter.
-    // Both are built from the same extraction (m_phi_V/E/F/P), so whichever is chosen measures
-    // the same geometry the diagnostics do.
-    if (m_offset_params.offset_field == "euclidean") {
-        // On m_input_complex_envelope, built by init_input_complex_bvh().
-        if (m_phi_F.rows() > 0) {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
-                m_offset_params.target_distance,
-                m_phi_F.rows());
-        } else {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
-                "points (no triangles in the input complex)",
-                m_offset_params.target_distance,
-                m_phi_E.rows(),
-                m_phi_P.size());
-        }
-        m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
-            m_input_complex_envelope,
-            m_offset_params.target_distance);
-        init_region_potentials(m_offset_params.target_distance, 0.);
-        // The convex pieces of d, which the energy's band term takes its min over (see
-        // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
-        // primitives: the input's triangles, or its segments and points (a curve offset's input;
-        // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
-        // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
-        // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
-        // 2026-11 a complex without triangles was refused here: the exact integral took
-        // triangles only.
-        // The band term reads one distance, to the whole input, every connected piece at once
-        // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
-        if (m_n_regions > 1) {
-            logger().info(
-                "\tThe input complex has {} connected pieces; the energy's band term reads the "
-                "distance to all of them at once",
-                m_n_regions);
-        }
-        init_band_exact();
-        return;
-    }
-
-    // dhat is sized to the offset it has to hold, not to target_distance alone: construction
-    // places the offset at the input tetrahedralization's own cell boundaries. The floor keeps
-    // the configured factor authoritative whenever construction was good. As in 2D.
-    const double delta = m_offset_params.target_distance;
-    const double reach = max_band_vertex_distance();
-    const double dhat = std::max(m_offset_params.offset_dhat_factor * delta, 2. * reach);
-    const double effective_factor = dhat / delta;
-    if (reach > 0.) {
+    // The exact distance d to the input complex (OffsetPotential.hpp), on m_input_complex_envelope,
+    // built by init_input_complex_bvh() from the extraction the diagnostics measure.
+    if (m_phi_F.rows() > 0) {
         logger().info(
-            "\tdhat sized from the constructed offset: furthest offset vertex {:.6g} = {:.4g}x "
-            "delta, so dhat = max({}x delta, 2x that) = {:.6g} = {:.4g}x delta",
-            reach,
-            reach / delta,
-            m_offset_params.offset_dhat_factor,
-            dhat,
-            effective_factor);
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
+            m_offset_params.target_distance,
+            m_phi_F.rows());
+    } else {
+        logger().info(
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
+            "points (no triangles in the input complex)",
+            m_offset_params.target_distance,
+            m_phi_E.rows(),
+            m_phi_P.size());
     }
-    m_offset_potential = std::make_shared<SmoothOffsetPotential3D>(
-        m_phi_V,
-        m_phi_E,
-        m_phi_F,
-        m_phi_P,
-        delta,
-        effective_factor);
-    init_region_potentials(delta, effective_factor);
+    m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
+        m_input_complex_envelope,
+        m_offset_params.target_distance);
+    init_region_potentials(m_offset_params.target_distance);
+    // The convex pieces of d, which the energy's band term takes its min over (see
+    // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
+    // primitives: the input's triangles, or its segments and points (a curve offset's input;
+    // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
+    // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
+    // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
+    // 2026-11 a complex without triangles was refused here: the exact integral took
+    // triangles only.
+    // The band term reads one distance, to the whole input, every connected piece at once
+    // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
+    if (m_n_regions > 1) {
+        logger().info(
+            "\tThe input complex has {} connected pieces; the energy's band term reads the "
+            "distance to all of them at once",
+            m_n_regions);
+    }
+    init_band_exact();
 }
 
-void TopoOffsetTetMesh::init_region_potentials(const double delta, const double effective_factor)
+void TopoOffsetTetMesh::init_region_potentials(const double delta)
 {
     // See m_region_potentials. A connected input complex is one region, and that region's field
     // is the union field itself -- nothing to build.
@@ -2510,7 +2472,6 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         assign_band_regions();
         return;
     }
-    const bool euclidean = m_offset_params.offset_field == "euclidean";
     for (size_t r = 0; r < size_t(m_n_regions); ++r) {
         // A primitive whose region is unknown (-1) is given to every field, conservatively.
         std::vector<int> erows, frows, pidx;
@@ -2536,16 +2497,9 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         // a seed's piece off, and the piece's euclidean field's engine (eps as
         // m_input_complex_envelope's).
         const double delta_r = m_offset_params.offsets.size() > 1 ? region_delta(int(r)) : delta;
-        m_region_envelopes.push_back(
-            euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, euclidean ? delta_r : 0.));
-        if (euclidean) {
-            m_region_potentials.push_back(
-                std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
-        } else {
-            m_region_potentials.push_back(
-                std::make_shared<
-                    SmoothOffsetPotential3D>(m_phi_V, E_r, F_r, P_r, delta_r, effective_factor));
-        }
+        m_region_envelopes.push_back(euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, delta_r));
+        m_region_potentials.push_back(
+            std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
         logger().info(
             "\tOffset field for region {} (one connected piece of the input complex): {} "
             "segments, {} faces, {} points, level {} -- the band grown from this piece is placed "
@@ -2632,26 +2586,6 @@ void TopoOffsetTetMesh::init_vertex_order()
     logger().info("Vertex order count (0,1,2,3): {}", count);
 }
 
-double TopoOffsetTetMesh::max_band_vertex_distance() const
-{
-    // How far the offset surface ended up from the input complex, as a length: the distance to
-    // the complex itself, 0 inside its solid (input_complex_distance()). Exact: dhat selects the
-    // level c, so an overestimate changes which surface the run solves for. Returns 0 when there
-    // is no offset surface yet.
-    std::vector<bool> on_band(vert_capacity(), false);
-    for (const Tuple& f : get_faces()) {
-        if (!face_is_offset_surface_live(f)) continue;
-        for (const size_t vid : get_face_vids(f)) on_band[vid] = true;
-    }
-    double worst = 0.;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!on_band[vid]) continue;
-        if (!m_vertex_attribute[vid].m_is_rounded) continue;
-        worst = std::max(worst, input_complex_distance(m_vertex_attribute[vid].m_posf));
-    }
-    return worst;
-}
-
 void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_file)
 {
     // make embedding simplicial (split components per Alg 1)
@@ -2662,7 +2596,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
         bool dummy = is_simplicially_embedded(); // internally prints to console
     }
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("simplicial_embedding");
     }
 
@@ -2687,7 +2621,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
 
     m_edge_split_mode = EdgeSplitMode::Midpoint;
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("marching");
     }
 
@@ -2698,7 +2632,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     // The band's cells carry its tags now: a region boundary it covered no longer bounds anything.
     untrack_covered_boundaries();
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("offset_tagged");
     }
 
@@ -2756,11 +2690,6 @@ bool TopoOffsetTetMesh::is_simplicially_embedded() const
     }
 }
 
-bool TopoOffsetTetMesh::tet_is_simp_emb(const Tuple& t) const
-{
-    return wmtk::utils::cell_keeps_embedding(*this, labelled_complex(*this), t);
-}
-
 void TopoOffsetTetMesh::simplicial_embedding()
 {
     // the shared embedding (wmtk/utils/SimplicialEmbedding.hpp) with respect to the labelled
@@ -2809,9 +2738,9 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     if (n_passes <= 0 && n_rounds <= 0) return;
     if (m_offset_params.offsets.size() > 1) {
         log_and_throw_error(
-            "repulsion_smoothing_passes / repulsion_rounds: one offset only for now -- the passes "
-            "push the outer ends to 2 x one target_distance from one complex, and {} offsets have "
-            "one each",
+            "EXPERIMENTAL_repulsion_smoothing_passes / EXPERIMENTAL_repulsion_rounds: one offset "
+            "only for now -- the passes push the outer ends to 2 x one target_distance from one "
+            "complex, and {} offsets have one each",
             m_offset_params.offsets.size());
     }
     const double delta = m_offset_params.target_distance;
@@ -2914,7 +2843,7 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     bool done = report("before");
     // The engine's per-pass frames are the loop's numbered series; these passes write their own.
     // m_params and m_offset_params are one object, so the flag is read before it is switched off.
-    const bool frames = stage_frames();
+    const bool frames = m_params.debug_output;
     m_params.debug_output = false;
     int k = 0;
     while (!done && k < n_passes) {
@@ -2952,7 +2881,8 @@ void TopoOffsetTetMesh::repulsion_smoothing()
             !m_offset_has_cells[0] ||
             m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "repulsion_rounds: supported for a single tet tag offset inward or outward only "
+                "EXPERIMENTAL_repulsion_rounds: supported for a single tet tag offset inward or "
+                "outward only "
                 "(not a surface group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;
@@ -3094,7 +3024,7 @@ bool TopoOffsetTetMesh::simplex_in_input_complex(const std::vector<size_t>& c) c
 
 bool TopoOffsetTetMesh::repulsion_embedding_kept(const std::vector<size_t>& tids) const
 {
-    // tet_is_simp_emb() on each cell, with the spanned simplex judged by
+    // wmtk::utils::cell_keeps_embedding() on each cell, with the spanned simplex judged by
     // simplex_in_input_complex(): vertex and cell labels are exact during an operation pass, the
     // edge and face labels of new simplices are not.
     for (const size_t tid : tids) {
@@ -3161,12 +3091,6 @@ void TopoOffsetTetMesh::marching_tets()
             "\t[construction] {} edges out of an inward offset's boundary lead out of its "
             "selection: not marched",
             n_far_side);
-    }
-
-    // sort edges (split longest first), should give better output mesh quality
-    if (m_offset_params.sorted_marching) {
-        logger().info("\tSorting edges by length...");
-        sort_edges_by_length(e_to_split);
     }
 
     // Construction (construction_mode). The maximum marchable distance is the smallest
@@ -3276,125 +3200,13 @@ void TopoOffsetTetMesh::marching_tets()
     // One mode for the splits: the sphere trace if any entry traces; an entry that does not is
     // split at its midpoints all the same (split_edge_before(), m_construction_traced). The
     // run-level distance is the smallest entry's.
-    bool any_traced = false, any_marched = false, any_unreachable = false;
+    bool any_traced = false;
     for (size_t k = 0; k < n_off; ++k) {
         any_traced = any_traced || m_construction_traced[k];
-        any_marched = any_marched || n_marched[k] > 0;
-        any_unreachable = any_unreachable || (n_marched[k] > 0 && !reachable[k]);
     }
     m_construction_distance =
         *std::min_element(m_construction_distances.begin(), m_construction_distances.end());
     m_edge_split_mode = any_traced ? EdgeSplitMode::SphereTrace : EdgeSplitMode::Midpoint;
-    const double target = offset_target(0);
-
-    // init_optimize, only when the target is not below the maximum
-    // marchable distance: optimize_offset() opens with a loop without refinement. A target below
-    // it is marched to and the run is the ordinary one. Several entries: when one of them is not.
-    if (m_offset_params.init_optimize && any_marched) {
-        const std::string which = n_off > 1 ? "an entry's " : "";
-        if (any_unreachable) {
-            m_init_optimize = true;
-            logger().info(
-                "\t[init_optimize] {}target_distance is not below the maximum marchable distance, "
-                "so the loop opens with a stencil_order {} loop without refinement, then the same "
-                "stencil with refinement",
-                which,
-                m_offset_params.stencil_order);
-        } else {
-            logger().info(
-                "\t[init_optimize] not done: target_distance is below the maximum marchable "
-                "distance; the offset is marched to the target and the loop runs with refinement "
-                "as usual");
-        }
-    }
-
-    // growth_mode: the loop grows the offset from the distance traced here, when that is below
-    // the target (optimize_offset(): linear_growth(), smart_growth()).
-    m_growth_start = 0.;
-    const std::string& growth = m_offset_params.growth_mode;
-    m_growth_starts.clear();
-    if (growth != "none" && m_offset_params.optimize_offset && n_off > 1) {
-        // Several entries: each entry grows from its own d_0 to its own target, all in one
-        // schedule (linear_growth(), smart_growth()): an entry the march traced to its target
-        // stays at it, and so does one it could not trace (split at its midpoints: at no single
-        // distance to grow from).
-        m_growth_starts.assign(n_off, 0.);
-        bool grows = false;
-        for (size_t k = 0; k < n_off; ++k) {
-            const double target_k = offset_target(k);
-            const bool from_below = n_marched[k] > 0 && !reachable[k] && m_construction_traced[k];
-            m_growth_starts[k] = from_below ? m_construction_distances[k] : target_k;
-            grows = grows || from_below;
-            if (n_marched[k] > 0 && !reachable[k] && !m_construction_traced[k]) {
-                logger().warn(
-                    "\t[growth] offsets[{}]: every marched edge is split at its midpoint, so its "
-                    "front is at no single distance to grow from; it is held at its "
-                    "target_distance {:.6g}",
-                    k,
-                    target_k);
-            }
-            logger().info(
-                "\t[growth] offsets[{}]: from {:.6g} to its target_distance {:.6g}{}",
-                k,
-                m_growth_starts[k],
-                target_k,
-                from_below ? "" : " (no growth: it starts at its target)");
-        }
-        if (grows) {
-            m_growth_start = *std::min_element(m_growth_starts.begin(), m_growth_starts.end());
-        } else {
-            m_growth_starts.clear();
-            logger().info(
-                "\t[growth] not done: every entry starts at its target; the loop runs as usual");
-        }
-    } else if (growth != "none" && m_offset_params.optimize_offset) {
-        // "linear" (and "individual_op_reject", one step of it) keeps the log tag of its
-        // EXPERIMENTAL_incremental_growth days.
-        const bool stepped = growth == "linear" || growth == "individual_op_reject";
-        const std::string tag = stepped ? "incremental growth" : "smart growth";
-        if (e_to_split.empty()) {
-            logger().info(
-                "\t[{}] not done: no edge to march; the loop runs at target_distance as usual",
-                tag);
-        } else if (reachable[0]) {
-            logger().info(
-                "\t[{}] not done: the march traces to target_distance itself; the loop runs at it "
-                "as usual",
-                tag);
-        } else if (m_edge_split_mode != EdgeSplitMode::SphereTrace) {
-            logger().warn(
-                "\t[{}] not done: every marched edge is split at its midpoint, so the front is at "
-                "no single distance to grow from; the loop runs at target_distance as usual",
-                tag);
-        } else if (stepped) {
-            m_growth_start = m_construction_distance;
-            const int n = growth == "linear" ? m_offset_params.linear_growth_steps : 1;
-            logger().info(
-                "\t[incremental growth] {} loops: at the traced distance {:.6g} first, then in {} "
-                "step(s) of {:.6g} to target_distance {:.6g}, each to convergence{}",
-                n + 1,
-                m_growth_start,
-                n,
-                (target - m_growth_start) / double(n),
-                target,
-                growth == "individual_op_reject"
-                    ? " (growth_mode individual_op_reject: collapses, offset-surface flips and "
-                      "smoothing moves that raise the folded offset faces are refused)"
-                    : "");
-        } else {
-            m_growth_start = m_construction_distance;
-            logger().info(
-                "\t[smart growth] the loop at the traced distance {:.6g} first (up to max_rounds "
-                "{} turns), then attempts toward target_distance {:.6g} of up to "
-                "smart_growth_attempts {} turns each, halving the step after each failure (up to "
-                "smart_growth_max_fails {} per converged distance)",
-                m_growth_start,
-                m_offset_params.max_rounds,
-                target,
-                m_offset_params.smart_growth_attempts,
-                m_offset_params.smart_growth_max_fails);
-        }
-    }
 
     // actually split edges
     std::vector<Tuple> garbage;
@@ -3909,13 +3721,11 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //                    volume: the corner bound's overestimate of the cell's mean of d, in bars
     //                    (front_conv). >= 0 up to rounding outside rule-(a) pieces. NaN outside
     //                    the band or when the exact integral is not built.
-    //   plastic          1 for a plastic cell (cell_is_plastic(), use_rest_pose), else 0.
     fr.amips = VectorXd::Constant(tets.size(), std::numeric_limits<double>::quiet_NaN());
     fr.tet_e = fr.amips;
     fr.amips_term = fr.amips;
     fr.band_term = fr.amips;
     fr.band_gap = fr.amips;
-    fr.plastic = VectorXd::Zero(tets.size());
     fr.labels = VectorXd::Zero(vert_capacity());
     fr.order = VectorXd::Zero(vert_capacity());
     fr.vid = VectorXd::Zero(vert_capacity());
@@ -3924,13 +3734,12 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // Per vertex, the front's placement. NaN where a field does not apply.
     //   input_distance    d: the exact distance to the input's triangles (band_env below),
     //                     every vertex; NaN before the field exists (the construction frames).
-    //   distance_over_target  d / target_distance, the running loop's (a growth stage's own),
-    //                     every vertex: the settle loop's vertex test (EXPERIMENTAL_settle_mark
-    //                     "vertex") marks a front vertex where |this - 1| > front_conv /
-    //                     target_distance. NaN where input_distance is.
+    //   distance_over_target  d / target_distance, every vertex: the settle loop's vertex test
+    //                     (settle_mark "vertex") marks a front vertex where |this - 1| >
+    //                     front_conv / target_distance. NaN where input_distance is.
     //   front_error_bars  (d - target_distance) / front_conv at a front vertex: signed, in
     //                     bars, so |.| > 1 is what the settle loop's vertex test marks
-    //                     (EXPERIMENTAL_settle_mark "vertex") and the sign says beyond (+) or
+    //                     (settle_mark "vertex") and the sign says beyond (+) or
     //                     inside (-) the level set.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     fr.in_dist = VectorXd::Constant(vert_capacity(), nan);
@@ -3966,7 +3775,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             fr.tags[m_tags_count](k, 0) = (TA[t_id].label == 2) ? 1 : 0;
             const double a3 = get_quality(tets[k]);
             if (a3 < MAX_ENERGY) fr.amips[k] = std::cbrt(a3);
-            fr.plastic[k] = cell_is_plastic(t_id) ? 1. : 0.;
             // The energy reads the band term, which needs the input's triangles and one region
             // (band_cell_term()); the construction frames are written before they exist.
             if (!energy_fields) continue;
@@ -3974,9 +3782,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             if (!(e < MAX_ENERGY)) continue;
             fr.tet_e[k] = e;
             fr.amips_term[k] = e;
-            // EXPERIMENTAL_band_volume_rule "surface": no cell carries a band term (the fields
-            // band_term and band_gap_bars stay NaN).
-            if (surface_energy() || !cell_is_offset_band(t_id)) continue;
+            if (!cell_is_offset_band(t_id)) continue;
             const std::array<size_t, 4> vids = oriented_tet_vids(t_id);
             const double b = band_cell_term(vids);
             fr.band_term[k] = b;
@@ -4124,11 +3930,10 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         //                    rather than redefined in place.
         //   chord_length     the face's longest edge, so the error can be read against the
         //                    geometry that produced it.
-        //   front_ring_ratio point data, in both front_measure modes: the ring measure at each
+        //   front_ring_ratio point data: the ring measure at each
         //                    front vertex, sqrt(mean of front_err_ratio^2) over its incident
-        //                    offset faces with three front corners, every face weighted equally
-        //                    -- the exit test under front_measure "vertex_ring"
-        //                    (EnergyCriterion::ring_exit), with energy_criterion()'s rules: a
+        //                    offset faces with three front corners, every face weighted equally,
+        //                    with energy_criterion()'s rules: a
         //                    vertex with an unmeasurable incident face has none. NaN where there
         //                    is no ring measure.
         //   settle_inside_bars   (target_distance - min over the face of d) / front_conv: how
@@ -4317,7 +4122,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // stencil points (ported 2026-10-28 from spenbert/offsets-surface-error b185ec9ca5, Spencer:
     // "port the stencil file"): the _stencil file, a point cloud of one vertex cell per stencil
     // point of every offset face (offset_surface_faces() order, face_stencil() at stencil_order:
-    // the points the "surface" rule's face term, its O* settle test and every face measure read;
+    // the points every face measure reads;
     // under EXPERIMENTAL_stencil_type "interior" no point is shared between faces, under "fem" a
     // corner or edge point appears once per face holding it). Point data, NaN where the field
     // cannot measure:
@@ -4328,7 +4133,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //   signed_error          r: negative inside the level set, positive beyond it.
     //   distance_over_target  1 + r = d / target_distance.
     //   sq_error              (d - target_distance)^2, a squared length: its max over the file is
-    //                         O*, the "surface" rule's settle metric (stencil_max_sq_error()).
+    //                         the front's worst stencil-point error, squared.
     //   face                  the point's face, its index in offset_surface_faces().
     //   point                 its index in the face's stencil.
     // Written only under DEBUG_stencil; not without an offset potential or with no offset face.
@@ -4368,7 +4173,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                         fr.S_cells(i, 0) = i;
                         fr.s_face[i] = double(f);
                         fr.s_point[i] = double(k);
-                        // stencil_max_sq_error()'s own expression, so sq_error's max is O* exactly
+                        // (d - delta)^2 as (delta r)^2, r the field's relative residual
                         const double r = m_offset_potential->relative_residual(q);
                         if (!std::isfinite(r)) continue;
                         const double sq = (target * r) * (target * r);
@@ -4417,7 +4222,6 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         writer.add_cell_field("amips_term", fr.amips_term);
         writer.add_cell_field("band_term", fr.band_term);
         writer.add_cell_field("band_gap_bars", fr.band_gap);
-        writer.add_cell_field("plastic", fr.plastic);
         for (size_t i = 0; i < fr.tag_names.size(); i++) {
             writer.add_cell_field(fr.tag_names[i], fr.tags[i]);
         }
@@ -4490,68 +4294,6 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
             fr.S_cells,
             paraviewo::CellType::Vertex);
     }
-}
-
-void TopoOffsetTetMesh::write_phi_grid(const std::string& path, const int n) const
-{
-    if (!m_params.output_enabled) return;
-    // A plane slice of the offset potential, carrying Phi per grid vertex. A dense volume is
-    // unaffordable in 3D, so the slice is the plane through the box centre with the shortest
-    // extent removed.
-    if (n < 2 || !m_offset_potential) return;
-
-    const Vector3d lo = m_offset_params.box_min, hi = m_offset_params.box_max;
-    const Vector3d ext = hi - lo;
-    int normal = 0;
-    for (int d = 1; d < 3; ++d)
-        if (ext[d] < ext[normal]) normal = d;
-    const int a0 = (normal + 1) % 3, a1 = (normal + 2) % 3;
-    const double at = 0.5 * (lo[normal] + hi[normal]);
-
-    MatrixXd V(n * n, 3);
-    MatrixXi F(2 * (n - 1) * (n - 1), 3);
-    MatrixXd phi(n * n, 1), residual(n * n, 1), euclid(n * n, 1);
-    const double level = m_offset_potential->target_level();
-
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const int k = j * n + i;
-            Vector3d p;
-            p[normal] = at;
-            p[a0] = lo[a0] + ext[a0] * i / (n - 1);
-            p[a1] = lo[a1] + ext[a1] * j / (n - 1);
-            V.row(k) = p.transpose();
-            phi(k, 0) = std::min(m_offset_potential->value(p), 8. * level);
-            residual(k, 0) = std::min(
-                m_offset_potential->residual_length(p),
-                8. * m_offset_params.target_distance);
-            // The reference Phi (unsigned, no inside test) is viewed against: the distance to the
-            // complex itself, 0 inside its solid, where Phi has a false level set.
-            euclid(k, 0) = input_complex_distance(p);
-        }
-    }
-    int f = 0;
-    for (int j = 0; j + 1 < n; ++j) {
-        for (int i = 0; i + 1 < n; ++i) {
-            const int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-            F.row(f++) << a, b, d;
-            F.row(f++) << a, d, c;
-        }
-    }
-    logger().info(
-        "Write {}_phi.vtu ({}x{} samples of the smooth offset potential on the {} = {:.6g} plane; "
-        "the offset is the isosurface phi = {})",
-        path,
-        n,
-        n,
-        "xyz"[normal],
-        at,
-        level);
-    auto writer = std::make_shared<paraviewo::VTUWriter>();
-    writer->add_field("phi", phi);
-    writer->add_field("phi_residual_length", residual);
-    writer->add_field("euclidean_distance", euclid);
-    writer->write_mesh(path + "_phi.vtu", V, F, paraviewo::CellType::Triangle);
 }
 
 } // namespace wmtk::components::topological_offset

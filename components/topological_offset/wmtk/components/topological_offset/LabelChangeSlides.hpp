@@ -35,18 +35,6 @@ namespace wmtk::components::topological_offset::label_change {
 
 namespace detail {
 
-template <typename Mesh>
-std::optional<size_t> across(const Mesh& m, size_t c, std::array<size_t, 3> f)
-{
-    return m.cell_across(c, sorted<3>(f));
-}
-
-template <typename Mesh>
-std::optional<size_t> across2(const Mesh& m, size_t c, std::array<size_t, 2> e)
-{
-    return m.cell_across(c, sorted<2>(e));
-}
-
 // The held faces around edge (p, q) other than those in `skip`; -1 if a face around it is on the
 // box.
 template <typename Mesh, typename HeldFace>
