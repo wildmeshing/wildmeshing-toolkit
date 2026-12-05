@@ -354,11 +354,25 @@ public:
 
     /// Does NOT combine m_orientation -- see there; the caller converts and sums it. The input
     /// sets unite: the one simplex left covers what both covered.
+    ///
+    /// The class: a TRACKED simplex of class 0 on either side keeps the merged one class 0;
+    /// otherwise it takes the other's non-zero class. The merged simplex lies where one of the
+    /// two did and still separates what a class-0 one separated. Until 2026-12 a non-zero class
+    /// always won: a topological_offset front face merged with a region face (class 0) made it
+    /// front, and the label cleanup, which untracks a front face with no band beside it, then
+    /// untracked a region boundary. An untracked simplex's class means nothing (left at 0), so
+    /// only tracked ones count.
     void merge(const SurfaceTagAttributes& attr)
     {
+        const bool class0 = (m_is_surface_fs && m_surface_class == 0) ||
+                            (attr.m_is_surface_fs && attr.m_surface_class == 0);
         m_is_surface_fs = m_is_surface_fs || attr.m_is_surface_fs;
         if (attr.m_is_bbox_fs >= 0) m_is_bbox_fs = attr.m_is_bbox_fs;
-        if (attr.m_surface_class != 0) m_surface_class = attr.m_surface_class;
+        if (class0) {
+            m_surface_class = 0;
+        } else if (attr.m_surface_class != 0) {
+            m_surface_class = attr.m_surface_class;
+        }
         m_labels.merge(attr.m_labels);
     }
 };
