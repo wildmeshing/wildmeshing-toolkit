@@ -96,3 +96,23 @@ def test_a_simulation_stage_keeps_polyfem_s_frames_and_they_come_back_from_the_c
         np.testing.assert_array_equal(
             np.asarray(again["outputs"]["mesh"]["vertex_attributes"][name]["values"]),
             mesh["vertex_attributes"][name])
+
+
+@needs_in_process
+def test_a_simulation_stage_passes_its_frames_as_it_solves_them(boxes3d, tmp_path):
+    """run()'s on_frame gets each kept frame while the stage runs, in a process of its own (over
+    the pipe) and in this one: the mesh at rest, step, time and displacements its result holds."""
+    for process in (True, False):
+        p = Pipeline([stage("sim", "polyfem_sim", SIMULATION)], str(tmp_path),
+                     f"cache_{process}", {"m": boxes3d.name})
+        p.process = process
+        got = []
+        r = p.run(on_frame=lambda *frame: got.append(frame))["sim"]
+        assert [(name, step) for name, _, step, _, _ in got] == [
+            ("sim", 0), ("sim", 2), ("sim", 4)], process
+        assert [t for _, _, _, t, _ in got] == r["report"]["time"]
+        mesh = r["outputs"]["mesh"]
+        for _, rest, step, _, displacement in got:
+            np.testing.assert_array_equal(rest["V"], mesh["V"])
+            np.testing.assert_array_equal(displacement,
+                                          mesh["vertex_attributes"][f"displacement_{step}"])

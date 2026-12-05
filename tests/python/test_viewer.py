@@ -174,3 +174,30 @@ def test_a_simulation_plays_its_frames():
     polyscope.show(1)
     assert s["frames"]["frame"] == 2
     polyscope.clear_user_callback()
+
+
+def test_a_running_simulation_gains_its_frames_and_its_result_keeps_the_frame_shown():
+    """add_frame() puts each frame on the slider as it is solved, drawing the newest while the
+    slider is on the last one, not once it is moved; the result, set in place of the frames so
+    far, shows the frame they showed."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    mesh = stage()["mesh"]
+    v = viewer.Viewer(polyscope, imgui)
+    v.set_stage("sim", {"mesh": mesh}, {})  # at rest, no frames yet
+    s = v.stages[0]
+    assert s["frames"] is None
+    U = [np.tile([0.0, 0.0, 0.1 * k], (14, 1)) for k in range(4)]
+    for k in range(3):
+        v.add_frame("sim", 2 * k, 0.01 * k, U[k])
+        assert s["frames"]["frame"] == k  # following the newest
+    assert s["frames"]["steps"] == [0, 2, 4] and s["frames"]["time"] == [0.0, 0.01, 0.02]
+    v._frame(s, 1)  # moved
+    v.add_frame("sim", 6, 0.03, U[3])
+    assert s["frames"]["frame"] == 1 and len(s["frames"]["steps"]) == 4
+    done = dict(mesh, vertex_attributes={f"displacement_{2 * k}": u for k, u in enumerate(U)})
+    v.set_stage("sim", {"mesh": done}, {"time": [0.0, 0.01, 0.02, 0.03]})
+    assert v.stages[0]["frames"]["frame"] == 1 and v.stages[0]["frames"]["steps"] == [0, 2, 4, 6]
+    polyscope.set_user_callback(v.panel)
+    polyscope.show(1)  # the slider drawn
+    polyscope.clear_user_callback()

@@ -558,7 +558,7 @@ _SECTIONS = ("transformation", "materials", "boundary_conditions", "initial_cond
              "contact", "time", "solver", "space", "output")
 
 
-def simulation(options: dict, meshes: dict) -> tuple:
+def simulation(options: dict, meshes: dict, on_frame=None) -> tuple:
     """Simulate the cells of options["bodies"] of the tagged mesh dictionary
     meshes[options["input"]] in this process (a wildmeshing built with
     WMTK_WITH_POLYFEM), as a component's memory interface. Options: spec.json; the
@@ -569,7 +569,10 @@ def simulation(options: dict, meshes: dict) -> tuple:
     "displacement_<step>" for each step kept}, {"steps", "time", "max_displacement"}):
     the steps PolyFEM's own output keeps (output.paraview.skip_frame), each step's
     time, and the displacements in mesh units (the transformation's scale undone).
-    Writes no files."""
+    on_frame(mesh, step, time, displacement), when given, is called with each step
+    kept as soon as it is solved -- the simulation mesh at rest (the same dictionary
+    each call), the step, its time and its displacements as the result holds them --
+    so that a window can show the frames so far. Writes no files."""
     from .. import spec as _spec
     from .msh_boundary_extractor import simulation_mesh
     p = _spec.validate(_spec.load_spec("polyfem_sim"),
@@ -597,14 +600,16 @@ def simulation(options: dict, meshes: dict) -> tuple:
     dim = 3 if "tetrahedron" in sim["cells"] else 2
     scale = np.broadcast_to(np.asarray(cfg.get("transformation", {}).get("scale", p["scale"]),
                                        dtype=float), (dim,))
+    time = deep_merge(SIM_SECTION_DEFAULTS["time"], cfg.get("time", {}))
     frames = {}
 
     def keep(step, displacement):
         if step % skip == 0:
             frames[step] = np.array(displacement, dtype=float) / scale  # -> mesh units
+            if on_frame is not None:
+                on_frame(sim, step, time.get("t0", 0.0) + step * time["dt"], frames[step])
 
     simulate(dict(cfg, scale=p["scale"]), sim, step_callback=keep)
-    time = deep_merge(SIM_SECTION_DEFAULTS["time"], cfg.get("time", {}))
     steps = sorted(frames)
     attributes = dict(sim.get("vertex_attributes") or {})
     attributes.update({f"displacement_{step}": frames[step] for step in steps})

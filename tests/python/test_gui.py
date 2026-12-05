@@ -1211,3 +1211,44 @@ def test_a_tracking_stage_reads_the_last_history(tmp_path):
     b.add_stage("collapse", "shortest_edge_collapse")
     b.add_stage("map_again", "tracking")
     assert b.stage("map_again")["options"]["history"] == {"from": "remesh", "report": "history"}
+
+
+def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
+    """The frames a simulation sends while it runs (Pipeline.run's on_frame, through the queue):
+    the first shows the stage alone, at rest, then each goes on its slider; the result then
+    replaces that view, on the frame shown. A frame of another run starts the view again."""
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("sim", "polyfem_sim")
+    gui.run_window(b, "mock")
+    b.viewer.set_stage("box", {"mesh": pipeline.read_input(str(tmp_path / "box.obj"))})
+    rest = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+            "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                      "attributes": {}}}}
+    U = [np.tile([0.0, 0.0, 0.5 * k], (4, 1)) for k in range(3)]
+    for k in range(2):
+        b.queue.put(("frame", "sim", (rest, k, 0.1 * k, U[k])))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert [s["shown"] for s in b.viewer.stages if s["name"] != "sim"] == [False]
+    assert sim["shown"] and sim["frames"]["steps"] == [0, 1] and sim["frames"]["frame"] == 1
+    b.queue.put(("frame", "sim", (rest, 2, 0.2, U[2])))
+    polyscope.show(1)
+    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 2
+
+    done = dict(rest, vertex_attributes={f"displacement_{k}": u for k, u in enumerate(U)})
+    b.queue.put(("done", "sim", {"outputs": {"mesh": done}, "report": {"time": [0, 0.1, 0.2]},
+                                 "key": "k", "source": "run", "log": None}))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert b.viewed["sim"] == "k" and "sim" not in b.live
+    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 2
+
+    again = dict(rest)  # a new run: its own mesh at rest
+    b.queue.put(("frame", "sim", (again, 0, 0.0, U[0])))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert sim["frames"]["steps"] == [0] and "sim" not in b.viewed
+    polyscope.clear_user_callback()
