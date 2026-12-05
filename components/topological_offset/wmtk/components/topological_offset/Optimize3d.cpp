@@ -6939,6 +6939,8 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                 }
                 int& lf = m_face_extra[fid].label;
                 if (lf != 1) lf = any_band(sides) ? 2 : 0;
+                // A front face a collapse merged with a region face is a region face too
+                // (SurfaceTagAttributes::merge()), so the last branch does not untrack it.
                 if (m_offset_params.label_growth && face_is_region(fid)) {
                     // held: keeps its class whether or not it is front now
                 } else if (face_is_offset_surface_live(f)) {

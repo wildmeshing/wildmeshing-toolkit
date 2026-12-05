@@ -12412,3 +12412,35 @@ TEST_CASE("face_and_tet_split_3d_exact_centroid", "[split_op][3d][rational]")
         check_children(mesh, new_vertex(mesh, n), Vector3r((A + B + P + D) / 4));
     }
 }
+
+TEST_CASE("merge-keeps-region-class", "[offset][merge]")
+{
+    // A collapse merges the link faces (v1,l1,l2) and (v2,l1,l2) of each tet it deletes
+    // (SurfaceTagAttributes::merge(); 2D's edges the same). A tracked region face (class 0) on
+    // either side keeps the merged face a region face: a front face merged with one used to take
+    // the front class, and the label cleanup then untracked a region boundary. An untracked
+    // face's class counts for nothing.
+    using FA = TopoOffsetTetMesh::FaceAttributes;
+    constexpr int FRONT = TopoOffsetTetMesh::OFFSET_SURFACE_CLASS;
+    const auto face = [](const bool tracked, const int cls) {
+        FA a;
+        a.m_is_surface_fs = tracked;
+        a.m_surface_class = cls;
+        return a;
+    };
+    const auto merged = [](FA a, const FA& b) {
+        a.merge(b);
+        return a;
+    };
+    // region + front, either order: region
+    CHECK(merged(face(true, 0), face(true, FRONT)).m_surface_class == 0);
+    CHECK(merged(face(true, FRONT), face(true, 0)).m_surface_class == 0);
+    // untracked + front, either order: front
+    CHECK(merged(face(false, 0), face(true, FRONT)).m_surface_class == FRONT);
+    CHECK(merged(face(true, FRONT), face(false, 0)).m_surface_class == FRONT);
+    // front + front: front; region + untracked: region; untracked + untracked: untracked
+    CHECK(merged(face(true, FRONT), face(true, FRONT)).m_surface_class == FRONT);
+    CHECK(merged(face(true, 0), face(false, 0)).m_surface_class == 0);
+    CHECK_FALSE(merged(face(false, 0), face(false, 0)).m_is_surface_fs);
+    CHECK(merged(face(false, 0), face(true, FRONT)).m_is_surface_fs);
+}
