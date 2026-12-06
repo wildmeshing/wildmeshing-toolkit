@@ -129,7 +129,11 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     if (m_t_ops) {
         const std::optional<Tuple> other = t.switch_face(*this);
         if (!other) return false;
-        return m_face_attribute[t.fid(*this)].tags != m_face_attribute[other->fid(*this)].tags;
+        const CellTag& t1 = m_face_attribute[t.fid(*this)].tags;
+        const CellTag& t2 = m_face_attribute[other->fid(*this)].tags;
+        if (m_t_ops_entity == -2) return false; // the mesh alone (t_ops_loop())
+        if (m_t_ops_entity >= 0) return t1.count(m_t_ops_entity) != t2.count(m_t_ops_entity);
+        return t1 != t2;
     }
     // The edge's own tracking record, never a comparison of the incident faces' tag sets: it is
     // assigned from the input partition, propagated by split, collapse and swap alike, and

@@ -17,6 +17,7 @@
       "optimize_offset",
       "label_growth",
       "EXPERIMENTAL_t_ops_loop",
+      "EXPERIMENTAL_t_ops_allow_contact",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -198,7 +199,23 @@
     "pointer": "/EXPERIMENTAL_t_ops_loop",
     "type": "bool",
     "default": false,
-    "doc": "2D, one outward entry only (offset loop v0.1, 2026-12-06). Replaces the march, label growth and the optimization by a loop of t_split (repair the offset region's fullness by the simplicial embedding; along every edge leaving the region, the best t on [0, 1] of the energy: split there, or at t = 1 join where the link condition allows) and t_collapse (along an edge at the front, a vertex slides by the best t on [0, 1]; at t = 1 the collapse, where the link condition allows), until a round changes nothing or max_rounds. The energy is the band term plus the AMIPS term (offset_amips_weight, stop_energy); no smoothing, no swaps. The band adds its output tags to a cell's tags (no overwrite). The input region's vertices, and every vertex on a boundary between different region tags or on the domain wall, never move."
+    "doc": "2D, one outward entry only (offset loop v0.2, 2026-12-06). Replaces the march, label growth and the optimization by a loop of t_split (repair the offset region's fullness by the simplicial embedding; main's length splits; every edge leaving the region whose split at some t in (0, 1) lowers the energy is split at its midpoint, and the band takes the faces whose corners are all in the region or new split points) and t_collapse (along an edge at the front, a vertex slides by the best t on [0, 1]; at t = 1 the collapse, the join, where the link condition allows; then main's length collapses, the energy may not rise), until a round changes nothing or max_rounds. The energy is the band term plus the AMIPS term (offset_amips_weight, stop_energy); no smoothing, no swaps. The band adds its output tags to a cell's tags (no overwrite). The input region's vertices, and every vertex on a boundary between different region tags or on the domain wall, never move."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
+    "type": "list",
+    "default": [],
+    "doc": "With EXPERIMENTAL_t_ops_loop (v0.2, 2026-12-06): pairs of tags whose boundaries may come to touch, e.g. [[\"band\", \"R2\"]] lets the front (the boundary of the band's output tag) touch R2's boundary. A collapse whose two ends lie on boundaries of only such pairs is checked with the link condition once per tag, each time with that tag's boundary alone tracked, instead of once with every boundary tracked: each boundary keeps its own topology, their contact is not checked. A tag paired with itself, e.g. [\"band\", \"band\"], lets its boundary touch itself: that tag's boundary is then not checked at all, which can change the band's topology (a hole formed and closed again in the 2D scene, 12-06)."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*",
+    "type": "list",
+    "doc": "Two tag names."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*/*",
+    "type": "string",
+    "doc": "A tag name."
   },
   {
     "pointer": "/label_growth",

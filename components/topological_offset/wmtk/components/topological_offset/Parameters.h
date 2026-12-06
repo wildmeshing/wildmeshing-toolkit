@@ -122,6 +122,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// t_collapse under the link condition on the band energy alone, in place of the march, label
     /// growth and the optimization (TopoOffsetTriMesh::t_ops_loop()). 2D, one Out entry.
     bool t_ops_loop = false;
+    /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
+    /// touch under t_ops_loop (TopoOffsetTriMesh::t_ops_loop()).
+    std::vector<std::array<std::string, 2>> t_ops_allow_contact;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -410,6 +413,15 @@ struct Parameters : public wmtk::OptimizerParameters
         optimize_offset = json_params["optimize_offset"];
         label_growth = json_params["label_growth"];
         t_ops_loop = json_params["EXPERIMENTAL_t_ops_loop"];
+        t_ops_allow_contact.clear();
+        for (const auto& pair : json_params["EXPERIMENTAL_t_ops_allow_contact"]) {
+            if (pair.size() != 2) {
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two tag names");
+            }
+            t_ops_allow_contact.push_back(
+                {{pair[0].get<std::string>(), pair[1].get<std::string>()}});
+        }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

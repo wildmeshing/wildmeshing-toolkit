@@ -257,6 +257,84 @@ void TopoOffsetTriMesh::t_ops_loop()
         std::sqrt(m_params.splitting_l2) / m_params.l,
         std::sqrt(m_params.collapsing_l2) / m_params.l,
         w_amips);
+
+    // EXPERIMENTAL_t_ops_allow_contact (v0.2): the tag pairs whose boundaries may touch. The tags a
+    // vertex lies on the boundary of: per tracked edge at it, the tags its two faces differ in.
+    std::set<std::array<int64_t, 2>> allowed_contact;
+    for (const auto& [n1, n2] : m_offset_params.t_ops_allow_contact) {
+        const auto i1 = m_tag_name_to_id.find(n1), i2 = m_tag_name_to_id.find(n2);
+        if (i1 == m_tag_name_to_id.end() || i2 == m_tag_name_to_id.end()) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_allow_contact: unknown tag in ({}, {})",
+                n1,
+                n2);
+        }
+        allowed_contact.insert(
+            {{std::min(i1->second, i2->second), std::max(i1->second, i2->second)}});
+    }
+    const auto boundary_tags_at = [&](const size_t x) {
+        std::set<int64_t> out;
+        for (const Tuple& e : get_one_ring_edges_for_vertex(x)) {
+            const std::optional<Tuple> other = e.switch_face(*this);
+            if (!other) continue;
+            const CellTag& t1 = m_face_attribute[e.fid(*this)].tags;
+            const CellTag& t2 = m_face_attribute[other->fid(*this)].tags;
+            for (const int64_t id : t1) {
+                if (id != 0 && !t2.count(id)) out.insert(id);
+            }
+            for (const int64_t id : t2) {
+                if (id != 0 && !t1.count(id)) out.insert(id);
+            }
+        }
+        return out;
+    };
+    // The collapse's link condition: where every pair of different tags, one bounding at each end,
+    // is an allowed contact, once per tag at either end with that tag's boundary alone tracked;
+    // else once with every boundary tracked (main's).
+    const auto link_ok = [&](const Tuple& e) {
+        const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
+        if (!allowed_contact.empty()) {
+            const std::set<int64_t> tu = boundary_tags_at(u), tv = boundary_tags_at(v);
+            // A pair of different tags is opted out if listed; a tag paired with itself (listed as
+            // (x, x), 12-06 for curiosity) means its boundary may touch itself: it is then not
+            // checked at all, only the mesh and the other tags.
+            bool any = false, all = true;
+            std::set<int64_t> self_free;
+            for (const int64_t x : tu) {
+                for (const int64_t y : tv) {
+                    const bool listed =
+                        allowed_contact.count({{std::min(x, y), std::max(x, y)}}) > 0;
+                    if (x == y) {
+                        if (listed) {
+                            self_free.insert(x);
+                            any = true;
+                        }
+                        continue;
+                    }
+                    any = true;
+                    all = all && listed;
+                }
+            }
+            if (any && all) {
+                std::set<int64_t> tags = tu;
+                tags.insert(tv.begin(), tv.end());
+                for (const int64_t x : self_free) tags.erase(x);
+                bool ok = true;
+                if (tags.empty()) {
+                    m_t_ops_entity = -2; // no tag: the mesh alone
+                    ok = substructure_link_condition(e);
+                }
+                for (const int64_t tag : tags) {
+                    m_t_ops_entity = tag;
+                    ok = ok && substructure_link_condition(e);
+                }
+                m_t_ops_entity = -1;
+                return ok;
+            }
+        }
+        return substructure_link_condition(e);
+    };
+
     report("tops_start", "");
     const int max_rounds = m_offset_params.max_rounds;
     for (int round = 1; round <= max_rounds; ++round) {
@@ -422,8 +500,18 @@ void TopoOffsetTriMesh::t_ops_loop()
             }
             if (moved == 0) break;
         }
-        // Apply: t > 0 split there (t < 1: the search is on [0, 1); the join, t = 1, is a t move in
-        // t_collapse).
+        // Apply: t > 0 splits the edge, at its midpoint (v0.2, 12-06). E decides whether the band
+        // grows across the edge, not where its split point goes: that is left to the length
+        // collapses and the t moves, the join (t = 1) included. Placed at the best t, the split
+        // point sat at t ~ 0.98: along every crossing edge the band term falls up to t = 1 and the
+        // AMIPS term only rises once the face left between the split point and x is nearly flat,
+        // so each such face was a sliver (round 1 of the scene with A, R1, R2, R3: 49 of 50 split
+        // points at t > 0.95, 74 faces of quality < 0.05). Where two of them met across an
+        // outside edge they left a strip only a front-onto-front collapse could close, which the
+        // link condition refuses. At the midpoint (same scene): 0 such faces after round 1, front-
+        // onto-front refusals 31 -> 2, outside faces with every corner on S at the end 5 -> 0, E
+        // unchanged (-2.1957); the faces of quality < 0.05 left (19) all lie where the front meets
+        // R1 or R2 and contact is refused (MEASURED 12-06).
         std::vector<char> new_pt(vert_capacity() + 2 * cross.size() + 8, 0);
         size_t splits = 0;
         m_edge_split_mode = EdgeSplitMode::TSplit;
@@ -433,7 +521,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             const Tuple e = get_tuple_from_edge(simplex::Edge(c.u, c.x));
             reserve_free_slots(cell_slot_bound(e), 1);
             m_t_split.from = c.u;
-            m_t_split.fraction = Rational(c.t);
+            m_t_split.fraction = Rational(0.5);
             m_t_split.new_vertex = size_t(-1);
             std::vector<Tuple> made;
             if (!split_edge(e, made) || m_t_split.new_vertex == size_t(-1)) {
@@ -485,6 +573,83 @@ void TopoOffsetTriMesh::t_ops_loop()
                 if (front[a] || front[b]) candidates.insert({{std::min(a, b), std::max(a, b)}});
             }
         }
+        // t_collapse with a t of its own (12-06): along an edge (a, b) with an end on the front, a
+        // slides to a + t (b - a), t the best on [0, 1] of E over a's ring (best_t(); the faces at
+        // b gone at t = 1); t = 1 is the collapse a -> b, if the link condition allows it (refused:
+        // the best inner t); 0 < t < 1 moves a, no label or connection changing. A frozen a does
+        // not move. Before the length collapses (12-06): a split point the energy splits put at the
+        // midpoint is slid to its best t first, so a length collapse that would undo it raises E
+        // and its own rule refuses it. In the other order the length collapses removed every
+        // energy split point before the t moves saw it (80 rounds of the scene with A, R1, R2, R3,
+        // rounds 10-80: 55 of 55, one edge split again in 13 consecutive rounds), and no round
+        // ever changed nothing.
+        size_t collapsed = 0, moves = 0, refused_collapse = 0;
+        for (const auto& cand : candidates) {
+            for (int dir = 0; dir < 2; ++dir) {
+                const size_t a = cand[dir], b = cand[1 - dir];
+                if (!tuple_from_vertex(a).is_valid(*this) || !tuple_from_vertex(b).is_valid(*this))
+                    break;
+                const auto e_opt = try_tuple_from_edge({{a, b}});
+                if (!e_opt.has_value()) break;
+                if (frozen(a)) continue;
+                const Vector2d pa = P(a), pb = P(b), d = pb - pa;
+                const std::vector<size_t> ring = get_one_ring_fids_for_vertex(a);
+                const auto phi = [&](const double t) {
+                    const Vector2d pt = pa + t * d;
+                    double sum = 0.;
+                    for (const size_t fid : ring) {
+                        const auto vs = oriented_tri_vids(fid);
+                        if (t >= 1. && std::find(vs.begin(), vs.end(), b) != vs.end()) continue;
+                        std::array<Vector2d, 3> p;
+                        for (int j = 0; j < 3; ++j) p[j] = vs[j] == a ? pt : P(vs[j]);
+                        const double fe =
+                            face_energy(p[0], p[1], p[2], m_face_extra[fid].label == 2);
+                        if (fe >= MAX_ENERGY) return MAX_ENERGY;
+                        sum += fe;
+                    }
+                    return sum;
+                };
+                const BestT r = best_t(phi, true);
+                double t = r.t_best;
+                if (!(t > 0.)) continue;
+                if (t >= 1.) {
+                    Tuple e = std::get<0>(e_opt.value());
+                    if (e.vid(*this) != a) e = e.switch_vertex(*this);
+                    if (link_ok(e)) {
+                        std::vector<Tuple> made;
+                        if (collapse_edge(e, made)) {
+                            ++collapsed;
+                            break;
+                        }
+                    }
+                    ++refused_collapse;
+                    if (!(r.f_inner < r.f0 - 1e-12 * (1. + std::abs(r.f0)))) continue;
+                    t = r.t_inner;
+                }
+                // Undone in full on an inversion: an un-rounded a keeps its exact position.
+                const auto saved = m_vertex_attribute[a];
+                set_vertex_position(a, pa + t * d);
+                bool inverted = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(a)) {
+                    inverted = inverted || is_inverted(oriented_tri_vids(fid));
+                }
+                if (inverted) {
+                    m_vertex_attribute[a] = saved;
+                    continue;
+                }
+                ++moves;
+                break;
+            }
+        }
+        report(
+            fmt::format("tops_r{}_4_t_move", round),
+            fmt::format(
+                "{} collapses, {} moves, {} collapses refused by the link condition or an "
+                "inversion",
+                collapsed,
+                moves,
+                refused_collapse));
+
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s) and rule (E over the
         // faces the collapse changes may not rise, a tie passes), shortest first; a -> b keeps b's
         // place, never removing a frozen a; the link condition and no inversion (invariants()).
@@ -524,7 +689,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     if (bad || after > before) continue;
                     Tuple e = std::get<0>(e_opt.value());
                     if (e.vid(*this) != a) e = e.switch_vertex(*this);
-                    if (!substructure_link_condition(e)) continue;
+                    if (!link_ok(e)) continue;
                     std::vector<Tuple> made;
                     if (collapse_edge(e, made)) {
                         ++length_collapses;
@@ -534,80 +699,8 @@ void TopoOffsetTriMesh::t_ops_loop()
             }
         }
         report(
-            fmt::format("tops_r{}_4_length_collapse", round),
+            fmt::format("tops_r{}_5_length_collapse", round),
             fmt::format("{} collapses", length_collapses));
-
-        // t_collapse with a t of its own (12-06): along an edge (a, b) with an end on the front, a
-        // slides to a + t (b - a), t the best on [0, 1] of E over a's ring (best_t(); the faces at
-        // b gone at t = 1); t = 1 is the collapse a -> b, if the link condition allows it (refused:
-        // the best inner t); 0 < t < 1 moves a, no label or connection changing. A frozen a does
-        // not move.
-        size_t collapsed = 0, moves = 0, refused_collapse = 0;
-        for (const auto& cand : candidates) {
-            for (int dir = 0; dir < 2; ++dir) {
-                const size_t a = cand[dir], b = cand[1 - dir];
-                if (!tuple_from_vertex(a).is_valid(*this) || !tuple_from_vertex(b).is_valid(*this))
-                    break;
-                const auto e_opt = try_tuple_from_edge({{a, b}});
-                if (!e_opt.has_value()) break;
-                if (frozen(a)) continue;
-                const Vector2d pa = P(a), pb = P(b), d = pb - pa;
-                const std::vector<size_t> ring = get_one_ring_fids_for_vertex(a);
-                const auto phi = [&](const double t) {
-                    const Vector2d pt = pa + t * d;
-                    double sum = 0.;
-                    for (const size_t fid : ring) {
-                        const auto vs = oriented_tri_vids(fid);
-                        if (t >= 1. && std::find(vs.begin(), vs.end(), b) != vs.end()) continue;
-                        std::array<Vector2d, 3> p;
-                        for (int j = 0; j < 3; ++j) p[j] = vs[j] == a ? pt : P(vs[j]);
-                        const double fe =
-                            face_energy(p[0], p[1], p[2], m_face_extra[fid].label == 2);
-                        if (fe >= MAX_ENERGY) return MAX_ENERGY;
-                        sum += fe;
-                    }
-                    return sum;
-                };
-                const BestT r = best_t(phi, true);
-                double t = r.t_best;
-                if (!(t > 0.)) continue;
-                if (t >= 1.) {
-                    Tuple e = std::get<0>(e_opt.value());
-                    if (e.vid(*this) != a) e = e.switch_vertex(*this);
-                    if (substructure_link_condition(e)) {
-                        std::vector<Tuple> made;
-                        if (collapse_edge(e, made)) {
-                            ++collapsed;
-                            break;
-                        }
-                    }
-                    ++refused_collapse;
-                    if (!(r.f_inner < r.f0 - 1e-12 * (1. + std::abs(r.f0)))) continue;
-                    t = r.t_inner;
-                }
-                // Undone in full on an inversion: an un-rounded a keeps its exact position.
-                const auto saved = m_vertex_attribute[a];
-                set_vertex_position(a, pa + t * d);
-                bool inverted = false;
-                for (const size_t fid : get_one_ring_fids_for_vertex(a)) {
-                    inverted = inverted || is_inverted(oriented_tri_vids(fid));
-                }
-                if (inverted) {
-                    m_vertex_attribute[a] = saved;
-                    continue;
-                }
-                ++moves;
-                break;
-            }
-        }
-        report(
-            fmt::format("tops_r{}_5_t_move", round),
-            fmt::format(
-                "{} collapses, {} moves, {} collapses refused by the link condition or an "
-                "inversion",
-                collapsed,
-                moves,
-                refused_collapse));
 
         if (repaired == 0 && length_splits == 0 && splits == 0 && length_collapses == 0 &&
             collapsed == 0 && moves == 0) {

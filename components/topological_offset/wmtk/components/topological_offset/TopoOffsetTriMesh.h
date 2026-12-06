@@ -3310,29 +3310,34 @@ public:
     //// overriden splits/invariants
 
     /**
-     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.1 (2026-12-06), in place
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.2 (2026-12-06), in place
      * of construct_offset(), label_growth() and optimize_offset(). S is the input region (face
      * label 1, frozen) and the band (label 2). E = main's per-face energy: w area (AMIPS / s)^3 over
      * every face (cell_energy()) plus J_t / delta over the band faces. Rounds of
-     *   t_split:  repair S (the simplicial embedding of S: S full), then for every edge (u, x)
-     *             with u on S and x off it the best t on [0, 1] of E over the faces its split
-     *             changes, the other edges' t held (sweeps until no t moves): 0 < t < 1 a split
-     *             there, after which the band takes every face off A whose corners are all on S or
-     *             new split points (the march's rule); t = 1 a split at the best inner t and the
-     *             join: the collapse w -> x if the link condition allows it and no face inverts;
+     *   t_split:  repair S (the simplicial embedding of S: S full); main's length splits; then for
+     *             every edge (u, x) with u on S and x off it the best t on [0, 1) of E over the
+     *             faces its split changes, the other edges' t held (sweeps until no t moves): t > 0
+     *             a split at the midpoint, after which the band takes every face off A whose
+     *             corners are all on S or new split points (the march's rule);
      *   t_collapse: along an edge (a, b) with an end on the front, a slides to a + t (b - a), t
-     *             the best on [0, 1] of E over a's ring; t = 1 is the collapse a -> b if the link
-     *             condition allows it (else the best inner t); never moving or removing a vertex
-     *             of A, of a boundary between different region tags, or of the domain wall;
+     *             the best on [0, 1] of E over a's ring; t = 1 is the collapse a -> b (the join)
+     *             if the link condition allows it (else the best inner t); then main's length
+     *             collapses (E may not rise); never moving or removing a vertex of A, of a
+     *             boundary between different region tags, or of the domain wall;
      * until a round changes nothing or max_rounds. The link condition is main's
      * substructure_link_condition() with the tracked edges read from the tags (edge_is_on_surface()
-     * under m_t_ops). The band adds its output tags to a face's tags; nothing is overwritten. 2D,
-     * one Out entry.
+     * under m_t_ops); where EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at
+     * the collapse's two ends, it is run once per tag with that tag's boundary alone tracked. The
+     * band adds its output tags to a face's tags; nothing is overwritten. 2D, one Out entry.
      */
     void t_ops_loop();
     /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
     /// (the loop decides before it calls them; the engine's invariants() refuses inversions).
     bool m_t_ops = false;
+    /// Under m_t_ops, >= 0: edge_is_on_surface() tracks only the edges whose two faces differ in
+    /// this tag (one tag's boundary alone); -2: no edge (the mesh alone); -1: every boundary. For
+    /// EXPERIMENTAL_t_ops_allow_contact's per-tag checks.
+    int64_t m_t_ops_entity = -1;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
     /// - `from`), exactly; the split writes the new vertex's id to new_vertex.
     struct TSplitPlacement
