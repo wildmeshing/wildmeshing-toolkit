@@ -13,6 +13,7 @@ set(SRC_FILES
 	Optimize3d.cpp
 	FrontSmooth3d.cpp
 	Optimize2d.cpp
+	TOpsLoop2d.cpp
 
 	TopoOffsetTriMesh.h
 	TopoOffsetTriMesh.cpp

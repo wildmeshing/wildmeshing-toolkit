@@ -271,7 +271,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        mesh.construct_offset(output_filename);
+        // EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.1 in place of the march, label
+        // growth and the optimization. It reads d through the exact band integral, which
+        // init_offset_potential() builds.
+        const bool t_ops = mesh.m_offset_params.t_ops_loop;
+        if (t_ops) {
+            mesh.init_offset_potential();
+            mesh.t_ops_loop();
+        } else {
+            mesh.construct_offset(output_filename);
+        }
 
         // checks, on the offset as constructed and, under label_growth, as grown
         const auto offset_checks = [&]() {
@@ -303,13 +312,13 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     initial_num_comps);
             }
         };
-        offset_checks();
+        if (!t_ops) offset_checks();
 
         // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.
         // It reads d through the exact band integral, which init_offset_potential() builds; with
         // optimize_offset false the grown band is the result.
-        if (mesh.m_offset_params.label_growth) {
+        if (!t_ops && mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
             mesh.label_growth();
             offset_checks();
@@ -319,7 +328,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // background-cell boundaries, so skipping the optimization does not yield a coarser
         // offset but one whose defining property is unmet at an error set by the input mesh's
         // resolution; false is for inspecting the constructed offset.
-        if (mesh.m_offset_params.optimize_offset) {
+        if (!t_ops && mesh.m_offset_params.optimize_offset) {
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. As in 3D. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
@@ -339,7 +348,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     logger().error("Offset region is NOT manifold after optimization!");
                 }
             }
-        } else {
+        } else if (!t_ops) {
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");

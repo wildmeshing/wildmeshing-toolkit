@@ -123,6 +123,14 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     if (eid == static_cast<size_t>(-1) || !t.is_valid(*this)) {
         return false;
     }
+    // EXPERIMENTAL_t_ops_loop: tracked iff the two faces carry different tag sets, read from the
+    // faces as they are (the band's output tags included); an edge of the domain wall, with one
+    // face, is not tracked.
+    if (m_t_ops) {
+        const std::optional<Tuple> other = t.switch_face(*this);
+        if (!other) return false;
+        return m_face_attribute[t.fid(*this)].tags != m_face_attribute[other->fid(*this)].tags;
+    }
     // The edge's own tracking record, never a comparison of the incident faces' tag sets: it is
     // assigned from the input partition, propagated by split, collapse and swap alike, and
     // cleared only where the band covers a region boundary and no tag set differs across it any
@@ -392,6 +400,9 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
+    // EXPERIMENTAL_t_ops_loop decides before it collapses (t_ops_loop()); the engine's invariants()
+    // refuses an inverted face.
+    if (m_t_ops) return true;
     const size_t v2_id = collapse_cache.local().v2_id;
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
@@ -449,6 +460,7 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
 {
+    if (m_t_ops) return true; // see collapse_edge_after()
     // The collapse length gate lives in the shared pass, which filters the candidate list against
     // collapsing_l2 scaled by the endpoints' sizing scalars.
     if (!TriOptimizerMesh::collapse_edge_before(t)) {

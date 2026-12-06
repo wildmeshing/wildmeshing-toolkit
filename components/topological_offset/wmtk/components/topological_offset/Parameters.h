@@ -118,6 +118,10 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (TopoOffsetTriMesh / TopoOffsetTetMesh::label_growth()). With optimize_offset false the
     /// grown band is the result. On by default since 2026-11-25 (Uday).
     bool label_growth = true;
+    /// EXPERIMENTAL_t_ops_loop (see the spec, 2026-12-06): the offset loop v0.1, t_split and
+    /// t_collapse under the link condition on the band energy alone, in place of the march, label
+    /// growth and the optimization (TopoOffsetTriMesh::t_ops_loop()). 2D, one Out entry.
+    bool t_ops_loop = false;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -405,6 +409,7 @@ struct Parameters : public wmtk::OptimizerParameters
         throw_on_unreachable_level_set = json_params["throw_on_unreachable_level_set"];
         optimize_offset = json_params["optimize_offset"];
         label_growth = json_params["label_growth"];
+        t_ops_loop = json_params["EXPERIMENTAL_t_ops_loop"];
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

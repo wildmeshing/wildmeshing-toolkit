@@ -16,6 +16,7 @@
       "throw_on_unreachable_level_set",
       "optimize_offset",
       "label_growth",
+      "EXPERIMENTAL_t_ops_loop",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -192,6 +193,12 @@
     "type": "bool",
     "default": true,
     "doc": "Optimize after the band is built: the loop that places the front at the target distance. false: write the band as built (by the march and label growth); where the march could not trace to the target, the front's distance is then set by the mesh resolution."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_loop",
+    "type": "bool",
+    "default": false,
+    "doc": "2D, one outward entry only (offset loop v0.1, 2026-12-06). Replaces the march, label growth and the optimization by a loop of t_split (repair the offset region's fullness by the simplicial embedding; along every edge leaving the region, the best t on [0, 1] of the energy: split there, or at t = 1 join where the link condition allows) and t_collapse (along an edge at the front, a vertex slides by the best t on [0, 1]; at t = 1 the collapse, where the link condition allows), until a round changes nothing or max_rounds. The energy is the band term plus the AMIPS term (offset_amips_weight, stop_energy); no smoothing, no swaps. The band adds its output tags to a cell's tags (no overwrite). The input region's vertices, and every vertex on a boundary between different region tags or on the domain wall, never move."
   },
   {
     "pointer": "/label_growth",

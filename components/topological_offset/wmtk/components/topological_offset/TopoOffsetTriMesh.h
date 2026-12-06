@@ -141,7 +141,8 @@ public: // mode for splitting in marching tets
         SphereTrace = 1, // marching_tris (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
-        Optimization = 2 // the optimization phase; the shared engine places the vertex
+        Optimization = 2, // the optimization phase; the shared engine places the vertex
+        TSplit = 3 // EXPERIMENTAL_t_ops_loop's t_split: at m_t_split's fraction from its end
     };
 
 public:
@@ -3307,6 +3308,40 @@ public:
     bool split_face_after(const Tuple& t) override;
     bool invariants(const std::vector<Tuple>& tris) override;
     //// overriden splits/invariants
+
+    /**
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.1 (2026-12-06), in place
+     * of construct_offset(), label_growth() and optimize_offset(). S is the input region (face
+     * label 1, frozen) and the band (label 2). E = main's per-face energy: w area (AMIPS / s)^3 over
+     * every face (cell_energy()) plus J_t / delta over the band faces. Rounds of
+     *   t_split:  repair S (the simplicial embedding of S: S full), then for every edge (u, x)
+     *             with u on S and x off it the best t on [0, 1] of E over the faces its split
+     *             changes, the other edges' t held (sweeps until no t moves): 0 < t < 1 a split
+     *             there, after which the band takes every face off A whose corners are all on S or
+     *             new split points (the march's rule); t = 1 a split at the best inner t and the
+     *             join: the collapse w -> x if the link condition allows it and no face inverts;
+     *   t_collapse: along an edge (a, b) with an end on the front, a slides to a + t (b - a), t
+     *             the best on [0, 1] of E over a's ring; t = 1 is the collapse a -> b if the link
+     *             condition allows it (else the best inner t); never moving or removing a vertex
+     *             of A, of a boundary between different region tags, or of the domain wall;
+     * until a round changes nothing or max_rounds. The link condition is main's
+     * substructure_link_condition() with the tracked edges read from the tags (edge_is_on_surface()
+     * under m_t_ops). The band adds its output tags to a face's tags; nothing is overwritten. 2D,
+     * one Out entry.
+     */
+    void t_ops_loop();
+    /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
+    /// (the loop decides before it calls them; the engine's invariants() refuses inversions).
+    bool m_t_ops = false;
+    /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
+    /// - `from`), exactly; the split writes the new vertex's id to new_vertex.
+    struct TSplitPlacement
+    {
+        size_t from = 0;
+        Rational fraction = Rational(0.5);
+        size_t new_vertex = size_t(-1);
+    };
+    TSplitPlacement m_t_split;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// hold_curves_and_points(), repulsion_smoothing() when asked for, marching_tris() and the
