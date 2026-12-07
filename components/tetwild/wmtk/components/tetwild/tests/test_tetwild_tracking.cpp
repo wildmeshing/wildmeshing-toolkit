@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -1060,12 +1061,11 @@ TEST_CASE("tetwild-tracking-vertex-named-points-keep-their-low-parts", "[tetwild
 
 namespace {
 
-void run_tetwild_volume_surfaces(const bool full_box)
+/// The coarse run's tets about 1e-17 of a regular tet thick: three orthogonal planes, one
+/// conforming arrangement, through them and back, exactly (VolumeMap::surfaces_to_output), in
+/// the cube [lo, hi]^3 for `cube` (lo, hi), else in the mesh's bounding box.
+void run_tetwild_volume_surfaces(const std::optional<std::pair<double, double>> cube)
 {
-    // The coarse run's tets about 1e-17 of a regular tet thick: three orthogonal planes, one
-    // conforming arrangement, through them and back, exactly (VolumeMap::surfaces_to_output).
-    // CI runs a local cube crossing the sphere surface so forward + backward finish fast on all
-    // runners; [.slow] runs the full bounding box.
     using namespace volume_surface_checks;
     nlohmann::json options = small_volume_run();
     options["input"] = "sphere";
@@ -1081,8 +1081,8 @@ void run_tetwild_volume_surfaces(const bool full_box)
         history::VolumeHistory::from_bytes(report.at("volume_history").get_binary()),
         judge_options());
     const MeshData& start = outputs.at("history_input");
-    const double lo = full_box ? start.V.minCoeff() : 0.4;
-    const double hi = full_box ? start.V.maxCoeff() : 0.8;
+    const double lo = cube ? cube->first : start.V.minCoeff();
+    const double hi = cube ? cube->second : start.V.maxCoeff();
     const double mid = (lo + hi) / 2, d = (hi - lo) / 8;
     const std::vector<Plane> planes = {{0, mid + 0.3 * d}, {1, mid - 0.2 * d}, {2, mid + 0.1 * d}};
     const auto in = planes_in_box(planes, lo, hi, true);
@@ -1106,12 +1106,20 @@ void run_tetwild_volume_surfaces(const bool full_box)
 
 TEST_CASE("tetwild-volume-surfaces-coarse", "[tetwild][tracking]" + release_only)
 {
-    run_tetwild_volume_surfaces(false);
+    // a small cube crossing the sphere's surface, through seven of the operations (some 6 s on
+    // one thread; every output vertex's further terms are checked, there and back)
+    run_tetwild_volume_surfaces(std::make_pair(0.51, 0.69));
+}
+
+TEST_CASE("tetwild-volume-surfaces-coarse-cube-slow", "[.slow]")
+{
+    // the cube the test above ran before (some 3 minutes on one thread)
+    run_tetwild_volume_surfaces(std::make_pair(0.4, 0.8));
 }
 
 TEST_CASE("tetwild-volume-surfaces-coarse-slow", "[.slow]")
 {
-    run_tetwild_volume_surfaces(true);
+    run_tetwild_volume_surfaces(std::nullopt);
 }
 
 TEST_CASE("tetwild-volume-round-trip-culprit", "[.tetwild-culprit]")
