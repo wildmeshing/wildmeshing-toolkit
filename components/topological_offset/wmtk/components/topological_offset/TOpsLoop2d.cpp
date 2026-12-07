@@ -92,13 +92,14 @@ void TopoOffsetTriMesh::t_ops_loop()
             2. / 3. * ((a - b).squaredNorm() + (b - c).squaredNorm() + (c - a).squaredNorm());
         return w_amips * std::sqrt(3.) / 4. * tr * q * q;
     };
-    // A face's part of E: its AMIPS term, and its band term if it is a band face.
-    const auto face_energy =
-        [&](const Vector2d& a, const Vector2d& b, const Vector2d& c, bool band) {
-            const double am = amips_term(a, b, c);
-            if (am >= MAX_ENERGY) return MAX_ENERGY;
-            return am + (band ? J(a, b, c) : 0.);
-        };
+    // A face's AMIPS (2 for an equilateral face); MAX_ENERGY flat or inverted in doubles, as
+    // get_quality() reads it.
+    const auto amips_q = [&](const Vector2d& a, const Vector2d& b, const Vector2d& c) {
+        const std::array<double, 6> T = {{a.x(), a.y(), b.x(), b.y(), c.x(), c.y()}};
+        const double q = wmtk::AMIPS2D_energy(T);
+        if (std::isinf(q) || std::isnan(q) || q < 2 - 1e-3) return MAX_ENERGY;
+        return q;
+    };
     // E's two terms over the mesh, for the log; a face flat in doubles is counted, not summed.
     const auto energy_parts = [&]() {
         double band = 0., amips = 0.;
@@ -192,6 +193,22 @@ void TopoOffsetTriMesh::t_ops_loop()
             groups);
         if (m_offset_params.debug_output) write_debug_frame(where);
     };
+
+    // Whether v is on S: on a face of S.
+    const auto onS = [&](const size_t v) {
+        for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+            if (m_face_extra[fid].label != 0) return true;
+        }
+        return false;
+    };
+    // Distance (experiment on v0.3, 12-07): the t_split at t = 1 takes a vertex into S only if it
+    // is inside the level set or on it, d <= delta + tol, tol the march's trace's
+    // (sphere_trace_tol()), main's rule (label growth's corner rule); a collapse may make a vertex
+    // part of the front only if it is on the level set, |d - delta| <= tol.
+    const double tol = sphere_trace_tol(delta);
+    const auto dist = [&](const size_t v) { return bx->distance(P(v)); };
+    const auto inside_or_on = [&](const size_t v) { return dist(v) <= delta + tol; };
+    const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - delta) <= tol; };
 
     // The vertices a collapse may not remove: A's, those on a boundary between different region
     // tags (the band's output tags aside), and the domain wall's.
@@ -439,6 +456,10 @@ void TopoOffsetTriMesh::t_ops_loop()
 
     report("tops_start", "");
     const int max_rounds = m_offset_params.max_rounds;
+    // Step 5's state across rounds (the engine's across iterations, as TriOptimizerMesh::optimize()
+    // starts it): the last round's max AMIPS and the rounds left before refining again.
+    double prev_max_q = std::numeric_limits<double>::infinity();
+    int refine_cooldown = m_params.stuck_refine_cooldown;
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- t_split, repair S: the simplicial embedding of S.
@@ -456,23 +477,19 @@ void TopoOffsetTriMesh::t_ops_loop()
         // ---- t_split, length splits: main's gate (split_edge_is_due(): length >= 4/3 l s, s the
         // mean of the ends' sizing scalars), at the midpoint, tags carried, no energy rule (main's
         // "split: no rule"). After the repair a midpoint split keeps S full.
+        // The engine's own pass (split_all_edges(), 12-07): longest edge first, the new edges
+        // queued again until no edge is due, a split waiting while a longer due edge of its
+        // triangles is still queued (never, serially), and step 5's forced splits (which it
+        // consumes). MEASURED before, with one pass over the edges in the mesh's order: in the
+        // small circle at stop_energy 10, A's worst AMIPS rose only at the length splits after each
+        // refinement, 2.3 -> 3.9 -> 6.9 -> 16.3 -> 31.2 (rounds 3, 5, 7, 10): a triangle's shorter
+        // edge split before its longest leaves thinner pieces.
         std::atomic<size_t> length_splits{0};
         {
-            std::vector<std::array<size_t, 2>> due;
-            for (const Tuple& e : get_edges()) {
-                if (split_edge_is_due(e))
-                    due.push_back({{e.vid(*this), e.switch_vertex(*this).vid(*this)}});
-            }
             m_edge_split_mode = EdgeSplitMode::Midpoint;
-            run_each("t_length_split", due, [&](const size_t u, const size_t v) {
-                if (!try_tuple_from_edge({{u, v}}).has_value()) return false;
-                std::vector<Tuple> made;
-                if (!split_edge(get_tuple_from_edge(simplex::Edge(u, v)), made)) {
-                    log_and_throw_error("length split: the split of edge ({}, {}) failed", u, v);
-                }
-                ++length_splits;
-                return true;
-            });
+            const size_t before = get_vertices().size();
+            split_all_edges();
+            length_splits = get_vertices().size() - before;
             relabel();
         }
         report(
@@ -482,45 +499,40 @@ void TopoOffsetTriMesh::t_ops_loop()
         // ---- t_split, split (v0.3, 12-06): one operation per edge (u, x) with u on S and x off
         // it, taken in turn on the mesh as the ones before left it. The options:
         //   t < 1: the split of (u, x) at w = u + t (x - u); the band takes each face (u, f, w)
-        //          whose edge (u, f) is on the front; t is E's best on (0, 1) (best_cut());
+        //          whose edge (u, f) is on the front; t where d = delta on the edge (trace_t());
         //   t = 1: x joins whole: the band takes each face (x, a, b) of x whose edge (a, b) is on
         //          the front;
-        // x joins whole if that lowers E more than the best t < 1 on every edge from x to S (one
-        // comparison per vertex, whichever of its edges comes first); else each such edge is split
-        // at its best t where that lowers E. Both are made of one step, the split of an edge
-        // (s, x), s on S, after which the band takes each face (s, f, w) with (s, f) on the front:
-        // each joins S along (s, f), or (s, f) and (s, w), its third corner new, so S's topology
-        // holds (12-06). The collapse w -> s gives back the mesh and labels as they were (it
-        // removes exactly the faces taken), so the step stands only if the link condition allows
-        // that collapse (the t = 0 end; it refuses an s leaving the front while on a boundary the
-        // front may not leave). x joins whole by that step on each edge (s, x), s on S, then the
-        // collapses of the split points into x, each where the link condition allows it (the t = 1
-        // end), retried until none is allowed; all or nothing: a step that takes no face or is
-        // refused, or a split point kept out of x, undoes the join. One link condition at both
-        // ends. In part (the first version of the whole join, delta 0.6), x joined one of two arcs
-        // of its S neighbours (a notch's mouth before its inside) and kept edges off S with both
-        // ends on S to the other: slits of outside faces from A's notches to the front, the
-        // repair's additions 2 -> 202 over 10 rounds. All or nothing, S stays full. Whole, not the
-        // faces at (u, x) alone: those left x joined to its other S neighbours across edges off S,
-        // faces off S with every corner on S that no operation reaches, which the repair split and
-        // the next joins left again, 1.65 per join (v0.3 first run, delta 0.6: the band in 4
-        // pieces after round 1, A's notches left out; the repair's additions 2 -> 14062 over 15
-        // rounds). The split goes at its best t, where E is read and where w stays (no vertex
-        // moves in v0.3). In v0.2 the best t sat at t ~ 0.98, a sliver beyond it: E fell all the
-        // way to t = 1 where x lay inside the target, and x joined later by a collapse of its own;
+        // x joins whole if it is inside the level set or on it (inside_or_on(), by distance,
+        // 12-07); else each edge from S to x that crosses the level set is split where d = delta.
+        // Both are made of one step, the split of an edge (s, x), s on S, after which the band
+        // takes each face (s, f, w) with (s, f) on the front: each joins S along (s, f), or (s, f)
+        // and (s, w), its third corner new, so S's topology holds (12-06). The collapse w -> s
+        // gives back the mesh and labels as they were (it removes exactly the faces taken), so the
+        // step stands only if the link condition allows that collapse (the t = 0 end; it refuses an
+        // s leaving the front while on a boundary the front may not leave). x joins whole by that
+        // step on each edge (s, x), s on S, then the collapses of the split points into x, each
+        // where the link condition allows it (the t = 1 end), retried until none is allowed; all or
+        // nothing: a step that takes no face or is refused, or a split point kept out of x, undoes
+        // the join. One link condition at both ends. In part (the first version of the whole join,
+        // delta 0.6), x joined one of two arcs of its S neighbours (a notch's mouth before its
+        // inside) and kept edges off S with both ends on S to the other: slits of outside faces
+        // from A's notches to the front, the repair's additions 2 -> 202 over 10 rounds. All or
+        // nothing, S stays full. Whole, not the faces at (u, x) alone: those left x joined to its
+        // other S neighbours across edges off S, faces off S with every corner on S that no
+        // operation reaches, which the repair split and the next joins left again, 1.65 per join
+        // (v0.3 first run, delta 0.6: the band in 4 pieces after round 1, A's notches left out; the
+        // repair's additions 2 -> 14062 over 15 rounds). The split goes at its best t, where E is
+        // read and where w stays (no vertex moves in v0.3). In v0.2 the best t sat at t ~ 0.98, a
+        // sliver beyond it: E fell all the way to t = 1 where x lay inside the target, and x joined
+        // later by a collapse of its own;
         // here that is the whole join. Deciding between t = 1/2 and t = 1 alone (v0.3 at first)
         // joined a vertex at d = 0.78 (delta 0.6) from an edge whose t = 1 beat t = 1/2 though its
         // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
         std::atomic<size_t> candidates{0}, lowered{0}, splits{0}, joins{0}, refused_s{0},
-            refused_join{0}, refused_split{0}, refused_into_x{0};
+            refused_join{0}, refused_split{0}, refused_into_x{0}, refused_shape{0}, by_end_state{0},
+            by_chain{0}, released{0}, refused_release{0};
         size_t join_passes = 0;
         {
-            const auto onS = [&](const size_t v) {
-                for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                    if (m_face_extra[fid].label != 0) return true;
-                }
-                return false;
-            };
             // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
             const auto on_front = [&](const size_t fid, const size_t p, const size_t q) {
                 for (const size_t g : get_one_ring_fids_for_vertex(p)) {
@@ -585,7 +597,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             // else every step is undone and x's faces get back their labels and tags. Either way
             // the faces at x end as they began, by their corners (each split is undone by a
             // collapse, into x or back into its s): a join only relabels them.
-            const auto join_whole = [&](const size_t x) {
+            const auto join_chain = [&](const size_t x) {
                 const auto corners = [&](const size_t fid) {
                     const auto vs = oriented_tri_vids(fid);
                     std::array<size_t, 3> k = {{vs[0], vs[1], vs[2]}};
@@ -600,10 +612,71 @@ void TopoOffsetTriMesh::t_ops_loop()
                         if (v != x && onS(v)) nbrs.insert(v);
                     }
                 }
+                // The split order, as 3D (TOpsLoop3d.cpp says why): the collapses take the split
+                // points newest first, and each passes the link condition only while the edges
+                // joined through x so far -- the edges of F (the front edges opposite x) with an
+                // end among the neighbours collapsed so far -- form an arc. So the neighbours are
+                // taken lowest id first among those that keep that part an arc, and split in the
+                // reverse order; F decides only the order, the link condition still decides the
+                // join. If none keeps it an arc, the rest go in id order, as before.
+                std::vector<std::array<size_t, 2>> F;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    std::array<size_t, 2> f{};
+                    size_t k = 0;
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v != x) f[k++] = v;
+                    }
+                    if (!on_front(fid, f[0], f[1])) continue;
+                    std::sort(f.begin(), f.end());
+                    F.push_back(f);
+                }
+                const auto part_is_arc = [&](const std::set<size_t>& chosen) {
+                    std::vector<size_t> U;
+                    for (size_t i = 0; i < F.size(); ++i) {
+                        if (chosen.count(F[i][0]) || chosen.count(F[i][1])) U.push_back(i);
+                    }
+                    if (U.empty()) return true;
+                    std::map<size_t, size_t> root; // vertex -> vertex
+                    const std::function<size_t(size_t)> find = [&](const size_t v) {
+                        const auto it = root.find(v);
+                        if (it == root.end() || it->second == v) return v;
+                        return it->second = find(it->second);
+                    };
+                    for (const size_t i : U) {
+                        root.emplace(F[i][0], F[i][0]);
+                        root.emplace(F[i][1], F[i][1]);
+                        root[find(F[i][0])] = find(F[i][1]);
+                    }
+                    size_t pieces = 0;
+                    for (const auto& [v, r] : root) pieces += find(v) == v;
+                    return pieces == 1 && root.size() == U.size() + 1;
+                };
+                std::vector<size_t> order;
+                {
+                    std::set<size_t> left = nbrs, chosen;
+                    while (!left.empty()) {
+                        size_t pick = size_t(-1);
+                        for (const size_t v : left) {
+                            chosen.insert(v);
+                            if (part_is_arc(chosen)) {
+                                pick = v;
+                                break;
+                            }
+                            chosen.erase(v);
+                        }
+                        if (pick == size_t(-1)) {
+                            order.insert(order.end(), left.begin(), left.end());
+                            break;
+                        }
+                        order.push_back(pick);
+                        left.erase(pick);
+                    }
+                }
                 m_t_ops_join.local() = 1;
                 std::vector<std::array<size_t, 2>> pts; // (w, s)
                 bool whole = true;
-                for (const size_t s : nbrs) {
+                for (auto it = order.rbegin(); it != order.rend(); ++it) {
+                    const size_t s = *it;
                     const size_t w = split_take(s, x, 0.5); // where w goes cannot matter
                     if (w == size_t(-1)) {
                         whole = false;
@@ -614,7 +687,12 @@ void TopoOffsetTriMesh::t_ops_loop()
                 if (whole) {
                     for (bool progress = true; progress;) {
                         progress = false;
-                        for (size_t k = 0; k < pts.size(); ++k) {
+                        // Last split first: the collapse of the newest split point into x undoes
+                        // its split exactly, so the mesh's own link condition holds and only the
+                        // tracked structures decide; an earlier point first can fail the mesh's
+                        // (MEASURED, 3D sphere overlay r10 cube, round 1: 14 of 15 joins kept out
+                        // of x were refused by the mesh alone, with 3-5 of 6-12 points left).
+                        for (size_t k = pts.size(); k-- > 0;) {
                             if (!link_ok(edge_from(pts[k][0], x))) continue;
                             collapse(pts[k][0], x);
                             pts.erase(pts.begin() + k);
@@ -629,7 +707,9 @@ void TopoOffsetTriMesh::t_ops_loop()
                 } else {
                     ++refused_split;
                 }
-                for (const auto& [w, s] : pts) collapse(w, s);
+                for (auto it = pts.rbegin(); it != pts.rend(); ++it) {
+                    collapse((*it)[0], (*it)[1]); // last split first, as above
+                }
                 m_t_ops_join.local() = 0;
                 if (!whole) {
                     for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
@@ -644,135 +724,218 @@ void TopoOffsetTriMesh::t_ops_loop()
                 return whole;
             };
 
-            // E's best cut of the edge (u, x): w = u + t (x - u), t in (0, 1), the band taking each
-            // (u, f, w) with (u, f) on the front; dE, E's change over the faces at the edge. On a
-            // grid of kGrid steps, then a golden-section search between the neighbours of the best
-            // grid point (dE grows without bound as a sub-face flattens near either end). takes
-            // false: the band can take no face there.
-            struct Cut
-            {
-                bool takes = false;
-                double t = 0.5, dE = MAX_ENERGY;
-            };
-            constexpr int kGrid = 64, kGolden = 40;
-            constexpr double kTol = 1e-12;
-            const auto best_cut = [&](const size_t u, const size_t x) {
-                Cut c;
-                struct Face
-                {
-                    std::array<Vector2d, 3> p;
-                    int iu = 0, ix = 0;
-                    bool take = false;
+            const auto join_whole = [&](const size_t x) {
+                std::set<size_t> nbrs;
+                std::vector<size_t> take;
+                std::vector<std::array<size_t, 2>> F;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    std::array<size_t, 2> f{};
+                    size_t k = 0;
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v == x) continue;
+                        f[k++] = v;
+                        if (onS(v)) nbrs.insert(v);
+                    }
+                    if (!on_front(fid, f[0], f[1])) continue;
+                    F.push_back(f);
+                    take.push_back(fid);
+                }
+                // One arc: F's edges lie on x's link, a cycle, so connected with one vertex more
+                // than edges is a path.
+                std::map<size_t, size_t> root;
+                const std::function<size_t(size_t)> find = [&](const size_t v) {
+                    const auto it = root.find(v);
+                    if (it == root.end() || it->second == v) return v;
+                    return it->second = find(it->second);
                 };
-                std::vector<Face> fs;
-                double e0 = 0.;
+                for (const auto& f : F) {
+                    root.emplace(f[0], f[0]);
+                    root.emplace(f[1], f[1]);
+                    root[find(f[0])] = find(f[1]);
+                }
+                size_t pieces = 0;
+                for (const auto& [v, r] : root) pieces += find(v) == v;
+                bool ok = !F.empty() && pieces == 1 && root.size() == F.size() + 1;
+                for (const size_t v : nbrs) ok = ok && root.count(v) > 0;
+                std::set<int64_t> reg = boundary_tags_at(x);
+                for (size_t i = 0; i < take.size(); ++i) {
+                    const size_t fid = take[i], p = F[i][0], q = F[i][1];
+                    for (const size_t g : get_one_ring_fids_for_vertex(p)) {
+                        if (g == fid) continue;
+                        const auto ws = oriented_tri_vids(g);
+                        if (std::find(ws.begin(), ws.end(), q) == ws.end()) continue;
+                        const CellTag t1 = t_ops_tags(fid), t2 = t_ops_tags(g);
+                        for (const int64_t id : t1) {
+                            if (id != 0 && !t2.count(id)) reg.insert(id);
+                        }
+                        for (const int64_t id : t2) {
+                            if (id != 0 && !t1.count(id)) reg.insert(id);
+                        }
+                    }
+                }
+                reg.erase(m_t_ops_S_id);
+                // The switch, the link condition's own: the end state decides only where every
+                // region the join touches (at x or along F) may touch S and x is off the domain
+                // wall, where the link condition reads one tag's boundary at a time, every other
+                // tag's unchanged by the relabel. Elsewhere the step chain, whose link condition
+                // reads every boundary at once. MEASURED (12-07), the end state everywhere:
+                // dd_regions (the front crosses held tag_1 at two points from the start) E -0.433
+                // against the chain's -0.481, the crossings kept from moving outward; scene
+                // delta 1.5, S reached the domain wall and the outside region lost its hole.
+                bool per_tag = true;
+                for (const Tuple& ed : get_one_ring_edges_for_vertex(x)) {
+                    if (!ed.switch_face(*this)) per_tag = false;
+                }
+                for (const int64_t id : reg) {
+                    if (!allowed_contact.count(
+                            {{std::min(m_t_ops_S_id, id), std::max(m_t_ops_S_id, id)}}))
+                        per_tag = false;
+                }
+                if (!per_tag) {
+                    ++by_chain;
+                    return join_chain(x);
+                }
+                ++by_end_state;
+                if (!ok) {
+                    ++refused_shape;
+                    return false;
+                }
+                for (const size_t fid : take) add_band(fid);
+                return true;
+            };
+
+            // Distance-decided splits (experiment on v0.3, 12-07, not in the chain): x enters S at
+            // t = 1 iff it is inside the level set or on it, d(x) <= delta + tol; an edge (u, x) is
+            // split at 0 < t < 1 iff u is more than tol inside and x more than tol beyond, at the
+            // point where the march's sphere trace from u stops. Main's rule and tolerance (label
+            // growth's corner rule and growth_splits(); tol = sphere_trace_tol(delta)). E no longer
+            // decides a split; it still guards the length collapses.
+            // The split point of (u, x), as a fraction of the edge from u; 0 if it has none.
+            const auto trace_t = [&](const size_t u, const size_t x) {
+                if (!(delta - dist(u) > tol) || !(dist(x) - delta > tol)) return 0.;
+                Vector2d p;
+                size_t steps = 0;
+                Rational fraction;
+                if (!sphere_trace_on_edge(
+                        [&](const Vector2d& q) { return bx->distance(q); },
+                        delta,
+                        P(u),
+                        P(x),
+                        p,
+                        steps,
+                        fraction))
+                    return 0.;
+                const double t = (p - P(u)).norm() / (P(x) - P(u)).norm();
+                return t > 0. && t < 1. ? t : 0.;
+            };
+            // Whether the band can take a face at (u, x): a face (u, x, o) with (u, o) on the
+            // front.
+            const auto takes = [&](const size_t u, const size_t x) {
                 for (const size_t fid : get_one_ring_fids_for_vertex(u)) {
                     const auto vs = oriented_tri_vids(fid);
                     if (std::find(vs.begin(), vs.end(), x) == vs.end()) continue;
-                    Face f;
-                    size_t o = 0;
-                    for (int j = 0; j < 3; ++j) {
-                        f.p[j] = P(vs[j]);
-                        if (vs[j] == u) {
-                            f.iu = j;
-                        } else if (vs[j] == x) {
-                            f.ix = j;
-                        } else {
-                            o = vs[j];
-                        }
-                    }
-                    f.take = on_front(fid, u, o);
-                    c.takes = c.takes || f.take;
-                    e0 += face_energy(f.p[0], f.p[1], f.p[2], false);
-                    fs.push_back(f);
-                }
-                if (!c.takes || e0 >= MAX_ENERGY) {
-                    c.takes = false;
-                    return c;
-                }
-                const Vector2d pu = P(u), d = P(x) - P(u);
-                const auto phi = [&](const double t) {
-                    const Vector2d w = pu + t * d;
-                    double e = 0.;
-                    for (const Face& f : fs) {
-                        std::array<Vector2d, 3> a = f.p, b = f.p;
-                        a[f.ix] = w;
-                        b[f.iu] = w;
-                        const double ea = face_energy(a[0], a[1], a[2], f.take);
-                        const double eb = face_energy(b[0], b[1], b[2], false);
-                        if (ea >= MAX_ENERGY || eb >= MAX_ENERGY) return MAX_ENERGY;
-                        e += ea + eb;
-                    }
-                    return e - e0;
-                };
-                int ii = 1;
-                c.dE = phi(1. / kGrid);
-                for (int i = 2; i < kGrid; ++i) {
-                    const double v = phi(double(i) / kGrid);
-                    if (v < c.dE) {
-                        c.dE = v;
-                        ii = i;
+                    for (const size_t o : vs) {
+                        if (o != u && o != x && on_front(fid, u, o)) return true;
                     }
                 }
-                c.t = double(ii) / kGrid;
-                if (c.dE < MAX_ENERGY) {
-                    double lo = double(ii - 1) / kGrid, hi = double(ii + 1) / kGrid;
-                    const double gr = 0.5 * (std::sqrt(5.) - 1.);
-                    double p1 = hi - gr * (hi - lo), p2 = lo + gr * (hi - lo);
-                    double f1 = phi(p1), f2 = phi(p2);
-                    for (int it = 0; it < kGolden; ++it) {
-                        if (f1 < f2) {
-                            hi = p2;
-                            p2 = p1;
-                            f2 = f1;
-                            p1 = hi - gr * (hi - lo);
-                            f1 = phi(p1);
-                        } else {
-                            lo = p1;
-                            p1 = p2;
-                            f1 = f2;
-                            p2 = lo + gr * (hi - lo);
-                            f2 = phi(p2);
-                        }
-                    }
-                    const double tm = 0.5 * (lo + hi), fm = phi(tm);
-                    if (fm < c.dE) {
-                        c.t = tm;
-                        c.dE = fm;
-                    }
-                }
-                return c;
+                return false;
             };
-            // E's change when x joins whole: each face (x, a, b) with (a, b) on the front joins.
-            const auto whole_dE = [&](const size_t x) {
-                double dE = 0.;
+
+            // Release (12-07): x leaves S, the inverse of x's t = 1. Only step 2 can put a vertex
+            // of S past the level set (a length split's midpoint of a front edge whose chord runs
+            // past it; the repair's points are off S, the splits' on the level set, t = 1 takes
+            // only vertices inside or within tol, collapses move no vertex); step 3 only adds to S.
+            // So x, on the front, off A, more than tol past the level set, leaves S: its band faces
+            // leave the band, and x's t = 1 back (join_whole(): its end state or the step chain)
+            // must give exactly those faces back, so S keeps its topology and stays full. A
+            // released x lies more than tol past the level set and never re-enters (t = 1 takes
+            // only x inside or within tol); the splits that follow put the front where d = delta.
+            // MEASURED (delta 0.6, trace tolerance 0.0001%, round 3): the midpoint of front edge
+            // 260-263 (both ends on the level set) landed 1.96% past it, and stayed for 12 rounds.
+            const auto remove_band = [&](const size_t fid) {
+                m_face_extra[fid].label = 0;
+                CellTag t = m_face_attribute[fid].tags;
+                for (const int64_t id : out_ids) t.erase(id);
+                if (has_body(t)) {
+                    t.erase(0);
+                } else {
+                    t.insert(0);
+                }
+                m_face_attribute[fid].tags = t;
+            };
+            const auto release_wins = [&](const size_t x) {
+                bool in = false, off = false;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    const int l = m_face_extra[fid].label;
+                    if (l == 1) return false;
+                    (l == 0 ? off : in) = true;
+                }
+                return in && off && dist(x) - delta > tol;
+            };
+            const auto release = [&](const size_t x) {
+                const auto corners = [&](const size_t fid) {
                     const auto vs = oriented_tri_vids(fid);
-                    std::array<size_t, 2> ab;
-                    int k = 0;
-                    for (const size_t v : vs) {
-                        if (v != x) ab[k++] = v;
-                    }
-                    if (!on_front(fid, ab[0], ab[1])) continue;
-                    dE += face_energy(P(vs[0]), P(vs[1]), P(vs[2]), true) -
-                          face_energy(P(vs[0]), P(vs[1]), P(vs[2]), false);
-                }
-                return dE;
-            };
-            // Whether x should join whole: that lowers E, and more than the best cut of every edge
-            // from x to S where the band can take a face.
-            const auto join_wins = [&](const size_t x) {
-                const double dw = whole_dE(x);
-                if (!(dw < -kTol)) return false;
-                std::set<size_t> seen;
+                    std::array<size_t, 3> k = {{vs[0], vs[1], vs[2]}};
+                    std::sort(k.begin(), k.end());
+                    return k;
+                };
+                std::map<std::array<size_t, 3>, std::pair<int, CellTag>> was;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
-                    for (const size_t v : oriented_tri_vids(fid)) {
-                        if (v == x || !seen.insert(v).second || !onS(v)) continue;
-                        const Cut c = best_cut(v, x);
-                        if (c.takes && !(dw < c.dE)) return false;
-                    }
+                    was[corners(fid)] = {m_face_extra[fid].label, m_face_attribute[fid].tags};
+                    if (m_face_extra[fid].label == 2) remove_band(fid);
                 }
-                return true;
+                bool back = join_whole(x);
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    const auto it = was.find(corners(fid));
+                    if (it == was.end()) {
+                        log_and_throw_error("t_release: the t = 1 back of {} left a new face", x);
+                    }
+                    back = back && m_face_extra[fid].label == it->second.first;
+                }
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    const auto& [label, tags] = was.at(corners(fid));
+                    m_face_extra[fid].label = label;
+                    m_face_attribute[fid].tags = tags;
+                    if (back && label == 2) remove_band(fid);
+                }
+                return back;
+            };
+            // One pass of releases over S's front vertices that pass the test, each once, as the
+            // mesh is at its start (the test is asked again when its turn comes). run_each() keys
+            // an entry by its edge, either way round: each x is listed with an edge no other entry
+            // has, else the second entry of a shared edge was never tried. MEASURED (delta 0.6,
+            // round 3): the old list paired both ends of an edge with each other, and vertex
+            // 285, 1.96% past the level set, was the end left out, every round.
+            const auto release_pass = [&]() {
+                std::vector<std::array<size_t, 2>> cand;
+                std::set<uint64_t> keys;
+                for (const Tuple& v : get_vertices()) {
+                    const size_t x = v.vid(*this);
+                    if (!release_wins(x)) continue;
+                    size_t pick = size_t(-1), first = size_t(-1);
+                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                        for (const size_t y : oriented_tri_vids(fid)) {
+                            if (y == x) continue;
+                            if (first == size_t(-1)) first = y;
+                            if (pick == size_t(-1) && !keys.count(wmtk::edge_queue_key(x, y)))
+                                pick = y;
+                        }
+                    }
+                    if (pick == size_t(-1)) pick = first; // every edge taken: tried in a later pass
+                    keys.insert(wmtk::edge_queue_key(x, pick));
+                    cand.push_back({{x, pick}});
+                }
+                const size_t before = released.load();
+                run_each("t_release", cand, [&](const size_t x, const size_t) {
+                    if (!tuple_from_vertex(x).is_valid(*this) || !release_wins(x)) return false;
+                    if (release(x)) {
+                        ++released;
+                    } else {
+                        ++refused_release;
+                    }
+                    return true; // split and collapsed either way
+                });
+                return released.load() - before;
             };
 
             // One pass over the edges (u, x) with u on S and x off it, as the mesh is at its
@@ -798,7 +961,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     if (!try_tuple_from_edge({{u, x}}).has_value()) return false;
                     if (!onS(u) || onS(x)) return false;
                     bool changed = false;
-                    if (!refused_x[x] && join_wins(x)) {
+                    if (!refused_x[x] && inside_or_on(x)) {
                         if (join_whole(x)) {
                             ++joined;
                             return true;
@@ -808,44 +971,58 @@ void TopoOffsetTriMesh::t_ops_loop()
                         if (split) ++refused_join;
                     }
                     if (!split) return changed;
-                    const Cut c = best_cut(u, x);
-                    if (!c.takes) return changed;
+                    if (!takes(u, x)) return changed;
                     ++candidates;
-                    if (!(c.dE < -kTol)) return changed;
+                    const double t = trace_t(u, x);
+                    if (!(t > 0.)) return changed;
                     ++lowered;
-                    if (split_take(u, x, c.t) != size_t(-1)) ++splits;
+                    if (split_take(u, x, t) != size_t(-1)) ++splits;
                     return true;
                 });
                 return joined.load();
             };
-            // Joins first, pass after pass until one makes none, then one pass with the splits. A
-            // join changes no connection and adds faces to S, so this ends. In one pass an edge
-            // whose turn came before its neighbours joined was passed over (no front edge at u
-            // yet), and its x waited a round: round 1 left 4 of A's vertices on the front (delta
-            // 0.6, 12-06).
+            // Step 3, one loop of one pass (12-07): releases (above), then over every edge from S
+            // to x, t = 1 if x may enter, else 0 < t < 1 where the edge crosses the level set;
+            // again until a pass keeps neither a t = 1 nor a split. Ends: a t = 1 adds a vertex to
+            // S, and a kept split replaces a crossing edge by two that do not cross (its point is
+            // on the level set) with no crossing edge from it. Before: passes of t = 1 alone in
+            // between (v0.3's), first until none, then one each time round.
             m_edge_split_mode = EdgeSplitMode::TSplit;
-            for (size_t made = 1; made > 0; ++join_passes) {
-                made = pass(false);
-                joins += made;
-                if (made > 0) {
+            refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
+            for (size_t kept = 1; kept > 0;) {
+                const size_t r = release_pass(); // the inverse case first, its edges split next
+                const size_t before = splits.load();
+                const size_t j = pass(true);
+                joins += j;
+                ++join_passes;
+                kept = r + j + (splits.load() - before);
+                if (kept > 0) {
                     report(
-                        fmt::format("tops_r{}_3_split_joins{}", round, join_passes + 1),
-                        fmt::format("{} joins (x whole)", made));
+                        fmt::format("tops_r{}_3_split_pass{}", round, join_passes),
+                        fmt::format(
+                            "{} releases, {} joins (x whole), {} splits",
+                            r,
+                            j,
+                            splits.load() - before));
                 }
             }
-            refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
-            joins += pass(true);
             m_edge_split_mode = EdgeSplitMode::Midpoint;
         }
         report(
             fmt::format("tops_r{}_3_split", round),
             fmt::format(
-                "{} join passes; then {} edges where the band can take a face, {} where a cut "
-                "lowers E: {} splits; {} joins (x whole) in all; {} splits refused at s by the "
+                "{} releases, {} refused; {} join passes; then {} edges where the band can take a "
+                "face, {} with u more "
+                "than tol inside and x more than tol beyond: {} splits; {} joins (x whole) in all; "
+                "{} splits refused at s by the "
                 "link "
                 "condition; {} joins undone: {} "
                 "for a split that took no face or was refused, {} for a split point the link "
-                "condition kept out of x",
+                "condition kept out of x; t = 1 decided (all passes): {} by the end state, {} of "
+                "them refused for F not one arc or a neighbour of x on S off it; {} by the step "
+                "chain",
+                released.load(),
+                refused_release.load(),
                 join_passes,
                 candidates.load(),
                 lowered.load(),
@@ -854,13 +1031,17 @@ void TopoOffsetTriMesh::t_ops_loop()
                 refused_s.load(),
                 refused_join.load(),
                 refused_split.load(),
-                refused_into_x.load()));
+                refused_into_x.load(),
+                by_end_state.load(),
+                refused_shape.load(),
+                by_chain.load()));
 
-        // ---- t_collapse, length collapses: main's gate (length < 4/5 l s) and rule (E over the
-        // faces the collapse changes may not rise, a tie passes), shortest first; a -> b keeps b's
+        // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
+        // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),
+        // shortest first; a -> b keeps b's
         // place, never removing a frozen a; S kept full (keeps_full()), the link condition and no
         // inversion (invariants()).
-        std::atomic<size_t> length_collapses{0}, refused_full{0};
+        std::atomic<size_t> length_collapses{0}, refused_full{0}, refused_quality{0};
         {
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
             for (const Tuple& e : get_edges()) {
@@ -882,20 +1063,53 @@ void TopoOffsetTriMesh::t_ops_loop()
                     const auto e_opt = try_tuple_from_edge({{a, b}});
                     if (!e_opt.has_value()) return false;
                     if (frozen(a)) continue;
-                    double before = 0., after = 0.;
-                    bool bad = false;
+                    // b keeps its place: a collapse that makes b part of the front (b has a face of
+                    // S and one off S after it, and did not before) needs b on the level set
+                    // (12-07). MEASURED (delta 1.0, round 1): a split point on the level set
+                    // collapsed into a vertex off S 1.49% past it, keeping that place; the front
+                    // stayed there 14 rounds. The same holds for a b of S inside, which would sink
+                    // the front.
+                    {
+                        bool in_before = false, out_before = false, in_after = false,
+                             out_after = false;
+                        for (const size_t fid : get_one_ring_fids_for_vertex(b)) {
+                            const bool s_face = m_face_extra[fid].label != 0;
+                            (s_face ? in_before : out_before) = true;
+                            const auto vs = oriented_tri_vids(fid);
+                            if (std::find(vs.begin(), vs.end(), a) != vs.end()) continue;
+                            (s_face ? in_after : out_after) = true;
+                        }
+                        for (const size_t fid : get_one_ring_fids_for_vertex(a)) {
+                            const auto vs = oriented_tri_vids(fid);
+                            if (std::find(vs.begin(), vs.end(), b) != vs.end()) continue;
+                            (m_face_extra[fid].label != 0 ? in_after : out_after) = true;
+                        }
+                        const bool front_before = in_before && out_before,
+                                   front_after = in_after && out_after;
+                        if (front_after && !front_before && !on_level_set(b)) continue;
+                    }
+                    // E-free (12-07): the worst AMIPS of the faces the collapse makes may not
+                    // exceed the worst of the faces at a it replaces or removes (a face flat or
+                    // inverted after it refuses it). Stricter than the engine's rule
+                    // (collapse_quality_allowed()), which also admits any face under stop_energy.
+                    // MEASURED with the engine's (12-07, 21 2D cases at stop_energy 20, 10, 5):
+                    // about twice the collapses, and 8 cases more not converged at stop_energy 5
+                    // without swaps, 3 more with them.
+                    double worst_before = 0., worst_after = 0.;
                     for (const size_t fid : get_one_ring_fids_for_vertex(a)) {
                         const auto vs = oriented_tri_vids(fid);
-                        const bool band = m_face_extra[fid].label == 2;
-                        before += face_energy(P(vs[0]), P(vs[1]), P(vs[2]), band);
+                        worst_before =
+                            std::max(worst_before, amips_q(P(vs[0]), P(vs[1]), P(vs[2])));
                         if (std::find(vs.begin(), vs.end(), b) != vs.end()) continue;
                         std::array<Vector2d, 3> p;
                         for (int j = 0; j < 3; ++j) p[j] = P(vs[j] == a ? b : vs[j]);
-                        const double fe = face_energy(p[0], p[1], p[2], band);
-                        if (fe >= MAX_ENERGY) bad = true;
-                        after += fe;
+                        worst_after = std::max(worst_after, amips_q(p[0], p[1], p[2]));
                     }
-                    if (bad || after > before) continue;
+                    if (worst_after >= MAX_ENERGY) continue;
+                    if (worst_after > worst_before) {
+                        ++refused_quality;
+                        continue;
+                    }
                     if (!keeps_full(a, b)) {
                         ++refused_full;
                         continue;
@@ -915,12 +1129,107 @@ void TopoOffsetTriMesh::t_ops_loop()
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
             fmt::format(
-                "{} collapses, {} refused for breaking S's fullness",
+                "{} collapses, {} refused for breaking S's fullness, {} for the worst AMIPS rising",
                 length_collapses.load(),
-                refused_full.load()));
+                refused_full.load(),
+                refused_quality.load()));
 
-        if (repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
-            length_collapses == 0) {
+        // ---- swaps, the engine's (12-07): swap_all_edges(), longest edge first, under TriWild's
+        // rules (m_op_rules), which turn the offset's E rule off and the engine's AMIPS rule on
+        // (swap_quality_allowed(): the worst AMIPS of the two new faces strictly below that of the
+        // two old ones). Nothing else reads m_op_rules in the loop: its collapses return before the
+        // hooks that do, and it does not smooth. A tracked edge is never swapped (the base's
+        // swap_edge_before()), and in the loop an edge is tracked where its faces' tags differ
+        // with S's as one (edge_is_on_surface()): the front, the region boundaries. The engine's
+        // rule reads the stored face quality, which the loop's other operations do not keep.
+        size_t swaps = 0;
+        {
+            for (const Tuple& f : get_faces()) {
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            }
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TriWild;
+            swaps = swap_all_edges();
+            m_op_rules = saved_rules;
+        }
+        report(fmt::format("tops_r{}_5_swap", round), fmt::format("{} swaps", swaps));
+
+        // ---- quality refinement, the engine's (12-07): TriOptimizerMesh::optimize()'s stuck
+        // refinement, a round of this loop for one of the engine's iterations, through the
+        // engine's own functions. When the max AMIPS (optimization_quality_stats()) is above
+        // stop_energy (optimization_stop_metric()) and stalled (optimization_stalled()) and the
+        // cooldown is over, refine_sizing_around_worst() lowers the sizing around the worst faces
+        // and queues each one's longest edge for the next round's length splits. The loop stops
+        // on a round that ends with every front vertex within tol of the level set and the max
+        // AMIPS under stop_energy. Fidelity stays the operations' (by construction); this acts on
+        // quality alone.
+        bool converged = false, refined_now = false;
+        {
+            // The stored face quality (m_face_attribute[].m_quality), which those functions read,
+            // set here: in the loop the offset's split and collapse hooks return before the
+            // engine's, which keep it in the optimization. MEASURED with it set once before the
+            // first round: up to 3952 faces stale by round 15 (disks), the read max AMIPS 2.26
+            // against 72.0 (small circle, round 1), and the loop stopped there as converged.
+            for (const Tuple& f : get_faces()) {
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            }
+            const double max_q = std::get<0>(optimization_quality_stats());
+            size_t n_front = 0, n_off = 0;
+            double worst = 0.;
+            for (const Tuple& v : get_vertices()) {
+                const size_t x = v.vid(*this);
+                bool in = false, out = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    (m_face_extra[fid].label != 0 ? in : out) = true;
+                }
+                if (!(in && out)) continue;
+                ++n_front;
+                const double e = std::abs(dist(x) - delta);
+                worst = std::max(worst, e / delta);
+                if (e > tol) ++n_off;
+            }
+            const double stop = optimization_stop_metric();
+            converged = n_off == 0 && max_q < stop;
+            size_t refined = 0;
+            bool refine = false;
+            if (!converged) {
+                if (refine_cooldown > 0) {
+                    --refine_cooldown;
+                } else if (round > 1 && max_q > stop && optimization_stalled(prev_max_q, max_q)) {
+                    refine = true;
+                    refined = refine_sizing_around_worst(max_q);
+                    refine_cooldown = m_params.stuck_refine_cooldown;
+                    refined_now = refined > 0 || !m_force_split_edges.empty();
+                }
+            }
+            logger().info(
+                "\t[t_ops] round {} quality: max AMIPS {:.6g} (stop_energy {:.6g}); front vertices "
+                "{}, off the level set by more than tol {} (worst {:.3g} delta){}{}",
+                round,
+                max_q,
+                stop,
+                n_front,
+                n_off,
+                worst,
+                converged ? "; converged" : "",
+                refine ? fmt::format(
+                             "; refined: {} vertices' sizing lowered, {} edges to "
+                             "force-split",
+                             refined,
+                             m_force_split_edges.size())
+                       : std::string());
+            prev_max_q = max_q;
+        }
+        if (converged) {
+            consolidate_mesh();
+            break;
+        }
+
+        // A round that refined changed the sizing (or queued forced splits): the next round's
+        // length splits act on it. MEASURED (small circle, stop_energy 20): round 2 refined,
+        // changed nothing else, and the loop stopped there, max AMIPS still 72.
+        if (!refined_now && repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
+            length_collapses == 0 && swaps == 0) {
             logger().info("\t[t_ops] round {} changed nothing: stop", round);
             break;
         }

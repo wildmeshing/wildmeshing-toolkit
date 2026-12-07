@@ -247,6 +247,24 @@ void TopoOffsetTriMesh::label_offset_boundary()
 
 bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
 {
+    // EXPERIMENTAL_t_ops_loop: a swap gives its two new faces the old faces' slots, so their
+    // labels, and the first face's tags (the base's swap_edge_after()): right only when the two
+    // faces share both. Outside the loop the base's test below refuses every other edge, a
+    // tracked one; the loop keeps no tracking records (it never classifies the front), so the
+    // test is made here. MEASURED (12-07, 63 runs of the 2D cases): without it, 20 edges between
+    // faces of different labels or tags moved in the 2D test scene's first round at delta 1.0;
+    // with the loop's own tracking test (edge_is_on_surface(), S's tags as one) in its place,
+    // still 194 over all runs.
+    if (m_t_ops) {
+        const std::optional<Tuple> other = t.switch_face(*this);
+        if (other) {
+            const size_t f1 = t.fid(*this), f2 = other->fid(*this);
+            if (m_face_extra[f1].label != m_face_extra[f2].label ||
+                m_face_attribute[f1].tags != m_face_attribute[f2].tags) {
+                return false;
+            }
+        }
+    }
     // The base refuses every tracked edge (is_edge_on_surface()), the offset boundary included,
     // so a 2D swap never flips the front: what reaches past this call is an interior flip, and
     // the only offset rule that applies to it is the energy rule (see swap_edge_after()).
