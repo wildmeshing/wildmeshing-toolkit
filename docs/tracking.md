@@ -987,19 +987,52 @@ the one it ends at.
     `.obj`) can collapse sliver triangles thinner than 1 ULP to zero area and merge nearby
     vertices (`degenerate_in_doubles`, `duplicate_vertices_in_doubles`; writing `.obj` with
     tails logs a warning).
+    Stage 0 (with `certify`) comes first: every output vertex whose terms leave a residual
+    must go back, by the inverse map, to within `source_accuracy` times the diagonal of the
+    operations' box of where its exact point goes back (`stage0_checked`). An interval
+    double-double pass decides those it can -- its bounds hold the images of the whole box from
+    the exact point out to the residual, so a later term keeps the vertex checked -- and the
+    rest are checked exactly (`stage0_exact`:
+    both points mapped back, at 4 then 9 doubles a step, and compared), given a term more until
+    they pass, up to 8 terms. A vertex an operation's map failed for has no image to compare,
+    and is unresolved, as is one still off at 8 terms (`stage0_unresolved`); a vertex checked
+    exactly that stage 1 or 2 gives more terms is checked again (`stage0_rechecked`). The
+    polygons' estimates of how much the maps amplify (`lip_bound`, from the patches'
+    conditioning in doubles: not a bound) only order the exact checks. Most output vertices
+    lie on the boundary of the pieces they were cut at, where the double-double bounds cannot
+    pick a piece, so most go to the exact check, the bulk of the cost: on a 9-plane
+    arrangement (288 triangles) through the Python tests' tetwild run of a sphere, 29,121 of
+    32,613, the mapping 34 s on one thread instead of 10.5 s before (14.5 s on eight,
+    `num_threads`); with `length_rel` 0.02, 71,373 of 78,774, 89 s instead of 31 s (41 s on
+    eight).
+    **Input sheets must be conforming**: where two sheets cross, they must share the vertices
+    and edges along the crossing (an arrangement, cut along its crossings). Sheets that cross
+    without sharing vertices go through the map still crossing, each mapped exactly, and
+    nothing warns: the output checks only that truncating to doubles adds no crossing, not
+    that the input had none.
+    **Older histories**: a history of file version 2 (doubles) or 3 (double-doubles) stores
+    roundings of the application's positions, at which an operation's tets can be flat or
+    turned over. Such an operation has no map to cut by: the surfaces go through it unmapped,
+    and it is counted in `skipped_flat_ops` (a warning of its own, apart from `ops_failed`,
+    the maps that failed to build). Version 4 stores the exact positions, where the tets are
+    positive.
     `VolumeSurfaceStats`: polygons and triangles out, operations touched, pieces mapped,
-    operations whose map has no polygon map (`ops_failed`), vertices two pieces placed apart
-    (`inconsistent_vertices`), vertices put into edges, vertices written with further terms,
+    operations whose map has no polygon map (`ops_failed`), operations skipped as flat at an
+    older history's positions (`skipped_flat_ops`), vertices two pieces placed apart
+    (`inconsistent_vertices`), vertices put into edges and the grid cells searched for them
+    (`edge_cells`, a cost), vertices written with further terms, stage 0's vertices checked,
+    checked exactly and checked again (`stage0_checked`, `stage0_exact`, `stage0_rechecked`),
     `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, and give-up/fallback counters
-    (`emission_stage1_unresolved`, `emission_stage2_unresolved`, `weld_dropped_triangles`,
-    `triangulate_degenerate`, `triangulate_fan_fallback`). Any nonzero warning counter logs a
+    (`stage0_unresolved`, `emission_stage1_unresolved`, `emission_stage2_unresolved`,
+    `weld_dropped_triangles`, `triangulate_degenerate`, `triangulate_fan_fallback`). Any nonzero
+    warning counter (these, `ops_failed`, `skipped_flat_ops` and `inconsistent_vertices`) logs a
     warning, and throws when `strict=true`. Cost: the output's complexity is the
     image's -- a plane is bent once per affine piece of each operation it crosses that moves
     it. On tetwild's 217019 (3,243 operations, 2,028 touched) and 50738 (3,797 operations,
     2,394 touched), a 9-plane arrangement (288 input triangles, 27 triple points) produces
-    514,412 and 772,339 output triangles in 68 s and 116 s forward (846 s and 1,529 s back),
-    with zero cracks, T-junctions, non-manifold edges, bad seams, or forward
-    self-/spurious intersections.
+    514,412 and 772,339 output triangles in 68 s and 116 s forward (846 s and 1,529 s back;
+    measured before stage 0 checked every vertex), with zero cracks, T-junctions, non-manifold
+    edges, bad seams, or forward self-/spurious intersections.
   - **Lazily, and kept.** An operation's map is built when points first go through it, and
     kept for later calls up to `VolumeMapOptions::cache_bytes` (256 MB; 0 keeps none). The
     points are found in an operation's tets through a grid over the operations' boxes (cell by
@@ -1013,7 +1046,12 @@ the one it ends at.
     further terms (`tailed`, `most_terms`) and those that still did not return (`uncertified`),
     and the maps kept.
   - **Threads.** The const queries may run on several threads at once: the operations built
-    and kept, and the stats, are kept under a mutex, and the maps built outside it.
+    and kept, and the stats, are kept under a mutex, and the maps built outside it. Mapping
+    surfaces runs stage 0's exact checks on `num_threads` tasks of the toolkit's pool (the last
+    argument of `surfaces_to_output` / `surfaces_to_input`, Python's `num_threads=`, the app's
+    `num_threads`); 0, the default as everywhere in the toolkit, runs them on the calling
+    thread. Each point is checked on its own and its result kept by index, so the output is
+    the same for any number.
   - **No point.** A position that is not a number is passed by, as it is. A point an
     operation's map cannot take -- a pair's coordinates for it that are not numbers or none of
     which is positive, weights summing to zero, a layout value that is not a number -- is
@@ -1049,7 +1087,8 @@ the one it ends at.
   tets, bary = v.to_input(tets, bary)
   xyz, region = v.map_positions(xyz, direction="to_output", regions=None)  # -1: no operation took it
   V_out, F_out, sheets, regions, V_tail, st = v.surfaces_to_output(
-      V, F, sheets=sheets, with_tail=True, stats=True, strict=True)  # with_tail=True for certified geometry
+      V, F, sheets=sheets, with_tail=True, stats=True, strict=True,
+      num_threads=4)  # with_tail=True for certified geometry; num_threads: stage 0's checks
   V_back, F_back, sheets, regions = v.surfaces_to_input(
       V_out, F_out, sheets=sheets, regions=regions, V_tail=V_tail)
   # Without with_tail=True, V_out is rounded doubles only (see st["degenerate_in_doubles"])
@@ -1074,7 +1113,8 @@ the one it ends at.
   `map_volume_surfaces` (file route only) maps surfaces: `points` is a `.vsurf` file -- lines
   `v x y z` followed by any further terms of the point, three numbers each, and
   `f a b c sheet [region]` (0-based corners; region -1 or left out for any) -- and `direction` is
-  `to_output` or `to_input` (optional `"strict": true` throws on any warning counter). It writes
+  `to_output` or `to_input` (optional `"strict": true` throws on any warning counter;
+  `num_threads`, 0 by default, the tasks stage 0's exact checks run on). It writes
   `output_points` as `.vsurf` with the certified further terms, or, for a name ending in `.obj`,
   as an OBJ grouped by sheet (doubles only; warns when tails are dropped), and next to it
   `<output_points>.json`: the `VolumeSurfaceStats` above, the seconds, and the map's stats.
