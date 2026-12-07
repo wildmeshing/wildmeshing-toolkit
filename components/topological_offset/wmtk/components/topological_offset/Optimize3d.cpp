@@ -2500,6 +2500,13 @@ void TopoOffsetTetMesh::audit_surface_containment(const std::string& when) const
 
 void TopoOffsetTetMesh::update_attributes()
 {
+    // The engine's hook for re-deriving the tracked faces, called at the start of
+    // local_operations(), after every pass that ran and after each coarsening round that accepted
+    // a collapse. Intentionally empty for now: the offsets force preserve_topology (Parameters),
+    // and under it nothing is re-derived, as simwild's update_attributes() returns at once. Kept
+    // so that a selective topology preservation, with preserve_topology no longer forced, can
+    // re-derive the tracked faces here, as simwild does without it. A front face that is no longer
+    // front is untracked by label_cleanup(), not here.
     TetOptimizerMesh::update_attributes();
     // DEBUG_held_topology: after every pass of the base (split, collapse, swap, smoothing), once
     // the baseline is taken.
