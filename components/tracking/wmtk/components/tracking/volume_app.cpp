@@ -456,12 +456,17 @@ VolumeSurfaceMesh read_volume_surface(const std::string& path)
                 if (!*p_str) break;
                 char* end = nullptr;
                 const double d = std::strtod(p_str, &end);
-                if (end == p_str) log_and_throw_error("{}: `v x y z [x y z]...`", path);
+                if (end == p_str || !std::isfinite(d)) {
+                    log_and_throw_error("{}: `v x y z [x y z]...` with finite numbers", path);
+                }
                 x.push_back(d);
                 p_str = end;
             }
             if (x.size() < 3 || x.size() % 3 != 0)
                 log_and_throw_error("{}: `v x y z [x y z]...`", path);
+            if (s.vertices.size() >= size_t(std::numeric_limits<uint32_t>::max())) {
+                log_and_throw_error("{}: too many vertices", path);
+            }
             VolumePoint p;
             p.position = Eigen::Vector3d(x[0], x[1], x[2]);
             for (size_t k = 3; k < x.size(); k += 3) p.tail.emplace_back(x[k], x[k + 1], x[k + 2]);
@@ -470,7 +475,24 @@ VolumeSurfaceMesh read_volume_surface(const std::string& path)
             int64_t a, b, c, sheet, region = -1;
             if (!(ss >> a >> b >> c >> sheet))
                 log_and_throw_error("{}: `f a b c sheet [region]`", path);
-            ss >> region;
+            std::string extra;
+            if (ss >> extra) {
+                char* end = nullptr;
+                region = std::strtoll(extra.c_str(), &end, 10);
+                if (end == extra.c_str() || *end != '\0' || (ss >> extra)) {
+                    log_and_throw_error("{}: `f a b c sheet [region]`", path);
+                }
+            }
+            const int64_t u32_max = int64_t(std::numeric_limits<uint32_t>::max());
+            if (a < 0 || a > u32_max || b < 0 || b > u32_max || c < 0 || c > u32_max) {
+                log_and_throw_error("{}: triangle vertex index out of range", path);
+            }
+            if (sheet < 0 || sheet > u32_max) {
+                log_and_throw_error("{}: triangle sheet id out of range", path);
+            }
+            if (region < -1 || region > u32_max) {
+                log_and_throw_error("{}: triangle region out of range", path);
+            }
             VolumeSurfaceMesh::Triangle t;
             t.v = {{uint32_t(a), uint32_t(b), uint32_t(c)}};
             t.sheet = uint32_t(sheet);
@@ -495,6 +517,19 @@ void write_volume_surface(const VolumeSurfaceMesh& s, const std::string& path)
     if (!out) log_and_throw_error("Could not write {}", path);
     out.precision(17);
     const bool obj = path.size() > 4 && path.substr(path.size() - 4) == ".obj";
+    if (obj) {
+        size_t n_tailed = 0;
+        for (const auto& p : s.vertices) n_tailed += !p.tail.empty();
+        if (n_tailed > 0) {
+            logger().warn(
+                "write_volume_surface: writing {} drops multi-precision tails on {} of {} "
+                "vertices; thin triangles may have zero area or coincident vertices in doubles "
+                "(write a .vsurf file to keep the certified exact geometry)",
+                path,
+                n_tailed,
+                s.vertices.size());
+        }
+    }
     for (const auto& p : s.vertices) {
         out << "v " << p.position[0] << " " << p.position[1] << " " << p.position[2];
         if (!obj) {
@@ -532,10 +567,11 @@ void map_volume_surfaces(
         log_and_throw_error("map_volume_surfaces: output_points is required");
     const VolumeSurfaceMesh in = read_volume_surface(points_path);
     const bool forward = json_params["direction"] == "to_output";
+    const bool strict = json_params.value("strict", false);
     const VolumeMap map = load_map(h, json_params, root);
     VolumeSurfaceStats st;
     const VolumeSurfaceMesh out =
-        forward ? map.surfaces_to_output(in, &st) : map.surfaces_to_input(in, &st);
+        forward ? map.surfaces_to_output(in, &st, strict) : map.surfaces_to_input(in, &st, strict);
     write_volume_surface(out, output_points);
     nlohmann::json report = {
         {"vertices_in", st.vertices_in},
@@ -550,6 +586,13 @@ void map_volume_surfaces(
         {"inconsistent_vertices", st.inconsistent_vertices},
         {"inserted_on_edges", st.inserted_on_edges},
         {"tailed", st.tailed},
+        {"degenerate_in_doubles", st.degenerate_in_doubles},
+        {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},
+        {"emission_stage1_unresolved", st.emission_stage1_unresolved},
+        {"emission_stage2_unresolved", st.emission_stage2_unresolved},
+        {"weld_dropped_triangles", st.weld_dropped_triangles},
+        {"triangulate_degenerate", st.triangulate_degenerate},
+        {"triangulate_fan_fallback", st.triangulate_fan_fallback},
         {"seconds", st.seconds},
         {"stats", stats_report(map.stats())}};
     std::ofstream js(output_points + ".json");

@@ -170,10 +170,13 @@ int exact_det_sign(const QPoint& a, const QPoint& b, const QPoint& c, const QPoi
         }
     }
     constexpr double eps = std::numeric_limits<double>::epsilon();
+    constexpr double kSqrt3 = 1.7320508075688773;
     const Eigen::Vector3d ad = to_d(a), bd = to_d(b), cd = to_d(c), dd = to_d(d);
     const Eigen::Vector3d e1 = bd - ad, e2 = cd - ad, e3 = dd - ad;
     const double det = e1.dot(e2.cross(e3));
-    const double e1n = e1.norm(), e2n = e2.norm(), e3n = e3.norm();
+    const double e1n = kSqrt3 * e1.cwiseAbs().maxCoeff();
+    const double e2n = kSqrt3 * e2.cwiseAbs().maxCoeff();
+    const double e3n = kSqrt3 * e3.cwiseAbs().maxCoeff();
     const double M = std::max(
         {ad.cwiseAbs().maxCoeff(),
          bd.cwiseAbs().maxCoeff(),
@@ -181,8 +184,10 @@ int exact_det_sign(const QPoint& a, const QPoint& b, const QPoint& c, const QPoi
          dd.cwiseAbs().maxCoeff()});
     const double err =
         24 * eps * (e1n * e2n * e3n + M * (e1n * e2n + e2n * e3n + e3n * e1n)) + 1e-290;
-    if (det > err) return 1;
-    if (det < -err) return -1;
+    if (std::isfinite(det) && std::isfinite(err)) {
+        if (det > err) return 1;
+        if (det < -err) return -1;
+    }
 
     const int ds =
         bounded::orient(bounded::of(a), bounded::of(b), bounded::of(c), bounded::of(d)).sign();
@@ -570,12 +575,13 @@ struct ClipPlaneData
         , c(&c_)
         , sgn(sgn_)
     {
+        constexpr double kSqrt3 = 1.7320508075688773;
         ad = to_d(a_);
         const Eigen::Vector3d bd = to_d(b_), cd = to_d(c_);
         const Eigen::Vector3d e1 = bd - ad, e2 = cd - ad;
         nrm = e1.cross(e2);
-        e1n = e1.norm();
-        e2n = e2.norm();
+        e1n = kSqrt3 * e1.cwiseAbs().maxCoeff();
+        e2n = kSqrt3 * e2.cwiseAbs().maxCoeff();
         e12 = e1n * e2n;
         Mabc = std::max(
             {ad.cwiseAbs().maxCoeff(), bd.cwiseAbs().maxCoeff(), cd.cwiseAbs().maxCoeff()});
@@ -597,6 +603,27 @@ struct ClipPlaneData
 
 enum class ClipStatus { empty, unchanged, clipped };
 
+/// Fast sound double-precision filter for the sign of pl.sgn * det(a, b, c, x). Returns +1/-1
+/// only when strictly certified by the linear-in-|x| error bound; returns 0 otherwise.
+inline int plane_side_double(const Eigen::Vector3d& xd, const ClipPlaneData& pl)
+{
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    constexpr double kSqrt3 = 1.7320508075688773;
+    const Eigen::Vector3d e3 = xd - pl.ad;
+    const double e3n = kSqrt3 * e3.cwiseAbs().maxCoeff();
+    const double Mx = xd.cwiseAbs().maxCoeff();
+    const double err =
+        24 * eps *
+            (pl.e12 * (e3n + Mx + pl.Mabc) + pl.Mabc * (pl.e1n + pl.e2n + eps * pl.Mabc) * e3n) +
+        1e-290;
+    const double d = pl.sgn * e3.dot(pl.nrm);
+    if (std::isfinite(d) && std::isfinite(err)) {
+        if (d > err) return 1;
+        if (d < -err) return -1;
+    }
+    return 0;
+}
+
 /// Clip convex polygon `p` against precomputed plane `pl`, writing into `out` only when clipped.
 template <typename NameFn>
 ClipStatus clip_plane_into(
@@ -606,7 +633,6 @@ ClipStatus clip_plane_into(
     std::vector<PieceVertex>& out)
 {
     if (p.empty()) return ClipStatus::empty;
-    constexpr double eps = std::numeric_limits<double>::epsilon();
     const size_t n = p.size();
     int side_stack[32];
     std::vector<int> side_heap;
@@ -617,19 +643,8 @@ ClipStatus clip_plane_into(
     }
     bool pos = false, neg = false;
     for (size_t i = 0; i < n; ++i) {
-        const Eigen::Vector3d& xd = p[i].approx();
-        const Eigen::Vector3d e3 = xd - pl.ad;
-        const double e3n = e3.norm();
-        const double M = std::max(pl.Mabc, xd.cwiseAbs().maxCoeff());
-        const double err =
-            24 * eps * (pl.e12 * e3n + M * (pl.e12 + pl.e2n * e3n + e3n * pl.e1n)) + 1e-290;
-        const double d = pl.sgn * e3.dot(pl.nrm);
-        int s = 0;
-        if (d > err) {
-            s = 1;
-        } else if (d < -err) {
-            s = -1;
-        } else {
+        int s = plane_side_double(p[i].approx(), pl);
+        if (s == 0) {
             pl.ensure_dd();
             const int ds =
                 bounded::orient(pl.add, pl.bdd, pl.cdd, bounded::of(p[i].x)).sign() * pl.sgn;
@@ -725,10 +740,24 @@ std::vector<PieceVertex>
 clip_tet(const std::vector<PieceVertex>& p, const TetPlanes& tp, const NameFn& name)
 {
     if (!tp.valid || p.empty()) return {};
+    uint8_t skip_mask = 0;
+    for (int k = 0; k < 4; ++k) {
+        bool all_neg = true, all_pos = true;
+        for (const auto& v : p) {
+            const int s = plane_side_double(v.approx(), tp.face[k]);
+            if (s >= 0) all_neg = false;
+            if (s <= 0) all_pos = false;
+            if (!all_neg && !all_pos) break;
+        }
+        if (all_neg) return {};
+        if (all_pos) skip_mask |= uint8_t(1u << k);
+    }
+    if (skip_mask == 0xFu) return p;
     const std::vector<PieceVertex>* cur = &p;
     std::vector<PieceVertex> buf[2];
     int bi = 0;
     for (int k = 0; k < 4; ++k) {
+        if (skip_mask & uint8_t(1u << k)) continue;
         const ClipStatus st = clip_plane_into(*cur, tp.face[k], name, buf[bi]);
         if (st == ClipStatus::empty) return {};
         if (st == ClipStatus::clipped) {
@@ -744,11 +773,25 @@ clip_tet(const std::vector<PieceVertex>& p, const TetPlanes& tp, const NameFn& n
 bool clip_tet_nonempty(const std::vector<PieceVertex>& p, const TetPlanes& tp)
 {
     if (!tp.valid || p.empty()) return false;
+    uint8_t skip_mask = 0;
+    for (int k = 0; k < 4; ++k) {
+        bool all_neg = true, all_pos = true;
+        for (const auto& v : p) {
+            const int s = plane_side_double(v.approx(), tp.face[k]);
+            if (s >= 0) all_neg = false;
+            if (s <= 0) all_pos = false;
+            if (!all_neg && !all_pos) break;
+        }
+        if (all_neg) return false;
+        if (all_pos) skip_mask |= uint8_t(1u << k);
+    }
+    if (skip_mask == 0xFu) return true;
     static const auto no_name = [](const PieceVertex&) { return uint32_t(0); };
     const std::vector<PieceVertex>* cur = &p;
     std::vector<PieceVertex> buf[2];
     int bi = 0;
     for (int k = 0; k < 4; ++k) {
+        if (skip_mask & uint8_t(1u << k)) continue;
         const ClipStatus st = clip_plane_into(*cur, tp.face[k], no_name, buf[bi]);
         if (st == ClipStatus::empty) return false;
         if (st == ClipStatus::clipped) {
@@ -801,4 +844,6 @@ bool boxes_meet(
 
 std::vector<std::array<uint32_t, 3>> triangulate_convex(
     std::vector<uint32_t> v,
-    const std::vector<QPoint>& pos);
+    const std::vector<QPoint>& pos,
+    size_t* degenerate = nullptr,
+    size_t* fan_fallback = nullptr);

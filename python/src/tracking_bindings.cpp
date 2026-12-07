@@ -555,6 +555,9 @@ py::tuple volume_positions(
     std::vector<Eigen::Vector3d> positions_lo;
     if (!xyz_lo.is_none()) {
         const DataMatrix<double> L = read_bary(xyz_lo, X.rows(), 3);
+        if (!L.allFinite()) {
+            throw py::value_error("xyz_lo must contain only finite numbers");
+        }
         positions_lo.resize(size_t(X.rows()));
         for (Eigen::Index i = 0; i < X.rows(); ++i) positions_lo[i] = L.row(i).transpose();
     }
@@ -614,7 +617,8 @@ py::tuple volume_surfaces(
     py::handle regions,
     py::handle v_tail,
     const bool with_tail,
-    const bool with_stats)
+    const bool with_stats,
+    const bool strict)
 {
     if (!py::isinstance<py::array>(vertices)) {
         throw py::type_error("V must be a NumPy array of floats");
@@ -628,6 +632,9 @@ py::tuple volume_surfaces(
         throw py::value_error("V must be of shape (n, 3), a vertex position per row");
     }
     const DataMatrix<double> V = matrix<double>(va);
+    if (!V.allFinite()) {
+        throw py::value_error("V must contain only finite numbers");
+    }
 
     if (!py::isinstance<py::array>(triangles)) {
         throw py::type_error("F must be a NumPy array of integers");
@@ -668,6 +675,9 @@ py::tuple volume_surfaces(
             auto r = tc.unchecked<2>();
             for (Eigen::Index i = 0; i < nv; ++i) {
                 const Eigen::Vector3d term(r(i, 0), r(i, 1), r(i, 2));
+                if (!term.allFinite()) {
+                    throw py::value_error("V_tail must contain only finite numbers");
+                }
                 if ((term.array() != 0.0).any()) {
                     in.vertices[size_t(i)].tail.push_back(term);
                 }
@@ -678,7 +688,11 @@ py::tuple volume_surfaces(
             for (Eigen::Index i = 0; i < nv; ++i) {
                 py::ssize_t last_nz = -1;
                 for (py::ssize_t k = 0; k < nt; ++k) {
-                    if (r(i, k, 0) != 0.0 || r(i, k, 1) != 0.0 || r(i, k, 2) != 0.0) {
+                    const double x = r(i, k, 0), y = r(i, k, 1), z = r(i, k, 2);
+                    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+                        throw py::value_error("V_tail must contain only finite numbers");
+                    }
+                    if (x != 0.0 || y != 0.0 || z != 0.0) {
                         last_nz = k;
                     }
                 }
@@ -752,7 +766,8 @@ py::tuple volume_surfaces(
     VolumeSurfaceStats st;
     {
         py::gil_scoped_release release;
-        out = forward ? t.surfaces_to_output(in, &st) : t.surfaces_to_input(in, &st);
+        out =
+            forward ? t.surfaces_to_output(in, &st, strict) : t.surfaces_to_input(in, &st, strict);
     }
 
     const py::ssize_t n_out = py::ssize_t(out.vertices.size());
@@ -792,6 +807,13 @@ py::tuple volume_surfaces(
             {"inconsistent_vertices", st.inconsistent_vertices},
             {"inserted_on_edges", st.inserted_on_edges},
             {"tailed", st.tailed},
+            {"degenerate_in_doubles", st.degenerate_in_doubles},
+            {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},
+            {"emission_stage1_unresolved", st.emission_stage1_unresolved},
+            {"emission_stage2_unresolved", st.emission_stage2_unresolved},
+            {"weld_dropped_triangles", st.weld_dropped_triangles},
+            {"triangulate_degenerate", st.triangulate_degenerate},
+            {"triangulate_fan_fallback", st.triangulate_fan_fallback},
             {"seconds", st.seconds}};
         return pyjson::from_json(report);
     };
@@ -1175,8 +1197,19 @@ void bind_tracking(py::module_& module)
                py::handle regions,
                py::handle V_tail,
                const bool with_tail,
-               const bool stats) {
-                return volume_surfaces(t, V, F, true, sheets, regions, V_tail, with_tail, stats);
+               const bool stats,
+               const bool strict) {
+                return volume_surfaces(
+                    t,
+                    V,
+                    F,
+                    true,
+                    sheets,
+                    regions,
+                    V_tail,
+                    with_tail,
+                    stats,
+                    strict);
             },
             "V"_a,
             "F"_a,
@@ -1185,11 +1218,19 @@ void bind_tracking(py::module_& module)
             "V_tail"_a = py::none(),
             "with_tail"_a = false,
             "stats"_a = false,
+            "strict"_a = false,
             "Exact surface arrangement mapping from the input volume to the output volume. "
-            "V: float64 (n, 3) vertex positions; F: int64 (m, 3) triangle vertex indices; "
+            "IMPORTANT: certified exact, intersection-free geometry is represented by the "
+            "floating-point expansion V + sum(V_tail) and requires with_tail=True (pass V_tail "
+            "when mapping back). The rounded double coordinates V alone can have zero-area "
+            "triangles and coincident vertices where slivers are thinner than 1 ULP "
+            "(reported in stats['degenerate_in_doubles'] and "
+            "stats['duplicate_vertices_in_doubles']). "
+            "V: float64 (n, 3) finite vertex positions; F: int64 (m, 3) triangle vertex indices; "
             "sheets: optional int64 (m,) sheet id per triangle (default 0); regions: optional "
             "int64 (m,) region index per triangle (-1 for any, the default); V_tail: optional "
-            "float64 (n, 3) or (n, k, 3) expansion tail terms per vertex. Returns "
+            "float64 (n, 3) or (n, k, 3) finite expansion tail terms per vertex; strict: if True, "
+            "raise RuntimeError when any warning counter in stats is nonzero. Returns "
             "(V, F, sheets, regions) -- appending V_tail (n_out, max_terms, 3) when "
             "with_tail=True, and a stats dict when stats=True. Releases the GIL while mapping.")
         .def(
@@ -1201,8 +1242,19 @@ void bind_tracking(py::module_& module)
                py::handle regions,
                py::handle V_tail,
                const bool with_tail,
-               const bool stats) {
-                return volume_surfaces(t, V, F, false, sheets, regions, V_tail, with_tail, stats);
+               const bool stats,
+               const bool strict) {
+                return volume_surfaces(
+                    t,
+                    V,
+                    F,
+                    false,
+                    sheets,
+                    regions,
+                    V_tail,
+                    with_tail,
+                    stats,
+                    strict);
             },
             "V"_a,
             "F"_a,
@@ -1211,8 +1263,10 @@ void bind_tracking(py::module_& module)
             "V_tail"_a = py::none(),
             "with_tail"_a = false,
             "stats"_a = false,
+            "strict"_a = false,
             "Exact surface arrangement mapping from the output volume back to the input volume; "
-            "arguments and return value as surfaces_to_output.")
+            "arguments, with_tail=True precision requirement, and return value as "
+            "surfaces_to_output.")
         .def_property_readonly(
             "has_meshes",
             &VolumeTracking::has_meshes,

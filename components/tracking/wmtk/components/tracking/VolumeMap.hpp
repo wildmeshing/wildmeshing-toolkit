@@ -67,16 +67,41 @@ struct VolumeSurfaceStats
     size_t polygons_out = 0, polygons_out_large = 0;
     /// Operations whose tets a polygon met, and polygon pieces mapped through them.
     size_t ops_touched = 0, pieces_mapped = 0;
-    /// Operations whose map has no polygon map (no map at all, or a pair of a kind it does not
-    /// cut: the atlas), whose polygons were left where they were; and vertices two pieces of one
-    /// operation placed apart (none, for a map that is one function).
+    /// Operations whose map has no polygon map (failed to build), whose polygons were left where
+    /// they were; and vertices two pieces of one operation placed apart (none, for a map that is
+    /// one function).
     size_t ops_failed = 0, inconsistent_vertices = 0;
     /// Vertices put into an edge of a polygon that did not have them (a neighbour's cut), so no
     /// polygon has a corner inside another's edge.
     size_t inserted_on_edges = 0;
     /// Output vertices stored with further terms.
     size_t tailed = 0;
+    /// Output triangles with zero area (or repeated corners) in doubles alone (without their
+    /// expansion tails), and output vertices sharing identical double coordinates with an earlier
+    /// vertex (separated only by their tails). Both are 0 in the certified exact geometry
+    /// (position + tail).
+    size_t degenerate_in_doubles = 0, duplicate_vertices_in_doubles = 0;
+    /// Give-up / fallback counters (all 0 in a clean run):
+    /// - emission_stage1_unresolved: vertices/triangles still unresolved when stage 1A/1B hit
+    ///   its pass cap;
+    /// - emission_stage2_unresolved: vertices still unresolved when stage 2 hit its pass cap;
+    /// - weld_dropped_triangles: triangles dropped by the final subnormal-distance vertex weld;
+    /// - triangulate_degenerate: polygons skipped (zero exact normal) or trailing triangles
+    ///   dropped in triangulate_convex;
+    /// - triangulate_fan_fallback: polygons where ear-clipping fell back to a fan.
+    size_t emission_stage1_unresolved = 0, emission_stage2_unresolved = 0;
+    size_t weld_dropped_triangles = 0;
+    size_t triangulate_degenerate = 0, triangulate_fan_fallback = 0;
     double seconds = 0;
+
+    /// Total count of non-ideal / give-up events (nonzero triggers a warning, or throws in
+    /// strict mode).
+    size_t warnings() const
+    {
+        return ops_failed + inconsistent_vertices + emission_stage1_unresolved +
+               emission_stage2_unresolved + weld_dropped_triangles + triangulate_degenerate +
+               triangulate_fan_fallback;
+    }
 };
 
 /// What building and using a volume map found.
@@ -201,24 +226,31 @@ public:
 
     /// Surfaces of the first state mapped onto the last, exactly: each operation's map is
     /// piecewise affine -- on its tets, the cones from a radial pair's centre over its faces
-    /// and over the pieces of the surface map's cells on a face it maps by them, a split's
-    /// pieces, its tets after -- and the surfaces are cut, as convex planar polygons, into those
-    /// pieces in exact arithmetic and mapped by mapping their corners with the exact point map.
-    /// So every point of the output is the image of the point it came from, as to_output()
-    /// takes it to rounding; pieces sharing an edge share its vertices (a vertex one cuts
-    /// into a shared edge goes into every polygon on it); ties -- a polygon in a cutting plane
-    /// -- go one way for all planes. A vertex an operation moved is rounded in its tet's
-    /// barycentric coordinates to 3 doubles each, never in space, so it stays on the faces it
-    /// is on. Polygons with more than three corners are triangulated at the end, from their
-    /// centroid. An operation the polygon map cannot take (an atlas pair) leaves its polygons
-    /// where they are (VolumeSurfaceStats::ops_failed).
+    /// and over the pieces of the surface map's cells on a face it maps by them, an atlas pair's
+    /// pieces, a split's pieces, its tets after -- and the surfaces are cut, as convex planar
+    /// polygons, into those pieces in exact arithmetic and mapped by mapping their corners with
+    /// the exact point map. So every point of the output is the image of the point it came from,
+    /// as to_output() takes it to rounding; pieces sharing an edge share its vertices (a vertex
+    /// one cuts into a shared edge goes into every polygon on it); ties -- a polygon in a cutting
+    /// plane -- go one way for all planes. A vertex an operation moved is rounded in its tet's
+    /// barycentric coordinates to dyadic precision (20 limbs), never in space, so it stays on the
+    /// faces it is on. Polygons with more than three corners are triangulated at the end by exact
+    /// ear-clipping on their corners alone (no Steiner vertices). Output vertices are emitted as
+    /// certified floating-point expansions (`position` + `tail`); doubles alone (`position`) may
+    /// have zero-area triangles or coincident vertices where slivers are thinner than 1 ULP
+    /// (`VolumeSurfaceStats::degenerate_in_doubles`, `duplicate_vertices_in_doubles`). An
+    /// operation whose map failed to build leaves its polygons where they are
+    /// (`VolumeSurfaceStats::ops_failed`). Any non-zero warning counter logs a warning, and
+    /// throws `std::runtime_error` when `strict` is true.
     VolumeSurfaceMesh surfaces_to_output(
         const VolumeSurfaceMesh& s,
-        VolumeSurfaceStats* stats = nullptr) const;
+        VolumeSurfaceStats* stats = nullptr,
+        bool strict = false) const;
     /// Surfaces of the last state mapped onto the first, the same way.
     VolumeSurfaceMesh surfaces_to_input(
         const VolumeSurfaceMesh& s,
-        VolumeSurfaceStats* stats = nullptr) const;
+        VolumeSurfaceStats* stats = nullptr,
+        bool strict = false) const;
 
     const history::VolumeHistory& history() const { return m_volume; }
     /// The region of a tag set, if the history has it.
@@ -258,8 +290,11 @@ public:
 
 private:
     std::vector<VolumePoint> map(std::vector<VolumePoint> points, bool forward) const;
-    VolumeSurfaceMesh
-    map_surfaces(const VolumeSurfaceMesh& s, bool forward, VolumeSurfaceStats* stats) const;
+    VolumeSurfaceMesh map_surfaces(
+        const VolumeSurfaceMesh& s,
+        bool forward,
+        VolumeSurfaceStats* stats,
+        bool strict) const;
     /// One pass of map(): the points mapped, and each moved point's place exactly (nothing for
     /// one no operation moved), which map() then stores (and certifies). `count`: whether its
     /// points' stats are added to the map's (not for certify's checks). `terms`: per point,
@@ -271,7 +306,8 @@ private:
         bool forward,
         std::vector<std::optional<history::ExactPoint>>& exact,
         bool count = true,
-        const std::vector<size_t>* terms = nullptr) const;
+        const std::vector<size_t>* terms = nullptr,
+        const std::vector<history::ExactPoint>* init_exact = nullptr) const;
     /// Operation k's map, from the cache or built; nothing if it cannot be built. The stats
     /// count each operation once, however often it is built.
     std::shared_ptr<const OpMap> op(size_t k) const;

@@ -55,10 +55,11 @@ target_link_libraries(wmtk_${COMPONENT_NAME} PUBLIC
 # The error bounds of segment_walk.cpp, the double-double arithmetic of wmtk/utils/dd.hpp and the
 # bounded double-doubles of volume_dd.hpp assume every product is rounded on its own: no fused
 # multiply-add the compiler chose. Clang contracts within an expression by default, and GCC
-# across them in its GNU modes. (Not -mfma, which changes Eigen's alignment; MSVC does not
-# contract under /fp:precise.)
+# across them in its GNU modes. PUBLIC so any target including volume_dd.hpp / volume_geometry.hpp
+# also disables implicit FMA contraction. (Not -mfma, which changes Eigen's alignment; MSVC does
+# not contract under /fp:precise.)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-	target_compile_options(wmtk_${COMPONENT_NAME} PRIVATE -ffp-contract=off)
+	target_compile_options(wmtk_${COMPONENT_NAME} PUBLIC -ffp-contract=off)
 endif()
 
 ######################

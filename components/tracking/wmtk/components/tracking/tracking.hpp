@@ -336,15 +336,17 @@ public:
     /// Surfaces through the volume, exactly (VolumeMap::surfaces_to_output / surfaces_to_input).
     VolumeSurfaceMesh surfaces_to_output(
         const VolumeSurfaceMesh& s,
-        VolumeSurfaceStats* stats = nullptr) const
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false) const
     {
-        return m_map->surfaces_to_output(s, stats);
+        return m_map->surfaces_to_output(s, stats, strict);
     }
     VolumeSurfaceMesh surfaces_to_input(
         const VolumeSurfaceMesh& s,
-        VolumeSurfaceStats* stats = nullptr) const
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false) const
     {
-        return m_map->surfaces_to_input(s, stats);
+        return m_map->surfaces_to_input(s, stats, strict);
     }
     /// The meshes; they throw without them.
     const TetMeshData& input_mesh() const;

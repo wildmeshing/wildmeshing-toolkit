@@ -200,6 +200,7 @@ QPoint q_combine_impl(const Q* w, const QPoint* const* c, const size_t n)
     if (n > 8) {
         Q sum(0.);
         for (size_t k = 0; k < n; ++k) sum = sum + w[k];
+        if (sum.get_sign() == 0) return QPoint{{Q(0.), Q(0.), Q(0.)}};
         QPoint y = {{Q(0.), Q(0.), Q(0.)}};
         for (size_t k = 0; k < n; ++k) {
             if (w[k].get_sign() == 0) continue;
@@ -225,6 +226,7 @@ QPoint q_combine_impl(const Q* w, const QPoint* const* c, const size_t n)
     rationals_to_mpz(wq, na, sc.w_num, sc.w_den, sc.tmp);
     mpz_set(sc.w_sum, sc.w_num[0]);
     for (size_t i = 1; i < na; ++i) mpz_add(sc.w_sum, sc.w_sum, sc.w_num[i]);
+    if (mpz_sgn(sc.w_sum) == 0) return QPoint{{Q(0.), Q(0.), Q(0.)}};
 
     QPoint y;
     for (int d = 0; d < 3; ++d) {
@@ -535,9 +537,11 @@ int filtered_barycentric(
         y[k] = p;
         double eD = 0;
         const double D = det(y, eD);
-        // how far the point's rounding can move it: the opposite face's doubled area
+        // how far the point's rounding can move it: ||p' - p||_2 <= sqrt(3) * delta (1.76 covers
+        // sqrt(3) plus the rounding of the cross product and norm) times the opposite face's
+        // doubled area
         const Eigen::Vector3d &u = x[(k + 1) % 4], &v = x[(k + 2) % 4], &w = x[(k + 3) % 4];
-        eD += 1.01 * delta * (v - u).cross(w - u).norm();
+        eD += 1.76 * delta * (v - u).cross(w - u).norm();
         const double l = D / V;
         const double err = 1.01 * (eD + std::abs(l) * eV) / (std::abs(V) - eV) + 4 * eps;
         if (!std::isfinite(l) || !std::isfinite(err)) return 0;
@@ -685,6 +689,11 @@ std::optional<StarPatch> StarPatch::make(const Tets& T, const Positions& P, cons
         S.m_off.assign(P.size(), 0.);
         const auto verts = vertices_of(T);
         for (const Vid v : verts) {
+            if (!P[v].allFinite()) {
+                S.m_off_doubles = true;
+                S.m_off[v] = kInf;
+                continue;
+            }
             if (S.m_Q[v] == to_q(P[v])) continue;
             S.m_off_doubles = true;
             double d = 0;
@@ -692,7 +701,7 @@ std::optional<StarPatch> StarPatch::make(const Tets& T, const Positions& P, cons
                 const double e = std::abs((S.m_Q[v][c] - Q(P[v][c])).to_double());
                 d = std::max(d, e + std::ldexp(e, -50) + 1e-300); // rounded up
             }
-            S.m_off[v] = P[v].allFinite() ? d : kInf;
+            S.m_off[v] = d;
         }
         if (S.m_off_doubles) {
             S.m_Pdd.resize(P.size());
@@ -926,8 +935,8 @@ std::optional<std::pair<size_t, std::array<Q, 4>>> StarPatch::locate_exact(
 {
     using Out = std::pair<size_t, std::array<Q, 4>>;
     const Eigen::Vector3d yd = to_d(y);
-    // how far yd is from y, per coordinate (rounding to nearest, rounded up)
-    const double ey = std::ldexp(yd.cwiseAbs().maxCoeff(), -52) + 1e-300;
+    // how far yd is from y, per coordinate (mpq_get_d truncates toward zero: <= 1 ulp)
+    const double ey = std::ldexp(yd.cwiseAbs().maxCoeff(), -51) + 1e-300;
     const auto try_tet = [&](const size_t k) -> std::optional<Out> {
         const Tet& t = m_T[k];
         Eigen::Vector3d lo = m_P[t[0]], hi = lo;

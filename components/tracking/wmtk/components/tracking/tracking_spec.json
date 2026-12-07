@@ -28,7 +28,9 @@
       "log_file",
       "volume_history",
       "samples",
-      "collapse_atlas"
+      "collapse_atlas",
+      "write_tails",
+      "strict"
     ]
   },
   {
@@ -184,5 +186,17 @@
     "options": ["never", "fallback", "first"],
     "default": "never",
     "doc": "volume, map_volume, map_volume_surfaces: where the exact collapse atlas maps a side of a collapse of a tracked vertex (VolumeMapOptions::collapse_atlas). never; fallback: where the radial map on the side's real geometry cannot, in place of the fallback embeddings and the chord decomposition; first: before the radial map. The atlas lays the flattened umbrella out as the surface map does, so the tracked surface maps as the surface map maps it, and it maps in exact rationals."
+  },
+  {
+    "pointer": "/write_tails",
+    "type": "bool",
+    "default": false,
+    "doc": "map_volume: write each mapped point's further expansion terms after its position instead of its region tags."
+  },
+  {
+    "pointer": "/strict",
+    "type": "bool",
+    "default": false,
+    "doc": "map_volume_surfaces: throw an error if any warning counter in VolumeSurfaceStats is nonzero (ops_failed, inconsistent_vertices, emission_stage1_unresolved, emission_stage2_unresolved, weld_dropped_triangles, triangulate_degenerate, triangulate_fan_fallback)."
   }
 ]

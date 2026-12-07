@@ -21,6 +21,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -254,7 +255,12 @@ struct EditGeometry
                 for (size_t v = 0; v < nv; ++v) {
                     const ExactPoint* qp = exact_ptr[s][v];
                     if (!qp) continue;
-                    at_double[s][v] = X[s][v].allFinite() && *qp == to_q(X[s][v]);
+                    if (!X[s][v].allFinite()) {
+                        at_double[s][v] = 0;
+                        off_double[s][v] = std::numeric_limits<double>::infinity();
+                        continue;
+                    }
+                    at_double[s][v] = (*qp == to_q(X[s][v]));
                     if (!at_double[s][v]) {
                         double d = 0;
                         for (int c = 0; c < 3; ++c) {
@@ -262,8 +268,7 @@ struct EditGeometry
                             const double ed = std::abs(diff.to_double());
                             d = std::max(d, ed + std::ldexp(ed, -50) + 1e-300); // rounded up
                         }
-                        off_double[s][v] =
-                            X[s][v].allFinite() ? d : std::numeric_limits<double>::infinity();
+                        off_double[s][v] = d;
                     }
                 }
             }
@@ -364,9 +369,10 @@ struct EditGeometry
             if (((p.array() < lo.array() - m) || (p.array() > hi.array() + m)).any()) continue;
             if (at_double[side][t[0]] && at_double[side][t[1]] && at_double[side][t[2]] &&
                 at_double[side][t[3]]) {
-                // doubles first, where they can tell; p is pq's rounding (or pq itself)
+                // doubles first, where they can tell; p is pq's rounding (mpq_get_d truncates
+                // toward zero, so up to 1 ulp per coordinate) or pq itself
                 const double delta =
-                    has_given ? std::ldexp(p.cwiseAbs().maxCoeff(), -52) + 1e-300 : 0.;
+                    has_given ? std::ldexp(p.cwiseAbs().maxCoeff(), -51) + 1e-300 : 0.;
                 Eigen::Vector4d fb;
                 const int in = filtered(P, t, p, delta, fb);
                 if (in < 0) continue;
@@ -1041,28 +1047,21 @@ struct RadialPair : Pair
         const StarPatch& S1 = forward ? *Sb : *Sa;
         const StarPatch& S2 = forward ? *Sa : *Sb;
         const Tet& tt = S1.tets()[*S1.index_of(t)];
-        if (doubles && QPointEq()(S1.exact_centre(), S2.exact_centre()) &&
-            S2.index_of(tt).has_value() && S1.positions()[tt[0]] == S2.positions()[tt[0]] &&
-            S1.positions()[tt[1]] == S2.positions()[tt[1]] &&
-            S1.positions()[tt[2]] == S2.positions()[tt[2]] &&
-            S1.positions()[tt[3]] == S2.positions()[tt[3]]) {
-            Eigen::Vector3d Xd = Eigen::Vector3d::Zero();
-            for (int k = 0; k < 4; ++k) {
-                Xd += std::max(0.0, b[index_in(t, tt[k])].to_double()) * S1.positions()[tt[k]];
+        if (S1.same_centre(S2) && S2.index_of(tt).has_value() && S1.same_position(tt[0], S2) &&
+            S1.same_position(tt[1], S2) && S1.same_position(tt[2], S2) &&
+            S1.same_position(tt[3], S2)) {
+            std::array<bounded::Point, 4> c;
+            for (int k = 0; k < 4; ++k) c[k] = S1.dd_exact(tt[k]);
+            bounded::Point X = c[0];
+            for (int k = 1; k < 4; ++k) {
+                X = X + bounded::of(b[index_in(t, tt[k])]) * (c[k] - c[0]);
             }
-            const double scale =
-                std::max({1.0, Xd.cwiseAbs().maxCoeff(), S1.centre().cwiseAbs().maxCoeff()});
-            if ((Xd - S1.centre()).norm() > 1e-3 * scale) {
-                double exit_min = 0;
-                const StarPatch::Exit ex = S1.exit(Xd, &exit_min);
-                if (exit_min > 1e-2) {
-                    const Tri& f = S1.faces()[ex.face];
-                    if (fixed.count(f) && S1.positions()[f[0]] == S2.positions()[f[0]] &&
-                        S1.positions()[f[1]] == S2.positions()[f[1]] &&
-                        S1.positions()[f[2]] == S2.positions()[f[2]]) {
-                        round_bary(b, terms);
-                        return;
-                    }
+            if (const auto ex = S1.exit_dd(X)) {
+                const Tri& f = S1.faces()[ex->face];
+                if (fixed.count(f) && S1.same_position(f[0], S2) && S1.same_position(f[1], S2) &&
+                    S1.same_position(f[2], S2)) {
+                    round_bary(b, terms);
+                    return;
                 }
             }
         }
@@ -3928,9 +3927,16 @@ VolumeMap::VolumeMap(
                 }
             }
         }
+        if (!lo.allFinite() || !hi.allFinite() || !(hi - lo).allFinite()) {
+            log_and_throw_error("VolumeMap: edit {} has non-finite bounding box", m_boxes.size());
+        }
         const Eigen::Vector3d pad = Eigen::Vector3d::Constant(
             std::ldexp(std::max(lo.cwiseAbs().maxCoeff(), hi.cwiseAbs().maxCoeff()), -50));
-        m_boxes.emplace_back(lo - pad, hi + pad);
+        const Eigen::Vector3d lo_p = lo - pad, hi_p = hi + pad;
+        if (!lo_p.allFinite() || !hi_p.allFinite() || !(hi_p - lo_p).allFinite()) {
+            log_and_throw_error("VolumeMap: edit {} bounding box overflows double", m_boxes.size());
+        }
+        m_boxes.emplace_back(lo_p, hi_p);
     }
     m_shared->built.assign(m_volume.edits.size(), 0);
     if (!m_boxes.empty()) {
@@ -3942,9 +3948,13 @@ VolumeMap::VolumeMap(
             m_grid_hi = m_grid_hi.cwiseMax(hi);
             extent.push_back((hi - lo).maxCoeff());
         }
+        const Eigen::Vector3d gspan = m_grid_hi - m_grid_lo;
+        if (!m_grid_lo.allFinite() || !m_grid_hi.allFinite() || !gspan.allFinite()) {
+            log_and_throw_error("VolumeMap: non-finite global bounding box");
+        }
         std::nth_element(extent.begin(), extent.begin() + extent.size() / 2, extent.end());
         // not so small a cell that the grid has more than about 2^20 of them along an axis
-        const double span = (m_grid_hi - m_grid_lo).maxCoeff();
+        const double span = gspan.maxCoeff();
         m_grid_cell = std::max({extent[extent.size() / 2], span / (1 << 20), 1e-300});
     }
 }
@@ -4177,7 +4187,7 @@ std::string VolumeMap::trace(const size_t k, const Eigen::Vector3d& x) const
         out << "  " << (forward ? "forward" : "back") << ": in tet " << loc->tet << " (" << t[0]
             << " " << t[1] << " " << t[2] << " " << t[3] << ") b " << loc->b.transpose() << "\n";
         // every tet holding p exactly, and the orientation of each
-        if (geo.exact || true) {
+        {
             const int side = forward ? 0 : 1;
             std::vector<ExactPoint> Q = geo.exact ? geo.Xq[side] : std::vector<ExactPoint>();
             if (!geo.exact) {
@@ -4355,7 +4365,13 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     // sum: its one further term. Each point mapped gets the sum of its terms, rounded, as its
     // low part.
     for (auto& p : pts) {
-        if (p.tail.empty() && !p.lo.isZero(0)) p.tail.push_back(p.lo);
+        if (!p.lo.allFinite()) {
+            log_and_throw_error("VolumeMap::map: non-finite low part");
+        }
+        for (const auto& t : p.tail) {
+            if (!t.allFinite()) log_and_throw_error("VolumeMap::map: non-finite tail term");
+        }
+        if (p.position.allFinite() && p.tail.empty() && !p.lo.isZero(0)) p.tail.push_back(p.lo);
     }
     const auto with_lo = [](std::vector<VolumePoint>& v) {
         for (auto& p : v) {
@@ -4386,7 +4402,7 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
         level[n] = m_options.certify
                        ? (pts[n].tail.empty()
                               ? min_level
-                              : std::max(min_level, std::min(pts[n].tail.size(), size_t(2))))
+                              : std::max(min_level, std::min(pts[n].tail.size(), size_t(4))))
                        : pts[n].tail.size();
         as_first[n] = K(level[n]);
     }
@@ -4400,8 +4416,13 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     // Checked by mapping the stored point back: one that does not return to the point it
     // started as, to source_accuracy of the diagonal, is mapped again a level more precisely
     // and stored with a term more.
-    const double diagonal = (m_grid_hi - m_grid_lo).norm();
-    const Rat acc2(std::pow(m_options.source_accuracy * diagonal, 2));
+    const double diagonal = (m_grid_hi - m_grid_lo).stableNorm();
+    const double acc_d = m_options.source_accuracy * diagonal;
+    if (!std::isfinite(diagonal) || !std::isfinite(acc_d)) {
+        log_and_throw_error("VolumeMap::map: non-finite bounding box diagonal");
+    }
+    const Rat acc(acc_d);
+    const Rat acc2 = acc * acc;
     std::vector<size_t> pending;
     for (size_t n = 0; n < out.size(); ++n) {
         if (fin[n]) pending.push_back(n);
@@ -4477,7 +4498,8 @@ std::vector<VolumePoint> VolumeMap::map_once(
     const bool forward,
     std::vector<std::optional<ExactPoint>>& exact_out,
     const bool count,
-    const std::vector<size_t>* terms) const
+    const std::vector<size_t>* terms,
+    const std::vector<ExactPoint>* init_exact) const
 {
     exact_out.assign(pts.size(), std::nullopt);
     if (pts.empty() || m_volume.edits.empty()) return pts;
@@ -4496,10 +4518,20 @@ std::vector<VolumePoint> VolumeMap::map_once(
         }
     };
     const auto key = [&](const Eigen::Vector3d& x) {
-        return std::array<int64_t, 3>{
-            {int64_t(std::floor((x[0] - lo[0]) / h)),
-             int64_t(std::floor((x[1] - lo[1]) / h)),
-             int64_t(std::floor((x[2] - lo[2]) / h))}};
+        std::array<int64_t, 3> k;
+        for (int d = 0; d < 3; ++d) {
+            const double f = std::floor((x[d] - lo[d]) / h);
+            if (!std::isfinite(f)) {
+                k[d] = 0;
+            } else if (f < -1e9) {
+                k[d] = -1000000000LL;
+            } else if (f > 1e9) {
+                k[d] = 1000000000LL;
+            } else {
+                k[d] = int64_t(f);
+            }
+        }
+        return k;
     };
     std::unordered_map<std::array<int64_t, 3>, std::vector<size_t>, KeyHash> grid;
     std::vector<size_t> cell_pos(pts.size(), size_t(-1));
@@ -4582,9 +4614,13 @@ std::vector<VolumePoint> VolumeMap::map_once(
     for (size_t n = 0; n < pts.size(); ++n) {
         precision[n] = terms ? (*terms)[n] : pts[n].tail.empty() ? 0 : pts[n].tail.size() + 1;
     }
-    // a point given with further terms starts there, exactly
+    // a point given with exact starting coordinates or further terms starts there, exactly
     for (size_t n = 0; n < pts.size(); ++n) {
-        if (!pts[n].tail.empty() && pts[n].position.allFinite()) exact_at[n] = exact_of(pts[n]);
+        if (init_exact) {
+            exact_at[n] = (*init_exact)[n];
+        } else if (!pts[n].tail.empty() && pts[n].position.allFinite()) {
+            exact_at[n] = exact_of(pts[n]);
+        }
     }
     // this call's points' stats, added to the map's at its end
     VolumeMapStats seen;
@@ -4594,22 +4630,43 @@ std::vector<VolumePoint> VolumeMap::map_once(
         // the points in the box of its positions, before and after
         const auto& [blo, bhi] = m_boxes[k];
         const auto k0 = key(blo), k1 = key(bhi);
+        const int64_t dx = k1[0] - k0[0] + 1;
+        const int64_t dy = k1[1] - k0[1] + 1;
+        const int64_t dz = k1[2] - k0[2] + 1;
+        constexpr int64_t kMaxOpCells = 4096;
+        const int64_t cell_limit = std::min<int64_t>(kMaxOpCells, int64_t(pts.size()));
+        const bool scan_pts = dx <= 0 || dy <= 0 || dz <= 0 || dx > cell_limit || dy > cell_limit ||
+                              dz > cell_limit || (dx * dy > cell_limit) ||
+                              (dx * dy * dz > cell_limit);
         std::vector<size_t> cand;
-        for (int64_t a = k0[0]; a <= k1[0]; ++a) {
-            for (int64_t b = k0[1]; b <= k1[1]; ++b) {
-                for (int64_t c = k0[2]; c <= k1[2]; ++c) {
-                    const auto it = grid.find({{a, b, c}});
-                    if (it == grid.end()) continue;
-                    for (const size_t n : it->second) {
-                        const auto& x = pts[n].position;
-                        if ((x.array() >= blo.array()).all() && (x.array() <= bhi.array()).all()) {
-                            cand.push_back(n);
+        if (scan_pts) {
+            for (size_t n = 0; n < pts.size(); ++n) {
+                const auto& x = pts[n].position;
+                if (x.allFinite() && (x.array() >= blo.array()).all() &&
+                    (x.array() <= bhi.array()).all()) {
+                    cand.push_back(n);
+                }
+            }
+        } else {
+            for (int64_t a = k0[0]; a <= k1[0]; ++a) {
+                for (int64_t b = k0[1]; b <= k1[1]; ++b) {
+                    for (int64_t c = k0[2]; c <= k1[2]; ++c) {
+                        const auto it = grid.find({{a, b, c}});
+                        if (it == grid.end()) continue;
+                        for (const size_t n : it->second) {
+                            const auto& x = pts[n].position;
+                            if ((x.array() >= blo.array()).all() &&
+                                (x.array() <= bhi.array()).all()) {
+                                cand.push_back(n);
+                            }
                         }
                     }
                 }
             }
         }
         if (cand.empty()) continue;
+        const double op_scale = std::max(
+            {(bhi - blo).maxCoeff(), blo.cwiseAbs().maxCoeff(), bhi.cwiseAbs().maxCoeff(), 1e-300});
         // its tets after it, only for an operation some point may be in
         const auto& e = m_volume.edits[k];
         std::vector<uint32_t> regions_after;
@@ -4740,7 +4797,7 @@ std::vector<VolumePoint> VolumeMap::map_once(
             if (any && !geo.exact) {
                 const Eigen::Vector3d& pp = pts[n].position;
                 const double near_slack =
-                    std::sqrt(3.) * std::ldexp(std::max(1.0, pp.cwiseAbs().maxCoeff()), -46);
+                    std::sqrt(3.) * std::ldexp(std::max(op_scale, pp.cwiseAbs().maxCoeff()), -46);
                 const Positions& P1 = geo.X[s1];
                 for (size_t q = 0; q < T1.size(); ++q) {
                     if (R1[q] == R1[bt]) continue;
@@ -4752,14 +4809,15 @@ std::vector<VolumePoint> VolumeMap::map_once(
                     }
                     const double pad =
                         2.0 * near_slack +
-                        1e-11 * std::max(1.0, (thi - tlo).maxCoeff() + pp.cwiseAbs().maxCoeff());
+                        1e-11 *
+                            std::max(op_scale, (thi - tlo).maxCoeff() + pp.cwiseAbs().maxCoeff());
                     if (((pp.array() < tlo.array() - pad) || (pp.array() > thi.array() + pad))
                             .any()) {
                         continue;
                     }
                     bool far_out = false;
                     const double M = std::max(
-                        {1.0,
+                        {op_scale,
                          pp.cwiseAbs().maxCoeff(),
                          tlo.cwiseAbs().maxCoeff(),
                          thi.cwiseAbs().maxCoeff()});
@@ -4827,7 +4885,7 @@ std::vector<VolumePoint> VolumeMap::map_once(
             // the tet's longest edge (twice, for the largest coordinate taking up the others')
             placed_err[n] = bounded::up(std::ldexp(diam, 5 - 53 * int(K)) + 2 * moved_by * diam);
             if (pts[n].region == VolumePoint::kAnyRegion &&
-                (new_pos - old_pos).norm() > 1e-13 * std::max(1.0, old_pos.norm())) {
+                (new_pos - old_pos).norm() > 1e-13 * std::max(op_scale, old_pos.norm())) {
                 pts[n].region = it->second;
             }
             move_point(n, new_pos);
@@ -4866,6 +4924,8 @@ std::vector<VolumePoint> VolumeMap::map_once(
                 if (!loc) continue;
                 bt = loc->tet;
                 bb = loc->b;
+                // Fast K = 0 double pass: if this misses a round trip under certify, map()
+                // re-maps the point at K >= 2 through the exact locate_q branch below.
                 if (!(loc->min_coordinate >= -1e-9)) continue; // not in the operation's tets
             } else {
                 if (!exact_at[n] && !exp_at[n]) exact_at[n] = to_q(pts[n].position);
@@ -4880,16 +4940,14 @@ std::vector<VolumePoint> VolumeMap::map_once(
                     if (r < 0) continue; // provably in none of the operation's tets
                     ++seen.exact_steps;
                 }
-                materialize(n);
                 // a point as the caller gave it (position and tail) stands for the exact one
                 // it was stored from, to within its last term's rounding: off a face of its
                 // region's tets by at most that, it is in them
-                // How far the point may be from the one it stands for: placed in this call, by
-                // its last placement's rounding; given with terms, by its last term's rounding;
-                // given as doubles, by theirs (half a unit in the last place of each coordinate).
                 double slack = 0;
                 if (moved[n]) {
                     slack = placed_err[n];
+                } else if (init_exact) {
+                    slack = 0;
                 } else if (!pts[n].tail.empty()) {
                     slack =
                         std::sqrt(3.) * std::ldexp(pts[n].tail.back().cwiseAbs().maxCoeff(), -52);
@@ -4902,10 +4960,58 @@ std::vector<VolumePoint> VolumeMap::map_once(
                     slack = std::max(
                         slack,
                         std::sqrt(3.) *
-                            std::ldexp(std::max(1.0, pts[n].position.cwiseAbs().maxCoeff()), -48));
+                            std::ldexp(
+                                std::max(op_scale, pts[n].position.cwiseAbs().maxCoeff()),
+                                -48));
                 }
-                auto lq = geo.locate_q(s1, T1, *exact_at[n], accept, slack);
-                if (!lq && !moved[n] && pts[n].tail.empty() && geo.exact) {
+                // Fast double-double negative filter and single-tet hint before materializing
+                // exact GMP coordinates for the operation: pad the interval by `slack` so a point
+                // provably outside every tet even after `slack` skips ensure_q()/locate_q()
+                // completely, and one provably strictly inside tet `loc_dd.first` tries that tet
+                // first in locate_q().
+                std::optional<size_t> dd_hint;
+                if (K > 2 && std::isfinite(slack)) {
+                    bounded::Point pd_f =
+                        exp_at[n]
+                            ? bounded::
+                                  Point{{bounded::bounded((*exp_at[n])[0]), bounded::bounded((*exp_at[n])[1]), bounded::bounded((*exp_at[n])[2])}}
+                            : bounded::of(*exact_at[n]);
+                    if (slack > 0.0) {
+                        const double sp = bounded::up(slack);
+                        for (int d = 0; d < 3; ++d) pd_f[d].e = bounded::up(pd_f[d].e + sp);
+                    }
+                    std::pair<size_t, DBary> loc_f;
+                    const int wf = geo.locate_dd(s1, T1, pd_f, accept, loc_f);
+                    if (wf < 0) {
+                        if (!(!moved[n] && pts[n].tail.empty() && geo.exact && !init_exact))
+                            continue;
+                    } else if (wf > 0) {
+                        dd_hint = loc_f.first;
+                    }
+                }
+                materialize(n);
+                std::optional<std::pair<size_t, QBary>> lq;
+                if (dd_hint) {
+                    geo.ensure_q();
+                    const Tet& th = T1[*dd_hint];
+                    if (const auto bh = q_barycentric(
+                            *exact_at[n],
+                            geo.Xq[s1][th[0]],
+                            geo.Xq[s1][th[1]],
+                            geo.Xq[s1][th[2]],
+                            geo.Xq[s1][th[3]])) {
+                        bool all_ge = true;
+                        for (const Rat& c : *bh) {
+                            if (c.get_sign() < 0) {
+                                all_ge = false;
+                                break;
+                            }
+                        }
+                        if (all_ge) lq = std::make_pair(*dd_hint, *bh);
+                    }
+                }
+                if (!lq) lq = geo.locate_q(s1, T1, *exact_at[n], accept, slack);
+                if (!lq && !moved[n] && pts[n].tail.empty() && geo.exact && !init_exact) {
                     // Given as doubles, a point of the mesh as a file of the doubles has it: in
                     // none of the tets at the exact positions, the tet at the doubles holding it,
                     // exactly -- and then the point of the same coordinates in that tet at the
@@ -4934,7 +5040,7 @@ std::vector<VolumePoint> VolumeMap::map_once(
                 }
                 const double near_slack =
                     std::sqrt(3.) *
-                    std::ldexp(std::max(1.0, pts[n].position.cwiseAbs().maxCoeff()), -46);
+                    std::ldexp(std::max(op_scale, pts[n].position.cwiseAbs().maxCoeff()), -46);
                 return geo
                     .locate_q(
                         s1,
@@ -5030,7 +5136,7 @@ std::vector<VolumePoint> VolumeMap::map_once(
             }
             const Eigen::Vector3d new_pos = exp_at[n] ? exp_pos(n) : to_d(*exact_at[n]);
             if (pts[n].region == VolumePoint::kAnyRegion && !pre_on_interface &&
-                (new_pos - old_pos).norm() > 1e-13 * std::max(1.0, old_pos.norm())) {
+                (new_pos - old_pos).norm() > 1e-13 * std::max(op_scale, old_pos.norm())) {
                 pts[n].region = it->second;
             }
             move_point(n, new_pos);

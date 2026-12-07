@@ -974,13 +974,22 @@ the one it ends at.
     tied to either region by the point map; a surface's regions are its triangles'. Output:
     polygons triangulated on their corners alone (`triangulate_convex`, exact ear clipping in the
     plane the polygon's Newell normal is most along: a corner is cut only if it turns the
-    polygon's way and no other corner is in or on its triangle), vertices written as doubles
-    plus as many further terms as keep every vertex apart, keep every triangle turned its way
-    with residual below its altitude, and certify via an exact BVH check that truncation
-    introduces no self-intersections or spurious sheet crossings.
+    polygon's way and no other corner is in or on its triangle), vertices written as certified
+    floating-point expansions (`position` + `tail`) with as many further terms as keep every
+    vertex apart, keep every triangle turned its way with residual below its altitude, and
+    certify via an exact BVH check that truncation introduces no self-intersections or spurious
+    sheet crossings. **Certified exact geometry requires the tails** (`with_tail=True` in
+    Python; `.vsurf` in the file route): rounded doubles alone (`V` without `V_tail`, or
+    `.obj`) can collapse sliver triangles thinner than 1 ULP to zero area and merge nearby
+    vertices (`degenerate_in_doubles`, `duplicate_vertices_in_doubles`; writing `.obj` with
+    tails logs a warning).
     `VolumeSurfaceStats`: polygons and triangles out, operations touched, pieces mapped,
-    operations whose map has no polygon map, vertices two pieces placed apart (none), vertices
-    put into edges, vertices written with further terms. Cost: the output's complexity is the
+    operations whose map has no polygon map (`ops_failed`), vertices two pieces placed apart
+    (`inconsistent_vertices`), vertices put into edges, vertices written with further terms,
+    `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, and give-up/fallback counters
+    (`emission_stage1_unresolved`, `emission_stage2_unresolved`, `weld_dropped_triangles`,
+    `triangulate_degenerate`, `triangulate_fan_fallback`). Any nonzero warning counter logs a
+    warning, and throws when `strict=true`. Cost: the output's complexity is the
     image's -- a plane is bent once per affine piece of each operation it crosses that moves
     it. On tetwild's 217019 (3,243 operations, 2,028 touched) and 50738 (3,797 operations,
     2,394 touched), a 9-plane arrangement (288 input triangles, 27 triple points) produces
@@ -1029,11 +1038,12 @@ the one it ends at.
   tets, bary = v.to_output(tets, bary)  # int64 (n,), float64 (n, 4); -1 and NaN for no tet
   tets, bary = v.to_input(tets, bary)
   xyz, region = v.map_positions(xyz, direction="to_output", regions=None)  # -1: no operation took it
-  V_out, F_out, sheets, regions = v.surfaces_to_output(V, F, sheets=None, regions=None)
   V_out, F_out, sheets, regions, V_tail, st = v.surfaces_to_output(
-      V, F, sheets=sheets, with_tail=True, stats=True)
+      V, F, sheets=sheets, with_tail=True, stats=True, strict=True)  # with_tail=True for certified geometry
   V_back, F_back, sheets, regions = v.surfaces_to_input(
       V_out, F_out, sheets=sheets, regions=regions, V_tail=V_tail)
+  # Without with_tail=True, V_out is rounded doubles only (see st["degenerate_in_doubles"])
+  V_out, F_out, sheets, regions = v.surfaces_to_output(V, F, sheets=None, regions=None)
   v.has_meshes, v.regions, v.tag_names, v.stats
   p = wm.VolumeTracking(report["history"], report["volume_history"])   # positions and surfaces only
   f = wm.VolumeTracking.load(surface_path, volume_path, input_mesh_path, output_mesh_path)
@@ -1052,8 +1062,9 @@ the one it ends at.
   `map_volume_surfaces` (file route only) maps surfaces: `points` is a `.vsurf` file -- lines
   `v x y z` followed by any further terms of the point, three numbers each, and
   `f a b c sheet [region]` (0-based corners; region -1 or left out for any) -- and `direction` is
-  `to_output` or `to_input`. It writes `output_points` as `.vsurf` with the further terms,
-  or, for a name ending in `.obj`, as an OBJ grouped by sheet (doubles only), and next to it
+  `to_output` or `to_input` (optional `"strict": true` throws on any warning counter). It writes
+  `output_points` as `.vsurf` with the certified further terms, or, for a name ending in `.obj`,
+  as an OBJ grouped by sheet (doubles only; warns when tails are dropped), and next to it
   `<output_points>.json`: the `VolumeSurfaceStats` above, the seconds, and the map's stats.
 - **Known limitations.**
   - **Round trips on coarse inputs** (resolved). With the positions in doubles, tetwild's and

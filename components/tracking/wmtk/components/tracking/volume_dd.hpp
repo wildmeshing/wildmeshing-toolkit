@@ -10,12 +10,12 @@
 // its distance to the exact value it stands for: every operation adds its own rounding to the
 // bound, and the bounds themselves are computed in doubles rounded up (up()). A sign or a
 // comparison is taken only where the bound proves it; otherwise the caller computes exactly.
-// Nothing is decided by a tolerance.
+// Inside this bounded double-double tier, no sign or comparison is decided by a tolerance.
 //
 // The bounds assume every double operation is rounded on its own (no fused multiply-adds but the
-// explicit std::fma of two_prod): the tracking component and its tests are built with
-// -ffp-contract=off (CMakeLists.txt), as wmtk/utils/dd.hpp needs too. No pragma here: one would
-// change every file that includes the header.
+// explicit std::fma of two_prod and mul): the tracking component exports PUBLIC -ffp-contract=off
+// (CMakeLists.txt), as wmtk/utils/dd.hpp needs too. No pragma here: one would change every file
+// that includes the header.
 
 #include <wmtk/utils/Rational.hpp>
 
@@ -78,17 +78,20 @@ inline DD sub(const DD a, const DD b)
 {
     return add(a, neg(b));
 }
-/// Within 5u^2 of a b, relatively (ibid., Algorithm 11).
+/// Within 4u^2 of a b, relatively (JMP 2017, Algorithm 12, DWTimesDW3 with FMA).
 inline DD mul(const DD a, const DD b)
 {
     const DD c = two_prod(a.hi, b.hi);
-    return fast_two_sum(c.hi, c.lo + (a.hi * b.lo + a.lo * b.hi));
+    const double tl0 = a.lo * b.lo;
+    const double tl1 = std::fma(a.hi, b.lo, tl0);
+    const double cl2 = std::fma(a.lo, b.hi, tl1);
+    return fast_two_sum(c.hi, c.lo + cl2);
 }
-/// Within 2u^2 of a b, relatively (ibid., Algorithm 9).
+/// Within 2u^2 of a b, relatively (JMP 2017, Algorithm 9, DWTimesFP3 with FMA).
 inline DD mul(const DD a, const double b)
 {
     const DD c = two_prod(a.hi, b);
-    return fast_two_sum(c.hi, c.lo + a.lo * b);
+    return fast_two_sum(c.hi, std::fma(a.lo, b, c.lo));
 }
 /// Within 16u^2 of a / b, relatively.
 inline DD div(const DD a, const DD b)
