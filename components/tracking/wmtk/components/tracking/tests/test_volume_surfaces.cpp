@@ -17,9 +17,14 @@ const std::string release_only = "[.]";
 #include "volume_surface_checks.hpp"
 
 #include <wmtk/components/tracking/VolumeMap.hpp>
+#include <wmtk/components/tracking/volume_app.hpp>
+#include <wmtk/utils/Rational.hpp>
 
+#include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <limits>
 #include <unordered_map>
 
 using namespace volume_surface_checks;
@@ -59,8 +64,42 @@ TEST_CASE("volume-surfaces-plane-one-op", "[volume_surfaces]")
 TEST_CASE("volume-surfaces-random-ops", "[volume_surfaces]" + release_only)
 {
     // Random operations (collapses with chords, 4-4 swaps, moves) on a grid cut by z = 2, one
-    // region and two; one plane, three orthogonal planes as independent sheets, and the same
-    // three as one conforming arrangement (shared seam edges and triple point).
+    // region and two; one plane and three orthogonal planes as one conforming arrangement
+    // (shared seam edges and triple point). Kept compact for CI; see [.slow] for the full sweep.
+    for (const bool one_region : {false, true}) {
+        const uint32_t seed = 1u;
+        Scene sc = Scene::grid(4, 2, seed);
+        sc.one_region = one_region;
+        sc.start();
+        random_run(sc, seed, 120);
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        const std::vector<std::pair<std::vector<Plane>, bool>> cases = {
+            {{{2, 2.375}}, false},
+            {{{0, 1.625}, {1, 2.125}, {2, 1.875}}, true},
+        };
+        for (const auto& [planes, conforming] : cases) {
+            CAPTURE(one_region, seed, planes.size(), conforming);
+            const auto in = planes_in_box(planes, 0, 4, conforming);
+            VolumeSurfaceStats st;
+            const auto out = map.surfaces_to_output(in, &st, true);
+            const auto c = check_surface(map, in, out, planes, 0, 4);
+            require_clean(c, st);
+            if (conforming) CHECK(c.seam_edges > 0);
+            VolumeSurfaceStats sb;
+            const auto back = map.surfaces_to_input(out, &sb);
+            CHECK(sb.ops_failed == 0);
+            CHECK(sb.inconsistent_vertices == 0);
+            CHECK(sb.triangulate_degenerate == 0);
+            CHECK(sb.triangulate_fan_fallback == 0);
+            CHECK(round_trip_off(back, planes) < 1e-13);
+        }
+    }
+}
+
+TEST_CASE("volume-surfaces-random-ops-slow", "[.slow]")
+{
+    // Full sweep: two regions modes, two seeds, 400 random ops, 1-plane and 3-plane
+    // non-conforming and conforming arrangements.
     for (const bool one_region : {false, true}) {
         for (const uint32_t seed : {1u, 2u}) {
             Scene sc = Scene::grid(4, 2, seed);
@@ -78,13 +117,14 @@ TEST_CASE("volume-surfaces-random-ops", "[volume_surfaces]" + release_only)
                     CAPTURE(one_region, seed, planes.size(), conforming);
                     const auto in = planes_in_box(planes, 0, 4, conforming);
                     VolumeSurfaceStats st;
-                    const auto out = map.surfaces_to_output(in, &st);
+                    const auto out = map.surfaces_to_output(in, &st, true);
                     const auto c = check_surface(map, in, out, planes, 0, 4);
                     require_clean(c, st);
                     if (conforming) CHECK(c.seam_edges > 0);
                     VolumeSurfaceStats sb;
-                    const auto back = map.surfaces_to_input(out, &sb);
+                    const auto back = map.surfaces_to_input(out, &sb, true);
                     CHECK(sb.ops_failed == 0);
+                    CHECK(sb.warnings() == 0);
                     CHECK(round_trip_off(back, planes) < 1e-13);
                 }
             }
@@ -425,7 +465,7 @@ TEST_CASE("volume-surfaces-two-star-boundary-collapse", "[volume_surfaces]")
     REQUIRE(collapsed);
 }
 
-TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]")
+TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]" + release_only)
 {
     // Regression test for output expansion certification: a sequence of collapses and near-flat
     // interior vertex moves creates extreme aspect-ratio sliver triangles where naive single-term
@@ -469,5 +509,123 @@ TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]")
         CHECK(sb.inconsistent_vertices == 0);
         CHECK(round_trip_off(back, planes) < 1e-13);
         CHECK(count_exact_intersections(back) == 0);
+    }
+}
+
+TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
+{
+    // 1. Rational throws std::runtime_error on NaN/inf and division by zero instead of SIGFPE.
+    CHECK_THROWS_AS(wmtk::Rational(std::numeric_limits<double>::quiet_NaN()), std::runtime_error);
+    CHECK_THROWS_AS(wmtk::Rational(std::numeric_limits<double>::infinity()), std::runtime_error);
+    CHECK_THROWS_AS(wmtk::Rational(-std::numeric_limits<double>::infinity()), std::runtime_error);
+    {
+        wmtk::Rational r(1.0);
+        CHECK_THROWS_AS(r = std::numeric_limits<double>::quiet_NaN(), std::runtime_error);
+        CHECK_THROWS_AS(r = std::numeric_limits<double>::infinity(), std::runtime_error);
+        CHECK_THROWS_AS(r / wmtk::Rational(0.0), std::runtime_error);
+    }
+
+    // Small recorded volume map on [0, 3]^3.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 40);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+
+    // 2. Large tilted triangle far outside the operations' box: must finish quickly with 0 ops.
+    {
+        VolumeSurfaceMesh big;
+        big.vertices.resize(3);
+        big.vertices[0].position = Eigen::Vector3d(-20.0, -20.0, 10.0);
+        big.vertices[1].position = Eigen::Vector3d(20.0, -10.0, 12.0);
+        big.vertices[2].position = Eigen::Vector3d(0.0, 20.0, 15.0);
+        big.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(big, &st, true);
+        CHECK(st.ops_touched == 0);
+        CHECK(st.warnings() == 0);
+        CHECK(st.seconds < 2.0);
+        CHECK(out.triangles.size() == 1);
+    }
+
+    // 3. Large tilted triangle crossing the operations' box and far 1e300 vertex: bounded grid,
+    // no UB, no memory blowup.
+    {
+        VolumeSurfaceMesh huge;
+        huge.vertices.resize(4);
+        huge.vertices[0].position = Eigen::Vector3d(-20.0, -20.0, 1.25);
+        huge.vertices[1].position = Eigen::Vector3d(20.0, -15.0, 1.5);
+        huge.vertices[2].position = Eigen::Vector3d(0.0, 20.0, 1.375);
+        huge.vertices[3].position = Eigen::Vector3d(1e300, -1e300, 1e300);
+        huge.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+        huge.triangles.push_back({{{0, 1, 3}}, 1, VolumePoint::kAnyRegion});
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(huge, &st, true);
+        CHECK(st.warnings() == 0);
+        CHECK(st.seconds < 5.0);
+        CHECK(out.triangles.size() >= 2);
+    }
+
+    // 4. C++ input validation: non-finite vertex, non-finite tail, bad vertex index, bad region.
+    {
+        VolumeSurfaceMesh bad;
+        bad.vertices.resize(3);
+        bad.vertices[0].position = Eigen::Vector3d(std::numeric_limits<double>::quiet_NaN(), 0, 0);
+        bad.vertices[1].position = Eigen::Vector3d(1, 0, 0);
+        bad.vertices[2].position = Eigen::Vector3d(0, 1, 0);
+        CHECK_THROWS_AS(map.surfaces_to_output(bad), std::runtime_error);
+
+        bad.vertices[0].position = Eigen::Vector3d(0, 0, 0);
+        bad.vertices[0].tail.push_back(
+            Eigen::Vector3d(0, std::numeric_limits<double>::infinity(), 0));
+        CHECK_THROWS_AS(map.surfaces_to_output(bad), std::runtime_error);
+
+        bad.vertices[0].tail.clear();
+        bad.triangles.push_back({{{0, 1, 99}}, 0, VolumePoint::kAnyRegion});
+        CHECK_THROWS_AS(map.surfaces_to_output(bad), std::runtime_error);
+
+        bad.triangles[0].v = {{0, 1, 2}};
+        bad.triangles[0].region = uint32_t(map.history().regions.size());
+        CHECK_THROWS_AS(map.surfaces_to_output(bad), std::runtime_error);
+    }
+
+    // 5. File reader validation: non-finite vertex, index > UINT32_MAX, negative sheet.
+    {
+        const auto tmp =
+            std::filesystem::temp_directory_path() / "wmtk_test_vsurf_validation.vsurf";
+        auto write_and_expect_throw = [&](const std::string& text) {
+            {
+                std::ofstream f(tmp);
+                f << text;
+            }
+            CHECK_THROWS_AS(read_volume_surface(tmp.string()), std::runtime_error);
+        };
+        write_and_expect_throw("v nan 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2 0\n");
+        write_and_expect_throw("v inf 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2 0\n");
+        write_and_expect_throw("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 4294967297 2 0\n");
+        write_and_expect_throw("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2 -1\n");
+        std::filesystem::remove(tmp);
+    }
+
+    // 6. Strict mode throws when an operation's map fails (ops_failed > 0).
+    {
+        history::VolumeHistory vh = sc.volume_history();
+        REQUIRE(!vh.edits.empty());
+        // Corrupt every edit's added tets so any touched edit fails to build its local map.
+        for (auto& e : vh.edits) {
+            if (!e.tets.empty()) {
+                e.removed = {0};
+                e.added.clear();
+                e.added_regions.clear();
+            }
+        }
+        const VolumeMap bad_map(sc.surface_history(), vh, judge_options());
+        const auto in = planes_in_box({{2, 1.0}, {0, 1.5}, {1, 1.5}}, 0, 3, false);
+        VolumeSurfaceStats st;
+        const auto out = bad_map.surfaces_to_output(in, &st, false);
+        CHECK(st.ops_failed > 0);
+        CHECK(st.warnings() >= st.ops_failed);
+        CHECK(out.triangles.size() > 0);
+        CHECK_THROWS_AS(bad_map.surfaces_to_output(in, nullptr, true), std::runtime_error);
     }
 }

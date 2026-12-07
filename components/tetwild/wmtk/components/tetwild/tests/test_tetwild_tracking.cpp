@@ -1058,10 +1058,14 @@ TEST_CASE("tetwild-tracking-vertex-named-points-keep-their-low-parts", "[tetwild
     CHECK(compared > 0);
 }
 
-TEST_CASE("tetwild-volume-surfaces-coarse", "[tetwild][tracking]" + release_only)
+namespace {
+
+void run_tetwild_volume_surfaces(const bool full_box)
 {
     // The coarse run's tets about 1e-17 of a regular tet thick: three orthogonal planes, one
     // conforming arrangement, through them and back, exactly (VolumeMap::surfaces_to_output).
+    // CI runs a local cube crossing the sphere surface so forward + backward finish fast on all
+    // runners; [.slow] runs the full bounding box.
     using namespace volume_surface_checks;
     nlohmann::json options = small_volume_run();
     options["input"] = "sphere";
@@ -1077,20 +1081,37 @@ TEST_CASE("tetwild-volume-surfaces-coarse", "[tetwild][tracking]" + release_only
         history::VolumeHistory::from_bytes(report.at("volume_history").get_binary()),
         judge_options());
     const MeshData& start = outputs.at("history_input");
-    const double lo = start.V.minCoeff(), hi = start.V.maxCoeff();
+    const double lo = full_box ? start.V.minCoeff() : 0.4;
+    const double hi = full_box ? start.V.maxCoeff() : 0.8;
     const double mid = (lo + hi) / 2, d = (hi - lo) / 8;
     const std::vector<Plane> planes = {{0, mid + 0.3 * d}, {1, mid - 0.2 * d}, {2, mid + 0.1 * d}};
     const auto in = planes_in_box(planes, lo, hi, true);
     tracking::VolumeSurfaceStats st;
-    const auto out = t.surfaces_to_output(in, &st);
+    const auto out = t.surfaces_to_output(in, &st, true);
     const auto c = check_surface(t.map(), in, out, planes, lo, hi);
     require_clean(c, st);
     CHECK(c.seam_edges > 0);
     CHECK(st.ops_touched > 0);
+    CHECK(st.warnings() == 0);
     tracking::VolumeSurfaceStats sb;
     const auto back = t.surfaces_to_input(out, &sb);
     CHECK(sb.ops_failed == 0);
+    CHECK(sb.inconsistent_vertices == 0);
+    CHECK(sb.triangulate_degenerate == 0);
+    CHECK(sb.triangulate_fan_fallback == 0);
     CHECK(round_trip_off(back, planes) < 1e-13);
+}
+
+} // namespace
+
+TEST_CASE("tetwild-volume-surfaces-coarse", "[tetwild][tracking]" + release_only)
+{
+    run_tetwild_volume_surfaces(false);
+}
+
+TEST_CASE("tetwild-volume-surfaces-coarse-slow", "[.slow]")
+{
+    run_tetwild_volume_surfaces(true);
 }
 
 TEST_CASE("tetwild-volume-round-trip-culprit", "[.tetwild-culprit]")

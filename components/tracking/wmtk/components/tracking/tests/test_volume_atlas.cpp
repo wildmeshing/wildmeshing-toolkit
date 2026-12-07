@@ -35,6 +35,13 @@
 using namespace wmtk::components::tracking;
 using namespace wmtk::components::tracking::volume;
 
+// Cases too slow for Debug CI jobs (Windows Debug above all): Release builds only.
+#ifdef NDEBUG
+const std::string release_only = "";
+#else
+const std::string release_only = "[.]";
+#endif
+
 namespace {
 
 struct Mesh
@@ -796,7 +803,35 @@ std::string validate_json(
 
 } // namespace
 
-TEST_CASE("volume-atlas-grid", "[volume_atlas]")
+TEST_CASE("volume-atlas-smoke", "[volume_atlas]")
+{
+    // Fast smoke test (runs in Debug and Release): verifies default and prescribed-cap atlases
+    // on a small grid so Debug CI exercises the exact atlas without exceeding time budgets.
+    const Mesh M = jittered_grid(2, 0.2, 1u);
+    for (const Tet& t : M.T) REQUIRE(orient(M.X[t[0]], M.X[t[1]], M.X[t[2]], M.X[t[3]]) > 0);
+    const Topo tp = topo_of(M);
+    size_t checked = 0;
+    for (const auto& e : tp.bedges) {
+        for (const auto& [i, j] : {std::pair{e[0], e[1]}, std::pair{e[1], e[0]}}) {
+            const auto in = make_input(M, tp, i, j);
+            if (!in) continue;
+            const auto A = atlas::CollapseAtlas::build(*in);
+            REQUIRE(A.ok());
+            CHECK(A.report().certified);
+            const Check c = check_atlas(A, *in, 20, 101 + i);
+            CHECK(c.lost == 0);
+            CHECK(c.outside == 0);
+            CHECK(c.roundtrip < 1e-13);
+            CHECK(c.exact_mismatch == 0);
+            CHECK(c.exact_outside == 0);
+            if (++checked >= 6) break;
+        }
+        if (checked >= 6) break;
+    }
+    CHECK(checked >= 6);
+}
+
+TEST_CASE("volume-atlas-grid", "[volume_atlas]" + release_only)
 {
     size_t valid = 0, with_chord = 0, with_chord_at_j = 0, paper_ok = 0;
     for (const unsigned seed : {1u, 2u}) {
@@ -1625,7 +1660,7 @@ bool fans_ok(
 
 } // namespace
 
-TEST_CASE("volume-atlas-prescribed-cap", "[volume_atlas]")
+TEST_CASE("volume-atlas-prescribed-cap", "[volume_atlas]" + release_only)
 {
     // f_k laid out as given (as a surface map flattens i's umbrella): the atlas maps the
     // umbrella's faces exactly as the plane's two triangulations of that layout do, and is a

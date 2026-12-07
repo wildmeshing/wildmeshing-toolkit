@@ -525,17 +525,13 @@ TEST_CASE("tracking-example-simwild-volume", "[simwild][tracking]" + release_onl
     CHECK(tracking.map().stats().uncertified == 0);
     CHECK(round_trip < 1e-12);
     {
-        // Three orthogonal planes, one conforming arrangement, through the two spheres' regions
-        // and back, exactly (VolumeMap::surfaces_to_output).
+        // Three orthogonal planes, one conforming arrangement, in a local cube crossing both
+        // spheres' surfaces and regions, mapped forward and back (see simwild-volume-surfaces-slow
+        // for the full bounding box).
         using namespace volume_surface_checks;
-        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-        for (const auto& x : in.vertices) {
-            lo = std::min(lo, x.minCoeff());
-            hi = std::max(hi, x.maxCoeff());
-        }
-        const std::vector<Plane> planes = {{0, 0.37}, {1, -0.21}, {2, 0.13}};
+        const double lo = 0.35, hi = 0.78;
+        const std::vector<Plane> planes = {{0, 0.57}, {1, 0.54}, {2, 0.56}};
         const auto sin = planes_in_box(planes, lo, hi, true);
-        // the same files, its points certified finely enough to judge exact images
         const tracking::VolumeTracking judge = tracking::VolumeTracking::load(
             output.string() + ".wmtkhist",
             output.string() + ".wmtkvol",
@@ -543,20 +539,75 @@ TEST_CASE("tracking-example-simwild-volume", "[simwild][tracking]" + release_onl
             output.string() + ".msh",
             judge_options());
         tracking::VolumeSurfaceStats st;
-        const auto sout = judge.surfaces_to_output(sin, &st);
+        const auto sout = judge.surfaces_to_output(sin, &st, true);
         const auto c = check_surface(judge.map(), sin, sout, planes, lo, hi);
         require_clean(c, st);
         CHECK(c.seam_edges > 0);
         CHECK(st.ops_touched > 0);
+        CHECK(st.warnings() == 0);
         tracking::VolumeSurfaceStats sb;
         const auto sback = judge.surfaces_to_input(sout, &sb);
         CHECK(sb.ops_failed == 0);
+        CHECK(sb.inconsistent_vertices == 0);
+        CHECK(sb.triangulate_degenerate == 0);
+        CHECK(sb.triangulate_fan_fallback == 0);
         CHECK(round_trip_off(sback, planes) < 1e-13);
     }
     // A round trip the identity passes too: the points that move keep their orientation.
     const auto [moving, kept_orientation] = orientation_kept(tracking, pts);
     CHECK(moving > 0);
     CHECK(kept_orientation == moving);
+}
+
+TEST_CASE("simwild-volume-surfaces-slow", "[.slow]")
+{
+    // Full bounding box: three orthogonal planes across the entire two-sphere mesh.
+    using namespace volume_surface_checks;
+    const fs::path dir = fs::current_path() / "simwild_volume_surfaces_slow";
+    fs::create_directories(dir);
+    const fs::path sphere = fs::path(WMTK_DATA_DIR) / "models" / "sphere.obj";
+    const fs::path output = dir / "spheres";
+    simwild::simwild({
+        {"application", "simwild"},
+        {"operation", "remeshing"},
+        {"input", {sphere.string(), sphere.string()}},
+        {"input_names", {"a", "a"}},
+        {"input_transform",
+         {nlohmann::json::array(), {{1, 0, 0, 0.3}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}},
+        {"output", output.string()},
+        {"history_output", output.string() + ".wmtkhist"},
+        {"volume_history_output", output.string() + ".wmtkvol"},
+        {"eps_rel", 1e-2},
+        {"stop_energy", 10},
+        {"max_iterations", 3},
+        {"lattice_jitter", false},
+    });
+    const tracking::VolumeTracking judge = tracking::VolumeTracking::load(
+        output.string() + ".wmtkhist",
+        output.string() + ".wmtkvol",
+        output.string() + "_history_input.msh",
+        output.string() + ".msh",
+        judge_options());
+    const auto& in = judge.input_mesh();
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (const auto& x : in.vertices) {
+        lo = std::min(lo, x.minCoeff());
+        hi = std::max(hi, x.maxCoeff());
+    }
+    const std::vector<Plane> planes = {{0, 0.37}, {1, -0.21}, {2, 0.13}};
+    const auto sin = planes_in_box(planes, lo, hi, true);
+    tracking::VolumeSurfaceStats st;
+    const auto sout = judge.surfaces_to_output(sin, &st, true);
+    const auto c = check_surface(judge.map(), sin, sout, planes, lo, hi);
+    require_clean(c, st);
+    CHECK(c.seam_edges > 0);
+    CHECK(st.ops_touched > 0);
+    CHECK(st.warnings() == 0);
+    tracking::VolumeSurfaceStats sb;
+    const auto sback = judge.surfaces_to_input(sout, &sb);
+    CHECK(sb.ops_failed == 0);
+    CHECK(sb.inconsistent_vertices == 0);
+    CHECK(round_trip_off(sback, planes) < 1e-13);
 }
 
 namespace {

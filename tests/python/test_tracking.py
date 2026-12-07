@@ -988,7 +988,7 @@ class Volume(unittest.TestCase):
         ], dtype=np.int64)
         sheets_in = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
         V_out, F_out, sheets_out, regions_out, tail_out, st = t.surfaces_to_output(
-            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True)
+            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True, strict=True)
         self.assertEqual(V_out.dtype, np.float64)
         self.assertEqual(F_out.dtype, np.int64)
         self.assertEqual(sheets_out.dtype, np.int64)
@@ -998,6 +998,13 @@ class Volume(unittest.TestCase):
         self.assertEqual(tail_out.shape[2], 3)
         self.assertEqual(st["ops_failed"], 0)
         self.assertEqual(st["inconsistent_vertices"], 0)
+        self.assertEqual(st["emission_stage1_unresolved"], 0)
+        self.assertEqual(st["emission_stage2_unresolved"], 0)
+        self.assertEqual(st["weld_dropped_triangles"], 0)
+        self.assertEqual(st["triangulate_degenerate"], 0)
+        self.assertEqual(st["triangulate_fan_fallback"], 0)
+        self.assertIn("degenerate_in_doubles", st)
+        self.assertIn("duplicate_vertices_in_doubles", st)
         self.assertGreater(st["ops_touched"], 0)
         self.assertGreater(len(F_out), len(F_in))
         self.assertEqual(set(sheets_out.tolist()), {0, 1})
@@ -1009,7 +1016,8 @@ class Volume(unittest.TestCase):
         np.testing.assert_array_equal(R_plain, regions_out)
         # Round-trip back to input planes using exact expansion tails.
         V_back, F_back, sheets_back, regions_back, sb = t.surfaces_to_input(
-            V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out, stats=True)
+            V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out,
+            stats=True, strict=True)
         self.assertEqual(sb["ops_failed"], 0)
         self.assertEqual(sb["inconsistent_vertices"], 0)
         self.assertEqual(set(sheets_back.tolist()), {0, 1})
@@ -1021,7 +1029,35 @@ class Volume(unittest.TestCase):
         tail_2d = tail_out[:, 0, :] if tail_out.shape[1] > 0 else np.zeros_like(V_out)
         V_b2, _, _, _ = t.surfaces_to_input(V_out, F_out, sheets=sheets_out, V_tail=tail_2d)
         self.assertEqual(V_b2.shape[1], 3)
-        # Validation checks.
+        # Huge triangle & far 1e300 vertex stay bounded in time and memory.
+        V_far = np.array([
+            [-20.0, -20.0, 10.0], [20.0, -10.0, 12.0], [0.0, 20.0, 15.0],
+            [1e300, -1e300, 1e300],
+        ], dtype=np.float64)
+        F_far = np.array([[0, 1, 2], [0, 1, 3]], dtype=np.int64)
+        _, F_far_out, _, _, st_far = t.surfaces_to_output(V_far, F_far, stats=True, strict=True)
+        self.assertEqual(st_far["ops_touched"], 0)
+        self.assertEqual(len(F_far_out), 2)
+        # Validation checks (including non-finite inputs: must raise ValueError, never SIGFPE).
+        with self.assertRaisesRegex(ValueError, "finite"):
+            V_nan = V_in.copy()
+            V_nan[0, 0] = np.nan
+            t.surfaces_to_output(V_nan, F_in)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            V_inf = np.vstack([V_in, [[np.inf, 0.0, 0.0]]])  # unused non-finite vertex
+            t.surfaces_to_output(V_inf, F_in)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t_nan = np.zeros_like(V_in)
+            t_nan[0, 1] = np.nan
+            t.surfaces_to_output(V_in, F_in, V_tail=t_nan)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t_inf3 = np.zeros((len(V_in), 2, 3), dtype=np.float64)
+            t_inf3[0, 1, 2] = -np.inf
+            t.surfaces_to_output(V_in, F_in, V_tail=t_inf3)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t.map_positions(np.zeros((2, 3)), xyz_lo=np.array([[np.nan, 0.0, 0.0], [0.0, 0.0, 0.0]]))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t.map_positions(np.zeros((2, 3)), xyz_lo=np.array([[np.inf, 0.0, 0.0], [0.0, 0.0, 0.0]]))
         with self.assertRaises(TypeError):
             t.surfaces_to_output(V_in.astype(np.int64), F_in)
         with self.assertRaises(TypeError):

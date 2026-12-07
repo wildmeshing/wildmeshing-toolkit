@@ -97,7 +97,7 @@ TEST_CASE("volume-ops", "[volume_map]" + release_only)
     }
 }
 
-TEST_CASE("volume-ops-exact-positions", "[volume_map]")
+TEST_CASE("volume-ops-exact-positions", "[volume_map]" + release_only)
 {
     // The same runs with every odd vertex at an exact position 2^-70 off its double, as an
     // application's vertices not rounded yet are. A point then goes through tets of corners all
