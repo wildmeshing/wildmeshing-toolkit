@@ -4,7 +4,9 @@
 
 #include <wmtk/components/simwild/simwild.hpp>
 #include <wmtk/components/tracking/VolumeMap.hpp>
+#include <wmtk/components/tracking/tests/volume_surface_checks.hpp>
 #include <wmtk/components/tracking/tracking.hpp>
+#include <wmtk/components/tracking/volume_geometry.hpp>
 #include <wmtk/components/tracking/volume_io.hpp>
 #include <wmtk/history/History.hpp>
 #include <wmtk/history/VolumeHistory.hpp>
@@ -326,7 +328,8 @@ TEST_CASE("tracking-simwild-memory-route-volume", "[simwild][tracking]" + releas
     std::uniform_real_distribution<double> u(0.05, 1);
     std::vector<tracking::TetPoint> pts;
     for (int i = 0; i < 300; ++i) {
-        tracking::TetPoint p{rng() % in.tets.size()};
+        tracking::TetPoint p;
+        p.tet = rng() % in.tets.size();
         p.bary = Eigen::Vector4d(u(rng), u(rng), u(rng), u(rng));
         p.bary /= p.bary.sum();
         pts.push_back(p);
@@ -471,7 +474,8 @@ TEST_CASE("tracking-example-simwild-volume", "[simwild][tracking]" + release_onl
     };
     std::vector<tracking::TetPoint> pts;
     while (pts.size() < 2000) {
-        tracking::TetPoint p{rng() % in.tets.size()};
+        tracking::TetPoint p;
+        p.tet = rng() % in.tets.size();
         const Eigen::Vector3d c = position(in, p);
         if (c.norm() > 1.5 && (c - Eigen::Vector3d(0.3, 0, 0)).norm() > 1.5) continue;
         p.bary = Eigen::Vector4d(u(rng), u(rng), u(rng), u(rng));
@@ -493,12 +497,62 @@ TEST_CASE("tracking-example-simwild-volume", "[simwild][tracking]" + release_onl
         round_trip = std::max(round_trip, (position(in, back[i]) - position(in, pts[i])).norm());
     }
     CHECK(moved > pts.size() / 10);
-    // Rounding, through local maps whose rays can graze a face of a sliver: more than the
-    // surface's, far less than any map that is not a bijection would miss by (a tet, 1e-2 and up
-    // here). The worst point leaves one operation's patch through a face 3e-6 as high as it is
-    // long, at a grazing angle, which magnifies the rounding before it about 6e5 times: 3.5e-7
-    // with Eigen 3.4, 1.3e-6 (Apple clang) and 1.9e-6 (GCC) with Eigen 5.0.1 on arm64.
-    CHECK(round_trip < 1e-5);
+    {
+        // the same points as positions, mapped with their further terms (VolumePoint::tail)
+        std::vector<tracking::VolumePoint> vp(pts.size());
+        for (size_t i = 0; i < pts.size(); ++i) {
+            vp[i].position = position(in, pts[i]);
+            vp[i].region = *tracking.map().region_of_groups(in.group_sets[in.groups[pts[i].tet]]);
+        }
+        const auto vthere = tracking.map().to_output(vp);
+        const auto vback = tracking.map().to_input(vthere);
+        double worst = 0;
+        for (size_t i = 0; i < vp.size(); ++i) {
+            worst = std::max(worst, (vback[i].position - vp[i].position).norm());
+        }
+        UNSCOPED_INFO(
+            "positions there and back with further terms: worst "
+            << worst << "; tet points: " << round_trip << "; tailed "
+            << tracking.map().stats().tailed << " uncertified "
+            << tracking.map().stats().uncertified);
+        CHECK(worst < 1e-12);
+        CHECK(tracking.map().stats().uncertified == 0);
+    }
+    // Every point comes back to a rounding: the maps are evaluated exactly where doubles cannot
+    // tell, and a point the doubles cannot carry back is mapped again exactly and stored with
+    // further terms (TetPoint::tail, VolumePoint::tail). (Before: up to 1.9e-6, the rounding
+    // before a ray grazing a sliver's face magnified 6e5 times.)
+    CHECK(tracking.map().stats().uncertified == 0);
+    CHECK(round_trip < 1e-12);
+    {
+        // Three orthogonal planes, one conforming arrangement, through the two spheres' regions
+        // and back, exactly (VolumeMap::surfaces_to_output).
+        using namespace volume_surface_checks;
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (const auto& x : in.vertices) {
+            lo = std::min(lo, x.minCoeff());
+            hi = std::max(hi, x.maxCoeff());
+        }
+        const std::vector<Plane> planes = {{0, 0.37}, {1, -0.21}, {2, 0.13}};
+        const auto sin = planes_in_box(planes, lo, hi, true);
+        // the same files, its points certified finely enough to judge exact images
+        const tracking::VolumeTracking judge = tracking::VolumeTracking::load(
+            output.string() + ".wmtkhist",
+            output.string() + ".wmtkvol",
+            output.string() + "_history_input.msh",
+            output.string() + ".msh",
+            judge_options());
+        tracking::VolumeSurfaceStats st;
+        const auto sout = judge.surfaces_to_output(sin, &st);
+        const auto c = check_surface(judge.map(), sin, sout, planes, lo, hi);
+        require_clean(c, st);
+        CHECK(c.seam_edges > 0);
+        CHECK(st.ops_touched > 0);
+        tracking::VolumeSurfaceStats sb;
+        const auto sback = judge.surfaces_to_input(sout, &sb);
+        CHECK(sb.ops_failed == 0);
+        CHECK(round_trip_off(sback, planes) < 1e-13);
+    }
     // A round trip the identity passes too: the points that move keep their orientation.
     const auto [moving, kept_orientation] = orientation_kept(tracking, pts);
     CHECK(moving > 0);
@@ -631,5 +685,146 @@ TEST_CASE("tracking-simwild-curves-refusals", "[simwild][tracking]")
                  {"num_threads", 1}},
                 meshes),
             Catch::Matchers::ContainsSubstring("feature curves of a 3D surface input only"));
+    }
+}
+
+TEST_CASE("simwild-volume-round-trip-culprit", "[.simwild-culprit]")
+{
+    // For diagnosis, after tracking-example-simwild-volume ran (its files): its points as
+    // positions; for each that does not come back, the first operation after which mapping
+    // there and back no longer returns it, and that operation traced.
+    const fs::path output = fs::current_path() / "tracking_example_simwild_volume" / "spheres";
+    const auto sh = history::SurfaceHistory::load(output.string() + ".wmtkhist");
+    const auto vh = history::VolumeHistory::load(output.string() + ".wmtkvol");
+    const tracking::VolumeTracking tracking = tracking::VolumeTracking::load(
+        output.string() + ".wmtkhist",
+        output.string() + ".wmtkvol",
+        output.string() + "_history_input.msh",
+        output.string() + ".msh");
+    {
+        // where a vertex is when an operation starts, against where the last one left it:
+        // positions that change between operations, with no operation to map their points
+        std::map<uint64_t, history::ExactPoint> at;
+        size_t jumps = 0, exact_jumps = 0, first = 0;
+        for (size_t k = 0; k < vh.edits.size(); ++k) {
+            const auto& e = vh.edits[k];
+            const auto before = e.exact_positions(), after = e.exact_positions_after();
+            for (size_t v = 0; v < e.vertices.size(); ++v) {
+                const auto it = at.find(e.vertices[v]);
+                if (it != at.end() && !(it->second == before[v])) {
+                    if (!jumps) first = k;
+                    ++jumps;
+                    const double dj =
+                        (tracking::volume::to_d(it->second) - tracking::volume::to_d(before[v]))
+                            .norm();
+                    const bool was_exact =
+                        !(tracking::volume::to_q(tracking::volume::to_d(it->second)) == it->second);
+                    const bool now_exact = e.exact.count(uint32_t(v)) > 0;
+                    if (jumps <= 12)
+                        WARN(
+                            "  jump at op " << k << " vertex " << e.vertices[v] << " by " << dj
+                                            << (was_exact ? " (was off doubles)" : "")
+                                            << (now_exact ? " (now off doubles)" : ""));
+                    exact_jumps +=
+                        !(tracking::volume::to_d(it->second) == tracking::volume::to_d(before[v]));
+                }
+                at[e.vertices[v]] = after[v];
+            }
+        }
+        WARN(
+            "vertices that moved between operations: "
+            << jumps << " (in doubles too: " << exact_jumps << "), first at op " << first);
+    }
+    const auto& in = tracking.input_mesh();
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(0, 1);
+    std::vector<tracking::VolumePoint> pts;
+    while (pts.size() < 2000) {
+        const size_t t = rng() % in.tets.size();
+        Eigen::Vector3d c = Eigen::Vector3d::Zero();
+        for (int k = 0; k < 4; ++k) c += 0.25 * in.vertices[in.tets[t][k]];
+        if (c.norm() > 1.5 && (c - Eigen::Vector3d(0.3, 0, 0)).norm() > 1.5) continue;
+        Eigen::Vector4d b(u(rng), u(rng), u(rng), u(rng));
+        b /= b.sum();
+        tracking::VolumePoint p;
+        p.position.setZero();
+        for (int k = 0; k < 4; ++k) p.position += b[k] * in.vertices[in.tets[t][k]];
+        p.region = *tracking.map().region_of_groups(in.group_sets[in.groups[t]]);
+        pts.push_back(p);
+    }
+    auto prefix = [&](size_t n) {
+        history::VolumeHistory h = vh;
+        h.edits.resize(n);
+        h.surface.reset();
+        return h;
+    };
+    const auto off_after = [&](size_t n, const std::vector<size_t>& which) {
+        const tracking::VolumeMap m(sh, prefix(n));
+        std::vector<tracking::VolumePoint> q;
+        for (const size_t i : which) q.push_back(pts[i]);
+        const auto back = m.to_input(m.to_output(q));
+        std::vector<double> off(which.size());
+        for (size_t k = 0; k < which.size(); ++k)
+            off[k] = (back[k].position - q[k].position).norm();
+        return off;
+    };
+    std::vector<size_t> all(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i) all[i] = i;
+    const auto off_all = off_after(vh.edits.size(), all);
+    std::vector<size_t> bad;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (off_all[i] > 1e-12) bad.push_back(i);
+    }
+    WARN(bad.size() << " points off of " << pts.size() << ", " << vh.edits.size() << " operations");
+    const tracking::VolumeMap full(sh, vh);
+    if (const char* op = std::getenv("SIMWILD_TRACE_OP")) {
+        // operation `op` traced at the first bad point as it is before it
+        const size_t k = std::stoul(op);
+        const tracking::VolumeMap m(sh, prefix(k));
+        const auto at = m.to_output({pts[bad.front()]});
+        std::string kinds;
+        for (const auto& kd : full.op_kinds(k)) kinds += kd + " ";
+        WARN("op " << k << " kinds " << kinds << "\n" << full.trace(k, at[0].position));
+    }
+    for (const size_t i : bad) {
+        size_t lo = 0, hi = vh.edits.size();
+        while (hi - lo > 1) {
+            const size_t mid = (lo + hi) / 2;
+            (off_after(mid, {i})[0] > 1e-12 ? hi : lo) = mid;
+        }
+        std::string kinds;
+        for (const auto& k : full.op_kinds(hi - 1)) kinds += k + " ";
+        WARN(
+            "point " << i << " off by " << off_all[i] << ": first off after operation " << hi - 1
+                     << " (op " << int(vh.edits[hi - 1].op) << "): " << kinds);
+        {
+            // through the shortest history it fails on: what it is stored as, and the counts
+            const tracking::VolumeMap mh(sh, prefix(hi));
+            const auto there = mh.to_output({pts[i]});
+            const auto s1 = mh.stats();
+            const auto back = mh.to_input(there);
+            const auto s2 = mh.stats();
+            WARN(
+                "  stored with " << there[0].tail.size() << " terms, region " << pts[i].region
+                                 << " -> " << there[0].region << " -> " << back[0].region
+                                 << "; region changed " << s1.region_changed << " / "
+                                 << s2.region_changed << ", through failed " << s1.through_failed
+                                 << " / " << s2.through_failed << ", uncertified " << s2.uncertified
+                                 << ", back off " << (back[0].position - pts[i].position).norm());
+            tracking::VolumeMapOptions o;
+            o.certify = false;
+            const tracking::VolumeMap mn(sh, prefix(hi), o);
+            const auto t2 = mn.to_output({pts[i]});
+            const auto b2 = mn.to_input(t2);
+            WARN(
+                "  uncertified: back off " << (b2[0].position - pts[i].position).norm()
+                                           << ", stats region changed " << mn.stats().region_changed
+                                           << " through failed " << mn.stats().through_failed);
+        }
+        {
+            const tracking::VolumeMap m(sh, prefix(hi - 1));
+            const auto at = m.to_output({pts[i]});
+            WARN("tail " << at[0].tail.size() << "\n" << full.trace(hi - 1, at[0].position));
+        }
     }
 }

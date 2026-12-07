@@ -1,0 +1,473 @@
+// Surfaces through volume maps (VolumeMap::surfaces_to_output / surfaces_to_input): planes and
+// arrangements of planes cut by the random operations of test_volume_ops.cpp's scenes. Every
+// output triangle must be the exact image of a piece of the input: its corners and its centroid
+// go back, by the point map, onto the plane they came from; the pieces of a sheet tile its input
+// once, the same way round; the sheets are watertight, no corner inside another triangle's edge;
+// and mapping the output back returns the input planes.
+
+#include <string>
+
+#ifdef NDEBUG
+const std::string release_only = "";
+#else
+const std::string release_only = "[.]";
+#endif
+
+#include "volume_scene.hpp"
+#include "volume_surface_checks.hpp"
+
+#include <wmtk/components/tracking/VolumeMap.hpp>
+
+#include <cstdlib>
+#include <fstream>
+#include <unordered_map>
+
+using namespace volume_surface_checks;
+
+
+TEST_CASE("volume-surfaces-plane-one-op", "[volume_surfaces]")
+{
+    // A short run on a small grid, a plane through it: its pieces are the exact images.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 60);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+    for (const Plane& p : {Plane{2, 0.75}, Plane{0, 1.5}, Plane{1, 1.25}}) {
+        const std::vector<Plane> planes = {p};
+        const auto in = planes_in_box(planes, 0, 3, false);
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(in, &st);
+        CAPTURE(p.axis, p.value);
+        require_clean(check_surface(map, in, out, planes, 0, 3), st);
+        VolumeSurfaceStats sb;
+        const auto back = map.surfaces_to_input(out, &sb);
+        const auto vback = map.to_input(out.vertices);
+        double v_worst = 0;
+        for (const auto& t : out.triangles) {
+            for (const uint32_t v : t.v) {
+                v_worst = std::max(
+                    v_worst,
+                    std::abs(vback[v].position[planes[t.sheet].axis] - planes[t.sheet].value));
+            }
+        }
+        CAPTURE(sb.ops_failed, sb.inconsistent_vertices, sb.ops_touched, v_worst);
+        CHECK(round_trip_off(back, planes) < 1e-13);
+    }
+}
+
+TEST_CASE("volume-surfaces-random-ops", "[volume_surfaces]" + release_only)
+{
+    // Random operations (collapses with chords, 4-4 swaps, moves) on a grid cut by z = 2, one
+    // region and two; one plane, three orthogonal planes as independent sheets, and the same
+    // three as one conforming arrangement (shared seam edges and triple point).
+    for (const bool one_region : {false, true}) {
+        for (const uint32_t seed : {1u, 2u}) {
+            Scene sc = Scene::grid(4, 2, seed);
+            sc.one_region = one_region;
+            sc.start();
+            random_run(sc, seed, 400);
+            const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+            const std::vector<std::vector<Plane>> cases = {
+                {{2, 2.375}},
+                {{0, 1.625}, {1, 2.125}, {2, 1.875}},
+            };
+            for (const auto& planes : cases) {
+                for (const bool conforming : {false, true}) {
+                    if (planes.size() == 1 && conforming) continue;
+                    CAPTURE(one_region, seed, planes.size(), conforming);
+                    const auto in = planes_in_box(planes, 0, 4, conforming);
+                    VolumeSurfaceStats st;
+                    const auto out = map.surfaces_to_output(in, &st);
+                    const auto c = check_surface(map, in, out, planes, 0, 4);
+                    require_clean(c, st);
+                    if (conforming) CHECK(c.seam_edges > 0);
+                    VolumeSurfaceStats sb;
+                    const auto back = map.surfaces_to_input(out, &sb);
+                    CHECK(sb.ops_failed == 0);
+                    CHECK(round_trip_off(back, planes) < 1e-13);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("volume-surfaces-random-one", "[.volume-surfaces-one]")
+{
+    // For diagnosis: one case of volume-surfaces-random-ops (env: VS_SEED, VS_ONE_REGION, VS_OPS).
+    const uint32_t seed = std::getenv("VS_SEED") ? uint32_t(std::atoi(std::getenv("VS_SEED"))) : 1u;
+    const bool one_region = std::getenv("VS_ONE_REGION") != nullptr;
+    const int ops = std::getenv("VS_OPS") ? std::atoi(std::getenv("VS_OPS")) : 600;
+    Scene sc = Scene::grid(4, 2, seed);
+    sc.one_region = one_region;
+    sc.start();
+    random_run(sc, seed, ops);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+    const std::vector<Plane> planes = {{2, 2.375}};
+    const auto in = planes_in_box(planes, 0, 4, false);
+    VolumeSurfaceStats st;
+    const auto out = map.surfaces_to_output(in, &st);
+    WARN(
+        "map seconds " << st.seconds << " polygons " << st.polygons_out << " vertices "
+                       << st.vertices_out);
+    if (const char* dump = std::getenv("VS_DUMP")) {
+        std::ofstream f(dump);
+        f.precision(17);
+        for (const auto& p : out.vertices) {
+            f << "v " << p.position[0] << " " << p.position[1] << " " << p.position[2];
+            for (const auto& t : p.tail) f << " " << t[0] << " " << t[1] << " " << t[2];
+            f << "\n";
+        }
+        for (const auto& t : out.triangles)
+            f << "f " << t.v[0] << " " << t.v[1] << " " << t.v[2] << " " << t.sheet << " -1\n";
+    }
+    require_clean(check_surface(map, in, out, planes, 0, 4), st);
+}
+
+namespace {
+
+using Q3 = std::array<Q, 3>;
+
+int orient3_q(const Q3& a, const Q3& b, const Q3& c, const Q3& d)
+{
+    Q ab[3], ac[3], ad[3];
+    for (int k = 0; k < 3; ++k) {
+        ab[k] = b[k] - a[k];
+        ac[k] = c[k] - a[k];
+        ad[k] = d[k] - a[k];
+    }
+    const Q det = ab[0] * (ac[1] * ad[2] - ac[2] * ad[1]) -
+                  ab[1] * (ac[0] * ad[2] - ac[2] * ad[0]) + ab[2] * (ac[0] * ad[1] - ac[1] * ad[0]);
+    return det.get_sign();
+}
+
+int orient2_q(const Q3& a, const Q3& b, const Q3& c, const int u, const int v)
+{
+    return ((b[u] - a[u]) * (c[v] - a[v]) - (b[v] - a[v]) * (c[u] - a[u])).get_sign();
+}
+
+bool point_in_seg2_q(const Q3& p, const Q3& a, const Q3& b, const int u, const int v)
+{
+    if (orient2_q(a, b, p, u, v) != 0) return false;
+    const Q du = (p[u] - a[u]) * (p[u] - b[u]);
+    const Q dv = (p[v] - a[v]) * (p[v] - b[v]);
+    return du.get_sign() <= 0 && dv.get_sign() <= 0;
+}
+
+bool point_in_tri2_q(const Q3& p, const Q3& a, const Q3& b, const Q3& c, const int u, const int v)
+{
+    const int s0 = orient2_q(a, b, p, u, v);
+    const int s1 = orient2_q(b, c, p, u, v);
+    const int s2 = orient2_q(c, a, p, u, v);
+    const bool has_neg = (s0 < 0) || (s1 < 0) || (s2 < 0);
+    const bool has_pos = (s0 > 0) || (s1 > 0) || (s2 > 0);
+    return !(has_neg && has_pos);
+}
+
+bool seg_meet2_nonshared_q(
+    const Q3& a0,
+    const Q3& a1,
+    const uint32_t ia0,
+    const uint32_t ia1,
+    const Q3& b0,
+    const Q3& b1,
+    const uint32_t ib0,
+    const uint32_t ib1,
+    const int u,
+    const int v)
+{
+    if ((ia0 == ib0 && ia1 == ib1) || (ia0 == ib1 && ia1 == ib0)) return false;
+    if (ia0 == ib0 || ia0 == ib1 || ia1 == ib0 || ia1 == ib1) {
+        const Q3& p_other_a = (ia0 == ib0 || ia0 == ib1) ? a1 : a0;
+        const Q3& p_other_b = (ib0 == ia0 || ib0 == ia1) ? b1 : b0;
+        if (orient2_q(a0, a1, p_other_b, u, v) != 0) return false;
+        return point_in_seg2_q(p_other_a, b0, b1, u, v) || point_in_seg2_q(p_other_b, a0, a1, u, v);
+    }
+    const int d1 = orient2_q(a0, a1, b0, u, v);
+    const int d2 = orient2_q(a0, a1, b1, u, v);
+    const int d3 = orient2_q(b0, b1, a0, u, v);
+    const int d4 = orient2_q(b0, b1, a1, u, v);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+        return true;
+    }
+    return (d1 == 0 && point_in_seg2_q(b0, a0, a1, u, v)) ||
+           (d2 == 0 && point_in_seg2_q(b1, a0, a1, u, v)) ||
+           (d3 == 0 && point_in_seg2_q(a0, b0, b1, u, v)) ||
+           (d4 == 0 && point_in_seg2_q(a1, b0, b1, u, v));
+}
+
+int proj_axis_q(const Q3& a, const Q3& b, const Q3& c)
+{
+    Q ab[3], ac[3];
+    for (int k = 0; k < 3; ++k) {
+        ab[k] = b[k] - a[k];
+        ac[k] = c[k] - a[k];
+    }
+    const Q nx = ab[1] * ac[2] - ab[2] * ac[1];
+    const Q ny = ab[2] * ac[0] - ab[0] * ac[2];
+    const Q nz = ab[0] * ac[1] - ab[1] * ac[0];
+    if (nx.get_sign() != 0) return 0;
+    if (ny.get_sign() != 0) return 1;
+    if (nz.get_sign() != 0) return 2;
+    return -1;
+}
+
+size_t count_exact_intersections(const VolumeSurfaceMesh& m)
+{
+    const size_t nt = m.triangles.size();
+    std::vector<Q3> X(m.vertices.size());
+    for (size_t i = 0; i < m.vertices.size(); ++i) X[i] = exact_point(m.vertices[i]);
+    std::vector<Eigen::Vector3d> lo(nt), hi(nt);
+    for (size_t i = 0; i < nt; ++i) {
+        const auto& tv = m.triangles[i].v;
+        lo[i] = m.vertices[tv[0]]
+                    .position.cwiseMin(m.vertices[tv[1]].position)
+                    .cwiseMin(m.vertices[tv[2]].position)
+                    .array() -
+                1e-9;
+        hi[i] = m.vertices[tv[0]]
+                    .position.cwiseMax(m.vertices[tv[1]].position)
+                    .cwiseMax(m.vertices[tv[2]].position)
+                    .array() +
+                1e-9;
+    }
+
+    const auto edge_pierces_tri = [&](const std::array<uint32_t, 3>& B,
+                                      const std::array<int, 3>& sb,
+                                      const std::array<uint32_t, 3>& A) {
+        const int ax = proj_axis_q(X[A[0]], X[A[1]], X[A[2]]);
+        if (ax < 0) return false;
+        const int u = (ax + 1) % 3, v = (ax + 2) % 3;
+        const auto in_A = [&](const uint32_t w) { return w == A[0] || w == A[1] || w == A[2]; };
+        for (int e = 0; e < 3; ++e) {
+            const int i0 = e, i1 = (e + 1) % 3;
+            const uint32_t b0 = B[i0], b1 = B[i1];
+            const bool sh0 = in_A(b0), sh1 = in_A(b1);
+            if (sh0 && sh1) continue;
+            if (sb[i0] == 0 && sb[i1] == 0) {
+                if (!sh0 && point_in_tri2_q(X[b0], X[A[0]], X[A[1]], X[A[2]], u, v)) return true;
+                if (!sh1 && point_in_tri2_q(X[b1], X[A[0]], X[A[1]], X[A[2]], u, v)) return true;
+                for (int ea = 0; ea < 3; ++ea) {
+                    const uint32_t a0 = A[ea], a1 = A[(ea + 1) % 3];
+                    if (seg_meet2_nonshared_q(X[b0], X[b1], b0, b1, X[a0], X[a1], a0, a1, u, v)) {
+                        return true;
+                    }
+                }
+            } else if (sb[i0] == 0) {
+                if (!sh0 && point_in_tri2_q(X[b0], X[A[0]], X[A[1]], X[A[2]], u, v)) return true;
+            } else if (sb[i1] == 0) {
+                if (!sh1 && point_in_tri2_q(X[b1], X[A[0]], X[A[1]], X[A[2]], u, v)) return true;
+            } else if ((sb[i0] > 0 && sb[i1] < 0) || (sb[i0] < 0 && sb[i1] > 0)) {
+                Q ab[3], ac[3], d0[3], d1[3];
+                for (int k = 0; k < 3; ++k) {
+                    ab[k] = X[A[1]][k] - X[A[0]][k];
+                    ac[k] = X[A[2]][k] - X[A[0]][k];
+                    d0[k] = X[b0][k] - X[A[0]][k];
+                    d1[k] = X[b1][k] - X[A[0]][k];
+                }
+                const Q det0 = ab[0] * (ac[1] * d0[2] - ac[2] * d0[1]) -
+                               ab[1] * (ac[0] * d0[2] - ac[2] * d0[0]) +
+                               ab[2] * (ac[0] * d0[1] - ac[1] * d0[0]);
+                const Q det1 = ab[0] * (ac[1] * d1[2] - ac[2] * d1[1]) -
+                               ab[1] * (ac[0] * d1[2] - ac[2] * d1[0]) +
+                               ab[2] * (ac[0] * d1[1] - ac[1] * d1[0]);
+                const Q denom = det0 - det1;
+                Q3 p;
+                for (int k = 0; k < 3; ++k) {
+                    p[k] = (det0 * X[b1][k] - det1 * X[b0][k]) / denom;
+                }
+                if (point_in_tri2_q(p, X[A[0]], X[A[1]], X[A[2]], u, v)) return true;
+            }
+        }
+        return false;
+    };
+
+    size_t hits = 0;
+    for (size_t i = 0; i < nt; ++i) {
+        const auto& A = m.triangles[i].v;
+        for (size_t j = i + 1; j < nt; ++j) {
+            if ((hi[i].array() < lo[j].array()).any() || (hi[j].array() < lo[i].array()).any()) {
+                continue;
+            }
+            const auto& B = m.triangles[j].v;
+            int shared = 0;
+            for (int a = 0; a < 3; ++a) {
+                for (int b = 0; b < 3; ++b) shared += (A[a] == B[b]);
+            }
+            if (shared == 3) {
+                ++hits;
+                continue;
+            }
+            std::array<int, 3> sb, sa;
+            int pos_b = 0, neg_b = 0, zero_nonsh_b = 0;
+            for (int b = 0; b < 3; ++b) {
+                const bool is_sh = (B[b] == A[0] || B[b] == A[1] || B[b] == A[2]);
+                sb[b] = is_sh ? 0 : orient3_q(X[A[0]], X[A[1]], X[A[2]], X[B[b]]);
+                pos_b += (sb[b] > 0);
+                neg_b += (sb[b] < 0);
+                zero_nonsh_b += (!is_sh && sb[b] == 0);
+            }
+            if ((pos_b == 0 || neg_b == 0) && zero_nonsh_b == 0) continue;
+
+            int pos_a = 0, neg_a = 0, zero_nonsh_a = 0;
+            for (int a = 0; a < 3; ++a) {
+                const bool is_sh = (A[a] == B[0] || A[a] == B[1] || A[a] == B[2]);
+                sa[a] = is_sh ? 0 : orient3_q(X[B[0]], X[B[1]], X[B[2]], X[A[a]]);
+                pos_a += (sa[a] > 0);
+                neg_a += (sa[a] < 0);
+                zero_nonsh_a += (!is_sh && sa[a] == 0);
+            }
+            if ((pos_a == 0 || neg_a == 0) && zero_nonsh_a == 0) continue;
+
+            if (pos_b == 0 && neg_b == 0 && pos_a == 0 && neg_a == 0) {
+                const int ax = proj_axis_q(X[A[0]], X[A[1]], X[A[2]]);
+                if (ax < 0) continue;
+                const int u = (ax + 1) % 3, v = (ax + 2) % 3;
+                bool coplanar_hit = false;
+                for (int b = 0; b < 3 && !coplanar_hit; ++b) {
+                    if (B[b] != A[0] && B[b] != A[1] && B[b] != A[2] &&
+                        point_in_tri2_q(X[B[b]], X[A[0]], X[A[1]], X[A[2]], u, v)) {
+                        coplanar_hit = true;
+                    }
+                }
+                for (int a = 0; a < 3 && !coplanar_hit; ++a) {
+                    if (A[a] != B[0] && A[a] != B[1] && A[a] != B[2] &&
+                        point_in_tri2_q(X[A[a]], X[B[0]], X[B[1]], X[B[2]], u, v)) {
+                        coplanar_hit = true;
+                    }
+                }
+                for (int ea = 0; ea < 3 && !coplanar_hit; ++ea) {
+                    for (int eb = 0; eb < 3 && !coplanar_hit; ++eb) {
+                        if (seg_meet2_nonshared_q(
+                                X[A[ea]],
+                                X[A[(ea + 1) % 3]],
+                                A[ea],
+                                A[(ea + 1) % 3],
+                                X[B[eb]],
+                                X[B[(eb + 1) % 3]],
+                                B[eb],
+                                B[(eb + 1) % 3],
+                                u,
+                                v)) {
+                            coplanar_hit = true;
+                        }
+                    }
+                }
+                if (coplanar_hit) ++hits;
+            } else if (edge_pierces_tri(B, sb, A) || edge_pierces_tri(A, sa, B)) {
+                ++hits;
+            }
+        }
+    }
+    return hits;
+}
+
+} // namespace
+
+TEST_CASE("volume-surfaces-two-star-boundary-collapse", "[volume_surfaces]")
+{
+    // Regression test for two-star boundary collapses (!star_cells) where:
+    // 1. A branched tracked half-sheet splits St(j) on one side of the main sheet into two j-sides,
+    //    one of which contains zero tets of St(i) yet bounds tracked faces reparameterized by the
+    //    two-star surface map; and
+    // 2. Another half-sheet splits St(j) on the opposite side across the collapsed edge (i, j) so
+    //    one i-side meets two distinct j-sides.
+    const int n = 4, c = 2;
+    const auto coord_idx = [](const size_t v, const int k) {
+        const size_t m = 5;
+        return int(k == 0 ? v / (m * m) : k == 1 ? (v / m) % m : v % m);
+    };
+    bool collapsed = false;
+    for (uint32_t seed = 1; seed <= 16 && !collapsed; ++seed) {
+        Scene sc = Scene::grid(n, c, seed);
+        sc.one_region = true;
+        sc.envelope = 2;
+        for (const MTet& t : sc.s.T) {
+            for (const MFace& f : faces_of(t)) {
+                // Upper half-sheet x = 2, z >= 2: splits St(j) above z = 2 into x <= 2 and x >= 2
+                if (coord_idx(f[0], 0) == c && coord_idx(f[1], 0) == c && coord_idx(f[2], 0) == c &&
+                    coord_idx(f[0], 2) >= c && coord_idx(f[1], 2) >= c && coord_idx(f[2], 2) >= c) {
+                    sc.tracked.insert(f);
+                }
+                // Lower half-sheet y = 2, z <= 2: splits St(j) below z = 2 across (i, j)
+                if (coord_idx(f[0], 1) == c && coord_idx(f[1], 1) == c && coord_idx(f[2], 1) == c &&
+                    coord_idx(f[0], 2) <= c && coord_idx(f[1], 2) <= c && coord_idx(f[2], 2) <= c &&
+                    coord_idx(f[0], 0) >= c && coord_idx(f[1], 0) >= c && coord_idx(f[2], 0) >= c) {
+                    sc.tracked.insert(f);
+                }
+            }
+        }
+        sc.start();
+        const size_t vi = sc.vertex(c - 1, c, c);
+        const size_t vj = sc.vertex(c, c, c);
+        if (!sc.collapse(vi, vj)) continue;
+        collapsed = true;
+
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        map.build_all();
+        CHECK(map.stats().failed == 0);
+        CHECK(map.stats().surface_not_kept == 0);
+
+        const std::vector<Plane> planes = {{0, 2.25}, {1, 1.875}, {2, 2.0625}};
+        const auto in = planes_in_box(planes, 0, n, true);
+        VolumeSurfaceStats st, sb;
+        const auto out = map.surfaces_to_output(in, &st);
+        const auto chk = check_surface(map, in, out, planes, 0, n);
+        require_clean(chk, st);
+        CHECK(count_exact_intersections(out) == 0);
+
+        const auto back = map.surfaces_to_input(out, &sb);
+        CHECK(sb.ops_failed == 0);
+        CHECK(sb.inconsistent_vertices == 0);
+        CHECK(round_trip_off(back, planes) < 1e-13);
+        CHECK(count_exact_intersections(back) == 0);
+    }
+    REQUIRE(collapsed);
+}
+
+TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]")
+{
+    // Regression test for output expansion certification: a sequence of collapses and near-flat
+    // interior vertex moves creates extreme aspect-ratio sliver triangles where naive single-term
+    // tail truncation tilts adjacent sheets across one another unless output BVH certification
+    // escalates tail precision on the affected vertices.
+    for (const bool one_region : {false, true}) {
+        Scene sc = Scene::grid(3, 1, 7);
+        sc.one_region = one_region;
+        // Perturb an interior vertex near a link face before recording to exercise thin-sliver
+        // stars
+        const size_t v_int = sc.vertex(1, 1, 2);
+        for (const MTet& t : sc.s.T) {
+            if (!has(t, v_int)) continue;
+            Eigen::Vector3d face_c = Eigen::Vector3d::Zero();
+            for (const size_t u : t) {
+                if (u != v_int) face_c += sc.s.P[u] / 3.0;
+            }
+            const Eigen::Vector3d old_p = sc.s.P[v_int];
+            sc.s.P[v_int] = old_p * 1e-4 + face_c * (1.0 - 1e-4);
+            bool all_pos = true;
+            for (const MTet& q : sc.s.T) {
+                if (has(q, v_int) && sc.orient(q) <= 0) all_pos = false;
+            }
+            if (!all_pos) sc.s.P[v_int] = old_p;
+            break;
+        }
+        sc.start();
+        random_run(sc, 7, 80);
+
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        const std::vector<Plane> planes = {{0, 1.375}, {1, 1.625}, {2, 1.03125}};
+        const auto in = planes_in_box(planes, 0, 3, true);
+        VolumeSurfaceStats st, sb;
+        const auto out = map.surfaces_to_output(in, &st);
+        const auto chk = check_surface(map, in, out, planes, 0, 3);
+        require_clean(chk, st);
+        CHECK(count_exact_intersections(out) == 0);
+
+        const auto back = map.surfaces_to_input(out, &sb);
+        CHECK(sb.ops_failed == 0);
+        CHECK(sb.inconsistent_vertices == 0);
+        CHECK(round_trip_off(back, planes) < 1e-13);
+        CHECK(count_exact_intersections(back) == 0);
+    }
+}

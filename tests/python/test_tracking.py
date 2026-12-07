@@ -970,6 +970,75 @@ class Volume(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "VolumeTracking"):
             tracking({**options, "operation": "map_volume"}, {})
 
+    def test_volume_surfaces_round_trip(self):
+        # A conforming cross of two planes mapped through tetwild's volume and back, with
+        # sheets, regions, exact expansion tails and stats; works without the tet meshes too.
+        t = wm.VolumeTracking(self.surface, self.volume)
+        V_in = np.array([
+            # Plane 0: z = 0.05 on [-0.6, 0.6]^2, split along x = 0.1
+            [-0.6, -0.6, 0.05], [0.1, -0.6, 0.05], [0.6, -0.6, 0.05],
+            [-0.6,  0.6, 0.05], [0.1,  0.6, 0.05], [0.6,  0.6, 0.05],
+            # Plane 1: x = 0.1 on [-0.6, 0.6]^2, sharing seam vertices 1 and 4
+            [0.1, -0.6, -0.6], [0.1, 0.6, -0.6],
+            [0.1, -0.6,  0.6], [0.1, 0.6,  0.6],
+        ], dtype=np.float64)
+        F_in = np.array([
+            [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4],  # sheet 0 (z = 0.05)
+            [6, 1, 4], [6, 4, 7], [1, 8, 9], [1, 9, 4],  # sheet 1 (x = 0.1)
+        ], dtype=np.int64)
+        sheets_in = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
+        V_out, F_out, sheets_out, regions_out, tail_out, st = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True)
+        self.assertEqual(V_out.dtype, np.float64)
+        self.assertEqual(F_out.dtype, np.int64)
+        self.assertEqual(sheets_out.dtype, np.int64)
+        self.assertEqual(regions_out.dtype, np.int64)
+        self.assertEqual(tail_out.ndim, 3)
+        self.assertEqual(tail_out.shape[0], len(V_out))
+        self.assertEqual(tail_out.shape[2], 3)
+        self.assertEqual(st["ops_failed"], 0)
+        self.assertEqual(st["inconsistent_vertices"], 0)
+        self.assertGreater(st["ops_touched"], 0)
+        self.assertGreater(len(F_out), len(F_in))
+        self.assertEqual(set(sheets_out.tolist()), {0, 1})
+        # Plain 4-tuple return without optional outputs agrees identically.
+        V_plain, F_plain, S_plain, R_plain = t.surfaces_to_output(V_in, F_in, sheets=sheets_in)
+        np.testing.assert_array_equal(V_plain, V_out)
+        np.testing.assert_array_equal(F_plain, F_out)
+        np.testing.assert_array_equal(S_plain, sheets_out)
+        np.testing.assert_array_equal(R_plain, regions_out)
+        # Round-trip back to input planes using exact expansion tails.
+        V_back, F_back, sheets_back, regions_back, sb = t.surfaces_to_input(
+            V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out, stats=True)
+        self.assertEqual(sb["ops_failed"], 0)
+        self.assertEqual(sb["inconsistent_vertices"], 0)
+        self.assertEqual(set(sheets_back.tolist()), {0, 1})
+        v0 = np.unique(F_back[sheets_back == 0])
+        v1 = np.unique(F_back[sheets_back == 1])
+        self.assertLess(np.abs(V_back[v0, 2] - 0.05).max(), 1e-13)
+        self.assertLess(np.abs(V_back[v1, 0] - 0.1).max(), 1e-13)
+        # 2D V_tail (n, 3) also accepted.
+        tail_2d = tail_out[:, 0, :] if tail_out.shape[1] > 0 else np.zeros_like(V_out)
+        V_b2, _, _, _ = t.surfaces_to_input(V_out, F_out, sheets=sheets_out, V_tail=tail_2d)
+        self.assertEqual(V_b2.shape[1], 3)
+        # Validation checks.
+        with self.assertRaises(TypeError):
+            t.surfaces_to_output(V_in.astype(np.int64), F_in)
+        with self.assertRaises(TypeError):
+            t.surfaces_to_output(V_in, F_in.astype(np.float64))
+        with self.assertRaisesRegex(ValueError, r"\(n, 3\)"):
+            t.surfaces_to_output(V_in[:, :2], F_in)
+        with self.assertRaisesRegex(ValueError, r"\(m, 3\)"):
+            t.surfaces_to_output(V_in, F_in[:, :2])
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            t.surfaces_to_output(V_in, np.array([[0, 1, 999]], dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "sheets"):
+            t.surfaces_to_output(V_in, F_in, sheets=np.array([0], dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "regions"):
+            t.surfaces_to_output(V_in, F_in, regions=np.full(len(F_in), 99, dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "V_tail"):
+            t.surfaces_to_output(V_in, F_in, V_tail=np.zeros((len(V_in), 2)))
+
 
 if __name__ == "__main__":
     unittest.main()

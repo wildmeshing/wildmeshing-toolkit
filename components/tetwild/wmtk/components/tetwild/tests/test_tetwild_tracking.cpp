@@ -4,6 +4,7 @@
 // barycentric coordinates, since the tracked surface is no element of the output file.
 
 #include <wmtk/components/tetwild/tetwild.hpp>
+#include <wmtk/components/tracking/tests/volume_surface_checks.hpp>
 #include <wmtk/components/tracking/tracking.hpp>
 #include <wmtk/history/VolumeHistory.hpp>
 #include <wmtk/io/mesh_io.hpp>
@@ -332,7 +333,8 @@ TEST_CASE("tracking-example-tetwild-volume", "[tetwild][tracking]" + release_onl
     std::uniform_real_distribution<double> u(0, 1);
     std::vector<tracking::TetPoint> pts;
     while (pts.size() < 2000) {
-        tracking::TetPoint p{rng() % in.tets.size()};
+        tracking::TetPoint p;
+        p.tet = rng() % in.tets.size();
         const double r = position(in, p).norm();
         if (r < 0.5 || r > 0.85) continue;
         p.bary = Eigen::Vector4d(u(rng), u(rng), u(rng), u(rng));
@@ -481,7 +483,8 @@ TEST_CASE("tetwild-volume-history-memory-route", "[tetwild][tracking]" + release
     std::uniform_real_distribution<double> u(0.05, 1);
     std::vector<tracking::TetPoint> pts;
     for (int i = 0; i < 500; ++i) {
-        tracking::TetPoint p{rng() % memory.input_mesh().tets.size()};
+        tracking::TetPoint p;
+        p.tet = rng() % memory.input_mesh().tets.size();
         p.bary = Eigen::Vector4d(u(rng), u(rng), u(rng), u(rng));
         p.bary /= p.bary.sum();
         pts.push_back(p);
@@ -552,14 +555,11 @@ CoarseRoundTrip coarse_round_trip(const bool lattice_jitter)
         for (int k = 0; k < 4; ++k) x += b[k] * start.V.row(T(r, k)).transpose();
         pts.push_back(x);
     }
-    const auto there = t.map_positions(pts, true);
-    std::vector<Eigen::Vector3d> xyz;
-    std::vector<uint32_t> regions;
-    for (const auto& p : there) {
-        xyz.push_back(p.position);
-        regions.push_back(p.region);
-    }
-    const auto back = t.map_positions(xyz, false, regions);
+    // the points as the map gives them, further terms and all (VolumePoint::tail)
+    std::vector<tracking::VolumePoint> vp(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i) vp[i].position = pts[i];
+    const auto there = t.map().to_output(vp);
+    const auto back = t.map().to_input(there);
     CoarseRoundTrip out;
     for (size_t i = 0; i < pts.size(); ++i) {
         const double d = (back[i].position - pts[i]).norm() / diagonal;
@@ -574,29 +574,29 @@ CoarseRoundTrip coarse_round_trip(const bool lattice_jitter)
 
 TEST_CASE("tetwild-volume-coarse-round-trip", "[tetwild][tracking]" + release_only)
 {
-    // On an input this coarse -- the icosahedron split once, 42 vertices -- the regular background
-    // lattice misses input edges by an ulp, and the insertion leaves tets that the positions the
-    // volume history holds, the exact ones rounded to doubles, turn flat or inverted
-    // (VolumeMapStats::inverted_ops): the tets there overlap, a position is in two, and a point
-    // mapped there and back can come back off, by up to the size of the tets around
-    // (docs/tracking.md, "Volumes"). lattice_jitter, on by default, moves the lattice off them.
-    SECTION("lattice_jitter")
-    {
-        const CoarseRoundTrip r = coarse_round_trip(true);
+    // On an input this coarse -- the icosahedron split once, 42 vertices -- the regular
+    // background lattice misses input edges by an ulp, and the optimization makes tets around
+    // vertices not rounded yet that are about 1e-17 of a regular tet thick: positive exactly, as
+    // the volume history holds them (VolumeMapStats::inverted_ops is 0), flat or inverted at
+    // their roundings. The maps keep such a tet's real geometry and evaluate it exactly, points
+    // go from one operation to the next exactly, and a point the doubles cannot carry back is
+    // mapped again exactly and stored with a further term (VolumePoint::tail): every point comes
+    // back to a rounding, with the lattice jittered or not. (Before: on the regular lattice, 17
+    // of 3000 off, the worst by 1.3% of the diagonal.)
+    for (const bool jitter : {true, false}) {
+        CAPTURE(jitter);
+        const CoarseRoundTrip r = coarse_round_trip(jitter);
+        UNSCOPED_INFO(
+            r.off << " of 3000 off, the worst by " << r.worst << " of the diagonal; pairs "
+                  << r.stats.real_pairs << " real, " << r.stats.fallback_pairs << " fallback, "
+                  << r.stats.exact_pairs << " evaluated exactly; " << r.stats.tailed
+                  << " stored with further terms (at most " << r.stats.most_terms << "), "
+                  << r.stats.uncertified << " uncertified");
         CHECK(r.stats.failed == 0);
         CHECK(r.stats.inverted_ops == 0);
-        CHECK(r.off == 0); // the worst 4e-13 of the diagonal when this was written
-        CHECK(r.worst < 1e-9);
-    }
-    SECTION("the regular lattice: the limitation, pinned")
-    {
-        const CoarseRoundTrip r = coarse_round_trip(false);
-        CHECK(r.stats.failed == 0);
-        CHECK(r.stats.inverted_ops > 0);
-        // 17 of 3000 off, the worst by 1.3% of the diagonal, and 61 such operations, when this
-        // was written; the bounds leave room for another platform's run
-        CHECK(r.off < 3000 / 50);
-        CHECK(r.worst < 0.05);
+        CHECK(r.stats.uncertified == 0);
+        CHECK(r.off == 0);
+        CHECK(r.worst < 1e-12);
     }
 }
 
@@ -1056,4 +1056,117 @@ TEST_CASE("tetwild-tracking-vertex-named-points-keep-their-low-parts", "[tetwild
         CHECK((pa - pb).norm() < 1e-12);
     }
     CHECK(compared > 0);
+}
+
+TEST_CASE("tetwild-volume-surfaces-coarse", "[tetwild][tracking]" + release_only)
+{
+    // The coarse run's tets about 1e-17 of a regular tet thick: three orthogonal planes, one
+    // conforming arrangement, through them and back, exactly (VolumeMap::surfaces_to_output).
+    using namespace volume_surface_checks;
+    nlohmann::json options = small_volume_run();
+    options["input"] = "sphere";
+    options["length_rel"] = 0.3;
+    options["eps_rel"] = 0.02;
+    options["eps_simplify_rel"] = 0.01;
+    options["max_iterations"] = 1;
+    options["preserve_topology"] = true;
+    options["lattice_jitter"] = false; // the regular lattice: the thinnest tets
+    const auto [outputs, report] = tetwild::tetwild(options, {{"sphere", icosphere(1, 1)}});
+    const tracking::VolumeTracking t(
+        history::SurfaceHistory::from_bytes(report.at("history").get_binary()),
+        history::VolumeHistory::from_bytes(report.at("volume_history").get_binary()),
+        judge_options());
+    const MeshData& start = outputs.at("history_input");
+    const double lo = start.V.minCoeff(), hi = start.V.maxCoeff();
+    const double mid = (lo + hi) / 2, d = (hi - lo) / 8;
+    const std::vector<Plane> planes = {{0, mid + 0.3 * d}, {1, mid - 0.2 * d}, {2, mid + 0.1 * d}};
+    const auto in = planes_in_box(planes, lo, hi, true);
+    tracking::VolumeSurfaceStats st;
+    const auto out = t.surfaces_to_output(in, &st);
+    const auto c = check_surface(t.map(), in, out, planes, lo, hi);
+    require_clean(c, st);
+    CHECK(c.seam_edges > 0);
+    CHECK(st.ops_touched > 0);
+    tracking::VolumeSurfaceStats sb;
+    const auto back = t.surfaces_to_input(out, &sb);
+    CHECK(sb.ops_failed == 0);
+    CHECK(round_trip_off(back, planes) < 1e-13);
+}
+
+TEST_CASE("tetwild-volume-round-trip-culprit", "[.tetwild-culprit]")
+{
+    // For diagnosis: the coarse run above; for each point that does not come back, the first
+    // operation after which mapping there and back no longer returns it.
+    nlohmann::json options = small_volume_run();
+    options["input"] = "sphere";
+    options["length_rel"] = 0.3;
+    options["eps_rel"] = 0.02;
+    options["eps_simplify_rel"] = 0.01;
+    options["max_iterations"] = 1;
+    options["preserve_topology"] = true;
+    options["lattice_jitter"] = false; // the regular lattice: the thinnest tets
+    const auto [outputs, report] = tetwild::tetwild(options, {{"sphere", icosphere(1, 1)}});
+    const auto sh = history::SurfaceHistory::from_bytes(report.at("history").get_binary());
+    const auto vh = history::VolumeHistory::from_bytes(report.at("volume_history").get_binary());
+    const MeshData& start = outputs.at("history_input");
+    const auto& T = start.cell(CellType::Tetrahedron).connectivity;
+    const double diagonal = (start.V.colwise().maxCoeff() - start.V.colwise().minCoeff()).norm();
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<double> u(0.05, 1);
+    std::vector<tracking::VolumePoint> pts;
+    for (int i = 0; i < 3000; ++i) {
+        const Eigen::Index r = Eigen::Index(rng() % uint32_t(T.rows()));
+        Eigen::Vector4d b(u(rng), u(rng), u(rng), u(rng));
+        b /= b.sum();
+        tracking::VolumePoint p;
+        p.position.setZero();
+        for (int k = 0; k < 4; ++k) p.position += b[k] * start.V.row(T(r, k)).transpose();
+        pts.push_back(p);
+    }
+    auto prefix = [&](size_t n) {
+        history::VolumeHistory h = vh;
+        h.edits.resize(n);
+        h.surface.reset();
+        return h;
+    };
+    const auto off_after = [&](size_t n, const std::vector<size_t>& which) {
+        const tracking::VolumeMap m(sh, prefix(n));
+        std::vector<tracking::VolumePoint> q;
+        for (const size_t i : which) q.push_back(pts[i]);
+        auto there = m.to_output(q);
+        auto back = m.to_input(there);
+        std::vector<char> off(which.size());
+        for (size_t k = 0; k < which.size(); ++k) {
+            off[k] = (back[k].position - q[k].position).norm() / diagonal > 1e-9;
+        }
+        return off;
+    };
+    std::vector<size_t> all(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i) all[i] = i;
+    const auto off_all = off_after(vh.edits.size(), all);
+    std::vector<size_t> bad;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (off_all[i]) bad.push_back(i);
+    }
+    WARN(bad.size() << " points off of " << pts.size() << ", " << vh.edits.size() << " operations");
+    const tracking::VolumeMap full(sh, vh);
+    for (const size_t i : bad) {
+        size_t lo = 0, hi = vh.edits.size(); // off after hi, not after lo
+        while (hi - lo > 1) {
+            const size_t mid = (lo + hi) / 2;
+            (off_after(mid, {i})[0] ? hi : lo) = mid;
+        }
+        const auto& e = vh.edits[hi - 1];
+        std::string kinds;
+        for (const auto& k : full.op_kinds(hi - 1)) kinds += k + " ";
+        WARN(
+            "point " << i << ": first off after operation " << hi - 1 << " (op " << int(e.op)
+                     << ", " << e.tets.size() << " tets): " << kinds);
+        if (i == bad.front() || std::getenv("CULPRIT_TRACE_ALL")) {
+            // the point where it is before that operation, then through it
+            const tracking::VolumeMap m(sh, prefix(hi - 1));
+            const auto at = m.to_output({pts[i]});
+            WARN(full.trace(hi - 1, at[0].position));
+        }
+    }
 }
