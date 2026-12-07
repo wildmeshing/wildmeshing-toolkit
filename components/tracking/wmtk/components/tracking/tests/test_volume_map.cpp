@@ -1232,6 +1232,43 @@ TEST_CASE("volume-map-non-finite", "[volume_map]")
     CHECK(locator.locate(Eigen::Vector3d(0.1, 1e300, 0.1)).first == -1);
 }
 
+TEST_CASE("volume-q-combine", "[volume_map]")
+{
+    // The point of exact weights at exact corners, normalized; weights summing to zero are no
+    // point, a Fail -- the point's or the pair's whose weights they are -- not the origin, which
+    // would stand for one. Up to 8 corners and past them (two ways of computing it).
+    using Q = wmtk::Rational;
+    std::vector<volume::QPoint> P;
+    for (int k = 0; k < 9; ++k) P.push_back(volume::to_q(Eigen::Vector3d(k + 1, 2 * k, -k)));
+    const auto combine = [&](const std::vector<double>& w) {
+        std::array<Q, 3> w3;
+        std::array<const volume::QPoint*, 3> c3;
+        std::array<Q, 9> w9;
+        std::array<const volume::QPoint*, 9> c9;
+        for (size_t k = 0; k < 9; ++k) {
+            w9[k] = Q(k < w.size() ? w[k] : 0.);
+            c9[k] = &P[k];
+            if (k < 3) {
+                w3[k] = w9[k];
+                c3[k] = &P[k];
+            }
+        }
+        return w.size() <= 3 ? volume::q_combine(w3, c3) : volume::q_combine(w9, c9);
+    };
+    const volume::QPoint want = volume::to_q(Eigen::Vector3d(2.5, 3, -1.5)); // (P[0] + 3 P[2]) / 4
+    for (const auto& w : {std::vector<double>{1, 0, 3}, std::vector<double>{1, 0, 3, 0}}) {
+        const volume::QPoint y = combine(w);
+        CHECK((y[0] == want[0] && y[1] == want[1] && y[2] == want[2]));
+    }
+    for (const auto& w :
+         {std::vector<double>{0, 0, 0},
+          std::vector<double>{1, -1, 0},
+          std::vector<double>{0, 0, 0, 0},
+          std::vector<double>{1, 0, 0, 0, 0, 0, 0, 0, -1}}) {
+        CHECK_THROWS_AS(combine(w), volume::Fail);
+    }
+}
+
 namespace {
 
 /// n^3 cubes of side 1/n, six tets each (Kuhn), every one the right way round, in the group

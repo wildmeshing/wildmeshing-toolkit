@@ -42,7 +42,8 @@ QPositions to_q(const Positions& P);
 /// det(b - a, c - a, d - a), exactly.
 wmtk::Rational qdet(const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d);
 /// The point with barycentric coordinates w (any non-negative weights, not all zero; normalized
-/// exactly) at the corners `c` of positions Q.
+/// exactly) at the corners `c` of positions Q. Weights summing to zero, which give no point, are
+/// a Fail.
 QPoint q_combine_impl(const wmtk::Rational* w, const QPoint* const* c, size_t n);
 template <size_t N>
 QPoint q_combine(const std::array<wmtk::Rational, N>& w, const std::array<const QPoint*, N>& c)

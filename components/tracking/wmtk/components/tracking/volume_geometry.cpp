@@ -203,10 +203,12 @@ struct MpzGeomScratch
 
 QPoint q_combine_impl(const Q* w, const QPoint* const* c, const size_t n)
 {
+    // weights summing to zero are no point (an origin returned for them would stand for one)
+    const char* const no_point = "q_combine: weights summing to zero";
     if (n > 8) {
         Q sum(0.);
         for (size_t k = 0; k < n; ++k) sum = sum + w[k];
-        if (sum.get_sign() == 0) return QPoint{{Q(0.), Q(0.), Q(0.)}};
+        if (sum.get_sign() == 0) throw Fail(no_point);
         QPoint y = {{Q(0.), Q(0.), Q(0.)}};
         for (size_t k = 0; k < n; ++k) {
             if (w[k].get_sign() == 0) continue;
@@ -225,14 +227,14 @@ QPoint q_combine_impl(const Q* w, const QPoint* const* c, const size_t n)
             ++na;
         }
     }
-    if (na == 0) return QPoint{{Q(0.), Q(0.), Q(0.)}};
+    if (na == 0) throw Fail(no_point);
     if (na == 1) return *c[act[0]];
 
     thread_local MpzGeomScratch sc;
     rationals_to_mpz(wq, na, sc.w_num, sc.w_den, sc.tmp);
     mpz_set(sc.w_sum, sc.w_num[0]);
     for (size_t i = 1; i < na; ++i) mpz_add(sc.w_sum, sc.w_sum, sc.w_num[i]);
-    if (mpz_sgn(sc.w_sum) == 0) return QPoint{{Q(0.), Q(0.), Q(0.)}};
+    if (mpz_sgn(sc.w_sum) == 0) throw Fail(no_point);
 
     QPoint y;
     for (int d = 0; d < 3; ++d) {
