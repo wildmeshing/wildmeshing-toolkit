@@ -6180,23 +6180,178 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         }
         extend_tail(u, kBaseTail);
     }
-    // Stage 0 (when certify is enabled): ensure every emitted vertex with non-zero truncation
-    // residual maps back within source_accuracy * diagonal of its exact preimage under the
-    // inverse volume map. A fast interval double-double pass certifies well-conditioned vertices
-    // with zero GMP; only flagged vertices (on tet faces or near sliver/ill-conditioned ops) run
-    // exact reference comparison and extend tails locally up to 8 terms.
+    // Stage 0 (when certify is enabled): every emitted vertex with further terms (a non-zero
+    // residual past them) must map back, by the inverse volume map, to within source_accuracy *
+    // diagonal of where its exact point maps. An interval double-double pass over all of them
+    // decides most, soundly on its own: its bounds hold the images of the whole box from the
+    // exact point out to the residual, so a later term, which only brings the emitted point
+    // closer to the exact one, keeps the vertex certified. Those its bounds cannot decide (a
+    // point on a tet's face, near a sliver, past an ill-conditioned operation) are checked by
+    // mapping both points back (at 4, then 9, doubles a step) and comparing exactly, and given a
+    // term more until they pass (at most 8); one whose map gives no image to compare is
+    // unresolved. A vertex checked so is checked again where stage 1 or 2 gives it more terms.
+    // The polygons' amplification estimates (`lip_bound`, from the patches' conditioning in
+    // doubles: not a bound) only order the exact checks, the likely-hard vertices first.
+    const size_t nv_c = out.vertices.size();
+    const double diagonal = (m_grid_hi - m_grid_lo).stableNorm();
+    const double acc_d = m_options.source_accuracy * diagonal;
+    std::vector<uint32_t> v_reg;
+    // per vertex checked exactly: its number of terms when it passed (or unresolved, or none)
+    constexpr size_t kNotChecked = size_t(-1), kUnresolved = size_t(-2);
+    std::vector<size_t> checked_terms(nv_c, kNotChecked);
+    // The points back through the map, in chunks on num_threads tasks of the toolkit's pool:
+    // each point is mapped on its own, and its result goes to its own index, so the result is
+    // the same for any number of threads. Per point: where it went exactly (nothing where no
+    // operation moved it), and whether an operation's map failed for it.
+    const auto map_once_par = [&](const std::vector<VolumePoint>& pts_in,
+                                  const std::vector<size_t>& prec_in,
+                                  const std::vector<ExactPoint>* init_in) {
+        const size_t total = pts_in.size();
+        std::pair<std::vector<std::optional<ExactPoint>>, std::vector<char>> res;
+        res.first.resize(total);
+        res.second.assign(total, 0);
+        wmtk::threading::dynamic_parallel_for(
+            total,
+            num_threads,
+            256,
+            [&](const size_t a, const size_t b) {
+                std::vector<VolumePoint> sub_pts(
+                    pts_in.begin() + ptrdiff_t(a),
+                    pts_in.begin() + ptrdiff_t(b));
+                std::vector<size_t> sub_prec(
+                    prec_in.begin() + ptrdiff_t(a),
+                    prec_in.begin() + ptrdiff_t(b));
+                std::vector<ExactPoint> sub_init;
+                if (init_in) {
+                    sub_init.assign(
+                        init_in->begin() + ptrdiff_t(a),
+                        init_in->begin() + ptrdiff_t(b));
+                }
+                std::vector<std::optional<ExactPoint>> sub_out;
+                std::vector<char> sub_failed;
+                map_once(
+                    std::move(sub_pts),
+                    !forward,
+                    sub_out,
+                    false,
+                    &sub_prec,
+                    init_in ? &sub_init : nullptr,
+                    &sub_failed);
+                for (size_t j = 0; j < sub_out.size(); ++j) {
+                    res.first[a + j] = std::move(sub_out[j]);
+                    res.second[a + j] = sub_failed[j];
+                }
+            });
+        return res;
+    };
+    // The exact check of `pending`; the vertices it gave more terms.
+    const auto check_exact = [&](std::vector<size_t> pending) {
+        std::vector<size_t> extended;
+        if (pending.empty()) return extended;
+        const Rat acc_q(acc_d);
+        const Rat acc2_q = acc_q * acc_q;
+        // where the exact points go back to, at `prec` doubles a step
+        const auto reference = [&](const std::vector<size_t>& us, const size_t prec) {
+            std::vector<VolumePoint> pts;
+            std::vector<ExactPoint> init;
+            pts.reserve(us.size());
+            init.reserve(us.size());
+            for (const size_t u : us) {
+                VolumePoint vp;
+                vp.position = out.vertices[u].position;
+                vp.region = v_reg[u];
+                pts.push_back(std::move(vp));
+                init.push_back(out_pos[u]);
+            }
+            return map_once_par(pts, std::vector<size_t>(us.size(), prec), &init);
+        };
+        const auto most_terms = [&]() {
+            size_t m = 0;
+            for (const size_t u : pending) m = std::max(m, out.vertices[u].tail.size());
+            return m;
+        };
+        constexpr size_t kMaxCertTerms = 8;
+        // at 9 doubles a step once a vertex has three further terms
+        bool ref_upgraded = most_terms() >= 3;
+        auto ref_back = reference(pending, ref_upgraded ? 9 : 4);
+        while (!pending.empty()) {
+            if (!ref_upgraded && most_terms() >= 3) {
+                ref_upgraded = true;
+                ref_back = reference(pending, 9);
+            }
+            const size_t eval_k = ref_upgraded ? size_t(9) : size_t(4);
+            std::vector<VolumePoint> q_pts;
+            q_pts.reserve(pending.size());
+            for (const size_t u : pending) {
+                VolumePoint vp = out.vertices[u];
+                vp.region = v_reg[u];
+                q_pts.push_back(std::move(vp));
+            }
+            const auto em_out =
+                map_once_par(q_pts, std::vector<size_t>(pending.size(), eval_k), nullptr);
+            decltype(ref_back) next_r;
+            std::vector<size_t> next_p;
+            for (size_t m = 0; m < pending.size(); ++m) {
+                const size_t u = pending[m];
+                if (ref_back.second[m] || em_out.second[m]) {
+                    // no image to compare: an operation's map failed for one of the points
+                    ++st.stage0_unresolved;
+                    checked_terms[u] = kUnresolved;
+                    continue;
+                }
+                // a point no operation moved stays where it is
+                const ExactPoint& b_ref = ref_back.first[m] ? *ref_back.first[m] : out_pos[u];
+                const ExactPoint& b_em = em_out.first[m] ? *em_out.first[m] : emit_pos[u];
+                Rat d2(0.);
+                for (int d = 0; d < 3; ++d) {
+                    const Rat df = b_em[d] - b_ref[d];
+                    d2 = d2 + df * df;
+                }
+                if (d2 <= acc2_q) {
+                    checked_terms[u] = out.vertices[u].tail.size();
+                    continue;
+                }
+                const size_t before_t = out.vertices[u].tail.size();
+                if (before_t < kMaxCertTerms && u_has_rem[u]) extend_tail(u, 1);
+                if (out.vertices[u].tail.size() == before_t) {
+                    ++st.stage0_unresolved;
+                    checked_terms[u] = kUnresolved;
+                    continue;
+                }
+                extended.push_back(u);
+                next_p.push_back(u);
+                next_r.first.push_back(std::move(ref_back.first[m]));
+                next_r.second.push_back(0);
+            }
+            pending = std::move(next_p);
+            ref_back = std::move(next_r);
+        }
+        std::sort(extended.begin(), extended.end());
+        extended.erase(std::unique(extended.begin(), extended.end()), extended.end());
+        return extended;
+    };
+    // The vertices checked exactly that have had more terms since: checked again; the vertices
+    // that gave more terms.
+    const auto recheck_exact = [&]() {
+        std::vector<size_t> stale;
+        for (size_t u = 0; u < nv_c; ++u) {
+            const size_t c = checked_terms[u];
+            if (c != kNotChecked && c != kUnresolved && out.vertices[u].tail.size() != c) {
+                stale.push_back(u);
+            }
+        }
+        st.stage0_rechecked += stale.size();
+        return check_exact(std::move(stale));
+    };
     if (m_options.certify && !m_volume.edits.empty() && !out.vertices.empty()) {
-        const size_t nv_c = out.vertices.size();
         std::vector<size_t> active;
         active.reserve(nv_c);
         for (size_t u = 0; u < nv_c; ++u) {
-            if (u_has_rem[u] && v_lip_high[u]) active.push_back(u);
+            if (u_has_rem[u]) active.push_back(u);
         }
-        const double diagonal = (m_grid_hi - m_grid_lo).stableNorm();
-        const double acc_d = m_options.source_accuracy * diagonal;
         if (!active.empty() && std::isfinite(diagonal) && std::isfinite(acc_d) && acc_d > 0.0) {
             constexpr uint32_t kUnsetReg = VolumePoint::kAnyRegion - 1;
-            std::vector<uint32_t> v_reg(nv_c, kUnsetReg);
+            v_reg.assign(nv_c, kUnsetReg);
             for (const auto& T : out.triangles) {
                 for (const uint32_t u : T.v) {
                     if (v_reg[u] == kUnsetReg) {
@@ -6405,7 +6560,12 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             om_c = op(ek);
                             tried_c = true;
                         }
-                        if (!om_c) continue;
+                        if (!om_c) {
+                            // the operation's map cannot be built: for the exact check to tell
+                            flagged[i] = 1;
+                            remove_p(i);
+                            continue;
+                        }
                         Tet t = T1_c[loc_c.first];
                         DBary b = loc_c.second;
                         const Tet t0 = t;
@@ -6461,130 +6621,13 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             for (size_t i = 0; i < na; ++i) {
                 if (flagged[i]) pending_c.push_back(active[i]);
             }
+            st.stage0_checked += na;
+            st.stage0_exact += pending_c.size();
+            std::stable_partition(pending_c.begin(), pending_c.end(), [&](const size_t u) {
+                return v_lip_high[u] != 0;
+            });
             if (!pending_c.empty()) {
-                // The points back through the map, in chunks on num_threads tasks of the
-                // toolkit's pool: each point is mapped on its own, and its result goes to its own
-                // index, so the result is the same for any number of threads.
-                const auto map_once_par = [&](const std::vector<VolumePoint>& pts_in,
-                                              const std::vector<size_t>& prec_in,
-                                              const std::vector<ExactPoint>* init_in) {
-                    const size_t total = pts_in.size();
-                    std::vector<std::optional<ExactPoint>> res(total);
-                    wmtk::threading::dynamic_parallel_for(
-                        total,
-                        num_threads,
-                        256,
-                        [&](const size_t a, const size_t b) {
-                            std::vector<VolumePoint> sub_pts(
-                                pts_in.begin() + ptrdiff_t(a),
-                                pts_in.begin() + ptrdiff_t(b));
-                            std::vector<size_t> sub_prec(
-                                prec_in.begin() + ptrdiff_t(a),
-                                prec_in.begin() + ptrdiff_t(b));
-                            std::vector<ExactPoint> sub_init;
-                            if (init_in) {
-                                sub_init.assign(
-                                    init_in->begin() + ptrdiff_t(a),
-                                    init_in->begin() + ptrdiff_t(b));
-                            }
-                            std::vector<std::optional<ExactPoint>> sub_out;
-                            map_once(
-                                std::move(sub_pts),
-                                !forward,
-                                sub_out,
-                                false,
-                                &sub_prec,
-                                init_in ? &sub_init : nullptr);
-                            for (size_t j = 0; j < sub_out.size(); ++j) {
-                                res[a + j] = std::move(sub_out[j]);
-                            }
-                        });
-                    return res;
-                };
-                const Rat acc_q(acc_d);
-                const Rat acc2_q = acc_q * acc_q;
-                std::vector<VolumePoint> ref_pts;
-                std::vector<ExactPoint> ref_init;
-                ref_pts.reserve(pending_c.size());
-                ref_init.reserve(pending_c.size());
-                for (const size_t u : pending_c) {
-                    VolumePoint vp;
-                    vp.position = out.vertices[u].position;
-                    vp.region = v_reg[u];
-                    ref_pts.push_back(std::move(vp));
-                    ref_init.push_back(out_pos[u]);
-                }
-                std::vector<size_t> prec_ref(pending_c.size(), 4);
-                const auto ref_out = map_once_par(ref_pts, prec_ref, &ref_init);
-                std::vector<ExactPoint> ref_back(pending_c.size());
-                for (size_t m = 0; m < pending_c.size(); ++m) {
-                    ref_back[m] = ref_out[m] ? *ref_out[m] : out_pos[pending_c[m]];
-                }
-                constexpr size_t kMaxCertTerms = 8;
-                bool ref_upgraded = false;
-                while (!pending_c.empty()) {
-                    size_t max_tail = 0;
-                    for (const size_t u : pending_c) {
-                        max_tail = std::max(max_tail, out.vertices[u].tail.size());
-                    }
-                    if (!ref_upgraded && max_tail >= 3) {
-                        ref_upgraded = true;
-                        std::vector<VolumePoint> up_pts;
-                        std::vector<ExactPoint> up_init;
-                        up_pts.reserve(pending_c.size());
-                        up_init.reserve(pending_c.size());
-                        for (const size_t u : pending_c) {
-                            VolumePoint vp;
-                            vp.position = out.vertices[u].position;
-                            vp.region = v_reg[u];
-                            up_pts.push_back(std::move(vp));
-                            up_init.push_back(out_pos[u]);
-                        }
-                        std::vector<size_t> up_prec(pending_c.size(), 9);
-                        const auto up_out = map_once_par(up_pts, up_prec, &up_init);
-                        for (size_t m = 0; m < pending_c.size(); ++m) {
-                            ref_back[m] = up_out[m] ? *up_out[m] : out_pos[pending_c[m]];
-                        }
-                    }
-                    const size_t eval_k = ref_upgraded ? size_t(9) : size_t(4);
-                    std::vector<VolumePoint> q_pts;
-                    std::vector<size_t> prec_q;
-                    q_pts.reserve(pending_c.size());
-                    prec_q.reserve(pending_c.size());
-                    for (const size_t u : pending_c) {
-                        VolumePoint vp = out.vertices[u];
-                        vp.region = v_reg[u];
-                        q_pts.push_back(std::move(vp));
-                        prec_q.push_back(eval_k);
-                    }
-                    const auto em_out = map_once_par(q_pts, prec_q, nullptr);
-                    std::vector<size_t> next_p;
-                    std::vector<ExactPoint> next_r;
-                    for (size_t m = 0; m < pending_c.size(); ++m) {
-                        const size_t u = pending_c[m];
-                        const ExactPoint b_em = em_out[m] ? *em_out[m] : emit_pos[u];
-                        Rat d2(0.);
-                        for (int d = 0; d < 3; ++d) {
-                            const Rat df = b_em[d] - ref_back[m][d];
-                            d2 = d2 + df * df;
-                        }
-                        if (d2 <= acc2_q) continue;
-                        if (out.vertices[u].tail.size() >= kMaxCertTerms || !u_has_rem[u]) {
-                            ++st.emission_stage1_unresolved;
-                            continue;
-                        }
-                        const size_t before_t = out.vertices[u].tail.size();
-                        extend_tail(u, 1);
-                        if (out.vertices[u].tail.size() == before_t) {
-                            ++st.emission_stage1_unresolved;
-                            continue;
-                        }
-                        next_p.push_back(u);
-                        next_r.push_back(std::move(ref_back[m]));
-                    }
-                    pending_c = std::move(next_p);
-                    ref_back = std::move(next_r);
-                }
+                check_exact(std::move(pending_c));
                 // Propagate tail precision across triangles so boundary corners of an
                 // ill-conditioned-sliver triangle match their interior neighbors (keeping
                 // triangle interiors, centroids, and round-trip surface tracking accurate).
@@ -6912,6 +6955,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         std::vector<bounded::Point>().swap(out_dd);
         std::vector<char>().swap(out_dd_ready);
         if (any_tri_extended) s1a_unresolved = resolve_emit_collisions();
+        // the vertices stage 0 checked exactly that stage 1 gave more terms: checked again (and
+        // the collisions again, where that gives them more)
+        while (!recheck_exact().empty()) s1a_unresolved = resolve_emit_collisions();
         st.emission_stage1_unresolved += s1a_unresolved;
 
         if (out.triangles.size() >= 2) {
@@ -7041,7 +7087,26 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     for (const uint32_t ta : dirty_tris) is_dirty[ta] = 0;
                     dirty_tris.clear();
                 }
-                if (need_more.empty()) break;
+                if (need_more.empty()) {
+                    // the vertices stage 0 checked exactly that this stage gave more terms:
+                    // checked again, and the triangles of those that took more still again
+                    const auto more = recheck_exact();
+                    for (const size_t u : more) {
+                        sync_dd(u);
+                        for (const uint32_t ti : v_tris[u]) {
+                            if (!is_dirty[ti]) {
+                                is_dirty[ti] = 1;
+                                dirty_tris.push_back(ti);
+                            }
+                        }
+                    }
+                    if (dirty_tris.empty()) break;
+                    if (pass == 12) {
+                        st.emission_stage2_unresolved += more.size();
+                        break;
+                    }
+                    continue;
+                }
                 if (pass == 12) {
                     st.emission_stage2_unresolved += need_more.size();
                     break;
@@ -7185,6 +7250,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         oss << "VolumeMap::map_surfaces: " << st.warnings()
             << " warning(s) (ops_failed=" << st.ops_failed
             << ", inconsistent_vertices=" << st.inconsistent_vertices
+            << ", stage0_unresolved=" << st.stage0_unresolved
             << ", emission_stage1_unresolved=" << st.emission_stage1_unresolved
             << ", emission_stage2_unresolved=" << st.emission_stage2_unresolved
             << ", weld_dropped_triangles=" << st.weld_dropped_triangles

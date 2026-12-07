@@ -1028,6 +1028,8 @@ class Volume(unittest.TestCase):
         self.assertEqual(tail_out.shape[2], 3)
         self.assertEqual(st["ops_failed"], 0)
         self.assertEqual(st["inconsistent_vertices"], 0)
+        self.assertEqual(st["stage0_unresolved"], 0)
+        self.assertLessEqual(st["stage0_exact"], st["stage0_checked"])
         self.assertEqual(st["emission_stage1_unresolved"], 0)
         self.assertEqual(st["emission_stage2_unresolved"], 0)
         self.assertEqual(st["weld_dropped_triangles"], 0)

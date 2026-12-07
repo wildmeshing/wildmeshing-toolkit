@@ -78,12 +78,19 @@ struct VolumeSurfaceStats
     size_t inserted_on_edges = 0, edge_cells = 0;
     /// Output vertices stored with further terms.
     size_t tailed = 0;
+    /// Output vertices checked to map back to where their exact points map, to the map's
+    /// source_accuracy (VolumeMapOptions::certify; stage 0): every vertex its terms do not hold
+    /// exactly; those of them the double-double bounds could not decide, checked exactly; and
+    /// the exact checks done again for vertices given more terms since (by stage 1 or 2).
+    size_t stage0_checked = 0, stage0_exact = 0, stage0_rechecked = 0;
     /// Output triangles with zero area (or repeated corners) in doubles alone (without their
     /// expansion tails), and output vertices sharing identical double coordinates with an earlier
     /// vertex (separated only by their tails). Both are 0 in the certified exact geometry
     /// (position + tail).
     size_t degenerate_in_doubles = 0, duplicate_vertices_in_doubles = 0;
     /// Give-up / fallback counters (all 0 in a clean run):
+    /// - stage0_unresolved: vertices that did not map back to source_accuracy with the most
+    ///   terms allowed (8), or whose map gave no image to compare;
     /// - emission_stage1_unresolved: vertices/triangles still unresolved when stage 1A/1B hit
     ///   its pass cap;
     /// - emission_stage2_unresolved: vertices still unresolved when stage 2 hit its pass cap;
@@ -91,6 +98,7 @@ struct VolumeSurfaceStats
     /// - triangulate_degenerate: polygons skipped (zero exact normal) or trailing triangles
     ///   dropped in triangulate_convex;
     /// - triangulate_fan_fallback: polygons where ear-clipping fell back to a fan.
+    size_t stage0_unresolved = 0;
     size_t emission_stage1_unresolved = 0, emission_stage2_unresolved = 0;
     size_t weld_dropped_triangles = 0;
     size_t triangulate_degenerate = 0, triangulate_fan_fallback = 0;
@@ -100,7 +108,7 @@ struct VolumeSurfaceStats
     /// strict mode).
     size_t warnings() const
     {
-        return ops_failed + inconsistent_vertices + emission_stage1_unresolved +
+        return ops_failed + inconsistent_vertices + stage0_unresolved + emission_stage1_unresolved +
                emission_stage2_unresolved + weld_dropped_triangles + triangulate_degenerate +
                triangulate_fan_fallback;
     }
@@ -307,14 +315,16 @@ private:
     /// points' stats are added to the map's (not for certify's checks). `terms`: per point,
     /// the doubles it is carried at through the operations (0: doubles, the default; k: exact
     /// coordinates through each pair, rounded to k doubles), else 1 + its tail's size if it
-    /// has one.
+    /// has one. `failed`: if given, per point, whether an operation's map failed for it (the
+    /// stats' through_failed), the point left where it was for that operation.
     std::vector<VolumePoint> map_once(
         std::vector<VolumePoint> points,
         bool forward,
         std::vector<std::optional<history::ExactPoint>>& exact,
         bool count = true,
         const std::vector<size_t>* terms = nullptr,
-        const std::vector<history::ExactPoint>* init_exact = nullptr) const;
+        const std::vector<history::ExactPoint>* init_exact = nullptr,
+        std::vector<char>* failed = nullptr) const;
     /// Operation k's map, from the cache or built; nothing if it cannot be built. The stats
     /// count each operation once, however often it is built.
     std::shared_ptr<const OpMap> op(size_t k) const;

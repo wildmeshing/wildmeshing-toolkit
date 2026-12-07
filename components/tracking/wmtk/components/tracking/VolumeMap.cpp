@@ -4506,9 +4506,11 @@ std::vector<VolumePoint> VolumeMap::map_once(
     std::vector<std::optional<ExactPoint>>& exact_out,
     const bool count,
     const std::vector<size_t>* terms,
-    const std::vector<ExactPoint>* init_exact) const
+    const std::vector<ExactPoint>* init_exact,
+    std::vector<char>* failed) const
 {
     exact_out.assign(pts.size(), std::nullopt);
+    if (failed) failed->assign(pts.size(), 0);
     if (pts.empty() || m_volume.edits.empty()) return pts;
     // A grid of the points in the operations' boxes, to find those in an operation's tets: a
     // point outside them all -- far off, or not a number -- is in none.
@@ -5079,6 +5081,7 @@ std::vector<VolumePoint> VolumeMap::map_once(
             }
             if (!om) {
                 ++seen.through_failed;
+                if (failed) (*failed)[n] = 1;
                 continue;
             }
             Tet t = T1[bt];
@@ -5101,11 +5104,13 @@ std::vector<VolumePoint> VolumeMap::map_once(
                 if (!a_point) throw Fail("a point mapped to coordinates no point has");
             } catch (const Fail&) {
                 ++seen.through_failed;
+                if (failed) (*failed)[n] = 1;
                 continue;
             }
             const auto it = region_after.find(sorted(t));
             if (it == region_after.end()) {
                 ++seen.through_failed;
+                if (failed) (*failed)[n] = 1;
                 continue;
             }
             const uint32_t cur_reg =

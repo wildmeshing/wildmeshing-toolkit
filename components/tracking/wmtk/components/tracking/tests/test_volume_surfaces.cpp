@@ -596,6 +596,60 @@ TEST_CASE("volume-surfaces-far-and-large-polygon-costs", "[volume_surfaces]")
     }
 }
 
+TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
+{
+    // Stage 0 checks every output vertex its terms do not hold exactly (not only those the
+    // polygons' estimates call ill-conditioned), each by the double-double bounds or exactly;
+    // and a vertex whose check cannot map it back (an operation's map failed) is unresolved, not
+    // passed.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 40);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const std::vector<Plane> planes = {{0, 1.3}, {1, 1.7}, {2, 1.1}};
+    const auto in = planes_in_box(planes, 0, 3, true);
+    {
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        VolumeSurfaceStats st, sb;
+        const auto out = map.surfaces_to_output(in, &st, true);
+        const auto back = map.surfaces_to_input(out, &sb, true);
+        for (const auto* s : {&st, &sb}) {
+            const auto& mesh = s == &st ? out : back;
+            // a vertex of more than one further term had a residual past its first
+            size_t two_terms = 0;
+            for (const auto& v : mesh.vertices) two_terms += v.tail.size() >= 2;
+            CAPTURE(s == &st, s->stage0_checked, s->stage0_exact, s->tailed, two_terms);
+            CHECK(s->stage0_checked > 0);
+            CHECK(s->stage0_checked >= two_terms);
+            CHECK(s->stage0_checked <= s->tailed);
+            CHECK(s->stage0_exact <= s->stage0_checked);
+            CHECK(s->stage0_unresolved == 0);
+            CHECK(s->warnings() == 0);
+        }
+        CHECK(round_trip_off(back, planes) < 1e-13);
+    }
+    {
+        // the later half of the operations' maps cannot be built: the vertices the earlier ones
+        // moved into them do not go back through them
+        history::VolumeHistory vh = sc.volume_history();
+        for (size_t k = vh.edits.size() / 2; k < vh.edits.size(); ++k) {
+            auto& e = vh.edits[k];
+            if (!e.tets.empty()) {
+                e.removed = {0};
+                e.added.clear();
+                e.added_regions.clear();
+            }
+        }
+        const VolumeMap bad_map(sc.surface_history(), vh, judge_options());
+        VolumeSurfaceStats st;
+        bad_map.surfaces_to_output(in, &st, false);
+        CAPTURE(st.ops_failed, st.stage0_checked, st.stage0_exact);
+        CHECK(st.stage0_unresolved > 0);
+        CHECK(st.stage0_unresolved <= st.stage0_exact);
+        CHECK(st.warnings() >= st.ops_failed + st.stage0_unresolved);
+    }
+}
+
 TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
 {
     // 1. Rational throws std::runtime_error on NaN/inf and division by zero instead of SIGFPE.
