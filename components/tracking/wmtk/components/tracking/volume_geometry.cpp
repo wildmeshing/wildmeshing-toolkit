@@ -1086,15 +1086,24 @@ int dd_where(
     const std::array<bounded::Point, 4>& c,
     std::array<bounded::Bounded, 4>* l)
 {
-    const bounded::Bounded V = bounded::orient(c[0], c[1], c[2], c[3]);
+    // the edges from c[0], and from p where it replaces c[0]: the same differences orient()
+    // takes, each computed once
+    const std::array<bounded::Point, 4> e0 = {{p - c[0], c[1] - c[0], c[2] - c[0], c[3] - c[0]}};
+    const std::array<bounded::Point, 3> ep = {{c[1] - p, c[2] - p, c[3] - p}};
+    const bounded::Bounded V = bounded::det3(e0[1], e0[2], e0[3]);
     const int sv = V.sign();
     if (sv == 0) return 0;
     std::array<bounded::Bounded, 4> num;
     bool all_in = true;
     for (int k = 0; k < 4; ++k) {
-        std::array<const bounded::Point*, 4> w = {{&c[0], &c[1], &c[2], &c[3]}};
-        w[k] = &p;
-        num[k] = bounded::orient(*w[0], *w[1], *w[2], *w[3]);
+        // orient() of the corners with p for c[k]
+        if (k == 0) {
+            num[k] = bounded::det3(ep[0], ep[1], ep[2]);
+        } else {
+            std::array<const bounded::Point*, 3> w = {{&e0[1], &e0[2], &e0[3]}};
+            w[k - 1] = &e0[0];
+            num[k] = bounded::det3(*w[0], *w[1], *w[2]);
+        }
         const int s = num[k].sign();
         // one coordinate provably negative: out, whatever the others
         if (s == -sv) return -1;
@@ -1153,8 +1162,8 @@ std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::loc
     const auto [ylo, yhi] = dd_box(y);
     Eigen::Vector3d yd;
     for (int d = 0; d < 3; ++d) yd[d] = y[d].v.hi;
-    const auto try_tet =
-        [&](const size_t k) -> std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> {
+    // whether y may be in tet k: in its exact box, padded outwards against rounding
+    const auto near = [&](const size_t k) {
         const Tet& t = m_T[k];
         Eigen::Vector3d lo = m_P[t[0]], hi = lo;
         double ev = 0;
@@ -1167,18 +1176,23 @@ std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::loc
             bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[0]), std::abs(hi[0]))),
             bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[1]), std::abs(hi[1]))),
             bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[2]), std::abs(hi[2]))));
-        if (((yhi.array() < lo.array() - pad.array()) || (ylo.array() > hi.array() + pad.array()))
-                .any()) {
-            return std::nullopt;
-        }
+        return !((yhi.array() < lo.array() - pad.array()) ||
+                 (ylo.array() > hi.array() + pad.array()))
+                    .any();
+    };
+    const auto try_tet =
+        [&](const size_t k) -> std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> {
+        const Tet& t = m_T[k];
         const std::array<bounded::Point, 4> c = {
             {dd_exact(t[0]), dd_exact(t[1]), dd_exact(t[2]), dd_exact(t[3])}};
         if (auto l = dd_inside(y, c)) return std::make_pair(k, *l);
         return std::nullopt;
     };
-    // the box filter first, then the tets whose doubles hold yd before the others
+    // the box filter first (a tet out of it holds no y, so it is not even tried later), then
+    // the tets whose doubles hold yd before the others
     std::vector<size_t> later;
     for (size_t k = 0; k < m_T.size(); ++k) {
+        if (!near(k)) continue;
         const Tet& t = m_T[k];
         if (outside_of(yd, m_P[t[0]], m_P[t[1]], m_P[t[2]], m_P[t[3]]).faces != 0) {
             later.push_back(k);

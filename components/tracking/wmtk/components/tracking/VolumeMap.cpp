@@ -4640,8 +4640,10 @@ std::vector<VolumePoint> VolumeMap::map_once(
         const int64_t dx = k1[0] - k0[0] + 1;
         const int64_t dy = k1[1] - k0[1] + 1;
         const int64_t dz = k1[2] - k0[2] + 1;
-        constexpr int64_t kMaxOpCells = 4096;
-        const int64_t cell_limit = std::min<int64_t>(kMaxOpCells, int64_t(pts.size()));
+        // the grid's cells over the box, one lookup each, unless there are more of them than
+        // points: then a box test of every point costs less (a fixed cap on the cells would scan
+        // every point of a large call for each large operation)
+        const int64_t cell_limit = int64_t(pts.size());
         const bool scan_pts = dx <= 0 || dy <= 0 || dz <= 0 || dx > cell_limit || dy > cell_limit ||
                               dz > cell_limit || (dx * dy > cell_limit) ||
                               (dx * dy * dz > cell_limit);
@@ -4693,38 +4695,40 @@ std::vector<VolumePoint> VolumeMap::map_once(
         // (rounded to doubles, or double-doubles), the largest one minus the others, so the
         // point is in t exactly; its coordinates exact sums of doubles. False (nothing set)
         // where a corner is off its double or a product would underflow.
-        const auto place_expansion_dd = [&](const size_t n,
-                                            const Tet& t,
-                                            const std::array<bounded::DD, 4>& bv) {
-            for (int c = 0; c < 4; ++c) {
-                if (!geo.at_double[s2][t[c]]) return false;
-            }
-            int m = 0;
-            for (int c = 1; c < 4; ++c) {
-                if (bv[c].hi > bv[m].hi) m = c;
-            }
-            bounded::Expansion bm;
-            bm.c.push_back(1.);
-            for (int c = 0; c < 4; ++c) {
-                if (c == m) continue;
-                bm = bounded::grow(bm, -bv[c].lo);
-                bm = bounded::grow(bm, -bv[c].hi);
-            }
-            std::array<bounded::Expansion, 3> x;
-            bool ok = bm.ok;
-            for (int d = 0; d < 3 && ok; ++d) {
+        const auto place_expansion_dd =
+            [&](const size_t n, const Tet& t, const std::array<bounded::DD, 4>& bv) {
                 for (int c = 0; c < 4; ++c) {
-                    const double xc = geo.X[s2][t[c]][d];
-                    x[d] =
-                        bounded::sum(x[d], bounded::scale(c == m ? bm : bounded::of_dd(bv[c]), xc));
+                    if (!geo.at_double[s2][t[c]]) return false;
                 }
-                ok = x[d].ok;
-            }
-            if (!ok) return false;
-            exp_at[n] = std::move(x);
-            exact_at[n].reset();
-            return true;
-        };
+                int m = 0;
+                for (int c = 1; c < 4; ++c) {
+                    if (bv[c].hi > bv[m].hi) m = c;
+                }
+                // the coordinates as expansions, the largest one minus the others
+                std::array<bounded::Expansion, 4> be;
+                be[m].c.push_back(1.);
+                for (int c = 0; c < 4; ++c) {
+                    if (c == m) continue;
+                    be[c] = bounded::of_dd(bv[c]);
+                    bounded::grow_into(be[m], -bv[c].lo);
+                    bounded::grow_into(be[m], -bv[c].hi);
+                }
+                std::array<bounded::Expansion, 3> x;
+                bounded::Expansion scaled;
+                bool ok = be[m].ok;
+                for (int d = 0; d < 3 && ok; ++d) {
+                    x[d].c.reserve(16);
+                    for (int c = 0; c < 4; ++c) {
+                        bounded::scale_into(scaled, be[c], geo.X[s2][t[c]][d]);
+                        x[d] = bounded::sum(std::move(x[d]), scaled);
+                    }
+                    ok = x[d].ok;
+                }
+                if (!ok) return false;
+                exp_at[n] = std::move(x);
+                exact_at[n].reset();
+                return true;
+            };
         const auto place_expansion = [&](const size_t n, const Tet& t, const Eigen::Vector4d& b) {
             // normalized as place_exact() does (in doubles: the point moves by a rounding)
             double sum = 0;
@@ -4899,6 +4903,8 @@ std::vector<VolumePoint> VolumeMap::map_once(
             moved[n] = 1;
             return 1;
         };
+        // a point's exact coordinates (K > 0), set before each use: made once, not per point
+        QBary bq;
         for (const size_t n : cand) {
             // the tet of the point's region holding it
             const bool any = pts[n].region == VolumePoint::kAnyRegion;
@@ -4907,7 +4913,6 @@ std::vector<VolumePoint> VolumeMap::map_once(
             const size_t K = precision[n];
             size_t bt = 0;
             Eigen::Vector4d bb;
-            QBary bq;
             if (K == 0) {
                 const auto loc = geo.locate(
                     s1,

@@ -312,24 +312,36 @@ struct Expansion
     bool ok = true;
 };
 
-/// e + b, exactly (Grow-Expansion with zero elimination).
-inline Expansion grow(const Expansion& e, const double b)
+/// e += b, exactly (Grow-Expansion with zero elimination), in place: each component is written
+/// at or before the one just read, so it takes no new vector (the map places every point with a
+/// few dozen of these).
+inline void grow_into(Expansion& e, const double b)
 {
-    Expansion h;
-    h.ok = e.ok && std::isfinite(b);
-    if (!h.ok) return h;
-    h.c.reserve(e.c.size() + 1);
+    e.ok = e.ok && std::isfinite(b);
+    if (!e.ok) {
+        e.c.clear();
+        return;
+    }
     double q = b;
-    for (const double x : e.c) {
-        const DD s = two_sum(q, x);
+    size_t n = 0;
+    for (size_t k = 0; k < e.c.size(); ++k) {
+        const DD s = two_sum(q, e.c[k]);
         if (!std::isfinite(s.hi) || !std::isfinite(s.lo)) {
-            h.ok = false;
-            return h;
+            e.ok = false;
+            e.c.clear();
+            return;
         }
-        if (s.lo != 0) h.c.push_back(s.lo);
+        if (s.lo != 0) e.c[n++] = s.lo;
         q = s.hi;
     }
-    if (q != 0) h.c.push_back(q);
+    e.c.resize(n);
+    if (q != 0) e.c.push_back(q);
+}
+/// e + b, exactly.
+inline Expansion grow(const Expansion& e, const double b)
+{
+    Expansion h = e;
+    grow_into(h, b);
     return h;
 }
 /// e + f, exactly.
@@ -337,26 +349,33 @@ inline Expansion sum(Expansion e, const Expansion& f)
 {
     e.ok = e.ok && f.ok;
     if (!e.ok) return e;
-    for (const double x : f.c) e = grow(e, x);
+    for (const double x : f.c) grow_into(e, x);
     return e;
 }
-/// e b, exactly where no product underflows or overflows (Scale-Expansion, by growing).
-inline Expansion scale(const Expansion& e, const double b)
+/// h = e b, exactly where no product underflows or overflows (Scale-Expansion, by growing); h's
+/// vector is reused.
+inline void scale_into(Expansion& h, const Expansion& e, const double b)
 {
-    Expansion h;
+    h.c.clear();
     h.ok = e.ok && std::isfinite(b);
-    if (!h.ok || b == 0) return h;
+    if (!h.ok || b == 0) return;
     for (const double x : e.c) {
         const DD p = two_prod(x, b);
         // an error-free product needs both parts finite and its low part representable (far from
         // underflow, including complete underflow to 0 since x != 0 and b != 0)
         if (!std::isfinite(p.hi) || !std::isfinite(p.lo) || std::abs(p.hi) < 0x1p-960) {
             h.ok = false;
-            return h;
+            return;
         }
-        h = grow(h, p.lo);
-        h = grow(h, p.hi);
+        grow_into(h, p.lo);
+        grow_into(h, p.hi);
     }
+}
+/// e b, exactly where no product underflows or overflows.
+inline Expansion scale(const Expansion& e, const double b)
+{
+    Expansion h;
+    scale_into(h, e, b);
     return h;
 }
 inline Expansion of_dd(const DD v)
