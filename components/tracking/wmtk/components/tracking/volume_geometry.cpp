@@ -17,9 +17,15 @@ namespace wmtk::components::tracking::volume {
 
 using Q = wmtk::Rational;
 
+Q to_q(const double x)
+{
+    if (!std::isfinite(x)) throw Fail("a coordinate that is not a number");
+    return Q(x);
+}
+
 QPoint to_q(const Eigen::Vector3d& x)
 {
-    return {{Q(x[0]), Q(x[1]), Q(x[2])}};
+    return {{to_q(x[0]), to_q(x[1]), to_q(x[2])}};
 }
 
 Eigen::Vector3d to_d(const QPoint& x)

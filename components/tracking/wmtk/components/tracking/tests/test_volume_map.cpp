@@ -1195,6 +1195,12 @@ TEST_CASE("volume-map-non-finite", "[volume_map]")
     const auto any = [](size_t) { return true; };
     CHECK_FALSE(volume::locate_in(T, X, Eigen::Vector3d(nan, 0.1, 0.1), any));
     CHECK(volume::locate_in(T, X, Eigen::Vector3d(0.1, 0.1, 0.1), any));
+    // Within the map, a value computed in doubles and taken as exact that is not a number (a
+    // degenerate pair's) is a Fail, which the map counts against that point alone
+    // (through_failed), not the Rational's error, which would end the call for every point.
+    CHECK_THROWS_AS(volume::to_q(nan), volume::Fail);
+    CHECK_THROWS_AS(volume::to_q(Eigen::Vector3d(0.5, -inf, 0)), volume::Fail);
+    CHECK(volume::to_q(0.5) == wmtk::Rational(0.5));
 
     const history::SurfaceHistory h = square_history();
     const VolumeMap map(h, square_volume(h));

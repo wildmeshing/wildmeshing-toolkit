@@ -31,12 +31,6 @@ using namespace volume;
 
 namespace {
 
-/// Why an operation's map could not be built.
-struct Fail : std::runtime_error
-{
-    using std::runtime_error::runtime_error;
-};
-
 constexpr uint64_t kNone = history::kNoVertex;
 
 /// A point on a face: the face (sorted corners) and barycentric coordinates in that order.
@@ -170,6 +164,7 @@ void round_bary(QBary& b, const size_t terms)
         if (c.get_sign() < 0) c = Rat(0.);
         sum = sum + c;
     }
+    if (sum.get_sign() == 0) throw Fail("coordinates none of which is positive");
     if (!(sum == Rat(1.))) {
         for (auto& c : b) c = c / sum;
     }
@@ -195,11 +190,12 @@ Eigen::Vector4d bary_d(const QBary& b)
 QBary bary_q(const Eigen::Vector4d& b)
 {
     QBary q = {
-        {Rat(std::max(b[0], 0.)),
-         Rat(std::max(b[1], 0.)),
-         Rat(std::max(b[2], 0.)),
-         Rat(std::max(b[3], 0.))}};
+        {to_q(std::max(b[0], 0.)),
+         to_q(std::max(b[1], 0.)),
+         to_q(std::max(b[2], 0.)),
+         to_q(std::max(b[3], 0.))}};
     Rat sum = q[0] + q[1] + q[2] + q[3];
+    if (sum.get_sign() == 0) throw Fail("coordinates none of which is positive");
     for (auto& c : q) c = c / sum;
     return q;
 }
@@ -689,15 +685,17 @@ struct EditGeometry
         return q_combine(b, c);
     }
     /// The point of tet t (side) with coordinates b, exactly (where the positions are exact).
+    /// Coordinates no point has -- not numbers, or none positive -- are a Fail.
     ExactPoint place_exact(const int side, const Tet& t, const Eigen::Vector4d& b) const
     {
         ensure_q();
         std::array<Rat, 4> w;
         Rat sum(0.);
         for (int c = 0; c < 4; ++c) {
-            w[c] = Rat(std::max(b[c], 0.));
+            w[c] = to_q(std::max(b[c], 0.));
             sum = sum + w[c];
         }
+        if (sum.get_sign() == 0) throw Fail("coordinates none of which is positive");
         ExactPoint y = {{Rat(0.), Rat(0.), Rat(0.)}};
         for (int c = 0; c < 4; ++c) {
             const Rat wc = w[c] / sum;
@@ -717,9 +715,10 @@ struct EditGeometry
         std::array<Rat, 4> w;
         Rat sum(0.);
         for (int c = 0; c < 4; ++c) {
-            w[c] = Rat(b[c]);
+            w[c] = to_q(b[c]);
             sum = sum + w[c];
         }
+        if (sum.get_sign() == 0) throw Fail("coordinates summing to zero");
         ExactPoint y = {{Rat(0.), Rat(0.), Rat(0.)}};
         for (int c = 0; c < 4; ++c) {
             for (int d = 0; d < 3; ++d) y[d] = y[d] + w[c] * Xq[side][t[c]][d];
@@ -1142,7 +1141,7 @@ struct RadialPair : Pair
             const auto [g, w2] = cap(f, wd, forward);
             for (int k = 0; k < 3; ++k) {
                 qc[k] = S2.exact(g[k]);
-                qw[k] = Q(std::max(w2[k], 0.));
+                qw[k] = to_q(std::max(w2[k], 0.));
             }
         }
         for (int k = 0; k < 3; ++k) qp[k] = &qc[k];
@@ -1919,6 +1918,7 @@ struct AtlasPair : Pair
 /// inverses exact.
 QW canonical_corner(const Eigen::Vector3d& v)
 {
+    if (!v.allFinite()) throw Fail("a surface map cell's corner that is not a number");
     QW q;
     int m = 0;
     for (int k = 1; k < 3; ++k) {
@@ -1962,6 +1962,13 @@ struct CellIndex
                     const auto* tr =
                         f_list ? VolumeMap::Faces::by_fid(*f_list, fs[p].fid) : nullptr;
                     for (int k = 0; k < 3; ++k) {
+                        // the layout is taken as exact point by point (map_q(), the cap's
+                        // cells): one that is not a number fails the operation here, once
+                        if (!fs[p].uv[k].allFinite()) {
+                            throw Fail(
+                                "a surface map cell laid out with a value that is not a "
+                                "number");
+                        }
                         const Eigen::Vector3d& v = fs[p].sub[k];
                         QW q = canonical_corner(v);
                         if (tr) {
@@ -2461,7 +2468,7 @@ private:
             if (r.q) return r.q(f, w);
             const auto [g, wd] =
                 r(f, Eigen::Vector3d(w[0].to_double(), w[1].to_double(), w[2].to_double()));
-            return {g, QW{{Rat(wd[0]), Rat(wd[1]), Rat(wd[2])}}};
+            return {g, QW{{to_q(wd[0]), to_q(wd[1]), to_q(wd[2])}}};
         };
         out.q = [=](const Tri& face, const QW& w, const bool forward) -> QFacePoint {
             if (barycentric) return {face, w};
@@ -4114,10 +4121,10 @@ VolumeMap::probe(const size_t k, const size_t samples, const unsigned seed) cons
         b /= b.sum();
         try {
             om->apply(t, b, forward, used);
+            return geo.place(forward ? 1 : 0, t, b);
         } catch (const Fail&) {
             return std::nullopt;
         }
-        return geo.place(forward ? 1 : 0, t, b);
     };
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> u(0.05, 1);
@@ -4224,6 +4231,7 @@ std::string VolumeMap::trace(const size_t k, const Eigen::Vector3d& x) const
         std::vector<const Pair*> used;
         try {
             om->apply(t, b, forward, &used);
+            carried = geo.place_exact(forward ? 1 : 0, t, b);
         } catch (const Fail& f) {
             out << "  fail: " << f.what() << "\n";
             return std::nullopt;
@@ -4243,7 +4251,6 @@ std::string VolumeMap::trace(const size_t k, const Eigen::Vector3d& x) const
             }
             out << "\n";
         }
-        carried = geo.place_exact(forward ? 1 : 0, t, b);
         const Eigen::Vector3d y = to_d(*carried);
         {
             // how thin the tet the point lands in is: its volume over its longest edge cubed
@@ -4290,11 +4297,11 @@ std::string VolumeMap::trace(const size_t k, const Eigen::Vector3d& x) const
                     }
                 }
                 om->apply_q(t, bq, fw, 9);
+                round_bary(bq, 9);
             } catch (const Fail& f) {
                 out << "  precise: fail " << f.what() << "\n";
                 return out.str();
             }
-            round_bary(bq, 9);
             p = geo.place_q(fw ? 1 : 0, t, bq);
             out << "  precise " << (fw ? "forward" : "back") << " -> (" << t[0] << " " << t[1]
                 << " " << t[2] << " " << t[3] << ") b " << bary_d(bq).transpose() << "\n";
@@ -5079,6 +5086,14 @@ std::vector<VolumePoint> VolumeMap::map_once(
             bool mapped = false;
             try {
                 mapped = K == 0 ? om->apply(t, b, forward) : om->apply_q(t, bq, forward, K);
+                // coordinates no point has -- not numbers, or none positive: a pair's doubles
+                // that lost the point -- fail it here, before anything of it changes, rather
+                // than in the placement below (place_exact(), round_bary())
+                const bool a_point = K == 0 ? b.allFinite() && b.maxCoeff() > 0
+                                            : std::any_of(bq.begin(), bq.end(), [](const Rat& c) {
+                                                  return c.get_sign() > 0;
+                                              });
+                if (!a_point) throw Fail("a point mapped to coordinates no point has");
             } catch (const Fail&) {
                 ++seen.through_failed;
                 continue;

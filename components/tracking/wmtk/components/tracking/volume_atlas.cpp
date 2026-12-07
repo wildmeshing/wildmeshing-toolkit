@@ -20,9 +20,16 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // ---------------------------------------------------------------- exact helpers
 
+/// x exactly. Q throws on a value that is not a number, which would end the whole call: build()
+/// checks the doubles it takes as exact (all_finite()) and fails the atlas instead.
 QVec qvec(const Eigen::Vector3d& x)
 {
     return {{Q(x[0]), Q(x[1]), Q(x[2])}};
+}
+
+bool all_finite(const Positions& U)
+{
+    return std::all_of(U.begin(), U.end(), [](const Eigen::Vector3d& x) { return x.allFinite(); });
 }
 
 Eigen::Vector3d dvec(const QVec& q)
@@ -739,7 +746,10 @@ CollapseAtlas CollapseAtlas::build(const CollapseInput& in, const Options& opt)
     }
     if (in.X.size() < n) return fail("positions missing");
     if (!in.Xq.empty() && in.Xq.size() < n) return fail("exact positions missing");
-    for (Vid v = 0; v < n; ++v) Xq.push_back(in.Xq.empty() ? qvec(in.X[v]) : in.Xq[v]);
+    for (Vid v = 0; v < n; ++v) {
+        if (in.Xq.empty() && !in.X[v].allFinite()) return fail("a position that is not a number");
+        Xq.push_back(in.Xq.empty() ? qvec(in.X[v]) : in.Xq[v]);
+    }
     for (Tet& t : K) {
         const int s = sign(vol(Xq[t[0]], Xq[t[1]], Xq[t[2]], Xq[t[3]]));
         if (s == 0) return fail("flat tet in the input");
@@ -876,7 +886,7 @@ CollapseAtlas CollapseAtlas::build(const CollapseInput& in, const Options& opt)
             }
             const double L = (dvec(Xq[e[0]]) - dvec(Xq[e[1]])).norm() / 4;
             const auto lp = volume::chebyshev(N, bb, Eigen::Vector3d::Zero(), L, L);
-            if (!lp || !(lp->second > 0)) return false;
+            if (!lp || !(lp->second > 0) || !lp->first.allFinite()) return false;
             // the LP's doubles only propose; the exact signs decide
             Eigen::Vector3d d = std::ldexp(1.0, -shrink) * lp->first;
             bool placed = false;
@@ -938,6 +948,7 @@ CollapseAtlas CollapseAtlas::build(const CollapseInput& in, const Options& opt)
         }
         if (!P) return fail("prescribed cap: " + why);
         U = *P;
+        if (!all_finite(U)) return fail("prescribed cap: a position that is not a number");
         for (Vid v = 0; v < nv; ++v) Uq[v] = qvec(U[v]);
         Shape exact_shape = shape;
         exact_shape.free_outline = false;
@@ -979,6 +990,7 @@ CollapseAtlas CollapseAtlas::build(const CollapseInput& in, const Options& opt)
         if (volume::orient(U[t[0]], U[t[1]], U[t[2]], U[t[3]]) < 0) {
             for (auto& u : U) u[0] = -u[0];
         }
+        if (!all_finite(U)) return fail("convex embedding: a position that is not a number");
         for (Vid v = 0; v < nv; ++v) Uq[v] = qvec(U[v]);
     }
     {
@@ -1111,6 +1123,7 @@ CollapseAtlas CollapseAtlas::build(const CollapseInput& in, const Options& opt)
         }
         lbfgs(x0, energy, valid, 0.05 * size, opt.iterations);
         U = unpack(x0);
+        if (!all_finite(U)) return fail("optimization: a position that is not a number");
         for (Vid v = 0; v < nv; ++v) Uq[v] = qvec(U[v]);
         R.optimized = true;
         R.seconds_opt = std::chrono::duration<double>(clock::now() - t_opt).count();

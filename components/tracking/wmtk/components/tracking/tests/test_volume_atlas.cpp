@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -1659,6 +1660,42 @@ bool fans_ok(
 }
 
 } // namespace
+
+TEST_CASE("volume-atlas-not-a-number", "[volume_atlas]")
+{
+    // A position or a cap layout that is not a number fails the atlas -- its report says why, and
+    // the volume map goes another way for that side -- not the call building it, as the rational
+    // of a NaN would.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const Mesh M = jittered_grid(2, 0.2, 1u);
+    const Topo tp = topo_of(M);
+    std::optional<atlas::CollapseInput> in;
+    for (size_t k = 0; k < tp.bedges.size() && !in; ++k) {
+        in = make_input(M, tp, tp.bedges[k][0], tp.bedges[k][1]);
+    }
+    REQUIRE(in);
+    const auto A0 = atlas::CollapseAtlas::build(*in);
+    REQUIRE(A0.ok());
+    {
+        atlas::CollapseInput bad = *in;
+        bad.X[bad.tets[0][1]][2] = nan;
+        std::optional<atlas::CollapseAtlas> A;
+        CHECK_NOTHROW(A = atlas::CollapseAtlas::build(bad));
+        REQUIRE(A);
+        CHECK(A->report().failure == "a position that is not a number");
+    }
+    {
+        atlas::Options opt;
+        opt.cap = cap_layout(*in, A0.outline(), false);
+        REQUIRE(atlas::CollapseAtlas::build(*in, opt).ok());
+        opt.cap.at(in->i)[1] = nan;
+        std::optional<atlas::CollapseAtlas> A;
+        CHECK_NOTHROW(A = atlas::CollapseAtlas::build(*in, opt));
+        REQUIRE(A);
+        CHECK_FALSE(A->ok());
+        CHECK(A->report().failure.rfind("prescribed cap: ", 0) == 0);
+    }
+}
 
 TEST_CASE("volume-atlas-prescribed-cap", "[volume_atlas]" + release_only)
 {

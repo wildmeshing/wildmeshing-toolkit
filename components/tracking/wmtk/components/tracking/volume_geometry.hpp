@@ -11,11 +11,19 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 /// The geometry of a volume map's local maps: patches embedded star-shaped, and the radial map
 /// between two of them.
 namespace wmtk::components::tracking::volume {
+
+/// Why an operation's map could not be built, or could not take a point: what catches it fails
+/// that alone -- the pair being built (another is tried), the operation, or the one point.
+struct Fail : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
 
 /// Positions by vertex id (local ids, then virtual ones); a vertex a patch does not use may hold
 /// anything.
@@ -23,8 +31,13 @@ using Positions = std::vector<Eigen::Vector3d>;
 /// A point exactly, and positions exactly (the same layout as Positions).
 using QPoint = std::array<wmtk::Rational, 3>;
 using QPositions = std::vector<QPoint>;
+/// x exactly. A value that is not a number -- what a map in doubles gives where what it solved
+/// on is degenerate -- is a Fail, the point's or the pair's, not the Rational's error, which
+/// would fail every point of the call.
+wmtk::Rational to_q(double x);
 QPoint to_q(const Eigen::Vector3d& x);
 Eigen::Vector3d to_d(const QPoint& x);
+/// P exactly; a position that is not a number (a vertex no patch uses) as the origin.
 QPositions to_q(const Positions& P);
 /// det(b - a, c - a, d - a), exactly.
 wmtk::Rational qdet(const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d);
