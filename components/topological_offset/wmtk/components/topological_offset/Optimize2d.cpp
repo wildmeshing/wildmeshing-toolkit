@@ -131,8 +131,9 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
         if (!other) return false;
         const CellTag t1 = t_ops_tags(t.fid(*this));
         const CellTag t2 = t_ops_tags(other->fid(*this));
-        if (m_t_ops_entity == -2) return false; // the mesh alone (t_ops_loop())
-        if (m_t_ops_entity >= 0) return t1.count(m_t_ops_entity) != t2.count(m_t_ops_entity);
+        const int64_t entity = m_t_ops_entity.local();
+        if (entity == -2) return false; // the mesh alone (t_ops_loop())
+        if (entity >= 0) return t1.count(entity) != t2.count(entity);
         return t1 != t2;
     }
     // The edge's own tracking record, never a comparison of the incident faces' tag sets: it is

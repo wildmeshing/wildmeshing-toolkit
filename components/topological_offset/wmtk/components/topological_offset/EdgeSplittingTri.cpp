@@ -153,15 +153,16 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
         // EXPERIMENTAL_t_ops_loop's t_split (t_ops_loop()): at the fraction the loop chose, from
         // the end it names.
-        const size_t from = m_t_split.from;
+        const TSplitPlacement& placement = m_t_split.local();
+        const size_t from = placement.from;
         if (from != cache.v1_id && from != cache.v2_id) {
             log_and_throw_error("t_split: vertex {} is no end of the edge split", from);
         }
         const size_t to = from == cache.v1_id ? cache.v2_id : cache.v1_id;
         const Vector2d& pf = m_vertex_attribute[from].m_posf;
-        p_new = pf + m_t_split.fraction.to_double() * (m_vertex_attribute[to].m_posf - pf);
+        p_new = pf + placement.fraction.to_double() * (m_vertex_attribute[to].m_posf - pf);
         cache.split_from = from;
-        cache.split_fraction = m_t_split.fraction;
+        cache.split_fraction = placement.fraction;
     } else {
         log_and_throw_error("Invalid edge split mode.");
     }
@@ -302,7 +303,7 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
     // size undercounts once a collapse has run without a consolidate in between.
     const size_t v_id = t.switch_vertex(*this).vid(*this);
     m_vertex_extra[v_id] = cache.new_v_extra;
-    if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.new_vertex = v_id;
+    if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.local().new_vertex = v_id;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
     // handed on in V_rational can make the double one invert a child, which invariants() then

@@ -3328,7 +3328,8 @@ public:
      *   collapses: main's length collapses (E may not rise), never removing a vertex of A, of a
      *             boundary between different region tags, or of the domain wall, and only where
      *             S stays full at the kept vertex;
-     * until a round changes nothing or max_rounds. No vertex moves (no smoothing), no swaps. The
+     * until a round changes nothing or max_rounds. No vertex moves (no smoothing), no swaps. Each
+     * stage after the repair runs through main's scheduler at num_threads (run_pass()). The
      * link condition is main's substructure_link_condition() with the tracked edges read from the
      * tags (edge_is_on_surface() under m_t_ops); where EXPERIMENTAL_t_ops_allow_contact lists
      * every pair of tags bounding at the collapse's two ends, it is run once per tag with that
@@ -3341,8 +3342,9 @@ public:
     bool m_t_ops = false;
     /// Under m_t_ops, >= 0: edge_is_on_surface() tracks only the edges whose two faces differ in
     /// this tag (one tag's boundary alone); -2: no edge (the mesh alone); -1: every boundary. For
-    /// EXPERIMENTAL_t_ops_allow_contact's per-tag checks.
-    int64_t m_t_ops_entity = -1;
+    /// EXPERIMENTAL_t_ops_allow_contact's per-tag checks. Per thread: the loop's passes run
+    /// through main's scheduler (num_threads), and the link condition reads it mid-operation.
+    mutable wmtk::threading::enumerable_thread_specific<int64_t> m_t_ops_entity{int64_t(-1)};
     /// Under m_t_ops (v0.3, 12-06): S's tags, A's own (carried by no face off A at the start) and
     /// the band's output tags, which tracking reads as one tag, m_t_ops_S_id (the band's first
     /// output tag), on every face of S: the invariant is S's topology, and the boundary between
@@ -3352,7 +3354,8 @@ public:
     /// Set by t_ops_loop() inside a whole join: invariants() lets a flat or inverted face pass.
     /// The join's splits and collapses give back every face it started with (each split point
     /// goes into x or back into its s), so a face flat in between is never left.
-    bool m_t_ops_join = false;
+    /// Per thread, as m_t_ops_entity.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
     /// Under m_t_ops: face fid's tags as tracking reads them, S's tags replaced by m_t_ops_S_id
     /// on a face of S (label != 0).
     CellTag t_ops_tags(size_t fid) const;
@@ -3364,7 +3367,8 @@ public:
         Rational fraction = Rational(0.5);
         size_t new_vertex = size_t(-1);
     };
-    TSplitPlacement m_t_split;
+    /// Per thread, as m_t_ops_entity.
+    wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// hold_curves_and_points(), repulsion_smoothing() when asked for, marching_tris() and the

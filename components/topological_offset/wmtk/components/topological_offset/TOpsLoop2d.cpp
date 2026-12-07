@@ -2,11 +2,15 @@
 
 #include <wmtk/utils/AMIPS2D.h>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/RunPass.hpp>
 
 #include <array>
+#include <atomic>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <set>
+#include <unordered_map>
 #include <vector>
 
 namespace wmtk::components::topological_offset {
@@ -282,14 +286,14 @@ void TopoOffsetTriMesh::t_ops_loop()
                 for (const int64_t x : self_free) tags.erase(x);
                 bool ok = true;
                 if (tags.empty()) {
-                    m_t_ops_entity = -2; // no tag: the mesh alone
+                    m_t_ops_entity.local() = -2; // no tag: the mesh alone
                     ok = substructure_link_condition(e);
                 }
                 for (const int64_t tag : tags) {
-                    m_t_ops_entity = tag;
+                    m_t_ops_entity.local() = tag;
                     ok = ok && substructure_link_condition(e);
                 }
-                m_t_ops_entity = -1;
+                m_t_ops_entity.local() = -1;
                 return ok;
             }
         }
@@ -354,9 +358,89 @@ void TopoOffsetTriMesh::t_ops_loop()
         return true;
     };
 
+    // Each stage's operations run through main's scheduler (wmtk::run_pass()) with main's lock
+    // for an operation that changes connections (PassLock::EdgeRing: the two-rings of both ends
+    // of its edge). No operation here reads or writes further: the link condition reads the
+    // stars of its edge's ends; a whole join of x writes x's star and its S neighbours' and
+    // reads their stars and the faces across their edges, all in x's two-ring; keeps_full()
+    // reads the stars of b's neighbours. num_threads 0: serially, in the list's order (priority
+    // minus the rank), the order of the loop this replaced. Each listed edge is tried at most
+    // once (`tried`). An operation that changed connections, kept or undone, retired every
+    // operation queued on a face it touched (TriMesh bumps the face's hash): the untried listed
+    // edges on the faces at its ends and their neighbours are queued again. Not screened
+    // (ExecutePass::screen_before_commit): an operation here changes the mesh before it knows it
+    // stands (a refused join is undone), which a lock-free dry run may not. op(a, b) returns
+    // whether it changed connections.
+    const auto run_each = [&](const std::string& name,
+                              const std::vector<std::array<size_t, 2>>& list,
+                              const std::function<bool(size_t, size_t)>& op) {
+        std::unordered_map<uint64_t, size_t> rank;
+        rank.reserve(list.size());
+        for (size_t k = 0; k < list.size(); ++k) {
+            rank.emplace(wmtk::edge_queue_key(list[k][0], list[k][1]), k);
+        }
+        const auto rank_of = [&](const Tuple& t) {
+            const auto it =
+                rank.find(wmtk::edge_queue_key(t.vid(*this), t.switch_vertex(*this).vid(*this)));
+            return it == rank.end() ? list.size() : it->second;
+        };
+        std::vector<std::atomic<char>> tried(list.size());
+        std::vector<std::pair<wmtk::Op, Tuple>> ops;
+        for (const auto& [a, b] : list) {
+            const auto e = try_tuple_from_edge({{a, b}});
+            if (e.has_value()) ops.emplace_back(name, std::get<0>(e.value()));
+        }
+        wmtk::run_pass(
+            *this,
+            wmtk::PassLock::EdgeRing,
+            "",
+            [&](wmtk::ExecutePass<wmtk::TriOptimizerMesh>& ex, wmtk::TriOptimizerMesh& m) {
+                ex.screen_before_commit = false;
+                ex.priority = [&](const wmtk::TriOptimizerMesh&, wmtk::Op, const Tuple& t) {
+                    return -double(rank_of(t));
+                };
+                ex.renew_neighbor_tuples =
+                    [](const wmtk::TriOptimizerMesh&, wmtk::Op o, const std::vector<Tuple>& ts) {
+                        std::vector<std::pair<wmtk::Op, Tuple>> out;
+                        for (const Tuple& t : ts) out.emplace_back(o, t);
+                        return out;
+                    };
+                ex.edit_operation_maps[name] =
+                    [&](wmtk::TriOptimizerMesh&,
+                        const Tuple& t) -> std::optional<std::vector<Tuple>> {
+                    const size_t k = rank_of(t);
+                    if (k == list.size() || tried[k].exchange(1)) return {};
+                    const size_t a = list[k][0], b = list[k][1];
+                    if (!op(a, b)) return {};
+                    std::set<size_t> around;
+                    for (const size_t v : {a, b}) {
+                        if (!tuple_from_vertex(v).is_valid(*this)) continue;
+                        for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                            for (const size_t q : oriented_tri_vids(fid)) around.insert(q);
+                        }
+                    }
+                    std::set<size_t> faces;
+                    std::vector<Tuple> again;
+                    for (const size_t v : around) {
+                        for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                            if (!faces.insert(fid).second) continue;
+                            for (int j = 0; j < 3; ++j) {
+                                const Tuple e = tuple_from_edge(fid, j);
+                                const size_t r = rank_of(e);
+                                if (r < list.size() && !tried[r].load()) again.push_back(e);
+                            }
+                        }
+                    }
+                    return again;
+                };
+                ex(m, std::move(ops));
+            });
+    };
+
     report("tops_start", "");
     const int max_rounds = m_offset_params.max_rounds;
     for (int round = 1; round <= max_rounds; ++round) {
+        partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- t_split, repair S: the simplicial embedding of S.
         relabel();
         m_edge_split_mode = EdgeSplitMode::Midpoint;
@@ -372,7 +456,7 @@ void TopoOffsetTriMesh::t_ops_loop()
         // ---- t_split, length splits: main's gate (split_edge_is_due(): length >= 4/3 l s, s the
         // mean of the ends' sizing scalars), at the midpoint, tags carried, no energy rule (main's
         // "split: no rule"). After the repair a midpoint split keeps S full.
-        size_t length_splits = 0;
+        std::atomic<size_t> length_splits{0};
         {
             std::vector<std::array<size_t, 2>> due;
             for (const Tuple& e : get_edges()) {
@@ -380,20 +464,20 @@ void TopoOffsetTriMesh::t_ops_loop()
                     due.push_back({{e.vid(*this), e.switch_vertex(*this).vid(*this)}});
             }
             m_edge_split_mode = EdgeSplitMode::Midpoint;
-            for (const auto& [u, v] : due) {
-                const Tuple e = get_tuple_from_edge(simplex::Edge(u, v));
-                reserve_free_slots(cell_slot_bound(e), 1);
+            run_each("t_length_split", due, [&](const size_t u, const size_t v) {
+                if (!try_tuple_from_edge({{u, v}}).has_value()) return false;
                 std::vector<Tuple> made;
-                if (!split_edge(e, made)) {
+                if (!split_edge(get_tuple_from_edge(simplex::Edge(u, v)), made)) {
                     log_and_throw_error("length split: the split of edge ({}, {}) failed", u, v);
                 }
                 ++length_splits;
-            }
+                return true;
+            });
             relabel();
         }
         report(
             fmt::format("tops_r{}_2_length_split", round),
-            fmt::format("{} splits", length_splits));
+            fmt::format("{} splits", length_splits.load()));
 
         // ---- t_split, split (v0.3, 12-06): one operation per edge (u, x) with u on S and x off
         // it, taken in turn on the mesh as the ones before left it. The options:
@@ -427,8 +511,9 @@ void TopoOffsetTriMesh::t_ops_loop()
         // here that is the whole join. Deciding between t = 1/2 and t = 1 alone (v0.3 at first)
         // joined a vertex at d = 0.78 (delta 0.6) from an edge whose t = 1 beat t = 1/2 though its
         // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
-        size_t candidates = 0, lowered = 0, splits = 0, joins = 0, refused_s = 0, refused_join = 0,
-               refused_split = 0, refused_into_x = 0, join_passes = 0;
+        std::atomic<size_t> candidates{0}, lowered{0}, splits{0}, joins{0}, refused_s{0},
+            refused_join{0}, refused_split{0}, refused_into_x{0};
+        size_t join_passes = 0;
         {
             const auto onS = [&](const size_t v) {
                 for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
@@ -462,15 +547,17 @@ void TopoOffsetTriMesh::t_ops_loop()
             // undone. Returns w, or size_t(-1) if undone.
             const auto split_take = [&](const size_t s, const size_t x, const double t) {
                 const Tuple e = edge_from(s, x);
-                reserve_free_slots(cell_slot_bound(e), 1);
-                m_t_split.from = s;
-                m_t_split.fraction = Rational(t);
-                m_t_split.new_vertex = size_t(-1);
+                // Serially the storage grows here (a join splits several edges, the scheduler
+                // reserved for one); in parallel the round's slots were reserved before it.
+                if (NUM_THREADS == 0) reserve_free_slots(cell_slot_bound(e), 1);
+                m_t_split.local().from = s;
+                m_t_split.local().fraction = Rational(t);
+                m_t_split.local().new_vertex = size_t(-1);
                 std::vector<Tuple> made;
-                if (!split_edge(e, made) || m_t_split.new_vertex == size_t(-1)) {
+                if (!split_edge(e, made) || m_t_split.local().new_vertex == size_t(-1)) {
                     log_and_throw_error("t_split: the split of edge ({}, {}) failed", s, x);
                 }
-                const size_t w = m_t_split.new_vertex;
+                const size_t w = m_t_split.local().new_vertex;
                 bool took = false;
                 for (const size_t fid : get_one_ring_fids_for_vertex(w)) {
                     const auto vs = oriented_tri_vids(fid);
@@ -513,7 +600,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                         if (v != x && onS(v)) nbrs.insert(v);
                     }
                 }
-                m_t_ops_join = true;
+                m_t_ops_join.local() = 1;
                 std::vector<std::array<size_t, 2>> pts; // (w, s)
                 bool whole = true;
                 for (const size_t s : nbrs) {
@@ -543,7 +630,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     ++refused_split;
                 }
                 for (const auto& [w, s] : pts) collapse(w, s);
-                m_t_ops_join = false;
+                m_t_ops_join.local() = 0;
                 if (!whole) {
                     for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                         const auto it = was.find(corners(fid));
@@ -692,8 +779,10 @@ void TopoOffsetTriMesh::t_ops_loop()
             // start, each at its turn on the mesh as the ones before left it; splits only if
             // `split`. Returns the joins made.
             const auto pass = [&](const bool split) {
-                size_t joined = 0;
-                std::set<size_t> refused_x; // joins refused in this pass, not tried again in it
+                std::atomic<size_t> joined{0};
+                // Joins refused in this pass, not tried again in it; x's entry is read and written
+                // only under x's lock.
+                std::vector<char> refused_x(vert_capacity(), 0);
                 std::vector<std::array<size_t, 2>> cand;
                 for (const Tuple& e : get_edges()) {
                     const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -702,29 +791,32 @@ void TopoOffsetTriMesh::t_ops_loop()
                         cand.push_back(
                             sa ? std::array<size_t, 2>{{a, b}} : std::array<size_t, 2>{{b, a}});
                 }
-                for (const auto& [u, x] : cand) {
+                run_each(split ? "t_split" : "t_join", cand, [&](const size_t u, const size_t x) {
                     if (!tuple_from_vertex(u).is_valid(*this) ||
                         !tuple_from_vertex(x).is_valid(*this))
-                        continue;
-                    if (!try_tuple_from_edge({{u, x}}).has_value()) continue;
-                    if (!onS(u) || onS(x)) continue;
-                    if (!refused_x.count(x) && join_wins(x)) {
+                        return false;
+                    if (!try_tuple_from_edge({{u, x}}).has_value()) return false;
+                    if (!onS(u) || onS(x)) return false;
+                    bool changed = false;
+                    if (!refused_x[x] && join_wins(x)) {
                         if (join_whole(x)) {
                             ++joined;
-                            continue;
+                            return true;
                         }
-                        refused_x.insert(x);
+                        changed = true; // split and undone
+                        refused_x[x] = 1;
                         if (split) ++refused_join;
                     }
-                    if (!split) continue;
+                    if (!split) return changed;
                     const Cut c = best_cut(u, x);
-                    if (!c.takes) continue;
+                    if (!c.takes) return changed;
                     ++candidates;
-                    if (!(c.dE < -kTol)) continue;
+                    if (!(c.dE < -kTol)) return changed;
                     ++lowered;
                     if (split_take(u, x, c.t) != size_t(-1)) ++splits;
-                }
-                return joined;
+                    return true;
+                });
+                return joined.load();
             };
             // Joins first, pass after pass until one makes none, then one pass with the splits. A
             // join changes no connection and adds faces to S, so this ends. In one pass an edge
@@ -755,20 +847,20 @@ void TopoOffsetTriMesh::t_ops_loop()
                 "for a split that took no face or was refused, {} for a split point the link "
                 "condition kept out of x",
                 join_passes,
-                candidates,
-                lowered,
-                splits,
-                joins,
-                refused_s,
-                refused_join,
-                refused_split,
-                refused_into_x));
+                candidates.load(),
+                lowered.load(),
+                splits.load(),
+                joins.load(),
+                refused_s.load(),
+                refused_join.load(),
+                refused_split.load(),
+                refused_into_x.load()));
 
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s) and rule (E over the
         // faces the collapse changes may not rise, a tie passes), shortest first; a -> b keeps b's
         // place, never removing a frozen a; S kept full (keeps_full()), the link condition and no
         // inversion (invariants()).
-        size_t length_collapses = 0, refused_full = 0;
+        std::atomic<size_t> length_collapses{0}, refused_full{0};
         {
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
             for (const Tuple& e : get_edges()) {
@@ -779,14 +871,16 @@ void TopoOffsetTriMesh::t_ops_loop()
                 if (l2 < m_params.collapsing_l2 * sr * sr) short_edges.push_back({l2, {{a, b}}});
             }
             std::sort(short_edges.begin(), short_edges.end());
-            for (const auto& [l2, ab] : short_edges) {
+            std::vector<std::array<size_t, 2>> list;
+            for (const auto& [l2, ab] : short_edges) list.push_back(ab);
+            run_each("t_length_collapse", list, [&](const size_t a0, const size_t b0) {
                 for (int dir = 0; dir < 2; ++dir) {
-                    const size_t a = ab[dir], b = ab[1 - dir];
+                    const size_t a = dir == 0 ? a0 : b0, b = dir == 0 ? b0 : a0;
                     if (!tuple_from_vertex(a).is_valid(*this) ||
                         !tuple_from_vertex(b).is_valid(*this))
-                        break;
+                        return false;
                     const auto e_opt = try_tuple_from_edge({{a, b}});
-                    if (!e_opt.has_value()) break;
+                    if (!e_opt.has_value()) return false;
                     if (frozen(a)) continue;
                     double before = 0., after = 0.;
                     bool bad = false;
@@ -812,17 +906,18 @@ void TopoOffsetTriMesh::t_ops_loop()
                     std::vector<Tuple> made;
                     if (collapse_edge(e, made)) {
                         ++length_collapses;
-                        break;
+                        return true;
                     }
                 }
-            }
+                return false;
+            });
         }
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
             fmt::format(
                 "{} collapses, {} refused for breaking S's fullness",
-                length_collapses,
-                refused_full));
+                length_collapses.load(),
+                refused_full.load()));
 
         if (repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
             length_collapses == 0) {
