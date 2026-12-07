@@ -997,6 +997,15 @@ TEST_CASE("volume-map-app-memory", "[volume_map]")
     CHECK(report.at("located") == 50);
     CHECK(report.at("regions_kept") == 50);
     CHECK(report.at("round_trip").at("max").get<double>() < 1e-12);
+    // certify and source_accuracy reach the map: finer than doubles hold, certify stores every
+    // point it maps with a further term; off, none.
+    const auto tailed = [&]() {
+        return components::tracking::tracking(j, meshes).second.at("stats").at("tailed");
+    };
+    j["source_accuracy"] = std::ldexp(1.0, -60);
+    CHECK(tailed().get<size_t>() > 0);
+    j["certify"] = false;
+    CHECK(tailed() == 0);
     // Without the meshes, every operation's map is built.
     const nlohmann::json built = components::tracking::tracking(base, {}).second;
     CHECK(built.at("stats").at("built") == 1);

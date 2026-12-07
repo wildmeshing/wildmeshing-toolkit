@@ -846,6 +846,36 @@ class Volume(unittest.TestCase):
             np.testing.assert_array_equal(a, b)
         self.assertEqual(none.stats["kept"], 0)
 
+    def test_certify_off(self):
+        # certify=False maps each point once, as given, and does not map it back: the same
+        # points, to within the accuracy certify checks, and none stored with a further term. A
+        # source_accuracy finer than doubles hold has certify store points with one (their low
+        # parts), which shows both options reach the map.
+        _, _, x = tet_points(self.rng, self.tets["history_input"], 1000)
+        diagonal = np.linalg.norm(x.max(axis=0) - x.min(axis=0))
+        fine = 2.0**-60
+        on = wm.VolumeTracking(self.surface, self.volume, source_accuracy=fine)
+        off = wm.VolumeTracking(self.surface, self.volume, certify=False, source_accuracy=fine)
+        xyz_on, region_on, lo_on = on.map_positions(x, with_lo=True)
+        xyz_off, region_off, lo_off = off.map_positions(x, with_lo=True)
+        np.testing.assert_array_equal(region_off, region_on)
+        np.testing.assert_allclose(xyz_off, xyz_on + lo_on, rtol=0, atol=2.0**-50 * diagonal)
+        self.assertGreater(on.stats["tailed"], 0)
+        self.assertTrue((lo_on != 0).any())
+        self.assertEqual(off.stats["tailed"], 0)
+        self.assertEqual(off.stats["uncertified"], 0)
+        np.testing.assert_array_equal(lo_off, 0)
+        # Back: with the further terms to about source_accuracy, below what doubles round to;
+        # without them to a rounding.
+        back, _, back_lo = on.map_positions(xyz_on, direction="to_input", regions=region_on,
+                                            xyz_lo=lo_on, with_lo=True)
+        np.testing.assert_allclose(back + back_lo, x, rtol=0, atol=2.0**-56 * diagonal)
+        back, _ = off.map_positions(xyz_off, direction="to_input", regions=region_off)
+        np.testing.assert_allclose(back, x, rtol=0, atol=1e-12)
+        for bad in [0.0, -1.0, np.nan, np.inf]:
+            with self.assertRaisesRegex(ValueError, "source_accuracy"):
+                wm.VolumeTracking(self.surface, self.volume, source_accuracy=bad)
+
     def test_load_files_as_bytes(self):
         # The file route's files load to the map the bytes and meshes of the same files build.
         with tempfile.TemporaryDirectory(prefix="wmtk_python_volume_files_") as d:

@@ -15,6 +15,7 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -136,13 +137,30 @@ void require_volume_pair(
     }
 }
 
-VolumeMapOptions volume_options(const int64_t cache_bytes)
+VolumeMapOptions
+volume_options(const int64_t cache_bytes, const bool certify, const double source_accuracy)
 {
     if (cache_bytes < 0) throw py::value_error("cache_bytes is not negative");
+    if (!(source_accuracy > 0) || !std::isfinite(source_accuracy)) {
+        throw py::value_error("source_accuracy is a positive number");
+    }
     VolumeMapOptions options;
     options.cache_bytes = size_t(cache_bytes);
+    options.certify = certify;
+    options.source_accuracy = source_accuracy;
     return options;
 }
+
+/// What VolumeTracking's constructors' options mean, for their docstrings.
+constexpr const char* kVolumeOptionsDoc =
+    " cache_bytes: about how many bytes of operation maps to keep for later calls, 0 for none. "
+    "certify (default True): each mapped point is mapped back and must return to the point it "
+    "started as, to within source_accuracy (default 2^-50) of the diagonal of the operations' "
+    "box; one that does not is mapped again more precisely, and stored with a further term "
+    "(what with_lo returns), until it does -- about twice the cost of mapping. False: each "
+    "point is mapped once, at the precision it is given at (its low part, if any), and not "
+    "checked: stats counts no tailed or uncertified points. source_accuracy only decides how "
+    "precisely points are stored, never where a point goes.";
 
 /**
  * @brief A map, built by `build` with the GIL released: building may take long, and logs through
@@ -1067,11 +1085,14 @@ void bind_tracking(py::module_& module)
                         const py::bytes& volume_history,
                         py::handle input_mesh,
                         py::handle output_mesh,
-                        const int64_t cache_bytes) {
+                        const int64_t cache_bytes,
+                        const bool certify,
+                        const double source_accuracy) {
                 const std::vector<uint8_t> surface = bytes_of(surface_history);
                 const std::vector<uint8_t> volume = bytes_of(volume_history);
                 require_volume_pair(surface, volume);
-                const VolumeMapOptions options = volume_options(cache_bytes);
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 const MeshData in = mesh_data(dictionary(input_mesh, "input_mesh"));
                 const MeshData out = mesh_data(dictionary(output_mesh, "output_mesh"));
                 return built<VolumeTracking>([&] {
@@ -1088,17 +1109,24 @@ void bind_tracking(py::module_& module)
             "input_mesh"_a,
             "output_mesh"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the bytes of both histories and the two meshes, as wm.read_mesh "
-            "and the memory calls return them. cache_bytes: about how many bytes of operation "
-            "maps to keep for later calls, 0 for none.")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the bytes of both histories and the two meshes, as "
+                 "wm.read_mesh and the memory calls return them.") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def(
             py::init([](const py::bytes& surface_history,
                         const py::bytes& volume_history,
-                        const int64_t cache_bytes) {
+                        const int64_t cache_bytes,
+                        const bool certify,
+                        const double source_accuracy) {
                 const std::vector<uint8_t> surface = bytes_of(surface_history);
                 const std::vector<uint8_t> volume = bytes_of(volume_history);
                 require_volume_pair(surface, volume);
-                const VolumeMapOptions options = volume_options(cache_bytes);
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 return built<VolumeTracking>([&] {
                     return std::make_unique<VolumeTracking>(
                         history::SurfaceHistory::from_bytes(surface),
@@ -1109,16 +1137,25 @@ void bind_tracking(py::module_& module)
             "surface_history"_a,
             "volume_history"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the bytes of both histories alone, without the meshes: it maps "
-            "positions (map_positions) and surfaces (surfaces_to_output, surfaces_to_input) only.")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the bytes of both histories alone, without the "
+                 "meshes: it maps positions (map_positions) and surfaces "
+                 "(surfaces_to_output, surfaces_to_input) only.") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def_static(
             "load",
             [](const std::filesystem::path& surface_history,
                const std::filesystem::path& volume_history,
                const std::filesystem::path& input_mesh,
                const std::filesystem::path& output_mesh,
-               const int64_t cache_bytes) {
-                const VolumeMapOptions options = volume_options(cache_bytes);
+               const int64_t cache_bytes,
+               const bool certify,
+               const double source_accuracy) {
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 require_volume_pair(
                     history::read_history(surface_history),
                     history::read_history(volume_history));
@@ -1136,9 +1173,14 @@ void bind_tracking(py::module_& module)
             "input_mesh"_a,
             "output_mesh"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the files the file route writes: the two histories and the two "
-            "meshes (<output>_history_input.msh, and simwild's <output>.msh or tetwild's "
-            "<output>_history_output.msh).")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the files the file route writes: the two histories "
+                 "and the two meshes (<output>_history_input.msh, and simwild's "
+                 "<output>.msh or tetwild's <output>_history_output.msh).") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def(
             "to_output",
             [](const VolumeTracking& t,
