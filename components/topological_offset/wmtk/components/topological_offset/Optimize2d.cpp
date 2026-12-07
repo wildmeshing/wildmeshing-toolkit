@@ -124,13 +124,13 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
         return false;
     }
     // EXPERIMENTAL_t_ops_loop: tracked iff the two faces carry different tag sets, read from the
-    // faces as they are (the band's output tags included); an edge of the domain wall, with one
+    // faces as they are with S's tags as one (t_ops_tags()); an edge of the domain wall, with one
     // face, is not tracked.
     if (m_t_ops) {
         const std::optional<Tuple> other = t.switch_face(*this);
         if (!other) return false;
-        const CellTag& t1 = m_face_attribute[t.fid(*this)].tags;
-        const CellTag& t2 = m_face_attribute[other->fid(*this)].tags;
+        const CellTag t1 = t_ops_tags(t.fid(*this));
+        const CellTag t2 = t_ops_tags(other->fid(*this));
         if (m_t_ops_entity == -2) return false; // the mesh alone (t_ops_loop())
         if (m_t_ops_entity >= 0) return t1.count(m_t_ops_entity) != t2.count(m_t_ops_entity);
         return t1 != t2;
@@ -144,6 +144,16 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     // Spelled out rather than delegating to is_edge_on_surface(vids) so the tuple lookup the
     // guard above already paid for is reused.
     return m_edge_attribute[eid].m_is_surface_fs;
+}
+
+CellTag TopoOffsetTriMesh::t_ops_tags(const size_t fid) const
+{
+    CellTag t;
+    for (const int64_t id : m_face_attribute[fid].tags) {
+        if (!m_t_ops_S_tags.count(id)) t.insert(id);
+    }
+    if (m_face_extra[fid].label != 0) t.insert(m_t_ops_S_id);
+    return t;
 }
 
 bool TopoOffsetTriMesh::vertex_is_on_surface(const size_t vid) const

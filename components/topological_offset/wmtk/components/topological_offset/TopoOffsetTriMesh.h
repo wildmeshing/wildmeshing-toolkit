@@ -3310,25 +3310,29 @@ public:
     //// overriden splits/invariants
 
     /**
-     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.2 (2026-12-06), in place
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.3 (2026-12-06), in place
      * of construct_offset(), label_growth() and optimize_offset(). S is the input region (face
      * label 1, frozen) and the band (label 2). E = main's per-face energy: w area (AMIPS / s)^3 over
      * every face (cell_energy()) plus J_t / delta over the band faces. Rounds of
-     *   t_split:  repair S (the simplicial embedding of S: S full); main's length splits; then for
-     *             every edge (u, x) with u on S and x off it the best t on [0, 1) of E over the
-     *             faces its split changes, the other edges' t held (sweeps until no t moves): t > 0
-     *             a split at the midpoint, after which the band takes every face off A whose
-     *             corners are all on S or new split points (the march's rule);
-     *   t_collapse: along an edge (a, b) with an end on the front, a slides to a + t (b - a), t
-     *             the best on [0, 1] of E over a's ring; t = 1 is the collapse a -> b (the join)
-     *             if the link condition allows it (else the best inner t); then main's length
-     *             collapses (E may not rise); never moving or removing a vertex of A, of a
-     *             boundary between different region tags, or of the domain wall;
-     * until a round changes nothing or max_rounds. The link condition is main's
-     * substructure_link_condition() with the tracked edges read from the tags (edge_is_on_surface()
-     * under m_t_ops); where EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at
-     * the collapse's two ends, it is run once per tag with that tag's boundary alone tracked. The
-     * band adds its output tags to a face's tags; nothing is overwritten. 2D, one Out entry.
+     *   repair:   the simplicial embedding of S (S full);
+     *   splits:   main's length splits; then, one edge at a time, each edge (u, x) with u on S and
+     *             x off it: E decides between t = 1/2 (split at the midpoint w, the band takes each
+     *             face (u, f, w) with (u, f) on the front) and t = 1 (x joins whole: the band takes
+     *             each face (x, a, b) of x with (a, b) on the front), the lower if below E now. A
+     *             split stands only if the link condition allows the collapse w -> u (which would
+     *             undo it); x joins whole by that split on each edge from x to S, then the
+     *             collapses of the split points into x where the link condition allows them,
+     *             all or nothing. Joins pass after pass until a pass makes none, then one pass
+     *             with the splits;
+     *   collapses: main's length collapses (E may not rise), never removing a vertex of A, of a
+     *             boundary between different region tags, or of the domain wall, and only where
+     *             S stays full at the kept vertex;
+     * until a round changes nothing or max_rounds. No vertex moves (no smoothing), no swaps. The
+     * link condition is main's substructure_link_condition() with the tracked edges read from the
+     * tags (edge_is_on_surface() under m_t_ops); where EXPERIMENTAL_t_ops_allow_contact lists
+     * every pair of tags bounding at the collapse's two ends, it is run once per tag with that
+     * tag's boundary alone tracked. The band adds its output tags to a face's tags; nothing is
+     * overwritten. 2D, one Out entry.
      */
     void t_ops_loop();
     /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
@@ -3338,6 +3342,19 @@ public:
     /// this tag (one tag's boundary alone); -2: no edge (the mesh alone); -1: every boundary. For
     /// EXPERIMENTAL_t_ops_allow_contact's per-tag checks.
     int64_t m_t_ops_entity = -1;
+    /// Under m_t_ops (v0.3, 12-06): S's tags, A's own (carried by no face off A at the start) and
+    /// the band's output tags, which tracking reads as one tag, m_t_ops_S_id (the band's first
+    /// output tag), on every face of S: the invariant is S's topology, and the boundary between
+    /// A and the band, inside S, is not tracked. See t_ops_tags().
+    CellTag m_t_ops_S_tags;
+    int64_t m_t_ops_S_id = -1;
+    /// Set by t_ops_loop() inside a whole join: invariants() lets a flat or inverted face pass.
+    /// The join's splits and collapses give back every face it started with (each split point
+    /// goes into x or back into its s), so a face flat in between is never left.
+    bool m_t_ops_join = false;
+    /// Under m_t_ops: face fid's tags as tracking reads them, S's tags replaced by m_t_ops_S_id
+    /// on a face of S (label != 0).
+    CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
     /// - `from`), exactly; the split writes the new vertex's id to new_vertex.
     struct TSplitPlacement

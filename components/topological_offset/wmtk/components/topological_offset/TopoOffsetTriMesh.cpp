@@ -2605,6 +2605,8 @@ bool TopoOffsetTriMesh::invariants(const std::vector<Tuple>& tris)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat face is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TriOptimizerMesh::smooth_after()).
+    // Inside a whole join of EXPERIMENTAL_t_ops_loop every face passes (see m_t_ops_join).
+    if (m_t_ops_join) return true;
     for (const Tuple& t : tris) {
         if (is_inverted(oriented_tri_vids(t))) return false;
     }
