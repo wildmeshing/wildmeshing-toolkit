@@ -585,6 +585,7 @@ void map_volume_surfaces(
         {"ops_failed", st.ops_failed},
         {"inconsistent_vertices", st.inconsistent_vertices},
         {"inserted_on_edges", st.inserted_on_edges},
+        {"edge_cells", st.edge_cells},
         {"tailed", st.tailed},
         {"degenerate_in_doubles", st.degenerate_in_doubles},
         {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},

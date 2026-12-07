@@ -72,8 +72,10 @@ struct VolumeSurfaceStats
     /// one function).
     size_t ops_failed = 0, inconsistent_vertices = 0;
     /// Vertices put into an edge of a polygon that did not have them (a neighbour's cut), so no
-    /// polygon has a corner inside another's edge.
-    size_t inserted_on_edges = 0;
+    /// polygon has a corner inside another's edge; and the grid cells searched for the vertices
+    /// that may be inside the edges, over all operations (a cost: about the length of the edges
+    /// in the operations' box, over the grid's cell).
+    size_t inserted_on_edges = 0, edge_cells = 0;
     /// Output vertices stored with further terms.
     size_t tailed = 0;
     /// Output triangles with zero area (or repeated corners) in doubles alone (without their

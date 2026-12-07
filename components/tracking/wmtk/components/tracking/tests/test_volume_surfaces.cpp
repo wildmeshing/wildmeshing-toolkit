@@ -512,6 +512,69 @@ TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]" +
     }
 }
 
+TEST_CASE("volume-surfaces-far-and-large-polygon-costs", "[volume_surfaces]")
+{
+    // What a polygon costs depends on where it meets the operations, not on how far it reaches:
+    // a triangle across the mesh with one corner far off searches about as many grid cells for
+    // vertices inside its edges as one with that corner near; and a large triangle whose box
+    // holds the mesh but whose plane misses it builds no operation's map.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 40);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const auto triangle =
+        [](const Eigen::Vector3d& a, const Eigen::Vector3d& b, const Eigen::Vector3d& c) {
+            VolumeSurfaceMesh m;
+            m.vertices.resize(3);
+            m.vertices[0].position = a;
+            m.vertices[1].position = b;
+            m.vertices[2].position = c;
+            m.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+            return m;
+        };
+    {
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        std::vector<size_t> cells;
+        for (const double far : {1e2, 1e8, 1e14, 1e300}) {
+            CAPTURE(far);
+            VolumeSurfaceStats st;
+            map.surfaces_to_output(
+                triangle({0.25, 0.5, 1.25}, {2.75, 0.5, 1.375}, {far, far, 1.25}),
+                &st,
+                true);
+            CHECK(st.ops_touched > 0);
+            CHECK(st.edge_cells > 0);
+            cells.push_back(st.edge_cells);
+        }
+        // (the corner at 1e300 puts every operation's box in the triangle's, and the triangle is
+        // cut into more pieces; a pad as wide as the far corner's roundings had every step of
+        // every edge search the whole grid: 228 cells at 1e14 and 454 at 1e300 here)
+        CAPTURE(cells);
+        for (const size_t c : cells) CHECK(c <= 3 * cells[0]);
+    }
+    {
+        // the plane x + y + z = 20 misses [0, 3]^3; the triangle's box holds it
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(
+            triangle({60, -20, -20}, {-20, 60, -20}, {-20, -20, 60}),
+            &st,
+            true);
+        CHECK(st.ops_touched == 0);
+        CHECK(out.triangles.size() == 1);
+        CHECK(map.stats().built == 0);
+        // the same box, the plane x + y + z = 4.5 through the mesh: the operations it meets are
+        // built and map it
+        VolumeSurfaceStats sm;
+        map.surfaces_to_output(
+            triangle({44.5, -20, -20}, {-20, 44.5, -20}, {-20, -20, 44.5}),
+            &sm,
+            true);
+        CHECK(sm.ops_touched > 0);
+        CHECK(map.stats().built > 0);
+    }
+}
+
 TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
 {
     // 1. Rational throws std::runtime_error on NaN/inf and division by zero instead of SIGFPE.

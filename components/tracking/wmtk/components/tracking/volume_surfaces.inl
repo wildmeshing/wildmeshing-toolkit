@@ -2948,11 +2948,62 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             for (const Vid v : T1[q]) c.push_back(PieceVertex{0, QBary{}, geo.Xq[s1][v]});
             tbox[q] = box_of(c);
         }
+        // A polygon whose box meets a tet's may still be nowhere near the tet: a large polygon
+        // across the mesh has the whole mesh in its box. The polygon is in the convex hull of
+        // its corners, the tet in its box (its corners' roundings, a rounding more), and the two
+        // are apart where their projections onto some direction are -- the polygon's normal, in
+        // doubles, here; any direction would do -- by more than the roundings of the corners
+        // and of the projections. An operation no polygon may meet so is skipped before its map
+        // is built.
+        const auto hull_apart = [&](const Poly& P,
+                                    const std::pair<Eigen::Vector3d, Eigen::Vector3d>& b,
+                                    Eigen::Vector3d& n,
+                                    bool& n_done) {
+            if (!n_done) {
+                n_done = true;
+                n.setZero();
+                const Eigen::Vector3d& o = pos_d[P.v[0]];
+                for (size_t i = 1; i + 1 < P.v.size(); ++i) {
+                    n += (pos_d[P.v[i]] - o).cross(pos_d[P.v[i + 1]] - o);
+                }
+                const double nm = n.cwiseAbs().maxCoeff();
+                if (std::isfinite(nm) && nm > 0) {
+                    n /= nm;
+                } else {
+                    n.setZero();
+                }
+            }
+            const double n1 = n.cwiseAbs().sum();
+            if (!(n1 > 0)) return false;
+            double plo = std::numeric_limits<double>::infinity(), phi = -plo, M = 0;
+            for (const uint32_t v : P.v) {
+                const Eigen::Vector3d& x = pos_d[v];
+                const double s = n.dot(x);
+                plo = std::min(plo, s);
+                phi = std::max(phi, s);
+                M = std::max(M, x.cwiseAbs().maxCoeff());
+            }
+            double blo = 0, bhi = 0;
+            for (int d = 0; d < 3; ++d) {
+                blo += n[d] * (n[d] >= 0 ? b.first[d] : b.second[d]);
+                bhi += n[d] * (n[d] >= 0 ? b.second[d] : b.first[d]);
+            }
+            M = std::max({M, b.first.cwiseAbs().maxCoeff(), b.second.cwiseAbs().maxCoeff()});
+            const double err = 16.0 * std::numeric_limits<double>::epsilon() * n1 * M + 1e-300;
+            if (!std::isfinite(err) || !std::isfinite(plo) || !std::isfinite(phi) ||
+                !std::isfinite(blo) || !std::isfinite(bhi)) {
+                return false;
+            }
+            return phi < blo - err || bhi < plo - err;
+        };
         bool any_box = false;
         for (const uint32_t pid : cand) {
-            const std::pair<Eigen::Vector3d, Eigen::Vector3d> pbox{polys[pid].lo, polys[pid].hi};
+            const Poly& P = polys[pid];
+            const std::pair<Eigen::Vector3d, Eigen::Vector3d> pbox{P.lo, P.hi};
+            Eigen::Vector3d n;
+            bool n_done = false;
             for (size_t q = 0; q < T1.size(); ++q) {
-                if (boxes_meet(pbox, tbox[q])) {
+                if (boxes_meet(pbox, tbox[q]) && !hull_apart(P, tbox[q], n, n_done)) {
                     any_box = true;
                     break;
                 }
@@ -4533,18 +4584,35 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         (ehi.array() > ops_hi.array()).any()) {
                         outside_edge_boxes.emplace_back(elo, ehi);
                     }
-                    // Clip segment [da, db] to the padded operations' box before stepping so a
-                    // polygon with a far vertex never overflows int64 or floods edge_cells.
+                    // The grid's cells: only a vertex in the operations' box is found through
+                    // them (one outside it, of a polygon outside it, through the edge's box
+                    // above), so the edge is clipped to that box and stepped from its nearer end,
+                    // padded by the roundings there, not by those of a far end. A vertex in the
+                    // box on the exact edge is within ce of the doubles' segment: its own
+                    // rounding, the corners' -- the far one's taken along the segment no further
+                    // than the vertex is from the near one, so a relative 2^-52 of where the
+                    // vertex is -- and those of clipping and stepping, all a few units in the last
+                    // place of the near end and the box. Both ends far (a segment across the box
+                    // from far off on both sides) and the pad is as wide as the uncertainty of
+                    // where the segment is.
+                    const bool a_near = da.cwiseAbs().maxCoeff() <= db.cwiseAbs().maxCoeff();
+                    const Eigen::Vector3d& dn = a_near ? da : db;
+                    const Eigen::Vector3d dnf = a_near ? dab : Eigen::Vector3d(-dab);
+                    const double Mn = std::max(
+                        {dn.cwiseAbs().maxCoeff(),
+                         ops_lo.cwiseAbs().maxCoeff(),
+                         ops_hi.cwiseAbs().maxCoeff()});
+                    const double ce = 64.0 * eps * Mn + 1e-280;
                     double t_min = 0.0, t_max = 1.0;
-                    bool seg_in_box = true;
+                    bool seg_in_box = std::isfinite(ce);
                     for (int dim = 0; dim < 3 && seg_in_box; ++dim) {
-                        const double lo_d = ops_lo[dim] - ep[dim], hi_d = ops_hi[dim] + ep[dim];
-                        const double d_dim = dab[dim];
+                        const double lo_d = ops_lo[dim] - ce, hi_d = ops_hi[dim] + ce;
+                        const double d_dim = dnf[dim];
                         if (d_dim == 0.0) {
-                            if (da[dim] < lo_d || da[dim] > hi_d) seg_in_box = false;
+                            if (dn[dim] < lo_d || dn[dim] > hi_d) seg_in_box = false;
                         } else {
-                            double t0_d = (lo_d - da[dim]) / d_dim;
-                            double t1_d = (hi_d - da[dim]) / d_dim;
+                            double t0_d = (lo_d - dn[dim]) / d_dim;
+                            double t1_d = (hi_d - dn[dim]) / d_dim;
                             if (t0_d > t1_d) std::swap(t0_d, t1_d);
                             if (std::isfinite(t0_d)) t_min = std::max(t_min, t0_d);
                             if (std::isfinite(t1_d)) t_max = std::min(t_max, t1_d);
@@ -4552,9 +4620,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         }
                     }
                     if (!seg_in_box) continue;
-                    const Eigen::Vector3d ca = da + t_min * dab;
-                    const Eigen::Vector3d cb = da + t_max * dab;
+                    const Eigen::Vector3d ca = dn + t_min * dnf;
+                    const Eigen::Vector3d cb = dn + t_max * dnf;
                     const Eigen::Vector3d cab = cb - ca;
+                    const Eigen::Vector3d sp =
+                        grid_pad(ca).cwiseMax(grid_pad(cb)) + Eigen::Vector3d::Constant(ce);
                     const double steps_d = std::ceil(cab.cwiseAbs().maxCoeff() / h);
                     const int64_t nsteps = (!std::isfinite(steps_d) || steps_d >= 1024.0)
                                                ? 1024
@@ -4564,8 +4634,8 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         const double t1 = double(s + 1) / double(nsteps);
                         const Eigen::Vector3d p0 = ca + t0 * cab;
                         const Eigen::Vector3d p1 = ca + t1 * cab;
-                        auto ka = key(p0.cwiseMin(p1) - ep);
-                        auto kb = key(p0.cwiseMax(p1) + ep);
+                        auto ka = key(p0.cwiseMin(p1) - sp);
+                        auto kb = key(p0.cwiseMax(p1) + sp);
                         for (int d = 0; d < 3; ++d) {
                             ka[d] = std::max(ka[d], k_lo[d]);
                             kb[d] = std::min(kb[d], k_hi[d]);
@@ -4588,6 +4658,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 for (const uint32_t v : polys[id].v) cand_v.insert(R(v));
                 if (only_rounded && holds_rounded(polys[id].v)) mark_edge_cells(polys[id].v, true);
             }
+            st.edge_cells += edge_cells.size();
             if (!edge_cells.empty()) {
                 next_stamp();
                 const auto collect_poly_verts = [&](const uint32_t id) {
