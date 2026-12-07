@@ -1129,3 +1129,94 @@ TEST_CASE("surface-map-point-on-a-split-edge-sums-to-one", "[tracking][surfaces]
         CHECK((back[0].bary - b).norm() < 1e-12);
     }
 }
+
+TEST_CASE("surface-map-triple-junction-collapse-continuity", "[tracking][surfaces]")
+{
+    // Three sheets meet along three seam curves at a triple junction (vertex 0), which collapses
+    // along one seam curve into a regular curve vertex (vertex 1, continuing to vertex 2). Sheet 1
+    // does not contain edge (0, 1) and maps 0 -> 1; sheets 2 and 3 contain (0, 1) and must also
+    // map 0 -> 1 (sliding 1 onto (1, 2) at the same canonical ratio) so the shared seams (0, 3),
+    // (0, 4), and (0, 1)-(1, 2) remain continuous across all three sheets.
+    history::SurfaceHistory h;
+    h.vertices = {
+        {0, 0, 0}, // 0: triple junction (removed)
+        {1, 0, 0}, // 1: regular curve vertex on seam 23 (kept)
+        {2, 0, 0}, // 2: next curve vertex on seam 23 (slide_other)
+        {0, 1, 0}, // 3: on seam 12
+        {0, 0, 1}, // 4: on seam 13
+        {0, 1, 1}, // 5: sheet 1 corner
+        {1, 1, 0}, // 6: sheet 2 corner above 1
+        {2, 1, 0}, // 7: sheet 2 corner above 2
+        {1, 0, 1}, // 8: sheet 3 corner above 1
+        {2, 0, 1}, // 9: sheet 3 corner above 2
+    };
+    h.vertex_alive.assign(h.vertices.size(), 1);
+    h.faces = {
+        // Sheet 1 (x = 0): touches seams (0, 3) and (0, 4), not (0, 1)
+        {{0, 3, 4}}, // 0
+        {{3, 5, 4}}, // 1
+        // Sheet 2 (z = 0): touches seams (0, 3) and (0, 1)-(1, 2)
+        {{0, 1, 3}}, // 2
+        {{1, 6, 3}}, // 3
+        {{1, 2, 6}}, // 4
+        {{2, 7, 6}}, // 5
+        // Sheet 3 (y = 0): touches seams (0, 4) and (0, 1)-(1, 2)
+        {{0, 4, 1}}, // 6
+        {{1, 4, 8}}, // 7
+        {{1, 8, 2}}, // 8
+        {{2, 8, 9}}, // 9
+    };
+    h.face_alive.assign(h.faces.size(), 1);
+    h.features = {{{0, 3}}, {{0, 4}}, {{0, 1}}, {{1, 2}}};
+    h.edits.push_back({history::EditKind::collapse_edge, {0, 1}, {}, {}});
+
+    for (const auto patch :
+         {tracking::CollapsePatch::removed_star, tracking::CollapsePatch::both_stars}) {
+        const SurfaceMap map(h, {{}, {}, patch});
+        CHECK(map.build_warnings().total() == 0);
+        // Sample points along all three seams from both incident sheets and verify exact 3D match.
+        for (const double s : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+            // Seam (0, 3): face 0 = (0, 3, 4) vs face 2 = (0, 1, 3)
+            const auto out12 = map.to_output(
+                {{0, Eigen::Vector3d(1.0 - s, s, 0.0)}, {2, Eigen::Vector3d(1.0 - s, 0.0, s)}});
+            const Eigen::Vector3d p1 =
+                position(out12[0], map.output_vertices(), map.output_faces());
+            const Eigen::Vector3d p2 =
+                position(out12[1], map.output_vertices(), map.output_faces());
+            CHECK((p1 - p2).norm() < 1e-13);
+
+            // Seam (0, 4): face 0 = (0, 3, 4) vs face 6 = (0, 4, 1)
+            const auto out13 = map.to_output(
+                {{0, Eigen::Vector3d(1.0 - s, 0.0, s)}, {6, Eigen::Vector3d(1.0 - s, s, 0.0)}});
+            const Eigen::Vector3d q1 =
+                position(out13[0], map.output_vertices(), map.output_faces());
+            const Eigen::Vector3d q3 =
+                position(out13[1], map.output_vertices(), map.output_faces());
+            CHECK((q1 - q3).norm() < 1e-13);
+
+            // Seam (0, 1): face 2 = (0, 1, 3) vs face 6 = (0, 4, 1)
+            const auto out23 = map.to_output(
+                {{2, Eigen::Vector3d(1.0 - s, s, 0.0)}, {6, Eigen::Vector3d(1.0 - s, 0.0, s)}});
+            const Eigen::Vector3d r2 =
+                position(out23[0], map.output_vertices(), map.output_faces());
+            const Eigen::Vector3d r3 =
+                position(out23[1], map.output_vertices(), map.output_faces());
+            CHECK((r2 - r3).norm() < 1e-13);
+
+            // Seam (1, 2): face 4 = (1, 2, 6) vs face 8 = (1, 8, 2)
+            const auto out23b = map.to_output(
+                {{4, Eigen::Vector3d(1.0 - s, s, 0.0)}, {8, Eigen::Vector3d(1.0 - s, 0.0, s)}});
+            const Eigen::Vector3d u2 =
+                position(out23b[0], map.output_vertices(), map.output_faces());
+            const Eigen::Vector3d u3 =
+                position(out23b[1], map.output_vertices(), map.output_faces());
+            CHECK((u2 - u3).norm() < 1e-13);
+        }
+        size_t warnings = 0;
+        CHECK(round_trip(map, sample(map.input_face_alive(), 10, 11), true, warnings) < kRoundTrip);
+        CHECK(warnings == 0);
+        CHECK(
+            round_trip(map, sample(map.output_face_alive(), 10, 12), false, warnings) < kRoundTrip);
+        CHECK(warnings == 0);
+    }
+}
