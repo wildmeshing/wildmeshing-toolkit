@@ -1027,6 +1027,7 @@ class Volume(unittest.TestCase):
         self.assertEqual(tail_out.shape[0], len(V_out))
         self.assertEqual(tail_out.shape[2], 3)
         self.assertEqual(st["ops_failed"], 0)
+        self.assertEqual(st["skipped_flat_ops"], 0)
         self.assertEqual(st["inconsistent_vertices"], 0)
         self.assertEqual(st["stage0_unresolved"], 0)
         self.assertLessEqual(st["stage0_exact"], st["stage0_checked"])

@@ -71,6 +71,10 @@ struct VolumeSurfaceStats
     /// they were; and vertices two pieces of one operation placed apart (none, for a map that is
     /// one function).
     size_t ops_failed = 0, inconsistent_vertices = 0;
+    /// Operations a polygon met whose tets are flat or turned over at the positions the history
+    /// stores -- roundings of the application's: doubles in a file of version 2, double-doubles
+    /// in one of version 3 -- left out: the polygons go through them unmapped.
+    size_t skipped_flat_ops = 0;
     /// Vertices put into an edge of a polygon that did not have them (a neighbour's cut), so no
     /// polygon has a corner inside another's edge; and the grid cells searched for the vertices
     /// that may be inside the edges, over all operations (a cost: about the length of the edges
@@ -108,9 +112,9 @@ struct VolumeSurfaceStats
     /// strict mode).
     size_t warnings() const
     {
-        return ops_failed + inconsistent_vertices + stage0_unresolved + emission_stage1_unresolved +
-               emission_stage2_unresolved + weld_dropped_triangles + triangulate_degenerate +
-               triangulate_fan_fallback;
+        return ops_failed + skipped_flat_ops + inconsistent_vertices + stage0_unresolved +
+               emission_stage1_unresolved + emission_stage2_unresolved + weld_dropped_triangles +
+               triangulate_degenerate + triangulate_fan_fallback;
     }
 };
 
@@ -250,10 +254,11 @@ public:
     /// have zero-area triangles or coincident vertices where slivers are thinner than 1 ULP
     /// (`VolumeSurfaceStats::degenerate_in_doubles`, `duplicate_vertices_in_doubles`). An
     /// operation whose map failed to build leaves its polygons where they are
-    /// (`VolumeSurfaceStats::ops_failed`). Any non-zero warning counter logs a warning, and
-    /// throws `std::runtime_error` when `strict` is true. `num_threads`: the tasks the checks of
-    /// the output vertices' further terms run on (0 or 1: the calling thread alone); the output
-    /// is the same for any number.
+    /// (`VolumeSurfaceStats::ops_failed`), and so does one whose tets are flat or turned over at
+    /// the positions an older history stores (`skipped_flat_ops`). Any non-zero warning counter
+    /// logs a warning, and throws `std::runtime_error` when `strict` is true. `num_threads`: the
+    /// tasks the checks of the output vertices' further terms run on (0 or 1: the calling thread
+    /// alone); the output is the same for any number.
     VolumeSurfaceMesh surfaces_to_output(
         const VolumeSurfaceMesh& s,
         VolumeSurfaceStats* stats = nullptr,

@@ -766,4 +766,24 @@ TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
         CHECK(out.triangles.size() > 0);
         CHECK_THROWS_AS(bad_map.surfaces_to_output(in, nullptr, true), std::runtime_error);
     }
+
+    // 7. An operation whose tets are flat at the positions of a history without exact ones is
+    // left out, and counted apart from the maps that failed; strict mode throws on it too.
+    {
+        history::VolumeHistory vh = sc.volume_history();
+        REQUIRE(!vh.edits.empty());
+        for (auto& e : vh.edits) {
+            REQUIRE(!e.has_exact());
+            if (!e.tets.empty()) e.positions[e.tets[0][3]] = e.positions[e.tets[0][0]];
+        }
+        const VolumeMap flat_map(sc.surface_history(), vh, judge_options());
+        const auto in = planes_in_box({{2, 1.0}, {0, 1.5}, {1, 1.5}}, 0, 3, false);
+        VolumeSurfaceStats st;
+        const auto out = flat_map.surfaces_to_output(in, &st, false);
+        CHECK(st.skipped_flat_ops > 0);
+        CHECK(st.ops_failed == 0);
+        CHECK(st.warnings() >= st.skipped_flat_ops);
+        CHECK(out.triangles.size() > 0);
+        CHECK_THROWS_AS(flat_map.surfaces_to_output(in, nullptr, true), std::runtime_error);
+    }
 }

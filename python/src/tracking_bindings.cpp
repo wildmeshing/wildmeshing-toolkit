@@ -827,6 +827,7 @@ py::tuple volume_surfaces(
             {"ops_touched", st.ops_touched},
             {"pieces_mapped", st.pieces_mapped},
             {"ops_failed", st.ops_failed},
+            {"skipped_flat_ops", st.skipped_flat_ops},
             {"inconsistent_vertices", st.inconsistent_vertices},
             {"inserted_on_edges", st.inserted_on_edges},
             {"edge_cells", st.edge_cells},

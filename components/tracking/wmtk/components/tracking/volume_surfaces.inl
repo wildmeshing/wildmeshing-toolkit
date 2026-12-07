@@ -3015,7 +3015,10 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         }
         if (!any_box) continue;
         if (geo.overlap(s1, T1) || geo.overlap(s2, T2)) {
-            ++st.ops_failed;
+            // tets flat or turned over at the positions the history stores (roundings of the
+            // application's, in an older file: doubles in version 2, double-doubles in 3): no
+            // map to cut by, and the polygons are left where they are
+            ++st.skipped_flat_ops;
             continue;
         }
 
@@ -7249,6 +7252,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         std::ostringstream oss;
         oss << "VolumeMap::map_surfaces: " << st.warnings()
             << " warning(s) (ops_failed=" << st.ops_failed
+            << ", skipped_flat_ops=" << st.skipped_flat_ops
             << ", inconsistent_vertices=" << st.inconsistent_vertices
             << ", stage0_unresolved=" << st.stage0_unresolved
             << ", emission_stage1_unresolved=" << st.emission_stage1_unresolved
@@ -7256,6 +7260,12 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             << ", weld_dropped_triangles=" << st.weld_dropped_triangles
             << ", triangulate_degenerate=" << st.triangulate_degenerate
             << ", triangulate_fan_fallback=" << st.triangulate_fan_fallback << ")";
+        if (st.skipped_flat_ops > 0) {
+            oss << "; " << st.skipped_flat_ops
+                << " operation(s) skipped, their tets flat or turned over at the positions the "
+                   "history stores (an older history, without exact positions): the surfaces "
+                   "go through them unmapped";
+        }
         if (strict) log_and_throw_error("{}", oss.str());
         logger().warn("{}", oss.str());
     }

@@ -584,6 +584,7 @@ void map_volume_surfaces(
         {"ops_touched", st.ops_touched},
         {"pieces_mapped", st.pieces_mapped},
         {"ops_failed", st.ops_failed},
+        {"skipped_flat_ops", st.skipped_flat_ops},
         {"inconsistent_vertices", st.inconsistent_vertices},
         {"inserted_on_edges", st.inserted_on_edges},
         {"edge_cells", st.edge_cells},
@@ -606,13 +607,15 @@ void map_volume_surfaces(
     log_stats(map);
     logger().info(
         "surfaces: {} triangles in, {} out ({} polygons, {} with more than three corners), {} "
-        "operations touched, {} failed, {} vertices placed apart, in {:.3}s; written to {}",
+        "operations touched, {} failed, {} skipped (flat at the history's positions), {} "
+        "vertices placed apart, in {:.3}s; written to {}",
         st.triangles_in,
         st.triangles_out,
         st.polygons_out,
         st.polygons_out_large,
         st.ops_touched,
         st.ops_failed,
+        st.skipped_flat_ops,
         st.inconsistent_vertices,
         st.seconds,
         output_points);
