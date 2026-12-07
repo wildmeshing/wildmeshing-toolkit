@@ -60,6 +60,17 @@ void TopoOffsetTriMesh::t_ops_loop()
         }
         logger().info("\t[t_ops] S's tags, tracked as one: {}", names);
     }
+    // The front tracked as main tracks it (12-07): after each change of a face's label or tags,
+    // main's rule over the face's closure (refresh_edge_after_relabel(),
+    // refresh_vertex_after_relabel(), label_cleanup()'s): a front edge takes the offset class, an
+    // offset edge no longer on the front is released, a region edge keeps its class. Tracked, not
+    // held: the loop holds no offset edge to an envelope (containment_for() outside a remesh
+    // pass). Exact after each change: an edge whose front status changes has a face whose label
+    // changed, refreshed after that change.
+    const auto track_face = [&](const size_t fid) {
+        for (int j = 0; j < 3; ++j) refresh_edge_after_relabel(tuple_from_edge(fid, size_t(j)));
+        for (const size_t v : oriented_tri_vids(fid)) refresh_vertex_after_relabel(v);
+    };
     const auto add_band = [&](const size_t fid) {
         m_face_extra[fid].label = 2;
         CellTag t = m_face_attribute[fid].tags;
@@ -70,6 +81,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             t.insert(0);
         }
         m_face_attribute[fid].tags = t;
+        track_face(fid);
     };
 
     const auto P = [&](const size_t v) -> const Vector2d& { return m_vertex_attribute[v].m_posf; };
@@ -179,7 +191,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             t.erase(0);
             return t;
         };
-        size_t tracked = 0, untracked = 0, sides = 0;
+        size_t tracked = 0, untracked = 0, sides = 0, front_untracked = 0, offset_off_front = 0;
         for (const Tuple& f : get_faces()) {
             const size_t fid = f.fid(*this);
             for (int j = 0; j < 3; ++j) {
@@ -190,6 +202,9 @@ void TopoOffsetTriMesh::t_ops_loop()
                 const bool stored = edge_is_region(eid);
                 if (stored && !region) ++tracked;
                 if (region && !stored) ++untracked;
+                const bool front = !region && edge_is_offset_surface_live(e);
+                if (front && !edge_is_offset(eid)) ++front_untracked;
+                if (!front && edge_is_offset(eid)) ++offset_off_front;
                 if (o &&
                     (m_edge_attribute[o->eid(*this)].m_is_surface_fs !=
                          m_edge_attribute[eid].m_is_surface_fs ||
@@ -199,10 +214,12 @@ void TopoOffsetTriMesh::t_ops_loop()
         }
         return fmt::format(
             "stored tracking, mismatches: tracked off a region boundary {}, region boundary "
-            "untracked {}, two sides differ {}",
+            "untracked {}, two sides differ {}; front untracked {}, offset edges off the front {}",
             tracked / 2 + tracked % 2,
             untracked / 2 + untracked % 2,
-            sides / 2);
+            sides / 2,
+            front_untracked / 2 + front_untracked % 2,
+            offset_off_front / 2 + offset_off_front % 2);
     };
     const auto report = [&](const std::string& where, const std::string& counts) {
         std::string groups = fmt::format(
@@ -493,6 +510,9 @@ void TopoOffsetTriMesh::t_ops_loop()
             });
     };
 
+    // Main's set-up of the front's tracking (prepare_front(): label_offset_boundary()), kept from
+    // here on by track_face() at every label change.
+    prepare_front();
     report("tops_start", "");
     const int max_rounds = m_offset_params.max_rounds;
     // Step 5's state across rounds (the engine's across iterations, as TriOptimizerMesh::optimize()
@@ -758,6 +778,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                         }
                         m_face_extra[fid].label = it->second.first;
                         m_face_attribute[fid].tags = it->second.second;
+                        track_face(fid);
                     }
                 }
                 return whole;
@@ -901,6 +922,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     t.insert(0);
                 }
                 m_face_attribute[fid].tags = t;
+                track_face(fid);
             };
             const auto release_wins = [&](const size_t x) {
                 bool in = false, off = false;
@@ -935,6 +957,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     const auto& [label, tags] = was.at(corners(fid));
                     m_face_extra[fid].label = label;
                     m_face_attribute[fid].tags = tags;
+                    track_face(fid);
                     if (back && label == 2) remove_band(fid);
                 }
                 return back;

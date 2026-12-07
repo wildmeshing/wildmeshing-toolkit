@@ -4059,6 +4059,51 @@ bool TopoOffsetTriMesh::vertex_has_live_offset_edge(const size_t vid) const
     return false;
 }
 
+void TopoOffsetTriMesh::refresh_edge_after_relabel(const Tuple& e)
+{
+    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop.
+    const size_t eid = e.eid(*this);
+    int& le = m_edge_extra[eid].label;
+    if (le != 1) {
+        const std::array<size_t, 2> ev = get_edge_vids(e);
+        const auto fids = get_incident_fids_for_edge(ev[0], ev[1]);
+        le = std::any_of(
+                 fids.begin(),
+                 fids.end(),
+                 [&](const size_t f) { return face_is_offset_band(f); })
+                 ? 2
+                 : 0;
+    }
+    if (edge_is_region(eid)) {
+        // held: keeps its class whether or not it is front now
+    } else if (edge_is_offset_surface_live(e)) {
+        m_edge_attribute[eid].m_is_surface_fs = true;
+        m_edge_attribute[eid].m_surface_class = OFFSET_SURFACE_CLASS;
+    } else if (m_edge_attribute[eid].m_surface_class == OFFSET_SURFACE_CLASS) {
+        m_edge_attribute[eid].m_is_surface_fs = false;
+        m_edge_attribute[eid].m_surface_class = 0; // left at 0 off the surface
+        // And no labels, as in 3D (TopoOffsetTetMesh::label_cleanup() says why).
+        m_edge_attribute[eid].labels_mut().clear();
+    }
+}
+
+void TopoOffsetTriMesh::refresh_vertex_after_relabel(const size_t v)
+{
+    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop.
+    int& lv = m_vertex_extra[v].label;
+    if (lv != 1) {
+        const auto& fids = get_one_ring_fids_for_vertex(v);
+        lv = std::any_of(
+                 fids.begin(),
+                 fids.end(),
+                 [&](const size_t f) { return face_is_offset_band(f); })
+                 ? 2
+                 : 0;
+    }
+    refresh_offset_membership(v);
+    m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_edge(v);
+}
+
 void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
 {
     m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_edge(vid);
@@ -5841,12 +5886,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // to 0.2 across the held tag_1) left 75 vertices flagged with no tracked edge after turn 1's
     // 113 flips, 30 of them to the end; settle-exit-2d aborted on one in a Debug build. As in 3D;
     // 2D's vertex order is read live (TriMesh::get_order_of_vertex()), so there is no stored
-    // order to re-derive.
-    const auto any_band = [this](const std::vector<size_t>& fids) {
-        return std::any_of(fids.begin(), fids.end(), [this](const size_t s) {
-            return face_is_offset_band(s);
-        });
-    };
+    // order to re-derive. See refresh_edge_after_relabel() and refresh_vertex_after_relabel().
     // A flip of one triangle, or of the two across a held edge (THE CROSSING SLIDE below): every
     // label is set first and the closures derived after, so the held edge between the two is
     // never front, not even between the two labels. A held edge a one-triangle flip puts between
@@ -5893,31 +5933,11 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
                     }
                     ++n_single_held;
                 }
-                int& le = m_edge_extra[eid].label;
-                if (le != 1) {
-                    const std::array<size_t, 2> ev = get_edge_vids(e);
-                    le = any_band(get_incident_fids_for_edge(ev[0], ev[1])) ? 2 : 0;
-                }
-                if (edge_is_region(eid)) {
-                    // held: keeps its class whether or not it is front now
-                } else if (edge_is_offset_surface_live(e)) {
-                    m_edge_attribute[eid].m_is_surface_fs = true;
-                    m_edge_attribute[eid].m_surface_class = OFFSET_SURFACE_CLASS;
-                } else if (m_edge_attribute[eid].m_surface_class == OFFSET_SURFACE_CLASS) {
-                    m_edge_attribute[eid].m_is_surface_fs = false;
-                    m_edge_attribute[eid].m_surface_class = 0; // left at 0 off the surface
-                    // And no labels, as in 3D (TopoOffsetTetMesh::label_cleanup() says why).
-                    m_edge_attribute[eid].labels_mut().clear();
-                }
+                refresh_edge_after_relabel(e);
             }
         }
         for (const auto& [fid, tag] : ts) {
-            for (const size_t v : oriented_tri_vids(fid)) {
-                int& lv = m_vertex_extra[v].label;
-                if (lv != 1) lv = any_band(get_one_ring_fids_for_vertex(v)) ? 2 : 0;
-                refresh_offset_membership(v);
-                m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_edge(v);
-            }
+            for (const size_t v : oriented_tri_vids(fid)) refresh_vertex_after_relabel(v);
         }
     };
 

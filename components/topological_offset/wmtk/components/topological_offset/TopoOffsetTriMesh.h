@@ -2193,6 +2193,13 @@ public:
      * union over every tracked surface). As in 3D.
      */
     void refresh_offset_membership(size_t vid);
+    /// After a face's label changed, main's rule for its edges and their ends (label_cleanup(), and
+    /// EXPERIMENTAL_t_ops_loop after each of its label changes): the edge's label; a region edge
+    /// keeps its class (held), an edge on the live front takes the offset class, an offset edge no
+    /// longer on it is released; the vertex's label, front membership (refresh_offset_membership())
+    /// and surface flag (vertex_has_tracked_edge()).
+    void refresh_edge_after_relabel(const Tuple& e);
+    void refresh_vertex_after_relabel(size_t v);
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset edge,
     /// and how many are the other way round. Whole-mesh; zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
