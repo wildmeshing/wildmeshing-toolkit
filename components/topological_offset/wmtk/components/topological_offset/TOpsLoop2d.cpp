@@ -396,31 +396,37 @@ void TopoOffsetTriMesh::t_ops_loop()
             fmt::format("{} splits", length_splits));
 
         // ---- t_split, split (v0.3, 12-06): one operation per edge (u, x) with u on S and x off
-        // it, taken in turn on the mesh as the ones before left it. E decides between
-        //   t = 1/2: the split of (u, x) at its midpoint w; the band takes each face (u, f, w)
-        //            whose edge (u, f) is on the front;
-        //   t = 1:   x joins whole: the band takes each face (x, a, b) of x whose edge (a, b) is
-        //            on the front;
-        // the lower, if below E now. Both are made of one step, the split of an edge (s, x), s on
-        // S, at its midpoint w, after which the band takes each face (s, f, w) with (s, f) on the
-        // front: each joins S along (s, f), or (s, f) and (s, w), its third corner new, so S's
-        // topology holds (12-06). The collapse w -> s gives back the mesh and labels as they were
-        // (it removes exactly the faces taken), so the split stands only if the link condition
-        // allows that collapse (the t = 0 end; it refuses an s leaving the front while on a
-        // boundary the front may not leave). x joins whole by that split on each edge (s, x), s on
-        // S, then the collapses of the split points into x, each where the link condition allows
-        // it (the t = 1 end), retried until none is allowed; all or nothing: a split that takes no
-        // face or is refused, or a split point kept out of x, undoes the join. One link condition
-        // at both ends. In part (the first version of the whole join, delta 0.6), x joined one of
-        // two arcs of its S neighbours (a notch's mouth before its inside) and kept edges off S
-        // with both ends on S to the other: slits of outside faces from A's notches to the front,
-        // the repair's additions 2 -> 202 over 10 rounds. All or nothing, S stays full. Whole, not
-        // the faces at (u, x) alone: those left x joined to its other S neighbours across edges off
-        // S, faces off S with every corner on S that no operation reaches, which the repair split
-        // and the next joins left again, 1.65 per join (v0.3 first run, delta 0.6: the band in 4
+        // it, taken in turn on the mesh as the ones before left it. The options:
+        //   t < 1: the split of (u, x) at w = u + t (x - u); the band takes each face (u, f, w)
+        //          whose edge (u, f) is on the front; t is E's best on (0, 1) (best_cut());
+        //   t = 1: x joins whole: the band takes each face (x, a, b) of x whose edge (a, b) is on
+        //          the front;
+        // x joins whole if that lowers E more than the best t < 1 on every edge from x to S (one
+        // comparison per vertex, whichever of its edges comes first); else each such edge is split
+        // at its best t where that lowers E. Both are made of one step, the split of an edge
+        // (s, x), s on S, after which the band takes each face (s, f, w) with (s, f) on the front:
+        // each joins S along (s, f), or (s, f) and (s, w), its third corner new, so S's topology
+        // holds (12-06). The collapse w -> s gives back the mesh and labels as they were (it
+        // removes exactly the faces taken), so the step stands only if the link condition allows
+        // that collapse (the t = 0 end; it refuses an s leaving the front while on a boundary the
+        // front may not leave). x joins whole by that step on each edge (s, x), s on S, then the
+        // collapses of the split points into x, each where the link condition allows it (the t = 1
+        // end), retried until none is allowed; all or nothing: a step that takes no face or is
+        // refused, or a split point kept out of x, undoes the join. One link condition at both
+        // ends. In part (the first version of the whole join, delta 0.6), x joined one of two arcs
+        // of its S neighbours (a notch's mouth before its inside) and kept edges off S with both
+        // ends on S to the other: slits of outside faces from A's notches to the front, the
+        // repair's additions 2 -> 202 over 10 rounds. All or nothing, S stays full. Whole, not the
+        // faces at (u, x) alone: those left x joined to its other S neighbours across edges off S,
+        // faces off S with every corner on S that no operation reaches, which the repair split and
+        // the next joins left again, 1.65 per join (v0.3 first run, delta 0.6: the band in 4
         // pieces after round 1, A's notches left out; the repair's additions 2 -> 14062 over 15
-        // rounds). E is read at the midpoint, where w stays (no vertex moves in v0.3): a split that
-        // raised E would be undone by a length collapse (v0.2's t moves slid it first).
+        // rounds). The split goes at its best t, where E is read and where w stays (no vertex
+        // moves in v0.3). In v0.2 the best t sat at t ~ 0.98, a sliver beyond it: E fell all the
+        // way to t = 1 where x lay inside the target, and x joined later by a collapse of its own;
+        // here that is the whole join. Deciding between t = 1/2 and t = 1 alone (v0.3 at first)
+        // joined a vertex at d = 0.78 (delta 0.6) from an edge whose t = 1 beat t = 1/2 though its
+        // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
         size_t candidates = 0, lowered = 0, splits = 0, joins = 0, refused_s = 0, refused_join = 0,
                refused_split = 0, refused_into_x = 0, join_passes = 0;
         {
@@ -451,14 +457,14 @@ void TopoOffsetTriMesh::t_ops_loop()
                     log_and_throw_error("t_split: the collapse {} -> {} failed", a, b);
                 }
             };
-            // The step: split (s, x) at its midpoint w, the band takes each (s, f, w) with (s, f)
-            // on the front; kept if it took a face and the link condition allows w -> s, else
+            // The step: split (s, x) at w = s + t (x - s), the band takes each (s, f, w) with (s,
+            // f) on the front; kept if it took a face and the link condition allows w -> s, else
             // undone. Returns w, or size_t(-1) if undone.
-            const auto split_take = [&](const size_t s, const size_t x) {
+            const auto split_take = [&](const size_t s, const size_t x, const double t) {
                 const Tuple e = edge_from(s, x);
                 reserve_free_slots(cell_slot_bound(e), 1);
                 m_t_split.from = s;
-                m_t_split.fraction = Rational(0.5);
+                m_t_split.fraction = Rational(t);
                 m_t_split.new_vertex = size_t(-1);
                 std::vector<Tuple> made;
                 if (!split_edge(e, made) || m_t_split.new_vertex == size_t(-1)) {
@@ -511,7 +517,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                 std::vector<std::array<size_t, 2>> pts; // (w, s)
                 bool whole = true;
                 for (const size_t s : nbrs) {
-                    const size_t w = split_take(s, x);
+                    const size_t w = split_take(s, x, 0.5); // where w goes cannot matter
                     if (w == size_t(-1)) {
                         whole = false;
                         break;
@@ -551,11 +557,143 @@ void TopoOffsetTriMesh::t_ops_loop()
                 return whole;
             };
 
+            // E's best cut of the edge (u, x): w = u + t (x - u), t in (0, 1), the band taking each
+            // (u, f, w) with (u, f) on the front; dE, E's change over the faces at the edge. On a
+            // grid of kGrid steps, then a golden-section search between the neighbours of the best
+            // grid point (dE grows without bound as a sub-face flattens near either end). takes
+            // false: the band can take no face there.
+            struct Cut
+            {
+                bool takes = false;
+                double t = 0.5, dE = MAX_ENERGY;
+            };
+            constexpr int kGrid = 64, kGolden = 40;
+            constexpr double kTol = 1e-12;
+            const auto best_cut = [&](const size_t u, const size_t x) {
+                Cut c;
+                struct Face
+                {
+                    std::array<Vector2d, 3> p;
+                    int iu = 0, ix = 0;
+                    bool take = false;
+                };
+                std::vector<Face> fs;
+                double e0 = 0.;
+                for (const size_t fid : get_one_ring_fids_for_vertex(u)) {
+                    const auto vs = oriented_tri_vids(fid);
+                    if (std::find(vs.begin(), vs.end(), x) == vs.end()) continue;
+                    Face f;
+                    size_t o = 0;
+                    for (int j = 0; j < 3; ++j) {
+                        f.p[j] = P(vs[j]);
+                        if (vs[j] == u) {
+                            f.iu = j;
+                        } else if (vs[j] == x) {
+                            f.ix = j;
+                        } else {
+                            o = vs[j];
+                        }
+                    }
+                    f.take = on_front(fid, u, o);
+                    c.takes = c.takes || f.take;
+                    e0 += face_energy(f.p[0], f.p[1], f.p[2], false);
+                    fs.push_back(f);
+                }
+                if (!c.takes || e0 >= MAX_ENERGY) {
+                    c.takes = false;
+                    return c;
+                }
+                const Vector2d pu = P(u), d = P(x) - P(u);
+                const auto phi = [&](const double t) {
+                    const Vector2d w = pu + t * d;
+                    double e = 0.;
+                    for (const Face& f : fs) {
+                        std::array<Vector2d, 3> a = f.p, b = f.p;
+                        a[f.ix] = w;
+                        b[f.iu] = w;
+                        const double ea = face_energy(a[0], a[1], a[2], f.take);
+                        const double eb = face_energy(b[0], b[1], b[2], false);
+                        if (ea >= MAX_ENERGY || eb >= MAX_ENERGY) return MAX_ENERGY;
+                        e += ea + eb;
+                    }
+                    return e - e0;
+                };
+                int ii = 1;
+                c.dE = phi(1. / kGrid);
+                for (int i = 2; i < kGrid; ++i) {
+                    const double v = phi(double(i) / kGrid);
+                    if (v < c.dE) {
+                        c.dE = v;
+                        ii = i;
+                    }
+                }
+                c.t = double(ii) / kGrid;
+                if (c.dE < MAX_ENERGY) {
+                    double lo = double(ii - 1) / kGrid, hi = double(ii + 1) / kGrid;
+                    const double gr = 0.5 * (std::sqrt(5.) - 1.);
+                    double p1 = hi - gr * (hi - lo), p2 = lo + gr * (hi - lo);
+                    double f1 = phi(p1), f2 = phi(p2);
+                    for (int it = 0; it < kGolden; ++it) {
+                        if (f1 < f2) {
+                            hi = p2;
+                            p2 = p1;
+                            f2 = f1;
+                            p1 = hi - gr * (hi - lo);
+                            f1 = phi(p1);
+                        } else {
+                            lo = p1;
+                            p1 = p2;
+                            f1 = f2;
+                            p2 = lo + gr * (hi - lo);
+                            f2 = phi(p2);
+                        }
+                    }
+                    const double tm = 0.5 * (lo + hi), fm = phi(tm);
+                    if (fm < c.dE) {
+                        c.t = tm;
+                        c.dE = fm;
+                    }
+                }
+                return c;
+            };
+            // E's change when x joins whole: each face (x, a, b) with (a, b) on the front joins.
+            const auto whole_dE = [&](const size_t x) {
+                double dE = 0.;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    const auto vs = oriented_tri_vids(fid);
+                    std::array<size_t, 2> ab;
+                    int k = 0;
+                    for (const size_t v : vs) {
+                        if (v != x) ab[k++] = v;
+                    }
+                    if (!on_front(fid, ab[0], ab[1])) continue;
+                    dE += face_energy(P(vs[0]), P(vs[1]), P(vs[2]), true) -
+                          face_energy(P(vs[0]), P(vs[1]), P(vs[2]), false);
+                }
+                return dE;
+            };
+            // Whether x should join whole: that lowers E, and more than the best cut of every edge
+            // from x to S where the band can take a face.
+            const auto join_wins = [&](const size_t x) {
+                const double dw = whole_dE(x);
+                if (!(dw < -kTol)) return false;
+                std::set<size_t> seen;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v == x || !seen.insert(v).second || !onS(v)) continue;
+                        const Cut c = best_cut(v, x);
+                        if (c.takes && !(dw < c.dE)) return false;
+                    }
+                }
+                return true;
+            };
+
             // One pass over the edges (u, x) with u on S and x off it, as the mesh is at its
             // start, each at its turn on the mesh as the ones before left it; splits only if
             // `split`. Returns the joins made.
             const auto pass = [&](const bool split) {
                 size_t joined = 0;
+                std::set<size_t> refused_x; // joins refused in this pass, not tried again in it
                 std::vector<std::array<size_t, 2>> cand;
                 for (const Tuple& e : get_edges()) {
                     const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -570,58 +708,21 @@ void TopoOffsetTriMesh::t_ops_loop()
                         continue;
                     if (!try_tuple_from_edge({{u, x}}).has_value()) continue;
                     if (!onS(u) || onS(x)) continue;
-                    // t = 1/2: E's change over the faces at (u, x).
-                    const Vector2d pw = 0.5 * (P(u) + P(x));
-                    double e0 = 0., e_half = 0.;
-                    bool takes = false;
-                    for (const size_t fid : get_one_ring_fids_for_vertex(u)) {
-                        const auto vs = oriented_tri_vids(fid);
-                        if (std::find(vs.begin(), vs.end(), x) == vs.end()) continue;
-                        size_t f = 0;
-                        for (const size_t v : vs) {
-                            if (v != u && v != x) f = v;
-                        }
-                        const bool take = on_front(fid, u, f);
-                        takes = takes || take;
-                        std::array<Vector2d, 3> p, pu, px;
-                        for (int j = 0; j < 3; ++j) {
-                            p[j] = P(vs[j]);
-                            pu[j] = vs[j] == x ? pw : p[j];
-                            px[j] = vs[j] == u ? pw : p[j];
-                        }
-                        e0 += face_energy(p[0], p[1], p[2], false);
-                        e_half += face_energy(pu[0], pu[1], pu[2], take) +
-                                  face_energy(px[0], px[1], px[2], false);
-                    }
-                    if (!takes || e0 >= MAX_ENERGY) continue;
-                    if (split) ++candidates;
-                    // t = 1: E's change over the faces x takes when it joins whole.
-                    double d_whole = 0.;
-                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
-                        const auto vs = oriented_tri_vids(fid);
-                        std::array<size_t, 2> ab;
-                        int k = 0;
-                        for (const size_t v : vs) {
-                            if (v != x) ab[k++] = v;
-                        }
-                        if (!on_front(fid, ab[0], ab[1])) continue;
-                        d_whole += face_energy(P(vs[0]), P(vs[1]), P(vs[2]), true) -
-                                   face_energy(P(vs[0]), P(vs[1]), P(vs[2]), false);
-                    }
-                    const double tol = 1e-12 * (1. + std::abs(e0)), d_half = e_half - e0;
-                    const bool half = d_half < -tol, whole = d_whole < -tol;
-                    if (!half && !whole) continue;
-                    if (split) ++lowered;
-                    if (whole && (!half || d_whole < d_half)) {
+                    if (!refused_x.count(x) && join_wins(x)) {
                         if (join_whole(x)) {
                             ++joined;
                             continue;
                         }
+                        refused_x.insert(x);
                         if (split) ++refused_join;
-                        if (!half) continue;
                     }
                     if (!split) continue;
-                    if (split_take(u, x) != size_t(-1)) ++splits;
+                    const Cut c = best_cut(u, x);
+                    if (!c.takes) continue;
+                    ++candidates;
+                    if (!(c.dE < -kTol)) continue;
+                    ++lowered;
+                    if (split_take(u, x, c.t) != size_t(-1)) ++splits;
                 }
                 return joined;
             };
@@ -634,6 +735,11 @@ void TopoOffsetTriMesh::t_ops_loop()
             for (size_t made = 1; made > 0; ++join_passes) {
                 made = pass(false);
                 joins += made;
+                if (made > 0) {
+                    report(
+                        fmt::format("tops_r{}_3_split_joins{}", round, join_passes + 1),
+                        fmt::format("{} joins (x whole)", made));
+                }
             }
             refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
             joins += pass(true);
@@ -642,8 +748,9 @@ void TopoOffsetTriMesh::t_ops_loop()
         report(
             fmt::format("tops_r{}_3_split", round),
             fmt::format(
-                "{} join passes; then {} edges where the band can take a face, {} where E drops: "
-                "{} splits; {} joins (x whole) in all; {} splits refused at s by the link "
+                "{} join passes; then {} edges where the band can take a face, {} where a cut "
+                "lowers E: {} splits; {} joins (x whole) in all; {} splits refused at s by the "
+                "link "
                 "condition; {} joins undone: {} "
                 "for a split that took no face or was refused, {} for a split point the link "
                 "condition kept out of x",

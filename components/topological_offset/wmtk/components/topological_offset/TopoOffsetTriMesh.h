@@ -3316,9 +3316,10 @@ public:
      * every face (cell_energy()) plus J_t / delta over the band faces. Rounds of
      *   repair:   the simplicial embedding of S (S full);
      *   splits:   main's length splits; then, one edge at a time, each edge (u, x) with u on S and
-     *             x off it: E decides between t = 1/2 (split at the midpoint w, the band takes each
-     *             face (u, f, w) with (u, f) on the front) and t = 1 (x joins whole: the band takes
-     *             each face (x, a, b) of x with (a, b) on the front), the lower if below E now. A
+     *             x off it: x joins whole (the band takes each face (x, a, b) of x with (a, b) on
+     *             the front) if that lowers E more than the best cut of every edge from x to S;
+     *             else the edge is cut at E's best t in (0, 1) (split at w = u + t (x - u), the
+     *             band takes each face (u, f, w) with (u, f) on the front) if that lowers E. A
      *             split stands only if the link condition allows the collapse w -> u (which would
      *             undo it); x joins whole by that split on each edge from x to S, then the
      *             collapses of the split points into x where the link condition allows them,
