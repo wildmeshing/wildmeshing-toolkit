@@ -467,6 +467,14 @@ Check check_atlas(
         }
         return Eigen::Vector4d(b / s);
     };
+    // the tets after at their exact positions
+    const auto q = [](const Eigen::Vector3d& v) {
+        return atlas::QVec{{atlas::Q(v[0]), atlas::Q(v[1]), atlas::Q(v[2])}};
+    };
+    std::vector<std::array<atlas::QVec, 4>> after_q;
+    for (const Tet& a : after) {
+        after_q.push_back({{q(in.X[a[0]]), q(in.X[a[1]]), q(in.X[a[2]]), q(in.X[a[3]])}});
+    }
     for (int p = 0; p < npts; ++p) {
         const Tet& t = K[size_t(u(rng) * K.size()) % K.size()];
         const Eigen::Vector4d b = rand_bary(4);
@@ -479,11 +487,23 @@ Check check_atlas(
             ++c.lost;
             continue;
         }
+        // the tet after whose doubles hold y, if any
+        size_t holder = after.size();
+        for (size_t k = 0; k < after.size(); ++k) {
+            const Tet& a = after[k];
+            if (inside(y, in.X[a[0]], in.X[a[1]], in.X[a[2]], in.X[a[3]])) {
+                holder = k;
+                break;
+            }
+        }
+        if (holder == after.size()) ++c.outside;
         if (y_opt) {
             ++c.mapped;
-            const atlas::QVec xq = {{atlas::Q(x[0]), atlas::Q(x[1]), atlas::Q(x[2])}};
+            const atlas::QVec xq = q(x);
             atlas::QVec yq, xq2;
-            if (A.to_after_exact(xq, &yq) == atlas::CollapseAtlas::Where::mapped) {
+            const bool mapped_exact =
+                A.to_after_exact(xq, &yq) == atlas::CollapseAtlas::Where::mapped;
+            if (mapped_exact) {
                 using atlas::Q;
                 auto vol = [](const atlas::QVec& a,
                               const atlas::QVec& b,
@@ -495,27 +515,22 @@ Check check_atlas(
                     return x0 * (y1 * z2 - y2 * z1) - x1 * (y0 * z2 - y2 * z0) +
                            x2 * (y0 * z1 - y1 * z0);
                 };
-                auto q = [](const Eigen::Vector3d& v) {
-                    return atlas::QVec{{Q(v[0]), Q(v[1]), Q(v[2])}};
+                const auto holds = [&](const size_t k) {
+                    for (int m = 0; m < 4; ++m) {
+                        std::array<atlas::QVec, 4> W = after_q[k];
+                        W[m] = yq;
+                        if (vol(W[0], W[1], W[2], W[3]).get_sign() < 0) return false;
+                    }
+                    return true;
                 };
-                bool in_exact = false;
-                for (const Tet& a : after) {
-                    std::array<atlas::QVec, 4> P = {
-                        {q(in.X[a[0]]), q(in.X[a[1]]), q(in.X[a[2]]), q(in.X[a[3]])}};
-                    bool all = true;
-                    for (int k = 0; k < 4 && all; ++k) {
-                        std::array<atlas::QVec, 4> W = P;
-                        W[k] = yq;
-                        all = vol(W[0], W[1], W[2], W[3]).get_sign() >= 0;
-                    }
-                    if (all) {
-                        in_exact = true;
-                        break;
-                    }
+                // every tet after, the one whose doubles hold y first
+                bool in_exact = holder < after.size() && holds(holder);
+                for (size_t k = 0; k < after.size() && !in_exact; ++k) {
+                    in_exact = k != holder && holds(k);
                 }
                 if (!in_exact) ++c.exact_outside;
             }
-            if (A.to_after_exact(xq, &yq) != atlas::CollapseAtlas::Where::mapped ||
+            if (!mapped_exact ||
                 A.to_before_exact(yq, &xq2) != atlas::CollapseAtlas::Where::mapped ||
                 !(xq2[0] == xq[0] && xq2[1] == xq[1] && xq2[2] == xq[2])) {
                 ++c.exact_mismatch;
@@ -527,14 +542,6 @@ Check check_atlas(
                 c.max_conformal = std::max(c.max_conformal, s[0] / s[2]);
             }
         }
-        bool in_after = false;
-        for (const Tet& a : after) {
-            if (inside(y, in.X[a[0]], in.X[a[1]], in.X[a[2]], in.X[a[3]])) {
-                in_after = true;
-                break;
-            }
-        }
-        if (!in_after) ++c.outside;
         const auto x2_opt = A.to_before(y);
         const Eigen::Vector3d x2 = x2_opt ? *x2_opt : y;
         if (!x2.allFinite()) {
@@ -832,7 +839,12 @@ TEST_CASE("volume-atlas-smoke", "[volume_atlas]")
     CHECK(checked >= 6);
 }
 
-TEST_CASE("volume-atlas-grid", "[volume_atlas]" + release_only)
+namespace {
+
+/// Every collapse of a boundary edge, both ways, of two jittered boxes of 3^3 cubes: each atlas
+/// built, certified and checked on `npts` random points; the paper's construction failing exactly
+/// where there is a chord.
+void check_grid(const int npts)
 {
     size_t valid = 0, with_chord = 0, with_chord_at_j = 0, paper_ok = 0;
     for (const unsigned seed : {1u, 2u}) {
@@ -850,7 +862,7 @@ TEST_CASE("volume-atlas-grid", "[volume_atlas]" + release_only)
                 CHECK(A.report().certified);
                 with_chord += A.report().chords > 0;
                 with_chord_at_j += A.report().chords_at_j > 0;
-                const Check c = check_atlas(A, *in, 200, seed * 7919 + i);
+                const Check c = check_atlas(A, *in, npts, seed * 7919 + i);
                 CHECK(c.lost == 0);
                 CHECK(c.outside == 0);
                 CHECK(c.roundtrip < 1e-13);
@@ -873,6 +885,20 @@ TEST_CASE("volume-atlas-grid", "[volume_atlas]" + release_only)
     CHECK(with_chord > 0);
     CHECK(with_chord_at_j > 0);
     CHECK(paper_ok < valid);
+}
+
+} // namespace
+
+TEST_CASE("volume-atlas-grid", "[volume_atlas]" + release_only)
+{
+    // every collapse; the points mapped exactly, the costly part, on a fifth of the full sample
+    check_grid(40);
+}
+
+TEST_CASE("volume-atlas-grid-full", "[.slow]")
+{
+    // the full sample on every collapse (hidden: about four times volume-atlas-grid)
+    check_grid(200);
 }
 
 TEST_CASE("volume-atlas-bench", "[.atlas3d-bench]")
