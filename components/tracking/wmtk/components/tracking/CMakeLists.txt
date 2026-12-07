@@ -13,12 +13,17 @@ set(SRC_FILES
 	dyadic.hpp
 	CurveMap.hpp
 	CurveMap.cpp
+	volume_dd.hpp
 	VolumeMap.hpp
 	VolumeMap.cpp
+	volume_clip.inl
+	volume_surfaces.inl
 	volume_complex.hpp
 	volume_complex.cpp
 	volume_geometry.hpp
 	volume_geometry.cpp
+	volume_atlas.hpp
+	volume_atlas.cpp
 	volume_io.hpp
 	volume_io.cpp
 	volume_app.hpp
@@ -47,10 +52,11 @@ target_link_libraries(wmtk_${COMPONENT_NAME} PUBLIC
 	wmtk::toolkit
 )
 
-# The error bounds of segment_walk.cpp and the double-double arithmetic of wmtk/utils/dd.hpp
-# assume every product is rounded on its own: no fused multiply-add the compiler chose. Clang
-# contracts within an expression by default, and GCC across them in its GNU modes. (Not -mfma,
-# which changes Eigen's alignment; MSVC does not contract under /fp:precise.)
+# The error bounds of segment_walk.cpp, the double-double arithmetic of wmtk/utils/dd.hpp and the
+# bounded double-doubles of volume_dd.hpp assume every product is rounded on its own: no fused
+# multiply-add the compiler chose. Clang contracts within an expression by default, and GCC
+# across them in its GNU modes. (Not -mfma, which changes Eigen's alignment; MSVC does not
+# contract under /fp:precise.)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 	target_compile_options(wmtk_${COMPONENT_NAME} PRIVATE -ffp-contract=off)
 endif()
