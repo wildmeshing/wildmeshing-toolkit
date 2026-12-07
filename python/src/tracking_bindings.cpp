@@ -636,8 +636,13 @@ py::tuple volume_surfaces(
     py::handle v_tail,
     const bool with_tail,
     const bool with_stats,
-    const bool strict)
+    const bool strict,
+    const int num_threads)
 {
+    if (num_threads < 0) {
+        throw py::value_error(
+            "num_threads must not be negative: here " + std::to_string(num_threads));
+    }
     if (!py::isinstance<py::array>(vertices)) {
         throw py::type_error("V must be a NumPy array of floats");
     }
@@ -784,8 +789,8 @@ py::tuple volume_surfaces(
     VolumeSurfaceStats st;
     {
         py::gil_scoped_release release;
-        out =
-            forward ? t.surfaces_to_output(in, &st, strict) : t.surfaces_to_input(in, &st, strict);
+        out = forward ? t.surfaces_to_output(in, &st, strict, num_threads)
+                      : t.surfaces_to_input(in, &st, strict, num_threads);
     }
 
     const py::ssize_t n_out = py::ssize_t(out.vertices.size());
@@ -1241,7 +1246,8 @@ void bind_tracking(py::module_& module)
                py::handle V_tail,
                const bool with_tail,
                const bool stats,
-               const bool strict) {
+               const bool strict,
+               const int num_threads) {
                 return volume_surfaces(
                     t,
                     V,
@@ -1252,7 +1258,8 @@ void bind_tracking(py::module_& module)
                     V_tail,
                     with_tail,
                     stats,
-                    strict);
+                    strict,
+                    num_threads);
             },
             "V"_a,
             "F"_a,
@@ -1262,6 +1269,7 @@ void bind_tracking(py::module_& module)
             "with_tail"_a = false,
             "stats"_a = false,
             "strict"_a = false,
+            "num_threads"_a = 0,
             "Exact surface arrangement mapping from the input volume to the output volume. "
             "IMPORTANT: certified exact, intersection-free geometry is represented by the "
             "floating-point expansion V + sum(V_tail) and requires with_tail=True (pass V_tail "
@@ -1273,7 +1281,9 @@ void bind_tracking(py::module_& module)
             "sheets: optional int64 (m,) sheet id per triangle (default 0); regions: optional "
             "int64 (m,) region index per triangle (-1 for any, the default); V_tail: optional "
             "float64 (n, 3) or (n, k, 3) finite expansion tail terms per vertex; strict: if True, "
-            "raise RuntimeError when any warning counter in stats is nonzero. Returns "
+            "raise RuntimeError when any warning counter in stats is nonzero; num_threads: the "
+            "threads the checks of the output vertices' further terms run on (0, the default, or "
+            "1: the calling thread; the result is the same for any number). Returns "
             "(V, F, sheets, regions) -- appending V_tail (n_out, max_terms, 3) when "
             "with_tail=True, and a stats dict when stats=True. Releases the GIL while mapping.")
         .def(
@@ -1286,7 +1296,8 @@ void bind_tracking(py::module_& module)
                py::handle V_tail,
                const bool with_tail,
                const bool stats,
-               const bool strict) {
+               const bool strict,
+               const int num_threads) {
                 return volume_surfaces(
                     t,
                     V,
@@ -1297,7 +1308,8 @@ void bind_tracking(py::module_& module)
                     V_tail,
                     with_tail,
                     stats,
-                    strict);
+                    strict,
+                    num_threads);
             },
             "V"_a,
             "F"_a,
@@ -1307,6 +1319,7 @@ void bind_tracking(py::module_& module)
             "with_tail"_a = false,
             "stats"_a = false,
             "strict"_a = false,
+            "num_threads"_a = 0,
             "Exact surface arrangement mapping from the output volume back to the input volume; "
             "arguments, with_tail=True precision requirement, and return value as "
             "surfaces_to_output.")

@@ -1038,6 +1038,16 @@ class Volume(unittest.TestCase):
         self.assertGreater(st["ops_touched"], 0)
         self.assertGreater(len(F_out), len(F_in))
         self.assertEqual(set(sheets_out.tolist()), {0, 1})
+        # The checks of the further terms on several threads: the same output, term for term.
+        V_par, F_par, S_par, R_par, tail_par = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, num_threads=4)
+        np.testing.assert_array_equal(V_par, V_out)
+        np.testing.assert_array_equal(F_par, F_out)
+        np.testing.assert_array_equal(S_par, sheets_out)
+        np.testing.assert_array_equal(R_par, regions_out)
+        np.testing.assert_array_equal(tail_par, tail_out)
+        with self.assertRaisesRegex(ValueError, "num_threads"):
+            t.surfaces_to_output(V_in, F_in, num_threads=-1)
         # Plain 4-tuple return without optional outputs agrees identically.
         V_plain, F_plain, S_plain, R_plain = t.surfaces_to_output(V_in, F_in, sheets=sheets_in)
         np.testing.assert_array_equal(V_plain, V_out)

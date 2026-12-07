@@ -509,6 +509,27 @@ TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]" +
         CHECK(sb.inconsistent_vertices == 0);
         CHECK(round_trip_off(back, planes) < 1e-13);
         CHECK(count_exact_intersections(back) == 0);
+
+        // the checks of the further terms on several threads: the same output, term for term
+        for (const bool forward : {true, false}) {
+            CAPTURE(forward);
+            const auto& one = forward ? out : back;
+            const auto par = forward ? map.surfaces_to_output(in, nullptr, false, 4)
+                                     : map.surfaces_to_input(out, nullptr, false, 4);
+            REQUIRE(par.vertices.size() == one.vertices.size());
+            REQUIRE(par.triangles.size() == one.triangles.size());
+            size_t differ = 0;
+            for (size_t i = 0; i < one.vertices.size(); ++i) {
+                differ += par.vertices[i].position != one.vertices[i].position ||
+                          par.vertices[i].tail != one.vertices[i].tail;
+            }
+            for (size_t i = 0; i < one.triangles.size(); ++i) {
+                differ += par.triangles[i].v != one.triangles[i].v ||
+                          par.triangles[i].sheet != one.triangles[i].sheet ||
+                          par.triangles[i].region != one.triangles[i].region;
+            }
+            CHECK(differ == 0);
+        }
     }
 }
 

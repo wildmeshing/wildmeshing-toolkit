@@ -243,16 +243,20 @@ public:
     /// (`VolumeSurfaceStats::degenerate_in_doubles`, `duplicate_vertices_in_doubles`). An
     /// operation whose map failed to build leaves its polygons where they are
     /// (`VolumeSurfaceStats::ops_failed`). Any non-zero warning counter logs a warning, and
-    /// throws `std::runtime_error` when `strict` is true.
+    /// throws `std::runtime_error` when `strict` is true. `num_threads`: the tasks the checks of
+    /// the output vertices' further terms run on (0 or 1: the calling thread alone); the output
+    /// is the same for any number.
     VolumeSurfaceMesh surfaces_to_output(
         const VolumeSurfaceMesh& s,
         VolumeSurfaceStats* stats = nullptr,
-        bool strict = false) const;
+        bool strict = false,
+        int num_threads = 0) const;
     /// Surfaces of the last state mapped onto the first, the same way.
     VolumeSurfaceMesh surfaces_to_input(
         const VolumeSurfaceMesh& s,
         VolumeSurfaceStats* stats = nullptr,
-        bool strict = false) const;
+        bool strict = false,
+        int num_threads = 0) const;
 
     const history::VolumeHistory& history() const { return m_volume; }
     /// The region of a tag set, if the history has it.
@@ -296,7 +300,8 @@ private:
         const VolumeSurfaceMesh& s,
         bool forward,
         VolumeSurfaceStats* stats,
-        bool strict) const;
+        bool strict,
+        int num_threads) const;
     /// One pass of map(): the points mapped, and each moved point's place exactly (nothing for
     /// one no operation moved), which map() then stores (and certifies). `count`: whether its
     /// points' stats are added to the map's (not for certify's checks). `terms`: per point,

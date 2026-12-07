@@ -337,16 +337,18 @@ public:
     VolumeSurfaceMesh surfaces_to_output(
         const VolumeSurfaceMesh& s,
         VolumeSurfaceStats* stats = nullptr,
-        const bool strict = false) const
+        const bool strict = false,
+        const int num_threads = 0) const
     {
-        return m_map->surfaces_to_output(s, stats, strict);
+        return m_map->surfaces_to_output(s, stats, strict, num_threads);
     }
     VolumeSurfaceMesh surfaces_to_input(
         const VolumeSurfaceMesh& s,
         VolumeSurfaceStats* stats = nullptr,
-        const bool strict = false) const
+        const bool strict = false,
+        const int num_threads = 0) const
     {
-        return m_map->surfaces_to_input(s, stats, strict);
+        return m_map->surfaces_to_input(s, stats, strict, num_threads);
     }
     /// The meshes; they throw without them.
     const TetMeshData& input_mesh() const;

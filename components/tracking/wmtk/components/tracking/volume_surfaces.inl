@@ -2577,24 +2577,27 @@ struct CertBvh
 VolumeSurfaceMesh VolumeMap::surfaces_to_output(
     const VolumeSurfaceMesh& s,
     VolumeSurfaceStats* stats,
-    const bool strict) const
+    const bool strict,
+    const int num_threads) const
 {
-    return map_surfaces(s, true, stats, strict);
+    return map_surfaces(s, true, stats, strict, num_threads);
 }
 
 VolumeSurfaceMesh VolumeMap::surfaces_to_input(
     const VolumeSurfaceMesh& s,
     VolumeSurfaceStats* stats,
-    const bool strict) const
+    const bool strict,
+    const int num_threads) const
 {
-    return map_surfaces(s, false, stats, strict);
+    return map_surfaces(s, false, stats, strict, num_threads);
 }
 
 VolumeSurfaceMesh VolumeMap::map_surfaces(
     const VolumeSurfaceMesh& in,
     const bool forward,
     VolumeSurfaceStats* stats_out,
-    const bool strict) const
+    const bool strict,
+    const int num_threads) const
 {
     const auto t_start = std::chrono::steady_clock::now();
     VolumeSurfaceStats st;
@@ -6459,59 +6462,43 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 if (flagged[i]) pending_c.push_back(active[i]);
             }
             if (!pending_c.empty()) {
+                // The points back through the map, in chunks on num_threads tasks of the
+                // toolkit's pool: each point is mapped on its own, and its result goes to its own
+                // index, so the result is the same for any number of threads.
                 const auto map_once_par = [&](const std::vector<VolumePoint>& pts_in,
                                               const std::vector<size_t>& prec_in,
                                               const std::vector<ExactPoint>* init_in) {
                     const size_t total = pts_in.size();
                     std::vector<std::optional<ExactPoint>> res(total);
-                    const size_t n_threads = std::min<size_t>(
-                        std::max<unsigned>(1, std::thread::hardware_concurrency()),
-                        (total + 255) / 256);
-                    if (n_threads <= 1) {
-                        map_once(pts_in, !forward, res, false, &prec_in, init_in);
-                        return res;
-                    }
-                    std::vector<std::thread> workers;
-                    workers.reserve(n_threads);
-                    std::exception_ptr first_exc;
-                    std::mutex exc_mu;
-                    for (size_t ti = 0; ti < n_threads; ++ti) {
-                        const size_t a = (total * ti) / n_threads;
-                        const size_t b = (total * (ti + 1)) / n_threads;
-                        if (a >= b) continue;
-                        workers.emplace_back([&, a, b]() {
-                            try {
-                                std::vector<VolumePoint> sub_pts(
-                                    pts_in.begin() + ptrdiff_t(a),
-                                    pts_in.begin() + ptrdiff_t(b));
-                                std::vector<size_t> sub_prec(
-                                    prec_in.begin() + ptrdiff_t(a),
-                                    prec_in.begin() + ptrdiff_t(b));
-                                std::vector<ExactPoint> sub_init;
-                                if (init_in) {
-                                    sub_init.assign(
-                                        init_in->begin() + ptrdiff_t(a),
-                                        init_in->begin() + ptrdiff_t(b));
-                                }
-                                std::vector<std::optional<ExactPoint>> sub_out;
-                                map_once(
-                                    std::move(sub_pts),
-                                    !forward,
-                                    sub_out,
-                                    false,
-                                    &sub_prec,
-                                    init_in ? &sub_init : nullptr);
-                                for (size_t j = 0; j < sub_out.size(); ++j) {
-                                    res[a + j] = std::move(sub_out[j]);
-                                }
-                            } catch (...) {
-                                std::lock_guard<std::mutex> lk(exc_mu);
-                                if (!first_exc) first_exc = std::current_exception();
+                    wmtk::threading::dynamic_parallel_for(
+                        total,
+                        num_threads,
+                        256,
+                        [&](const size_t a, const size_t b) {
+                            std::vector<VolumePoint> sub_pts(
+                                pts_in.begin() + ptrdiff_t(a),
+                                pts_in.begin() + ptrdiff_t(b));
+                            std::vector<size_t> sub_prec(
+                                prec_in.begin() + ptrdiff_t(a),
+                                prec_in.begin() + ptrdiff_t(b));
+                            std::vector<ExactPoint> sub_init;
+                            if (init_in) {
+                                sub_init.assign(
+                                    init_in->begin() + ptrdiff_t(a),
+                                    init_in->begin() + ptrdiff_t(b));
+                            }
+                            std::vector<std::optional<ExactPoint>> sub_out;
+                            map_once(
+                                std::move(sub_pts),
+                                !forward,
+                                sub_out,
+                                false,
+                                &sub_prec,
+                                init_in ? &sub_init : nullptr);
+                            for (size_t j = 0; j < sub_out.size(); ++j) {
+                                res[a + j] = std::move(sub_out[j]);
                             }
                         });
-                    }
-                    for (auto& w : workers) w.join();
-                    if (first_exc) std::rethrow_exception(first_exc);
                     return res;
                 };
                 const Rat acc_q(acc_d);

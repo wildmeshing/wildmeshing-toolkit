@@ -5,6 +5,7 @@
 #include "volume_geometry.hpp"
 
 #include <wmtk/history/Replay.hpp>
+#include <wmtk/threading/dynamic_parallel_for.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <Eigen/Dense>
@@ -21,7 +22,6 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 

@@ -568,10 +568,11 @@ void map_volume_surfaces(
     const VolumeSurfaceMesh in = read_volume_surface(points_path);
     const bool forward = json_params["direction"] == "to_output";
     const bool strict = json_params.value("strict", false);
+    const int num_threads = json_params.value("num_threads", 0);
     const VolumeMap map = load_map(h, json_params, root);
     VolumeSurfaceStats st;
-    const VolumeSurfaceMesh out =
-        forward ? map.surfaces_to_output(in, &st, strict) : map.surfaces_to_input(in, &st, strict);
+    const VolumeSurfaceMesh out = forward ? map.surfaces_to_output(in, &st, strict, num_threads)
+                                          : map.surfaces_to_input(in, &st, strict, num_threads);
     write_volume_surface(out, output_points);
     nlohmann::json report = {
         {"vertices_in", st.vertices_in},
