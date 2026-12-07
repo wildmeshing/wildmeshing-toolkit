@@ -433,9 +433,14 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
-    // EXPERIMENTAL_t_ops_loop decides before it collapses (t_ops_loop()); the engine's invariants()
-    // refuses an inverted face.
-    if (m_t_ops) return true;
+    // EXPERIMENTAL_t_ops_loop decides before it collapses by rules of its own (t_ops_loop()), and
+    // keeps the stored state as the engine does: the bookkeeping alone, none of the rules here or
+    // the engine's; the engine's invariants() still refuses an inverted face. The engine's split
+    // reads that state: it holds a tracked edge's halves to the edge's envelope, and the edge's
+    // labels say which. MEASURED (12-07, the 63 runs of the 2D cases): skipping the bookkeeping,
+    // 51 runs left region-boundary edges untracked, up to 231; with it none, and the same outcome
+    // round by round in every run.
+    if (m_t_ops) return TriOptimizerMesh::collapse_edge_bookkeeping_after(t);
     const size_t v2_id = collapse_cache.local().v2_id;
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
@@ -493,7 +498,7 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
 {
-    if (m_t_ops) return true; // see collapse_edge_after()
+    if (m_t_ops) return TriOptimizerMesh::collapse_edge_bookkeeping_before(t); // see ..._after()
     // The collapse length gate lives in the shared pass, which filters the candidate list against
     // collapsing_l2 scaled by the endpoints' sizing scalars.
     if (!TriOptimizerMesh::collapse_edge_before(t)) {
@@ -515,6 +520,33 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
     // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
     return true;
+}
+
+void TopoOffsetTriMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, const size_t v2_id)
+{
+    // Diagnostic: the flattest face this collapse is about to reshape, read back by
+    // record_flatness() in collapse_after_vertex().
+    {
+        double f = 1.;
+        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
+            f = std::min(f, face_flatness(fid));
+        }
+        m_collapse_parent_flatness.local() = f;
+    }
+
+    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
+    // membership this collapse can change. Captured here because the edge no longer exists in
+    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
+    {
+        std::vector<size_t>& link = m_collapse_edge_link.local();
+        link.clear();
+        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
+            for (const size_t w : oriented_tri_vids(fid)) {
+                if (w != v1_id && w != v2_id) link.push_back(w);
+            }
+        }
+        wmtk::vector_unique(link);
+    }
 }
 
 bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
@@ -549,29 +581,8 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
         }
         std::sort(cv.v2_only.begin(), cv.v2_only.end());
     }
-    // Diagnostic: the flattest face this collapse is about to reshape, read back by
-    // record_flatness() in collapse_after_vertex().
-    {
-        double f = 1.;
-        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
-            f = std::min(f, face_flatness(fid));
-        }
-        m_collapse_parent_flatness.local() = f;
-    }
-
-    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
-    // membership this collapse can change. Captured here because the edge no longer exists in
-    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
-    {
-        std::vector<size_t>& link = m_collapse_edge_link.local();
-        link.clear();
-        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
-            for (const size_t w : oriented_tri_vids(fid)) {
-                if (w != v1_id && w != v2_id) link.push_back(w);
-            }
-        }
-        wmtk::vector_unique(link);
-    }
+    // The state collapse_after_vertex() reads: the flattest face, the edge's link.
+    collapse_bookkeeping_before_vertex(v1_id, v2_id);
 
     const auto& VE = m_vertex_extra;
 

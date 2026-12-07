@@ -647,7 +647,36 @@ public:
     void collapse_all_edges(bool is_limit_length = true);
     bool collapse_edge_before(const Tuple& t) override;
     bool collapse_edge_after(const Tuple& t) override;
+    /**
+     * @brief A collapse's bookkeeping alone, none of its rules.
+     *
+     * collapse_edge_before() and collapse_edge_after() do two things: they decide whether the
+     * collapse may happen (the length gates, the feature points, the application's
+     * collapse_before_vertex(), the box rule, the surface rule, no face inverted, the quality gate,
+     * the envelope tests, the link condition under preserve_topology), and they keep the mesh's
+     * stored state right when it does (the qualities of the faces it changes, the attributes of
+     * the edges it merges, the survivor's surface flag, the renamed edges' orientations, the
+     * feature anchor, collapse_after_vertex()). These two run only the second part, for an
+     * application that decides by rules of its own and still needs the state kept as the engine
+     * keeps it (topological_offset's EXPERIMENTAL_t_ops_loop). The engine's own collapses go
+     * through collapse_edge_before()/after(), which run both, in the order they always did.
+     * Before: the cache, collapse_bookkeeping_before_vertex(), the changed faces and their
+     * qualities, the merged edges. After: their write-back, then collapse_after_vertex().
+     */
+    bool collapse_edge_bookkeeping_before(const Tuple& t);
+    bool collapse_edge_bookkeeping_after(const Tuple& t);
 
+private:
+    // The parts collapse_edge_before()/after() and their bookkeeping-only twins share: the
+    // cache's start (ends, length), the changed faces and their qualities after (with `rules`,
+    // false on an inverted face or a refused quality), the merged edges' attributes and the
+    // surface edges, and the write-back after the collapse.
+    void collapse_cache_begin(const Tuple& loc);
+    bool collapse_cache_faces(const Tuple& loc, bool rules);
+    void collapse_cache_edges(const Tuple& loc);
+    bool collapse_apply_cache();
+
+public:
     /**
      * @brief Coarsen the mesh without letting the max energy rise.
      *
@@ -936,6 +965,11 @@ protected:
     virtual void collapse_pass_begin() {}
     virtual void collapse_pass_end(size_t) {}
     virtual bool collapse_before_vertex(size_t, size_t) { return true; }
+    /// The application's bookkeeping before a collapse, no rule: what collapse_after_vertex()
+    /// needs and only the mesh before the collapse can give (topological_offset: the collapsing
+    /// edge's link). Run by collapse_edge_bookkeeping_before(); an application whose
+    /// collapse_before_vertex() keeps the same state calls it from there.
+    virtual void collapse_bookkeeping_before_vertex(size_t, size_t) {}
     virtual bool collapse_quality_allowed(size_t v1, size_t, double q, double ring_max) const
     {
         return !m_vertex_attribute.at(v1).m_is_rounded || q <= m_params.stop_energy ||

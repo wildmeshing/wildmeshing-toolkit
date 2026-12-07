@@ -109,7 +109,7 @@ TriOptimizerMesh::collapse_all_edges_impl(bool is_limit_length, int lock_ring, s
     return accepted;
 }
 
-bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edge
+void TriOptimizerMesh::collapse_cache_begin(const Tuple& loc)
 {
     const auto& VA = m_vertex_attribute;
     auto& cache = collapse_cache.local();
@@ -120,75 +120,16 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     cache.surface_edges.clear();
     cache.renamed_orientations.clear();
 
-    size_t v1_id = loc.vid(*this);
-    auto loc1 = switch_vertex(loc);
-    size_t v2_id = loc1.vid(*this);
+    cache.v1_id = loc.vid(*this);
+    cache.v2_id = switch_vertex(loc).vid(*this);
 
-    cache.v1_id = v1_id;
-    cache.v2_id = v2_id;
+    cache.edge_length = (VA[cache.v1_id].m_posf - VA[cache.v2_id].m_posf).norm();
+}
 
-    cache.edge_length = (VA[v1_id].m_posf - VA[v2_id].m_posf).norm();
-
-    // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
-    // an edge that is already at target only makes its neighbours longer, so this is where
-    // "as few elements as hold the max energy" has to be traded against "elements the size
-    // the user asked for". Deliberately NOT scaled by the sizing field: see
-    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work. With a
-    // sizing mesh the target is the length it asks for at the edge's ends.
-    if (m_coarsen_mode && !m_params.coarsen_unbounded) {
-        if (m_sizing_mesh) {
-            const double t =
-                0.8 * 0.5 * (coarsen_target_length(v1_id) + coarsen_target_length(v2_id));
-            if (cache.edge_length > t) {
-                return false;
-            }
-        } else if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
-            return false;
-        }
-    }
-
-    // Feature-point anchors (see TriOptimizerMesh). Immediately before the application's
-    // hook, which is where triwild asked it.
-    if (collapse_breaks_feature_point(v1_id, v2_id)) {
-        m_feature_rejects.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-
-    ///check if on bbox/surface/boundary
-    if (!collapse_before_vertex(v1_id, v2_id)) {
-        return false;
-    }
-
-    if (m_params.limit_collapse_length && collapse_leaves_long_edge(v1_id, v2_id)) {
-        return false;
-    }
-
-    // bbox
-    if (!VA[v1_id].on_bbox_faces.empty()) {
-        if (VA[v2_id].on_bbox_faces.size() < VA[v1_id].on_bbox_faces.size()) {
-            return false;
-        }
-        for (int on_bbox : VA[v1_id].on_bbox_faces)
-            if (std::find(
-                    VA[v2_id].on_bbox_faces.begin(),
-                    VA[v2_id].on_bbox_faces.end(),
-                    on_bbox) == VA[v2_id].on_bbox_faces.end()) {
-                return false;
-            }
-    }
-
-    // surface
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
-        if (VA[v1_id].m_is_rounded && !VA[v2_id].m_is_on_surface) {
-            return false; // do not collapse away from surface
-        }
-
-        // No order rule for the order-2 vertices (a curve's end, where three or more curves
-        // meet): one may collapse into a vertex of a curve, as an order-2 vertex may into a sheet
-        // in 3D. The anchor ball holds the ends (and simwild's junctions), and every segment the
-        // collapse makes is checked against its envelope below. Until 2026-10 a rounded order-2
-        // vertex could collapse only onto order >= 2.
-    }
+bool TriOptimizerMesh::collapse_cache_faces(const Tuple& loc, const bool rules)
+{
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
 
     const auto& n1_locs = get_one_ring_fids_for_vertex(loc);
 
@@ -214,7 +155,7 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
             }
         }
 
-        if (is_inverted(vs)) {
+        if (rules && is_inverted(vs)) {
             return false;
         }
         double q = get_quality(vs);
@@ -222,35 +163,24 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         // AFTER re-smoothing instead -- that is the whole point of it. The inversion check
         // above still applies: an inverted face is not something smoothing can repair, since
         // smooth_vertex_2d refuses to start from one.
-        if (!m_coarsen_mode && !collapse_quality_allowed(v1_id, tid, q, cache.max_energy)) {
+        if (rules && !m_coarsen_mode &&
+            !collapse_quality_allowed(v1_id, tid, q, cache.max_energy)) {
             return false;
         }
         cache.changed_energies.emplace_back(q);
     }
     assert(cache.changed_energies.size() == cache.changed_fids.size());
 
-    // If both vertices are on the surface, the collapsing edge itself must be inside the
-    // envelope. The check of every segment the collapse makes (collapse_edge_after()) does not
-    // cover it: the envelope is one-sided, and the union of a whole input's curves, so a curve
-    // vertex moved across a region onto another curve of its input leaves every new segment on
-    // a curve, inside, while the region between folds away. Removed for one commit (2026-11) on
-    // the argument that the edge disappears; orientation-2d-square-resting-on-a-strip then lost
-    // the square (tracked area 1.0 for 4) and orientation-2d-square-and-clockwise-square 4.8%
-    // of its area. After the energies, as 3D tests its tubes after quality: the exact segment
-    // test is the expensive one, and a collapse the quality gate refuses never pays for it.
-    //
-    // The edge is not tracked, so it covers no input: its own (empty) attributes go to the
-    // hook, which answers an untracked segment with the union.
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
-        const size_t eid = loc.eid(*this);
-        if (!m_edge_attribute.at(eid).m_is_surface_fs &&
-            surface_segment_is_outside(v1_id, v2_id, m_edge_attribute.at(eid))) {
-            return false;
-        }
-    }
+    return true;
+}
 
+void TriOptimizerMesh::collapse_cache_edges(const Tuple& loc)
+{
+    const auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+    const auto& n1_locs = get_one_ring_fids_for_vertex(loc);
 
-    //
     const auto& n12_locs = get_incident_fids_for_edge(loc);
     for (const size_t& tid : n12_locs) {
         auto vs = oriented_tri_vids(tid);
@@ -335,6 +265,104 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
             cache.surface_edges.emplace_back(f, attr);
         }
     }
+}
+
+bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edge
+{
+    const auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    collapse_cache_begin(loc);
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+
+    // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
+    // an edge that is already at target only makes its neighbours longer, so this is where
+    // "as few elements as hold the max energy" has to be traded against "elements the size
+    // the user asked for". Deliberately NOT scaled by the sizing field: see
+    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work. With a
+    // sizing mesh the target is the length it asks for at the edge's ends.
+    if (m_coarsen_mode && !m_params.coarsen_unbounded) {
+        if (m_sizing_mesh) {
+            const double t =
+                0.8 * 0.5 * (coarsen_target_length(v1_id) + coarsen_target_length(v2_id));
+            if (cache.edge_length > t) {
+                return false;
+            }
+        } else if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
+            return false;
+        }
+    }
+
+    // Feature-point anchors (see TriOptimizerMesh). Immediately before the application's
+    // hook, which is where triwild asked it.
+    if (collapse_breaks_feature_point(v1_id, v2_id)) {
+        m_feature_rejects.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+
+    ///check if on bbox/surface/boundary
+    if (!collapse_before_vertex(v1_id, v2_id)) {
+        return false;
+    }
+
+    if (m_params.limit_collapse_length && collapse_leaves_long_edge(v1_id, v2_id)) {
+        return false;
+    }
+
+    // bbox
+    if (!VA[v1_id].on_bbox_faces.empty()) {
+        if (VA[v2_id].on_bbox_faces.size() < VA[v1_id].on_bbox_faces.size()) {
+            return false;
+        }
+        for (int on_bbox : VA[v1_id].on_bbox_faces)
+            if (std::find(
+                    VA[v2_id].on_bbox_faces.begin(),
+                    VA[v2_id].on_bbox_faces.end(),
+                    on_bbox) == VA[v2_id].on_bbox_faces.end()) {
+                return false;
+            }
+    }
+
+    // surface
+    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
+        if (VA[v1_id].m_is_rounded && !VA[v2_id].m_is_on_surface) {
+            return false; // do not collapse away from surface
+        }
+
+        // No order rule for the order-2 vertices (a curve's end, where three or more curves
+        // meet): one may collapse into a vertex of a curve, as an order-2 vertex may into a sheet
+        // in 3D. The anchor ball holds the ends (and simwild's junctions), and every segment the
+        // collapse makes is checked against its envelope below. Until 2026-10 a rounded order-2
+        // vertex could collapse only onto order >= 2.
+    }
+
+    // The faces the collapse changes, their qualities after it, and two of its rules: no face
+    // inverted, the quality gate (collapse_cache_faces()).
+    if (!collapse_cache_faces(loc, /*rules=*/true)) {
+        return false;
+    }
+
+    // If both vertices are on the surface, the collapsing edge itself must be inside the
+    // envelope. The check of every segment the collapse makes (collapse_edge_after()) does not
+    // cover it: the envelope is one-sided, and the union of a whole input's curves, so a curve
+    // vertex moved across a region onto another curve of its input leaves every new segment on
+    // a curve, inside, while the region between folds away. Removed for one commit (2026-11) on
+    // the argument that the edge disappears; orientation-2d-square-resting-on-a-strip then lost
+    // the square (tracked area 1.0 for 4) and orientation-2d-square-and-clockwise-square 4.8%
+    // of its area. After the energies, as 3D tests its tubes after quality: the exact segment
+    // test is the expensive one, and a collapse the quality gate refuses never pays for it.
+    //
+    // The edge is not tracked, so it covers no input: its own (empty) attributes go to the
+    // hook, which answers an untracked segment with the union.
+    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
+        const size_t eid = loc.eid(*this);
+        if (!m_edge_attribute.at(eid).m_is_surface_fs &&
+            surface_segment_is_outside(v1_id, v2_id, m_edge_attribute.at(eid))) {
+            return false;
+        }
+    }
+
+
+    collapse_cache_edges(loc);
 
     if (m_params.preserve_topology) {
         const bool v1_surf = VA[v1_id].m_is_on_surface;
@@ -366,26 +394,11 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     return true;
 }
 
-bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
+bool TriOptimizerMesh::collapse_apply_cache()
 {
     auto& VA = m_vertex_attribute;
     auto& cache = collapse_cache.local();
-    size_t v1_id = cache.v1_id;
-    size_t v2_id = cache.v2_id;
-
-    if (!TriMesh::collapse_edge_after(loc)) {
-        return false;
-    }
-
-    // surface
-    if (cache.edge_length > 0) {
-        for (const auto& [vids, attr] : cache.surface_edges) {
-            // surface envelope
-            if (surface_segment_is_outside(vids[0], vids[1], attr)) {
-                return false;
-            }
-        }
-    }
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
 
     //// update attrs
     // tet attr
@@ -423,6 +436,51 @@ bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
     }
 
     collapse_after_vertex(v1_id, v2_id);
+    return true;
+}
+
+bool TriOptimizerMesh::collapse_edge_bookkeeping_before(const Tuple& loc)
+{
+    collapse_cache_begin(loc);
+    auto& cache = collapse_cache.local();
+    collapse_bookkeeping_before_vertex(cache.v1_id, cache.v2_id);
+    collapse_cache_faces(loc, /*rules=*/false);
+    collapse_cache_edges(loc);
+    return true;
+}
+
+bool TriOptimizerMesh::collapse_edge_bookkeeping_after(const Tuple& loc)
+{
+    if (!TriMesh::collapse_edge_after(loc)) {
+        return false;
+    }
+    return collapse_apply_cache();
+}
+
+bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
+{
+    auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    size_t v1_id = cache.v1_id;
+    size_t v2_id = cache.v2_id;
+
+    if (!TriMesh::collapse_edge_after(loc)) {
+        return false;
+    }
+
+    // surface
+    if (cache.edge_length > 0) {
+        for (const auto& [vids, attr] : cache.surface_edges) {
+            // surface envelope
+            if (surface_segment_is_outside(vids[0], vids[1], attr)) {
+                return false;
+            }
+        }
+    }
+
+    if (!collapse_apply_cache()) {
+        return false;
+    }
 
     if (!m_coarsen_mode) {
         return true;

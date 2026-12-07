@@ -168,6 +168,42 @@ void TopoOffsetTriMesh::t_ops_loop()
         const int64_t chi = int64_t(V.size()) - int64_t(Ed.size()) + int64_t(fids.size());
         return fmt::format("({}, {})", comp, comp - chi);
     };
+    // DEBUG_output: the stored edge tracking the engine's split reads (it holds a tracked edge's
+    // halves to that edge's envelope), against the tracking rebuilt from the tags: an edge is
+    // tracked iff it bounds a region, its two faces' tags differing past the band's output tags
+    // and 0. The loop tracks no front edge. Also the edges whose two face-side records differ.
+    const auto stored_tracking = [&]() {
+        const auto non_band = [&](const size_t fid) {
+            CellTag t = m_face_attribute[fid].tags;
+            for (const int64_t id : out_ids) t.erase(id);
+            t.erase(0);
+            return t;
+        };
+        size_t tracked = 0, untracked = 0, sides = 0;
+        for (const Tuple& f : get_faces()) {
+            const size_t fid = f.fid(*this);
+            for (int j = 0; j < 3; ++j) {
+                const Tuple e = tuple_from_edge(fid, j);
+                const size_t eid = e.eid(*this);
+                const std::optional<Tuple> o = e.switch_face(*this);
+                const bool region = o && non_band(fid) != non_band(o->fid(*this));
+                const bool stored = edge_is_region(eid);
+                if (stored && !region) ++tracked;
+                if (region && !stored) ++untracked;
+                if (o &&
+                    (m_edge_attribute[o->eid(*this)].m_is_surface_fs !=
+                         m_edge_attribute[eid].m_is_surface_fs ||
+                     !(m_edge_attribute[o->eid(*this)].m_labels == m_edge_attribute[eid].m_labels)))
+                    ++sides;
+            }
+        }
+        return fmt::format(
+            "stored tracking, mismatches: tracked off a region boundary {}, region boundary "
+            "untracked {}, two sides differ {}",
+            tracked / 2 + tracked % 2,
+            untracked / 2 + untracked % 2,
+            sides / 2);
+    };
     const auto report = [&](const std::string& where, const std::string& counts) {
         std::string groups = fmt::format(
             "S {}, band {}, rest {}",
@@ -191,7 +227,10 @@ void TopoOffsetTriMesh::t_ops_loop()
             ea,
             flat,
             groups);
-        if (m_offset_params.debug_output) write_debug_frame(where);
+        if (m_offset_params.debug_output) {
+            logger().info("\t[t_ops] {}: {}", where, stored_tracking());
+            write_debug_frame(where);
+        }
     };
 
     // Whether v is on S: on a face of S.

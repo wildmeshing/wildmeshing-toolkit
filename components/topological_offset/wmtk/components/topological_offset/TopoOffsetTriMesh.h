@@ -1830,6 +1830,7 @@ public:
     /// (m_swap_energy_before). The 3D twin is swap_after_cells().
     bool swap_edge_after(const Tuple& t) override;
     bool collapse_before_vertex(size_t v1, size_t v2) override;
+    void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
     void collapse_after_vertex(size_t v1, size_t v2) override;
     void split_after_vertex(size_t v_new) override;
 
