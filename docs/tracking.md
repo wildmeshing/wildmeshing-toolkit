@@ -915,7 +915,11 @@ the one it ends at.
     the exact positions holds is located among the tets at the doubles (a point of the mesh as
     its file has it) and taken at the same coordinates in the exact tet.
     On the coarse tetwild run 62 of 3,000 points get one term, and every point comes back to
-    1e-15; on simwild's two spheres 231 of 2,000.
+    1e-15; on simwild's two spheres 231 of 2,000. With `certify` off, each point is mapped
+    once, at the precision it is given at, and not mapped back (`tailed` 0); on the unit tests'
+    random operations certifying costs 3.3 times mapping once. Both options are the app's
+    `certify` and `source_accuracy` for `volume`, `map_volume` and `map_volume_surfaces`, and
+    keyword arguments of `wm.VolumeTracking` and its `load`.
   - **The exact collapse atlas** (`VolumeMapOptions::collapse_atlas`: `never`, the default;
     `fallback`, where the radial map on a side's real geometry cannot; `first`).
     `volume_atlas.{hpp,cpp}`: the paper's construction for a collapse -- a common domain from
@@ -998,9 +1002,10 @@ the one it ends at.
     self-/spurious intersections.
   - **Lazily, and kept.** An operation's map is built when points first go through it, and
     kept for later calls up to `VolumeMapOptions::cache_bytes` (256 MB; 0 keeps none). The
-    points are found in an operation's tets through a grid over the operations' boxes. On
-    tetwild's 1047980 (about 12,000 operations), 20,000 points take 3.0 s in one call, 4.0 s in
-    20 calls of 1,000, and 0.55 s in 200 calls of one.
+    points are found in an operation's tets through a grid over the operations' boxes (cell by
+    cell, unless its box has more cells than the call has points: then each point's box test).
+    On tetwild's 1047980 (about 12,000 operations), 20,000 points take 3.0 s in one call, 4.0 s
+    in 20 calls of 1,000, and 0.55 s in 200 calls of one.
   - **Stats** (`VolumeMapStats`, `stats_report()`): maps built and failed, with the reasons,
     pairs on real geometry and on fallbacks, those evaluated exactly (`exact_pairs`) and real
     ones with two centres (`two_centres`), decompositions, `surface_not_kept`, `inverted_ops`
@@ -1009,7 +1014,11 @@ the one it ends at.
     and the maps kept.
   - **Threads.** The const queries may run on several threads at once: the operations built
     and kept, and the stats, are kept under a mutex, and the maps built outside it.
-  - **No point.** A position that is not a number is passed by, as it is.
+  - **No point.** A position that is not a number is passed by, as it is. A point an
+    operation's map cannot take -- a pair's coordinates for it that are not numbers or none of
+    which is positive, weights summing to zero, a layout value that is not a number -- is
+    passed by that operation as it is, as a point is by a map that failed to build
+    (`through_failed`); the call's other points are mapped.
   - **Size.** The volume history takes several times the room of the surface history: on
     tetwild's 1017020 33.5 MB, on 101954 3.0 MB.
 - **`VolumeTracking`** (`tracking.hpp`), the user-facing wrapper:
@@ -1034,7 +1043,8 @@ the one it ends at.
 
   ```python
   v = wm.VolumeTracking(report["history"], report["volume_history"],
-                        outputs["history_input"], outputs["history_output"])  # cache_bytes=...
+                        outputs["history_input"], outputs["history_output"])
+  # keywords, here and in load: cache_bytes=256 << 20, certify=True, source_accuracy=2**-50
   tets, bary = v.to_output(tets, bary)  # int64 (n,), float64 (n, 4); -1 and NaN for no tet
   tets, bary = v.to_input(tets, bary)
   xyz, region = v.map_positions(xyz, direction="to_output", regions=None)  # -1: no operation took it
@@ -1052,7 +1062,9 @@ the one it ends at.
   The conventions are `wm.Tracking`'s: `TypeError` and `ValueError` for dtypes and shapes,
   `ValueError` for a history of the other kind in either place, `RuntimeError` for damaged
   bytes or a volume history recorded with another surface history; arrays converted under the
-  GIL, which building and mapping release; one object may be shared by threads.
+  GIL, which building and mapping release; one object may be shared by threads. `certify` and
+  `source_accuracy` are `VolumeMapOptions`' (above); a `source_accuracy` that is not a positive
+  number is a `ValueError`.
 - **The app.** `volume` builds the map from `volume_history` and checks it on `samples` points
   near the tracked surface of `tet_mesh`: how far they move, the conformal distortion and
   det J of the map there, whether they end in their region of `output_tet_mesh`, and the round
