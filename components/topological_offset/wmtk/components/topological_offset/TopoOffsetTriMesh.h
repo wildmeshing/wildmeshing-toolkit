@@ -1010,12 +1010,9 @@ public:
         const LabelIds& l = m_edge_attribute[eid].labels();
         return !l.none() && size_t(*l.begin()) < m_edge_tag_names.size();
     }
-    /// The tags edge `e` carries itself that hold it as the mesh stands: the curve group
-    /// (on_curve) and its edge tags (edge_has_tag()), as edge_bounds_regions() reads them, of
-    /// which an edge the band covers (band triangles on both sides), not of the input complex,
-    /// keeps only those protected_tags keeps. release_covered_edge_tags()' rule, read before it
-    /// runs: the loop (t_ops_loop()) asks it inside a step that may still be undone. 3D's
-    /// face_own_tags_held().
+    /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
+    /// (edge_has_tag()), as edge_bounds_regions() reads them. The loop (t_ops_loop()) tracks an
+    /// edge that carries one; it never releases them where the band covers the edge.
     CellTag edge_own_tags_held(const Tuple& e) const;
     /// Point labels, the input points' (a tagged mesh's point block): bit j is the base's
     /// m_point_names[j], each name a tag id a selection (offsets) can name (m_point_tag_bit: id ->
@@ -2207,11 +2204,6 @@ public:
     /// and surface flag (vertex_has_tracked_edge()).
     void refresh_edge_after_relabel(const Tuple& e);
     void refresh_vertex_after_relabel(size_t v);
-    /// The tag set face fid takes when it flips to the other label, main's handling of
-    /// protected_tags in label_cleanup(): joining the band, the band's tags beside its own
-    /// protected ones; leaving it, its non-band neighbours' tags across edges that are not held,
-    /// which must agree. False if there is none. EXPERIMENTAL_t_ops_loop's release uses it too.
-    bool flip_tag(size_t fid, CellTag& tag) const;
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset edge,
     /// and how many are the other way round. Whole-mesh; zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
@@ -3347,8 +3339,10 @@ public:
      * scheduler at num_threads. The link condition is main's substructure_link_condition() with
      * the tracked edges read from the tags (edge_is_on_surface() under m_t_ops); where
      * EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at the collapse's two
-     * ends, it is run once per tag with that tag's boundary alone tracked. The band writes its
-     * output tags over a face's own but the protected ones (band_face_tags()). 2D, one Out entry.
+     * ends, it is run once per tag with that tag's boundary alone tracked. The march writes the
+     * band's output tags over a face's own but the protected ones (band_face_tags()); in the loop
+     * a face joining the band adds them to its own, and a face leaving it drops them alone. 2D,
+     * one Out entry.
      */
     void t_ops_loop();
     /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
@@ -3491,25 +3485,21 @@ public:
     void set_offset_tri_tags();
     /// A band face's tags, from the face's own (`own`) and its entry's output tags (`output`):
     /// the protected ones of `own` (Parameters::protected_kept()), `output`, `own`'s overlays, and
-    /// ambient iff no body tag. set_offset_tri_tags()'s rule; EXPERIMENTAL_t_ops_loop's band
-    /// takes faces by it too.
+    /// ambient iff no body tag. set_offset_tri_tags()'s rule.
     CellTag band_face_tags(const CellTag& own, const CellTag& output) const;
     /// The edges the band covers (band triangles on both sides), not of the input complex: their
     /// edge tags and the curve group give way unless protected_tags keeps them. Run after
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's
     /// release_covered_face_tags(), one dimension down.
     void release_covered_edge_tags();
-    /// The same over `edges` alone. The loop (t_ops_loop()) runs it over the edges of the faces
-    /// an operation it kept gave the band, before untrack_unbounding() over them. As 3D's.
-    void release_covered_edge_tags(const std::vector<Tuple>& edges);
     /// A tracked edge with the band on both sides, one tag set across it, no edge tag and not on
     /// the curve group, no longer bounds anything: untracked, its corners' region and surface
     /// flags re-derived. Run after release_covered_edge_tags(). 3D's untrack_covered_boundaries().
     void untrack_covered_boundaries();
     /// Whether held edge `e` still bounds two regions; 3D's face_bounds_regions(), one dimension
     /// down: on the curve group or with an edge tag, or its two triangles' regions differ -- a
-    /// triangle's regions its tags, a band triangle's its protected tags alone. The wall bounds
-    /// none.
+    /// triangle's regions its tags, a band triangle's its protected tags alone (in the loop,
+    /// m_t_ops, its tags as stored: the loop concatenates). The wall bounds none.
     bool edge_bounds_regions(const Tuple& e) const;
     /// Untracks the region edges among `edges` that no longer bound two regions
     /// (edge_bounds_regions()), the input complex's excepted, and refreshes their corners' flags;

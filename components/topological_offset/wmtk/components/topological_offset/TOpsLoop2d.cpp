@@ -31,8 +31,12 @@ void TopoOffsetTriMesh::t_ops_loop()
     const double delta = region_delta(-1);
     const std::shared_ptr<const ExactBandIntegral2D>& bx = band_exact_for(-1);
 
-    // The band's output tags, written over a band face's own but its protected ones
-    // (band_face_tags(), main's rule; 12-07, Uday: protected_tags as main handles them).
+    // The band's output tags, which a face the loop gives the band adds to its own (no overwrite),
+    // and a face leaving it drops. The march wrote them as main does (set_offset_tri_tags(): over a
+    // face's own but the protected ones); protected_tags reaches no further (Uday, 12-08: the march
+    // never meets the scene's R2, every other operation concatenates). MEASURED (02a42b0307, the
+    // loop writing over too, R1 protected): the scene at delta 1.0 stopped converging; the band cut
+    // R2 back, and 3 front vertices were held off the level set.
     CellTag out_ids;
     for (const std::string& name : m_offset_params.offsets[0].output_tags) {
         const auto it = m_tag_name_to_id.find(name);
@@ -54,31 +58,38 @@ void TopoOffsetTriMesh::t_ops_loop()
         for (int j = 0; j < 3; ++j) refresh_edge_after_relabel(tuple_from_edge(fid, size_t(j)));
         for (const size_t v : oriented_tri_vids(fid)) refresh_vertex_after_relabel(v);
     };
-    // A region boundary the band covers, its two faces' regions alike (a band face's are its
-    // protected tags, edge_bounds_regions()), is untracked as main's construction and label growth
-    // untrack it (untrack_unbounding(), untrack_covered_boundaries()): over the edges of v's faces,
-    // once an operation that changed their labels is kept, never inside one that may be undone.
-    // An undo restores labels and tags and track_face() derives the front's tracking from them,
-    // but an untracked region boundary cannot be derived back. MEASURED (12-07, the scene at
-    // delta 1.0 to 1.5, 4 and 8 threads): untracked inside the step chain of a t = 1 the link
-    // condition then undid, an edge between an R2 face and an ambient face stayed untracked, and
-    // the collapses moved it 36 eps off R2's boundary. A face leaving the band never uncovers a
-    // region boundary: it takes its non-band neighbours' tags (flip_tag(), release below). First
-    // the curve group and the edge tags on the edges the band covers give way unless protected,
-    // as main's construction and label growth release them before they untrack
-    // (release_covered_edge_tags()), which the tracking read inside a step already assumes
-    // (edge_own_tags_held()). As 3D's, where the failure without the release was measured.
+    // A stored region edge whose two faces now carry one tag set is untracked
+    // (untrack_unbounding(), edge_bounds_regions() reading the tags as stored under m_t_ops): over
+    // the edges of v's faces, once a join, split or release is kept, never inside an operation that
+    // may be undone. Concatenation alone never makes two different tag sets equal: adding the
+    // output tags to one side, or to both, or dropping them, keeps them apart. The march does: it
+    // wrote over the faces it took, but kept a region boundary along the front tracked (main's
+    // reading, a band face's regions its protected tags, differs from any non-band face's). Where
+    // a face it wrote over (R2 -> band) meets an ambient face, the loop's join of that face (band
+    // on both sides) or release of the march's (ambient on both sides) leaves a tracked R2 edge
+    // inside one tag set, which the engine's collapse would still hold to R2's envelope. Never
+    // inside an operation that may be undone: an undo restores labels and tags and track_face()
+    // derives the front's tracking from them, but an untracked edge cannot be derived back.
+    // MEASURED (02a42b0307, the scene at delta 1.0 to 1.5, 4 and 8 threads): untracked inside the
+    // step chain of a t = 1 the link condition then undid, an edge between an R2 face and an
+    // ambient face stayed untracked, and the collapses moved it 36 eps off R2's boundary.
     const auto untrack_covered = [&](const size_t v) {
         std::vector<Tuple> edges;
         for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
             for (int j = 0; j < 3; ++j) edges.push_back(tuple_from_edge(fid, size_t(j)));
         }
-        release_covered_edge_tags(edges);
         untrack_unbounding(edges);
     };
     const auto add_band = [&](const size_t fid) {
         m_face_extra[fid].label = 2;
-        m_face_attribute[fid].tags = band_face_tags(m_face_attribute[fid].tags, out_ids);
+        CellTag t = m_face_attribute[fid].tags;
+        t.insert(out_ids.begin(), out_ids.end());
+        if (has_body(t)) {
+            t.erase(0);
+        } else {
+            t.insert(0);
+        }
+        m_face_attribute[fid].tags = t;
         track_face(fid);
     };
 
@@ -180,8 +191,8 @@ void TopoOffsetTriMesh::t_ops_loop()
     };
     // DEBUG_output: the stored edge tracking the engine's split reads (it holds a tracked edge's
     // halves to that edge's envelope), against the tracking rebuilt from the tags: an edge off
-    // the front is a region edge iff it bounds regions (edge_bounds_regions(): a band face's
-    // regions are its protected tags); a front edge is tracked, as an offset edge or as a region
+    // the front is a region edge iff it bounds regions (edge_bounds_regions(): under m_t_ops, the
+    // faces' tags as stored differ); a front edge is tracked, as an offset edge or as a region
     // edge the front lies along (held and front, which the tags no longer tell apart). Also the
     // edges whose two face-side records differ, and the vertices whose stored surface flag
     // (m_is_on_surface, which the engine's collapse reads before it holds a vertex's tracked
@@ -316,8 +327,8 @@ void TopoOffsetTriMesh::t_ops_loop()
             for (const int64_t id : t2) {
                 if (id != 0 && !t1.count(id)) out.insert(id);
             }
-            // ... and the tags the edge carries itself that still hold it, the curve group and
-            // the edge tags (edge_own_tags_held()), each a boundary of its own. As 3D's.
+            // ... and the tags the edge carries itself, the curve group and the edge tags
+            // (edge_own_tags_held()), each a boundary of its own. As 3D's.
             const CellTag own = edge_own_tags_held(e);
             out.insert(own.begin(), own.end());
         }
@@ -897,31 +908,19 @@ void TopoOffsetTriMesh::t_ops_loop()
             // only x inside or within tol); the splits that follow put the front where d = delta.
             // MEASURED (delta 0.6, trace tolerance 0.0001%, round 3): the midpoint of front edge
             // 260-263 (both ends on the level set) landed 1.96% past it, and stayed for 12 rounds.
-            // x's band faces leave with the tags main's label growth gives a face leaving the band
-            // (flip_tag(): its non-band neighbours' across edges that are not held, which must
-            // agree, its own protected tags kept), taken in turn as each finds a non-band
-            // neighbour; all or none. The band wrote over their other tags (band_face_tags()).
-            const auto leave = [&](const size_t x) {
-                std::vector<size_t> left;
-                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
-                    if (m_face_extra[fid].label == 2) left.push_back(fid);
+            // A face leaving the band drops the band's output tags and keeps every other tag it
+            // has (Uday, 12-08), add_band()'s inverse.
+            const auto remove_band = [&](const size_t fid) {
+                m_face_extra[fid].label = 0;
+                CellTag t = m_face_attribute[fid].tags;
+                for (const int64_t id : out_ids) t.erase(id);
+                if (has_body(t)) {
+                    t.erase(0);
+                } else {
+                    t.insert(0);
                 }
-                for (bool moved = true; moved && !left.empty();) {
-                    moved = false;
-                    for (auto it = left.begin(); it != left.end();) {
-                        CellTag tag;
-                        if (!flip_tag(*it, tag)) {
-                            ++it;
-                            continue;
-                        }
-                        m_face_extra[*it].label = 0;
-                        m_face_attribute[*it].tags = tag;
-                        track_face(*it);
-                        it = left.erase(it);
-                        moved = true;
-                    }
-                }
-                return left.empty();
+                m_face_attribute[fid].tags = t;
+                track_face(fid);
             };
             const auto release_wins = [&](const size_t x) {
                 bool in = false, off = false;
@@ -942,16 +941,9 @@ void TopoOffsetTriMesh::t_ops_loop()
                 std::map<std::array<size_t, 3>, std::pair<int, CellTag>> was;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                     was[corners(fid)] = {m_face_extra[fid].label, m_face_attribute[fid].tags};
+                    if (m_face_extra[fid].label == 2) remove_band(fid);
                 }
-                const auto restore = [&]() {
-                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
-                        const auto& [label, tags] = was.at(corners(fid));
-                        m_face_extra[fid].label = label;
-                        m_face_attribute[fid].tags = tags;
-                        track_face(fid);
-                    }
-                };
-                bool back = leave(x) && join_chain(x) == 0;
+                bool back = join_chain(x) == 0;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                     const auto it = was.find(corners(fid));
                     if (it == was.end()) {
@@ -959,10 +951,12 @@ void TopoOffsetTriMesh::t_ops_loop()
                     }
                     back = back && m_face_extra[fid].label == it->second.first;
                 }
-                restore();
-                if (back && !leave(x)) {
-                    restore();
-                    back = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    const auto& [label, tags] = was.at(corners(fid));
+                    m_face_extra[fid].label = label;
+                    m_face_attribute[fid].tags = tags;
+                    track_face(fid);
+                    if (back && label == 2) remove_band(fid);
                 }
                 return back;
             };

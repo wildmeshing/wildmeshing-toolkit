@@ -2433,9 +2433,9 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D. Written over the face's own tags but the protected
-            // ones (band_face_tags()). EXPERIMENTAL_t_ops_loop kept every tag from 12-07 (the
-            // scene's R1, written over at delta 1.0, lost the faces the band covers) until its
-            // configs listed R1 in protected_tags (Uday, 12-07: main's handling).
+            // ones (band_face_tags()). EXPERIMENTAL_t_ops_loop too (Uday, 12-08: protected_tags
+            // applies to the march alone); the loop's own operations then concatenate
+            // (t_ops_loop()).
             const size_t k = band_face_entry(f_id);
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
             m_face_attribute[f_id].tags = band_face_tags(m_face_attribute[f_id].tags, ids);
@@ -2475,18 +2475,13 @@ CellTag TopoOffsetTriMesh::band_face_tags(const CellTag& own, const CellTag& out
 
 void TopoOffsetTriMesh::release_covered_edge_tags()
 {
-    release_covered_edge_tags(get_edges());
-}
-
-void TopoOffsetTriMesh::release_covered_edge_tags(const std::vector<Tuple>& edges)
-{
     if (!m_offset_params.release_covered_tags) return; // a carving caller keeps its blocks
     // See the declaration. 3D's release_covered_face_tags(), one dimension down: 3D's face tags
     // and surface group are 2D's edge tags and curve group (on_curve). The edges the band covers
     // -- both triangles band triangles -- not of the input complex (label 1): an edge tag gives
     // way unless protected_tags keeps it (Parameters::protected_kept()), and so does the curve
     // group, as the triangles' other tags do (set_offset_tri_tags()).
-    for (const Tuple& e : edges) {
+    for (const Tuple& e : get_edges()) {
         const size_t eid = e.eid(*this);
         if (m_edge_extra[eid].label == 1) continue;
         const std::optional<Tuple> opp = e.switch_face(*this);
@@ -2518,11 +2513,7 @@ CellTag TopoOffsetTriMesh::edge_own_tags_held(const Tuple& e) const
     for (const auto& [id, bit] : m_edge_tag_bit) {
         if (edge_has_tag(eid, bit)) own.insert(id);
     }
-    if (own.empty() || m_edge_extra[eid].label == 1) return own;
-    const std::optional<Tuple> opp = e.switch_face(*this);
-    if (!opp || m_face_extra[e.fid(*this)].label != 2 || m_face_extra[opp->fid(*this)].label != 2)
-        return own;
-    return m_offset_params.protected_kept(own);
+    return own;
 }
 
 void TopoOffsetTriMesh::untrack_covered_boundaries()
@@ -2559,9 +2550,13 @@ bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
     if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
+    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a face the loop gives the band keeps
+    // every tag (t_ops_loop()'s add_band()), so a triangle's regions are its tags as stored, as
+    // the loop's tracking reads them (edge_is_on_surface()). Read as above, the R2 boundary a
+    // join covers would be untracked while the loop still tracks it.
     const auto regions = [&](const size_t f) {
         const CellTag& g = m_face_attribute[f].tags;
-        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
+        return m_face_extra[f].label == 2 && !m_t_ops ? m_offset_params.protected_kept(g) : g;
     };
     return regions(e.fid(*this)) != regions(opp->fid(*this));
 }
