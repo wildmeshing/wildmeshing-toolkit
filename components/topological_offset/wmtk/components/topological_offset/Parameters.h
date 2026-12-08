@@ -125,6 +125,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
     /// touch under t_ops_loop (TopoOffsetTriMesh::t_ops_loop()).
     std::vector<std::array<std::string, 2>> t_ops_allow_contact;
+    /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
+    /// "free" or "off" (TopoOffsetTriMesh::t_ops_loop()).
+    std::string t_ops_smooth = "level_set";
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -422,6 +425,7 @@ struct Parameters : public wmtk::OptimizerParameters
             t_ops_allow_contact.push_back(
                 {{pair[0].get<std::string>(), pair[1].get<std::string>()}});
         }
+        t_ops_smooth = json_params["EXPERIMENTAL_t_ops_smooth"];
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

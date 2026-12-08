@@ -3323,31 +3323,25 @@ public:
     //// overriden splits/invariants
 
     /**
-     * @brief EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.3 (2026-12-06), in place
-     * of construct_offset(), label_growth() and optimize_offset(). S is the input region (face
-     * label 1, frozen) and the band (label 2). E = main's per-face energy: w area (AMIPS / s)^3 over
-     * every face (cell_energy()) plus J_t / delta over the band faces. Rounds of
-     *   repair:   the simplicial embedding of S (S full);
-     *   splits:   main's length splits; then, one edge at a time, each edge (u, x) with u on S and
-     *             x off it: x joins whole (the band takes each face (x, a, b) of x with (a, b) on
-     *             the front) if that lowers E more than the best cut of every edge from x to S;
-     *             else the edge is cut at E's best t in (0, 1) (split at w = u + t (x - u), the
-     *             band takes each face (u, f, w) with (u, f) on the front) if that lowers E. A
-     *             split stands only if the link condition allows the collapse w -> u (which would
-     *             undo it); x joins whole by that split on each edge from x to S, then the
-     *             collapses of the split points into x where the link condition allows them,
-     *             all or nothing. Joins pass after pass until a pass makes none, then one pass
-     *             with the splits;
-     *   collapses: main's length collapses (E may not rise), never removing a vertex of A, of a
-     *             boundary between different region tags, or of the domain wall, and only where
-     *             S stays full at the kept vertex;
-     * until a round changes nothing or max_rounds. No vertex moves (no smoothing), no swaps. Each
-     * stage after the repair runs through main's scheduler at num_threads (run_pass()). The
-     * link condition is main's substructure_link_condition() with the tracked edges read from the
-     * tags (edge_is_on_surface() under m_t_ops); where EXPERIMENTAL_t_ops_allow_contact lists
-     * every pair of tags bounding at the collapse's two ends, it is run once per tag with that
-     * tag's boundary alone tracked. The band adds its output tags to a face's tags; nothing is
-     * overwritten. 2D, one Out entry.
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec, whose doc is the full description): the
+     * offset loop (2026-12-06, its rules of 12-07), in place of label_growth() and
+     * optimize_offset() after main's march. S is the input region (face label 1) and the band
+     * (label 2); d the exact distance to the input region, tol = sphere_trace_tol(delta). Rounds of
+     *   smoothing:  one pass of the engine's (EXPERIMENTAL_t_ops_smooth; none if "off");
+     *   repair:     the simplicial embedding of S (S full);
+     *   splits:     main's length splits; then passes of releases and t_splits over the edges
+     *               (u, x) from S to a vertex x off it: x joins whole (t = 1) if d(x) <= delta +
+     *               tol, else the edge is split where d = delta; each under the link condition;
+     *   collapses:  main's length collapses, S kept full, region boundaries in their envelopes;
+     *   swaps:      the engine's, under TriWild's rules;
+     *   refinement: the engine's stuck refinement;
+     * until a round ends with the front within tol of the level set and the max AMIPS below
+     * stop_energy, a round changes nothing, or max_rounds. Each stage runs through main's
+     * scheduler at num_threads. The link condition is main's substructure_link_condition() with
+     * the tracked edges read from the tags (edge_is_on_surface() under m_t_ops); where
+     * EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at the collapse's two
+     * ends, it is run once per tag with that tag's boundary alone tracked. The band writes its
+     * output tags over a face's own but the protected ones (band_face_tags()). 2D, one Out entry.
      */
     void t_ops_loop();
     /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
@@ -3368,6 +3362,25 @@ public:
     /// envelope, the engine's after-check. The loop's other collapses undo its own splits and
     /// need none. Per thread, as m_t_ops_entity.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
+    /// Under m_t_ops, where vertex vid lies by its faces' labels, for the loop's smoothing
+    /// (EXPERIMENTAL_t_ops_smooth): on the input region (a face of label 1), in the band alone,
+    /// off S alone, or on the front (faces of the band and of label 0).
+    enum class TOpsSide { Input, Band, Off, Front };
+    TOpsSide t_ops_side(size_t vid) const;
+    /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
+    /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
+    /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
+    /// starts), m_t_ops_side_pre, recorded by smooth_before() (smoothing_position_is_allowed()).
+    double t_ops_side_excess(size_t vid, const Vector2d& p) const;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_t_ops_side_pre{0.};
+    /// EXPERIMENTAL_t_ops_smooth "level_set": front vertex t's move, the engine's projected step
+    /// (smooth_vertex_2d()) with the level set for the envelope. The engine's solve gives y, the
+    /// AMIPS minimum (a front vertex has no envelope); each candidate x + 2^-k (y - x), k <
+    /// project_line_search_steps, x where the vertex was, goes along the distance's gradient to d
+    /// = delta, and the first that lies within tol of the level set, inverts no face, lowers the
+    /// worst AMIPS of the ring (smoothing_ring_energy()) and passes
+    /// smoothing_position_is_allowed() is taken; none, and the vertex stays.
+    bool smooth_front_on_level_set(const Tuple& t);
     /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
     CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end

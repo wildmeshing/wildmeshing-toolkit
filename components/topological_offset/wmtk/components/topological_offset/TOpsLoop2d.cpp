@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <numeric>
@@ -508,6 +509,69 @@ void TopoOffsetTriMesh::t_ops_loop()
     int refine_cooldown = m_params.stuck_refine_cooldown;
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
+        // ---- smoothing (12-08; Uday 12-07: on, with a key to turn it off), first in the round:
+        // one pass of the engine's (smooth_all_vertices()) under TriWild's rules (m_op_rules),
+        // AMIPS. A vertex in the band alone stays inside the level set and one off S alone outside
+        // it, to tol (t_ops_side_excess()); a front vertex slides on the level set ("level_set",
+        // smooth_front_on_level_set()) or moves as any other ("free"), and the round's releases
+        // and splits put the front back on the level set before the round's check reads it. Its
+        // moves are not changes for the stop at the round's end: a pass moves some vertex a
+        // little nearly always, and that stop is for a round that leaves the operations nothing
+        // to do. The engine's per-pass frame is off, as in the repulsion passes: report() writes
+        // this stage's. MEASURED (12-08, the 24 cases at 0 / 4 / 8 threads): "level_set" converges
+        // in 19 / 18 / 19 (none: 19 each), the same band topology, the worst AMIPS at convergence
+        // lower in 13 / 14 / 13 (median 7.8 -> 4.9 serial); the four small shapes take 2 to 6
+        // rounds more, the engine's stall test (optimization_stalled()) taking each round's
+        // smoothing for progress and refining later. "free" converges in 13 / 9 / 13: 201 of its
+        // 217 serial passes put front vertices off the level set, and the splits that bring them
+        // back add vertices (median 1.15x) and slivers (max AMIPS above 20 in 3 / 6 / 3 runs).
+        if (m_offset_params.t_ops_smooth != "off") {
+            const auto front_off = [&]() {
+                size_t n = 0;
+                for (const Tuple& v : get_vertices()) {
+                    const size_t x = v.vid(*this);
+                    bool in = false, out = false;
+                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                        (m_face_extra[fid].label != 0 ? in : out) = true;
+                    }
+                    if (in && out && std::abs(dist(x) - delta) > tol) ++n;
+                }
+                return n;
+            };
+            const size_t off_before = front_off();
+            std::vector<Vector2d> was(vert_capacity());
+            for (const Tuple& v : get_vertices()) {
+                was[v.vid(*this)] = m_vertex_attribute[v.vid(*this)].m_posf;
+            }
+            // The engine's veto reads the stored face quality, which the loop's other operations
+            // do not keep (as for the swaps below).
+            for (const Tuple& f : get_faces()) {
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            }
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TriWild;
+            const bool frames = m_params.debug_output;
+            m_params.debug_output = false;
+            smooth_all_vertices(1);
+            m_params.debug_output = frames;
+            m_op_rules = saved_rules;
+            size_t moved = 0, moved_front = 0;
+            for (const Tuple& v : get_vertices()) {
+                const size_t x = v.vid(*this);
+                if (m_vertex_attribute[x].m_posf == was[x]) continue;
+                ++moved;
+                if (t_ops_side(x) == TOpsSide::Front) ++moved_front;
+            }
+            report(
+                fmt::format("tops_r{}_0_smooth", round),
+                fmt::format(
+                    "{} vertices moved, {} of them on the front; front vertices off the level set "
+                    "by more than tol {} -> {}",
+                    moved,
+                    moved_front,
+                    off_before,
+                    front_off()));
+        }
         // ---- t_split, repair S: the simplicial embedding of S.
         relabel();
         m_edge_split_mode = EdgeSplitMode::Midpoint;
@@ -1269,6 +1333,63 @@ void TopoOffsetTriMesh::t_ops_loop()
     relabel();
     consolidate_mesh();
     m_t_ops = false;
+}
+
+TopoOffsetTriMesh::TOpsSide TopoOffsetTriMesh::t_ops_side(const size_t vid) const
+{
+    bool band = false, off = false;
+    for (const size_t fid : get_one_ring_fids_for_vertex(vid)) {
+        const auto label = m_face_extra[fid].label;
+        if (label == 1) return TOpsSide::Input;
+        (label == 2 ? band : off) = true;
+    }
+    return band && off ? TOpsSide::Front : band ? TOpsSide::Band : TOpsSide::Off;
+}
+
+double TopoOffsetTriMesh::t_ops_side_excess(const size_t vid, const Vector2d& p) const
+{
+    const TOpsSide side = t_ops_side(vid);
+    if (side != TOpsSide::Band && side != TOpsSide::Off) return 0.;
+    const double delta = region_delta(-1);
+    const double tol = sphere_trace_tol(delta);
+    const double d = band_exact_for(-1)->distance(p);
+    return side == TOpsSide::Band ? d - (delta + tol) : (delta - tol) - d;
+}
+
+bool TopoOffsetTriMesh::smooth_front_on_level_set(const Tuple& t)
+{
+    // See the declaration. A candidate goes to the level set in one step, p + (delta - d) g, g =
+    // (p - y) / d the distance's gradient, y p's foot: exact while the foot stays y, which holds
+    // inward and outward up to the medial axis; the check of d at the result decides either way.
+    const size_t vid = t.vid(*this);
+    const double delta = region_delta(-1);
+    const double tol = sphere_trace_tol(delta);
+    const ExactBandIntegral2D& bx = *band_exact_for(-1);
+    const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);
+    const Vector2d x = smoothing_position(vid);
+    const double before = smoothing_ring_energy(ring, false);
+    // The engine's solve, for y; its checks are of y and do not decide here (its "smooth:" line
+    // counts them).
+    TriOptimizerMesh::smooth_after(t);
+    const Vector2d y = smoothing_position(vid);
+    for (int k = 0; k < m_params.project_line_search_steps; ++k) {
+        const Vector2d p = x + std::pow(0.5, k) * (y - x);
+        Vector2d g;
+        const double d = bx.distance(p, g);
+        const Vector2d q = p + (delta - d) * g;
+        if (!(std::abs(bx.distance(q) - delta) <= tol)) continue;
+        set_smoothing_position(vid, q);
+        bool inverted = false;
+        for (const size_t fid : ring) inverted = inverted || is_inverted(fid);
+        if (inverted || !(smoothing_ring_energy(ring, false) < before) ||
+            !smoothing_position_is_allowed(vid, q)) {
+            continue;
+        }
+        for (const size_t fid : ring) m_face_attribute[fid].m_quality = get_quality(fid);
+        return true;
+    }
+    set_smoothing_position(vid, x);
+    return false;
 }
 
 } // namespace wmtk::components::topological_offset

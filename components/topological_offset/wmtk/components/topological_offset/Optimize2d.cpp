@@ -920,6 +920,18 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
         return false;
     }
 
+    // The loop's smoothing (EXPERIMENTAL_t_ops_smooth, 12-08): the excess past the vertex's side
+    // of the level set where the move starts (smoothing_position_is_allowed()). With "level_set" a
+    // front vertex on a region boundary is not moved: the level set and the boundary leave it no
+    // line to slide on.
+    if (m_t_ops) {
+        if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
+            t_ops_side(vid) == TOpsSide::Front) {
+            return false;
+        }
+        m_t_ops_side_pre.local() = t_ops_side_excess(vid, m_vertex_attribute[vid].m_posf);
+    }
+
     return true;
 }
 
@@ -1140,7 +1152,15 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // over the ring (smoothing_extra_energy() gives none), its quality veto on the ring's max, a
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
-    if (triwild_rules()) return TriOptimizerMesh::smooth_after(t);
+    if (triwild_rules()) {
+        // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
+        // on the level set (smooth_front_on_level_set()).
+        if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&
+            t_ops_side(vid) == TOpsSide::Front) {
+            return smooth_front_on_level_set(t);
+        }
+        return TriOptimizerMesh::smooth_after(t);
+    }
 
     // Every vertex, front or not, goes through the shared smoother -- same solver, line search and
     // accept tests -- with the offset's options: its objective is its part of the energy
