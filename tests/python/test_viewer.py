@@ -88,6 +88,8 @@ def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_col
                                 colour)
     (ambient,) = items["volume tags"]["ambient"]["layers"]
     assert np.allclose(ambient.get_color(), viewer.AMBIENT_3D)
+    # The interior faces, which show through at transparency 0.5, too: not polyscope's default.
+    assert np.allclose(ambient.get_interior_color(), viewer.AMBIENT_3D)
     assert "ambient" not in colour.colours  # it takes no palette colour
     for ambient_colour in (viewer.AMBIENT_2D, viewer.AMBIENT_3D):
         assert all(not np.allclose(c, ambient_colour, atol=0.1) for c in viewer.PALETTE)
