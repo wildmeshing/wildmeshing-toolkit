@@ -878,13 +878,13 @@ class Viewer:
 
 
 def start(ps, screenshots=None):
-    """polyscope, started as every view of a chain is: z up, turntable, perspective (a 2D chain
+    """polyscope, started as every view of a chain is: z up, free, perspective (a 2D chain
     turns the camera, _plan_view()), no ground, its own windows built by polyscope_panels();
     `screenshots` "mock" (or WM_VIEWER_SCREENSHOTS) without a window."""
     screenshots = screenshots or os.environ.get("WM_VIEWER_SCREENSHOTS")
     ps.init("openGL_mock" if screenshots == "mock" else "auto")
     ps.set_up_dir("z_up")
-    ps.set_navigation_style("turntable")
+    ps.set_navigation_style("free")
     ps.set_view_projection_mode("perspective")
     ps.set_ground_plane_mode("none")
     ps.set_build_default_gui_panels(False)

@@ -209,7 +209,7 @@ def test_a_2d_chain_is_seen_from_above_and_a_3d_one_from_the_side():
     viewer.Viewer(polyscope, imgui).set_stage("plane", flat)  # the GUI's first stage
     assert seen_from_above()
     viewer.view([("cube", stage())], screenshots="mock")
-    assert polyscope.get_up_dir() == "z_up" and polyscope.get_navigation_style() == "turntable"
+    assert polyscope.get_up_dir() == "z_up" and polyscope.get_navigation_style() == "free"
     assert polyscope.get_view_projection_mode() == "perspective"
     viewer.view([("plane", flat)], screenshots="mock")
     assert seen_from_above()
