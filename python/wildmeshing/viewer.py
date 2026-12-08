@@ -10,15 +10,21 @@ them.
 
     python -m wildmeshing.viewer <checkpoint stem> [<checkpoint stem> ...]
 
-Per stage, one item per label of its mesh, in three groups: volume tags (its cells carrying the
-label: tets, prisms, pyramids, hexes, with the numeric cell and vertex attributes), face tags (its
-tracked triangles) and edge tags (its curves). Each item can be shown, shown alone ("only"), and
-shown with its envelope -- the rows of the envelope the stage returned that carry the label, off
-at start; "ambient", the background, starts hidden. A label keeps its colour in every stage. A
-slice plane, off at start, cuts the volumes. Every stage is moved and scaled alike, so that the
-whole chain fills the unit box around the origin, z up; each mesh is placed about its own centre,
-where its transform gizmo sits. A 2D chain (every vertex at one z) is seen from above, as
-image-simulation's scene_setup shows one: orthographic, panned and zoomed in its plane, y up.
+Per stage, one item per label of its mesh, in four groups: volume tags (its cells carrying the
+label: tets, prisms, pyramids, hexes, a 2D mesh's triangles; with the numeric cell and vertex
+attributes), surface tags (a 3D mesh's tagged triangles), curve tags (its tagged edges) and vertex
+tags (its tagged points; a mesh of vertices alone, every vertex). Each item can be shown, shown
+alone ("only"), and shown with its envelope -- the rows of the envelope the stage returned that
+carry the label, off at start; "ambient", the background, starts hidden. A label keeps its colour
+in every stage: the labels take the palette's colours in the order they first appear, so the
+first ten never share one; an untagged mesh takes the colour of its stage's name, so an input
+matches the tag named after it. Ambient is off-white in 2D and light grey in 3D, colours no other
+label takes. The stages are listed in the pipeline's order. A slice plane, off at start, cuts the
+volumes. Every stage is moved and
+scaled alike, so that the whole chain fills the unit box around the origin, z up; each mesh is
+placed about its own centre, where its transform gizmo sits. A 2D chain (every vertex at one z)
+is seen from above, as image-simulation's scene_setup shows one: orthographic, panned and zoomed
+in its plane, y up.
 
 A simulation (polyfem_sim: vertex attributes displacement_<step>, the report's "time") has its
 frames: a slider moves the stage's layers to a frame's positions, "play" steps through them, one
@@ -37,12 +43,16 @@ Needs polyscope (pip install -e ".[viewer]"); the rest of the package does not.
 import os
 import re
 import sys
-import zlib
 
 import numpy as np
 
 VOLUME_TYPES = ["tetrahedron", "pyramid", "prism", "hexahedron"]
-GROUPS = [("volume tags", VOLUME_TYPES), ("face tags", ["triangle"]), ("edge tags", ["edge"])]
+# The groups a stage's items fall in, each with the cell kinds whose tags it lists. A 2D mesh's
+# triangles are its volume, and it has no surface (_groups).
+GROUPS_3D = [("volume tags", VOLUME_TYPES), ("surface tags", ["triangle"]),
+             ("curve tags", ["edge"]), ("vertex tags", ["point"])]
+GROUPS_2D = [("volume tags", ["triangle"]), ("curve tags", ["edge"]), ("vertex tags", ["point"])]
+GROUP_NAMES = [group for group, _ in GROUPS_3D]
 UNTAGGED = "(untagged)"
 FRAME = re.compile(r"displacement_(\d+)")  # a simulation's frame (polyfem_sim): its step
 
@@ -53,14 +63,61 @@ CELL_FACES = {
     "hexahedron": [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6],
                    [3, 0, 4, 7]],
 }
-PALETTE = [(0.89, 0.10, 0.11), (0.22, 0.49, 0.72), (0.30, 0.69, 0.29), (0.60, 0.31, 0.64),
-           (1.00, 0.50, 0.00), (0.65, 0.34, 0.16), (0.97, 0.51, 0.75), (0.10, 0.62, 0.62),
-           (0.74, 0.74, 0.13), (0.40, 0.40, 0.40)]
+# The group's palette (color_palette.pdf), in the order the labels take it (_ColourMap): any
+# two neighbours differ by a CIELAB distance of at least 54, and the first four, the labels of a
+# typical mesh, pairwise by at least 49. The PDF's own order, hue by hue, put dark red beside red
+# (16.7) and blue beside steel blue (20.2).
+PALETTE = [
+    (0.910, 0.733, 0.251),  # mustard     #E8BB40
+    (0.243, 0.431, 0.808),  # blue        #3E6ECE
+    (0.714, 0.153, 0.078),  # red         #B62714
+    (0.573, 0.290, 0.427),  # plum        #924A6D
+    (0.424, 0.608, 0.298),  # green       #6C9B4C
+    (0.282, 0.455, 0.510),  # slate       #487482
+    (0.565, 0.157, 0.067),  # dark red    #902811
+    (0.263, 0.478, 0.733),  # steel blue  #437ABB
+    (0.843, 0.541, 0.239),  # orange      #D78A3D
+    (0.345, 0.286, 0.600),  # purple      #584999
+]
+# The background's colour, which no other label takes: off-white in 2D, apart from polyscope's
+# white background, and light grey in 3D. It takes no palette colour from the labels shown.
+AMBIENT_2D = (0.96, 0.96, 0.93)
+AMBIENT_3D = (0.82, 0.82, 0.82)
 
 
-def _colour(label):
-    """One colour per label name, the same in every stage."""
-    return PALETTE[zlib.crc32(label.encode()) % len(PALETTE)]
+class _ColourMap:
+    """A colour per label, the same each time it is asked: the palette's next the first time a
+    label comes, so the first ten never share one (the eleventh takes the first's); ambient's own
+    (AMBIENT_2D, AMBIENT_3D) whatever its order."""
+
+    def __init__(self):
+        self.colours = {}
+
+    def __call__(self, label, two_d=False):
+        if label == "ambient":
+            return AMBIENT_2D if two_d else AMBIENT_3D
+        if label not in self.colours:
+            self.colours[label] = PALETTE[len(self.colours) % len(PALETTE)]
+        return self.colours[label]
+
+
+def _two_d(mesh):
+    """Whether `mesh` is a 2D one: no volume cells, and every vertex at one z."""
+    cells = mesh.get("cells") or {}
+    if any(kind in cells and len(cells[kind]["connectivity"]) for kind in VOLUME_TYPES):
+        return False
+    z = _world(mesh["V"], (np.zeros(3), 1.0))[:, 2]
+    return len(z) > 0 and np.ptp(z) == 0
+
+
+def _groups(mesh):
+    """The tag groups of `mesh` (GROUPS_2D or GROUPS_3D) and the blocks they list: its cells, or
+    for a mesh of vertices alone (an OBJ of "v" lines, a point set) each vertex as a point,
+    untagged."""
+    cells = mesh.get("cells") or {}
+    if len(mesh["V"]) and not any(len(b["connectivity"]) for b in cells.values()):
+        cells = {"point": {"connectivity": np.arange(len(mesh["V"]), dtype=np.int64)[:, None]}}
+    return (GROUPS_2D if _two_d(mesh) else GROUPS_3D), cells
 
 
 def _label_rows(block):
@@ -147,8 +204,10 @@ def _colour_by(targets, attribute):
             on = {"tetrahedron": "cells", "edge": "edges"}.get(t["kind"], "faces")
         else:
             continue
-        t["structure"].add_scalar_quantity(attribute["label"], values, defined_on=on,
-                                           enabled=True, vminmax=attribute["range"])
+        # A point cloud's quantities live on its points: polyscope takes no defined_on there.
+        where = {} if t["kind"] == "point" else {"defined_on": on}
+        t["structure"].add_scalar_quantity(attribute["label"], values, enabled=True,
+                                           vminmax=attribute["range"], **where)
         t["quantity"] = attribute["label"]
 
 
@@ -284,16 +343,29 @@ def _volume_layers(ps, name, V, mesh, label, colour, targets):
     return layers
 
 
+def _rows_used(block, rows, kind):
+    """The mesh's vertices the layer of `block`'s `rows` holds, in its order (_rows_layers):
+    a point per row for points, the rows' vertices once each for the rest."""
+    C = np.asarray(block["connectivity"], np.int64)[rows]
+    return C[:, 0] if kind == "point" else np.unique(C)
+
+
 def _rows_layers(ps, name, V, block, rows, colour, kind, envelope, targets=None):
-    """Triangles (a surface) or edges (a curve and its vertices) of `block`'s `rows`; the
-    triangles or the curve join `targets` when given."""
+    """Triangles (a surface), edges (a curve and its vertices) or points of `block`'s `rows`; the
+    triangles, the curve or the points join `targets` when given."""
     C = np.asarray(block["connectivity"], np.int64)[rows]
     if not len(C):
         return []
-    P, local, used = _compact(V, C)
+    if kind == "point":
+        # One point per row, in the rows' order, so that a point cell's attribute lines up.
+        used = _rows_used(block, rows, kind)
+        s = ps.register_point_cloud(name, V[used])
+        s.set_radius(0.005, relative=True)
+    else:
+        P, local, used = _compact(V, C)
     if kind == "triangle":
         s = ps.register_surface_mesh(name, P, local)
-    else:
+    elif kind == "edge":
         s = ps.register_curve_network(name, P, local)
         s.set_radius(0.002 if not envelope else 0.006, relative=True)
     if targets is not None:
@@ -303,7 +375,7 @@ def _rows_layers(ps, name, V, block, rows, colour, kind, envelope, targets=None)
         s.set_edge_width(1.0)
     if envelope:
         s.set_transparency(0.3)
-    if kind == "triangle" or envelope:
+    if kind != "edge" or envelope:
         return [s]
     # A curve network has no wireframe: its segments' ends as dots, one segment apart from the next.
     ends = ps.register_point_cloud(name + " vertices", P)
@@ -348,34 +420,40 @@ def _layer_transform(transform, centre, M=None):
     return S @ M @ np.linalg.inv(S) @ C
 
 
-def _stage_items(ps, stage, outputs, transform, targets):
+def _stage_items(ps, stage, outputs, transform, targets, colour=None):
     """The stage's items: {group: {label: {"layers": [...], "envelope": [...]}}}; the mesh's
-    layers join `targets`."""
-    items = {group: {} for group, _ in GROUPS}
+    layers join `targets`. A label's layers are drawn in colour(key, two_d) -- a _ColourMap, a
+    new one without `colour` -- key the label, or the stage's name for an untagged mesh's, so that
+    an input matches the tag named after it; two_d whether the mesh is 2D."""
+    colour = colour or _ColourMap()
+    items = {group: {} for group in GROUP_NAMES}
     envelope = outputs.get("envelope")
     env_V, env_centre = _placed(envelope, transform) if envelope else (None, None)
     # The mesh only: the other outputs a component returns (surface, edges, offset, ...) are
     # derived from it.
     mesh = outputs.get("mesh") or {}
-    if mesh.get("cells"):
+    two_d = _two_d(envelope) if envelope else False
+    if len(mesh.get("V", [])):
         V, centre = _placed(mesh, transform)
-        for group, kinds in GROUPS:
+        groups, cells = _groups(mesh)
+        two_d = groups is GROUPS_2D
+        for group, kinds in groups:
             labels = []
             for kind in kinds:
-                if kind in mesh["cells"] and len(mesh["cells"][kind]["connectivity"]):
-                    labels += [l for l in _label_rows(mesh["cells"][kind]) if l not in labels]
+                if kind in cells and len(cells[kind]["connectivity"]):
+                    labels += [l for l in _label_rows(cells[kind]) if l not in labels]
             for label in labels:
-                colour = _colour(label)
+                label_colour = colour(stage if label == UNTAGGED else label, two_d)
                 name = f"{stage} {group[:-5]} {label}"
                 used = None  # the mesh's vertices the layers hold, by row: all of them
-                if group == "volume tags":
-                    layers = _volume_layers(ps, name, V, mesh, label, colour, targets)
+                if kinds is VOLUME_TYPES:
+                    layers = _volume_layers(ps, name, V, mesh, label, label_colour, targets)
                 else:
-                    block = mesh["cells"][kinds[0]]
+                    block = cells[kinds[0]]
                     rows = _label_rows(block)[label]
-                    layers = _rows_layers(ps, name, V, block, rows, colour, kinds[0], False,
+                    layers = _rows_layers(ps, name, V, block, rows, label_colour, kinds[0], False,
                                           targets)
-                    used = np.unique(np.asarray(block["connectivity"], np.int64)[rows])
+                    used = _rows_used(block, rows, kinds[0])
                 for s in layers:
                     s.set_position(centre)
                 env_layers = []
@@ -387,7 +465,7 @@ def _stage_items(ps, stage, outputs, transform, targets):
                         rows = _label_rows(block).get(label)
                         if rows is not None and rows.any():
                             env_layers += _rows_layers(ps, f"{name} envelope {kind}s", env_V,
-                                                       block, rows, colour, kind, True)
+                                                       block, rows, label_colour, kind, True)
                 for s in env_layers:
                     s.set_position(env_centre)
                 items[group][label] = {
@@ -404,9 +482,9 @@ def _stage_items(ps, stage, outputs, transform, targets):
                                        (0.5, 0.5, 0.5), kind, True)
         for s in layers:
             s.set_position(env_centre)
-        items["face tags"]["envelope (unlabelled)"] = {"layers": [], "envelope": layers,
-                                                       "show": False, "default": False,
-                                                       "env": False}
+        group = "curve tags" if two_d else "surface tags"
+        items[group]["envelope (unlabelled)"] = {"layers": [], "envelope": layers,
+                                                 "show": False, "default": False, "env": False}
     return items
 
 
@@ -495,6 +573,16 @@ class Viewer:
         self.plane = ps.add_scene_slice_plane()
         self.plane.set_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
         self.plane.set_draw_plane(False)
+        self.colour = _ColourMap()  # each label's colour, the same in every stage
+
+    def _sort(self):
+        """The stages in the pipeline's order (`number`), the unnumbered ones (the GUI's inputs)
+        first, as they came; without `number`, as they were set. A stage added between two others
+        runs, and is set, after them."""
+        if self.number is not None:
+            numbers = {s["name"]: self.number(s["name"]) for s in self.stages}
+            self.stages.sort(key=lambda s: (numbers[s["name"]] is not None,
+                                            numbers[s["name"]] or 0))
 
     def set_stage(self, name, outputs, report=None, source=None, shown=True, replace=None,
                   folder=None):
@@ -512,16 +600,18 @@ class Viewer:
         old = self.remove_stage(replace or name)
         targets = []
         mesh = outputs.get("mesh") or {}
+        drawn = len(mesh.get("V", [])) > 0  # a point set too: its vertices are its items
         stage = {"name": name, "shown": shown, "targets": targets, "folder": folder,
-                 "items": _stage_items(self.ps, name, outputs, self.transform, targets),
-                 "attributes": _attributes(mesh) if mesh.get("cells") else [],
+                 "items": _stage_items(self.ps, name, outputs, self.transform, targets,
+                                       self.colour),
+                 "attributes": _attributes(mesh) if drawn else [],
                  "colour": None, "correspondences": _correspondences(outputs, report, source),
-                 "frames": _frames(mesh, report) if mesh.get("cells") else None,
+                 "frames": _frames(mesh, report) if drawn else None,
                  # The centre its layers are placed about; its "transformed" box, as it was
                  # (ticked at first); the transform _place_shown() last gave its layers.
-                 "centre": _placed(mesh, self.transform)[1] if mesh.get("cells") else None,
+                 "centre": _placed(mesh, self.transform)[1] if drawn else None,
                  "placed": previous["placed"] if previous else True, "drawn_at": None}
-        if mesh.get("cells"):
+        if drawn:
             stage["rest"] = mesh["V"], stage["centre"]  # what a frame moves (_frame, add_frame)
         if stage["frames"]:
             # The frame the stage it replaces showed: the frames so far (add_frame) replaced by
@@ -529,6 +619,7 @@ class Viewer:
             shown = previous["frames"]["frame"] if previous and previous["frames"] else 0
             self._frame(stage, min(shown, len(stage["frames"]["steps"]) - 1))
         self.stages.insert(len(self.stages) if old is None else old, stage)
+        self._sort()
         self.apply()
 
     def add_frame(self, name, step, time, displacement):
@@ -648,12 +739,13 @@ class Viewer:
                 stage["drawn_at"] = T
 
     def panel(self):
-        """The stages, each a checkbox and a tree: its volume, face and edge tags, attributes and
-        correspondences; the stages of one folder under one checkbox and one tree, folded; then
-        the gizmo toggles."""
+        """The stages in the pipeline's order, each a checkbox and a tree: its volume, surface,
+        curve and vertex tags, attributes and correspondences; the stages of one folder under one
+        checkbox and one tree, folded; then the gizmo toggles."""
         psim = self.psim
         changed = False
         drawn = set()
+        self._sort()  # a stage added, removed or moved in the pipeline renumbers the others
         for stage in self.stages:  # a playing simulation: its next frame, each time drawn
             frames = stage["frames"]
             if frames and frames["playing"] and stage["shown"]:
