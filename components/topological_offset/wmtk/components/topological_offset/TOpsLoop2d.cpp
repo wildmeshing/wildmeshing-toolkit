@@ -527,6 +527,7 @@ void TopoOffsetTriMesh::t_ops_loop()
     // starts it): the last round's max AMIPS and the rounds left before refining again.
     double prev_max_q = std::numeric_limits<double>::infinity();
     int refine_cooldown = m_params.stuck_refine_cooldown;
+    std::atomic<size_t> flip_logged{0}; // disagreement lines of the direct flip check, capped
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- smoothing (12-08; Uday 12-07: on, with a key to turn it off), first in the round:
@@ -660,7 +661,12 @@ void TopoOffsetTriMesh::t_ops_loop()
         // joined a vertex at d = 0.78 (delta 0.6) from an edge whose t = 1 beat t = 1/2 though its
         // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
         std::atomic<size_t> candidates{0}, lowered{0}, splits{0}, joins{0}, refused_s{0},
-            refused_split{0}, refused_into_x{0}, released{0}, refused_release{0}, release_splits{0};
+            refused_split{0}, refused_into_x{0}, refused_not_full{0}, released{0},
+            refused_release{0}, release_splits{0};
+        // The direct flip check against the per-corner chain (flip_direct() below), per x handed
+        // to join_chain(): both yes, both no, per corner yes / direct no, per corner no / direct
+        // yes, not covered.
+        std::array<std::atomic<size_t>, 5> flip_cmp{};
         size_t join_passes = 0;
         {
             // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
@@ -728,11 +734,44 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 return w;
             };
-            // x joins whole (see above), all or nothing: 0 if every split point went into x, 1 if
-            // a split was refused, 2 if the link condition kept a split point out of x; else every
-            // step is undone and x's faces get back their labels and tags. Either way the faces at
-            // x end as they began, by their corners (each split is undone by a collapse, into x or
-            // back into its s): a join only relabels them.
+            // EXPERIMENT (12-08, per_corner_full): S full at v, as 3D's full_at(): every edge at v
+            // with both ends on S and every face at v with its three corners on S is in S. 2D had
+            // none: keeps_full() reads a collapse's result, not the mesh as it is.
+            const auto full_at = [&](const size_t v) {
+                if (!onS(v)) return true;
+                std::map<size_t, bool> edge_in_S; // y -> whether the edge (v, y) is in S
+                for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                    const bool in_S = m_face_extra[fid].label != 0;
+                    bool all = true;
+                    for (const size_t y : oriented_tri_vids(fid)) {
+                        if (y == v) continue;
+                        edge_in_S[y] = edge_in_S[y] || in_S;
+                        all = all && onS(y);
+                    }
+                    if (all && !in_S) return false;
+                }
+                for (const auto& [y, in_S] : edge_in_S) {
+                    if (!in_S && onS(y)) return false;
+                }
+                return true;
+            };
+            // EXPERIMENT (12-08, per_corner): x joins whole one corner at a time, all or nothing.
+            // For each neighbour s of x on S, in id order, the step at s (split_take(s, x, 1/2)),
+            // then at once the collapse of its split point into x if the link condition allows it,
+            // else back into s; sweeps repeat until one keeps no step. Each step's collapse undoes
+            // its own split, so any order is allowed: the link condition alone decides which corner
+            // goes next. A refused split skips that corner. split_take() with x on S counts a face
+            // already in the band as taken (on_front() reads the face across, not the face itself),
+            // so a corner is stepped only while a face (s, x, a) off S has (s, a) on the front.
+            // MEASURED (scene delta 1.0, round 1, x 69): without that, the steps at 258 and 259
+            // each re-took face (258, x, 259), kept, forever.
+            // 0 if x ends whole (no face of x off S has its opposite edge on the front) and on S;
+            // 1 if no step was kept (x off S: no face of x has its opposite edge on the front, or
+            // every step was refused); else 2 and x's faces get back their labels and tags. The
+            // outcome is read before that undo, which leaves x off S either way.
+            // MEASURED (scene delta 1.0, round 2): with whole alone, an x with no such face passed
+            // as entered with nothing taken, and the pass found it again, 21832 passes in 60 s. The
+            // faces at x end as they began, by their corners: a join only relabels them.
             const auto join_chain = [&](const size_t x) {
                 const auto corners = [&](const size_t fid) {
                     const auto vs = oriented_tri_vids(fid);
@@ -748,104 +787,49 @@ void TopoOffsetTriMesh::t_ops_loop()
                         if (v != x && onS(v)) nbrs.insert(v);
                     }
                 }
-                // The split order, as 3D (TOpsLoop3d.cpp says why): the collapses take the split
-                // points newest first, and each passes the link condition only while the edges
-                // joined through x so far -- the edges of F (the front edges opposite x) with an
-                // end among the neighbours collapsed so far -- form an arc. So the neighbours are
-                // taken lowest id first among those that keep that part an arc, and split in the
-                // reverse order; F decides only the order, the link condition still decides the
-                // join. If none keeps it an arc, the rest go in id order, as before.
-                std::vector<std::array<size_t, 2>> F;
+                m_t_ops_join.local() = 1;
+                for (bool progress = true; progress;) {
+                    progress = false;
+                    for (const size_t s : nbrs) {
+                        bool open = false;
+                        for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                            if (m_face_extra[fid].label != 0) continue;
+                            const auto vs = oriented_tri_vids(fid);
+                            if (std::find(vs.begin(), vs.end(), s) == vs.end()) continue;
+                            for (const size_t a : vs) {
+                                if (a != s && a != x && on_front(fid, s, a)) open = true;
+                            }
+                        }
+                        if (!open) continue;
+                        const size_t w = split_take(s, x, 0.5);
+                        if (w == size_t(-1)) continue;
+                        if (link_ok(edge_from(w, x))) {
+                            collapse(w, x);
+                            progress = true;
+                        } else {
+                            collapse(w, s);
+                        }
+                    }
+                }
+                m_t_ops_join.local() = 0;
+                bool whole = true;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    if (m_face_extra[fid].label != 0) continue;
                     std::array<size_t, 2> f{};
                     size_t k = 0;
                     for (const size_t v : oriented_tri_vids(fid)) {
                         if (v != x) f[k++] = v;
                     }
-                    if (!on_front(fid, f[0], f[1])) continue;
-                    std::sort(f.begin(), f.end());
-                    F.push_back(f);
+                    if (on_front(fid, f[0], f[1])) whole = false;
                 }
-                const auto part_is_arc = [&](const std::set<size_t>& chosen) {
-                    std::vector<size_t> U;
-                    for (size_t i = 0; i < F.size(); ++i) {
-                        if (chosen.count(F[i][0]) || chosen.count(F[i][1])) U.push_back(i);
-                    }
-                    if (U.empty()) return true;
-                    std::map<size_t, size_t> root; // vertex -> vertex
-                    const std::function<size_t(size_t)> find = [&](const size_t v) {
-                        const auto it = root.find(v);
-                        if (it == root.end() || it->second == v) return v;
-                        return it->second = find(it->second);
-                    };
-                    for (const size_t i : U) {
-                        root.emplace(F[i][0], F[i][0]);
-                        root.emplace(F[i][1], F[i][1]);
-                        root[find(F[i][0])] = find(F[i][1]);
-                    }
-                    size_t pieces = 0;
-                    for (const auto& [v, r] : root) pieces += find(v) == v;
-                    return pieces == 1 && root.size() == U.size() + 1;
-                };
-                std::vector<size_t> order;
-                {
-                    std::set<size_t> left = nbrs, chosen;
-                    while (!left.empty()) {
-                        size_t pick = size_t(-1);
-                        for (const size_t v : left) {
-                            chosen.insert(v);
-                            if (part_is_arc(chosen)) {
-                                pick = v;
-                                break;
-                            }
-                            chosen.erase(v);
-                        }
-                        if (pick == size_t(-1)) {
-                            order.insert(order.end(), left.begin(), left.end());
-                            break;
-                        }
-                        order.push_back(pick);
-                        left.erase(pick);
-                    }
-                }
-                m_t_ops_join.local() = 1;
-                std::vector<std::array<size_t, 2>> pts; // (w, s)
-                int outcome = 0;
-                for (auto it = order.rbegin(); it != order.rend(); ++it) {
-                    const size_t s = *it;
-                    const size_t w = split_take(s, x, 0.5); // where w goes cannot matter
-                    if (w == size_t(-1)) {
-                        outcome = 1;
-                        break;
-                    }
-                    pts.push_back({{w, s}});
-                }
-                bool whole = outcome == 0;
-                if (whole) {
-                    for (bool progress = true; progress;) {
-                        progress = false;
-                        // Last split first: the collapse of the newest split point into x undoes
-                        // its split exactly, so the mesh's own link condition holds and only the
-                        // tracked structures decide; an earlier point first can fail the mesh's
-                        // (MEASURED, 3D sphere overlay r10 cube, round 1: 14 of 15 joins kept out
-                        // of x were refused by the mesh alone, with 3-5 of 6-12 points left).
-                        for (size_t k = pts.size(); k-- > 0;) {
-                            if (!link_ok(edge_from(pts[k][0], x))) continue;
-                            collapse(pts[k][0], x);
-                            pts.erase(pts.begin() + k);
-                            progress = true;
-                            break;
-                        }
-                    }
-                    if (!pts.empty()) {
-                        whole = false;
-                        outcome = 2;
-                    }
-                }
-                for (auto it = pts.rbegin(); it != pts.rend(); ++it) {
-                    collapse((*it)[0], (*it)[1]); // last split first, as above
-                }
-                m_t_ops_join.local() = 0;
+                // EXPERIMENT (12-08, per_corner_full): a whole x must also leave S full at x
+                // (full_at()), else it is undone as above and returns 3, as 3D's join_chain().
+                // MEASURED (per_corner, repair vertices over all rounds against the current loop:
+                // disks 285 vs 1, c_shape 134 vs 28): skipping corners with nothing to take let x
+                // enter across an edge off S with both ends on S, which the next repair split.
+                const bool kept = onS(x); // x is off S on entry (pass()): a step went into x
+                const bool not_full = whole && kept && !full_at(x);
+                if (not_full) whole = false;
                 if (!whole) {
                     for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                         const auto it = was.find(corners(fid));
@@ -857,7 +841,58 @@ void TopoOffsetTriMesh::t_ops_loop()
                         track_face(fid);
                     }
                 }
-                return outcome;
+                if (not_full) return 3;
+                if (!kept) return 1;
+                return whole ? 0 : 2;
+            };
+            // The direct flip check (12-08), LOG-ONLY: it decides nothing; pass() compares it with
+            // join_chain() at every x handed to it (Uday 12-08: keep both; it becomes the default
+            // once enough testing, 2D now and 3D later, shows they agree). The flip condition: x's
+            // faces over F (the front edges opposite x) join S directly iff x's link part in S, L,
+            // is one path and nothing else. On x's link cycle: L_E = the link edges (a, b) in a
+            // face of S (exactly F, x being off S), L_V = the link vertices on S; (a) L_E is one
+            // piece with |vertices on L_E| - |L_E| = 1 (a path of at least one edge; a cycle has
+            // 0); (b) every vertex of L_V is on an edge of L_E (no loose vertex: the end check, S
+            // full at x after the flip). Covered: x off S, not frozen (the domain wall's), on no
+            // tracked edge; else not covered. Reference with figures:
+            // offset-runs/loop_v01_cpp_2026-12-06/defect3_flip_check_example.py (link_part()).
+            struct FlipCheck
+            {
+                bool covered = false, a = false, b = false;
+                size_t pieces = 0, nv = 0, ne = 0;
+                std::vector<size_t> loose;
+            };
+            const auto flip_direct = [&](const size_t x) {
+                FlipCheck c;
+                if (onS(x) || frozen(x) || vertex_has_tracked_edge(x)) return c;
+                c.covered = true;
+                std::map<size_t, size_t> root; // vertex on L_E -> vertex
+                const auto find = [&](size_t v) {
+                    while (root[v] != v) v = root[v];
+                    return v;
+                };
+                std::set<size_t> link;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    std::array<size_t, 2> f{};
+                    size_t k = 0;
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v != x) f[k++] = v;
+                    }
+                    link.insert(f.begin(), f.end());
+                    if (!on_front(fid, f[0], f[1])) continue;
+                    ++c.ne;
+                    root.emplace(f[0], f[0]);
+                    root.emplace(f[1], f[1]);
+                    root[find(f[0])] = find(f[1]);
+                }
+                c.nv = root.size();
+                for (const auto& [v, r] : root) c.pieces += find(v) == v;
+                for (const size_t v : link) {
+                    if (onS(v) && !root.count(v)) c.loose.push_back(v);
+                }
+                c.a = c.pieces == 1 && c.nv - c.ne == 1;
+                c.b = c.loose.empty();
+                return c;
             };
 
             // Distance-decided splits (experiment on v0.3, 12-07, not in the chain): x enters S at
@@ -1052,14 +1087,41 @@ void TopoOffsetTriMesh::t_ops_loop()
                     // by round 15. The link condition keeps the topology, not the simplicial
                     // embedding. A refused x gets no t < 1 split: it lies within tol (trace_t()).
                     if (!refused_x[x] && inside_or_on(x)) {
+                        const FlipCheck fc = flip_direct(x); // on the mesh before join_chain()
                         const int outcome = join_chain(x);
+                        const bool pc_ok = outcome == 0, direct_ok = fc.a && fc.b;
+                        ++flip_cmp
+                            [!fc.covered          ? 4
+                             : pc_ok == direct_ok ? (pc_ok ? 0 : 1)
+                             : pc_ok              ? 2
+                                                  : 3];
+                        if (fc.covered && pc_ok != direct_ok && flip_logged++ < 50) {
+                            logger().info(
+                                "\t[t_ops] flip check disagrees: x {} at ({:.6g}, {:.6g}), round "
+                                "{}, pass {}: per corner outcome {}, direct (a) {} (b) {}; L_E "
+                                "pieces {}, vertices {}, edges {}; loose [{}]",
+                                x,
+                                P(x)[0],
+                                P(x)[1],
+                                round,
+                                join_passes + 1,
+                                outcome,
+                                fc.a,
+                                fc.b,
+                                fc.pieces,
+                                fc.nv,
+                                fc.ne,
+                                fmt::join(fc.loose, ", "));
+                        }
                         if (outcome == 0) {
                             untrack_covered(x);
                             ++joined;
                             return true;
                         }
                         refused_x[x] = 1;
-                        ++(outcome == 1 ? refused_split : refused_into_x);
+                        ++(outcome == 3   ? refused_not_full
+                           : outcome == 1 ? refused_split
+                                          : refused_into_x);
                         return true; // split and undone
                     }
                     if (!split) return false;
@@ -1085,9 +1147,12 @@ void TopoOffsetTriMesh::t_ops_loop()
             // between (v0.3's), first until none, then one each time round.
             m_edge_split_mode = EdgeSplitMode::TSplit;
             refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
+            refused_not_full = 0;
             for (size_t kept = 1; kept > 0;) {
                 const size_t r = release_pass(); // the inverse case first, its edges split next
                 const size_t before = splits.load();
+                std::array<size_t, 5> cmp_before;
+                for (size_t i = 0; i < 5; ++i) cmp_before[i] = flip_cmp[i].load();
                 const size_t j = pass(true);
                 joins += j;
                 ++join_passes;
@@ -1096,10 +1161,17 @@ void TopoOffsetTriMesh::t_ops_loop()
                     report(
                         fmt::format("tops_r{}_3_split_pass{}", round, join_passes),
                         fmt::format(
-                            "{} releases, {} t = 1 (x entered), {} splits",
+                            "{} releases, {} t = 1 (x entered), {} splits; flip check (per "
+                            "corner / direct): {} both yes, {} both no, {} yes / no, {} no / "
+                            "yes, {} not covered",
                             r,
                             j,
-                            splits.load() - before));
+                            splits.load() - before,
+                            flip_cmp[0].load() - cmp_before[0],
+                            flip_cmp[1].load() - cmp_before[1],
+                            flip_cmp[2].load() - cmp_before[2],
+                            flip_cmp[3].load() - cmp_before[3],
+                            flip_cmp[4].load() - cmp_before[4]));
                 }
             }
             m_edge_split_mode = EdgeSplitMode::Midpoint;
@@ -1108,10 +1180,13 @@ void TopoOffsetTriMesh::t_ops_loop()
             fmt::format("tops_r{}_3_split", round),
             fmt::format(
                 "{} releases ({} edges split first), {} refused; {} passes; t = 1 by the chain: "
-                "{} x entered, {} undone at a split, {} for a split point kept out of x; then {} "
+                "{} x entered, {} undone at a split, {} for a split point kept out of x, {} for "
+                "S not full at x; then {} "
                 "edges where the band can "
                 "take a face, {} with u more than tol inside and x more than tol beyond: {} "
-                "splits; {} splits (t = 1's or these) refused at s by the link condition",
+                "splits; {} splits (t = 1's or these) refused at s by the link condition; flip "
+                "check (per corner / direct): {} both yes, {} both no, {} yes / no, {} no / yes, "
+                "{} not covered",
                 released.load(),
                 release_splits.load(),
                 refused_release.load(),
@@ -1119,10 +1194,16 @@ void TopoOffsetTriMesh::t_ops_loop()
                 joins.load(),
                 refused_split.load(),
                 refused_into_x.load(),
+                refused_not_full.load(),
                 candidates.load(),
                 lowered.load(),
                 splits.load(),
-                refused_s.load()));
+                refused_s.load(),
+                flip_cmp[0].load(),
+                flip_cmp[1].load(),
+                flip_cmp[2].load(),
+                flip_cmp[3].load(),
+                flip_cmp[4].load()));
 
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
         // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),
