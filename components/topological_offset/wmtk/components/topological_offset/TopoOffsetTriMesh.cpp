@@ -2428,8 +2428,13 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             CellTag new_tag;
 
             // add existing protected tags: those protected_tags names, on a triangle whose tags
-            // satisfy it (Parameters::protected_kept(); until 2026-11 a list's names)
-            new_tag = m_offset_params.protected_kept(m_face_attribute[f_id].tags);
+            // satisfy it (Parameters::protected_kept(); until 2026-11 a list's names).
+            // EXPERIMENTAL_t_ops_loop (12-07, Uday): every existing tag, the band laid over the
+            // face's regions as the loop's add_band() lays it. Written over, a region the band
+            // covers lost those faces (the scene's R1, delta 1.0, broke at the march).
+            new_tag = m_offset_params.t_ops_loop
+                          ? m_face_attribute[f_id].tags
+                          : m_offset_params.protected_kept(m_face_attribute[f_id].tags);
 
             // add actual offset tags: those of the band face's entry of offsets
             // (band_face_entry(): the entry of its vertices on the complex -- every band face has
@@ -2532,9 +2537,14 @@ bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
     if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
+    // EXPERIMENTAL_t_ops_loop: a band triangle keeps every tag (set_offset_tri_tags()), so its
+    // regions are its tags as stored, as the loop tracks them (edge_is_on_surface()): a region
+    // boundary under the band stays tracked.
     const auto regions = [&](const size_t f) {
         const CellTag& g = m_face_attribute[f].tags;
-        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
+        return m_face_extra[f].label == 2 && !m_offset_params.t_ops_loop
+                   ? m_offset_params.protected_kept(g)
+                   : g;
     };
     return regions(e.fid(*this)) != regions(opp->fid(*this));
 }

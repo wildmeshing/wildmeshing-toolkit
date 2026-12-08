@@ -271,16 +271,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        // EXPERIMENTAL_t_ops_loop (see the spec): the offset loop v0.1 in place of the march, label
-        // growth and the optimization. It reads d through the exact band integral, which
-        // init_offset_potential() builds.
+        // EXPERIMENTAL_t_ops_loop (see the spec): the march builds the band, then the offset loop
+        // v0.1 in place of label growth and the optimization (below).
         const bool t_ops = mesh.m_offset_params.t_ops_loop;
-        if (t_ops) {
-            mesh.init_offset_potential();
-            mesh.t_ops_loop();
-        } else {
-            mesh.construct_offset(output_filename);
-        }
+        mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown
         const auto offset_checks = [&]() {
@@ -312,7 +306,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     initial_num_comps);
             }
         };
-        if (!t_ops) offset_checks();
+        offset_checks();
+
+        // EXPERIMENTAL_t_ops_loop: the loop grows the band the march built (12-07: born by the
+        // march, an order-free collar of the input complex; before, by the loop's own first
+        // t_split pass, which left it in pieces touching at the input's corners). It reads d
+        // through the exact band integral, which init_offset_potential() builds.
+        if (t_ops) {
+            mesh.init_offset_potential();
+            mesh.t_ops_loop();
+        }
 
         // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.

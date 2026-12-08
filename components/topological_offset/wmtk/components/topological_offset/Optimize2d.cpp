@@ -124,7 +124,7 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
         return false;
     }
     // EXPERIMENTAL_t_ops_loop: tracked iff the two faces carry different tag sets, read from the
-    // faces as they are with S's tags as one (t_ops_tags()); an edge of the domain wall, with one
+    // faces as they are (t_ops_tags()); an edge of the domain wall, with one
     // face, is not tracked.
     if (m_t_ops) {
         const std::optional<Tuple> other = t.switch_face(*this);
@@ -149,12 +149,7 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
 
 CellTag TopoOffsetTriMesh::t_ops_tags(const size_t fid) const
 {
-    CellTag t;
-    for (const int64_t id : m_face_attribute[fid].tags) {
-        if (!m_t_ops_S_tags.count(id)) t.insert(id);
-    }
-    if (m_face_extra[fid].label != 0) t.insert(m_t_ops_S_id);
-    return t;
+    return m_face_attribute[fid].tags;
 }
 
 bool TopoOffsetTriMesh::vertex_is_on_surface(const size_t vid) const
@@ -253,8 +248,8 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     // tracked one; the loop keeps no tracking records (it never classifies the front), so the
     // test is made here. MEASURED (12-07, 63 runs of the 2D cases): without it, 20 edges between
     // faces of different labels or tags moved in the 2D test scene's first round at delta 1.0;
-    // with the loop's own tracking test (edge_is_on_surface(), S's tags as one) in its place,
-    // still 194 over all runs.
+    // with the loop's own tracking test (edge_is_on_surface(), which then read A's and the band's
+    // tags as one) in its place, still 194 over all runs.
     if (m_t_ops) {
         const std::optional<Tuple> other = t.switch_face(*this);
         if (other) {

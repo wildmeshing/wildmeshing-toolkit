@@ -39,27 +39,8 @@ void TopoOffsetTriMesh::t_ops_loop()
         }
         out_ids.insert(it->second);
     }
-    // S's tags for tracking (m_t_ops_S_tags): A's own, the tags no face off A carries at the
-    // start, and the band's output tags; read as one, the band's first output tag.
-    {
-        CellTag on_A, off_A;
-        for (const Tuple& f : get_faces()) {
-            const size_t fid = f.fid(*this);
-            for (const int64_t id : m_face_attribute[fid].tags) {
-                (m_face_extra[fid].label == 1 ? on_A : off_A).insert(id);
-            }
-        }
-        m_t_ops_S_tags = out_ids;
-        for (const int64_t id : on_A) {
-            if (id != 0 && !off_A.count(id)) m_t_ops_S_tags.insert(id);
-        }
-        m_t_ops_S_id = *out_ids.begin();
-        std::string names;
-        for (const auto& [name, id] : m_tag_name_to_id) {
-            if (m_t_ops_S_tags.count(id)) names += (names.empty() ? "" : ", ") + name;
-        }
-        logger().info("\t[t_ops] S's tags, tracked as one: {}", names);
-    }
+    // Tracking reads every face's tags as stored (t_ops_tags()), so the boundary between A and the
+    // band is tracked (12-07).
     // The front tracked as main tracks it (12-07): after each change of a face's label or tags,
     // main's rule over the face's closure (refresh_edge_after_relabel(),
     // refresh_vertex_after_relabel(), label_cleanup()'s): a front edge takes the offset class, an
@@ -556,7 +537,8 @@ void TopoOffsetTriMesh::t_ops_loop()
             fmt::format("{} splits", length_splits.load()));
 
         // ---- t_split, split (v0.3, 12-06): one operation per edge (u, x) with u on S and x off
-        // it, taken in turn on the mesh as the ones before left it. The options:
+        // it, taken in turn on the mesh as the ones before left it. 12-07: every t = 1 is the step
+        // chain (join_chain(), pass() below), and x's end-state test is gone. The options:
         //   t < 1: the split of (u, x) at w = u + t (x - u); the band takes each face (u, f, w)
         //          whose edge (u, f) is on the front; t where d = delta on the edge (trace_t());
         //   t = 1: x joins whole: the band takes each face (x, a, b) of x whose edge (a, b) is on
@@ -588,8 +570,7 @@ void TopoOffsetTriMesh::t_ops_loop()
         // joined a vertex at d = 0.78 (delta 0.6) from an edge whose t = 1 beat t = 1/2 though its
         // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
         std::atomic<size_t> candidates{0}, lowered{0}, splits{0}, joins{0}, refused_s{0},
-            refused_join{0}, refused_split{0}, refused_into_x{0}, refused_shape{0}, by_end_state{0},
-            by_chain{0}, released{0}, refused_release{0};
+            refused_split{0}, refused_into_x{0}, released{0}, refused_release{0}, release_splits{0};
         size_t join_passes = 0;
         {
             // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
@@ -613,10 +594,9 @@ void TopoOffsetTriMesh::t_ops_loop()
                     log_and_throw_error("t_split: the collapse {} -> {} failed", a, b);
                 }
             };
-            // The step: split (s, x) at w = s + t (x - s), the band takes each (s, f, w) with (s,
-            // f) on the front; kept if it took a face and the link condition allows w -> s, else
-            // undone. Returns w, or size_t(-1) if undone.
-            const auto split_take = [&](const size_t s, const size_t x, const double t) {
+            // The split of (s, x) at w = s + t (x - s), the faces' labels and tags carried. Returns
+            // w.
+            const auto split_at = [&](const size_t s, const size_t x, const double t) {
                 const Tuple e = edge_from(s, x);
                 // Serially the storage grows here (a join splits several edges, the scheduler
                 // reserved for one); in parallel the round's slots were reserved before it.
@@ -628,7 +608,13 @@ void TopoOffsetTriMesh::t_ops_loop()
                 if (!split_edge(e, made) || m_t_split.local().new_vertex == size_t(-1)) {
                     log_and_throw_error("t_split: the split of edge ({}, {}) failed", s, x);
                 }
-                const size_t w = m_t_split.local().new_vertex;
+                return m_t_split.local().new_vertex;
+            };
+            // The step: split (s, x) at w = s + t (x - s), the band takes each (s, f, w) with (s,
+            // f) on the front; kept if it took a face and the link condition allows w -> s, else
+            // undone. Returns w, or size_t(-1) if undone.
+            const auto split_take = [&](const size_t s, const size_t x, const double t) {
+                const size_t w = split_at(s, x, t);
                 bool took = false;
                 for (const size_t fid : get_one_ring_fids_for_vertex(w)) {
                     const auto vs = oriented_tri_vids(fid);
@@ -652,10 +638,11 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 return w;
             };
-            // x joins whole (see above), all or nothing: true if every split point went into x;
-            // else every step is undone and x's faces get back their labels and tags. Either way
-            // the faces at x end as they began, by their corners (each split is undone by a
-            // collapse, into x or back into its s): a join only relabels them.
+            // x joins whole (see above), all or nothing: 0 if every split point went into x, 1 if
+            // a split was refused, 2 if the link condition kept a split point out of x; else every
+            // step is undone and x's faces get back their labels and tags. Either way the faces at
+            // x end as they began, by their corners (each split is undone by a collapse, into x or
+            // back into its s): a join only relabels them.
             const auto join_chain = [&](const size_t x) {
                 const auto corners = [&](const size_t fid) {
                     const auto vs = oriented_tri_vids(fid);
@@ -733,16 +720,17 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 m_t_ops_join.local() = 1;
                 std::vector<std::array<size_t, 2>> pts; // (w, s)
-                bool whole = true;
+                int outcome = 0;
                 for (auto it = order.rbegin(); it != order.rend(); ++it) {
                     const size_t s = *it;
                     const size_t w = split_take(s, x, 0.5); // where w goes cannot matter
                     if (w == size_t(-1)) {
-                        whole = false;
+                        outcome = 1;
                         break;
                     }
                     pts.push_back({{w, s}});
                 }
+                bool whole = outcome == 0;
                 if (whole) {
                     for (bool progress = true; progress;) {
                         progress = false;
@@ -761,10 +749,8 @@ void TopoOffsetTriMesh::t_ops_loop()
                     }
                     if (!pts.empty()) {
                         whole = false;
-                        ++refused_into_x;
+                        outcome = 2;
                     }
-                } else {
-                    ++refused_split;
                 }
                 for (auto it = pts.rbegin(); it != pts.rend(); ++it) {
                     collapse((*it)[0], (*it)[1]); // last split first, as above
@@ -781,87 +767,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                         track_face(fid);
                     }
                 }
-                return whole;
-            };
-
-            const auto join_whole = [&](const size_t x) {
-                std::set<size_t> nbrs;
-                std::vector<size_t> take;
-                std::vector<std::array<size_t, 2>> F;
-                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
-                    std::array<size_t, 2> f{};
-                    size_t k = 0;
-                    for (const size_t v : oriented_tri_vids(fid)) {
-                        if (v == x) continue;
-                        f[k++] = v;
-                        if (onS(v)) nbrs.insert(v);
-                    }
-                    if (!on_front(fid, f[0], f[1])) continue;
-                    F.push_back(f);
-                    take.push_back(fid);
-                }
-                // One arc: F's edges lie on x's link, a cycle, so connected with one vertex more
-                // than edges is a path.
-                std::map<size_t, size_t> root;
-                const std::function<size_t(size_t)> find = [&](const size_t v) {
-                    const auto it = root.find(v);
-                    if (it == root.end() || it->second == v) return v;
-                    return it->second = find(it->second);
-                };
-                for (const auto& f : F) {
-                    root.emplace(f[0], f[0]);
-                    root.emplace(f[1], f[1]);
-                    root[find(f[0])] = find(f[1]);
-                }
-                size_t pieces = 0;
-                for (const auto& [v, r] : root) pieces += find(v) == v;
-                bool ok = !F.empty() && pieces == 1 && root.size() == F.size() + 1;
-                for (const size_t v : nbrs) ok = ok && root.count(v) > 0;
-                std::set<int64_t> reg = boundary_tags_at(x);
-                for (size_t i = 0; i < take.size(); ++i) {
-                    const size_t fid = take[i], p = F[i][0], q = F[i][1];
-                    for (const size_t g : get_one_ring_fids_for_vertex(p)) {
-                        if (g == fid) continue;
-                        const auto ws = oriented_tri_vids(g);
-                        if (std::find(ws.begin(), ws.end(), q) == ws.end()) continue;
-                        const CellTag t1 = t_ops_tags(fid), t2 = t_ops_tags(g);
-                        for (const int64_t id : t1) {
-                            if (id != 0 && !t2.count(id)) reg.insert(id);
-                        }
-                        for (const int64_t id : t2) {
-                            if (id != 0 && !t1.count(id)) reg.insert(id);
-                        }
-                    }
-                }
-                reg.erase(m_t_ops_S_id);
-                // The switch, the link condition's own: the end state decides only where every
-                // region the join touches (at x or along F) may touch S and x is off the domain
-                // wall, where the link condition reads one tag's boundary at a time, every other
-                // tag's unchanged by the relabel. Elsewhere the step chain, whose link condition
-                // reads every boundary at once. MEASURED (12-07), the end state everywhere:
-                // dd_regions (the front crosses held tag_1 at two points from the start) E -0.433
-                // against the chain's -0.481, the crossings kept from moving outward; scene
-                // delta 1.5, S reached the domain wall and the outside region lost its hole.
-                bool per_tag = true;
-                for (const Tuple& ed : get_one_ring_edges_for_vertex(x)) {
-                    if (!ed.switch_face(*this)) per_tag = false;
-                }
-                for (const int64_t id : reg) {
-                    if (!allowed_contact.count(
-                            {{std::min(m_t_ops_S_id, id), std::max(m_t_ops_S_id, id)}}))
-                        per_tag = false;
-                }
-                if (!per_tag) {
-                    ++by_chain;
-                    return join_chain(x);
-                }
-                ++by_end_state;
-                if (!ok) {
-                    ++refused_shape;
-                    return false;
-                }
-                for (const size_t fid : take) add_band(fid);
-                return true;
+                return outcome;
             };
 
             // Distance-decided splits (experiment on v0.3, 12-07, not in the chain): x enters S at
@@ -906,7 +812,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             // past it; the repair's points are off S, the splits' on the level set, t = 1 takes
             // only vertices inside or within tol, collapses move no vertex); step 3 only adds to S.
             // So x, on the front, off A, more than tol past the level set, leaves S: its band faces
-            // leave the band, and x's t = 1 back (join_whole(): its end state or the step chain)
+            // leave the band, and x's whole t = 1 back (join_chain(), under the link condition)
             // must give exactly those faces back, so S keeps its topology and stays full. A
             // released x lies more than tol past the level set and never re-enters (t = 1 takes
             // only x inside or within tol); the splits that follow put the front where d = delta.
@@ -945,7 +851,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     was[corners(fid)] = {m_face_extra[fid].label, m_face_attribute[fid].tags};
                     if (m_face_extra[fid].label == 2) remove_band(fid);
                 }
-                bool back = join_whole(x);
+                bool back = join_chain(x) == 0;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                     const auto it = was.find(corners(fid));
                     if (it == was.end()) {
@@ -990,6 +896,26 @@ void TopoOffsetTriMesh::t_ops_loop()
                 const size_t before = released.load();
                 run_each("t_release", cand, [&](const size_t x, const size_t) {
                     if (!tuple_from_vertex(x).is_valid(*this) || !release_wins(x)) return false;
+                    // Split, then release (12-07, Uday): each edge (u, x) with u more than tol
+                    // inside is split where d = delta (trace_t(), the t < 1 split's point), labels
+                    // and tags carried, so taking x's faces out puts no vertex more than tol inside
+                    // on the front. MEASURED (small plus, delta 0.0057): without it every release
+                    // was refused; x had an edge to a vertex s of A, x's faces out put s on the
+                    // front, and the t = 1 back's split from s failed the link condition (its undo
+                    // would join the front to A's boundary).
+                    std::set<size_t> nbrs;
+                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                        for (const size_t v : oriented_tri_vids(fid)) {
+                            if (v != x) nbrs.insert(v);
+                        }
+                    }
+                    for (const size_t u : nbrs) {
+                        const double t = trace_t(u, x);
+                        if (t > 0.) {
+                            split_at(u, x, t);
+                            ++release_splits;
+                        }
+                    }
                     if (release(x)) {
                         ++released;
                     } else {
@@ -1005,7 +931,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             // `split`. Returns the joins made.
             const auto pass = [&](const bool split) {
                 std::atomic<size_t> joined{0};
-                // Joins refused in this pass, not tried again in it; x's entry is read and written
+                // t = 1 refused in this pass, not tried again in it; x's entry is read and written
                 // only under x's lock.
                 std::vector<char> refused_x(vert_capacity(), 0);
                 std::vector<std::array<size_t, 2>> cand;
@@ -1022,21 +948,31 @@ void TopoOffsetTriMesh::t_ops_loop()
                         return false;
                     if (!try_tuple_from_edge({{u, x}}).has_value()) return false;
                     if (!onS(u) || onS(x)) return false;
-                    bool changed = false;
+                    // t = 1 (12-07): x enters by the step chain alone (join_chain(): split every
+                    // edge from x's neighbours on S, then every split point into x, each under the
+                    // link condition; all or nothing). Before: x's end state decided where every
+                    // region around x may touch the band (one arc of front edges opposite x, no
+                    // link condition), the chain elsewhere; then (12-07, measured on the scene at
+                    // delta 1.0) one edge at a time, split at the midpoint and the split point into
+                    // x: it left edges off S with both ends on S, the repair split them, their
+                    // midpoints entered the same way, the repair's additions 0, 99, 164, ..., 86464
+                    // by round 15. The link condition keeps the topology, not the simplicial
+                    // embedding. A refused x gets no t < 1 split: it lies within tol (trace_t()).
                     if (!refused_x[x] && inside_or_on(x)) {
-                        if (join_whole(x)) {
+                        const int outcome = join_chain(x);
+                        if (outcome == 0) {
                             ++joined;
                             return true;
                         }
-                        changed = true; // split and undone
                         refused_x[x] = 1;
-                        if (split) ++refused_join;
+                        ++(outcome == 1 ? refused_split : refused_into_x);
+                        return true; // split and undone
                     }
-                    if (!split) return changed;
-                    if (!takes(u, x)) return changed;
+                    if (!split) return false;
+                    if (!takes(u, x)) return false;
                     ++candidates;
                     const double t = trace_t(u, x);
-                    if (!(t > 0.)) return changed;
+                    if (!(t > 0.)) return false;
                     ++lowered;
                     if (split_take(u, x, t) != size_t(-1)) ++splits;
                     return true;
@@ -1062,7 +998,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     report(
                         fmt::format("tops_r{}_3_split_pass{}", round, join_passes),
                         fmt::format(
-                            "{} releases, {} joins (x whole), {} splits",
+                            "{} releases, {} t = 1 (x entered), {} splits",
                             r,
                             j,
                             splits.load() - before));
@@ -1073,30 +1009,22 @@ void TopoOffsetTriMesh::t_ops_loop()
         report(
             fmt::format("tops_r{}_3_split", round),
             fmt::format(
-                "{} releases, {} refused; {} join passes; then {} edges where the band can take a "
-                "face, {} with u more "
-                "than tol inside and x more than tol beyond: {} splits; {} joins (x whole) in all; "
-                "{} splits refused at s by the "
-                "link "
-                "condition; {} joins undone: {} "
-                "for a split that took no face or was refused, {} for a split point the link "
-                "condition kept out of x; t = 1 decided (all passes): {} by the end state, {} of "
-                "them refused for F not one arc or a neighbour of x on S off it; {} by the step "
-                "chain",
+                "{} releases ({} edges split first), {} refused; {} passes; t = 1 by the chain: "
+                "{} x entered, {} undone at a split, {} for a split point kept out of x; then {} "
+                "edges where the band can "
+                "take a face, {} with u more than tol inside and x more than tol beyond: {} "
+                "splits; {} splits (t = 1's or these) refused at s by the link condition",
                 released.load(),
+                release_splits.load(),
                 refused_release.load(),
                 join_passes,
+                joins.load(),
+                refused_split.load(),
+                refused_into_x.load(),
                 candidates.load(),
                 lowered.load(),
                 splits.load(),
-                joins.load(),
-                refused_s.load(),
-                refused_join.load(),
-                refused_split.load(),
-                refused_into_x.load(),
-                by_end_state.load(),
-                refused_shape.load(),
-                by_chain.load()));
+                refused_s.load()));
 
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
         // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),
