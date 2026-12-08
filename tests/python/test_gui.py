@@ -148,6 +148,16 @@ def test_label_options_and_the_inputs_table(tmp_path, monkeypatch):
                      ("offset", "/offsets"), ("offset", "/protected_tags")}
     assert ("mesh", "/input") not in drawn  # the table draws its entries
     assert red == {"unknown label: the stage can name box, ambient, wire"}
+    # Typed in, a label's text is not checked: each keystroke is a new text, which the parser
+    # would read and log ("Tag name teeth_mandibl does not exist!" for each prefix of a name).
+    red.clear()
+    parsed, active, problem = [], imgui.IsItemActive, gui._expression_problem
+    monkeypatch.setattr(imgui, "IsItemActive", lambda: True)
+    monkeypatch.setattr(gui, "_expression_problem", lambda expr, labels: parsed.append(expr))
+    gui.run_window(b, "mock")
+    assert not parsed and not red
+    monkeypatch.setattr(imgui, "IsItemActive", active)
+    monkeypatch.setattr(gui, "_expression_problem", problem)
 
     b.append_stage_input("mesh")
     options = b.stage("mesh")["options"]

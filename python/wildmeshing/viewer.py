@@ -335,6 +335,12 @@ def _volume_layers(ps, name, V, mesh, label, colour, targets):
             s = ps.register_surface_mesh(f"{name} {kind}s", V, faces)
             s.set_transparency(0.5)
         s.set_color(colour)
+        if kind == "tetrahedron":
+            # A volume mesh's interior colour is its own, derived from the default colour polyscope
+            # registered it with, and set_color() leaves it; at transparency 0.5 the interior
+            # faces show through and tint the layer by that leftover. The other kinds are surface
+            # meshes, which have none.
+            s.set_interior_color(colour)
         s.set_edge_width(1.0)
         targets.append({"structure": s, "kind": kind, "rows": rows,
                         "owner": None if owner is None else np.asarray(owner, np.int64),
