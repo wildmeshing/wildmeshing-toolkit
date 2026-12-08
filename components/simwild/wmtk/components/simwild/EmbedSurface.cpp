@@ -21,6 +21,7 @@
 #include <map>
 #include <paraviewo/VTUWriter.hpp>
 #include <queue>
+#include <set>
 #include <wmtk/io/read_triangle_mesh.hpp>
 #include <wmtk/utils/InsertTriangleUtils.hpp>
 #include <wmtk/utils/Logger.hpp>
@@ -337,7 +338,8 @@ EmbedSurface::EmbedSurface(
     const double tol_abs,
     const bool split_connected_components,
     const io::ComponentIO* component_io,
-    const bool record_history)
+    const bool record_history,
+    const std::string& face_labels)
     : m_img_filenames(img_filenames)
     , m_record_history(record_history)
 {
@@ -362,7 +364,50 @@ EmbedSurface::EmbedSurface(
         MatrixXd V_file;
         MatrixXi F_file;
         io::ReadProvenance read;
-        if (m_record_history) {
+        // With face_labels: each cleaned triangle's two labels, carried through the cleaning by
+        // its cell_map (a triangle the weld leaves with a repeated vertex goes, with its labels).
+        std::vector<std::array<int64_t, 2>> labels;
+        if (!face_labels.empty()) {
+            if (!component_io || !component_io->memory() || m_record_history) {
+                log_and_throw_error(
+                    "face_labels: the labels are a triangle attribute, read on the memory route "
+                    "without history_output");
+            }
+            const std::vector<std::string> one{m_img_filenames[i]};
+            component_io
+                ->triangles(one, V_file, F_file, tol_rel, tol_abs, nullptr, &read, {face_labels});
+            const auto& attributes =
+                component_io->mesh(m_img_filenames[i]).cell(CellType::Triangle).attributes;
+            const auto it = attributes.find(face_labels);
+            if (it == attributes.end()) {
+                log_and_throw_error(
+                    "face_labels: input {} has no triangle attribute {}",
+                    m_img_filenames[i],
+                    face_labels);
+            }
+            const DataMatrix<int64_t> L = it->second.integers();
+            if (L.cols() != 2 || size_t(L.rows()) != read.cell_map.size()) {
+                log_and_throw_error(
+                    "face_labels: {} needs two columns and a row per triangle of {}, not {} x {}",
+                    face_labels,
+                    m_img_filenames[i],
+                    L.rows(),
+                    L.cols());
+            }
+            labels.resize(F_file.rows());
+            for (size_t r = 0; r < read.cell_map.size(); ++r) {
+                if (L(r, 0) < 0 || L(r, 1) < 0 || L(r, 0) == L(r, 1)) {
+                    log_and_throw_error(
+                        "face_labels: triangle {} of {} has labels {} and {}; a triangle lies "
+                        "between two different labels, 0 the background",
+                        r,
+                        m_img_filenames[i],
+                        L(r, 0),
+                        L(r, 1));
+                }
+                if (read.cell_map[r] >= 0) labels[read.cell_map[r]] = {L(r, 0), L(r, 1)};
+            }
+        } else if (m_record_history) {
             const std::vector<std::string> one{m_img_filenames[i]};
             if (component_io)
                 component_io->triangles(one, V_file, F_file, tol_rel, tol_abs, nullptr, &read);
@@ -411,7 +456,39 @@ EmbedSurface::EmbedSurface(
         std::vector<MatrixXi> F_pieces;
         std::vector<std::vector<int>> piece_faces;
         std::vector<Eigen::VectorXi> piece_vertices;
-        if (split_connected_components) {
+        if (!face_labels.empty()) {
+            // One piece per label, ascending: the triangles whose pair holds it, on the vertices
+            // they use. A triangle between two labels goes into both pieces, the same triangle,
+            // so the arrangement has it once, tiled by both inputs.
+            std::set<int64_t> present;
+            for (const auto& p : labels) {
+                for (const int64_t l : p) {
+                    if (l != 0) present.insert(l);
+                }
+            }
+            for (const int64_t l : present) {
+                std::vector<int> rows;
+                for (int f = 0; f < int(labels.size()); ++f) {
+                    if (labels[f][0] == l || labels[f][1] == l) rows.push_back(f);
+                }
+                MatrixXi F_label(rows.size(), 3);
+                for (size_t k = 0; k < rows.size(); ++k) F_label.row(k) = F_file.row(rows[k]);
+                MatrixXd V_piece;
+                MatrixXi F_piece;
+                VectorXi I;
+                igl::remove_unreferenced(V_file, F_label, V_piece, F_piece, I);
+                V_pieces.push_back(std::move(V_piece));
+                F_pieces.push_back(std::move(F_piece));
+                piece_faces.push_back(std::move(rows));
+                piece_vertices.push_back(std::move(I));
+                m_input_labels.push_back(l);
+            }
+            logger().info(
+                "Input {} split by its face labels into {} labels: {}",
+                m_img_filenames[i],
+                present.size(),
+                fmt::join(present, ", "));
+        } else if (split_connected_components) {
             split_into_connected_components(
                 V_file,
                 F_file,
