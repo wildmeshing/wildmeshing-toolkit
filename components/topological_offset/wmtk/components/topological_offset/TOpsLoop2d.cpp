@@ -236,6 +236,29 @@ void TopoOffsetTriMesh::t_ops_loop()
             offset_off_front / 2 + offset_off_front % 2,
             vertex_flag);
     };
+    // S's fullness, read only (12-08): the edges and faces whose corners are all on S but which
+    // are not in S, the simplices the next round's repair splits. Measures which stage breaks it.
+    const auto not_full = [&]() {
+        std::vector<char> on(vert_capacity(), 0);
+        for (const Tuple& f : get_faces()) {
+            if (m_face_extra[f.fid(*this)].label == 0) continue;
+            for (const size_t v : oriented_tri_vids(f.fid(*this))) on[v] = 1;
+        }
+        size_t edges = 0, faces = 0;
+        for (const Tuple& f : get_faces()) {
+            const auto vs = oriented_tri_vids(f.fid(*this));
+            if (m_face_extra[f.fid(*this)].label == 0 && on[vs[0]] && on[vs[1]] && on[vs[2]])
+                ++faces;
+        }
+        for (const Tuple& e : get_edges()) {
+            if (!on[e.vid(*this)] || !on[e.switch_vertex(*this).vid(*this)]) continue;
+            const std::optional<Tuple> o = e.switch_face(*this);
+            if (m_face_extra[e.fid(*this)].label == 0 &&
+                (!o || m_face_extra[o->fid(*this)].label == 0))
+                ++edges;
+        }
+        return fmt::format("S not full: {} edges, {} faces", edges, faces);
+    };
     const auto report = [&](const std::string& where, const std::string& counts) {
         std::string groups = fmt::format(
             "S {}, band {}, rest {}",
@@ -250,10 +273,11 @@ void TopoOffsetTriMesh::t_ops_loop()
         }
         const auto [eb, ea, flat] = energy_parts();
         logger().info(
-            "\t[t_ops] {}: {}; E = {:.6g} (band {:.6g}, AMIPS {:.6g}, {} faces flat in doubles); "
-            "topology (components, holes): {}",
+            "\t[t_ops] {}: {}; {}; E = {:.6g} (band {:.6g}, AMIPS {:.6g}, {} faces flat in "
+            "doubles); topology (components, holes): {}",
             where,
             counts,
+            not_full(),
             eb + ea,
             eb,
             ea,
@@ -734,27 +758,6 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 return w;
             };
-            // EXPERIMENT (12-08, per_corner_full): S full at v, as 3D's full_at(): every edge at v
-            // with both ends on S and every face at v with its three corners on S is in S. 2D had
-            // none: keeps_full() reads a collapse's result, not the mesh as it is.
-            const auto full_at = [&](const size_t v) {
-                if (!onS(v)) return true;
-                std::map<size_t, bool> edge_in_S; // y -> whether the edge (v, y) is in S
-                for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                    const bool in_S = m_face_extra[fid].label != 0;
-                    bool all = true;
-                    for (const size_t y : oriented_tri_vids(fid)) {
-                        if (y == v) continue;
-                        edge_in_S[y] = edge_in_S[y] || in_S;
-                        all = all && onS(y);
-                    }
-                    if (all && !in_S) return false;
-                }
-                for (const auto& [y, in_S] : edge_in_S) {
-                    if (!in_S && onS(y)) return false;
-                }
-                return true;
-            };
             // EXPERIMENT (12-08, per_corner): x joins whole one corner at a time, all or nothing.
             // For each neighbour s of x on S, in id order, the step at s (split_take(s, x, 1/2)),
             // then at once the collapse of its split point into x if the link condition allows it,
@@ -823,12 +826,13 @@ void TopoOffsetTriMesh::t_ops_loop()
                     if (on_front(fid, f[0], f[1])) whole = false;
                 }
                 // EXPERIMENT (12-08, per_corner_full): a whole x must also leave S full at x
-                // (full_at()), else it is undone as above and returns 3, as 3D's join_chain().
-                // MEASURED (per_corner, repair vertices over all rounds against the current loop:
-                // disks 285 vs 1, c_shape 134 vs 28): skipping corners with nothing to take let x
-                // enter across an edge off S with both ends on S, which the next repair split.
+                // (t_ops_full_at()), else it is undone as above and returns 3, as 3D's
+                // join_chain(). MEASURED (per_corner, repair vertices over all rounds against the
+                // current loop: disks 285 vs 1, c_shape 134 vs 28): skipping corners with nothing
+                // to take let x enter across an edge off S with both ends on S, which the next
+                // repair split.
                 const bool kept = onS(x); // x is off S on entry (pass()): a step went into x
-                const bool not_full = whole && kept && !full_at(x);
+                const bool not_full = whole && kept && !t_ops_full_at(x);
                 if (not_full) whole = false;
                 if (!whole) {
                     for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
@@ -1327,10 +1331,16 @@ void TopoOffsetTriMesh::t_ops_loop()
             }
             const OpRules saved_rules = m_op_rules;
             m_op_rules = OpRules::TriWild;
+            m_t_ops_swap_not_full = 0;
             swaps = swap_all_edges();
             m_op_rules = saved_rules;
         }
-        report(fmt::format("tops_r{}_5_swap", round), fmt::format("{} swaps", swaps));
+        report(
+            fmt::format("tops_r{}_5_swap", round),
+            fmt::format(
+                "{} swaps, {} refused for leaving S not full",
+                swaps,
+                m_t_ops_swap_not_full.load()));
 
         // ---- quality refinement, the engine's (12-07): TriOptimizerMesh::optimize()'s stuck
         // refinement, a round of this loop for one of the engine's iterations, through the
@@ -1428,6 +1438,27 @@ TopoOffsetTriMesh::TOpsSide TopoOffsetTriMesh::t_ops_side(const size_t vid) cons
         (label == 2 ? band : off) = true;
     }
     return band && off ? TOpsSide::Front : band ? TOpsSide::Band : TOpsSide::Off;
+}
+
+bool TopoOffsetTriMesh::t_ops_full_at(const size_t v) const
+{
+    const auto onS = [&](const size_t y) { return t_ops_side(y) != TOpsSide::Off; };
+    if (!onS(v)) return true;
+    std::map<size_t, bool> edge_in_S; // y -> whether the edge (v, y) is in S
+    for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+        const bool in_S = m_face_extra[fid].label != 0;
+        bool all = true;
+        for (const size_t y : oriented_tri_vids(fid)) {
+            if (y == v) continue;
+            edge_in_S[y] = edge_in_S[y] || in_S;
+            all = all && onS(y);
+        }
+        if (all && !in_S) return false;
+    }
+    for (const auto& [y, in_S] : edge_in_S) {
+        if (!in_S && onS(y)) return false;
+    }
+    return true;
 }
 
 double TopoOffsetTriMesh::t_ops_side_excess(const size_t vid, const Vector2d& p) const

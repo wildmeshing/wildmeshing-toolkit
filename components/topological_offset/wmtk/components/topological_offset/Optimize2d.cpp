@@ -414,6 +414,23 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
         ++m_repulsion_embed_refused;
         return false;
     }
+    // EXPERIMENTAL_t_ops_loop: S stays full at the swap's four vertices (t_ops_full_at()). Both
+    // faces have one label (swap_edge_before()), so no vertex goes on or off S; a swap of two
+    // faces off S can make an edge off S with both ends on S, or a face off S with its three
+    // corners on S, which the next round's repair splits. MEASURED (12-08, the 24 2D cases,
+    // serial, the count of such simplices after each stage of the loop): every time it went from
+    // 0 to above 0 it was at the swaps, 18 times (c_shape every round 1-15, disks round 1,
+    // plus_small rounds 5 and 8); the repair's added vertices c_shape 14, plus_small 4, disks 1.
+    if (m_t_ops) {
+        for (const size_t fid : made) {
+            for (const size_t v : oriented_tri_vids(fid)) {
+                if (!t_ops_full_at(v)) {
+                    ++m_t_ops_swap_not_full;
+                    return false;
+                }
+            }
+        }
+    }
     // TriWild's rules (m_op_rules): the engine's max rule decided before this hook
     // (swap_quality_allowed()); no sum rule. As 3D's.
     if (!triwild_rules()) {

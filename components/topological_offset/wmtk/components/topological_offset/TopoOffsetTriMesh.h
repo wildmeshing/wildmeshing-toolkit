@@ -3368,6 +3368,13 @@ public:
     /// off S alone, or on the front (faces of the band and of label 0).
     enum class TOpsSide { Input, Band, Off, Front };
     TOpsSide t_ops_side(size_t vid) const;
+    /// EXPERIMENT (12-08, per_corner_full): under m_t_ops, S full at v, as 3D's full_at(): every
+    /// edge at v with both ends on S and every face at v with its three corners on S is in S
+    /// (true for v off S). The loop's keeps_full() reads a collapse's result, not the mesh as it
+    /// is. Read by the loop's whole join and by swap_edge_after().
+    bool t_ops_full_at(size_t v) const;
+    /// Swaps swap_edge_after() refused for leaving S not full, for the loop's report.
+    std::atomic<size_t> m_t_ops_swap_not_full{0};
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
