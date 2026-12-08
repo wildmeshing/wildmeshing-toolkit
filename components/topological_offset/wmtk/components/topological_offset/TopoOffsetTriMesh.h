@@ -3358,6 +3358,11 @@ public:
     /// goes into x or back into its s), so a face flat in between is never left.
     /// Per thread, as m_t_ops_entity.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
+    /// Set by t_ops_loop() around a length collapse (12-07): collapse_edge_after() then holds
+    /// every tracked edge the collapse leaves, carried from the removed vertex, inside its
+    /// envelope, the engine's after-check. The loop's other collapses undo its own splits and
+    /// need none. Per thread, as m_t_ops_entity.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
     /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
     CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end

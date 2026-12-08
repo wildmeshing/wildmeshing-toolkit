@@ -164,7 +164,9 @@ void TopoOffsetTriMesh::t_ops_loop()
     // DEBUG_output: the stored edge tracking the engine's split reads (it holds a tracked edge's
     // halves to that edge's envelope), against the tracking rebuilt from the tags: an edge is
     // tracked iff it bounds a region, its two faces' tags differing past the band's output tags
-    // and 0. The loop tracks no front edge. Also the edges whose two face-side records differ.
+    // and 0. The loop tracks no front edge. Also the edges whose two face-side records differ, and
+    // the vertices whose stored surface flag (m_is_on_surface, which the engine's collapse reads
+    // before it holds a vertex's tracked edges to their envelopes) disagrees with their edges.
     const auto stored_tracking = [&]() {
         const auto non_band = [&](const size_t fid) {
             CellTag t = m_face_attribute[fid].tags;
@@ -193,14 +195,22 @@ void TopoOffsetTriMesh::t_ops_loop()
                     ++sides;
             }
         }
+        size_t vertex_flag = 0;
+        for (const Tuple& v : get_vertices()) {
+            const size_t vid = v.vid(*this);
+            if (m_vertex_attribute[vid].m_is_on_surface != vertex_has_tracked_edge(vid))
+                ++vertex_flag;
+        }
         return fmt::format(
             "stored tracking, mismatches: tracked off a region boundary {}, region boundary "
-            "untracked {}, two sides differ {}; front untracked {}, offset edges off the front {}",
+            "untracked {}, two sides differ {}; front untracked {}, offset edges off the front {}; "
+            "vertex surface flag off its edges {}",
             tracked / 2 + tracked % 2,
             untracked / 2 + untracked % 2,
             sides / 2,
             front_untracked / 2 + front_untracked % 2,
-            offset_off_front / 2 + offset_off_front % 2);
+            offset_off_front / 2 + offset_off_front % 2,
+            vertex_flag);
     };
     const auto report = [&](const std::string& where, const std::string& counts) {
         std::string groups = fmt::format(
@@ -247,24 +257,13 @@ void TopoOffsetTriMesh::t_ops_loop()
     const auto inside_or_on = [&](const size_t v) { return dist(v) <= delta + tol; };
     const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - delta) <= tol; };
 
-    // The vertices a collapse may not remove: A's, those on a boundary between different region
-    // tags (the band's output tags aside), and the domain wall's.
+    // The vertices a collapse may not remove: the domain wall's (Uday, 12-07). A's interior
+    // vertices collapse as any interior vertex; the vertices of A's boundary and of region
+    // boundaries collapse with every tracked edge they leave inside its envelope (m_t_ops_hold,
+    // collapse_edge_after()). Before (12-06), A's and every region boundary's were frozen too.
     const auto frozen = [&](const size_t v) {
-        for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-            if (m_face_extra[fid].label == 1) return true;
-        }
         for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
-            const std::optional<Tuple> other = e.switch_face(*this);
-            if (!other) return true;
-            CellTag a = m_face_attribute[e.fid(*this)].tags,
-                    b = m_face_attribute[other->fid(*this)].tags;
-            for (const int64_t id : out_ids) {
-                a.erase(id);
-                b.erase(id);
-            }
-            a.erase(0);
-            b.erase(0);
-            if (a != b) return true;
+            if (!e.switch_face(*this)) return true;
         }
         return false;
     };
@@ -1029,9 +1028,11 @@ void TopoOffsetTriMesh::t_ops_loop()
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
         // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),
         // shortest first; a -> b keeps b's
-        // place, never removing a frozen a; S kept full (keeps_full()), the link condition and no
+        // place, never removing a frozen a (the domain wall's); S kept full (keeps_full()), the
+        // link condition, every tracked edge it leaves inside its envelope (m_t_ops_hold) and no
         // inversion (invariants()).
-        std::atomic<size_t> length_collapses{0}, refused_full{0}, refused_quality{0};
+        std::atomic<size_t> length_collapses{0}, refused_full{0}, refused_quality{0},
+            refused_engine{0};
         {
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
             for (const Tuple& e : get_edges()) {
@@ -1108,10 +1109,14 @@ void TopoOffsetTriMesh::t_ops_loop()
                     if (e.vid(*this) != a) e = e.switch_vertex(*this);
                     if (!link_ok(e)) continue;
                     std::vector<Tuple> made;
-                    if (collapse_edge(e, made)) {
+                    m_t_ops_hold.local() = 1;
+                    const bool done = collapse_edge(e, made);
+                    m_t_ops_hold.local() = 0;
+                    if (done) {
                         ++length_collapses;
                         return true;
                     }
+                    ++refused_engine;
                 }
                 return false;
             });
@@ -1119,10 +1124,13 @@ void TopoOffsetTriMesh::t_ops_loop()
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
             fmt::format(
-                "{} collapses, {} refused for breaking S's fullness, {} for the worst AMIPS rising",
+                "{} collapses, {} refused for breaking S's fullness, {} for the worst AMIPS "
+                "rising, {} by the engine (a tracked edge outside its envelope, or an inverted "
+                "face)",
                 length_collapses.load(),
                 refused_full.load(),
-                refused_quality.load()));
+                refused_quality.load(),
+                refused_engine.load()));
 
         // ---- swaps, the engine's (12-07): swap_all_edges(), longest edge first, under TriWild's
         // rules (m_op_rules), which turn the offset's E rule off and the engine's AMIPS rule on

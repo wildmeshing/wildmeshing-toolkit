@@ -430,12 +430,26 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
     // EXPERIMENTAL_t_ops_loop decides before it collapses by rules of its own (t_ops_loop()), and
     // keeps the stored state as the engine does: the bookkeeping alone, none of the rules here or
-    // the engine's; the engine's invariants() still refuses an inverted face. The engine's split
-    // reads that state: it holds a tracked edge's halves to the edge's envelope, and the edge's
-    // labels say which. MEASURED (12-07, the 63 runs of the 2D cases): skipping the bookkeeping,
-    // 51 runs left region-boundary edges untracked, up to 231; with it none, and the same outcome
-    // round by round in every run.
-    if (m_t_ops) return TriOptimizerMesh::collapse_edge_bookkeeping_after(t);
+    // the engine's but the envelope rule in the length collapses (below); the engine's
+    // invariants() still refuses an inverted face. The engine's split reads that state: it holds
+    // a tracked edge's halves to the edge's envelope, and the edge's labels say which. MEASURED
+    // (12-07, the 63 runs of the 2D cases): skipping the bookkeeping, 51 runs left region-boundary
+    // edges untracked, up to 231; with it none, and the same outcome round by round in every run.
+    if (m_t_ops) {
+        // The length collapses (m_t_ops_hold, 12-07): main's envelope rule, the engine's
+        // after-check (TriOptimizerMesh::collapse_edge_after()): each tracked edge the collapse
+        // leaves at the survivor, carried from the removed vertex, lies inside its envelope (the
+        // per-tag tubes of build_boundary_envelopes(); a front edge has none,
+        // surface_envelope_for_edge()). The vertices of A and of region boundaries collapse
+        // under it; before, they were frozen. MEASURED (the 24 2D cases, serial): every region
+        // boundary within 0.54 eps of the input's; the same 20 converge, most in fewer rounds.
+        if (m_t_ops_hold.local()) {
+            for (const auto& [vids, attr] : collapse_cache.local().surface_edges) {
+                if (surface_segment_is_outside(vids[0], vids[1], attr)) return false;
+            }
+        }
+        return TriOptimizerMesh::collapse_edge_bookkeeping_after(t);
+    }
     const size_t v2_id = collapse_cache.local().v2_id;
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which

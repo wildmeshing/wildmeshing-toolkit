@@ -315,6 +315,28 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         cache.split_fraction,
         get_one_ring_tris_for_vertex(t.switch_vertex(*this)),
         &cache.new_v_pos);
+    // The engine's per-vertex state, by the engine's split's rule (TriOptimizerMesh::
+    // split_edge_after()): the walls both ends share, the split edge's tracking, the ends' mean
+    // sizing scalar, v1's partition, no feature point. The march ran before the engine's state
+    // was built, so it set none of it; EXPERIMENTAL_t_ops_loop splits through here after (its
+    // length splits and t_splits). MEASURED there (12-07): each length split of a region boundary
+    // left the new vertex's m_is_on_surface false on its tracked edges, and the engine's
+    // collapse, which collects a vertex's tracked edges for the envelope check only when that
+    // flag is set (collapse_cache_edges()), then moved region boundaries unchecked: in the scene
+    // at delta 1.0, 24 of 87 collapses of a region boundary vertex; over the 24 2D cases, 15
+    // boundaries ended more than eps (envelope_size) off the input's, up to 65 eps. With it: none.
+    {
+        VertexAttributes& va = m_vertex_attribute[v_id];
+        const VertexAttributes& a1 = m_vertex_attribute[cache.v1_id];
+        const VertexAttributes& a2 = m_vertex_attribute[cache.v2_id];
+        va.on_bbox_faces = wmtk::set_intersection(a1.on_bbox_faces, a2.on_bbox_faces);
+        va.m_is_on_surface = cache.split_eattr.tags.m_is_surface_fs;
+        va.m_sizing_scalar = (a1.m_sizing_scalar + a2.m_sizing_scalar) / 2;
+        va.partition_id = a1.partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
 
     // split edge attributes: (v1, v2) -> (v1, v) + (v, v2), each half carrying the parent's
     // direction, its orientation converted as the engine's split converts it
@@ -430,6 +452,21 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
             3,
         get_one_ring_tris_for_vertex(v_tuple),
         &cache.new_v_pos);
+    // The engine's per-vertex state, as marching_split_edge_after() sets it: a face's interior is
+    // on no wall and no tracked edge; the sizing scalar is the mean of the three corners'.
+    {
+        VertexAttributes& va = m_vertex_attribute[v_id];
+        va.on_bbox_faces.clear();
+        va.m_is_on_surface = false;
+        va.m_sizing_scalar = (m_vertex_attribute[cache.v1_id].m_sizing_scalar +
+                              m_vertex_attribute[cache.v2_id].m_sizing_scalar +
+                              m_vertex_attribute[cache.v3_id].m_sizing_scalar) /
+                             3;
+        va.partition_id = m_vertex_attribute[cache.v1_id].partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
 
     // existing edges
     for (const auto& pair : cache.existing_eattr) {
