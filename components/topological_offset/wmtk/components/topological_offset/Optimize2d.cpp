@@ -5705,7 +5705,10 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         if (m_face_extra[e.fid(*this)].label == 1 || m_face_extra[opp->fid(*this)].label == 1) {
             return true; // the input complex, as held_object_edge() reads it
         }
-        return m_face_attribute[e.fid(*this)].tags == m_face_attribute[opp->fid(*this)].tags;
+        // Between triangles of one type: one label and one tag set, as 3D's mark_face_t
+        // (label-growth-band-takes-the-tag-across-a-wall-2d).
+        const size_t s = e.fid(*this), o = opp->fid(*this);
+        return label_of(s) == label_of(o) && m_face_attribute[s].tags == m_face_attribute[o].tags;
     };
     const auto mark_edge = [&](const size_t a, const size_t b) {
         return mark_edge_t(std::get<0>(tuple_from_edge({{a, b}})));
