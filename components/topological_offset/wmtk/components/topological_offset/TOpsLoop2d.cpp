@@ -1217,9 +1217,10 @@ void TopoOffsetTriMesh::t_ops_loop()
 
         // A round that refined changed the sizing (or queued forced splits): the next round's
         // length splits act on it. MEASURED (small circle, stop_energy 20): round 2 refined,
-        // changed nothing else, and the loop stopped there, max AMIPS still 72.
+        // changed nothing else, and the loop stopped there, max AMIPS still 72. A release, and the
+        // splits before it, change the mesh as well (12-07).
         if (!refined_now && repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
-            length_collapses == 0 && swaps == 0) {
+            released == 0 && release_splits == 0 && length_collapses == 0 && swaps == 0) {
             logger().info("\t[t_ops] round {} changed nothing: stop", round);
             break;
         }
