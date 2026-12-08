@@ -1,5 +1,6 @@
 """wildmeshing.viewer registers every layer of a chain without a window (polyscope's mock
-backend): volume tags on tets and on a prism, face and edge tags, and a labelled envelope."""
+backend): volume tags on tets and on a prism, surface, curve and vertex tags, and a labelled
+envelope."""
 import numpy as np
 import pytest
 
@@ -37,11 +38,95 @@ def stage():
 def test_view_registers_every_layer():
     viewer.view([("first", stage()), ("second", {"mesh": stage()["mesh"]})], screenshots="mock")
     for name in ["first volume a tets", "first volume a prisms", "first volume b tets",
-                 "first face sheet", "first edge feature_0", "first face sheet envelope triangles",
-                 "first volume a envelope triangles", "second volume a tets"]:
+                 "first surface sheet", "first curve feature_0",
+                 "first surface sheet envelope triangles", "first volume a envelope triangles",
+                 "second volume a tets"]:
         assert polyscope.has_surface_mesh(name) or polyscope.has_volume_mesh(name) \
             or polyscope.has_curve_network(name), name
-    assert not polyscope.has_surface_mesh("second face sheet envelope triangles")
+    assert not polyscope.has_surface_mesh("second surface sheet envelope triangles")
+
+
+def test_vertex_tags_and_a_point_set_are_points():
+    """A mesh's tagged points are its vertex tags; a mesh of vertices alone (an OBJ of "v" lines)
+    has every vertex a point, untagged, coloured as its stage's name."""
+    polyscope.init("openGL_mock")
+    mesh = stage()["mesh"]
+    mesh["cells"]["point"] = {"connectivity": np.array([[2], [9]], np.int64),
+                              "attributes": tags([[1], [1]], ["balls"])}
+    colour = viewer._ColourMap()
+    items = viewer._stage_items(polyscope, "points", {"mesh": mesh}, (np.zeros(3), 1.0), [],
+                                colour)
+    assert len(items["vertex tags"]["balls"]["layers"]) == 1
+    assert polyscope.has_point_cloud("points vertex balls")
+    assert list(items["vertex tags"]["balls"]["used"]) == [2, 9]
+    points = {"V": V[:5], "cells": {}}
+    items = viewer._stage_items(polyscope, "centres", {"mesh": points}, (np.zeros(3), 1.0), [],
+                                colour)
+    (layer,) = items["vertex tags"][viewer.UNTAGGED]["layers"]
+    assert polyscope.has_point_cloud("centres vertex (untagged)")
+    assert np.allclose(layer.get_color(), colour("centres"))
+
+
+def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_colour():
+    """A 2D mesh's triangles are its volume tags and it has no surface tags. Ambient is off-white
+    in 2D and light grey in 3D, colours no label of the palette takes, whatever its order."""
+    polyscope.init("openGL_mock")
+    flat = {"V": np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 1.0], [2.0, 1.0]]), "cells": {
+        "triangle": {"connectivity": np.array([[0, 1, 2], [1, 3, 2]], np.int64),
+                     "attributes": tags([[0, 1], [1, 0]], ["ambient", "a"])}}}
+    colour = viewer._ColourMap()
+    items = viewer._stage_items(polyscope, "flat2d", {"mesh": flat}, (np.zeros(3), 1.0), [],
+                                colour)
+    assert set(items["volume tags"]) == {"ambient", "a"} and not items["surface tags"]
+    (ambient,) = items["volume tags"]["ambient"]["layers"]
+    assert np.allclose(ambient.get_color(), viewer.AMBIENT_2D)
+    assert not items["volume tags"]["ambient"]["show"]  # the background starts hidden
+    mesh = stage()["mesh"]
+    mesh["cells"]["tetrahedron"]["attributes"]["tags"] = {
+        "values": np.array([[1, 0]] * 3 + [[0, 1]] * 3, np.uint8), "labels": ["ambient", "b"]}
+    items = viewer._stage_items(polyscope, "cube3d", {"mesh": mesh}, (np.zeros(3), 1.0), [],
+                                colour)
+    (ambient,) = items["volume tags"]["ambient"]["layers"]
+    assert np.allclose(ambient.get_color(), viewer.AMBIENT_3D)
+    # The interior faces, which show through at transparency 0.5, too: not polyscope's default.
+    assert np.allclose(ambient.get_interior_color(), viewer.AMBIENT_3D)
+    assert "ambient" not in colour.colours  # it takes no palette colour
+    for ambient_colour in (viewer.AMBIENT_2D, viewer.AMBIENT_3D):
+        assert all(not np.allclose(c, ambient_colour, atol=0.1) for c in viewer.PALETTE)
+
+
+def test_labels_take_the_palette_in_order_and_an_input_matches_its_tag():
+    """The first labels shown take the palette's first colours, each its own; an untagged input
+    takes its name's, so the tag named after it, in a later stage, has the same colour."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    v = viewer.Viewer(polyscope, imgui)
+    box = {"V": V[:8], "cells": {"triangle": {"connectivity": np.array([[0, 1, 3]], np.int64)}}}
+    v.set_stage("box", {"mesh": box})
+    v.set_stage("mesh", stage())
+    assert [v.colour(label) for label in ("box", "a", "b")] == viewer.PALETTE[:3]
+    (input_layer,) = v.stages[0]["items"]["surface tags"][viewer.UNTAGGED]["layers"]
+    assert np.allclose(input_layer.get_color(), v.colour("box"))
+
+
+def test_the_stages_are_listed_in_the_pipeline_order():
+    """A stage added between two others is set after them, and listed between them, as its
+    number says; the unnumbered ones (the GUI's inputs) come first."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    order = ["A", "B"]
+    v = viewer.Viewer(polyscope, imgui,
+                      number=lambda name: order.index(name) + 1 if name in order else None)
+    for name in ["A", "B", "input"]:
+        v.set_stage(name, {"mesh": stage()["mesh"]})
+    order.insert(1, "C")
+    v.set_stage("C", {"mesh": stage()["mesh"]})
+    assert [s["name"] for s in v.stages] == ["input", "A", "C", "B"]
+    order[:] = ["C", "A", "B"]  # C moved up: the next frame lists it first
+    polyscope.set_user_callback(v.panel)
+    polyscope.show(1)
+    polyscope.clear_user_callback()
+    assert [s["name"] for s in v.stages] == ["input", "C", "A", "B"]
 
 
 def test_attributes_are_listed_once_per_column_with_their_range():
@@ -126,7 +211,7 @@ def test_a_2d_chain_is_seen_from_above_and_a_3d_one_from_the_side():
     viewer.Viewer(polyscope, imgui).set_stage("plane", flat)  # the GUI's first stage
     assert seen_from_above()
     viewer.view([("cube", stage())], screenshots="mock")
-    assert polyscope.get_up_dir() == "z_up" and polyscope.get_navigation_style() == "turntable"
+    assert polyscope.get_up_dir() == "z_up" and polyscope.get_navigation_style() == "free"
     assert polyscope.get_view_projection_mode() == "perspective"
     viewer.view([("plane", flat)], screenshots="mock")
     assert seen_from_above()

@@ -450,7 +450,7 @@ def _mesh_labels(mesh):
 def _expression_problem(expr, labels):
     """Why the tag expression `expr` selects nothing of `labels`: a syntax error, or a name they
     do not have; None when it parses on them. Cached: the parser logs each problem it meets, and
-    the panel asks every frame."""
+    the panel asks every frame -- for a text no longer typed in (Gui._label)."""
     try:
         unknown = wm.Expression(expr, list(labels)).has_unknown_names()
     except RuntimeError as e:
@@ -1296,8 +1296,8 @@ class Gui:
     def _label(self, name, label, value, rule):
         """A label option: its text, beside it a dropdown of the labels the stage can name -- one
         chosen replaces an existing label, and joins an expression with |; in red, why the value
-        names one it cannot (label_problem). The text and the dropdown, an arrow, share one
-        item's width, as an item of a row (_row) has."""
+        names one it cannot (label_problem), once the text is no longer typed in. The text and the
+        dropdown, an arrow, share one item's width, as an item of a row (_row) has."""
         psim = self.psim
         labels, _ = self.labels(name)
         arrow = psim.GetFrameHeight()
@@ -1305,6 +1305,10 @@ class Gui:
             psim.PushItemWidth(max(psim.CalcItemWidth() - arrow - psim.GetStyle().ItemSpacing[0],
                                    arrow))
         changed, value = psim.InputText(label, value)
+        # Checked once the box is left, not while typed in: each keystroke makes a new text, which
+        # the parser reads once (_expression_problem's cache), logging every unknown prefix of a
+        # name ("Tag name teeth_mandibl does not exist!") and every half-typed operator.
+        typing = psim.IsItemActive()
         if labels:
             psim.PopItemWidth()
             psim.SameLine()
@@ -1314,7 +1318,7 @@ class Gui:
             if chosen:
                 join = rule["labels"] == "expression" and value.strip()
                 value, changed = f"{value} | {labels[k]}" if join else labels[k], True
-        problem = self.label_problem(name, rule, value)
+        problem = None if typing else self.label_problem(name, rule, value)
         if problem == "unknown label":
             psim.TextColored(RED, f"unknown label: the stage can name {', '.join(labels)}")
         elif problem:
