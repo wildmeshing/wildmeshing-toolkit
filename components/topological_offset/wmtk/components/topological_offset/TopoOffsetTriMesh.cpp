@@ -2475,13 +2475,18 @@ CellTag TopoOffsetTriMesh::band_face_tags(const CellTag& own, const CellTag& out
 
 void TopoOffsetTriMesh::release_covered_edge_tags()
 {
+    release_covered_edge_tags(get_edges());
+}
+
+void TopoOffsetTriMesh::release_covered_edge_tags(const std::vector<Tuple>& edges)
+{
     if (!m_offset_params.release_covered_tags) return; // a carving caller keeps its blocks
     // See the declaration. 3D's release_covered_face_tags(), one dimension down: 3D's face tags
     // and surface group are 2D's edge tags and curve group (on_curve). The edges the band covers
     // -- both triangles band triangles -- not of the input complex (label 1): an edge tag gives
     // way unless protected_tags keeps it (Parameters::protected_kept()), and so does the curve
     // group, as the triangles' other tags do (set_offset_tri_tags()).
-    for (const Tuple& e : get_edges()) {
+    for (const Tuple& e : edges) {
         const size_t eid = e.eid(*this);
         if (m_edge_extra[eid].label == 1) continue;
         const std::optional<Tuple> opp = e.switch_face(*this);
@@ -2502,6 +2507,22 @@ void TopoOffsetTriMesh::release_covered_edge_tags()
         }
         if (m_curve_tag >= 0 && !kept.count(m_curve_tag)) m_edge_extra[eid].on_curve = false;
     }
+}
+
+CellTag TopoOffsetTriMesh::edge_own_tags_held(const Tuple& e) const
+{
+    // See the declaration.
+    const size_t eid = e.eid(*this);
+    CellTag own;
+    if (m_curve_tag >= 0 && m_edge_extra[eid].on_curve) own.insert(m_curve_tag);
+    for (const auto& [id, bit] : m_edge_tag_bit) {
+        if (edge_has_tag(eid, bit)) own.insert(id);
+    }
+    if (own.empty() || m_edge_extra[eid].label == 1) return own;
+    const std::optional<Tuple> opp = e.switch_face(*this);
+    if (!opp || m_face_extra[e.fid(*this)].label != 2 || m_face_extra[opp->fid(*this)].label != 2)
+        return own;
+    return m_offset_params.protected_kept(own);
 }
 
 void TopoOffsetTriMesh::untrack_covered_boundaries()

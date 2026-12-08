@@ -1010,6 +1010,13 @@ public:
         const LabelIds& l = m_edge_attribute[eid].labels();
         return !l.none() && size_t(*l.begin()) < m_edge_tag_names.size();
     }
+    /// The tags edge `e` carries itself that hold it as the mesh stands: the curve group
+    /// (on_curve) and its edge tags (edge_has_tag()), as edge_bounds_regions() reads them, of
+    /// which an edge the band covers (band triangles on both sides), not of the input complex,
+    /// keeps only those protected_tags keeps. release_covered_edge_tags()' rule, read before it
+    /// runs: the loop (t_ops_loop()) asks it inside a step that may still be undone. 3D's
+    /// face_own_tags_held().
+    CellTag edge_own_tags_held(const Tuple& e) const;
     /// Point labels, the input points' (a tagged mesh's point block): bit j is the base's
     /// m_point_names[j], each name a tag id a selection (offsets) can name (m_point_tag_bit: id ->
     /// bit), past every other tag and with no boundary label (m_tag_label), an edge tag's id where the two
@@ -3492,6 +3499,9 @@ public:
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's
     /// release_covered_face_tags(), one dimension down.
     void release_covered_edge_tags();
+    /// The same over `edges` alone. The loop (t_ops_loop()) runs it over the edges of the faces
+    /// an operation it kept gave the band, before untrack_unbounding() over them. As 3D's.
+    void release_covered_edge_tags(const std::vector<Tuple>& edges);
     /// A tracked edge with the band on both sides, one tag set across it, no edge tag and not on
     /// the curve group, no longer bounds anything: untracked, its corners' region and surface
     /// flags re-derived. Run after release_covered_edge_tags(). 3D's untrack_covered_boundaries().

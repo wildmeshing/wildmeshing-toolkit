@@ -63,12 +63,17 @@ void TopoOffsetTriMesh::t_ops_loop()
     // delta 1.0 to 1.5, 4 and 8 threads): untracked inside the step chain of a t = 1 the link
     // condition then undid, an edge between an R2 face and an ambient face stayed untracked, and
     // the collapses moved it 36 eps off R2's boundary. A face leaving the band never uncovers a
-    // region boundary: it takes its non-band neighbours' tags (flip_tag(), release below).
+    // region boundary: it takes its non-band neighbours' tags (flip_tag(), release below). First
+    // the curve group and the edge tags on the edges the band covers give way unless protected,
+    // as main's construction and label growth release them before they untrack
+    // (release_covered_edge_tags()), which the tracking read inside a step already assumes
+    // (edge_own_tags_held()). As 3D's, where the failure without the release was measured.
     const auto untrack_covered = [&](const size_t v) {
         std::vector<Tuple> edges;
         for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
             for (int j = 0; j < 3; ++j) edges.push_back(tuple_from_edge(fid, size_t(j)));
         }
+        release_covered_edge_tags(edges);
         untrack_unbounding(edges);
     };
     const auto add_band = [&](const size_t fid) {
@@ -311,6 +316,10 @@ void TopoOffsetTriMesh::t_ops_loop()
             for (const int64_t id : t2) {
                 if (id != 0 && !t1.count(id)) out.insert(id);
             }
+            // ... and the tags the edge carries itself that still hold it, the curve group and
+            // the edge tags (edge_own_tags_held()), each a boundary of its own. As 3D's.
+            const CellTag own = edge_own_tags_held(e);
+            out.insert(own.begin(), own.end());
         }
         return out;
     };

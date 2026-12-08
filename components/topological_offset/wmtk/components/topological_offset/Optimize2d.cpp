@@ -124,8 +124,13 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
         return false;
     }
     // EXPERIMENTAL_t_ops_loop: tracked iff the two faces carry different tag sets, read from the
-    // faces as they are (t_ops_tags()); an edge of the domain wall, with one
-    // face, is not tracked.
+    // faces as they are (t_ops_tags()), or the edge carries a tag of its own that still holds it,
+    // the curve group or an edge tag, given way where the band covers it unless protected
+    // (edge_own_tags_held()); an edge of the domain wall, with one face, is not tracked. For one
+    // tag (m_t_ops_entity): its boundary, or an edge carrying it. Main's rule
+    // (edge_bounds_regions(), release_covered_edge_tags()) read from the mesh as it stands,
+    // inside a step too, as 3D's face_is_on_surface(), where the failures without it were
+    // measured.
     if (m_t_ops) {
         const std::optional<Tuple> other = t.switch_face(*this);
         if (!other) return false;
@@ -133,8 +138,10 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
         const CellTag t2 = t_ops_tags(other->fid(*this));
         const int64_t entity = m_t_ops_entity.local();
         if (entity == -2) return false; // the mesh alone (t_ops_loop())
-        if (entity >= 0) return t1.count(entity) != t2.count(entity);
-        return t1 != t2;
+        if (entity >= 0) {
+            return t1.count(entity) != t2.count(entity) || edge_own_tags_held(t).count(entity) > 0;
+        }
+        return t1 != t2 || !edge_own_tags_held(t).empty();
     }
     // The edge's own tracking record, never a comparison of the incident faces' tag sets: it is
     // assigned from the input partition, propagated by split, collapse and swap alike, and
