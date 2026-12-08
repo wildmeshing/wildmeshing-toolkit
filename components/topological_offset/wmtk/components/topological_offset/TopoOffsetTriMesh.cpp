@@ -2425,37 +2425,17 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
     for (const Tuple& f : faces) {
         size_t f_id = f.fid(*this);
         if (m_face_extra[f_id].label == 2) {
-            CellTag new_tag;
-
-            // add existing protected tags: those protected_tags names, on a triangle whose tags
-            // satisfy it (Parameters::protected_kept(); until 2026-11 a list's names).
-            // EXPERIMENTAL_t_ops_loop (12-07, Uday): every existing tag, the band laid over the
-            // face's regions as the loop's add_band() lays it. Written over, a region the band
-            // covers lost those faces (the scene's R1, delta 1.0, broke at the march).
-            new_tag = m_offset_params.t_ops_loop
-                          ? m_face_attribute[f_id].tags
-                          : m_offset_params.protected_kept(m_face_attribute[f_id].tags);
-
-            // add actual offset tags: those of the band face's entry of offsets
+            // The actual offset tags: those of the band face's entry of offsets
             // (band_face_entry(): the entry of its vertices on the complex -- every band face has
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
-            // unit tests): ambient. As in 3D.
+            // unit tests): ambient. As in 3D. Written over the face's own tags but the protected
+            // ones (band_face_tags()). EXPERIMENTAL_t_ops_loop kept every tag from 12-07 (the
+            // scene's R1, written over at delta 1.0, lost the faces the band covers) until its
+            // configs listed R1 in protected_tags (Uday, 12-07: main's handling).
             const size_t k = band_face_entry(f_id);
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
-            new_tag.insert(ids.begin(), ids.end());
-            // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid
-            // over whatever it writes beneath (output_tags names no overlay, init_overlays()).
-            new_tag = with_overlays_of(new_tag, m_face_attribute[f_id].tags);
-            // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's
-            // ambient, as an empty output list wrote ambient only on a face with no protected tag
-            // until 2026-11.
-            if (has_body(new_tag))
-                new_tag.erase(0);
-            else
-                new_tag.insert(0);
-
-            m_face_attribute[f_id].tags = new_tag;
+            m_face_attribute[f_id].tags = band_face_tags(m_face_attribute[f_id].tags, ids);
         }
     }
     // band_face_entry() reads the entry off these tags from now on (m_band_tags_entry); a tag set
@@ -2471,6 +2451,24 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
     }
 }
 
+
+CellTag TopoOffsetTriMesh::band_face_tags(const CellTag& own, const CellTag& output) const
+{
+    // The face's protected tags: those protected_tags names, on a triangle whose tags satisfy it
+    // (Parameters::protected_kept(); until 2026-11 a list's names).
+    CellTag t = m_offset_params.protected_kept(own);
+    t.insert(output.begin(), output.end());
+    // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid over
+    // whatever it writes beneath (output_tags names no overlay, init_overlays()).
+    t = with_overlays_of(t, own);
+    // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's ambient, as an
+    // empty output list wrote ambient only on a face with no protected tag until 2026-11.
+    if (has_body(t))
+        t.erase(0);
+    else
+        t.insert(0);
+    return t;
+}
 
 void TopoOffsetTriMesh::release_covered_edge_tags()
 {
@@ -2537,14 +2535,9 @@ bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
     if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
-    // EXPERIMENTAL_t_ops_loop: a band triangle keeps every tag (set_offset_tri_tags()), so its
-    // regions are its tags as stored, as the loop tracks them (edge_is_on_surface()): a region
-    // boundary under the band stays tracked.
     const auto regions = [&](const size_t f) {
         const CellTag& g = m_face_attribute[f].tags;
-        return m_face_extra[f].label == 2 && !m_offset_params.t_ops_loop
-                   ? m_offset_params.protected_kept(g)
-                   : g;
+        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
     };
     return regions(e.fid(*this)) != regions(opp->fid(*this));
 }

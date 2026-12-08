@@ -5549,6 +5549,63 @@ void TopoOffsetTriMesh::check_held_patches_reachable()
     logger().warn("\t{}", msg);
 }
 
+bool TopoOffsetTriMesh::flip_tag(const size_t fid, CellTag& tag) const
+{
+    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop.
+    // The tag the flipped triangle takes, of the label it joins. The band: the one tag set of the
+    // band triangles at t's corners (two pieces' bands, of two tag sets, refuse). The non-band:
+    // that of t's non-band edge neighbours across edges that are not held (a held edge's far side
+    // is another region); they must agree, and there must be one. As in 3D.
+    // A protected tag stays with the triangle (protected_tags, Uday 2026-11-20): joining the band,
+    // t takes the band's tags -- its triangles' tags without their protected ones, which must
+    // agree -- beside its own protected tags; leaving it, its non-band neighbours' tags (across
+    // edges that are not held) without their protected ones beside its own protected tags, which
+    // must then be each such neighbour's tags exactly, so that no edge between two non-band
+    // triangles of different tag sets is left unheld. Without protected tags, the neighbours' one
+    // tag set, as before. Until 2026-11-23 a triangle with protected tags left with those alone.
+    // As 3D, whose measurement motivates the change.
+    const auto without_protected = [&](const CellTag& g) {
+        const CellTag kept = m_offset_params.protected_kept(g);
+        CellTag base;
+        for (const int64_t x : g)
+            if (!kept.count(x)) base.insert(x);
+        return base;
+    };
+    const int o = m_face_extra[fid].label == 2 ? 0 : 2;
+    const CellTag own_kept = m_offset_params.protected_kept(m_face_attribute[fid].tags);
+    if (o == 2) {
+        std::optional<CellTag> base;
+        for (const size_t v : oriented_tri_vids(fid)) {
+            for (const size_t s : get_one_ring_fids_for_vertex(v)) {
+                if (m_face_extra[s].label != 2) continue;
+                const CellTag b = without_protected(m_face_attribute[s].tags);
+                if (base && *base != b) return false;
+                base = b;
+            }
+        }
+        if (!base) return false;
+        tag = *base;
+        tag.insert(own_kept.begin(), own_kept.end());
+        return true;
+    }
+    std::optional<CellTag> joined;
+    for (int k = 0; k < 3; ++k) {
+        const Tuple e = tuple_from_edge(fid, size_t(k));
+        if (held_object_edge(e)) continue;
+        const size_t n = e.switch_face(*this)->fid(*this);
+        if (m_face_extra[n].label != o) continue;
+        const CellTag& tg = m_face_attribute[n].tags;
+        if (!joined) {
+            joined = without_protected(tg);
+            joined->insert(own_kept.begin(), own_kept.end());
+        }
+        if (*joined != tg) return false;
+    }
+    if (!joined) return false;
+    tag = *joined;
+    return true;
+}
+
 size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide side)
 {
     // EXPERIMENTAL_label_cleanup (see the spec and the declaration): the 2D twin of
@@ -5618,69 +5675,16 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     //     Read at the corners alone, it does not say the whole triangle is on that side: d is not
     //     linear on t, and t can cross the level set between its corners where the level set
     //     curves toward the band or near the medial axis. The optimization removes that.
-    // The tag the flipped triangle takes, of the label it joins. The band: the one tag set of the
-    // band triangles at t's corners (two pieces' bands, of two tag sets, refuse). The non-band:
-    // that of t's non-band edge neighbours across edges that are not held (a held edge's far side
-    // is another region); they must agree, and there must be one. As in 3D.
-    // A protected tag stays with the triangle (protected_tags, Uday 2026-11-20): joining the band,
-    // t takes the band's tags -- its triangles' tags without their protected ones, which must
-    // agree -- beside its own protected tags; leaving it, its non-band neighbours' tags (across
-    // edges that are not held) without their protected ones beside its own protected tags, which
-    // must then be each such neighbour's tags exactly, so that no edge between two non-band
-    // triangles of different tag sets is left unheld. Without protected tags, the neighbours' one
-    // tag set, as before. Until 2026-11-23 a triangle with protected tags left with those alone.
-    // As 3D, whose measurement motivates the change.
-    const auto without_protected = [&](const CellTag& g) {
-        const CellTag kept = m_offset_params.protected_kept(g);
-        CellTag base;
-        for (const int64_t x : g)
-            if (!kept.count(x)) base.insert(x);
-        return base;
-    };
-    const auto joined_tag = [&](const size_t fid, CellTag& tag) {
-        const int o = label_of(fid) == 2 ? 0 : 2;
-        const CellTag own_kept = m_offset_params.protected_kept(m_face_attribute[fid].tags);
-        if (o == 2) {
-            std::optional<CellTag> base;
-            for (const size_t v : oriented_tri_vids(fid)) {
-                for (const size_t s : get_one_ring_fids_for_vertex(v)) {
-                    if (label_of(s) != 2) continue;
-                    const CellTag b = without_protected(m_face_attribute[s].tags);
-                    if (base && *base != b) return false;
-                    base = b;
-                }
-            }
-            if (!base) return false;
-            tag = *base;
-            tag.insert(own_kept.begin(), own_kept.end());
-            return true;
-        }
-        std::optional<CellTag> joined;
-        for (int k = 0; k < 3; ++k) {
-            const Tuple e = tuple_from_edge(fid, size_t(k));
-            if (held_object_edge(e)) continue;
-            const size_t n = e.switch_face(*this)->fid(*this);
-            if (label_of(n) != o) continue;
-            const CellTag& tg = m_face_attribute[n].tags;
-            if (!joined) {
-                joined = without_protected(tg);
-                joined->insert(own_kept.begin(), own_kept.end());
-            }
-            if (*joined != tg) return false;
-        }
-        if (!joined) return false;
-        tag = *joined;
-        return true;
-    };
+    // The tag the flipped triangle takes, of the label it joins: flip_tag().
 
     const auto wants_flip = [&](const size_t fid) {
         const std::array<size_t, 3> vs = oriented_tri_vids(fid);
         const bool band = face_is_offset_band(fid);
         // A non-band triangle is read as one of the band it would join: its piece is that of the
-        // tag joined_tag() gives it (face_piece()); with none (joined_tag() refuses the flip
+        // tag flip_tag() gives it (face_piece()); with none (flip_tag() refuses the flip
         // below), its own reading. As in 3D.
         CellTag joins;
-        const CellTag* as = !band && joined_tag(fid, joins) ? &joins : nullptr;
+        const CellTag* as = !band && flip_tag(fid, joins) ? &joins : nullptr;
         // The triangle's piece's target distance, its front_conv (front_conv_rel of it) and its
         // integral (one entry: the run's and the whole complex's).
         const int piece = place_piece(vs.data(), 3, as);
@@ -6023,7 +6027,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         m_face_extra[fid].label = l0 == 2 ? 0 : 2;
         m_face_attribute[fid].tags = tag;
         CellTag ntag;
-        const bool ok = wants_flip(n) && joined_tag(n, ntag) && ntag == tag;
+        const bool ok = wants_flip(n) && flip_tag(n, ntag) && ntag == tag;
         m_face_extra[fid].label = l0;
         m_face_attribute[fid].tags = tag0;
         if (!ok) return size_t(-1);
@@ -6086,7 +6090,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         m_face_extra[fid].label = l0 == 2 ? 0 : 2;
         m_face_attribute[fid].tags = tag;
         CellTag ntag;
-        const bool ok = wants_flip(n) && joined_tag(n, ntag);
+        const bool ok = wants_flip(n) && flip_tag(n, ntag);
         m_face_extra[fid].label = l0;
         m_face_attribute[fid].tags = tag0;
         if (!ok) return std::nullopt;
@@ -6154,7 +6158,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
                 continue;
             }
             CellTag tag;
-            if (!joined_tag(fid, tag)) {
+            if (!flip_tag(fid, tag)) {
                 ++n_refused_tag;
                 continue;
             }

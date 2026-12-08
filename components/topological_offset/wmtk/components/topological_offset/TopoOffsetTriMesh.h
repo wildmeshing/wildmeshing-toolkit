@@ -2200,6 +2200,11 @@ public:
     /// and surface flag (vertex_has_tracked_edge()).
     void refresh_edge_after_relabel(const Tuple& e);
     void refresh_vertex_after_relabel(size_t v);
+    /// The tag set face fid takes when it flips to the other label, main's handling of
+    /// protected_tags in label_cleanup(): joining the band, the band's tags beside its own
+    /// protected ones; leaving it, its non-band neighbours' tags across edges that are not held,
+    /// which must agree. False if there is none. EXPERIMENTAL_t_ops_loop's release uses it too.
+    bool flip_tag(size_t fid, CellTag& tag) const;
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset edge,
     /// and how many are the other way round. Whole-mesh; zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
@@ -3464,6 +3469,11 @@ public:
      * the given offset tag values in m_offset_params.offset_tag_value
      */
     void set_offset_tri_tags();
+    /// A band face's tags, from the face's own (`own`) and its entry's output tags (`output`):
+    /// the protected ones of `own` (Parameters::protected_kept()), `output`, `own`'s overlays, and
+    /// ambient iff no body tag. set_offset_tri_tags()'s rule; EXPERIMENTAL_t_ops_loop's band
+    /// takes faces by it too.
+    CellTag band_face_tags(const CellTag& own, const CellTag& output) const;
     /// The edges the band covers (band triangles on both sides), not of the input complex: their
     /// edge tags and the curve group give way unless protected_tags keeps them. Run after
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's
