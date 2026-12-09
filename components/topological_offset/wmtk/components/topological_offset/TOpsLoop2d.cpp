@@ -552,6 +552,8 @@ void TopoOffsetTriMesh::t_ops_loop()
     double prev_max_q = std::numeric_limits<double>::infinity();
     int refine_cooldown = m_params.stuck_refine_cooldown;
     std::atomic<size_t> flip_logged{0}; // disagreement lines of the direct flip check, capped
+    std::atomic<size_t> hint_logged{0}; // lines for x the direct check allows but H_int refuses
+    std::atomic<size_t> rule_logged{0}; // lines for x on T where Rule B and per corner differ
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- smoothing (12-08; Uday 12-07: on, with a key to turn it off), first in the round:
@@ -686,11 +688,16 @@ void TopoOffsetTriMesh::t_ops_loop()
         // best t was 0.78, before its other edge, whose best t (0.66) beat the join, had its turn.
         std::atomic<size_t> candidates{0}, lowered{0}, splits{0}, joins{0}, refused_s{0},
             refused_split{0}, refused_into_x{0}, refused_not_full{0}, released{0},
-            refused_release{0}, release_splits{0};
+            refused_release{0}, release_splits{0}, hint_fail{0}, hint_fail_pc_yes{0};
         // The direct flip check against the per-corner chain (flip_direct() below), per x handed
         // to join_chain(): both yes, both no, per corner yes / direct no, per corner no / direct
         // yes, not covered.
         std::array<std::atomic<size_t>, 5> flip_cmp{};
+        // LOG-ONLY (12-08), each against the per-corner chain as flip_cmp (both yes, both no, per
+        // corner yes / check no, per corner no / check yes): x off T, the direct check with H_int
+        // and L off the wall (cmp_off), and with Rule B's clause too (cmp_off_b); x on T, Rule A
+        // (cmp_ra) and Rule B (cmp_rb), each with (a), (b), H_int and L off the wall.
+        std::array<std::atomic<size_t>, 4> cmp_off{}, cmp_off_b{}, cmp_ra{}, cmp_rb{};
         size_t join_passes = 0;
         {
             // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
@@ -862,14 +869,54 @@ void TopoOffsetTriMesh::t_ops_loop()
             // offset-runs/loop_v01_cpp_2026-12-06/defect3_flip_check_example.py (link_part()).
             struct FlipCheck
             {
-                bool covered = false, a = false, b = false;
+                bool covered = false, a = false, b = false, h = false;
                 size_t pieces = 0, nv = 0, ne = 0;
                 std::vector<size_t> loose;
+                // LOG-ONLY (12-08, flip_proof_draft.md + flip_proof_check.md): w, no vertex of L
+                // on the domain wall; t, at x off T, no edge or interior vertex of L on a
+                // tracked set T other than the front (Rule B's clause, Proposition 4). At x on
+                // T (on_t: x off S, not on the wall, on exactly two tracked edges, T a curve
+                // through x): ra, Rule A (exactly one of x's two T neighbours on S, y); rb, Rule
+                // B (Rule A, no other simplex of L on T, y interior to L and to T).
+                bool w = false, t = false, on_t = false, ra = false, rb = false;
+            };
+            // A tracked edge other than the front: its two faces' tags differ in more than the
+            // band's output tags and ambient, or it carries tags of its own. LOG-ONLY (12-08).
+            const auto rest_tags = [&](const size_t fid) {
+                CellTag g = m_face_attribute[fid].tags;
+                for (const int64_t id : out_ids) g.erase(id);
+                g.erase(0);
+                return g;
+            };
+            const auto edge_on_T = [&](const size_t a, const size_t b) {
+                const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
+                if (fs.size() != 2) return false; // the domain wall
+                return rest_tags(fs[0]) != rest_tags(fs[1]) ||
+                       !edge_own_tags_held(edge_from(a, b)).empty();
+            };
+            const auto T_nbrs = [&](const size_t v) {
+                std::set<size_t> ring;
+                for (const size_t g : get_one_ring_fids_for_vertex(v)) {
+                    for (const size_t u : oriented_tri_vids(g)) {
+                        if (u != v) ring.insert(u);
+                    }
+                }
+                std::vector<size_t> n;
+                for (const size_t u : ring) {
+                    if (edge_on_T(v, u)) n.push_back(u);
+                }
+                return n;
             };
             const auto flip_direct = [&](const size_t x) {
                 FlipCheck c;
-                if (onS(x) || frozen(x) || vertex_has_tracked_edge(x)) return c;
-                c.covered = true;
+                if (onS(x) || frozen(x)) return c;
+                const std::vector<size_t> xT = T_nbrs(x);
+                if (vertex_has_tracked_edge(x)) {
+                    if (xT.size() != 2) return c; // x at a junction of T or an end: out of scope
+                    c.on_t = true;
+                } else {
+                    c.covered = true;
+                }
                 std::map<size_t, size_t> root; // vertex on L_E -> vertex
                 const auto find = [&](size_t v) {
                     while (root[v] != v) v = root[v];
@@ -896,6 +943,67 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 c.a = c.pieces == 1 && c.nv - c.ne == 1;
                 c.b = c.loose.empty();
+                // H_int (12-08, LOG-ONLY; offset-runs/loop_v01_cpp_2026-12-06/flip_proof_draft.md,
+                // checked independently in flip_proof_check.md): every neighbour but x of an
+                // interior vertex of the path L_E (a vertex on two of its edges) is on S. The draft
+                // shows (a) + (b) do not keep S's topology without it: S touching itself at an
+                // interior vertex.
+                std::map<size_t, int> on_edges;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    std::array<size_t, 2> f{};
+                    size_t k = 0;
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v != x) f[k++] = v;
+                    }
+                    if (!on_front(fid, f[0], f[1])) continue;
+                    ++on_edges[f[0]];
+                    ++on_edges[f[1]];
+                }
+                c.h = true;
+                for (const auto& [v, n] : on_edges) {
+                    if (n != 2) continue;
+                    for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                        for (const size_t u : oriented_tri_vids(fid)) {
+                            if (u != v && u != x && !onS(u)) c.h = false;
+                        }
+                    }
+                }
+                c.w = true;
+                for (const auto& [v, n] : on_edges) {
+                    if (frozen(v)) c.w = false;
+                }
+                // T n L: the edges of L on T, and the vertices of L on T.
+                std::vector<size_t> L_on_T;
+                bool L_edge_on_T = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    std::array<size_t, 2> f{};
+                    size_t k = 0;
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v != x) f[k++] = v;
+                    }
+                    if (on_front(fid, f[0], f[1]) && edge_on_T(f[0], f[1])) L_edge_on_T = true;
+                }
+                for (const auto& [v, n] : on_edges) {
+                    if (!T_nbrs(v).empty()) L_on_T.push_back(v);
+                }
+                if (c.covered) {
+                    c.t = !L_edge_on_T;
+                    for (const size_t v : L_on_T) {
+                        if (on_edges[v] == 2) c.t = false; // an interior vertex of L on T
+                    }
+                }
+                if (c.on_t) {
+                    std::vector<size_t> y;
+                    for (const size_t u : xT) {
+                        if (onS(u)) y.push_back(u);
+                    }
+                    c.ra = y.size() == 1;
+                    c.rb = c.ra && !L_edge_on_T && on_edges.count(y[0]) && on_edges[y[0]] == 2 &&
+                           T_nbrs(y[0]).size() == 2;
+                    for (const size_t v : L_on_T) {
+                        if (c.ra && v != y[0]) c.rb = false;
+                    }
+                }
                 return c;
             };
 
@@ -1094,11 +1202,57 @@ void TopoOffsetTriMesh::t_ops_loop()
                         const FlipCheck fc = flip_direct(x); // on the mesh before join_chain()
                         const int outcome = join_chain(x);
                         const bool pc_ok = outcome == 0, direct_ok = fc.a && fc.b;
+                        if (fc.covered && direct_ok && !fc.h) {
+                            ++hint_fail;
+                            if (pc_ok) ++hint_fail_pc_yes;
+                            if (hint_logged++ < 20) {
+                                logger().info(
+                                    "\t[t_ops] flip check H_int fails: x {} at ({:.6g}, {:.6g}), "
+                                    "round {}, pass {}: per corner outcome {}",
+                                    x,
+                                    P(x)[0],
+                                    P(x)[1],
+                                    round,
+                                    join_passes + 1,
+                                    outcome);
+                            }
+                        }
                         ++flip_cmp
                             [!fc.covered          ? 4
                              : pc_ok == direct_ok ? (pc_ok ? 0 : 1)
                              : pc_ok              ? 2
                                                   : 3];
+                        const auto tally = [&](std::array<std::atomic<size_t>, 4>& t,
+                                               const bool ok) {
+                            ++t[pc_ok == ok ? (pc_ok ? 0 : 1) : pc_ok ? 2 : 3];
+                        };
+                        const bool full = direct_ok && fc.h && fc.w;
+                        if (fc.covered) {
+                            tally(cmp_off, full);
+                            tally(cmp_off_b, full && fc.t);
+                        }
+                        if (fc.on_t) {
+                            tally(cmp_ra, full && fc.ra);
+                            tally(cmp_rb, full && fc.rb);
+                            if (pc_ok != (full && fc.rb) && rule_logged++ < 30) {
+                                logger().info(
+                                    "\t[t_ops] flip check at x on T: x {} at ({:.6g}, {:.6g}), "
+                                    "round {}, pass {}: per corner outcome {}, (a) {} (b) {} "
+                                    "H_int {} wall-free {} Rule A {} Rule B {}",
+                                    x,
+                                    P(x)[0],
+                                    P(x)[1],
+                                    round,
+                                    join_passes + 1,
+                                    outcome,
+                                    fc.a,
+                                    fc.b,
+                                    fc.h,
+                                    fc.w,
+                                    fc.ra,
+                                    fc.rb);
+                            }
+                        }
                         if (fc.covered && pc_ok != direct_ok && flip_logged++ < 50) {
                             logger().info(
                                 "\t[t_ops] flip check disagrees: x {} at ({:.6g}, {:.6g}), round "
@@ -1151,7 +1305,7 @@ void TopoOffsetTriMesh::t_ops_loop()
             // between (v0.3's), first until none, then one each time round.
             m_edge_split_mode = EdgeSplitMode::TSplit;
             refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
-            refused_not_full = 0;
+            refused_not_full = hint_fail = hint_fail_pc_yes = 0;
             for (size_t kept = 1; kept > 0;) {
                 const size_t r = release_pass(); // the inverse case first, its edges split next
                 const size_t before = splits.load();
@@ -1190,7 +1344,10 @@ void TopoOffsetTriMesh::t_ops_loop()
                 "take a face, {} with u more than tol inside and x more than tol beyond: {} "
                 "splits; {} splits (t = 1's or these) refused at s by the link condition; flip "
                 "check (per corner / direct): {} both yes, {} both no, {} yes / no, {} no / yes, "
-                "{} not covered",
+                "{} not covered; direct yes but H_int fails {} (per corner yes {}); x off T, "
+                "direct + H_int + wall-free: {} {} {} {}, + Rule B's clause: {} {} {} {}; x on T, "
+                "Rule A: {} {} {} {}, Rule B: {} {} {} {} (both yes, both no, per corner yes / "
+                "check no, per corner no / check yes)",
                 released.load(),
                 release_splits.load(),
                 refused_release.load(),
@@ -1207,7 +1364,25 @@ void TopoOffsetTriMesh::t_ops_loop()
                 flip_cmp[1].load(),
                 flip_cmp[2].load(),
                 flip_cmp[3].load(),
-                flip_cmp[4].load()));
+                flip_cmp[4].load(),
+                hint_fail.load(),
+                hint_fail_pc_yes.load(),
+                cmp_off[0].load(),
+                cmp_off[1].load(),
+                cmp_off[2].load(),
+                cmp_off[3].load(),
+                cmp_off_b[0].load(),
+                cmp_off_b[1].load(),
+                cmp_off_b[2].load(),
+                cmp_off_b[3].load(),
+                cmp_ra[0].load(),
+                cmp_ra[1].load(),
+                cmp_ra[2].load(),
+                cmp_ra[3].load(),
+                cmp_rb[0].load(),
+                cmp_rb[1].load(),
+                cmp_rb[2].load(),
+                cmp_rb[3].load()));
 
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
         // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),

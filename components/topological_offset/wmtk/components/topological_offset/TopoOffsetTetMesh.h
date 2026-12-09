@@ -3523,6 +3523,13 @@ public:
     /// off S alone, or on the front (cells of the band and of label 0). As 2D's.
     enum class TOpsSide { Input, Band, Off, Front };
     TOpsSide t_ops_side(size_t vid) const;
+    /// Under m_t_ops, S full at v: every edge, face and cell of v's closed star whose corners are
+    /// all on S is in S; for v on S, the cone link condition Lk(v) n S = Lk(v, S). Read by the
+    /// loop's steps and whole join and by swap_after_cells(). As 2D's t_ops_full_at(), which reads
+    /// v's open star alone; the loop's lambda full_at() until 12-08.
+    bool t_ops_full_at(size_t v) const;
+    /// Swaps swap_after_cells() refused for leaving S not full, for the loop's report. As 2D's.
+    std::atomic<size_t> m_t_ops_swap_not_full{0};
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
