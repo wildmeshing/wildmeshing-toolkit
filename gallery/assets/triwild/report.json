@@ -5,16 +5,16 @@
       "bytes": 4972
     },
     "output": {
-      "cells": 416,
-      "bytes": 5843
+      "cells": 406,
+      "bytes": 5717
     }
   },
   "report": {
-    "#iterations": 3,
-    "#t": 416,
-    "#v": 270,
+    "#iterations": 2,
+    "#t": 406,
+    "#v": 265,
     "all_rounded": true,
-    "avg_energy": 2.954179752760906,
+    "avg_energy": 3.008540011985519,
     "coarsen_accepted": 0,
     "coarsen_f_after": 0,
     "coarsen_f_before": 0,
@@ -28,7 +28,7 @@
     "hausdorff_vertex": -1.0,
     "hausdorff_vertex_mean": -1.0,
     "length": 6.366478669094946,
-    "max_energy": 7.540640392360247,
+    "max_energy": 8.919265724776299,
     "sizing_mesh": false,
     "threads": 4
   }

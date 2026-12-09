@@ -126,6 +126,20 @@
       "description": "Treat each connected component of an input file as an input in its own right, rather than the file as a whole. What counts as an input is what gets its own tag column and its own winding-number evaluation, so a file holding several disjoint closed surfaces is tagged as one region with this off, and as one region per component with it on. Components are vertex-connected. Note that the inputs then outnumber the files, so /input_names -- which is applied by position -- no longer lines up with the filenames, and components past the end of that list fall back to the generic tag_N names. 3D surface input only: a .msh input arrives already tagged, and the 2D curve path has its own reader.",
       "default": false
     },
+    "face_labels": {
+      "type": "string",
+      "description": "The name of a triangle attribute holding, per triangle of the one surface input, the two labels on either side of it (0 the background), as a multi-material boundary extraction writes them (SurfaceNets' BoundaryLabels). Non-empty: the input becomes one input per label, ascending, each the triangles whose pair holds that label, named by label_names. A triangle between two labels is then in both, so the crossing walk (tag_from_winding_number false, which this needs) moves from one label to the other across it; the winding number would not, a triangle between two labels facing one of them inward. 3D, memory route (Python, the pipeline window), one surface input, without input_names, input_type surface, split_connected_components or history_output. Empty (the default): every input as it is.",
+      "default": ""
+    },
+    "label_names": {
+      "type": "array",
+      "description": "With face_labels, the tag names of the labels: label k is named by entry k - 1, label_<k> past the end of the list. ambient is reserved for the background.",
+      "default": [],
+      "items": {
+        "type": "string",
+        "description": "Name for one label of face_labels."
+      }
+    },
     "use_sample_envelope": {
       "type": "boolean",
       "description": "Use the sampled envelope instead of the exact one. Governs both the 3D surface envelope and, since the exact envelope gained support for edges, the order-2 (open boundary and non-manifold) curve envelope and the 2D polyline envelope -- all three are containment tests against the same input at the same epsilon, so they follow one flag. The sampled test places points along the query and asks whether each is within eps of the input, so it cannot see what happens between two samples and shrinks its acceptance radius to compensate; the exact one decides coverage by the union of the eps-neighbourhoods without sampling, so it uses the full eps and is strictly sharper.",

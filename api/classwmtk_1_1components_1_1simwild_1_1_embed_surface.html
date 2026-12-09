@@ -87,9 +87,13 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-methods" name="pub-methods"></a>
 Public Member Functions</h2></td></tr>
-<tr class="memitem:aa54d0ed35d9446f655c4820f4e61c960" id="r_aa54d0ed35d9446f655c4820f4e61c960"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_embed_surface.html#aa54d0ed35d9446f655c4820f4e61c960">EmbedSurface</a> (const std::vector&lt; std::string &gt; &amp;img_filenames, const std::vector&lt; Matrix4d &gt; &amp;img_transform={}, const double tol_rel=-1, const double tol_abs=-1, const bool split_connected_components=false, const <a class="el" href="classwmtk_1_1io_1_1_component_i_o.html">io::ComponentIO</a> *component_io=nullptr, const bool record_history=false)</td></tr>
-<tr class="memdesc:aa54d0ed35d9446f655c4820f4e61c960"><td class="mdescLeft">&#160;</td><td class="mdescRight">Input from meshes.  <br /></td></tr>
-<tr class="separator:aa54d0ed35d9446f655c4820f4e61c960"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a23769438d84536896acda04db6873e00" id="r_a23769438d84536896acda04db6873e00"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_embed_surface.html#a23769438d84536896acda04db6873e00">EmbedSurface</a> (const std::vector&lt; std::string &gt; &amp;img_filenames, const std::vector&lt; Matrix4d &gt; &amp;img_transform={}, const double tol_rel=-1, const double tol_abs=-1, const bool split_connected_components=false, const <a class="el" href="classwmtk_1_1io_1_1_component_i_o.html">io::ComponentIO</a> *component_io=nullptr, const bool record_history=false, const std::string &amp;face_labels=&quot;&quot;)</td></tr>
+<tr class="memdesc:a23769438d84536896acda04db6873e00"><td class="mdescLeft">&#160;</td><td class="mdescRight">Input from meshes.  <br /></td></tr>
+<tr class="separator:a23769438d84536896acda04db6873e00"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac4281eda2a1b2425d2953b0140f23959" id="r_ac4281eda2a1b2425d2953b0140f23959"><td class="memItemLeft" align="right" valign="top"><a id="ac4281eda2a1b2425d2953b0140f23959" name="ac4281eda2a1b2425d2953b0140f23959"></a>
+const std::vector&lt; int64_t &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>input_labels</b> () const</td></tr>
+<tr class="memdesc:ac4281eda2a1b2425d2953b0140f23959"><td class="mdescLeft">&#160;</td><td class="mdescRight">With face_labels: the label of each input, in input order. Empty otherwise. <br /></td></tr>
+<tr class="separator:ac4281eda2a1b2425d2953b0140f23959"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:acaae1f554b776b3ed6be37378f7a308d" id="r_acaae1f554b776b3ed6be37378f7a308d"><td class="memItemLeft" align="right" valign="top"><a id="acaae1f554b776b3ed6be37378f7a308d" name="acaae1f554b776b3ed6be37378f7a308d"></a>
 const <a class="el" href="namespacewmtk_1_1history.html#a8071f7c0f7ae262d957a744d9f1660ae">history::SurfaceHistory</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>input_history</b> () const</td></tr>
 <tr class="memdesc:acaae1f554b776b3ed6be37378f7a308d"><td class="mdescLeft">&#160;</td><td class="mdescRight">With record_history: the files as read, concatenated, then what became of them on the way to the arrangement &ndash; the weld, the transform, the split into components and the concatenation as one relabel, and the simplification's own edits. <br /></td></tr>
@@ -230,6 +234,9 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>m_F_surface</b></
 <tr class="memitem:a06e6d78df5e793c43de1414b2033b286" id="r_a06e6d78df5e793c43de1414b2033b286"><td class="memItemLeft" align="right" valign="top"><a id="a06e6d78df5e793c43de1414b2033b286" name="a06e6d78df5e793c43de1414b2033b286"></a>
 std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_F_input</b></td></tr>
 <tr class="separator:a06e6d78df5e793c43de1414b2033b286"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa4e344d3d276212293264fbc3bfccc96" id="r_aa4e344d3d276212293264fbc3bfccc96"><td class="memItemLeft" align="right" valign="top"><a id="aa4e344d3d276212293264fbc3bfccc96" name="aa4e344d3d276212293264fbc3bfccc96"></a>
+std::vector&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_input_labels</b></td></tr>
+<tr class="separator:aa4e344d3d276212293264fbc3bfccc96"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa7361065746b3484ce46cb000c786a0e" id="r_aa7361065746b3484ce46cb000c786a0e"><td class="memItemLeft" align="right" valign="top"><a id="aa7361065746b3484ce46cb000c786a0e" name="aa7361065746b3484ce46cb000c786a0e"></a>
 std::vector&lt; std::vector&lt; size_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_F_tags_surface</b></td></tr>
 <tr class="separator:aa7361065746b3484ce46cb000c786a0e"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -267,8 +274,8 @@ std::vector&lt; MatrixXi &gt;&#160;</td><td class="memItemRight" valign="bottom"
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A class for reading an image and converting it into a tet mesh. </p>
 </div><h2 class="groupheader">Constructor &amp; Destructor Documentation</h2>
-<a id="aa54d0ed35d9446f655c4820f4e61c960" name="aa54d0ed35d9446f655c4820f4e61c960"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aa54d0ed35d9446f655c4820f4e61c960">&#9670;&#160;</a></span>EmbedSurface()</h2>
+<a id="a23769438d84536896acda04db6873e00" name="a23769438d84536896acda04db6873e00"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a23769438d84536896acda04db6873e00">&#9670;&#160;</a></span>EmbedSurface()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -313,7 +320,13 @@ std::vector&lt; MatrixXi &gt;&#160;</td><td class="memItemRight" valign="bottom"
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const bool&#160;</td>
-          <td class="paramname"><em>record_history</em> = <code>false</code>&#160;</td>
+          <td class="paramname"><em>record_history</em> = <code>false</code>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::string &amp;&#160;</td>
+          <td class="paramname"><em>face_labels</em> = <code>&quot;&quot;</code>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -330,7 +343,13 @@ std::vector&lt; MatrixXi &gt;&#160;</td><td class="memItemRight" valign="bottom"
   </table>
   </dd>
 </dl>
-<p>Note that the inputs then outnumber the files, so <code>input_names</code> &ndash; which is applied by position &ndash; no longer lines up with the filenames; components past the end of that list fall back to the generic <code>tag_N</code> names. </p>
+<p>Note that the inputs then outnumber the files, so <code>input_names</code> &ndash; which is applied by position &ndash; no longer lines up with the filenames; components past the end of that list fall back to the generic <code>tag_N</code> names.</p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">face_labels</td><td>The name of a triangle attribute of each memory input holding, per triangle, the two labels on either side of it (0 the background), as a multi-material boundary extraction writes them (SurfaceNets' BoundaryLabels). Non-empty: the input becomes one input per label, every triangle whose pair holds that label, ascending, and <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_embed_surface.html#ac4281eda2a1b2425d2953b0140f23959" title="With face_labels: the label of each input, in input order. Empty otherwise.">input_labels()</a> says which. A triangle between labels a and b is then in both inputs, so the crossing walk (tag_from_provenance) moves from a to b across it. Empty (the default): every input as it is. </td></tr>
+  </table>
+  </dd>
+</dl>
 
 </div>
 </div>

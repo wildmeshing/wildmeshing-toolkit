@@ -58,7 +58,7 @@ var searchData=
   ['embedding_55',['embedding',['../structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_step.html#a969daf37ec28299eea660c8ad0850009',1,'wmtk::components::tracking::SurfaceMap::Step::embedding'],['../structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_embedding.html',1,'wmtk::components::tracking::SurfaceMap::Embedding']]],
   ['embedfeaturesinput_56',['EmbedFeaturesInput',['../structwmtk_1_1utils_1_1_embed_features_input.html',1,'wmtk::utils']]],
   ['embedfeaturesresult_57',['EmbedFeaturesResult',['../structwmtk_1_1utils_1_1_embed_features_result.html',1,'wmtk::utils']]],
-  ['embedsurface_58',['embedsurface',['../classwmtk_1_1components_1_1simwild_1_1_embed_surface.html',1,'wmtk::components::simwild::EmbedSurface'],['../classwmtk_1_1components_1_1simwild_1_1_embed_surface.html#aa54d0ed35d9446f655c4820f4e61c960',1,'wmtk::components::simwild::EmbedSurface::EmbedSurface()']]],
+  ['embedsurface_58',['embedsurface',['../classwmtk_1_1components_1_1simwild_1_1_embed_surface.html',1,'wmtk::components::simwild::EmbedSurface'],['../classwmtk_1_1components_1_1simwild_1_1_embed_surface.html#a23769438d84536896acda04db6873e00',1,'wmtk::components::simwild::EmbedSurface::EmbedSurface()']]],
   ['embedtrianglesoptions_59',['EmbedTrianglesOptions',['../structwmtk_1_1utils_1_1_embed_triangles_options.html',1,'wmtk::utils']]],
   ['embedtrianglesprovenance_60',['EmbedTrianglesProvenance',['../structwmtk_1_1utils_1_1_embed_triangles_provenance.html',1,'wmtk::utils']]],
   ['emplace_5fback_61',['emplace_back',['../classwmtk_1_1threading_1_1collector.html#a869cf60fe935df42df06e2a294529dd1',1,'wmtk::threading::collector']]],
