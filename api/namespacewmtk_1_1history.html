@@ -147,6 +147,9 @@ using&#160;</td><td class="memItemRight" valign="bottom"><b>TrackedSurfaceRecord
 <tr class="memitem:abe46e0f2943aca77326821044c1012b6" id="r_abe46e0f2943aca77326821044c1012b6"><td class="memItemLeft" align="right" valign="top"><a id="abe46e0f2943aca77326821044c1012b6" name="abe46e0f2943aca77326821044c1012b6"></a>
 using&#160;</td><td class="memItemRight" valign="bottom"><b>TrackedCurveRecorder</b> = <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html">TrackedRecorder</a>&lt; 2 &gt;</td></tr>
 <tr class="separator:abe46e0f2943aca77326821044c1012b6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0cabf8da77d588f5ab79e9d61e243669" id="r_a0cabf8da77d588f5ab79e9d61e243669"><td class="memItemLeft" align="right" valign="top">using&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a> = std::array&lt; <a class="el" href="classwmtk_1_1_rational.html">wmtk::Rational</a>, 3 &gt;</td></tr>
+<tr class="memdesc:a0cabf8da77d588f5ab79e9d61e243669"><td class="mdescLeft">&#160;</td><td class="mdescRight">A position in exact rationals (<a class="el" href="_volume_history_8hpp_source.html">VolumeHistory.hpp</a>).  <br /></td></tr>
+<tr class="separator:a0cabf8da77d588f5ab79e9d61e243669"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="enum-members" name="enum-members"></a>
 Enumerations</h2></td></tr>
@@ -228,6 +231,8 @@ template void&#160;</td><td class="memItemRight" valign="bottom"><b>append_embed
 <tr class="separator:a0b65de869f46421f6e985a1634eb8115"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4ffba17b270c455bf9a8ccccb373030d" id="r_a4ffba17b270c455bf9a8ccccb373030d"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structwmtk_1_1history_1_1_surface_key.html">SurfaceKey</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1history.html#a4ffba17b270c455bf9a8ccccb373030d">surface_key</a> (const <a class="el" href="namespacewmtk_1_1history.html#a8071f7c0f7ae262d957a744d9f1660ae">SurfaceHistory</a> &amp;h)</td></tr>
 <tr class="separator:a4ffba17b270c455bf9a8ccccb373030d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8282418184bf4b709009e6abe7c806bc" id="r_a8282418184bf4b709009e6abe7c806bc"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1history.html#a8282418184bf4b709009e6abe7c806bc">round_exact_to_dd</a> (<a class="el" href="structwmtk_1_1history_1_1_volume_history.html">VolumeHistory</a> &amp;h)</td></tr>
+<tr class="separator:a8282418184bf4b709009e6abe7c806bc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="var-members" name="var-members"></a>
 Variables</h2></td></tr>
@@ -238,7 +243,25 @@ constexpr uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>kNoVert
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>The history types by name, for headers that only hold them (<a class="el" href="_history_8hpp_source.html">History.hpp</a> defines them). </p>
-</div><h2 class="groupheader">Enumeration Type Documentation</h2>
+</div><h2 class="groupheader">Typedef Documentation</h2>
+<a id="a0cabf8da77d588f5ab79e9d61e243669" name="a0cabf8da77d588f5ab79e9d61e243669"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0cabf8da77d588f5ab79e9d61e243669">&#9670;&#160;</a></span>ExactPoint</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">typedef std::array&lt; <a class="el" href="classwmtk_1_1_rational.html">wmtk::Rational</a>, 3 &gt; <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">wmtk::history::ExactPoint</a></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>A position in exact rationals (<a class="el" href="_volume_history_8hpp_source.html">VolumeHistory.hpp</a>). </p>
+<p>A position in exact rationals: an application's vertex not rounded to doubles yet. </p>
+
+</div>
+</div>
+<h2 class="groupheader">Enumeration Type Documentation</h2>
 <a id="a80245a4e38e1fedcc8865161400746e4" name="a80245a4e38e1fedcc8865161400746e4"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a80245a4e38e1fedcc8865161400746e4">&#9670;&#160;</a></span>EditKind</h2>
 
@@ -465,6 +488,25 @@ constexpr uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>kNoVert
       </table>
 </div><div class="memdoc">
 <p>Whether <code>bytes</code> are a volume history's, by their header &ndash; what read_history and write_history take as well as a surface's or curves' history. Throws, <code>name</code> in the message, for a volume history of a version this build does not read. </p>
+
+</div>
+</div>
+<a id="a8282418184bf4b709009e6abe7c806bc" name="a8282418184bf4b709009e6abe7c806bc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8282418184bf4b709009e6abe7c806bc">&#9670;&#160;</a></span>round_exact_to_dd()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::history::round_exact_to_dd </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="structwmtk_1_1history_1_1_volume_history.html">VolumeHistory</a> &amp;&#160;</td>
+          <td class="paramname"><em>h</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Rounds h's exact positions (<a class="el" href="structwmtk_1_1history_1_1_volume_edit.html#a98facbbf4c2bd811655c03fc622ad4ff">VolumeEdit::exact</a>, moved_exact) to 106 bits &ndash; each its double plus a double low part, which the file stores in 24 bytes &ndash; wherever that keeps every tet of every edit holding the vertex turned the way its exact positions turn it (never flat): the same vertex at the same exact position rounds the same way in every edit, and one that would flatten or turn over a tet keeps its rational. Returns the positions kept exact. </p>
 
 </div>
 </div>

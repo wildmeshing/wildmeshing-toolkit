@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['direction_0',['Direction',['../structwmtk_1_1components_1_1topological__offset_1_1_parameters_1_1_offset.html#aca2c618d250b789dcdea98d41b29199b',1,'wmtk::components::topological_offset::Parameters::Offset']]]
+  ['atlas_0',['Atlas',['../structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a8ee5dc2a24175f428d9386c7514112e7',1,'wmtk::components::tracking::VolumeMapOptions']]]
 ];

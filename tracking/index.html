@@ -4747,15 +4747,24 @@ the one it ends at.</p>
     <code>ComponentIO::save_volume_history</code> writes on the file route and returns as
     <code>report["volume_history"]</code> on the memory route. simwild names the tags as its mesh files
     label them (<code>io::collect_tags</code>), so a tet's groups give its region.</li>
-<li><strong>The file.</strong> <code>"WMTKVOLH"</code>, version 3 (version 2, without low parts, is read too), in the
-    varints and doubles of <code>BinaryIO.hpp</code> (the layout is in <code>VolumeHistory.cpp</code>), with the key
-    of its surface history: its number of edits and a hash of them (<code>surface_key</code>), which the
-    map checks. <code>read_history</code> and <code>write_history</code> take it as they take a surface's
+<li><strong>The file.</strong> <code>"WMTKVOLH"</code>, version 4 (versions 2 and 3 are read too), in the varints and
+    doubles of <code>BinaryIO.hpp</code> (the layout is in <code>VolumeHistory.cpp</code>), with the key of its
+    surface history: its number of edits and a hash of them (<code>surface_key</code>), which the map
+    checks. <code>read_history</code> and <code>write_history</code> take it as they take a surface's
     (<code>is_volume_history</code>); <code>to_bytes()</code> / <code>from_bytes()</code>, <code>save()</code> / <code>load()</code>. A damaged file
-    throws: every edit is checked as read. Positions have low parts as a surface history's do
-    (<code>VolumeEdit::positions_lo</code>, <code>moved_lo</code>, <code>TetMesh::set_volume_history_low</code>). The map
-    locates and places points with them between operations (<code>locate_in_dd</code>, <code>VolumePoint::lo</code>);
-    the pairs inside an operation still use the doubles (see <em>Known limitations</em>).</li>
+    throws: every edit is checked as read.</li>
+<li><strong>Exact positions.</strong> tetwild's and simwild's vertices not rounded yet after the insertion
+    have exact rational positions, and their tets are positive there, not always at the
+    doubles. The recorder keeps a vertex's exact position where it is not its double
+    (<code>VolumeEdit::exact</code>, and <code>moved_exact</code> for a move), written again only when it changes.
+    The file stores it in 106 bits -- the double and a low part, 24 bytes more, as a surface
+    history's positions are (version 3 has these only) -- wherever that keeps every tet the
+    vertex is in turned as its exact position turns it, and as rationals elsewhere
+    (<code>round_exact_to_dd</code>; one vertex in twelve tetwild runs needed them). A loaded edit also
+    has the low parts (<code>VolumeEdit::positions_lo</code>, <code>moved_lo</code>); an edit put together in memory
+    may give low parts alone. The map then locates points in that operation's tets exactly and
+    places them at the exact positions, rounded once, so its tets do not overlap there
+    (<code>inverted_ops</code> counts only what is flat or turned over exactly).</li>
 <li><strong>The map</strong> (<code>VolumeMap</code>, <code>VolumeMap.{hpp,cpp}</code>, with <code>volume_complex</code> and
   <code>volume_geometry</code>). Per operation and region, pairs of patches, before and after, each
   embedded star-shaped -- its real geometry when it is, else a fallback (<code>spherical</code>, then a
@@ -4777,18 +4786,183 @@ the one it ends at.</p>
     one pair over the whole operation keeps the volume a bijection, and the surface is not kept
     there (<code>surface_not_kept</code>); a point may then change region, and is in its new one from then
     on.</li>
+<li><strong>Exact where doubles cannot tell.</strong> A patch is embedded on its real geometry at the
+    history's exact positions (<code>StarPatch::make</code> with them): its tets' orientation and the
+    faces its centre sees are decided there, and its centre may be a point no double is (the
+    interior apex, or a point off a boundary apex at 2^-200 of the patch; <code>place_centre</code>).
+    A real patch whose kernel is too thin for the LP is kept, not replaced by a fallback. Two
+    real patches take one centre where one sees both (<code>common_centre</code>: the LP's, either's, or
+    a vertex of the operation -- the survivor of a collapse sees every face of both stars), so
+    the map is the identity on the cones over the faces they share and keeps volume there,
+    however thin a tet. A pair is evaluated in doubles only where both patches are at doubles,
+    their centres are doubles and every tet and cone is at least 2^-20 thick
+    (<code>StarPatch::conditioning</code>), and the doubles place the point (an exit on a face, a tet that
+    holds it); else exactly -- the point at its patch's exact positions, its exit, the crossing
+    and the tet it lands in, rounded once (<code>RadialPair::doubles</code>, <code>VolumeMapStats::exact_pairs</code>).
+    A decomposition's virtual vertices and a swap's split point are at their exact midpoints.
+    Points go from one operation to the next exactly: placed at the exact positions by their
+    coordinates, and located exactly in the next -- in doubles first, where a bound on their
+    rounding shows which tet holds the point and its coordinates to 2^-51, then in bounded
+    double-double (106 bits, <code>volume_dd.hpp</code>, <code>dd_where</code> and <code>dd_step</code> for points carried past
+    doubles: <code>VolumeMapStats::dd_steps</code>, <code>exact_steps</code>, <code>exact_locates</code>), else in rationals.</li>
+<li><strong>Points stored to their source</strong> (<code>VolumeMapOptions::certify</code>, on; <code>source_accuracy</code>,
+    2^-50 of the diagonal of the operations' box). Each mapped point is mapped back and must
+    return to the point it started as; one that does not is mapped again with exact
+    coordinates through every local map -- the radial maps, splits, the atlas, the surface
+    map's cells and a decomposition's face renamings in rationals -- rounded to K doubles
+    between maps (never in space: the coordinates in the tet, so the point stays in it and in
+    its region), and stored with K - 1 further terms (<code>VolumePoint::tail</code>), K raised until it
+    returns, at most 9. A point given with terms is mapped at that precision, so it comes back
+    the same way. A point carried so that is in a tet of another region of an operation (across
+    a face between regions) is in the tet of its own it is out of by no more than its
+    representation can be off -- its last placement's rounding, its last term's, or half a unit
+    in the last place of its doubles -- and nowhere else: out of all of an operation's tets, it
+    is out of the operation; never by a fixed tolerance. A point given as doubles that no tet at
+    the exact positions holds is located among the tets at the doubles (a point of the mesh as
+    its file has it) and taken at the same coordinates in the exact tet.
+    On the coarse tetwild run 62 of 3,000 points get one term, and every point comes back to
+    1e-15; on simwild's two spheres 231 of 2,000. With <code>certify</code> off, each point is mapped
+    once, at the precision it is given at, and not mapped back (<code>tailed</code> 0); on the unit tests'
+    random operations certifying costs 3.3 times mapping once. Both options are the app's
+    <code>certify</code> and <code>source_accuracy</code> for <code>volume</code>, <code>map_volume</code> and <code>map_volume_surfaces</code>, and
+    keyword arguments of <code>wm.VolumeTracking</code> and its <code>load</code>.</li>
+<li><strong>The exact collapse atlas</strong> (<code>VolumeMapOptions::collapse_atlas</code>: <code>never</code>, the default;
+    <code>fallback</code>, where the radial map on a side's real geometry cannot; <code>first</code>).
+    <code>volume_atlas.{hpp,cpp}</code>: the paper's construction for a collapse -- a common domain from
+    a planar layout lifted to 3D -- made exact (Tutte and the lift in rationals, every
+    optimization step certified), with the flattened face laid out as the surface map's cell
+    lays out the umbrella, so the tracked faces map as the surface map maps them. Its energy is
+    AMIPS plus a volume term, r + 1/r - 2 for r a tet's share of the domain's volume over its
+    share of the patch's (<code>Options::volume_weight</code>), on rest shapes from the exact positions'
+    differences, so a sliver gets a thin piece of the domain. On six tetwild histories,
+    <code>fallback</code> lowers conformal p99 a little on two (1.73 to 1.26, 2.28 to 1.49) and leaves the
+    others; <code>first</code> maps more distortedly than the real-geometry radial maps (p99 4.5 to 115
+    against 1.1 to 25), so neither is the default.</li>
+<li><strong>Surfaces</strong> (<code>VolumeMap::surfaces_to_output</code> / <code>surfaces_to_input</code>, <code>VolumeTracking</code>'s
+    the same, the app's <code>map_volume_surfaces</code>; <code>VolumeSurfaceMesh</code>: vertices as <code>VolumePoint</code>s
+    with their further terms, triangles each of a sheet and a region). Planes, sheets meeting
+    along curves, the boundaries of organs or materials go through the volume exactly. Each
+    operation's map is piecewise affine -- on its tets; on a radial pair's cones from its centre
+    over its faces and over the pieces of the surface map's cells on a face it maps by them (the
+    cells' corners taken exactly as summing to one, <code>canonical_corner</code>, so the cell maps are
+    affine, no division); on a split's pieces (where one of the split simplex's corners has the
+    least coordinate); on an atlas pair's tets meeting the preimages of its tets on the other
+    side; on the tets after -- and the surfaces are cut, as convex planar polygons, into those
+    pieces in exact arithmetic (Sutherland-Hodgman on exact signs, a double filter first; a
+    polygon lying in a cutting plane goes to the side one infinitesimal shift of it does, the
+    same shift for every plane), and mapped by mapping their corners with the exact point map.
+    So every point of the output is the image of the point it came from, as <code>to_output</code> takes
+    it. Only what moves is cut: where the operation's radial pairs are on the history's own
+    positions with one centre (the identity on the cones over the faces they keep), a polygon
+    meeting none of the moving cones is left whole. Watertight: vertices of one
+    exact point are one vertex (by an exact hash), and a vertex that lands inside an edge of
+    another polygon -- a neighbour's cut on a shared edge, a seam between sheets -- goes into
+    that edge, exactly, so no polygon has a corner inside another's edge. Cones directly: where
+    every pair of an operation is a real radial pair on the history's own exact positions, with
+    patches that do not overlap, its map is affine on each cone from the centre over a cell of
+    the patch and the identity on the cones over the faces it keeps, whatever the tets inside;
+    polygons are then cut against the moving cones only (their union taken as one star-shaped
+    region, so no polygon outside is cut by a plane between two cones), not against the tets
+    before and after. Merged back: after each operation, neighbouring polygons of one sheet and
+    region that are coplanar and whose union is convex are fused, exactly (Hertel-Mehlhorn), and
+    a corner on a straight edge that no other polygon holds is dropped. Going to the output only
+    polygons of one affine piece are fused -- each polygon carries the piece it lies in
+    (<code>affine_tag</code>), and keeps it where the operation left all its corners in place -- so every
+    output polygon still lies in one piece of every map it went through; going back, coplanar
+    neighbours are fused whatever their pieces, which undoes the bends. Bounded: a vertex an
+    operation made or moved whose rationals grow past 20 limbs (<code>kLimbs</code>) is rounded in its
+    tet's barycentric coordinates (in a canonical order: the same in every tet it is in, a zero
+    kept zero, so it stays on the faces it is on), never an untouched one. Polygons holding such
+    a vertex are first triangulated on the exact points, and a rounding is accepted only into a
+    point no other vertex holds, keeping every triangle around it turned as before and moving
+    it well below each one's height; otherwise the vertex stays exact. Exact predicates and
+    clipping (<code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>) use a three-tier double / 106-bit
+    bounded double-double / GCD-free <code>mpz</code> cascade (with direct dyadic bit-alignment on
+    double-expansion coordinates and precomputed integer tet/cone planes and affine cone maps
+    <code>QAffineTet</code>). Regions: a surface vertex
+    on an interface between regions (exactly, or within the slack of its representation) is not
+    tied to either region by the point map; a surface's regions are its triangles'. Output:
+    polygons triangulated on their corners alone (<code>triangulate_convex</code>, exact ear clipping in the
+    plane the polygon's Newell normal is most along: a corner is cut only if it turns the
+    polygon's way and no other corner is in or on its triangle), vertices written as certified
+    floating-point expansions (<code>position</code> + <code>tail</code>) with as many further terms as keep every
+    vertex apart, keep every triangle turned its way with residual below its altitude, and
+    certify via an exact BVH check that truncation introduces no self-intersections or spurious
+    sheet crossings. <strong>Certified exact geometry requires the tails</strong> (<code>with_tail=True</code> in
+    Python; <code>.vsurf</code> in the file route): rounded doubles alone (<code>V</code> without <code>V_tail</code>, or
+    <code>.obj</code>) can collapse sliver triangles thinner than 1 ULP to zero area and merge nearby
+    vertices (<code>degenerate_in_doubles</code>, <code>duplicate_vertices_in_doubles</code>; writing <code>.obj</code> with
+    tails logs a warning).
+    Stage 0 (with <code>certify</code>) comes first: every output vertex whose terms leave a residual
+    must go back, by the inverse map, to within <code>source_accuracy</code> times the diagonal of the
+    operations' box of where its exact point goes back (<code>stage0_checked</code>). An interval
+    double-double pass decides those it can -- its bounds hold the images of the whole box from
+    the exact point out to the residual, so a later term keeps the vertex checked -- and the
+    rest are checked exactly (<code>stage0_exact</code>:
+    both points mapped back, at 4 then 9 doubles a step, and compared), given a term more until
+    they pass, up to 8 terms. A vertex an operation's map failed for has no image to compare,
+    and is unresolved, as is one still off at 8 terms (<code>stage0_unresolved</code>); a vertex checked
+    exactly that stage 1 or 2 gives more terms is checked again (<code>stage0_rechecked</code>). The
+    polygons' estimates of how much the maps amplify (<code>lip_bound</code>, from the patches'
+    conditioning in doubles: not a bound) only order the exact checks. Most output vertices
+    lie on the boundary of the pieces they were cut at, where the double-double bounds cannot
+    pick a piece, so most go to the exact check, the bulk of the cost: on a 9-plane
+    arrangement (288 triangles) through the Python tests' tetwild run of a sphere, 29,121 of
+    32,613, the mapping 34 s on one thread instead of 10.5 s before (14.5 s on eight,
+    <code>num_threads</code>); with <code>length_rel</code> 0.02, 71,373 of 78,774, 89 s instead of 31 s (41 s on
+    eight).
+    <strong>Input sheets must be conforming</strong>: where two sheets cross, they must share the vertices
+    and edges along the crossing (an arrangement, cut along its crossings). Sheets that cross
+    without sharing vertices go through the map still crossing, each mapped exactly, and
+    nothing warns: the output checks only that truncating to doubles adds no crossing, not
+    that the input had none.
+    <strong>Older histories</strong>: a history of file version 2 (doubles) or 3 (double-doubles) stores
+    roundings of the application's positions, at which an operation's tets can be flat or
+    turned over. Such an operation has no map to cut by: the surfaces go through it unmapped,
+    and it is counted in <code>skipped_flat_ops</code> (a warning of its own, apart from <code>ops_failed</code>,
+    the maps that failed to build). Version 4 stores the exact positions, where the tets are
+    positive.
+    <code>VolumeSurfaceStats</code>: polygons and triangles out, operations touched, pieces mapped,
+    operations whose map has no polygon map (<code>ops_failed</code>), operations skipped as flat at an
+    older history's positions (<code>skipped_flat_ops</code>), vertices two pieces placed apart
+    (<code>inconsistent_vertices</code>), vertices put into edges and the grid cells searched for them
+    (<code>edge_cells</code>, a cost), vertices written with further terms, stage 0's vertices checked,
+    checked exactly and checked again (<code>stage0_checked</code>, <code>stage0_exact</code>, <code>stage0_rechecked</code>),
+    <code>degenerate_in_doubles</code>, <code>duplicate_vertices_in_doubles</code>, and give-up/fallback counters
+    (<code>stage0_unresolved</code>, <code>emission_stage1_unresolved</code>, <code>emission_stage2_unresolved</code>,
+    <code>weld_dropped_triangles</code>, <code>triangulate_degenerate</code>, <code>triangulate_fan_fallback</code>). Any nonzero
+    warning counter (these, <code>ops_failed</code>, <code>skipped_flat_ops</code> and <code>inconsistent_vertices</code>) logs a
+    warning, and throws when <code>strict=true</code>. Cost: the output's complexity is the
+    image's -- a plane is bent once per affine piece of each operation it crosses that moves
+    it. On tetwild's 217019 (3,243 operations, 2,028 touched) and 50738 (3,797 operations,
+    2,394 touched), a 9-plane arrangement (288 input triangles, 27 triple points) produces
+    514,412 and 772,339 output triangles in 68 s and 116 s forward (846 s and 1,529 s back;
+    measured before stage 0 checked every vertex), with zero cracks, T-junctions, non-manifold
+    edges, bad seams, or forward self-/spurious intersections.</li>
 <li><strong>Lazily, and kept.</strong> An operation's map is built when points first go through it, and
     kept for later calls up to <code>VolumeMapOptions::cache_bytes</code> (256 MB; 0 keeps none). The
-    points are found in an operation's tets through a grid over the operations' boxes. On
-    tetwild's 1047980 (about 12,000 operations), 20,000 points take 3.0 s in one call, 4.0 s in
-    20 calls of 1,000, and 0.55 s in 200 calls of one.</li>
+    points are found in an operation's tets through a grid over the operations' boxes (cell by
+    cell, unless its box has more cells than the call has points: then each point's box test).
+    On tetwild's 1047980 (about 12,000 operations), 20,000 points take 3.0 s in one call, 4.0 s
+    in 20 calls of 1,000, and 0.55 s in 200 calls of one.</li>
 <li><strong>Stats</strong> (<code>VolumeMapStats</code>, <code>stats_report()</code>): maps built and failed, with the reasons,
-    pairs on real geometry and on fallbacks, decompositions, <code>surface_not_kept</code>,
-    <code>inverted_ops</code> (see below), points that changed region or went through a failed map, and
-    the maps kept.</li>
+    pairs on real geometry and on fallbacks, those evaluated exactly (<code>exact_pairs</code>) and real
+    ones with two centres (<code>two_centres</code>), decompositions, <code>surface_not_kept</code>, <code>inverted_ops</code>
+    (see below), points that changed region or went through a failed map, points stored with
+    further terms (<code>tailed</code>, <code>most_terms</code>) and those that still did not return (<code>uncertified</code>),
+    and the maps kept.</li>
 <li><strong>Threads.</strong> The const queries may run on several threads at once: the operations built
-    and kept, and the stats, are kept under a mutex, and the maps built outside it.</li>
-<li><strong>No point.</strong> A position that is not a number is passed by, as it is.</li>
+    and kept, and the stats, are kept under a mutex, and the maps built outside it. Mapping
+    surfaces runs stage 0's exact checks on <code>num_threads</code> tasks of the toolkit's pool (the last
+    argument of <code>surfaces_to_output</code> / <code>surfaces_to_input</code>, Python's <code>num_threads=</code>, the app's
+    <code>num_threads</code>); 0, the default as everywhere in the toolkit, runs them on the calling
+    thread. Each point is checked on its own and its result kept by index, so the output is
+    the same for any number.</li>
+<li><strong>No point.</strong> A position that is not a number is passed by, as it is. A point an
+    operation's map cannot take -- a pair's coordinates for it that are not numbers or none of
+    which is positive, weights summing to zero, a layout value that is not a number -- is
+    passed by that operation as it is, as a point is by a map that failed to build
+    (<code>through_failed</code>); the call's other points are mapped.</li>
 <li><strong>Size.</strong> The volume history takes several times the room of the surface history: on
     tetwild's 1017020 33.5 MB, on 101954 3.0 MB.</li>
 <li><strong><code>VolumeTracking</code></strong> (<code>tracking.hpp</code>), the user-facing wrapper:</li>
@@ -4802,52 +4976,60 @@ the one it ends at.</p>
 <a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1">// alone, which maps positions only</span>
 </code></pre></div>
 <p>A tet point is a row of the mesh's tets, as <code>io::read_mesh</code> (<code>wm.read_mesh</code>) and the memory
-  route give them, and barycentric coordinates in its corners' order. A point keeps its region:
+  route give them, and barycentric coordinates in its corners' order, with further terms
+  (<code>TetPoint::tail</code>) where the mapped point has them: its coordinates then exactly, in the tet
+  of its region that holds it exactly, and a tet point given with terms starts there. A point keeps its region:
   where it lands on a face between two, it is named by a tet of its own. Copies and moves share
   the map and the meshes.
 - <strong>Python</strong> (<code>wm.VolumeTracking</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">v</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">VolumeTracking</span><span class="p">(</span><span class="n">report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">],</span> <span class="n">report</span><span class="p">[</span><span class="s2">"volume_history"</span><span class="p">],</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>                      <span class="n">outputs</span><span class="p">[</span><span class="s2">"history_input"</span><span class="p">],</span> <span class="n">outputs</span><span class="p">[</span><span class="s2">"history_output"</span><span class="p">])</span>  <span class="c1"># cache_bytes=...</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>  <span class="c1"># int64 (n,), float64 (n, 4); -1 and NaN for no tet</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">xyz</span><span class="p">,</span> <span class="n">region</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">map_positions</span><span class="p">(</span><span class="n">xyz</span><span class="p">,</span> <span class="n">direction</span><span class="o">=</span><span class="s2">"to_output"</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>  <span class="c1"># -1: no operation took it</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">v</span><span class="o">.</span><span class="n">has_meshes</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">regions</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">tag_names</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">stats</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">p</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">VolumeTracking</span><span class="p">(</span><span class="n">report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">],</span> <span class="n">report</span><span class="p">[</span><span class="s2">"volume_history"</span><span class="p">])</span>   <span class="c1"># positions only</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">f</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">VolumeTracking</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">surface_path</span><span class="p">,</span> <span class="n">volume_path</span><span class="p">,</span> <span class="n">input_mesh_path</span><span class="p">,</span> <span class="n">output_mesh_path</span><span class="p">)</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>                      <span class="n">outputs</span><span class="p">[</span><span class="s2">"history_input"</span><span class="p">],</span> <span class="n">outputs</span><span class="p">[</span><span class="s2">"history_output"</span><span class="p">])</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="c1"># keywords, here and in load: cache_bytes=256 &lt;&lt; 20, certify=True, source_accuracy=2**-50</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>  <span class="c1"># int64 (n,), float64 (n, 4); -1 and NaN for no tet</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">tets</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">xyz</span><span class="p">,</span> <span class="n">region</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">map_positions</span><span class="p">(</span><span class="n">xyz</span><span class="p">,</span> <span class="n">direction</span><span class="o">=</span><span class="s2">"to_output"</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>  <span class="c1"># -1: no operation took it</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">V_out</span><span class="p">,</span> <span class="n">F_out</span><span class="p">,</span> <span class="n">sheets</span><span class="p">,</span> <span class="n">regions</span><span class="p">,</span> <span class="n">V_tail</span><span class="p">,</span> <span class="n">st</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">surfaces_to_output</span><span class="p">(</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">V</span><span class="p">,</span> <span class="n">F</span><span class="p">,</span> <span class="n">sheets</span><span class="o">=</span><span class="n">sheets</span><span class="p">,</span> <span class="n">with_tail</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">stats</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">num_threads</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>  <span class="c1"># with_tail=True for certified geometry; num_threads: stage 0's checks</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="n">V_back</span><span class="p">,</span> <span class="n">F_back</span><span class="p">,</span> <span class="n">sheets</span><span class="p">,</span> <span class="n">regions</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">surfaces_to_input</span><span class="p">(</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>    <span class="n">V_out</span><span class="p">,</span> <span class="n">F_out</span><span class="p">,</span> <span class="n">sheets</span><span class="o">=</span><span class="n">sheets</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="n">regions</span><span class="p">,</span> <span class="n">V_tail</span><span class="o">=</span><span class="n">V_tail</span><span class="p">)</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="c1"># Without with_tail=True, V_out is rounded doubles only (see st["degenerate_in_doubles"])</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="n">V_out</span><span class="p">,</span> <span class="n">F_out</span><span class="p">,</span> <span class="n">sheets</span><span class="p">,</span> <span class="n">regions</span> <span class="o">=</span> <span class="n">v</span><span class="o">.</span><span class="n">surfaces_to_output</span><span class="p">(</span><span class="n">V</span><span class="p">,</span> <span class="n">F</span><span class="p">,</span> <span class="n">sheets</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="n">v</span><span class="o">.</span><span class="n">has_meshes</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">regions</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">tag_names</span><span class="p">,</span> <span class="n">v</span><span class="o">.</span><span class="n">stats</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="n">p</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">VolumeTracking</span><span class="p">(</span><span class="n">report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">],</span> <span class="n">report</span><span class="p">[</span><span class="s2">"volume_history"</span><span class="p">])</span>   <span class="c1"># positions and surfaces only</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="n">f</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">VolumeTracking</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">surface_path</span><span class="p">,</span> <span class="n">volume_path</span><span class="p">,</span> <span class="n">input_mesh_path</span><span class="p">,</span> <span class="n">output_mesh_path</span><span class="p">)</span>
 </code></pre></div>
 <p>The conventions are <code>wm.Tracking</code>'s: <code>TypeError</code> and <code>ValueError</code> for dtypes and shapes,
   <code>ValueError</code> for a history of the other kind in either place, <code>RuntimeError</code> for damaged
   bytes or a volume history recorded with another surface history; arrays converted under the
-  GIL, which building and mapping release; one object may be shared by threads.
+  GIL, which building and mapping release; one object may be shared by threads. <code>certify</code> and
+  <code>source_accuracy</code> are <code>VolumeMapOptions</code>' (above); a <code>source_accuracy</code> that is not a positive
+  number is a <code>ValueError</code>.
 - <strong>The app.</strong> <code>volume</code> builds the map from <code>volume_history</code> and checks it on <code>samples</code> points
   near the tracked surface of <code>tet_mesh</code>: how far they move, the conformal distortion and
   det J of the map there, whether they end in their region of <code>output_tet_mesh</code>, and the round
   trip; the report holds it, on both routes (on the memory route the volume history is bytes
   and the meshes are keys of the call's). Without <code>tet_mesh</code> it builds every operation's map.
   <code>map_volume</code> (file route only) maps a file of points, <code>x y z</code> or <code>tet b0 b1 b2 b3</code>.
+  <code>map_volume_surfaces</code> (file route only) maps surfaces: <code>points</code> is a <code>.vsurf</code> file -- lines
+  <code>v x y z</code> followed by any further terms of the point, three numbers each, and
+  <code>f a b c sheet [region]</code> (0-based corners; region -1 or left out for any) -- and <code>direction</code> is
+  <code>to_output</code> or <code>to_input</code> (optional <code>"strict": true</code> throws on any warning counter;
+  <code>num_threads</code>, 0 by default, the tasks stage 0's exact checks run on). It writes
+  <code>output_points</code> as <code>.vsurf</code> with the certified further terms, or, for a name ending in <code>.obj</code>,
+  as an OBJ grouped by sheet (doubles only; warns when tails are dropped), and next to it
+  <code>&lt;output_points&gt;.json</code>: the <code>VolumeSurfaceStats</code> above, the seconds, and the map's stats.
 - <strong>Known limitations.</strong>
-  - <strong>Round trips on coarse inputs.</strong> The history holds positions in doubles, the exact ones
-    rounded -- tetwild's and simwild's vertices not rounded yet after the insertion. At those
-    positions some tets of an operation can be flat or turned the other way round, though they
-    are not in the exact positions; the tets there overlap, a position is in two, and a point
-    mapped there and back can come back off by up to the size of the tets around.
-    <code>inverted_ops</code> counts such operations, and <code>volume</code> warns. On an icosahedron split once
-    (42 vertices) 61 of about 2,200 operations have one, and 17 of 3,000 points come back off,
-    the worst by 1.3% of the diagonal; on a unit cube, 176 and 1.7%; on an icosphere of 162
-    vertices none, and every point comes back to 1e-16. Those tets are mostly the slivers the
-    regular background lattice leaves where it misses an input edge by an ulp:
-    with <code>lattice_jitter</code>, on by default since 2026-11, the icosahedron has no such operation
-    and every point comes back to 1e-12. <code>tetwild-volume-coarse-round-trip</code> checks both, the
-    limitation with <code>lattice_jitter</code> off. The volume history now holds the positions' low parts
-    (version 3), and points are located and placed in double-double between operations, so the
-    tets no longer overlap there; that alone leaves the round trip as it was (18 of 3,000 off,
-    the worst by 1%): the loss is inside the operations, whose pairs -- kernels, the LP, the
-    radial maps, the barycentric solves -- still work on the doubles, where those tets are flat
-    or turned over. Evaluating them in double-double is not done yet. Rarer: a fallback
-    embedding's centre next to a boundary apex (<code>apex_centre</code>) can be within 1e-17 of the
-    patch from a face plane, and that pair's radial map then loses points too; taking another
-    embedding there made <code>tracking-example-simwild-volume</code>'s round trip worse, so it is not
-    done.
+  - <strong>Round trips on coarse inputs</strong> (resolved). With the positions in doubles, tetwild's and
+    simwild's tets around vertices not rounded yet were flat or turned over at the roundings
+    (<code>inverted_ops</code>); with exact positions they are not, but they can be about 1e-17 of a
+    regular tet thick, and maps that ignored volume sent ordinary pieces into them, where
+    doubles cannot hold a point: 15 of 3,000 points came back off on an icosahedron split once,
+    the worst by 1.7% of the diagonal. With the patches' real geometry kept and evaluated
+    exactly, one centre for both patches, and points stored to their source (above), every
+    point comes back to 1e-15 (<code>tetwild-volume-coarse-round-trip</code>, on the regular lattice and with <code>lattice_jitter</code>, and
+    simwild's
+    <code>tracking-example-simwild-volume</code>, 2e-14 for tet points).
   - <strong>Operations with no map.</strong> Over 200 runs of <code>volume-ops</code>'s random operations (25,000 to
     31,000 operations in all), 6 to 14 operations have no map, in 1.5 to 3.5% of the runs,
     with the envelope at one cube or two, the sheet's boundary held or not: a 4-4 surface swap no split and collapse makes (about
@@ -5286,8 +5468,8 @@ iteration counts, and other load moves them too. Compare instruction counts.</p>
 <td><code>src/wmtk/history/VolumeHistory.{hpp,cpp}</code>, <code>BinaryIO.hpp</code>; TetMesh's <code>start_volume_history</code> and captures in <code>TetMesh.cpp</code></td>
 </tr>
 <tr>
-<td>volume map, its patches and geometry, VolumeTracking</td>
-<td><code>components/tracking/.../VolumeMap.{hpp,cpp}</code>, <code>volume_complex.{hpp,cpp}</code>, <code>volume_geometry.{hpp,cpp}</code>, <code>volume_io.{hpp,cpp}</code>, <code>tracking.hpp</code>; the app's <code>volume_app.cpp</code></td>
+<td>volume map, its patches, double-double tier, exact atlas, surface tracking, VolumeTracking</td>
+<td><code>components/tracking/.../VolumeMap.{hpp,cpp}</code>, <code>volume_complex.{hpp,cpp}</code>, <code>volume_geometry.{hpp,cpp}</code>, <code>volume_dd.hpp</code>, <code>volume_atlas.{hpp,cpp}</code>, <code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>, <code>volume_io.{hpp,cpp}</code>, <code>tracking.hpp</code>; the app's <code>volume_app.cpp</code></td>
 </tr>
 <tr>
 <td>Python classes</td>
@@ -5295,7 +5477,7 @@ iteration counts, and other load moves them too. Compare instruction counts.</p>
 </tr>
 <tr>
 <td>tests</td>
-<td><code>tests/test_history.cpp</code>; <code>test_surface_map.cpp</code>, <code>test_surface_curves.cpp</code>, <code>test_curve_map.cpp</code>, <code>test_tracking.cpp</code>, <code>test_volume_map.cpp</code>, <code>test_volume_ops.cpp</code>; <code>test_remeshing_history.cpp</code>; <code>test_tetwild_history.cpp</code>, <code>test_tetwild_tracking.cpp</code>; <code>test_simwild_history.cpp</code>, <code>test_simwild_tracking.cpp</code>; <code>test_triwild_tracking.cpp</code>; curves on a TetMesh: <code>tests/test_tracked_curves.cpp</code>, tetwild's <code>test_feature_tags.cpp</code></td>
+<td><code>tests/test_history.cpp</code>; <code>test_surface_map.cpp</code>, <code>test_surface_curves.cpp</code>, <code>test_curve_map.cpp</code>, <code>test_tracking.cpp</code>, <code>test_volume_map.cpp</code>, <code>test_volume_ops.cpp</code>, <code>test_volume_atlas.cpp</code>, <code>test_volume_surfaces.cpp</code>; <code>test_remeshing_history.cpp</code>; <code>test_tetwild_history.cpp</code>, <code>test_tetwild_tracking.cpp</code>; <code>test_simwild_history.cpp</code>, <code>test_simwild_tracking.cpp</code>; <code>test_triwild_tracking.cpp</code>; curves on a TetMesh: <code>tests/test_tracked_curves.cpp</code>, tetwild's <code>test_feature_tags.cpp</code></td>
 </tr>
 </tbody>
 </table>

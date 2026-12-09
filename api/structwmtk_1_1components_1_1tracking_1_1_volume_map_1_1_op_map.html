@@ -94,10 +94,20 @@ Classes</h2></td></tr>
 Public Member Functions</h2></td></tr>
 <tr class="memitem:aee645444c8a06265928393a4211537fc" id="r_aee645444c8a06265928393a4211537fc"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#aee645444c8a06265928393a4211537fc">bytes</a> () const</td></tr>
 <tr class="separator:aee645444c8a06265928393a4211537fc"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aed403e58a6b2c23d636a3e494e69d1e8" id="r_aed403e58a6b2c23d636a3e494e69d1e8"><td class="memItemLeft" align="right" valign="top"><a id="aed403e58a6b2c23d636a3e494e69d1e8" name="aed403e58a6b2c23d636a3e494e69d1e8"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>apply</b> (Tet &amp;t, Eigen::Vector4d &amp;b, const bool forward) const</td></tr>
-<tr class="memdesc:aed403e58a6b2c23d636a3e494e69d1e8"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether a pair mapped the point. <br /></td></tr>
-<tr class="separator:aed403e58a6b2c23d636a3e494e69d1e8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5a819a3ebb79c48cbfe7146ab588297d" id="r_a5a819a3ebb79c48cbfe7146ab588297d"><td class="memItemLeft" align="right" valign="top"><a id="a5a819a3ebb79c48cbfe7146ab588297d" name="a5a819a3ebb79c48cbfe7146ab588297d"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>apply</b> (Tet &amp;t, Eigen::Vector4d &amp;b, const bool forward, std::vector&lt; const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html">Pair</a> * &gt; *used=nullptr) const</td></tr>
+<tr class="memdesc:a5a819a3ebb79c48cbfe7146ab588297d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether a pair mapped the point; <code>used</code> collects the pairs that did. <br /></td></tr>
+<tr class="separator:a5a819a3ebb79c48cbfe7146ab588297d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aeb30fc35d3c3b0883b94058c354ff96d" id="r_aeb30fc35d3c3b0883b94058c354ff96d"><td class="memItemLeft" align="right" valign="top"><a id="aeb30fc35d3c3b0883b94058c354ff96d" name="aeb30fc35d3c3b0883b94058c354ff96d"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>apply_q</b> (Tet &amp;t, QBary &amp;b, const bool forward, const size_t terms, std::vector&lt; const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html">Pair</a> * &gt; *used=nullptr) const</td></tr>
+<tr class="memdesc:aeb30fc35d3c3b0883b94058c354ff96d"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#a5a819a3ebb79c48cbfe7146ab588297d" title="Whether a pair mapped the point; used collects the pairs that did.">apply()</a>, exactly, the point carried at <code>terms</code> doubles (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a817b67fc5ed74be3d2dae78769963d33">Pair::map_q</a>). <br /></td></tr>
+<tr class="separator:aeb30fc35d3c3b0883b94058c354ff96d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afb6d39a11cbf887391ce05cd05a882fe" id="r_afb6d39a11cbf887391ce05cd05a882fe"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#afb6d39a11cbf887391ce05cd05a882fe">apply_dd</a> (Tet &amp;t, DBary &amp;b, const bool forward) const</td></tr>
+<tr class="separator:afb6d39a11cbf887391ce05cd05a882fe"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac5ad7b215b4553be757a719ced225b7e" id="r_ac5ad7b215b4553be757a719ced225b7e"><td class="memTemplParams" colspan="2"><a id="ac5ad7b215b4553be757a719ced225b7e" name="ac5ad7b215b4553be757a719ced225b7e"></a>
+template&lt;typename Step &gt; </td></tr>
+<tr class="memitem:ac5ad7b215b4553be757a719ced225b7e"><td class="memTemplItemLeft" align="right" valign="top">bool&#160;</td><td class="memTemplItemRight" valign="bottom"><b>apply_with</b> (Tet &amp;t, const bool forward, std::vector&lt; const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html">Pair</a> * &gt; *used, const Step &amp;step) const</td></tr>
+<tr class="separator:ac5ad7b215b4553be757a719ced225b7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
@@ -117,6 +127,49 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>shared_bytes</b> = 
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>One operation's map: patch pairs applied in turn, each to the points in its tets. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
+<a id="afb6d39a11cbf887391ce05cd05a882fe" name="afb6d39a11cbf887391ce05cd05a882fe"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afb6d39a11cbf887391ce05cd05a882fe">&#9670;&#160;</a></span>apply_dd()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">int wmtk::components::tracking::VolumeMap::OpMap::apply_dd </td>
+          <td>(</td>
+          <td class="paramtype">Tet &amp;&#160;</td>
+          <td class="paramname"><em>t</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">DBary &amp;&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const bool&#160;</td>
+          <td class="paramname"><em>forward</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#a5a819a3ebb79c48cbfe7146ab588297d" title="Whether a pair mapped the point; used collects the pairs that did.">apply()</a> in double-doubles (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">Pair::map_dd</a>): 1 if a pair mapped the point, 0 if none did, -1 if one could not decide a step (t and b then as they were: map the point exactly). </p>
+
+</div>
+</div>
 <a id="aee645444c8a06265928393a4211537fc" name="aee645444c8a06265928393a4211537fc"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aee645444c8a06265928393a4211537fc">&#9670;&#160;</a></span>bytes()</h2>
 

@@ -93,6 +93,8 @@ uint32_t&#160;</td><td class="memItemRight" valign="bottom"><b>region</b> = kAny
 <tr class="separator:ad07bf96cb977dcb58f1b4742a512eed8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1dc27aa413658cac9a8f6a696f2632a6" id="r_a1dc27aa413658cac9a8f6a696f2632a6"><td class="memItemLeft" align="right" valign="top">Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html#a1dc27aa413658cac9a8f6a696f2632a6">lo</a> = Eigen::Vector3d::Zero()</td></tr>
 <tr class="separator:a1dc27aa413658cac9a8f6a696f2632a6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1dbdced13a5171311661a93aa090e75a" id="r_a1dbdced13a5171311661a93aa090e75a"><td class="memItemLeft" align="right" valign="top">std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html#a1dbdced13a5171311661a93aa090e75a">tail</a></td></tr>
+<tr class="separator:a1dbdced13a5171311661a93aa090e75a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-static-attribs" name="pub-static-attribs"></a>
 Static Public Attributes</h2></td></tr>
@@ -114,7 +116,22 @@ static constexpr uint32_t&#160;</td><td class="memItemRight" valign="bottom"><b>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The low part of the position: it is position + lo in double-double, as the map carries a point between operations whose positions have low parts (<a class="el" href="structwmtk_1_1history_1_1_volume_edit.html" title="One operation that changed the tracked surface of a tet mesh, as the tets around it saw it: the tets ...">history::VolumeEdit</a>:: positions_lo). Zero for a point given as doubles. Last, so {position, region} still initialises a point. </p>
+<p>The low part of the position: the point is position + lo in double-double (106 bits). A point given with a low part and no <code>tail</code> starts from position + lo; a mapped point gets the sum of its tail, rounded, so position + lo is it to 106 bits even where the tail holds more. Zero for a point given as doubles. After region, so {position, region} still initialises a point. </p>
+
+</div>
+</div>
+<a id="a1dbdced13a5171311661a93aa090e75a" name="a1dbdced13a5171311661a93aa090e75a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a1dbdced13a5171311661a93aa090e75a">&#9670;&#160;</a></span>tail</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;Eigen::Vector3d&gt; wmtk::components::tracking::VolumePoint::tail</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Further terms of the position, past its doubles: the point is position + sum of tail, exactly &ndash; a floating-point expansion, each term below the last place of the one before. Empty for most points. A mapped point gets terms where doubles cannot say which point it came from to <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a070348d97250545314ea52e9170d8661">VolumeMapOptions::source_accuracy</a> (a point in a tet thinner than a unit in the last place of its coordinates); <code>position</code> alone is still the point to within a unit in the last place. A map given a point with terms starts from that point. </p>
 
 </div>
 </div>

@@ -18,5 +18,9 @@
   "certify": true,
   "source_accuracy": 8.881784197001252e-16,
   "volume_history": "",
-  "samples": 1000
+  "samples": 1000,
+  "collapse_atlas": "never",
+  "write_tails": false,
+  "strict": false,
+  "num_threads": 0
 }

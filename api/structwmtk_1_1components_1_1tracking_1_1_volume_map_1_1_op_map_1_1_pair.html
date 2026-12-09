@@ -90,6 +90,12 @@ virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>has</b> (cons
 virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>map</b> (Tet &amp;t, Eigen::Vector4d &amp;b, bool forward) const =0</td></tr>
 <tr class="memdesc:a32ae80d6c83deba98a3be934105eb4ca"><td class="mdescLeft">&#160;</td><td class="mdescRight">Maps a point, its tet (any vertex order) and barycentric coordinates in that order. <br /></td></tr>
 <tr class="separator:a32ae80d6c83deba98a3be934105eb4ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a817b67fc5ed74be3d2dae78769963d33" id="r_a817b67fc5ed74be3d2dae78769963d33"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a817b67fc5ed74be3d2dae78769963d33">map_q</a> (Tet &amp;t, QBary &amp;b, const bool forward, const size_t terms) const</td></tr>
+<tr class="separator:a817b67fc5ed74be3d2dae78769963d33"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af6bc14f43262cbc62676a4bbe19eff10" id="r_af6bc14f43262cbc62676a4bbe19eff10"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">map_dd</a> (Tet &amp;t, DBary &amp;b, const bool forward) const</td></tr>
+<tr class="separator:af6bc14f43262cbc62676a4bbe19eff10"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4f0b757c9a016ed0b9ad6d3a9bc534b3" id="r_a4f0b757c9a016ed0b9ad6d3a9bc534b3"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a4f0b757c9a016ed0b9ad6d3a9bc534b3">map_pieces</a> (std::vector&lt; <a class="el" href="struct_piece.html">Piece</a> &gt; &amp;pieces, bool forward, <a class="el" href="struct_piece_context.html">PieceContext</a> &amp;ctx) const</td></tr>
+<tr class="separator:a4f0b757c9a016ed0b9ad6d3a9bc534b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a13ce1080a8e7d358518600a48c41007a" id="r_a13ce1080a8e7d358518600a48c41007a"><td class="memItemLeft" align="right" valign="top"><a id="a13ce1080a8e7d358518600a48c41007a" name="a13ce1080a8e7d358518600a48c41007a"></a>
 virtual size_t&#160;</td><td class="memItemRight" valign="bottom"><b>bytes</b> () const =0</td></tr>
 <tr class="memdesc:a13ce1080a8e7d358518600a48c41007a"><td class="mdescLeft">&#160;</td><td class="mdescRight">About the memory it holds, in bytes. <br /></td></tr>
@@ -104,6 +110,142 @@ std::string&#160;</td><td class="memItemRight" valign="bottom"><b>kind</b></td><
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>real</b> = true</td></tr>
 <tr class="separator:a54469c96c601a19de2b0f8e7a5f54f22"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
+<h2 class="groupheader">Member Function Documentation</h2>
+<a id="af6bc14f43262cbc62676a4bbe19eff10" name="af6bc14f43262cbc62676a4bbe19eff10"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af6bc14f43262cbc62676a4bbe19eff10">&#9670;&#160;</a></span>map_dd()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual bool wmtk::components::tracking::VolumeMap::OpMap::Pair::map_dd </td>
+          <td>(</td>
+          <td class="paramtype">Tet &amp;&#160;</td>
+          <td class="paramname"><em>t</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">DBary &amp;&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const bool&#160;</td>
+          <td class="paramname"><em>forward</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a817b67fc5ed74be3d2dae78769963d33">map_q()</a> in double-doubles, for coordinates known to within their bounds (summing to 1 exactly): false where the bounds cannot decide a step (nothing changed), for the caller to map the point exactly. By default never. </p>
+
+</div>
+</div>
+<a id="a4f0b757c9a016ed0b9ad6d3a9bc534b3" name="a4f0b757c9a016ed0b9ad6d3a9bc534b3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4f0b757c9a016ed0b9ad6d3a9bc534b3">&#9670;&#160;</a></span>map_pieces()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual void wmtk::components::tracking::VolumeMap::OpMap::Pair::map_pieces </td>
+          <td>(</td>
+          <td class="paramtype">std::vector&lt; <a class="el" href="struct_piece.html">Piece</a> &gt; &amp;&#160;</td>
+          <td class="paramname"><em>pieces</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="struct_piece_context.html">PieceContext</a> &amp;&#160;</td>
+          <td class="paramname"><em>ctx</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>For surfaces: pieces in tets this pair has, cut into the pieces on which it is affine and mapped &ndash; each a convex polygon in a tet of its other side, its vertices mapped by the exact point map (map_q), so the pieces and the points agree. A vertex keeps its id as it moves; a vertex a cut makes gets one from <code>ctx</code>. </p>
+
+</div>
+</div>
+<a id="a817b67fc5ed74be3d2dae78769963d33" name="a817b67fc5ed74be3d2dae78769963d33"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a817b67fc5ed74be3d2dae78769963d33">&#9670;&#160;</a></span>map_q()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual void wmtk::components::tracking::VolumeMap::OpMap::Pair::map_q </td>
+          <td>(</td>
+          <td class="paramtype">Tet &amp;&#160;</td>
+          <td class="paramname"><em>t</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">QBary &amp;&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>terms</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The same, exactly: coordinates as rationals, the image's rounded to <code>terms</code> doubles each (a point carried at that precision). By default through <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a32ae80d6c83deba98a3be934105eb4ca" title="Maps a point, its tet (any vertex order) and barycentric coordinates in that order.">map()</a>, in doubles. </p>
+
+</div>
+</div>
 <hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<b>VolumeMap.cpp</b></li>
 </ul>

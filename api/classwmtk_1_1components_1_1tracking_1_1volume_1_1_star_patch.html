@@ -91,6 +91,10 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="nested-classes" name="nested-classes"></a>
 Classes</h2></td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_d_d_exit.html">DDExit</a></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exact_exit.html">ExactExit</a></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html">Exit</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_located.html">Located</a></td></tr>
@@ -104,6 +108,18 @@ const Tets &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>tets</b> 
 <tr class="memitem:ab6e2874ac20e458d22254d81a4b6cad6" id="r_ab6e2874ac20e458d22254d81a4b6cad6"><td class="memItemLeft" align="right" valign="top"><a id="ab6e2874ac20e458d22254d81a4b6cad6" name="ab6e2874ac20e458d22254d81a4b6cad6"></a>
 const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>positions</b> () const</td></tr>
 <tr class="separator:ab6e2874ac20e458d22254d81a4b6cad6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a28fa542d1616e64c30e4bc797f7428ca" id="r_a28fa542d1616e64c30e4bc797f7428ca"><td class="memItemLeft" align="right" valign="top"><a id="a28fa542d1616e64c30e4bc797f7428ca" name="a28fa542d1616e64c30e4bc797f7428ca"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_exact</b> () const</td></tr>
+<tr class="memdesc:a28fa542d1616e64c30e4bc797f7428ca"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the patch holds exact positions (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#aa92ed97722da93466d87ad21bd605223">make()</a> was given Q). <br /></td></tr>
+<tr class="separator:a28fa542d1616e64c30e4bc797f7428ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad8ed0352c4e0199d0da9a399383e94ca" id="r_ad8ed0352c4e0199d0da9a399383e94ca"><td class="memItemLeft" align="right" valign="top"><a id="ad8ed0352c4e0199d0da9a399383e94ca" name="ad8ed0352c4e0199d0da9a399383e94ca"></a>
+<a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a>&#160;</td><td class="memItemRight" valign="bottom"><b>exact</b> (Vid v) const</td></tr>
+<tr class="memdesc:ad8ed0352c4e0199d0da9a399383e94ca"><td class="mdescLeft">&#160;</td><td class="mdescRight">Vertex v's position exactly: Q's where given, else P's double. <br /></td></tr>
+<tr class="separator:ad8ed0352c4e0199d0da9a399383e94ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4e30990f08009caa0a687233a0fbcd91" id="r_a4e30990f08009caa0a687233a0fbcd91"><td class="memItemLeft" align="right" valign="top"><a id="a4e30990f08009caa0a687233a0fbcd91" name="a4e30990f08009caa0a687233a0fbcd91"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>off_doubles</b> () const</td></tr>
+<tr class="memdesc:a4e30990f08009caa0a687233a0fbcd91"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether some vertex of the patch is not at its double (Q differs from P). <br /></td></tr>
+<tr class="separator:a4e30990f08009caa0a687233a0fbcd91"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaf1a54b5bdf67bacc5763feab2e7b1d7" id="r_aaf1a54b5bdf67bacc5763feab2e7b1d7"><td class="memItemLeft" align="right" valign="top"><a id="aaf1a54b5bdf67bacc5763feab2e7b1d7" name="aaf1a54b5bdf67bacc5763feab2e7b1d7"></a>
 const std::vector&lt; Tri &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>faces</b> () const</td></tr>
 <tr class="memdesc:aaf1a54b5bdf67bacc5763feab2e7b1d7"><td class="mdescLeft">&#160;</td><td class="mdescRight">The boundary faces, sorted, and the same faces oriented outwards. <br /></td></tr>
@@ -124,38 +140,82 @@ std::optional&lt; Vid &gt;&#160;</td><td class="memItemRight" valign="bottom"><b
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>sees_all</b> (const Eigen::Vector3d &amp;s) const</td></tr>
 <tr class="memdesc:a427f675ee6b3ad63a98a6e473a619b68"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether <code>s</code> is strictly inside every boundary face's plane, exactly. <br /></td></tr>
 <tr class="separator:a427f675ee6b3ad63a98a6e473a619b68"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a29c6b85dd4ce47f697dc16114907050e" id="r_a29c6b85dd4ce47f697dc16114907050e"><td class="memItemLeft" align="right" valign="top"><a id="a29c6b85dd4ce47f697dc16114907050e" name="a29c6b85dd4ce47f697dc16114907050e"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>sees_all</b> (const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;s) const</td></tr>
+<tr class="separator:a29c6b85dd4ce47f697dc16114907050e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a111f0f84a447bde6f989bde4eacc8185" id="r_a111f0f84a447bde6f989bde4eacc8185"><td class="memItemLeft" align="right" valign="top"><a id="a111f0f84a447bde6f989bde4eacc8185" name="a111f0f84a447bde6f989bde4eacc8185"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>set_centre</b> (const Eigen::Vector3d &amp;s)</td></tr>
 <tr class="memdesc:a111f0f84a447bde6f989bde4eacc8185"><td class="mdescLeft">&#160;</td><td class="mdescRight">Sets the centre; false (and nothing set) if it does not see every face. <br /></td></tr>
 <tr class="separator:a111f0f84a447bde6f989bde4eacc8185"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6c39b08fd522c8038da757b5f0df3384" id="r_a6c39b08fd522c8038da757b5f0df3384"><td class="memItemLeft" align="right" valign="top"><a id="a6c39b08fd522c8038da757b5f0df3384" name="a6c39b08fd522c8038da757b5f0df3384"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>set_centre</b> (const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;s)</td></tr>
+<tr class="separator:a6c39b08fd522c8038da757b5f0df3384"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a65d0228e65231e570ecdd4f379f5cb76" id="r_a65d0228e65231e570ecdd4f379f5cb76"><td class="memItemLeft" align="right" valign="top"><a id="a65d0228e65231e570ecdd4f379f5cb76" name="a65d0228e65231e570ecdd4f379f5cb76"></a>
 const Eigen::Vector3d &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>centre</b> () const</td></tr>
+<tr class="memdesc:a65d0228e65231e570ecdd4f379f5cb76"><td class="mdescLeft">&#160;</td><td class="mdescRight">The centre, rounded, and exactly. <br /></td></tr>
 <tr class="separator:a65d0228e65231e570ecdd4f379f5cb76"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a257967af8fdecddccccc48db3187e24b" id="r_a257967af8fdecddccccc48db3187e24b"><td class="memItemLeft" align="right" valign="top"><a id="a257967af8fdecddccccc48db3187e24b" name="a257967af8fdecddccccc48db3187e24b"></a>
+const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>exact_centre</b> () const</td></tr>
+<tr class="separator:a257967af8fdecddccccc48db3187e24b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2916eadf95a084420f41e8e1b1f1f50b" id="r_a2916eadf95a084420f41e8e1b1f1f50b"><td class="memItemLeft" align="right" valign="top"><a id="a2916eadf95a084420f41e8e1b1f1f50b" name="a2916eadf95a084420f41e8e1b1f1f50b"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>centre_is_double</b> () const</td></tr>
+<tr class="memdesc:a2916eadf95a084420f41e8e1b1f1f50b"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the centre is a double (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a65d0228e65231e570ecdd4f379f5cb76" title="The centre, rounded, and exactly.">centre()</a> is it exactly). <br /></td></tr>
+<tr class="separator:a2916eadf95a084420f41e8e1b1f1f50b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae832a07ef88887a7fc314230cc2faf1b" id="r_ae832a07ef88887a7fc314230cc2faf1b"><td class="memItemLeft" align="right" valign="top"><a id="ae832a07ef88887a7fc314230cc2faf1b" name="ae832a07ef88887a7fc314230cc2faf1b"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>margin</b> () const</td></tr>
 <tr class="memdesc:ae832a07ef88887a7fc314230cc2faf1b"><td class="mdescLeft">&#160;</td><td class="mdescRight">The centre's distance to the nearest face plane, over scale(). <br /></td></tr>
 <tr class="separator:ae832a07ef88887a7fc314230cc2faf1b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a48c4f825a3275e0106df6971a7c86222" id="r_a48c4f825a3275e0106df6971a7c86222"><td class="memItemLeft" align="right" valign="top"><a id="a48c4f825a3275e0106df6971a7c86222" name="a48c4f825a3275e0106df6971a7c86222"></a>
-<a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html">Exit</a>&#160;</td><td class="memItemRight" valign="bottom"><b>exit</b> (const Eigen::Vector3d &amp;x) const</td></tr>
-<tr class="separator:a48c4f825a3275e0106df6971a7c86222"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2b09a28b875427f0bf3f9d2ddd593cc7" id="r_a2b09a28b875427f0bf3f9d2ddd593cc7"><td class="memItemLeft" align="right" valign="top"><a id="a2b09a28b875427f0bf3f9d2ddd593cc7" name="a2b09a28b875427f0bf3f9d2ddd593cc7"></a>
-<a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_located.html">Located</a>&#160;</td><td class="memItemRight" valign="bottom"><b>locate</b> (const Eigen::Vector3d &amp;y) const</td></tr>
-<tr class="separator:a2b09a28b875427f0bf3f9d2ddd593cc7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adad8049635b648cc7e1cb2a0f8f3bae0" id="r_adad8049635b648cc7e1cb2a0f8f3bae0"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#adad8049635b648cc7e1cb2a0f8f3bae0">conditioning</a> () const</td></tr>
+<tr class="separator:adad8049635b648cc7e1cb2a0f8f3bae0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9498b196e529f68a3227187af54e21b6" id="r_a9498b196e529f68a3227187af54e21b6"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html">Exit</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a9498b196e529f68a3227187af54e21b6">exit</a> (const Eigen::Vector3d &amp;x, double *min=nullptr) const</td></tr>
+<tr class="separator:a9498b196e529f68a3227187af54e21b6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a648798ab7ed01dc7e124ef18d18fbc1d" id="r_a648798ab7ed01dc7e124ef18d18fbc1d"><td class="memItemLeft" align="right" valign="top"><a id="a648798ab7ed01dc7e124ef18d18fbc1d" name="a648798ab7ed01dc7e124ef18d18fbc1d"></a>
+<a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exact_exit.html">ExactExit</a>&#160;</td><td class="memItemRight" valign="bottom"><b>exit</b> (const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;x) const</td></tr>
+<tr class="separator:a648798ab7ed01dc7e124ef18d18fbc1d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad86a8b029d18da90585c614e01514401" id="r_ad86a8b029d18da90585c614e01514401"><td class="memItemLeft" align="right" valign="top"><a id="ad86a8b029d18da90585c614e01514401" name="ad86a8b029d18da90585c614e01514401"></a>
+<a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_located.html">Located</a>&#160;</td><td class="memItemRight" valign="bottom"><b>locate</b> (const Eigen::Vector3d &amp;y, bool *<a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#ad8ed0352c4e0199d0da9a399383e94ca">exact</a>=nullptr) const</td></tr>
+<tr class="separator:ad86a8b029d18da90585c614e01514401"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a832d16f2d618b7849afff6f698519f0b" id="r_a832d16f2d618b7849afff6f698519f0b"><td class="memItemLeft" align="right" valign="top">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_located.html">Located</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a832d16f2d618b7849afff6f698519f0b">locate</a> (const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;y, std::optional&lt; size_t &gt; hint=std::nullopt) const</td></tr>
+<tr class="separator:a832d16f2d618b7849afff6f698519f0b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0dadc7daab063604121bb3bd099777a5" id="r_a0dadc7daab063604121bb3bd099777a5"><td class="memItemLeft" align="right" valign="top"><a id="a0dadc7daab063604121bb3bd099777a5" name="a0dadc7daab063604121bb3bd099777a5"></a>
+std::optional&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="classwmtk_1_1_rational.html">wmtk::Rational</a>, 4 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>locate_exact</b> (const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;y, std::optional&lt; size_t &gt; hint=std::nullopt) const</td></tr>
+<tr class="memdesc:a0dadc7daab063604121bb3bd099777a5"><td class="mdescLeft">&#160;</td><td class="mdescRight">The same, the coordinates exact. <br /></td></tr>
+<tr class="separator:a0dadc7daab063604121bb3bd099777a5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a84902cf669033cdb7c94733373186b5d" id="r_a84902cf669033cdb7c94733373186b5d"><td class="memItemLeft" align="right" valign="top"><a id="a84902cf669033cdb7c94733373186b5d" name="a84902cf669033cdb7c94733373186b5d"></a>
 std::optional&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>index_of</b> (const Tet &amp;t) const</td></tr>
 <tr class="memdesc:a84902cf669033cdb7c94733373186b5d"><td class="mdescLeft">&#160;</td><td class="mdescRight">The index in tets() of a tet given by its vertices, any order. <br /></td></tr>
 <tr class="separator:a84902cf669033cdb7c94733373186b5d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9c4b38e1084f6b3400cd04e2de1e9f51" id="r_a9c4b38e1084f6b3400cd04e2de1e9f51"><td class="memItemLeft" align="right" valign="top"><a id="a9c4b38e1084f6b3400cd04e2de1e9f51" name="a9c4b38e1084f6b3400cd04e2de1e9f51"></a>
+bounded::Point&#160;</td><td class="memItemRight" valign="bottom"><b>dd_exact</b> (Vid v) const</td></tr>
+<tr class="memdesc:a9c4b38e1084f6b3400cd04e2de1e9f51"><td class="mdescLeft">&#160;</td><td class="mdescRight">Vertex v's exact position as double-doubles (exactly its double where it is at it). <br /></td></tr>
+<tr class="separator:a9c4b38e1084f6b3400cd04e2de1e9f51"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aef72425c0812939e11438b77d68dcdf2" id="r_aef72425c0812939e11438b77d68dcdf2"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#aef72425c0812939e11438b77d68dcdf2">same_position</a> (Vid v, const <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &amp;o) const</td></tr>
+<tr class="separator:aef72425c0812939e11438b77d68dcdf2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a861b68d1d53b1b889f32ac6536bb2c30" id="r_a861b68d1d53b1b889f32ac6536bb2c30"><td class="memItemLeft" align="right" valign="top"><a id="a861b68d1d53b1b889f32ac6536bb2c30" name="a861b68d1d53b1b889f32ac6536bb2c30"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>same_centre</b> (const <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &amp;o) const</td></tr>
+<tr class="separator:a861b68d1d53b1b889f32ac6536bb2c30"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a988214d22fb04901a2588d7426aa6ad2" id="r_a988214d22fb04901a2588d7426aa6ad2"><td class="memItemLeft" align="right" valign="top"><a id="a988214d22fb04901a2588d7426aa6ad2" name="a988214d22fb04901a2588d7426aa6ad2"></a>
+const bounded::Point &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>dd_centre</b> () const</td></tr>
+<tr class="memdesc:a988214d22fb04901a2588d7426aa6ad2"><td class="mdescLeft">&#160;</td><td class="mdescRight">The exact centre as double-doubles. <br /></td></tr>
+<tr class="separator:a988214d22fb04901a2588d7426aa6ad2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7150ac8d0ce4285a64290a1bc0fe4261" id="r_a7150ac8d0ce4285a64290a1bc0fe4261"><td class="memItemLeft" align="right" valign="top"><a id="a7150ac8d0ce4285a64290a1bc0fe4261" name="a7150ac8d0ce4285a64290a1bc0fe4261"></a>
+std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_d_d_exit.html">DDExit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>exit_dd</b> (const bounded::Point &amp;x) const</td></tr>
+<tr class="separator:a7150ac8d0ce4285a64290a1bc0fe4261"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af241a3f505de41552f2f1f98de200e97" id="r_af241a3f505de41552f2f1f98de200e97"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#af241a3f505de41552f2f1f98de200e97">locate_dd</a> (const bounded::Point &amp;y) const</td></tr>
+<tr class="separator:af241a3f505de41552f2f1f98de200e97"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad2b8085a62114b28a910b430e5dd8fe0" id="r_ad2b8085a62114b28a910b430e5dd8fe0"><td class="memItemLeft" align="right" valign="top"><a id="ad2b8085a62114b28a910b430e5dd8fe0" name="ad2b8085a62114b28a910b430e5dd8fe0"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>bytes</b> () const</td></tr>
 <tr class="memdesc:ad2b8085a62114b28a910b430e5dd8fe0"><td class="mdescLeft">&#160;</td><td class="mdescRight">About the memory it holds, in bytes. <br /></td></tr>
 <tr class="separator:ad2b8085a62114b28a910b430e5dd8fe0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4e8ef6c4ea0ab23f53c8685d9dd7939a" id="r_a4e8ef6c4ea0ab23f53c8685d9dd7939a"><td class="memItemLeft" align="right" valign="top"><a id="a4e8ef6c4ea0ab23f53c8685d9dd7939a" name="a4e8ef6c4ea0ab23f53c8685d9dd7939a"></a>
+const std::vector&lt; Tri &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>oriented_faces</b> () const</td></tr>
+<tr class="memdesc:a4e8ef6c4ea0ab23f53c8685d9dd7939a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The oriented boundary faces (outward): faces()[k] with its corners in that order. <br /></td></tr>
+<tr class="separator:a4e8ef6c4ea0ab23f53c8685d9dd7939a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-static-methods" name="pub-static-methods"></a>
 Static Public Member Functions</h2></td></tr>
-<tr class="memitem:a1c6698100bf1ee8f044579754c6f0360" id="r_a1c6698100bf1ee8f044579754c6f0360"><td class="memItemLeft" align="right" valign="top"><a id="a1c6698100bf1ee8f044579754c6f0360" name="a1c6698100bf1ee8f044579754c6f0360"></a>
-static std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>make</b> (const Tets &amp;T, const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;P)</td></tr>
-<tr class="memdesc:a1c6698100bf1ee8f044579754c6f0360"><td class="mdescLeft">&#160;</td><td class="mdescRight">Nothing if a tet is flat, or the tets are not all the same way round (exactly). <br /></td></tr>
-<tr class="separator:a1c6698100bf1ee8f044579754c6f0360"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa92ed97722da93466d87ad21bd605223" id="r_aa92ed97722da93466d87ad21bd605223"><td class="memItemLeft" align="right" valign="top">static std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#aa92ed97722da93466d87ad21bd605223">make</a> (const Tets &amp;T, const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;P, const QPositions *<a class="el" href="classwmtk_1_1_rational.html">Q</a>=nullptr)</td></tr>
+<tr class="separator:aa92ed97722da93466d87ad21bd605223"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
@@ -175,6 +235,18 @@ Tets&#160;</td><td class="memItemRight" valign="bottom"><b>m_T</b></td></tr>
 <tr class="memitem:ae7c341aa3ae33ce6c2e2e51ca2f8c260" id="r_ae7c341aa3ae33ce6c2e2e51ca2f8c260"><td class="memItemLeft" align="right" valign="top"><a id="ae7c341aa3ae33ce6c2e2e51ca2f8c260" name="ae7c341aa3ae33ce6c2e2e51ca2f8c260"></a>
 <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_P</b></td></tr>
 <tr class="separator:ae7c341aa3ae33ce6c2e2e51ca2f8c260"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac215fe582f5e4cbd333f8a250206bbe8" id="r_ac215fe582f5e4cbd333f8a250206bbe8"><td class="memItemLeft" align="right" valign="top"><a id="ac215fe582f5e4cbd333f8a250206bbe8" name="ac215fe582f5e4cbd333f8a250206bbe8"></a>
+QPositions&#160;</td><td class="memItemRight" valign="bottom"><b>m_Q</b></td></tr>
+<tr class="separator:ac215fe582f5e4cbd333f8a250206bbe8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a73ba903a494ebae0340621dd28907037" id="r_a73ba903a494ebae0340621dd28907037"><td class="memItemLeft" align="right" valign="top"><a id="a73ba903a494ebae0340621dd28907037" name="a73ba903a494ebae0340621dd28907037"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_off_doubles</b> = false</td></tr>
+<tr class="separator:a73ba903a494ebae0340621dd28907037"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ababeea8913832d39cd68e7f3dcd8d0db" id="r_ababeea8913832d39cd68e7f3dcd8d0db"><td class="memItemLeft" align="right" valign="top">std::vector&lt; double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#ababeea8913832d39cd68e7f3dcd8d0db">m_off</a></td></tr>
+<tr class="separator:ababeea8913832d39cd68e7f3dcd8d0db"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae2fb8b0994f04144879b64af3aad73eb" id="r_ae2fb8b0994f04144879b64af3aad73eb"><td class="memItemLeft" align="right" valign="top"><a id="ae2fb8b0994f04144879b64af3aad73eb" name="ae2fb8b0994f04144879b64af3aad73eb"></a>
+std::vector&lt; bounded::Point &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_Pdd</b></td></tr>
+<tr class="memdesc:ae2fb8b0994f04144879b64af3aad73eb"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cached double-double exact positions for patches with vertices off doubles (empty otherwise). <br /></td></tr>
+<tr class="separator:ae2fb8b0994f04144879b64af3aad73eb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a62b5e565a9a2c44d8d518edca0c15c2e" id="r_a62b5e565a9a2c44d8d518edca0c15c2e"><td class="memItemLeft" align="right" valign="top"><a id="a62b5e565a9a2c44d8d518edca0c15c2e" name="a62b5e565a9a2c44d8d518edca0c15c2e"></a>
 std::vector&lt; Tri &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_F</b></td></tr>
 <tr class="separator:a62b5e565a9a2c44d8d518edca0c15c2e"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -190,10 +262,211 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>m_scale</b> = 0</td
 <tr class="memitem:a731e550f6d29b0bf7c1ce57c5265d40a" id="r_a731e550f6d29b0bf7c1ce57c5265d40a"><td class="memItemLeft" align="right" valign="top"><a id="a731e550f6d29b0bf7c1ce57c5265d40a" name="a731e550f6d29b0bf7c1ce57c5265d40a"></a>
 Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>m_s</b> = Eigen::Vector3d::Zero()</td></tr>
 <tr class="separator:a731e550f6d29b0bf7c1ce57c5265d40a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa603994142d386696da437cb1f74f6f8" id="r_aa603994142d386696da437cb1f74f6f8"><td class="memItemLeft" align="right" valign="top"><a id="aa603994142d386696da437cb1f74f6f8" name="aa603994142d386696da437cb1f74f6f8"></a>
+<a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_sq</b></td></tr>
+<tr class="separator:aa603994142d386696da437cb1f74f6f8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a424ec04ce74b55e2e2bdb9cdd9f096f9" id="r_a424ec04ce74b55e2e2bdb9cdd9f096f9"><td class="memItemLeft" align="right" valign="top"><a id="a424ec04ce74b55e2e2bdb9cdd9f096f9" name="a424ec04ce74b55e2e2bdb9cdd9f096f9"></a>
+bounded::Point&#160;</td><td class="memItemRight" valign="bottom"><b>m_sdd</b></td></tr>
+<tr class="separator:a424ec04ce74b55e2e2bdb9cdd9f096f9"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6698e1ab238a4a225e46ca2e434b1e68" id="r_a6698e1ab238a4a225e46ca2e434b1e68"><td class="memItemLeft" align="right" valign="top"><a id="a6698e1ab238a4a225e46ca2e434b1e68" name="a6698e1ab238a4a225e46ca2e434b1e68"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_centre_double</b> = true</td></tr>
+<tr class="separator:a6698e1ab238a4a225e46ca2e434b1e68"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Tets embedded with every one the same way round, and a centre that sees every boundary face from inside: a ray from it leaves the patch through one face, once. </p>
-</div><hr/>The documentation for this class was generated from the following files:<ul>
+</div><h2 class="groupheader">Member Function Documentation</h2>
+<a id="adad8049635b648cc7e1cb2a0f8f3bae0" name="adad8049635b648cc7e1cb2a0f8f3bae0"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adad8049635b648cc7e1cb2a0f8f3bae0">&#9670;&#160;</a></span>conditioning()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double wmtk::components::tracking::volume::StarPatch::conditioning </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The smallest volume, over the cube of its longest edge, of the patch's tets and of the cones from the centre over its faces, in doubles at P and <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a65d0228e65231e570ecdd4f379f5cb76" title="The centre, rounded, and exactly.">centre()</a>; 0 if one is not positive there. How well the patch's predicates and coordinates are conditioned in doubles. </p>
+
+</div>
+</div>
+<a id="a9498b196e529f68a3227187af54e21b6" name="a9498b196e529f68a3227187af54e21b6"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9498b196e529f68a3227187af54e21b6">&#9670;&#160;</a></span>exit()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html">StarPatch::Exit</a> wmtk::components::tracking::volume::StarPatch::exit </td>
+          <td>(</td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>x</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *&#160;</td>
+          <td class="paramname"><em>min</em> = <code>nullptr</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p><code>min</code> is the smallest of the exit point's coordinates before they are made non-negative: negative where doubles could not place the exit on a face. </p>
+
+</div>
+</div>
+<a id="a832d16f2d618b7849afff6f698519f0b" name="a832d16f2d618b7849afff6f698519f0b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a832d16f2d618b7849afff6f698519f0b">&#9670;&#160;</a></span>locate()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_located.html">StarPatch::Located</a> &gt; wmtk::components::tracking::volume::StarPatch::locate </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a59f316aa9407c513418993aca46151d4">QPoint</a> &amp;&#160;</td>
+          <td class="paramname"><em>y</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::optional&lt; size_t &gt;&#160;</td>
+          <td class="paramname"><em>hint</em> = <code>std::nullopt</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tet holding y exactly and its coordinates, exact and rounded once; <code>hint</code> is a tet to try first. Nothing if y is in none (it is out of the patch). </p>
+
+</div>
+</div>
+<a id="af241a3f505de41552f2f1f98de200e97" name="af241a3f505de41552f2f1f98de200e97"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af241a3f505de41552f2f1f98de200e97">&#9670;&#160;</a></span>locate_dd()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::optional&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &gt; &gt; wmtk::components::tracking::volume::StarPatch::locate_dd </td>
+          <td>(</td>
+          <td class="paramtype">const bounded::Point &amp;&#160;</td>
+          <td class="paramname"><em>y</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a0dadc7daab063604121bb3bd099777a5" title="The same, the coordinates exact.">locate_exact()</a> for y known to within its bounds: the tet holding y strictly inside, provably, and y's coordinates there. </p>
+
+</div>
+</div>
+<a id="aa92ed97722da93466d87ad21bd605223" name="aa92ed97722da93466d87ad21bd605223"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa92ed97722da93466d87ad21bd605223">&#9670;&#160;</a></span>make()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &gt; wmtk::components::tracking::volume::StarPatch::make </td>
+          <td>(</td>
+          <td class="paramtype">const Tets &amp;&#160;</td>
+          <td class="paramname"><em>T</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a9fa002726b7d9d1f42473bb5ecd924b0">Positions</a> &amp;&#160;</td>
+          <td class="paramname"><em>P</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const QPositions *&#160;</td>
+          <td class="paramname"><em>Q</em> = <code>nullptr</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">static</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Nothing if a tet is flat, or the tets are not all the same way round (exactly: at Q where given, the exact positions P rounds, else at P). With Q, every predicate of the patch is decided at Q, and its centre may be a point no double is. </p>
+
+</div>
+</div>
+<a id="aef72425c0812939e11438b77d68dcdf2" name="aef72425c0812939e11438b77d68dcdf2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aef72425c0812939e11438b77d68dcdf2">&#9670;&#160;</a></span>same_position()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::volume::StarPatch::same_position </td>
+          <td>(</td>
+          <td class="paramtype">Vid&#160;</td>
+          <td class="paramname"><em>v</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html">StarPatch</a> &amp;&#160;</td>
+          <td class="paramname"><em>o</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Whether vertex v is exactly where it is in <code>o</code>, and whether the centres are the same point: on the doubles where both are at them, else exactly. </p>
+
+</div>
+</div>
+<h2 class="groupheader">Member Data Documentation</h2>
+<a id="ababeea8913832d39cd68e7f3dcd8d0db" name="ababeea8913832d39cd68e7f3dcd8d0db"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ababeea8913832d39cd68e7f3dcd8d0db">&#9670;&#160;</a></span>m_off</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;double&gt; wmtk::components::tracking::volume::StarPatch::m_off</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Per vertex, how far its exact position is from its double at most, per coordinate (0 at its double; empty without exact positions). </p>
+
+</div>
+</div>
+<hr/>The documentation for this class was generated from the following files:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="volume__geometry_8hpp_source.html">volume_geometry.hpp</a></li>
 <li>components/tracking/wmtk/components/tracking/<b>volume_geometry.cpp</b></li>
 </ul>

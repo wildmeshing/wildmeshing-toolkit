@@ -74,6 +74,7 @@ $(function() {
 </div><!-- top -->
 <div class="header">
   <div class="summary">
+<a href="#pub-types">Public Types</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
 <a href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::components::tracking::VolumeMapOptions Struct Reference</div></div>
@@ -85,14 +86,53 @@ $(function() {
 
 <p><code>#include &lt;<a class="el" href="_volume_map_8hpp_source.html">VolumeMap.hpp</a>&gt;</code></p>
 <table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-types" name="pub-types"></a>
+Public Types</h2></td></tr>
+<tr class="memitem:a8ee5dc2a24175f428d9386c7514112e7" id="r_a8ee5dc2a24175f428d9386c7514112e7"><td class="memItemLeft" align="right" valign="top">enum class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a8ee5dc2a24175f428d9386c7514112e7">Atlas</a> { <b>never</b>
+, <b>fallback</b>
+, <b>first</b>
+ }</td></tr>
+<tr class="separator:a8ee5dc2a24175f428d9386c7514112e7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
+<tr class="memitem:a340ed586d19e72ffda492c5ca10e0c26" id="r_a340ed586d19e72ffda492c5ca10e0c26"><td class="memItemLeft" align="right" valign="top"><a id="a340ed586d19e72ffda492c5ca10e0c26" name="a340ed586d19e72ffda492c5ca10e0c26"></a>
+<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a8ee5dc2a24175f428d9386c7514112e7">Atlas</a>&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_atlas</b> = Atlas::never</td></tr>
+<tr class="separator:a340ed586d19e72ffda492c5ca10e0c26"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abd9b9a5261e2543f67a23b52250b9ed7" id="r_abd9b9a5261e2543f67a23b52250b9ed7"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#abd9b9a5261e2543f67a23b52250b9ed7">cache_bytes</a> = size_t(256) &lt;&lt; 20</td></tr>
 <tr class="separator:abd9b9a5261e2543f67a23b52250b9ed7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7c68bd460b598e7afc9c13a38b0faa62" id="r_a7c68bd460b598e7afc9c13a38b0faa62"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a7c68bd460b598e7afc9c13a38b0faa62">certify</a> = true</td></tr>
+<tr class="separator:a7c68bd460b598e7afc9c13a38b0faa62"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a070348d97250545314ea52e9170d8661" id="r_a070348d97250545314ea52e9170d8661"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a070348d97250545314ea52e9170d8661">source_accuracy</a> = 0x1p-50</td></tr>
+<tr class="separator:a070348d97250545314ea52e9170d8661"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>How a <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html" title="The map between the first and the last state of a tet mesh&#39;s volume, region by region,...">VolumeMap</a> keeps what it builds. </p>
-</div><h2 class="groupheader">Member Data Documentation</h2>
+</div><h2 class="groupheader">Member Enumeration Documentation</h2>
+<a id="a8ee5dc2a24175f428d9386c7514112e7" name="a8ee5dc2a24175f428d9386c7514112e7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8ee5dc2a24175f428d9386c7514112e7">&#9670;&#160;</a></span>Atlas</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">enum class <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a8ee5dc2a24175f428d9386c7514112e7">wmtk::components::tracking::VolumeMapOptions::Atlas</a></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">strong</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Where the exact collapse atlas (<a class="el" href="volume__atlas_8hpp_source.html">volume_atlas.hpp</a>) maps a side of a collapse of a tracked vertex: never; where the radial map on the side's real geometry cannot, in place of the fallback embeddings and the chord decomposition; or first, before the radial map. The atlas lays the flattened face out as the surface map's cell lays out the umbrella, so the tracked faces map as the surface map maps them, and it maps in exact rationals. A side it cannot map (no single cell over the side's umbrella, a chord at the survivor, no lift) goes the other ways. </p>
+
+</div>
+</div>
+<h2 class="groupheader">Member Data Documentation</h2>
 <a id="abd9b9a5261e2543f67a23b52250b9ed7" name="abd9b9a5261e2543f67a23b52250b9ed7"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#abd9b9a5261e2543f67a23b52250b9ed7">&#9670;&#160;</a></span>cache_bytes</h2>
 
@@ -105,6 +145,36 @@ Public Attributes</h2></td></tr>
       </table>
 </div><div class="memdoc">
 <p>The operations' maps are built when points first go through them, and kept, for the points of later calls, up to about this many bytes in all; past it, those used longest ago are dropped, to be built again if needed. 0 keeps none past the call that built it. </p>
+
+</div>
+</div>
+<a id="a7c68bd460b598e7afc9c13a38b0faa62" name="a7c68bd460b598e7afc9c13a38b0faa62"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7c68bd460b598e7afc9c13a38b0faa62">&#9670;&#160;</a></span>certify</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::VolumeMapOptions::certify = true</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Every mapped point is stored precisely enough to say which point it came from, and that is checked: the stored point (VolumePoint::position and tail) is mapped back and must return to the point it started as, to within <code>source_accuracy</code> of the diagonal of the operations' box; one that does not is stored with one more term, and checked again, until it does (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_stats.html#a72052b99a97282329ca66faa01011b54">VolumeMapStats::tailed</a>, uncertified). Mapping costs about twice as much. Off: a mapped point is stored as its doubles alone. </p>
+
+</div>
+</div>
+<a id="a070348d97250545314ea52e9170d8661" name="a070348d97250545314ea52e9170d8661"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a070348d97250545314ea52e9170d8661">&#9670;&#160;</a></span>source_accuracy</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double wmtk::components::tracking::VolumeMapOptions::source_accuracy = 0x1p-50</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>What certify checks, as a fraction of the diagonal. An accuracy: it decides how precisely points are stored, never where a point goes. </p>
 
 </div>
 </div>

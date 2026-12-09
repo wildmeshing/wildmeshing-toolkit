@@ -25,8 +25,12 @@ var searchData=
   ['envelope_5freference_22',['envelope_reference',['../structwmtk_1_1components_1_1simwild_1_1_input_data.html#a56221274547d849266955e5275230fea',1,'wmtk::components::simwild::InputData']]],
   ['eps2_23',['eps2',['../classwmtk_1_1_envelope.html#a6c242e84f2c28ecaae122147c31b4e47',1,'wmtk::Envelope']]],
   ['eps2_5fedge_24',['eps2_edge',['../classwmtk_1_1_envelope.html#ad98dac6e590cbeb35b394d4cf12fd44d',1,'wmtk::Envelope']]],
-  ['exact_5fenvelope_25',['exact_envelope',['../classwmtk_1_1_envelope.html#a3b819a394e4be36ecf52a900d8a79a9b',1,'wmtk::Envelope']]],
-  ['exact_5fenvelope_5f2d_26',['exact_envelope_2d',['../classwmtk_1_1_envelope.html#a424353c86fb2be23fea23f15d02c5aa3',1,'wmtk::Envelope']]],
-  ['exact_5fvol_27',['exact_vol',['../structwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral_1_1_stats.html#ad5408649dc1116c8ff8d6e6b6d20e60a',1,'wmtk::components::topological_offset::ExactBandIntegral::Stats']]],
-  ['exit_5fno_5ffolds_28',['exit_no_folds',['../structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#af6b06579e164d7960a0061e1c7597b3c',1,'wmtk::components::topological_offset::Parameters']]]
+  ['exact_25',['exact',['../structwmtk_1_1history_1_1_volume_edit.html#a98facbbf4c2bd811655c03fc622ad4ff',1,'wmtk::history::VolumeEdit::exact'],['../structwmtk_1_1history_1_1_volume_capture.html#aeb57dc0fa30bcd08f2f96e75df88e546',1,'wmtk::history::VolumeCapture::exact']]],
+  ['exact_5fenvelope_26',['exact_envelope',['../classwmtk_1_1_envelope.html#a3b819a394e4be36ecf52a900d8a79a9b',1,'wmtk::Envelope']]],
+  ['exact_5fenvelope_5f2d_27',['exact_envelope_2d',['../classwmtk_1_1_envelope.html#a424353c86fb2be23fea23f15d02c5aa3',1,'wmtk::Envelope']]],
+  ['exact_5finit_28',['exact_init',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1atlas_1_1_options.html#ae6844cd7b390d2c0bcdc1a5efeaa5bc5',1,'wmtk::components::tracking::volume::atlas::Options']]],
+  ['exact_5flocates_29',['exact_locates',['../structwmtk_1_1components_1_1tracking_1_1_volume_map_stats.html#a81b4e9e8ffd0e4e8181f3ae138cc13f4',1,'wmtk::components::tracking::VolumeMapStats']]],
+  ['exact_5fpairs_30',['exact_pairs',['../structwmtk_1_1components_1_1tracking_1_1_volume_map_stats.html#afbfd17af3dbfc317464d945cd8013e31',1,'wmtk::components::tracking::VolumeMapStats']]],
+  ['exact_5fvol_31',['exact_vol',['../structwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral_1_1_stats.html#ad5408649dc1116c8ff8d6e6b6d20e60a',1,'wmtk::components::topological_offset::ExactBandIntegral::Stats']]],
+  ['exit_5fno_5ffolds_32',['exit_no_folds',['../structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#af6b06579e164d7960a0061e1c7597b3c',1,'wmtk::components::topological_offset::Parameters']]]
 ];

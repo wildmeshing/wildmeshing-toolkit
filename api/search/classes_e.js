@@ -15,13 +15,14 @@ var searchData=
   ['optimizationiteration_12',['OptimizationIteration',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_optimization_iteration.html',1,'wmtk::components::prismatic_mesh']]],
   ['optimizationoptions_13',['OptimizationOptions',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_optimization_options.html',1,'wmtk::components::prismatic_mesh']]],
   ['optimizerparameters_14',['OptimizerParameters',['../structwmtk_1_1_optimizer_parameters.html',1,'wmtk']]],
-  ['optsplitcache_15',['OptSplitCache',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_opt_split_cache.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh']]],
-  ['optsplitcache2d_16',['OptSplitCache2d',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_opt_split_cache2d.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh']]],
-  ['orexpr_17',['OrExpr',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_or_expr.html',1,'wmtk::components::simwild::expression_parser']]],
-  ['orientationlink_18',['OrientationLink',['../structwmtk_1_1utils_1_1_orientation_link.html',1,'wmtk::utils']]],
-  ['orientationrepair_19',['OrientationRepair',['../structwmtk_1_1utils_1_1_orientation_repair.html',1,'wmtk::utils']]],
-  ['original_20',['Original',['../structwmtk_1_1components_1_1simwild_1_1tight__seal_1_1_pair_fill_1_1_original.html',1,'wmtk::components::simwild::tight_seal::PairFill']]],
-  ['outputcurvepoint_21',['OutputCurvePoint',['../structwmtk_1_1components_1_1tracking_1_1_output_curve_point.html',1,'wmtk::components::tracking']]],
-  ['outputpoint_22',['OutputPoint',['../structwmtk_1_1components_1_1tracking_1_1_output_point.html',1,'wmtk::components::tracking']]],
-  ['outside_23',['Outside',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1_outside.html',1,'wmtk::components::tracking::volume']]]
+  ['options_15',['Options',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1atlas_1_1_options.html',1,'wmtk::components::tracking::volume::atlas']]],
+  ['optsplitcache_16',['OptSplitCache',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_opt_split_cache.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh']]],
+  ['optsplitcache2d_17',['OptSplitCache2d',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_opt_split_cache2d.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh']]],
+  ['orexpr_18',['OrExpr',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_or_expr.html',1,'wmtk::components::simwild::expression_parser']]],
+  ['orientationlink_19',['OrientationLink',['../structwmtk_1_1utils_1_1_orientation_link.html',1,'wmtk::utils']]],
+  ['orientationrepair_20',['OrientationRepair',['../structwmtk_1_1utils_1_1_orientation_repair.html',1,'wmtk::utils']]],
+  ['original_21',['Original',['../structwmtk_1_1components_1_1simwild_1_1tight__seal_1_1_pair_fill_1_1_original.html',1,'wmtk::components::simwild::tight_seal::PairFill']]],
+  ['outputcurvepoint_22',['OutputCurvePoint',['../structwmtk_1_1components_1_1tracking_1_1_output_curve_point.html',1,'wmtk::components::tracking']]],
+  ['outputpoint_23',['OutputPoint',['../structwmtk_1_1components_1_1tracking_1_1_output_point.html',1,'wmtk::components::tracking']]],
+  ['outside_24',['Outside',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1_outside.html',1,'wmtk::components::tracking::volume']]]
 ];

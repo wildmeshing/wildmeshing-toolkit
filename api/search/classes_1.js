@@ -9,11 +9,14 @@ var searchData=
   ['ballcandidate_6',['BallCandidate',['../structwmtk_1_1components_1_1topological__offset_1_1_ball_candidate.html',1,'wmtk::components::topological_offset']]],
   ['bandvolumeenergy2d_7',['BandVolumeEnergy2D',['../classwmtk_1_1components_1_1topological__offset_1_1_band_volume_energy2_d.html',1,'wmtk::components::topological_offset']]],
   ['bandvolumeenergy3d_8',['BandVolumeEnergy3D',['../classwmtk_1_1components_1_1topological__offset_1_1_band_volume_energy3_d.html',1,'wmtk::components::topological_offset']]],
-  ['basicrecorder_9',['BasicRecorder',['../classwmtk_1_1history_1_1_basic_recorder.html',1,'wmtk::history']]],
-  ['basicreplay_10',['BasicReplay',['../classwmtk_1_1history_1_1_basic_replay.html',1,'wmtk::history']]],
-  ['boundaryenvelope_11',['BoundaryEnvelope',['../classwmtk_1_1_boundary_envelope.html',1,'wmtk']]],
-  ['boundaryflags_12',['boundaryflags',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_boundary_flags.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh::BoundaryFlags'],['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_boundary_flags.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh::BoundaryFlags']]],
-  ['boundarysurface_13',['BoundarySurface',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_boundary_surface.html',1,'wmtk::components::prismatic_mesh::quality']]],
-  ['boxtree_14',['BoxTree',['../classwmtk_1_1components_1_1shortest__edge__collapse_1_1_box_tree.html',1,'wmtk::components::shortest_edge_collapse']]],
-  ['bulk_15',['Bulk',['../classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html',1,'wmtk::components::prismatic_mesh::quality']]]
+  ['barysupporteq_9',['BarySupportEq',['../struct_piece_context_1_1_bary_support_eq.html',1,'PieceContext']]],
+  ['barysupporthash_10',['BarySupportHash',['../struct_piece_context_1_1_bary_support_hash.html',1,'PieceContext']]],
+  ['basicrecorder_11',['BasicRecorder',['../classwmtk_1_1history_1_1_basic_recorder.html',1,'wmtk::history']]],
+  ['basicreplay_12',['BasicReplay',['../classwmtk_1_1history_1_1_basic_replay.html',1,'wmtk::history']]],
+  ['boundaryenvelope_13',['BoundaryEnvelope',['../classwmtk_1_1_boundary_envelope.html',1,'wmtk']]],
+  ['boundaryflags_14',['boundaryflags',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_boundary_flags.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh::BoundaryFlags'],['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_boundary_flags.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh::BoundaryFlags']]],
+  ['boundarysurface_15',['BoundarySurface',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_boundary_surface.html',1,'wmtk::components::prismatic_mesh::quality']]],
+  ['bounded_16',['Bounded',['../structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html',1,'wmtk::components::tracking::bounded']]],
+  ['boxtree_17',['BoxTree',['../classwmtk_1_1components_1_1shortest__edge__collapse_1_1_box_tree.html',1,'wmtk::components::shortest_edge_collapse']]],
+  ['bulk_18',['Bulk',['../classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html',1,'wmtk::components::prismatic_mesh::quality']]]
 ];

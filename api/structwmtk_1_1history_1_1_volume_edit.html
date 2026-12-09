@@ -103,6 +103,16 @@ std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="
 Eigen::Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>low</b> (size_t v) const</td></tr>
 <tr class="memdesc:a8f9bc471ce8a9365c0fe3a3a4d1f683a"><td class="mdescLeft">&#160;</td><td class="mdescRight">The low part of local vertex v's position before (zero if none). <br /></td></tr>
 <tr class="separator:a8f9bc471ce8a9365c0fe3a3a4d1f683a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac4896525bcacb5927631bcaf9d894f64" id="r_ac4896525bcacb5927631bcaf9d894f64"><td class="memItemLeft" align="right" valign="top"><a id="ac4896525bcacb5927631bcaf9d894f64" name="ac4896525bcacb5927631bcaf9d894f64"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_exact</b> () const</td></tr>
+<tr class="separator:ac4896525bcacb5927631bcaf9d894f64"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a208026ab39ea0e32fffd9da38fad33f8" id="r_a208026ab39ea0e32fffd9da38fad33f8"><td class="memItemLeft" align="right" valign="top"><a id="a208026ab39ea0e32fffd9da38fad33f8" name="a208026ab39ea0e32fffd9da38fad33f8"></a>
+std::vector&lt; <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>exact_positions</b> () const</td></tr>
+<tr class="memdesc:a208026ab39ea0e32fffd9da38fad33f8"><td class="mdescLeft">&#160;</td><td class="mdescRight">Every vertex's position, exactly, before and after the operation. <br /></td></tr>
+<tr class="separator:a208026ab39ea0e32fffd9da38fad33f8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aabbbdf0d2237b30f48e82e73bd085c15" id="r_aabbbdf0d2237b30f48e82e73bd085c15"><td class="memItemLeft" align="right" valign="top"><a id="aabbbdf0d2237b30f48e82e73bd085c15" name="aabbbdf0d2237b30f48e82e73bd085c15"></a>
+std::vector&lt; <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>exact_positions_after</b> () const</td></tr>
+<tr class="separator:aabbbdf0d2237b30f48e82e73bd085c15"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
@@ -153,11 +163,32 @@ std::vector&lt; uint32_t &gt;&#160;</td><td class="memItemRight" valign="bottom"
 std::vector&lt; uint32_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>op_vertices</b></td></tr>
 <tr class="memdesc:a08ed4b3ceace89a95bf415d9f56c567b"><td class="mdescLeft">&#160;</td><td class="mdescRight">collapse: {removed, kept}; smooth: {the vertex}; swaps: none. <br /></td></tr>
 <tr class="separator:a08ed4b3ceace89a95bf415d9f56c567b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a98facbbf4c2bd811655c03fc622ad4ff" id="r_a98facbbf4c2bd811655c03fc622ad4ff"><td class="memItemLeft" align="right" valign="top">std::map&lt; uint32_t, <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1history_1_1_volume_edit.html#a98facbbf4c2bd811655c03fc622ad4ff">exact</a></td></tr>
+<tr class="separator:a98facbbf4c2bd811655c03fc622ad4ff"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad03972247a555b334cb1e732ef4dd8aa" id="r_ad03972247a555b334cb1e732ef4dd8aa"><td class="memItemLeft" align="right" valign="top"><a id="ad03972247a555b334cb1e732ef4dd8aa" name="ad03972247a555b334cb1e732ef4dd8aa"></a>
+std::map&lt; uint32_t, <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>moved_exact</b></td></tr>
+<tr class="memdesc:ad03972247a555b334cb1e732ef4dd8aa"><td class="mdescLeft">&#160;</td><td class="mdescRight">Where moved vertices moved to, exactly, where that is not a double. <br /></td></tr>
+<tr class="separator:ad03972247a555b334cb1e732ef4dd8aa"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>One operation that changed the tracked surface of a tet mesh, as the tets around it saw it: the tets before and after, their regions, and where their vertices were. </p>
 <p>Vertices are local to the edit, numbered from 0: a volume map follows points in space, so no vertex identity is needed from one edit to the next. The edit links to the surface history by the range of its edits the operation made, and by the surface vertex of each local vertex, so the tracked faces among the tets, and the surface map's local map of the operation, can be found there. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a98facbbf4c2bd811655c03fc622ad4ff" name="a98facbbf4c2bd811655c03fc622ad4ff"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a98facbbf4c2bd811655c03fc622ad4ff">&#9670;&#160;</a></span>exact</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::map&lt;uint32_t, <a class="el" href="namespacewmtk_1_1history.html#a0cabf8da77d588f5ab79e9d61e243669">ExactPoint</a>&gt; wmtk::history::VolumeEdit::exact</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Exact positions, by local vertex, where a vertex's position is not a double: an application's vertex not rounded yet (tetwild's and simwild's after the insertion), whose <code>positions</code> entry is then its rounding. Its tets are positive at these positions, and may be flat or turned over at the roundings. Version 4 of the file (as rationals, or as low parts); version 3 has low parts only, version 2 neither. </p>
+
+</div>
+</div>
 <a id="ab3e40f837abed6829239bd58ead3b02a" name="ab3e40f837abed6829239bd58ead3b02a"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ab3e40f837abed6829239bd58ead3b02a">&#9670;&#160;</a></span>moved</h2>
 
@@ -184,7 +215,7 @@ std::vector&lt; uint32_t &gt;&#160;</td><td class="memItemRight" valign="bottom"
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The low parts of <code>positions</code> (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">VertexMove::lo</a>): a position is positions[v] + positions_lo[v] in double-double, the exact position of a vertex not rounded yet to 106 bits. Empty when all zero. </p>
+<p>The low parts of <code>positions</code> (<a class="el" href="structwmtk_1_1history_1_1_vertex_move.html#ad8101d35fd5d9f63a4f378713b9d04d3">VertexMove::lo</a>): a position is positions[v] + positions_lo[v] in double-double, the exact position of a vertex not rounded yet to 106 bits. Empty when all zero. Loading sets them from <code>exact</code> (rounded to 106 bits); an edit put together in memory may give low parts alone, which then count as exact positions. </p>
 
 </div>
 </div>

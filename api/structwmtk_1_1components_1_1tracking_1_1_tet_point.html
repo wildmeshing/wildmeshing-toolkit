@@ -90,14 +90,45 @@ uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>tet</b> = kNoId</
 <tr class="memitem:abcb6c2901097ed5120dec3c11a97181d" id="r_abcb6c2901097ed5120dec3c11a97181d"><td class="memItemLeft" align="right" valign="top"><a id="abcb6c2901097ed5120dec3c11a97181d" name="abcb6c2901097ed5120dec3c11a97181d"></a>
 Eigen::Vector4d&#160;</td><td class="memItemRight" valign="bottom"><b>bary</b> = Eigen::Vector4d::Constant(0.25)</td></tr>
 <tr class="separator:abcb6c2901097ed5120dec3c11a97181d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a42bd3a7072e9d685206e06c3bc247fef" id="r_a42bd3a7072e9d685206e06c3bc247fef"><td class="memItemLeft" align="right" valign="top"><a id="a42bd3a7072e9d685206e06c3bc247fef" name="a42bd3a7072e9d685206e06c3bc247fef"></a>
-Eigen::Vector4d&#160;</td><td class="memItemRight" valign="bottom"><b>lo</b> = Eigen::Vector4d::Zero()</td></tr>
-<tr class="memdesc:a42bd3a7072e9d685206e06c3bc247fef"><td class="mdescLeft">&#160;</td><td class="mdescRight">The low part of bary: the coordinate is bary + lo in double-double. <br /></td></tr>
+<tr class="memitem:a42bd3a7072e9d685206e06c3bc247fef" id="r_a42bd3a7072e9d685206e06c3bc247fef"><td class="memItemLeft" align="right" valign="top">Eigen::Vector4d&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet_point.html#a42bd3a7072e9d685206e06c3bc247fef">lo</a> = Eigen::Vector4d::Zero()</td></tr>
 <tr class="separator:a42bd3a7072e9d685206e06c3bc247fef"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0f3544c5bc6bd1e55170a626e524ba5d" id="r_a0f3544c5bc6bd1e55170a626e524ba5d"><td class="memItemLeft" align="right" valign="top">std::vector&lt; Eigen::Vector4d &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet_point.html#a0f3544c5bc6bd1e55170a626e524ba5d">tail</a></td></tr>
+<tr class="separator:a0f3544c5bc6bd1e55170a626e524ba5d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A point of a tet mesh file: one of its tets &ndash; the rows io::read_mesh gives (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_tet_mesh_data.html">TetMeshData</a>) &ndash; and barycentric coordinates with respect to its corners in file order. </p>
-</div><hr/>The documentation for this struct was generated from the following file:<ul>
+</div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a42bd3a7072e9d685206e06c3bc247fef" name="a42bd3a7072e9d685206e06c3bc247fef"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a42bd3a7072e9d685206e06c3bc247fef">&#9670;&#160;</a></span>lo</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">Eigen::Vector4d wmtk::components::tracking::TetPoint::lo = Eigen::Vector4d::Zero()</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The low part of bary: the coordinate is bary + lo in double-double. A point given with a low part and no <code>tail</code> starts from bary + lo; a mapped point with terms gets the first as its low part. </p>
+
+</div>
+</div>
+<a id="a0f3544c5bc6bd1e55170a626e524ba5d" name="a0f3544c5bc6bd1e55170a626e524ba5d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0f3544c5bc6bd1e55170a626e524ba5d">&#9670;&#160;</a></span>tail</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;Eigen::Vector4d&gt; wmtk::components::tracking::TetPoint::tail</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Further terms of the coordinates, past the doubles of <code>bary</code> (as <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_point.html#af2ef9ca793b51f27732006c659cbabf4">SurfacePoint::lo</a>, and <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html#a1dbdced13a5171311661a93aa090e75a">VolumePoint::tail</a> for positions): coordinate k is bary[k] + sum of tail[i][k], exactly. Empty for most points; a mapped point gets as many as its <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html">VolumePoint</a> did (where doubles cannot say which point it came from), and a point given with terms starts from that point. </p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="tracking_8hpp_source.html">tracking.hpp</a></li>
 </ul>
 </div><!-- contents -->
