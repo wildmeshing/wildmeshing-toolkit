@@ -6,6 +6,7 @@
 
 #include <Eigen/Core>
 
+#include <array>
 #include <limits>
 #include <map>
 #include <memory>
@@ -26,11 +27,95 @@ struct VolumePoint
     static constexpr uint32_t kAnyRegion = uint32_t(-1);
     Eigen::Vector3d position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
     uint32_t region = kAnyRegion;
-    /// The low part of the position: it is position + lo in double-double, as the map carries
-    /// a point between operations whose positions have low parts (history::VolumeEdit::
-    /// positions_lo). Zero for a point given as doubles. Last, so {position, region} still
-    /// initialises a point.
+    /// The low part of the position: the point is position + lo in double-double (106 bits).
+    /// A point given with a low part and no `tail` starts from position + lo; a mapped point
+    /// gets the sum of its tail, rounded, so position + lo is it to 106 bits even where the
+    /// tail holds more. Zero for a point given as doubles. After region, so {position, region}
+    /// still initialises a point.
     Eigen::Vector3d lo = Eigen::Vector3d::Zero();
+    /// Further terms of the position, past its doubles: the point is position + sum of tail,
+    /// exactly -- a floating-point expansion, each term below the last place of the one before.
+    /// Empty for most points. A mapped point gets terms where doubles cannot say which point it
+    /// came from to VolumeMapOptions::source_accuracy (a point in a tet thinner than a unit in
+    /// the last place of its coordinates); `position` alone is still the point to within a
+    /// unit in the last place. A map given a point with terms starts from that point.
+    std::vector<Eigen::Vector3d> tail;
+};
+
+/// Surfaces in a tet mesh's volume -- planes, sheets meeting along curves, the boundaries of
+/// organs or materials -- as triangles, each of a sheet, its vertices shared where the
+/// triangles meet. A triangle's region is the region it lies in (VolumePoint::region), or
+/// kAnyRegion: those of the tets it is in, found as it goes. Vertices may carry further terms
+/// (VolumePoint::tail); their regions are not used.
+struct VolumeSurfaceMesh
+{
+    struct Triangle
+    {
+        std::array<uint32_t, 3> v = {{0, 0, 0}};
+        uint32_t sheet = 0;
+        uint32_t region = VolumePoint::kAnyRegion;
+    };
+    std::vector<VolumePoint> vertices;
+    std::vector<Triangle> triangles;
+};
+
+/// What mapping surfaces found.
+struct VolumeSurfaceStats
+{
+    size_t vertices_in = 0, triangles_in = 0, vertices_out = 0, triangles_out = 0;
+    /// Convex polygons before the output's triangulation, and those with more than three corners.
+    size_t polygons_out = 0, polygons_out_large = 0;
+    /// Operations whose tets a polygon met, and polygon pieces mapped through them.
+    size_t ops_touched = 0, pieces_mapped = 0;
+    /// Operations whose map has no polygon map (failed to build), whose polygons were left where
+    /// they were; and vertices two pieces of one operation placed apart (none, for a map that is
+    /// one function).
+    size_t ops_failed = 0, inconsistent_vertices = 0;
+    /// Operations a polygon met whose tets are flat or turned over at the positions the history
+    /// stores -- roundings of the application's: doubles in a file of version 2, double-doubles
+    /// in one of version 3 -- left out: the polygons go through them unmapped.
+    size_t skipped_flat_ops = 0;
+    /// Vertices put into an edge of a polygon that did not have them (a neighbour's cut), so no
+    /// polygon has a corner inside another's edge; and the grid cells searched for the vertices
+    /// that may be inside the edges, over all operations (a cost: about the length of the edges
+    /// in the operations' box, over the grid's cell).
+    size_t inserted_on_edges = 0, edge_cells = 0;
+    /// Output vertices stored with further terms.
+    size_t tailed = 0;
+    /// Output vertices checked to map back to where their exact points map, to the map's
+    /// source_accuracy (VolumeMapOptions::certify; stage 0): every vertex its terms do not hold
+    /// exactly; those of them the double-double bounds could not decide, checked exactly; and
+    /// the exact checks done again for vertices given more terms since (by stage 1 or 2).
+    size_t stage0_checked = 0, stage0_exact = 0, stage0_rechecked = 0;
+    /// Output triangles with zero area (or repeated corners) in doubles alone (without their
+    /// expansion tails), and output vertices sharing identical double coordinates with an earlier
+    /// vertex (separated only by their tails). Both are 0 in the certified exact geometry
+    /// (position + tail).
+    size_t degenerate_in_doubles = 0, duplicate_vertices_in_doubles = 0;
+    /// Give-up / fallback counters (all 0 in a clean run):
+    /// - stage0_unresolved: vertices that did not map back to source_accuracy with the most
+    ///   terms allowed (8), or whose map gave no image to compare;
+    /// - emission_stage1_unresolved: vertices/triangles still unresolved when stage 1A/1B hit
+    ///   its pass cap;
+    /// - emission_stage2_unresolved: vertices still unresolved when stage 2 hit its pass cap;
+    /// - weld_dropped_triangles: triangles dropped by the final subnormal-distance vertex weld;
+    /// - triangulate_degenerate: polygons skipped (zero exact normal) or trailing triangles
+    ///   dropped in triangulate_convex;
+    /// - triangulate_fan_fallback: polygons where ear-clipping fell back to a fan.
+    size_t stage0_unresolved = 0;
+    size_t emission_stage1_unresolved = 0, emission_stage2_unresolved = 0;
+    size_t weld_dropped_triangles = 0;
+    size_t triangulate_degenerate = 0, triangulate_fan_fallback = 0;
+    double seconds = 0;
+
+    /// Total count of non-ideal / give-up events (nonzero triggers a warning, or throws in
+    /// strict mode).
+    size_t warnings() const
+    {
+        return ops_failed + skipped_flat_ops + inconsistent_vertices + stage0_unresolved +
+               emission_stage1_unresolved + emission_stage2_unresolved + weld_dropped_triangles +
+               triangulate_degenerate + triangulate_fan_fallback;
+    }
 };
 
 /// What building and using a volume map found.
@@ -45,8 +130,21 @@ struct VolumeMapStats
     std::map<std::string, size_t> failures;
     /// Patch pairs mapped on their real geometry, and on a fallback embedding.
     size_t real_pairs = 0, fallback_pairs = 0;
+    /// Pairs evaluated exactly: a patch off the doubles, a centre no double is, or a tet or cone
+    /// too thin for doubles (RadialPair::doubles).
+    size_t exact_pairs = 0;
+    /// Pairs on real geometry with no common centre: not the identity on the fixed faces' cones.
+    size_t two_centres = 0;
     /// Collapses mapped through the decomposition that splits chords.
     size_t decompositions = 0;
+    /// Sides of collapses mapped by the exact atlas (VolumeMapOptions::collapse_atlas), and
+    /// sides it was tried on and could not map (they go the other ways).
+    size_t atlas_pairs = 0, atlas_refused = 0;
+    std::map<std::string, size_t> atlas_refusals;
+    /// The largest distance, over the size of the operation, between where an atlas pair and
+    /// the surface map's cell take a point of a tracked face (both map it the same way, up to
+    /// the cell's rounding): checked on a few points of each face when the pair is built.
+    double atlas_cap_deviation = 0;
     /// Operations whose map is a bijection of the volume that does not keep the tracked surface:
     /// a face the surface map's cells map lies inside a patch, not on its boundary -- at the
     /// boundary of an open sheet, where both sides of the surface are one side of the patch, or
@@ -63,6 +161,16 @@ struct VolumeMapStats
     /// does -- through a map that does not keep the surface, the point is in that region from
     /// then on; points whose op map failed.
     size_t region_changed = 0, through_failed = 0;
+    /// Points stored with further terms (VolumePoint::tail) so they map back to where they
+    /// came from (VolumeMapOptions::certify), the most terms one took, and points that still
+    /// did not come back to source_accuracy with the most terms allowed.
+    size_t tailed = 0, most_terms = 0, uncertified = 0;
+    /// Steps of points carried past doubles (an operation's map applied to one point): taken
+    /// in double-doubles, where their bounds decide every sign, and exactly (GMP rationals).
+    size_t dd_steps = 0, exact_steps = 0;
+    /// Points carried as doubles located in an operation's tets only exactly: neither the
+    /// doubles' bound nor the double-doubles' could tell which tet holds them.
+    size_t exact_locates = 0;
     /// The operations' maps kept for later calls (VolumeMapOptions::cache_bytes), and about the
     /// bytes they take, now.
     size_t kept = 0, kept_bytes = 0;
@@ -71,10 +179,29 @@ struct VolumeMapStats
 /// How a VolumeMap keeps what it builds.
 struct VolumeMapOptions
 {
+    /// Where the exact collapse atlas (volume_atlas.hpp) maps a side of a collapse of a tracked
+    /// vertex: never; where the radial map on the side's real geometry cannot, in place of the
+    /// fallback embeddings and the chord decomposition; or first, before the radial map. The
+    /// atlas lays the flattened face out as the surface map's cell lays out the umbrella, so the
+    /// tracked faces map as the surface map maps them, and it maps in exact rationals. A side it
+    /// cannot map (no single cell over the side's umbrella, a chord at the survivor, no lift)
+    /// goes the other ways.
+    enum class Atlas { never, fallback, first };
+    Atlas collapse_atlas = Atlas::never;
     /// The operations' maps are built when points first go through them, and kept, for the
     /// points of later calls, up to about this many bytes in all; past it, those used longest
     /// ago are dropped, to be built again if needed. 0 keeps none past the call that built it.
     size_t cache_bytes = size_t(256) << 20;
+    /// Every mapped point is stored precisely enough to say which point it came from, and that
+    /// is checked: the stored point (VolumePoint::position and tail) is mapped back and must
+    /// return to the point it started as, to within `source_accuracy` of the diagonal of the
+    /// operations' box; one that does not is stored with one more term, and checked again,
+    /// until it does (VolumeMapStats::tailed, uncertified). Mapping costs about twice as much.
+    /// Off: a mapped point is stored as its doubles alone.
+    bool certify = true;
+    /// What certify checks, as a fraction of the diagonal. An accuracy: it decides how
+    /// precisely points are stored, never where a point goes.
+    double source_accuracy = 0x1p-50;
 };
 
 /**
@@ -111,6 +238,39 @@ public:
     /// Points of the last state, mapped onto the first.
     std::vector<VolumePoint> to_input(std::vector<VolumePoint> points) const;
 
+    /// Surfaces of the first state mapped onto the last, exactly: each operation's map is
+    /// piecewise affine -- on its tets, the cones from a radial pair's centre over its faces
+    /// and over the pieces of the surface map's cells on a face it maps by them, an atlas pair's
+    /// pieces, a split's pieces, its tets after -- and the surfaces are cut, as convex planar
+    /// polygons, into those pieces in exact arithmetic and mapped by mapping their corners with
+    /// the exact point map. So every point of the output is the image of the point it came from,
+    /// as to_output() takes it to rounding; pieces sharing an edge share its vertices (a vertex
+    /// one cuts into a shared edge goes into every polygon on it); ties -- a polygon in a cutting
+    /// plane -- go one way for all planes. A vertex an operation moved is rounded in its tet's
+    /// barycentric coordinates to dyadic precision (20 limbs), never in space, so it stays on the
+    /// faces it is on. Polygons with more than three corners are triangulated at the end by exact
+    /// ear-clipping on their corners alone (no Steiner vertices). Output vertices are emitted as
+    /// certified floating-point expansions (`position` + `tail`); doubles alone (`position`) may
+    /// have zero-area triangles or coincident vertices where slivers are thinner than 1 ULP
+    /// (`VolumeSurfaceStats::degenerate_in_doubles`, `duplicate_vertices_in_doubles`). An
+    /// operation whose map failed to build leaves its polygons where they are
+    /// (`VolumeSurfaceStats::ops_failed`), and so does one whose tets are flat or turned over at
+    /// the positions an older history stores (`skipped_flat_ops`). Any non-zero warning counter
+    /// logs a warning, and throws `std::runtime_error` when `strict` is true. `num_threads`: the
+    /// tasks the checks of the output vertices' further terms run on (0 or 1: the calling thread
+    /// alone); the output is the same for any number.
+    VolumeSurfaceMesh surfaces_to_output(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        bool strict = false,
+        int num_threads = 0) const;
+    /// Surfaces of the last state mapped onto the first, the same way.
+    VolumeSurfaceMesh surfaces_to_input(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        bool strict = false,
+        int num_threads = 0) const;
+
     const history::VolumeHistory& history() const { return m_volume; }
     /// The region of a tag set, if the history has it.
     std::optional<uint32_t> region_of(std::vector<int64_t> tags) const;
@@ -127,12 +287,49 @@ public:
     /// side", a decomposition's steps, ...); none if it cannot be built. For tests and reports.
     std::vector<std::string> op_kinds(size_t k) const;
 
+    /// For diagnosis: operation k's map alone, on `samples` random points of the tets its pairs
+    /// change. Per point: the kinds of the pairs that mapped it, joined by '+', whether one of
+    /// them is on a fallback embedding, the map's conformal distortion and Jacobian determinant
+    /// there (central differences), and how far mapping the image back lands from the point,
+    /// over the operation's size. Points whose differences leave the operation's tets are left
+    /// out. Empty if the operation has no map.
+    struct ProbePoint
+    {
+        std::string kinds;
+        bool fallback = false;
+        double conformal = 0, det = 0, roundtrip = 0;
+    };
+    std::vector<ProbePoint> probe(size_t k, size_t samples, unsigned seed) const;
+    /// For diagnosis: point x through operation k alone, there and back, step by step.
+    std::string trace(size_t k, const Eigen::Vector3d& x) const;
+
     /// One operation's map, and its tracked faces before and after (in VolumeMap.cpp).
     struct OpMap;
     struct Faces;
 
 private:
     std::vector<VolumePoint> map(std::vector<VolumePoint> points, bool forward) const;
+    VolumeSurfaceMesh map_surfaces(
+        const VolumeSurfaceMesh& s,
+        bool forward,
+        VolumeSurfaceStats* stats,
+        bool strict,
+        int num_threads) const;
+    /// One pass of map(): the points mapped, and each moved point's place exactly (nothing for
+    /// one no operation moved), which map() then stores (and certifies). `count`: whether its
+    /// points' stats are added to the map's (not for certify's checks). `terms`: per point,
+    /// the doubles it is carried at through the operations (0: doubles, the default; k: exact
+    /// coordinates through each pair, rounded to k doubles), else 1 + its tail's size if it
+    /// has one. `failed`: if given, per point, whether an operation's map failed for it (the
+    /// stats' through_failed), the point left where it was for that operation.
+    std::vector<VolumePoint> map_once(
+        std::vector<VolumePoint> points,
+        bool forward,
+        std::vector<std::optional<history::ExactPoint>>& exact,
+        bool count = true,
+        const std::vector<size_t>* terms = nullptr,
+        const std::vector<history::ExactPoint>* init_exact = nullptr,
+        std::vector<char>* failed = nullptr) const;
     /// Operation k's map, from the cache or built; nothing if it cannot be built. The stats
     /// count each operation once, however often it is built.
     std::shared_ptr<const OpMap> op(size_t k) const;

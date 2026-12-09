@@ -846,6 +846,36 @@ class Volume(unittest.TestCase):
             np.testing.assert_array_equal(a, b)
         self.assertEqual(none.stats["kept"], 0)
 
+    def test_certify_off(self):
+        # certify=False maps each point once, as given, and does not map it back: the same
+        # points, to within the accuracy certify checks, and none stored with a further term. A
+        # source_accuracy finer than doubles hold has certify store points with one (their low
+        # parts), which shows both options reach the map.
+        _, _, x = tet_points(self.rng, self.tets["history_input"], 1000)
+        diagonal = np.linalg.norm(x.max(axis=0) - x.min(axis=0))
+        fine = 2.0**-60
+        on = wm.VolumeTracking(self.surface, self.volume, source_accuracy=fine)
+        off = wm.VolumeTracking(self.surface, self.volume, certify=False, source_accuracy=fine)
+        xyz_on, region_on, lo_on = on.map_positions(x, with_lo=True)
+        xyz_off, region_off, lo_off = off.map_positions(x, with_lo=True)
+        np.testing.assert_array_equal(region_off, region_on)
+        np.testing.assert_allclose(xyz_off, xyz_on + lo_on, rtol=0, atol=2.0**-50 * diagonal)
+        self.assertGreater(on.stats["tailed"], 0)
+        self.assertTrue((lo_on != 0).any())
+        self.assertEqual(off.stats["tailed"], 0)
+        self.assertEqual(off.stats["uncertified"], 0)
+        np.testing.assert_array_equal(lo_off, 0)
+        # Back: with the further terms to about source_accuracy, below what doubles round to;
+        # without them to a rounding.
+        back, _, back_lo = on.map_positions(xyz_on, direction="to_input", regions=region_on,
+                                            xyz_lo=lo_on, with_lo=True)
+        np.testing.assert_allclose(back + back_lo, x, rtol=0, atol=2.0**-56 * diagonal)
+        back, _ = off.map_positions(xyz_off, direction="to_input", regions=region_off)
+        np.testing.assert_allclose(back, x, rtol=0, atol=1e-12)
+        for bad in [0.0, -1.0, np.nan, np.inf]:
+            with self.assertRaisesRegex(ValueError, "source_accuracy"):
+                wm.VolumeTracking(self.surface, self.volume, source_accuracy=bad)
+
     def test_load_files_as_bytes(self):
         # The file route's files load to the map the bytes and meshes of the same files build.
         with tempfile.TemporaryDirectory(prefix="wmtk_python_volume_files_") as d:
@@ -969,6 +999,124 @@ class Volume(unittest.TestCase):
             tracking({**options, "volume_history": "v.wmtkvol"}, {})
         with self.assertRaisesRegex(RuntimeError, "VolumeTracking"):
             tracking({**options, "operation": "map_volume"}, {})
+
+    def test_volume_surfaces_round_trip(self):
+        # A conforming cross of two planes mapped through tetwild's volume and back, with
+        # sheets, regions, exact expansion tails and stats; works without the tet meshes too.
+        t = wm.VolumeTracking(self.surface, self.volume)
+        V_in = np.array([
+            # Plane 0: z = 0.05 on [-0.6, 0.6]^2, split along x = 0.1
+            [-0.6, -0.6, 0.05], [0.1, -0.6, 0.05], [0.6, -0.6, 0.05],
+            [-0.6,  0.6, 0.05], [0.1,  0.6, 0.05], [0.6,  0.6, 0.05],
+            # Plane 1: x = 0.1 on [-0.6, 0.6]^2, sharing seam vertices 1 and 4
+            [0.1, -0.6, -0.6], [0.1, 0.6, -0.6],
+            [0.1, -0.6,  0.6], [0.1, 0.6,  0.6],
+        ], dtype=np.float64)
+        F_in = np.array([
+            [0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4],  # sheet 0 (z = 0.05)
+            [6, 1, 4], [6, 4, 7], [1, 8, 9], [1, 9, 4],  # sheet 1 (x = 0.1)
+        ], dtype=np.int64)
+        sheets_in = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
+        V_out, F_out, sheets_out, regions_out, tail_out, st = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True, strict=True)
+        self.assertEqual(V_out.dtype, np.float64)
+        self.assertEqual(F_out.dtype, np.int64)
+        self.assertEqual(sheets_out.dtype, np.int64)
+        self.assertEqual(regions_out.dtype, np.int64)
+        self.assertEqual(tail_out.ndim, 3)
+        self.assertEqual(tail_out.shape[0], len(V_out))
+        self.assertEqual(tail_out.shape[2], 3)
+        self.assertEqual(st["ops_failed"], 0)
+        self.assertEqual(st["skipped_flat_ops"], 0)
+        self.assertEqual(st["inconsistent_vertices"], 0)
+        self.assertEqual(st["stage0_unresolved"], 0)
+        self.assertLessEqual(st["stage0_exact"], st["stage0_checked"])
+        self.assertEqual(st["emission_stage1_unresolved"], 0)
+        self.assertEqual(st["emission_stage2_unresolved"], 0)
+        self.assertEqual(st["weld_dropped_triangles"], 0)
+        self.assertEqual(st["triangulate_degenerate"], 0)
+        self.assertEqual(st["triangulate_fan_fallback"], 0)
+        self.assertIn("degenerate_in_doubles", st)
+        self.assertIn("duplicate_vertices_in_doubles", st)
+        self.assertGreater(st["ops_touched"], 0)
+        self.assertGreater(len(F_out), len(F_in))
+        self.assertEqual(set(sheets_out.tolist()), {0, 1})
+        # The checks of the further terms on several threads: the same output, term for term.
+        V_par, F_par, S_par, R_par, tail_par = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, num_threads=4)
+        np.testing.assert_array_equal(V_par, V_out)
+        np.testing.assert_array_equal(F_par, F_out)
+        np.testing.assert_array_equal(S_par, sheets_out)
+        np.testing.assert_array_equal(R_par, regions_out)
+        np.testing.assert_array_equal(tail_par, tail_out)
+        with self.assertRaisesRegex(ValueError, "num_threads"):
+            t.surfaces_to_output(V_in, F_in, num_threads=-1)
+        # Plain 4-tuple return without optional outputs agrees identically.
+        V_plain, F_plain, S_plain, R_plain = t.surfaces_to_output(V_in, F_in, sheets=sheets_in)
+        np.testing.assert_array_equal(V_plain, V_out)
+        np.testing.assert_array_equal(F_plain, F_out)
+        np.testing.assert_array_equal(S_plain, sheets_out)
+        np.testing.assert_array_equal(R_plain, regions_out)
+        # Round-trip back to input planes using exact expansion tails.
+        V_back, F_back, sheets_back, regions_back, sb = t.surfaces_to_input(
+            V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out,
+            stats=True, strict=True)
+        self.assertEqual(sb["ops_failed"], 0)
+        self.assertEqual(sb["inconsistent_vertices"], 0)
+        self.assertEqual(set(sheets_back.tolist()), {0, 1})
+        v0 = np.unique(F_back[sheets_back == 0])
+        v1 = np.unique(F_back[sheets_back == 1])
+        self.assertLess(np.abs(V_back[v0, 2] - 0.05).max(), 1e-13)
+        self.assertLess(np.abs(V_back[v1, 0] - 0.1).max(), 1e-13)
+        # 2D V_tail (n, 3) also accepted.
+        tail_2d = tail_out[:, 0, :] if tail_out.shape[1] > 0 else np.zeros_like(V_out)
+        V_b2, _, _, _ = t.surfaces_to_input(V_out, F_out, sheets=sheets_out, V_tail=tail_2d)
+        self.assertEqual(V_b2.shape[1], 3)
+        # Huge triangle & far 1e300 vertex stay bounded in time and memory.
+        V_far = np.array([
+            [-20.0, -20.0, 10.0], [20.0, -10.0, 12.0], [0.0, 20.0, 15.0],
+            [1e300, -1e300, 1e300],
+        ], dtype=np.float64)
+        F_far = np.array([[0, 1, 2], [0, 1, 3]], dtype=np.int64)
+        _, F_far_out, _, _, st_far = t.surfaces_to_output(V_far, F_far, stats=True, strict=True)
+        self.assertEqual(st_far["ops_touched"], 0)
+        self.assertEqual(len(F_far_out), 2)
+        # Validation checks (including non-finite inputs: must raise ValueError, never SIGFPE).
+        with self.assertRaisesRegex(ValueError, "finite"):
+            V_nan = V_in.copy()
+            V_nan[0, 0] = np.nan
+            t.surfaces_to_output(V_nan, F_in)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            V_inf = np.vstack([V_in, [[np.inf, 0.0, 0.0]]])  # unused non-finite vertex
+            t.surfaces_to_output(V_inf, F_in)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t_nan = np.zeros_like(V_in)
+            t_nan[0, 1] = np.nan
+            t.surfaces_to_output(V_in, F_in, V_tail=t_nan)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t_inf3 = np.zeros((len(V_in), 2, 3), dtype=np.float64)
+            t_inf3[0, 1, 2] = -np.inf
+            t.surfaces_to_output(V_in, F_in, V_tail=t_inf3)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t.map_positions(np.zeros((2, 3)), xyz_lo=np.array([[np.nan, 0.0, 0.0], [0.0, 0.0, 0.0]]))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            t.map_positions(np.zeros((2, 3)), xyz_lo=np.array([[np.inf, 0.0, 0.0], [0.0, 0.0, 0.0]]))
+        with self.assertRaises(TypeError):
+            t.surfaces_to_output(V_in.astype(np.int64), F_in)
+        with self.assertRaises(TypeError):
+            t.surfaces_to_output(V_in, F_in.astype(np.float64))
+        with self.assertRaisesRegex(ValueError, r"\(n, 3\)"):
+            t.surfaces_to_output(V_in[:, :2], F_in)
+        with self.assertRaisesRegex(ValueError, r"\(m, 3\)"):
+            t.surfaces_to_output(V_in, F_in[:, :2])
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            t.surfaces_to_output(V_in, np.array([[0, 1, 999]], dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "sheets"):
+            t.surfaces_to_output(V_in, F_in, sheets=np.array([0], dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "regions"):
+            t.surfaces_to_output(V_in, F_in, regions=np.full(len(F_in), 99, dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "V_tail"):
+            t.surfaces_to_output(V_in, F_in, V_tail=np.zeros((len(V_in), 2)))
 
 
 if __name__ == "__main__":
