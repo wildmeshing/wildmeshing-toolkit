@@ -6770,7 +6770,14 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
         if (!opp) return true; // the box
         if (m_face_extra[f.fid(*this)].label == 1) return true; // the input complex
-        return m_tet_attribute[f.tid(*this)].tag == m_tet_attribute[opp->tid(*this)].tag;
+        // Between cells of one type: one label and one tag set. A band cell beside a non-band
+        // cell of its tag set is a boundary between types, the band's tags not being its regions
+        // (face_bounds_regions()). Until 2026-12-08 the tags alone were read: a flip giving the
+        // band the tag of the region across a held face made that face read as a sheet after it,
+        // and flip()'s check threw (gaussian's "separate", its band tagged ambient;
+        // label-growth-band-takes-the-tag-across-a-wall-3d).
+        const size_t s = f.tid(*this), o = opp->tid(*this);
+        return label_of(s) == label_of(o) && m_tet_attribute[s].tag == m_tet_attribute[o].tag;
     };
     const auto mark_face = [&](const std::array<size_t, 3>& fv) {
         return mark_face_t(std::get<0>(tuple_from_face(fv)));

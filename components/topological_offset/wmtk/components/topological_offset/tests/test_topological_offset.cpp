@@ -11956,6 +11956,46 @@ TEST_CASE("label-growth-keeps-held-contact-2d", "[offset][2d]")
     CHECK(n_held > 0);
 }
 
+TEST_CASE("label-growth-band-takes-the-tag-across-a-wall-2d", "[offset][2d]")
+{
+    // The 2D twin of label-growth-band-takes-the-tag-across-a-wall-3d: squares a and b sharing a
+    // side, their interface offset both ways by growth alone, the band given the tag of c, the
+    // region across the boxes' wall x = -0.5 (box_grid_2d() has no ambient tag). A triangle
+    // inside the wall turns band while the one across stays c: the wall edge is front and held,
+    // between a band triangle and a c triangle of one tag set under two labels.
+    const Box2d a = {{2, 5, 2, 3}}, b = {{2, 5, 4, 5}}, c = {{0, 1, 2, 5}};
+    const BoxGrid2d g = box_grid_2d({{"a", a}, {"b", b}, {"c", c}});
+    const auto run = [&](const std::string& band) {
+        auto mesh = run_offsets_2d(
+            g,
+            {{"offsets", nlohmann::json::array({direction_entry_2d("a & b", "both", band, 0.3)})},
+             {"label_growth", true},
+             {"num_threads", 1}},
+            false);
+        mesh->label_growth();
+        return mesh;
+    };
+    std::unique_ptr<TopoOffsetTriMesh> own, shared;
+    REQUIRE_NOTHROW(own = run("gap"));
+    std::string log;
+    {
+        LogCapture2d capture;
+        REQUIRE_NOTHROW(shared = run("c"));
+        log = capture.log.str();
+    }
+    const std::string key = "flips making a region boundary edge front ";
+    size_t made_front = 0;
+    for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1))
+        made_front += std::stoul(log.substr(at + key.size()));
+    CHECK(made_front > 0);
+    const std::set<FaceCorners2d> band = faces_tagged_2d(*own, "gap");
+    std::set<FaceCorners2d> across = faces_tagged_2d(*own, "c");
+    across.insert(band.begin(), band.end());
+    CHECK(faces_tagged_2d(*shared, "c") == across);
+    CHECK(faces_tagged_2d(*shared, "a") == faces_tagged_2d(*own, "a"));
+    CHECK(faces_tagged_2d(*shared, "b") == faces_tagged_2d(*own, "b"));
+}
+
 TEST_CASE("label-growth-3d", "[offset][3d]")
 {
     // The 3D twin of label-growth-2d: p, the grid's centre, offset to delta past the march's
@@ -12226,6 +12266,72 @@ TEST_CASE("label-growth-keeps-held-contact-3d", "[offset][3d]")
         CHECK(touched[size_t(v)] == 0);
     }
     CHECK(n_held > 0);
+}
+
+TEST_CASE("label-growth-band-takes-the-tag-across-a-wall-3d", "[offset][3d]")
+{
+    // Two boxes sharing a face, their interface offset both ways by growth alone, the band given
+    // the tag of the region outside the boxes (the gaussian model's "separate" stage, 2026-12-08).
+    // Growth takes a cell inside a wall while the cell outside it is still out of the band, so the
+    // wall face turns front and stays held: it still bounds the region outside, as a band cell's
+    // regions are its protected tags alone (face_bounds_regions()). Its two cells then carry one
+    // tag set, the band's and the outside's, under two labels. The label-change test's held faces
+    // read the labels too: until 2026-12-08 they read the tags alone, so after the flip the wall
+    // face read as a sheet, and the check that a flip makes no face front that the test held threw
+    // ("cell N makes held face M front, which the label-change test forbids"). With the outside's
+    // tag the run is the run with a tag of its own, the band renamed.
+    const std::array<int, 6> a = {{2, 5, 2, 5, 2, 3}}, b = {{2, 5, 2, 5, 4, 5}};
+    const auto run = [&](const std::string& band) {
+        return run_offsets_3d(
+            box_grid({{"a", a}, {"b", b}}),
+            {{"offsets",
+              nlohmann::json::array(
+                  {{{"selection", "a & b"},
+                    {"direction", "both"},
+                    {"output_tags", {band}},
+                    {"target_distance", 0.3}}})},
+             {"label_growth", true}},
+            false);
+    };
+    // The cells carrying `tag`, each as its corners' positions in sorted order (cells_tagged()).
+    const auto tagged = [](const TopoOffsetTetMesh& m, const std::string& tag) {
+        const auto it = m.m_tag_name_to_id.find(tag);
+        REQUIRE(it != m.m_tag_name_to_id.end());
+        std::set<CellCorners> out;
+        for (const auto& t : m.get_tets()) {
+            const size_t tid = t.tid(m);
+            if (!m.m_tet_attribute[tid].tag.count(it->second)) continue;
+            CellCorners c;
+            const auto vs = m.oriented_tet_vids(tid);
+            for (int k = 0; k < 4; ++k) {
+                const Vector3d& q = m.m_vertex_attribute[vs[size_t(k)]].m_posf;
+                c[size_t(k)] = {{q[0], q[1], q[2]}};
+            }
+            std::sort(c.begin(), c.end());
+            out.insert(c);
+        }
+        return out;
+    };
+    std::unique_ptr<TopoOffsetTetMesh> own, shared;
+    REQUIRE_NOTHROW(own = run("gap"));
+    std::string log;
+    {
+        LogCapture2d capture;
+        REQUIRE_NOTHROW(shared = run("ambient"));
+        log = capture.log.str();
+    }
+    // The case: growth's flips turned held faces front (the walls'), each a throw before.
+    const std::string key = "flips making a region boundary face front ";
+    size_t made_front = 0;
+    for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1))
+        made_front += std::stoul(log.substr(at + key.size()));
+    CHECK(made_front > 0);
+    const std::set<CellCorners> band = tagged(*own, "gap");
+    std::set<CellCorners> outside = tagged(*own, "ambient");
+    outside.insert(band.begin(), band.end());
+    CHECK(tagged(*shared, "ambient") == outside);
+    CHECK(tagged(*shared, "a") == tagged(*own, "a"));
+    CHECK(tagged(*shared, "b") == tagged(*own, "b"));
 }
 
 TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]")

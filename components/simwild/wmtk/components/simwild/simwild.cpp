@@ -410,6 +410,11 @@ InputLists split_inputs(
     if (std::find(names.begin(), names.end(), "ambient") != names.end()) {
         log_and_throw_error("input_names: ambient is the background's name, reserved: no input's");
     }
+    if (!std::string(json_params["face_labels"]).empty() && !names.empty()) {
+        log_and_throw_error(
+            "input_names with face_labels: the tags are the surface's labels, named by "
+            "label_names");
+    }
     const nlohmann::json& types = json_params["input_type"];
     const nlohmann::json& transforms = json_params["input_transform"];
     if (!types.empty() && types.size() != paths.size()) {
@@ -1123,6 +1128,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     // A tagged mesh is the run's one input, as on tetwild's and triwild's tagged routes: the route
     // reads input[0] only, and until 2026-11 dropped any other input without a word.
     const auto only_input = [&](const char* route) {
+        if (!std::string(json_params["face_labels"]).empty()) {
+            log_and_throw_error(
+                "face_labels splits a surface input by its triangles' labels; {} is already "
+                "tagged",
+                route);
+        }
         if (input_paths.size() > 1) {
             log_and_throw_error(
                 "{} is simwild's only input: got {} inputs, and the route reads the first alone. "
