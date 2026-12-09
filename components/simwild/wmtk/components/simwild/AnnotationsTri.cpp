@@ -504,10 +504,8 @@ void SimWildMeshTri::tight_seal_geom(
     const int64_t min_regions,
     const bool sanity)
 {
-    if (fill_selections.size() < 2) {
-        log_and_throw_error(
-            "tight_seal_geom needs two or more fill selections. Input was {}",
-            fill_selections.size());
+    if (fill_selections.empty()) {
+        log_and_throw_error("tight_seal_geom needs one or more fill selections");
     }
     if (fill_tags.size() != fill_selections.size()) {
         log_and_throw_error(
@@ -516,15 +514,22 @@ void SimWildMeshTri::tight_seal_geom(
             fill_selections.size(),
             fill_tags.size());
     }
-    if (min_regions < 2) {
+    if (min_regions < 1) {
         log_and_throw_error(
-            "tight_seal_geom: min_regions must be at least 2. Input was {}",
+            "tight_seal_geom: min_regions must be at least 1. Input was {}",
             min_regions);
     }
     // the colors of the fill, one per fill selection, and how many a component must border to be
     // filled
     const size_t n = fill_selections.size();
     const size_t needed = size_t(min_regions);
+    if (needed > n) {
+        logger().warn(
+            "tight_seal_geom: min_regions {} is more than the {} fill selections: no part can "
+            "border that many colors, so nothing is filled",
+            needed,
+            n);
+    }
     if (!(distance > 0)) {
         log_and_throw_error("tight_seal_geom needs a positive distance. Input was {}", distance);
     }
@@ -954,10 +959,11 @@ void SimWildMeshTri::tight_seal_geom(
 
     // Sanity checks, on the output alone rather than on the components above: no face is
     // inverted; each filled face carries one of the fill tag sets; and each part of the filled
-    // faces, connected through edges, borders two colors or more. A part bordering a
-    // single color would be a concave feature of that body, filled.
+    // faces, connected through edges, borders min_regions colors or more, as the parts filled do.
+    // With min_regions 1, a part bordering a single color, a concave feature of that body, is
+    // filled too.
     if (sanity) {
-        tight_seal_geom_sanity(fill_tags, color_of, filled);
+        tight_seal_geom_sanity(fill_tags, color_of, filled, needed);
     }
 
     // A vertex left exact is written at its double position, at which a triangle can be inverted or

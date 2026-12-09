@@ -409,11 +409,12 @@ private:
         const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a tet is inverted, a filled
     /// tet (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled tets,
-    /// connected through faces, borders fewer than two colors (by color_of).
+    /// connected through faces, borders fewer than `min_regions` colors (by color_of).
     void tight_seal_geom_sanity(
         const std::vector<CellTag>& fill_tags,
         const std::function<int(size_t)>& color_of,
-        const std::vector<char>& filled) const;
+        const std::vector<char>& filled,
+        size_t min_regions) const;
 
     ////// Operations
 
@@ -628,24 +629,26 @@ public:
      *     others not; the new vertex takes no label. R's tets may thus be split. J is the marked
      *     tets outside R.
      *  3. The connected components of J, through faces.
-     * The colors: fill selection k (two or more) is color k; a tet outside J satisfying it has that
+     * The colors: fill selection k (one or more) is color k; a tet outside J satisfying it has that
      * color (a tet of J is no color, whatever its tags). A component borders a color if one of its
      * tets shares a face with a tet of that color, and is filled if it borders `min_regions`
-     * colors or more (2 or more), with those it borders. The operation throws if a tet of the
-     * mesh satisfies several fill selections (checked first, on the input, so that each color's
-     * distance is defined over tets no other color shares), or if a tet of J has a vertex on the
-     * mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary
-     * keeps J off it). Each component to fill (connected through faces, so two touching at an
-     * edge or a vertex are filled separately) is then cut along the level sets
+     * colors or more (1 or more; with 1, a component bordering a single color, a concave
+     * feature of one body, is filled too), with those it borders. The operation throws if a tet
+     * of the mesh satisfies several fill selections (checked first, on the input, so that each
+     * color's distance is defined over tets no other color shares), or if a tet of J has a vertex
+     * on the mesh's boundary, in any component, filled or not (R more than distance/2 from the
+     * boundary keeps J off it). Each component to fill (connected through faces, so two touching
+     * at an edge or a vertex are filled separately) is then cut along the level sets
      * where the distances to two of its colors, linear in each of its tets, are equal, until the
      * corners of each tet share a nearest color; each tet gets that color's tags, `fill_tags[k]`
      * (as many as there are fill selections), added to its own (tight_seal_fill, through
      * march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about,
      * not mended.
      *
+     * `min_regions` more than the fill selections fills nothing, with a warning.
+     *
      * `sanity`: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag
-     * sets, or a part of the filled tets borders fewer than two colors (a concave feature of one
-     * body, filled).
+     * sets, or a part of the filled tets borders fewer than `min_regions` colors.
      */
     void tight_seal_geom(
         const std::vector<ExprPtr>& fill_selections,

@@ -150,10 +150,9 @@ void apply_operation(
         const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
         const std::vector<std::vector<std::string>> fill_tag_names =
             json_params["tight_seal_geom_fill_tags"];
-        if (fill_names.size() < 2) {
+        if (fill_names.empty()) {
             log_and_throw_error(
-                "tight_seal_geom needs two or more tight_seal_geom_fill_selections. Got {}",
-                fill_names);
+                "tight_seal_geom needs one or more tight_seal_geom_fill_selections");
         }
         if (fill_tag_names.size() != fill_names.size()) {
             log_and_throw_error(
