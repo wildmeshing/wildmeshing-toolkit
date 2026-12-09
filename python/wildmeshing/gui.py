@@ -43,10 +43,14 @@ follow the installed build, or the PolyFEM operation's spec.json): checkboxes, n
 text, lists item by item and objects field by field as deep as the spec types them (a list it
 bounds, of scalars (a pair) on one line, a matrix of numbers whole; "x" and "+" within its min and
 max; a value of a rule that lists types, as the type it has), JSON for what it does not type and
-for an object whose rule names no fields. An option naming labels (its rule's "labels") has a
-dropdown of the labels the stage can name (Gui.labels), and a red note when its value names one
-the stage's input does not have; a stage naming its inputs (simwild, tetwild, triwild) shows
-`input` and its per-input lists (their rules' "per_input") as one table, a row per input. Only
+for an object whose rule names no fields. A string its rule also takes as an object of one
+required field (a selection of the PolyFEM operations: "tag_0" or {"region": "tag_0", "filter":
+"ambient"}) has "+" under it, a dropdown of that object's optional fields: one chosen makes the
+string that object, its region, so that a filter can be set. An option naming labels (its
+rule's "labels") has a dropdown of the labels the stage can name (Gui.labels), and a red note
+when its value names one the stage's input does not have; a stage naming its inputs (simwild,
+tetwild, triwild) shows `input` and its per-input lists (their rules' "per_input") as one table,
+a row per input. Only
 the options set are written to the pipeline; "other
 options", folded, lists the others -- a filter, each with its default, its doc as its tooltip,
 "+" to set it; EXPERIMENTAL_ and DEBUG_ ones in a group of their own. "ref" turns a value into a
@@ -186,6 +190,18 @@ def _kind(rule, value=None):
     if not isinstance(kind, list):
         return kind
     return next((k for k in kind if value is not None and HAS_TYPE[k](value)), kind[0])
+
+
+def _widens(rule):
+    """The fields a string value of `rule` can gain by taking its object form: the object's
+    optional fields, for a rule typing both a string and an object whose one required field
+    the string is (a selection: "tag_0" is {"region": "tag_0"}, which can take a filter); []
+    for any other rule."""
+    kind = rule.get("type")
+    if not (isinstance(kind, list) and "string" in kind and "object" in kind) \
+            or len(rule.get("required", [])) != 1:
+        return []
+    return list(rule.get("optional", []))
 
 
 def _one_line(rules, pointer):
@@ -1676,6 +1692,18 @@ class Gui:
             if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
+        # A string its rule also takes as an object (_widens): "+", a dropdown of that object's
+        # optional fields, as an object's own; one chosen makes the string the object's required
+        # field, beside the chosen one at its new value.
+        widen = _widens(rule) if kind == "string" and isinstance(value, str) else []
+        if widen:
+            psim.PushItemWidth(110)
+            chosen, k = psim.Combo(f"+##{_id(label)}/widen", -1, widen)
+            psim.PopItemWidth()
+            if chosen:
+                value = {rule["required"][0]: value,
+                         widen[k]: _new(rules, f"{pointer}/{widen[k]}")}
+                changed = True
         return changed, value
 
     def _options(self, stage):

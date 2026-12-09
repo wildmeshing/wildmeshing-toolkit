@@ -334,6 +334,46 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
         assert found and all(dropdowns[k] == ["box", "ambient"] for k in found), path
 
 
+def test_a_selection_takes_a_filter_in_the_window(tmp_path, monkeypatch):
+    """A selection drawn as its text (a string its rule also takes as an object of one required
+    field) has "+", a dropdown of that object's optional fields: one chosen makes the text the
+    object's region, beside it the field chosen at its new value."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("smooth", "laplacian_smoothing")
+    b.add_stage("push", "minimum_separation")
+    rules = b.spec("minimum_separation")[0]
+    assert gui._widens(rules["/collision_pairs/*/*"]) == ["filter", "id"]
+    assert gui._widens(rules["/protected_regions/*"]) == ["axes"]
+    assert gui._widens(rules["/ambient_like_tags/*"]) == []  # a string alone
+    assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
+    b.set_option("smooth", "interfaces", ["box", {"region": "box", "filter": "ambient"}])
+
+    imgui = pytest.importorskip("polyscope.imgui")
+    combo, dropdowns, picked = imgui.Combo, {}, []
+
+    def pick(label, i, items):  # "filter" in the first interface's "+", once
+        dropdowns[label] = list(items)
+        if "interfaces" in label and label.endswith("/0/widen") and not picked:
+            picked.append(label)
+            return True, list(items).index("filter")
+        return combo(label, i, items)
+    monkeypatch.setattr(imgui, "Combo", pick)
+    gui.run_window(b, "mock")
+    assert len(picked) == 1
+    assert b.stage("smooth")["options"]["interfaces"] == [
+        {"region": "box", "filter": ""}, {"region": "box", "filter": "ambient"}]
+    widened = {k: v for k, v in dropdowns.items() if k.endswith("/widen")}
+    assert [v for k, v in widened.items() if "interfaces" in k] == [["filter"]]  # no "+" on 1
+    sides = [v for k, v in widened.items() if "collision_pairs" in k]
+    assert sides and all(v == ["filter", "id"] for v in sides)
+    polyscope.clear_user_callback()
+
+
 def test_a_window_error_is_shown_and_the_window_stays(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     b = gui.Gui(Pipeline([], str(tmp_path)))
