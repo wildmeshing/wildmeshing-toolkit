@@ -2362,6 +2362,10 @@ public:
         size_t c,
         size_t d) override;
     bool swap_after_cells(const std::vector<size_t>& tids, bool is_surface_flip) override;
+    /// The energy rule's before-half of a surface flip (swap_before_surface(): main's flips and
+    /// the loop's front flips): the sum over the replaced cells, the record the 4-4 / 5-6 case
+    /// search reads, the band cells "exact_swept" replaces.
+    void swap_energy_before_surface(const std::vector<size_t>& tids);
 
     /**
      * @brief Split policy that is the offset's own: which region tag the two child tets inherit,
@@ -3495,8 +3499,17 @@ public:
     /// they are computed. MEASURED (12-07, the 3D port's first version, a sphere overlay):
     /// computing each one each time was ~85% of the link condition's time. Per thread.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_in_link{char(0)};
-    mutable wmtk::threading::enumerable_thread_specific<std::unordered_map<size_t, size_t>>
+    /// Per vertex, its order under each tracked set asked (m_t_ops_entity).
+    mutable wmtk::threading::enumerable_thread_specific<
+        std::unordered_map<size_t, std::vector<std::pair<int64_t, size_t>>>>
         m_t_ops_order_cache;
+    /// Set by t_ops_loop() around its serial length collapses (12-09): the link condition keeps
+    /// m_t_ops_order_cache from one call to the next instead of clearing it at each tracked set,
+    /// and each collapse clears it at the vertices whose star it changes. A vertex's order reads
+    /// its star alone (TetMesh::compute_vertex_order(): its faces, the edges at it and the tags of
+    /// the cells around them). MEASURED (12-09, r10 cube, trial 2's step 4, 20 s profile): the
+    /// link condition was 80% of the step, 65% recomputing orders. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_keep_orders{char(0)};
     /// As 2D's m_t_ops_join: inside a whole join, invariants() lets a flat or inverted cell pass.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
     /// As 2D's m_t_ops_hold: around a length collapse, collapse_edge_after() holds every tracked
@@ -3530,6 +3543,17 @@ public:
     bool t_ops_full_at(size_t v) const;
     /// Swaps swap_after_cells() refused for leaving S not full, for the loop's report. As 2D's.
     std::atomic<size_t> m_t_ops_swap_not_full{0};
+    /// Set by t_ops_loop() around its swap pass when it flips the front
+    /// (EXPERIMENTAL_t_ops_front_flips, 12-09): swap_before_surface() takes a flip of a front edge
+    /// (a, b) that m_t_ops_front_flip_ok(a, b, c, d) passes, judged as every other swap of the pass,
+    /// by TetWild's rules.
+    bool m_t_ops_flip = false;
+    std::function<bool(size_t, size_t, size_t, size_t)> m_t_ops_front_flip_ok;
+    /// Front flips swap_after_cells() refused for leaving S not full, for the loop's report.
+    std::atomic<size_t> m_t_ops_flip_not_full{0};
+    /// Front flips that passed swap_after_cells(), for the loop's report (the engine's envelope
+    /// test on the two new faces follows it; its refusals are in the pass's swap reject report).
+    std::atomic<size_t> m_t_ops_front_flips_done{0};
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move

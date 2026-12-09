@@ -2582,11 +2582,13 @@ size_t TopoOffsetTetMesh::get_order_of_vertex(const size_t vid) const
     // TriMesh); cached inside the loop's link condition (m_t_ops_in_link).
     if (m_t_ops) {
         if (!m_t_ops_in_link.local()) return compute_vertex_order(vid);
-        auto& cache = m_t_ops_order_cache.local();
-        const auto it = cache.find(vid);
-        if (it != cache.end()) return it->second;
+        const int64_t entity = m_t_ops_entity.local();
+        std::vector<std::pair<int64_t, size_t>>& at = m_t_ops_order_cache.local()[vid];
+        for (const auto& [e, order] : at) {
+            if (e == entity) return order;
+        }
         const size_t order = compute_vertex_order(vid);
-        cache.emplace(vid, order);
+        at.emplace_back(entity, order);
         return order;
     }
     return m_vertex_attribute.at(vid).m_order;
@@ -3813,11 +3815,13 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             // The energy reads the band term, which needs the input's triangles and one region
             // (band_cell_term()); the construction frames are written before they exist.
             if (!energy_fields) continue;
-            const double e = tet_energy(t_id);
+            // The loop (m_t_ops) has no band term, its frames included, unless asked (Uday
+            // 12-09): there tet_energy is the AMIPS term alone and the band fields stay NaN.
+            const double e = tet_energy(t_id, !m_t_ops);
             if (!(e < MAX_ENERGY)) continue;
             fr.tet_e[k] = e;
             fr.amips_term[k] = e;
-            if (!cell_is_offset_band(t_id)) continue;
+            if (m_t_ops || !cell_is_offset_band(t_id)) continue;
             const std::array<size_t, 4> vids = oriented_tet_vids(t_id);
             const double b = band_cell_term(vids);
             fr.band_term[k] = b;

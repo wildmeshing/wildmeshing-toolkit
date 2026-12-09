@@ -129,6 +129,14 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
     /// "free" or "off" (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
     std::string t_ops_smooth = "level_set";
+    /// EXPERIMENTAL_t_ops_front_flips (see the spec, 12-09): 3D, the loop's swap pass flips front
+    /// edges too, by main's surface swap under the pass's TetWild rules
+    /// (TopoOffsetTetMesh::t_ops_loop()). On by default (Uday 12-09): main's 3D optimization flips
+    /// the offset surface in its one swap step, and the loop does as main.
+    bool t_ops_front_flips = true;
+    /// EXPERIMENTAL_t_ops_direct_join (see the spec, 12-09): 3D, the contact-aware direct check
+    /// decides the t = 1 where it can and x enters by relabelling (TopoOffsetTetMesh::t_ops_loop()).
+    bool t_ops_direct_join = false;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -427,6 +435,8 @@ struct Parameters : public wmtk::OptimizerParameters
                 {{pair[0].get<std::string>(), pair[1].get<std::string>()}});
         }
         t_ops_smooth = json_params["EXPERIMENTAL_t_ops_smooth"];
+        t_ops_front_flips = json_params["EXPERIMENTAL_t_ops_front_flips"];
+        t_ops_direct_join = json_params["EXPERIMENTAL_t_ops_direct_join"];
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

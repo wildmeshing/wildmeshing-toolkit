@@ -937,13 +937,34 @@ bool TopoOffsetTetMesh::swap_before_surface(
     const size_t c,
     const size_t d)
 {
-    // EXPERIMENTAL_t_ops_loop: no flip of a tracked surface. A flip gives its new cells the side
-    // of a ring vertex they contain (swap_capture_surface_sides()), across faces between
-    // different labels or tags: the 3D form of the swap 2D's loop refuses
-    // (TopoOffsetTriMesh::swap_edge_before(), which measured it), where a 2D swap cannot keep the
-    // front at all. An interior swap is refused there already, its ring of more than one label or
-    // tag set (swap_capture_tag()).
-    if (m_t_ops) return false;
+    // EXPERIMENTAL_t_ops_loop: no flip of a tracked surface but the loop's front flips (below). A
+    // flip gives its new cells the side of a ring vertex they contain
+    // (swap_capture_surface_sides()), across faces between different labels or tags: the 3D form
+    // of the swap 2D's loop refuses (TopoOffsetTriMesh::swap_edge_before(), which measured it),
+    // where a 2D swap cannot keep the front at all. An interior swap is refused there already, its
+    // ring of more than one label or tag set (swap_capture_tag()).
+    // The loop's front flips (EXPERIMENTAL_t_ops_front_flips, m_t_ops_flip): t_ops_loop() has
+    // flagged the front faces as the engine's tracked surface for its swap pass, and
+    // m_t_ops_front_flip_ok() checks the ring (a flip of the front alone, its inside all band);
+    // the new cells take the sides of the ring vertices (swap_capture_surface_sides()). Judged as
+    // the pass's other swaps, by TetWild's rules (m_op_rules): no energy here.
+    if (m_t_ops) {
+        if (!m_t_ops_flip || !m_t_ops_front_flip_ok || !m_t_ops_front_flip_ok(a, b, c, d))
+            return false;
+        face_extra_capture(tids, m_face_extra_swap.local());
+        edge_label_capture(tids, m_edge_label_swap.local());
+        SwapSurfaceSides& sides = m_swap_sides.local();
+        sides.worthwhile = false;
+        sides.saw_case = false;
+        sides.on_complex = false;
+        sides.on_sheet = false;
+        m_swap_record.local().clear();
+        if (!swap_capture_surface_sides(tids, a, b, c, d)) {
+            return swap_reject(SwapReject::app_capture_label);
+        }
+        if (!tetwild_rules()) swap_energy_before_surface(tids);
+        return true;
+    }
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -1040,6 +1061,18 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // band cells has only band sides, and every new cell takes one or the flip is refused.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
     if (tetwild_rules()) return true;
+    swap_energy_before_surface(tids);
+
+    // Non-offset surface flips are not refused categorically: the shared swap checks both new
+    // triangles with surface_triangle_is_outside(), which holds a held face to m_envelope, and
+    // that envelope is the geometric constraint. The class-match and same-boundary refusals above
+    // are the topology half. Placement accuracy is the
+    // smoothing passes' job and the energy rule's.
+    return true;
+}
+
+void TopoOffsetTetMesh::swap_energy_before_surface(const std::vector<size_t>& tids)
+{
     const bool band_cancels = band_term_cancels(tids);
     m_swap_energy_before.local() = tet_energy_sum(tids, !band_cancels);
     // What the 4-4 / 5-6 case search reads candidate cells' labels from; see SwapRecord. After
@@ -1056,13 +1089,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
             rec.old_piece.push_back(place_piece(rec.old_band.back().data(), 4));
         }
     }
-
-    // Non-offset surface flips are not refused categorically: the shared swap checks both new
-    // triangles with surface_triangle_is_outside(), which holds a held face to m_envelope, and
-    // that envelope is the geometric constraint. The class-match and same-boundary refusals above
-    // are the topology half. Placement accuracy is the
-    // smoothing passes' job and the energy rule's.
-    return true;
 }
 
 void TopoOffsetTetMesh::warn_if_offset_reaches_domain_boundary() const
@@ -1559,11 +1585,11 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
             return false;
         }
         // EXPERIMENTAL_t_ops_loop: S stays full at every vertex of the new cells (t_ops_full_at()),
-        // as 2D's swap_edge_after(). The ring has one label (swap_capture_tag()) and the loop flips
-        // no tracked surface (swap_before_surface()), so no vertex goes on or off S, and a ring in
-        // S makes only simplices of S; but a ring off S makes new simplices off S (a 3-2's face
-        // (c, d, e), the new edges of a 4-4, a 5-6 and a face swap, their new faces and cells)
-        // whose corners can all be on S, which the next round's repair splits. Every new simplex
+        // as 2D's swap_edge_after(). The ring has one label (swap_capture_tag()), so no vertex goes
+        // on or off S, and a ring in S makes only simplices of S; but a ring off S makes new
+        // simplices off S (a 3-2's face (c, d, e), the new edges of a 4-4, a 5-6 and a face swap,
+        // their new faces and cells) whose corners can all be on S, which the next round's repair
+        // splits. Every new simplex
         // lies in a new cell, in the closed star of each of its corners. In 2D every time S went
         // from full to not full in the loop it was at the swaps (MEASURED 12-08, the 24 2D cases,
         // 18 times); 3D's stage reports count it (S not full: edges, faces, cells).
@@ -1613,6 +1639,18 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         x.on_sheet = sides.on_sheet;
     }
     close_labels(tids);
+    // The loop's front flips: S stays full at every vertex of the new cells, as the loop's other
+    // swaps (above).
+    if (m_t_ops) {
+        for (const size_t t : tids) {
+            for (const size_t v : oriented_tet_vids(t)) {
+                if (!t_ops_full_at(v)) {
+                    ++m_t_ops_flip_not_full;
+                    return false;
+                }
+            }
+        }
+    }
     if (sides.worthwhile) ++funnel_energy;
     if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
         ++m_repulsion_embed_refused;
@@ -1628,6 +1666,7 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
     for (const size_t v : sides.abcd) refresh_offset_membership(v);
     if (sides.worthwhile) ++funnel_committed;
     if (sides.on_complex) ++m_complex_flips;
+    if (m_t_ops) ++m_t_ops_front_flips_done;
     ++iter_cnt_swap;
     return true;
 }
@@ -5185,7 +5224,9 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
                 const double amips3 = get_quality(tets[k]);
                 amips_k[k] = amips3 >= MAX_ENERGY ? MAX_ENERGY
                                                   : band_amips_weight() * vol_amips3(vids, amips3);
-                if (!cell_is_offset_band(tid)) continue;
+                // The loop (m_t_ops) has no band term, its frames included, unless asked (Uday
+                // 12-09): its line's band column is NaN.
+                if (m_t_ops || !cell_is_offset_band(tid)) continue;
                 vol_k[k] = band_cell_term(vids);
                 has_band[k] = 1;
             }
@@ -5196,6 +5237,7 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
             if (has_band[k]) vol += vol_k[k];
         }
         std::ofstream f(m_offset_params.output_path + "_energy.txt", std::ios::app);
+        if (m_t_ops) vol = std::numeric_limits<double>::quiet_NaN();
         if (f) f << fmt::format("{:05d}\t{}\t{:.17g}\t{:.17g}\n", idx, label, vol, amips);
     }
     const std::string base = m_offset_params.output_path + fmt::format("_{:05d}", idx);

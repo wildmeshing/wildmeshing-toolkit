@@ -89,7 +89,6 @@ void TopoOffsetTetMesh::t_ops_loop()
     const auto cell_of = [&](const std::array<size_t, 4>& vs) {
         return Cell{{P(vs[0]), P(vs[1]), P(vs[2]), P(vs[3])}};
     };
-    const auto J = [&](const Cell& p) { return bx->value(p, delta) / delta; };
     // E's AMIPS term, main's (cell_energy()), for the log: w vol (AMIPS / s)^3, w / s^3 =
     // band_amips_weight(), vol AMIPS^3 from the exact AMIPS^3 and the edge lengths; MAX_ENERGY for
     // a cell flat or inverted, as get_quality() reads it.
@@ -108,13 +107,15 @@ void TopoOffsetTetMesh::t_ops_loop()
         tr *= 0.5;
         return w_amips * std::sqrt(2.) / 12. * tr * std::sqrt(tr) * std::sqrt(q);
     };
+    // The AMIPS term over the mesh, for the log; a cell flat in doubles is counted, not summed.
+    // No band term in the loop, its log included, unless asked (Uday 12-09; it was 2.9% of a
+    // whole ds_0.05 run, profiled).
     const auto energy_parts = [&]() {
-        double band = 0., amips = 0.;
+        double amips = 0.;
         size_t flat = 0;
         for (const Tuple& t : get_tets()) {
             const size_t tid = t.tid(*this);
             const Cell p = cell_of(oriented_tet_vids(tid));
-            if (m_tet_attribute[tid].label == 2) band += J(p);
             const double am = amips_term(p);
             if (am >= MAX_ENERGY) {
                 ++flat;
@@ -122,7 +123,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                 amips += am;
             }
         }
-        return std::make_tuple(band, amips, flat);
+        return std::make_tuple(amips, flat);
     };
 
     // Vertex, edge and face labels from the cell labels, as 2D's.
@@ -276,15 +277,13 @@ void TopoOffsetTetMesh::t_ops_loop()
                                       return m_tet_attribute[t].tag.count(n) > 0;
                                   }));
         }
-        const auto [eb, ea, flat] = energy_parts();
+        const auto [ea, flat] = energy_parts();
         logger().info(
-            "\t[t_ops] {}: {}; {}; E = {:.6g} (band {:.6g}, AMIPS {:.6g}, {} cells flat in "
-            "doubles); topology (components, chi): {}",
+            "\t[t_ops] {}: {}; {}; AMIPS term {:.6g} ({} cells flat in doubles); topology "
+            "(components, chi): {}",
             where,
             counts,
             not_full(),
-            eb + ea,
-            eb,
             ea,
             flat,
             groups);
@@ -384,7 +383,7 @@ void TopoOffsetTetMesh::t_ops_loop()
     const auto link_ok = [&](const Tuple& e) {
         const auto check = [&](const int64_t entity) {
             m_t_ops_entity.local() = entity;
-            m_t_ops_order_cache.local().clear();
+            if (!m_t_ops_keep_orders.local()) m_t_ops_order_cache.local().clear();
             const bool r = substructure_link_condition(e);
             if (!r) {
                 const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -732,7 +731,20 @@ void TopoOffsetTetMesh::t_ops_loop()
         // term on T, which is what is left when the band may touch every other region
         // (EXPERIMENTAL_t_ops_allow_contact).
         std::array<std::atomic<size_t>, 4> cmp_off_b{}, cmp_ra{}, cmp_rb{}, cmp_on_c{};
+        // LOG-ONLY (12-09), as 2D's: T only the tracked sets the band may not touch (every tag
+        // but those EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band): x off
+        // such a T, (a), (b), H_int and Rule B's clause on them (cmp_ca_off); x on one, Rule B
+        // (cmp_ca_on).
+        std::array<std::atomic<size_t>, 4> cmp_ca_off{}, cmp_ca_on{};
+        std::atomic<size_t> ca_logged{0};
         std::atomic<size_t> wall_out{0};
+        // EXPERIMENTAL_t_ops_direct_join (12-09): t = 1's the contact-aware check decided
+        // (dj_decided); of them entered (dj_entered); entered, but S not full at x after the
+        // relabel, so undone ((b') says never: dj_not_full); and t = 1's left to per corner, where
+        // the check does not decide (dj_per_corner).
+        std::atomic<size_t> dj_decided{0}, dj_entered{0}, dj_not_full{0}, dj_per_corner{0};
+        // Its second part, the 0 < t < 1 splits (split_take_direct()): the same four counts.
+        std::atomic<size_t> ds_decided{0}, ds_entered{0}, ds_not_full{0}, ds_link{0};
         size_t join_passes = 0;
         {
             // Whether the face of cell tid opposite its corner v is on the front: the cell across
@@ -933,6 +945,32 @@ void TopoOffsetTetMesh::t_ops_loop()
                 if (!kept) return 1;
                 return whole ? 0 : 2;
             };
+            // EXPERIMENTAL_t_ops_direct_join (12-09, Uday: try the direct check once): x enters by
+            // relabelling. Per corner's steps leave the cells at x as they were, by their corners
+            // (each step's collapse undoes its own split), and change one thing: each cell (x, f)
+            // off S whose face f opposite x is on the front goes to the band (add_band(), in
+            // split_take()). Relabelling those cells is that end state without the steps. Which
+            // cells they are does not change as they are relabelled: the cell across f does not
+            // contain x. Of the end check, x whole holds by construction; S full at x is (b'),
+            // checked here too, the relabel undone if it fails. 0 entered, 1 nothing to take, 3 S
+            // not full at x, as join_chain().
+            const auto direct_join = [&](const size_t x) {
+                std::vector<std::pair<size_t, std::pair<int, CellTag>>> was;
+                for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+                    if (m_tet_attribute[tid].label == 0 && front_opposite(tid, x)) {
+                        was.push_back(
+                            {tid, {m_tet_attribute[tid].label, m_tet_attribute[tid].tag}});
+                    }
+                }
+                for (const auto& [tid, lt] : was) add_band(tid);
+                if (!was.empty() && t_ops_full_at(x)) return 0;
+                for (const auto& [tid, lt] : was) {
+                    m_tet_attribute[tid].label = lt.first;
+                    m_tet_attribute[tid].tag = lt.second;
+                    track_cell(tid);
+                }
+                return was.empty() ? 1 : 3;
+            };
             // The direct flip check, LOG-ONLY, as 2D's flip_direct(), which says what it is for: it
             // decides nothing; pass() compares it with join_chain() at every x handed to it. On x's
             // link, a sphere: L = the triangles of Lk(x) in S (exactly the front faces opposite x,
@@ -954,12 +992,17 @@ void TopoOffsetTetMesh::t_ops_loop()
                 std::vector<size_t> loose_v;
                 std::vector<std::string> loose_e;
             };
-            const auto flip_direct = [&](const size_t x) {
+            // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch.
+            CellTag contact_tags;
+            for (const auto& pr : allowed_contact) {
+                if (out_ids.count(pr[0])) contact_tags.insert(pr[1]);
+                if (out_ids.count(pr[1])) contact_tags.insert(pr[0]);
+            }
+            const auto flip_direct = [&](const size_t x, const bool strict) {
                 FlipCheck c;
                 if (onS(x) || frozen(x) || (m_track_feature_edges && vertex_has_tagged_edge(x)))
                     return c;
-                const bool x_on_T = vertex_has_tracked_face(x);
-                c.covered = !x_on_T;
+                bool x_on_T = vertex_has_tracked_face(x); // strict: set below
                 std::vector<std::array<size_t, 3>> L;
                 std::set<size_t> link_v, LV;
                 std::set<std::array<size_t, 2>> link_e, LE;
@@ -1042,6 +1085,9 @@ void TopoOffsetTetMesh::t_ops_loop()
                 const auto rest_tags = [&](const size_t t) {
                     CellTag g = m_tet_attribute[t].tag;
                     for (const int64_t id : out_ids) g.erase(id);
+                    if (strict) {
+                        for (const int64_t id : contact_tags) g.erase(id);
+                    }
                     g.erase(0);
                     return g;
                 };
@@ -1049,9 +1095,23 @@ void TopoOffsetTetMesh::t_ops_loop()
                     const Tuple f = tuple_from_face(tid, j);
                     const std::optional<Tuple> o = f.switch_tetrahedron(*this);
                     if (!o) return false; // the domain wall
-                    return rest_tags(tid) != rest_tags(o->tid(*this)) ||
-                           !face_own_tags_held(f.fid(*this)).empty();
+                    CellTag own = face_own_tags_held(f.fid(*this));
+                    if (strict) {
+                        for (const int64_t id : contact_tags) own.erase(id);
+                    }
+                    return rest_tags(tid) != rest_tags(o->tid(*this)) || !own.empty();
                 };
+                if (strict) {
+                    x_on_T = false;
+                    for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+                        for (int j = 0; j < 4; ++j) {
+                            const auto vs = get_face_vids(tuple_from_face(tid, j));
+                            if ((vs[0] == x || vs[1] == x || vs[2] == x) && face_on_T(tid, j))
+                                x_on_T = true;
+                        }
+                    }
+                }
+                c.covered = !x_on_T;
                 const auto through_on_T =
                     [&](const std::vector<size_t>& tids, const size_t a, const size_t b) {
                         for (const size_t t : tids) {
@@ -1314,6 +1374,42 @@ void TopoOffsetTetMesh::t_ops_loop()
                 return released.load() - before;
             };
 
+            // EXPERIMENTAL_t_ops_direct_join, its second part (12-09, Uday: "yes, let's try"): the
+            // level-set split's take decided by the direct check at its split point. After
+            // split_at(s, x, t) the split point w is off S, and its faces opposite it on the front
+            // are exactly the faces (s, a, b) of the cells (s, w, a, b) whose face (s, a, b) is on
+            // the front: a face opposite w through x is not on the front, x being off S. So
+            // split_take()'s take is the t = 1 of w: where the contact-aware check at w decides,
+            // it decides in place of the link condition on (w, s), and w enters by direct_join(w).
+            // Elsewhere split_take(), the split undone first (its own undo, the collapse into s).
+            const auto split_take_direct = [&](const size_t s, const size_t x, const double t) {
+                if (!m_offset_params.t_ops_direct_join) return split_take(s, x, t);
+                const size_t w = split_at(s, x, t);
+                const FlipCheck fs = flip_direct(w, true);
+                if (!((fs.covered || fs.on_t) && fs.w)) {
+                    ++ds_link;
+                    collapse(w, s);
+                    return split_take(s, x, t);
+                }
+                ++ds_decided;
+                if (!(fs.a && fs.b && fs.h && (fs.covered ? fs.t : fs.rb))) {
+                    ++refused_s;
+                    collapse(w, s);
+                    return size_t(-1);
+                }
+                const int outcome = direct_join(w);
+                if (outcome == 0) {
+                    ++ds_entered;
+                    return w;
+                }
+                if (outcome == 3) {
+                    ++ds_not_full;
+                    ++refused_full;
+                }
+                collapse(w, s);
+                return size_t(-1);
+            };
+
             // One pass over the edges (u, x) with u on S and x off it, as 2D's.
             const auto pass = [&](const bool split) {
                 std::atomic<size_t> joined{0};
@@ -1334,8 +1430,27 @@ void TopoOffsetTetMesh::t_ops_loop()
                         if (!edge_exists(u, x)) return false;
                         if (!onS(u) || onS(x)) return false;
                         if (!refused_x[x] && inside_or_on(x)) {
-                            const FlipCheck fc = flip_direct(x); // on the mesh before join_chain()
-                            const int outcome = join_chain(x);
+                            const FlipCheck fc = flip_direct(x, false); // before join_chain()
+                            const FlipCheck fs = flip_direct(x, true); // LOG-ONLY, 12-09
+                            // EXPERIMENTAL_t_ops_direct_join: where the contact-aware check
+                            // decides (x off the tracked sets the band may not touch, or on one;
+                            // L off the domain wall), its decision is the t = 1's, and x enters by
+                            // direct_join(); elsewhere per corner. Where it decides, the
+                            // comparisons below compare the check with its own decision.
+                            const bool decides = m_offset_params.t_ops_direct_join &&
+                                                 (fs.covered || fs.on_t) && fs.w;
+                            int outcome;
+                            if (decides) {
+                                ++dj_decided;
+                                const bool yes =
+                                    fs.a && fs.b && fs.h && (fs.covered ? fs.t : fs.rb);
+                                outcome = yes ? direct_join(x) : 1;
+                                if (outcome == 0) ++dj_entered;
+                                if (outcome == 3) ++dj_not_full;
+                            } else {
+                                if (m_offset_params.t_ops_direct_join) ++dj_per_corner;
+                                outcome = join_chain(x);
+                            }
                             const bool pc_ok = outcome == 0, direct_ok = fc.a && fc.b;
                             if (fc.covered && direct_ok && !fc.h) {
                                 ++hint_fail;
@@ -1368,6 +1483,30 @@ void TopoOffsetTetMesh::t_ops_loop()
                                                    const bool ok) {
                                 ++t[pc_ok == ok ? (pc_ok ? 0 : 1) : pc_ok ? 2 : 3];
                             };
+                            if ((fs.covered || fs.on_t) && fs.w) {
+                                const bool ca = direct_ok && fs.h && (fs.covered ? fs.t : fs.rb);
+                                tally(fs.covered ? cmp_ca_off : cmp_ca_on, ca);
+                                if (pc_ok != ca && ca_logged++ < 30) {
+                                    logger().info(
+                                        "\t[t_ops] contact-aware flip check disagrees: x {} at "
+                                        "({:.6g}, {:.6g}, {:.6g}), round {}, pass {}: per corner "
+                                        "outcome {}, x on T {}, (a) {} (b) {} H_int {} clause {} "
+                                        "Rule B {}",
+                                        x,
+                                        P(x)[0],
+                                        P(x)[1],
+                                        P(x)[2],
+                                        round,
+                                        join_passes + 1,
+                                        outcome,
+                                        fs.on_t,
+                                        fs.a,
+                                        fs.b,
+                                        fs.h,
+                                        fs.t,
+                                        fs.rb);
+                                }
+                            }
                             if ((fc.covered || fc.on_t) && !fc.w) {
                                 ++wall_out;
                             } else if (fc.covered) {
@@ -1437,7 +1576,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                         const double t = trace_t(u, x);
                         if (!(t > 0.)) return false;
                         ++lowered;
-                        const size_t w = split_take(u, x, t);
+                        const size_t w = split_take_direct(u, x, t);
                         if (w != size_t(-1)) {
                             untrack_covered(w);
                             ++splits;
@@ -1493,7 +1632,9 @@ void TopoOffsetTetMesh::t_ops_loop()
                 "yes / no, {} no / yes; L off the wall: x off T, direct + H_int + clause: {} {} "
                 "{} {}; x on T, Rule A: {} {} {} {}, Rule B: {} {} {} {} (both yes, both no, per "
                 "corner yes / check no, per corner no / check yes); x on T, (a) + (b) + H_int "
-                "alone: {} {} {} {}; {} with L on the wall left out",
+                "alone: {} {} {} {}; {} with L on the wall left out; T only where the band may "
+                "not touch (L off the wall): x off T, + clause: {} {} {} {}, x on T, Rule B: {} "
+                "{} {} {}",
                 released.load(),
                 release_splits.load(),
                 refused_release.load(),
@@ -1535,7 +1676,32 @@ void TopoOffsetTetMesh::t_ops_loop()
                 cmp_on_c[1].load(),
                 cmp_on_c[2].load(),
                 cmp_on_c[3].load(),
-                wall_out.load()));
+                wall_out.load(),
+                cmp_ca_off[0].load(),
+                cmp_ca_off[1].load(),
+                cmp_ca_off[2].load(),
+                cmp_ca_off[3].load(),
+                cmp_ca_on[0].load(),
+                cmp_ca_on[1].load(),
+                cmp_ca_on[2].load(),
+                cmp_ca_on[3].load()));
+        if (m_offset_params.t_ops_direct_join) {
+            logger().info(
+                "\t[t_ops] round {} direct join (EXPERIMENTAL_t_ops_direct_join): {} t = 1's "
+                "decided by the contact-aware check, {} entered, {} undone for S not full at x; "
+                "{} left to per corner; 0 < t < 1 splits: {} takes decided by the check at the "
+                "split point, {} entered, {} undone for S not full there; {} left to the link "
+                "condition",
+                round,
+                dj_decided.load(),
+                dj_entered.load(),
+                dj_not_full.load(),
+                dj_per_corner.load(),
+                ds_decided.load(),
+                ds_entered.load(),
+                ds_not_full.load(),
+                ds_link.load());
+        }
 
         // ---- t_collapse, length collapses, as 2D's: main's gate, the max-AMIPS rule (on the
         // engine's cell quality, get_quality(), MAX_ENERGY flat or inverted), shortest first,
@@ -1556,6 +1722,13 @@ void TopoOffsetTetMesh::t_ops_loop()
             std::sort(short_edges.begin(), short_edges.end());
             std::vector<std::array<size_t, 2>> list;
             for (const auto& [l2, ab] : short_edges) list.push_back(ab);
+            // Serial: the orders the link condition reads are kept from one collapse to the next
+            // (m_t_ops_keep_orders), and each collapse clears them at the vertices whose star it
+            // changes, a's one-ring (b's included): no other vertex has a cell with a in it. Per
+            // thread, so not with threads, where another thread's collapse would leave them stale.
+            const bool keep_orders = NUM_THREADS == 0;
+            m_t_ops_order_cache.local().clear();
+            m_t_ops_keep_orders.local() = keep_orders;
             run_each("t_length_collapse", 2, list, [&](const size_t a0, const size_t b0) {
                 for (int dir = 0; dir < 2; ++dir) {
                     const size_t a = dir == 0 ? a0 : b0, b = dir == 0 ? b0 : a0;
@@ -1604,10 +1777,15 @@ void TopoOffsetTetMesh::t_ops_loop()
                     const Tuple e = edge_from(a, b);
                     if (!link_ok(e)) continue;
                     std::vector<Tuple> made;
+                    const std::vector<size_t> ring =
+                        keep_orders ? get_one_ring_vids_for_vertex(a) : std::vector<size_t>{};
                     m_t_ops_hold.local() = 1;
                     const bool done = collapse_edge(e, made);
                     m_t_ops_hold.local() = 0;
                     if (done) {
+                        auto& cache = m_t_ops_order_cache.local();
+                        cache.erase(a);
+                        for (const size_t v : ring) cache.erase(v);
                         ++length_collapses;
                         return true;
                     }
@@ -1615,6 +1793,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                 }
                 return false;
             });
+            m_t_ops_keep_orders.local() = 0;
+            m_t_ops_order_cache.local().clear();
         }
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
@@ -1627,13 +1807,33 @@ void TopoOffsetTetMesh::t_ops_loop()
                 refused_quality.load(),
                 refused_engine.load()));
 
-        // ---- swaps, the engine's, as 2D's: its swap pass (swap_all_edges_all() and
-        // swap_all_faces(), as its optimization runs them) under TetWild's rules (m_op_rules: its
-        // AMIPS rule), the stored cell quality set first. No swap crosses a label or tag: an
-        // interior swap's ring has one label and one tag set (swap_capture_tag()), and the loop
-        // flips no tracked surface (swap_before_surface()). A swap that leaves S not full at a
-        // vertex of its new cells is refused (swap_after_cells()), as 2D's.
-        size_t swaps = 0;
+        // ---- swaps, one pass, as main's single swap step: the engine's swap pass
+        // (swap_all_edges_all() and swap_all_faces(), as its optimization runs them) under
+        // TetWild's rules (m_op_rules: its AMIPS rule, the worst AMIPS of the new cells strictly
+        // below the old cells'), the stored cell quality set first. No interior swap crosses a
+        // label or tag: its ring has one label and one tag set (swap_capture_tag()). A swap that
+        // leaves S not full at a vertex of its new cells is refused (swap_after_cells()), as 2D's.
+        // With EXPERIMENTAL_t_ops_front_flips (12-09; see the spec) the same pass flips the front
+        // edges too, by the same rule: the engine's surface swap (3-2, 4-4 or 5-6) of a front edge
+        // (a, b) whose two tracked faces are front faces alone, its inside all band
+        // (front_flip()), no new cell inverted and S kept full. No distance test: a flip moves no
+        // vertex, and the loop judges the front by its vertices alone for now (Uday 12-09: vertex
+        // convergence first, the front's faces at the very last). It replaces the pass of front
+        // flips before the swaps, judged by main's energy rule with the band term (12-09, 4b; no
+        // band term in the loop unless asked, Uday 12-09). The loop tracks faces live
+        // (face_is_on_surface()) and the engine routes a swap on the stored flag (m_is_surface_fs),
+        // so for the pass every front face carries a clean attribute of the offset surface; after
+        // it, each front face on the same three vertices as one of those gets its stored attribute
+        // back, and no other face: a face the pass removed can come back on the same vertices
+        // inside the band, and its stored attribute there is a tracked face of no input, whose
+        // envelope the engine's splits and the length collapses throw on (MEASURED 12-09: 2 such
+        // faces at r2_cube_0.05D, 3 at screw15_out, round 1, "a tracked simplex has no labels"
+        // at the quality refinement and at round 2's length collapses). Each front face the
+        // flips made keeps the engine's (flagged, of the offset surface, no labels), as the loop's
+        // tracking writes a front face (refresh_face_after_relabel()): the stored flag matches the
+        // live tracking on every face before the pass (MEASURED 12-09, loop_cube, the counts in
+        // the report below).
+        size_t swaps = 0, flagged_untracked = 0, tracked_unflagged = 0;
         {
             for (const Tuple& t : get_tets()) {
                 m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
@@ -1641,15 +1841,116 @@ void TopoOffsetTetMesh::t_ops_loop()
             const OpRules saved_rules = m_op_rules;
             m_op_rules = OpRules::TetWild;
             m_t_ops_swap_not_full = 0;
+            m_t_ops_flip_not_full = 0;
+            m_t_ops_front_flips_done = 0;
+            const bool flips = m_offset_params.t_ops_front_flips;
+            const auto rest_of = [&](const size_t t) {
+                CellTag g = m_tet_attribute[t].tag;
+                for (const int64_t id : out_ids) g.erase(id);
+                g.erase(0);
+                return g;
+            };
+            // a face between the band and a cell off S
+            const auto front_face = [&](const Tuple& f) {
+                const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+                if (!o) return false;
+                const int l1 = m_tet_attribute[f.tid(*this)].label,
+                          l2 = m_tet_attribute[o->tid(*this)].label;
+                return (l1 == 2 && l2 == 0) || (l1 == 0 && l2 == 2);
+            };
+            // (a, b)'s apexes {c, d} if its flip is a front flip: a ring of 3 to 5 cells, exactly
+            // two tracked faces at (a, b), both between the band and off S, of one rest tag set
+            // across, on no other tracked set; one label and tag set on each side.
+            const auto front_flip = [&](const size_t a, const size_t b) {
+                std::optional<std::array<size_t, 2>> out;
+                const std::vector<size_t> tids = get_incident_tids_for_edge(a, b);
+                if (tids.size() < 3 || tids.size() > 5) return out;
+                std::vector<size_t> apex;
+                std::set<size_t> seen;
+                for (const size_t t : tids) {
+                    for (int j = 0; j < 4; ++j) {
+                        const Tuple f = tuple_from_face(t, j);
+                        const auto vs = get_face_vids(f);
+                        const bool ha = vs[0] == a || vs[1] == a || vs[2] == a;
+                        const bool hb = vs[0] == b || vs[1] == b || vs[2] == b;
+                        if (!ha || !hb || !seen.insert(f.fid(*this)).second) continue;
+                        if (!face_is_on_surface(f.fid(*this))) continue;
+                        const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+                        if (!o || !front_face(f)) return out;
+                        if (rest_of(t) != rest_of(o->tid(*this))) return out;
+                        if (!face_own_tags_held(f.fid(*this)).empty()) return out;
+                        for (const size_t v : vs) {
+                            if (v != a && v != b) apex.push_back(v);
+                        }
+                    }
+                }
+                if (apex.size() != 2) return out;
+                std::optional<CellTag> in_tag, out_tag;
+                for (const size_t t : tids) {
+                    const int l = m_tet_attribute[t].label;
+                    if (l != 0 && l != 2) return out;
+                    std::optional<CellTag>& side = l == 2 ? in_tag : out_tag;
+                    if (side && *side != m_tet_attribute[t].tag) return out;
+                    side = m_tet_attribute[t].tag;
+                }
+                if (!in_tag || !out_tag) return out;
+                out = std::array<size_t, 2>{{apex[0], apex[1]}};
+                return out;
+            };
+            const auto face_key = [](std::array<size_t, 3> v) {
+                std::sort(v.begin(), v.end());
+                return v;
+            };
+            std::map<std::array<size_t, 3>, FaceAttributes> saved;
+            for (const Tuple& f : get_faces()) {
+                const size_t fid = f.fid(*this);
+                const bool live = face_is_on_surface(fid);
+                // LOG-ONLY: the stored flag against the live tracking
+                if (m_face_attribute[fid].m_is_surface_fs && !live) ++flagged_untracked;
+                if (!m_face_attribute[fid].m_is_surface_fs && live) ++tracked_unflagged;
+                if (!flips || !live || !front_face(f)) continue;
+                saved.emplace(face_key(get_face_vids(f)), m_face_attribute[fid]);
+                FaceAttributes clean;
+                clean.m_is_surface_fs = true;
+                clean.m_surface_class = OFFSET_SURFACE_CLASS;
+                m_face_attribute[fid] = clean;
+            }
+            if (flips) {
+                swap_counters_reset(); // LOG-ONLY: the engine's refusals, below
+                m_t_ops_front_flip_ok =
+                    [&](const size_t a, const size_t b, const size_t c, const size_t d) {
+                        const std::optional<std::array<size_t, 2>> cd = front_flip(a, b);
+                        return cd && (((*cd)[0] == c && (*cd)[1] == d) ||
+                                      ((*cd)[0] == d && (*cd)[1] == c));
+                    };
+                m_t_ops_flip = true;
+            }
             swaps = swap_all_edges_all() + swap_all_faces();
+            m_t_ops_flip = false;
+            m_t_ops_front_flip_ok = nullptr;
+            if (flips) {
+                for (const Tuple& f : get_faces()) {
+                    const size_t fid = f.fid(*this);
+                    if (!face_is_on_surface(fid) || !front_face(f)) continue;
+                    const auto it = saved.find(face_key(get_face_vids(f)));
+                    if (it != saved.end()) m_face_attribute[fid] = it->second;
+                }
+                logger().info("\t[t_ops] r{} swaps [swap reject]: {}", round, swap_reject_report());
+            }
             m_op_rules = saved_rules;
         }
         report(
             fmt::format("tops_r{}_5_swap", round),
             fmt::format(
-                "{} swaps, {} refused for leaving S not full",
+                "{} swaps ({} front flips), {} refused for leaving S not full ({} front flips); "
+                "LOG-ONLY stored surface flag vs live tracking before the pass: {} faces flagged "
+                "but not tracked, {} tracked but not flagged",
                 swaps,
-                m_t_ops_swap_not_full.load()));
+                m_t_ops_front_flips_done.load(),
+                m_t_ops_swap_not_full.load() + m_t_ops_flip_not_full.load(),
+                m_t_ops_flip_not_full.load(),
+                flagged_untracked,
+                tracked_unflagged));
 
         // ---- quality refinement, the engine's, as 2D's. The worst cell's AMIPS:
         // optimization_quality_stats() takes the cube root of the largest stored AMIPS^3, which

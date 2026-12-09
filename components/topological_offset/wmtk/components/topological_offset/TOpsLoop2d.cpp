@@ -94,13 +94,6 @@ void TopoOffsetTriMesh::t_ops_loop()
     };
 
     const auto P = [&](const size_t v) -> const Vector2d& { return m_vertex_attribute[v].m_posf; };
-    const auto J = [&](const Vector2d& a, const Vector2d& b, const Vector2d& c) {
-        return bx->value({{a, b, c}}, delta) / delta;
-    };
-    const auto face_J = [&](const size_t fid) {
-        const auto vs = oriented_tri_vids(fid);
-        return J(P(vs[0]), P(vs[1]), P(vs[2]));
-    };
     // E's AMIPS term, main's (cell_energy()): w area (AMIPS / s)^3, w / s^3 = band_amips_weight(),
     // from the corners; MAX_ENERGY for a face flat or inverted in doubles, as get_quality() reads
     // it.
@@ -121,14 +114,14 @@ void TopoOffsetTriMesh::t_ops_loop()
         if (std::isinf(q) || std::isnan(q) || q < 2 - 1e-3) return MAX_ENERGY;
         return q;
     };
-    // E's two terms over the mesh, for the log; a face flat in doubles is counted, not summed.
+    // The AMIPS term over the mesh, for the log; a face flat in doubles is counted, not summed.
+    // No band term in the loop, its log included, unless asked (Uday 12-09).
     const auto energy_parts = [&]() {
-        double band = 0., amips = 0.;
+        double amips = 0.;
         size_t flat = 0;
         for (const Tuple& f : get_faces()) {
             const size_t fid = f.fid(*this);
             const auto vs = oriented_tri_vids(fid);
-            if (m_face_extra[fid].label == 2) band += face_J(fid);
             const double am = amips_term(P(vs[0]), P(vs[1]), P(vs[2]));
             if (am >= MAX_ENERGY) {
                 ++flat;
@@ -136,7 +129,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                 amips += am;
             }
         }
-        return std::make_tuple(band, amips, flat);
+        return std::make_tuple(amips, flat);
     };
 
     // Vertex and edge labels from the face labels: 1 on a face of A, else 2 on a band face, else
@@ -271,15 +264,13 @@ void TopoOffsetTriMesh::t_ops_loop()
                                       return m_face_attribute[f].tags.count(n) > 0;
                                   }));
         }
-        const auto [eb, ea, flat] = energy_parts();
+        const auto [ea, flat] = energy_parts();
         logger().info(
-            "\t[t_ops] {}: {}; {}; E = {:.6g} (band {:.6g}, AMIPS {:.6g}, {} faces flat in "
-            "doubles); topology (components, holes): {}",
+            "\t[t_ops] {}: {}; {}; AMIPS term {:.6g} ({} faces flat in doubles); topology "
+            "(components, holes): {}",
             where,
             counts,
             not_full(),
-            eb + ea,
-            eb,
             ea,
             flat,
             groups);
@@ -554,6 +545,7 @@ void TopoOffsetTriMesh::t_ops_loop()
     std::atomic<size_t> flip_logged{0}; // disagreement lines of the direct flip check, capped
     std::atomic<size_t> hint_logged{0}; // lines for x the direct check allows but H_int refuses
     std::atomic<size_t> rule_logged{0}; // lines for x on T where Rule B and per corner differ
+    std::atomic<size_t> ca_logged{0}; // the same for the contact-aware check (LOG-ONLY, 12-09)
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- smoothing (12-08; Uday 12-07: on, with a key to turn it off), first in the round:
@@ -698,6 +690,10 @@ void TopoOffsetTriMesh::t_ops_loop()
         // and L off the wall (cmp_off), and with Rule B's clause too (cmp_off_b); x on T, Rule A
         // (cmp_ra) and Rule B (cmp_rb), each with (a), (b), H_int and L off the wall.
         std::array<std::atomic<size_t>, 4> cmp_off{}, cmp_off_b{}, cmp_ra{}, cmp_rb{};
+        // LOG-ONLY (12-09), the same with T only the tracked sets the band may not touch (every
+        // tag but those EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band):
+        // x off such a T, + Rule B's clause on them (cmp_ca_off); x on one, Rule B (cmp_ca_on).
+        std::array<std::atomic<size_t>, 4> cmp_ca_off{}, cmp_ca_on{};
         size_t join_passes = 0;
         {
             // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
@@ -882,19 +878,32 @@ void TopoOffsetTriMesh::t_ops_loop()
             };
             // A tracked edge other than the front: its two faces' tags differ in more than the
             // band's output tags and ambient, or it carries tags of its own. LOG-ONLY (12-08).
-            const auto rest_tags = [&](const size_t fid) {
+            // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch, the tags
+            // EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band left out.
+            CellTag contact_tags;
+            for (const auto& pr : allowed_contact) {
+                if (out_ids.count(pr[0])) contact_tags.insert(pr[1]);
+                if (out_ids.count(pr[1])) contact_tags.insert(pr[0]);
+            }
+            const auto rest_tags = [&](const size_t fid, const bool strict) {
                 CellTag g = m_face_attribute[fid].tags;
                 for (const int64_t id : out_ids) g.erase(id);
+                if (strict) {
+                    for (const int64_t id : contact_tags) g.erase(id);
+                }
                 g.erase(0);
                 return g;
             };
-            const auto edge_on_T = [&](const size_t a, const size_t b) {
+            const auto edge_on_T = [&](const size_t a, const size_t b, const bool strict) {
                 const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
                 if (fs.size() != 2) return false; // the domain wall
-                return rest_tags(fs[0]) != rest_tags(fs[1]) ||
-                       !edge_own_tags_held(edge_from(a, b)).empty();
+                CellTag own = edge_own_tags_held(edge_from(a, b));
+                if (strict) {
+                    for (const int64_t id : contact_tags) own.erase(id);
+                }
+                return rest_tags(fs[0], strict) != rest_tags(fs[1], strict) || !own.empty();
             };
-            const auto T_nbrs = [&](const size_t v) {
+            const auto T_nbrs = [&](const size_t v, const bool strict) {
                 std::set<size_t> ring;
                 for (const size_t g : get_one_ring_fids_for_vertex(v)) {
                     for (const size_t u : oriented_tri_vids(g)) {
@@ -903,15 +912,15 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 std::vector<size_t> n;
                 for (const size_t u : ring) {
-                    if (edge_on_T(v, u)) n.push_back(u);
+                    if (edge_on_T(v, u, strict)) n.push_back(u);
                 }
                 return n;
             };
-            const auto flip_direct = [&](const size_t x) {
+            const auto flip_direct = [&](const size_t x, const bool strict) {
                 FlipCheck c;
                 if (onS(x) || frozen(x)) return c;
-                const std::vector<size_t> xT = T_nbrs(x);
-                if (vertex_has_tracked_edge(x)) {
+                const std::vector<size_t> xT = T_nbrs(x, strict);
+                if (strict ? !xT.empty() : vertex_has_tracked_edge(x)) {
                     if (xT.size() != 2) return c; // x at a junction of T or an end: out of scope
                     c.on_t = true;
                 } else {
@@ -981,10 +990,11 @@ void TopoOffsetTriMesh::t_ops_loop()
                     for (const size_t v : oriented_tri_vids(fid)) {
                         if (v != x) f[k++] = v;
                     }
-                    if (on_front(fid, f[0], f[1]) && edge_on_T(f[0], f[1])) L_edge_on_T = true;
+                    if (on_front(fid, f[0], f[1]) && edge_on_T(f[0], f[1], strict))
+                        L_edge_on_T = true;
                 }
                 for (const auto& [v, n] : on_edges) {
-                    if (!T_nbrs(v).empty()) L_on_T.push_back(v);
+                    if (!T_nbrs(v, strict).empty()) L_on_T.push_back(v);
                 }
                 if (c.covered) {
                     c.t = !L_edge_on_T;
@@ -999,7 +1009,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                     }
                     c.ra = y.size() == 1;
                     c.rb = c.ra && !L_edge_on_T && on_edges.count(y[0]) && on_edges[y[0]] == 2 &&
-                           T_nbrs(y[0]).size() == 2;
+                           T_nbrs(y[0], strict).size() == 2;
                     for (const size_t v : L_on_T) {
                         if (c.ra && v != y[0]) c.rb = false;
                     }
@@ -1199,7 +1209,8 @@ void TopoOffsetTriMesh::t_ops_loop()
                     // by round 15. The link condition keeps the topology, not the simplicial
                     // embedding. A refused x gets no t < 1 split: it lies within tol (trace_t()).
                     if (!refused_x[x] && inside_or_on(x)) {
-                        const FlipCheck fc = flip_direct(x); // on the mesh before join_chain()
+                        const FlipCheck fc = flip_direct(x, false); // before join_chain()
+                        const FlipCheck fs = flip_direct(x, true); // LOG-ONLY, 12-09
                         const int outcome = join_chain(x);
                         const bool pc_ok = outcome == 0, direct_ok = fc.a && fc.b;
                         if (fc.covered && direct_ok && !fc.h) {
@@ -1230,6 +1241,28 @@ void TopoOffsetTriMesh::t_ops_loop()
                         if (fc.covered) {
                             tally(cmp_off, full);
                             tally(cmp_off_b, full && fc.t);
+                        }
+                        if (fs.covered) tally(cmp_ca_off, full && fs.t);
+                        if (fs.on_t) tally(cmp_ca_on, full && fs.rb);
+                        const bool ca = fs.covered ? full && fs.t : full && fs.rb;
+                        if ((fs.covered || fs.on_t) && pc_ok != ca && ca_logged++ < 30) {
+                            logger().info(
+                                "\t[t_ops] contact-aware flip check disagrees: x {} at ({:.6g}, "
+                                "{:.6g}), round {}, pass {}: per corner outcome {}, x on T {}, "
+                                "(a) {} (b) {} H_int {} wall-free {} clause {} Rule B {}",
+                                x,
+                                P(x)[0],
+                                P(x)[1],
+                                round,
+                                join_passes + 1,
+                                outcome,
+                                fs.on_t,
+                                fs.a,
+                                fs.b,
+                                fs.h,
+                                fs.w,
+                                fs.t,
+                                fs.rb);
                         }
                         if (fc.on_t) {
                             tally(cmp_ra, full && fc.ra);
@@ -1347,7 +1380,8 @@ void TopoOffsetTriMesh::t_ops_loop()
                 "{} not covered; direct yes but H_int fails {} (per corner yes {}); x off T, "
                 "direct + H_int + wall-free: {} {} {} {}, + Rule B's clause: {} {} {} {}; x on T, "
                 "Rule A: {} {} {} {}, Rule B: {} {} {} {} (both yes, both no, per corner yes / "
-                "check no, per corner no / check yes)",
+                "check no, per corner no / check yes); T only where the band may not touch: x "
+                "off T, + clause: {} {} {} {}, x on T, Rule B: {} {} {} {}",
                 released.load(),
                 release_splits.load(),
                 refused_release.load(),
@@ -1382,7 +1416,15 @@ void TopoOffsetTriMesh::t_ops_loop()
                 cmp_rb[0].load(),
                 cmp_rb[1].load(),
                 cmp_rb[2].load(),
-                cmp_rb[3].load()));
+                cmp_rb[3].load(),
+                cmp_ca_off[0].load(),
+                cmp_ca_off[1].load(),
+                cmp_ca_off[2].load(),
+                cmp_ca_off[3].load(),
+                cmp_ca_on[0].load(),
+                cmp_ca_on[1].load(),
+                cmp_ca_on[2].load(),
+                cmp_ca_on[3].load()));
 
         // ---- t_collapse, length collapses: main's gate (length < 4/5 l s), E-free with a
         // max-AMIPS rule (12-07; before, E over the faces the collapse changes might not rise),

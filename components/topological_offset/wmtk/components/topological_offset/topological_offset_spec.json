@@ -19,6 +19,8 @@
       "EXPERIMENTAL_t_ops_loop",
       "EXPERIMENTAL_t_ops_allow_contact",
       "EXPERIMENTAL_t_ops_smooth",
+      "EXPERIMENTAL_t_ops_front_flips",
+      "EXPERIMENTAL_t_ops_direct_join",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -228,6 +230,18 @@
       "off"
     ],
     "doc": "With EXPERIMENTAL_t_ops_loop (12-08): the loop's smoothing, one pass of the engine's smoothing (AMIPS, TriWild's rules; 3D: TetWild's) at the start of each round. A vertex of the band alone may not move more than tol past the level set (d <= delta + tol), and a vertex off S alone not more than tol inside it (d >= delta - tol); one that already is may not move further. \"level_set\": a front vertex slides on the level set, by the engine's projected step with the level set for the envelope: each candidate x + 2^-k (y - x), x where the vertex is and y where the engine's solve puts it, moved along the distance's gradient to d = delta and taken if it lies within tol of the level set, inverts no cell and lowers the worst AMIPS at the vertex; a front vertex on a region boundary is not moved. \"free\": a front vertex moves as any other vertex, and the round's releases and splits bring the front back to the level set. \"off\": no smoothing. Smoothing moves do not count as changes for the stop on a round that changes nothing."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_front_flips",
+    "type": "bool",
+    "default": true,
+    "doc": "With EXPERIMENTAL_t_ops_loop, 3D (12-09): the loop's one swap pass (TetWild's rules: the worst AMIPS of the new cells strictly below the old cells') flips front edges too, as main's one swap step flips the offset surface. A front edge (a, b) has exactly two tracked faces around it, (a, b, c) and (a, b, d), both on the front and on no other tracked set, the cells on its inside all of the band (none of the input region), the cells on each side all of one label and tag set. It is flipped to (c, d) by the engine's surface swap (3-2, 4-4 or 5-6; a ring of more than 5 cells is not flipped), each new cell taking the side of a ring vertex it contains, when the pass's rule passes, no new cell is inverted, and S stays full. No distance test: a flip moves no vertex, and the front is judged by its vertices for now (Uday 12-09). No band term. false: the pass flips no front edge. Default true (12-09): main's 3D optimization flips the offset surface, and the loop does as main."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_direct_join",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_loop, 3D (12-09, a trial): the t = 1 of a vertex x off S is decided by the direct check on x's link instead of per corner's steps, wherever that check decides: x off the tracked sets the band may not touch (every tag but those EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band), or on one of them, and L off the domain wall. L is the set of front faces opposite x. x enters when L is one disk, every vertex and edge of x's link on S is in L, no two parts of S meet at a vertex or edge inside L (the no-pinch condition), and, at x on such a set T, T's part on S and on the front keep their topology (Rule B of the flip proof, offset-runs/loop_v01_cpp_2026-12-06/flip_proof_draft.md). x then enters by relabelling: each cell (x, f) off S with f on the front goes to the band, the state per corner's steps end in. Elsewhere, per corner. The level-set split at 0 < t < 1 is decided the same way: its take at the split point w is the t = 1 of w, so the check at w decides it in place of the link condition on (w, s). false: per corner and the link condition everywhere."
   },
   {
     "pointer": "/label_growth",
