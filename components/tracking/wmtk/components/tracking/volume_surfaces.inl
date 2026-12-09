@@ -2986,18 +2986,18 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 phi = std::max(phi, s);
                 M = std::max(M, x.cwiseAbs().maxCoeff());
             }
-            double blo = 0, bhi = 0;
+            double box_lo = 0, box_hi = 0;
             for (int d = 0; d < 3; ++d) {
-                blo += n[d] * (n[d] >= 0 ? b.first[d] : b.second[d]);
-                bhi += n[d] * (n[d] >= 0 ? b.second[d] : b.first[d]);
+                box_lo += n[d] * (n[d] >= 0 ? b.first[d] : b.second[d]);
+                box_hi += n[d] * (n[d] >= 0 ? b.second[d] : b.first[d]);
             }
             M = std::max({M, b.first.cwiseAbs().maxCoeff(), b.second.cwiseAbs().maxCoeff()});
             const double err = 16.0 * std::numeric_limits<double>::epsilon() * n1 * M + 1e-300;
             if (!std::isfinite(err) || !std::isfinite(plo) || !std::isfinite(phi) ||
-                !std::isfinite(blo) || !std::isfinite(bhi)) {
+                !std::isfinite(box_lo) || !std::isfinite(box_hi)) {
                 return false;
             }
-            return phi < blo - err || bhi < plo - err;
+            return phi < box_lo - err || box_hi < plo - err;
         };
         bool any_box = false;
         for (const uint32_t pid : cand) {
@@ -6785,11 +6785,16 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
     // zero self-intersections or spurious sheet crossings, escalating tails locally where needed.
     {
         constexpr double eps_out = std::numeric_limits<double>::epsilon();
+        // 40 terms x 53 bits > full IEEE-754 double exponent range (2^+1023 down to 2^-1074).
+        // Extending only the failing corner(s) by 1 term at a time avoids inflating a vertex
+        // shared by a fan of sliver triangles into unneeded deep tails, which would otherwise
+        // shrink cut residuals below subnormal minimum (2^-1074) on a subsequent round-trip.
+        constexpr int kMaxEmitPasses = 40;
         const size_t nv = out.vertices.size();
         // Stage 1A: exact collision check on emit_pos via O(N) double RN buckets (fallback to
         // exact QPoint hash only if any vertex hits the subnormal boundary).
         auto resolve_emit_collisions = [&]() -> size_t {
-            for (int pass = 0; pass <= 8; ++pass) {
+            for (int pass = 0; pass <= kMaxEmitPasses; ++pass) {
                 std::set<size_t> need_more;
                 bool ok_keys = true;
                 std::unordered_map<std::array<uint64_t, 3>, uint32_t, EmitKeyHash> head;
@@ -6841,11 +6846,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     }
                 }
                 if (need_more.empty()) return 0;
-                if (pass == 8) return need_more.size();
+                if (pass == kMaxEmitPasses) return need_more.size();
                 size_t extended = 0;
                 for (const size_t u : need_more) {
                     const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 3);
+                    extend_tail(u, 1);
                     extended += (out.vertices[u].tail.size() > before_t);
                 }
                 if (extended == 0) return need_more.size();
@@ -6918,34 +6923,38 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             tri_ex.init(out_pos[a], out_pos[b], out_pos[c]);
             if (tri_ex.sgn_dom == 0) continue;
             const int u1 = (tri_ex.dom + 1) % 3, u2 = (tri_ex.dom + 2) % 3;
-            for (int tries = 0; tries <= 8; ++tries) {
-                bool bad =
+            const std::array<size_t, 3> tri_u = {{a, b, c}};
+            for (int tries = 0; tries <= kMaxEmitPasses; ++tries) {
+                const bool bad_orient =
                     (exact_orient2d_sign(emit_pos[a], emit_pos[b], emit_pos[c], u1, u2) !=
                      tri_ex.sgn_dom);
-                if (!bad) {
-                    for (const size_t u : {a, b, c}) {
-                        if (!u_has_rem[u]) continue;
-                        rem_ex.init_point(rem[u]);
-                        if (tri_ex.exceeds_3d(rem_ex.DR2_3d, rem_ex.D_dr_sq, rem_ex.b_D_dr_sq) ||
-                            tri_ex.exceeds_2d(
-                                rem_ex.DR2_2d[tri_ex.dom],
-                                rem_ex.D_dr_sq,
-                                rem_ex.b_D_dr_sq)) {
-                            bad = true;
-                            break;
-                        }
+                std::array<char, 3> bad_corner = {{0, 0, 0}};
+                bool any_bad_corner = false;
+                for (int ci = 0; ci < 3; ++ci) {
+                    const size_t u = tri_u[ci];
+                    if (!u_has_rem[u]) continue;
+                    rem_ex.init_point(rem[u]);
+                    if (tri_ex.exceeds_3d(rem_ex.DR2_3d, rem_ex.D_dr_sq, rem_ex.b_D_dr_sq) ||
+                        tri_ex.exceeds_2d(
+                            rem_ex.DR2_2d[tri_ex.dom],
+                            rem_ex.D_dr_sq,
+                            rem_ex.b_D_dr_sq)) {
+                        bad_corner[ci] = 1;
+                        any_bad_corner = true;
                     }
                 }
-                if (!bad) break;
-                if (tries == 8) {
+                if (!bad_orient && !any_bad_corner) break;
+                if (tries == kMaxEmitPasses) {
                     ++st.emission_stage1_unresolved;
                     break;
                 }
                 size_t extended = 0;
-                for (const size_t u : {a, b, c}) {
+                for (int ci = 0; ci < 3; ++ci) {
+                    if (any_bad_corner && !bad_corner[ci]) continue;
+                    const size_t u = tri_u[ci];
                     if (!u_has_rem[u]) continue;
                     const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 3);
+                    extend_tail(u, 1);
                     extended += (out.vertices[u].tail.size() > before_t);
                 }
                 if (extended == 0) {
@@ -7025,7 +7034,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
 
             std::vector<uint32_t> dirty_tris;
             std::vector<char> is_dirty(out.triangles.size(), 0);
-            for (int pass = 0; pass <= 12 && n_has_rem > 0; ++pass) {
+            for (int pass = 0; pass <= kMaxEmitPasses && n_has_rem > 0; ++pass) {
                 std::set<size_t> need_more;
                 const auto flag_pair = [&](const uint32_t a, const uint32_t b) {
                     if (!tri_has_rem[a] && !tri_has_rem[b]) return;
@@ -7052,11 +7061,19 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             err_ab)) {
                         return;
                     }
+                    double max_rem = 0.0;
                     for (const uint32_t u : out.triangles[a].v) {
-                        if (has_rem(rem[u])) need_more.insert(u);
+                        if (u_has_rem[u]) max_rem = std::max(max_rem, rem_d_sum[u]);
                     }
                     for (const uint32_t u : out.triangles[b].v) {
-                        if (has_rem(rem[u])) need_more.insert(u);
+                        if (u_has_rem[u]) max_rem = std::max(max_rem, rem_d_sum[u]);
+                    }
+                    const double rem_cut = max_rem * 1e-3;
+                    for (const uint32_t u : out.triangles[a].v) {
+                        if (u_has_rem[u] && rem_d_sum[u] >= rem_cut) need_more.insert(u);
+                    }
+                    for (const uint32_t u : out.triangles[b].v) {
+                        if (u_has_rem[u] && rem_d_sum[u] >= rem_cut) need_more.insert(u);
                     }
                 };
                 if (pass == 0) {
@@ -7104,20 +7121,20 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         }
                     }
                     if (dirty_tris.empty()) break;
-                    if (pass == 12) {
+                    if (pass == kMaxEmitPasses) {
                         st.emission_stage2_unresolved += more.size();
                         break;
                     }
                     continue;
                 }
-                if (pass == 12) {
+                if (pass == kMaxEmitPasses) {
                     st.emission_stage2_unresolved += need_more.size();
                     break;
                 }
                 size_t extended = 0;
                 for (const size_t u : need_more) {
                     const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 3);
+                    extend_tail(u, 1);
                     if (out.vertices[u].tail.size() > before_t) {
                         ++extended;
                         sync_dd(u);

@@ -459,6 +459,7 @@ TEST_CASE("volume-surfaces-two-star-boundary-collapse", "[volume_surfaces]")
         const auto back = map.surfaces_to_input(out, &sb);
         CHECK(sb.ops_failed == 0);
         CHECK(sb.inconsistent_vertices == 0);
+        CHECK(sb.warnings() == 0);
         CHECK(round_trip_off(back, planes) < 1e-13);
         CHECK(count_exact_intersections(back) == 0);
     }
@@ -507,6 +508,7 @@ TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]" +
         const auto back = map.surfaces_to_input(out, &sb);
         CHECK(sb.ops_failed == 0);
         CHECK(sb.inconsistent_vertices == 0);
+        CHECK(sb.warnings() == 0);
         CHECK(round_trip_off(back, planes) < 1e-13);
         CHECK(count_exact_intersections(back) == 0);
 
@@ -785,5 +787,60 @@ TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
         CHECK(st.warnings() >= st.skipped_flat_ops);
         CHECK(out.triangles.size() > 0);
         CHECK_THROWS_AS(flat_map.surfaces_to_output(in, nullptr, true), std::runtime_error);
+    }
+
+    // 8. Fan of thin sliver triangles around one shared apex: Stage 1B must extend only the
+    // failing corner(s) minimally (not +3 on all 3 corners per triangle), keeping tails short
+    // enough that strict forward + backward round-trips never underflow IEEE-754 subnormals.
+    {
+        const auto& vh = sc.volume_history();
+        REQUIRE(!vh.edits.empty());
+        Eigen::Vector3d apex = Eigen::Vector3d::Zero();
+        bool got_apex = false;
+        for (const auto& e : vh.edits) {
+            for (const auto& t : e.tets) {
+                Eigen::Vector3d c = Eigen::Vector3d::Zero();
+                for (const uint32_t v : t) c += 0.25 * e.positions[v];
+                VolumePoint vp;
+                vp.position = c;
+                const auto img = map.to_output({vp});
+                if (!img.empty() && (img[0].position - c).norm() > 1e-4) {
+                    apex = c;
+                    got_apex = true;
+                    break;
+                }
+            }
+            if (got_apex) break;
+        }
+        REQUIRE(got_apex);
+        VolumeSurfaceMesh fan;
+        fan.vertices.resize(10);
+        fan.vertices[0].position = apex;
+        const double dy = std::ldexp(1.0, -115);
+        for (int k = 0; k < 9; ++k) {
+            fan.vertices[size_t(k + 1)].position = apex + Eigen::Vector3d(0.05, 0.0, 0.0);
+            if (k != 4) {
+                fan.vertices[size_t(k + 1)].tail.emplace_back(0.0, double(k - 4) * dy, 0.0);
+            }
+        }
+        for (uint32_t k = 0; k < 8; ++k) {
+            fan.triangles.push_back({{{0, k + 1, k + 2}}, k, VolumePoint::kAnyRegion});
+        }
+        VolumeSurfaceStats st, sb;
+        const auto out = map.surfaces_to_output(fan, &st, true);
+        CHECK(st.ops_touched > 0);
+        CHECK(st.warnings() == 0);
+        size_t max_tail_out = 0;
+        for (const auto& v : out.vertices) max_tail_out = std::max(max_tail_out, v.tail.size());
+        CHECK(max_tail_out >= 2);
+        CHECK(max_tail_out <= 6);
+        const auto back = map.surfaces_to_input(out, &sb, true);
+        CHECK(sb.warnings() == 0);
+        size_t max_tail_back = 0;
+        for (const auto& v : back.vertices) max_tail_back = std::max(max_tail_back, v.tail.size());
+        CHECK(max_tail_back <= 12);
+        for (const auto& v : back.vertices) {
+            CHECK(std::abs(v.position[2] - apex[2]) < 1e-13);
+        }
     }
 }
