@@ -1269,13 +1269,25 @@ def test_a_tracking_stage_reads_the_last_history(tmp_path):
 def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
     """The frames a simulation sends while it runs (Pipeline.run's on_frame, through the queue):
     the first shows the stage alone, at rest, then each goes on its slider; the result then
-    replaces that view, on the frame shown. A frame of another run starts the view again."""
+    replaces that view, on the frame shown. A frame of another run starts the view again. While
+    it runs, the top of the view counts the frame drawn out of the last step."""
     monkeypatch.setattr(pipeline, "_in_process", lambda: True)
     box(tmp_path)
     b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
     b.add_input("box", "box.obj")
     b.add_stage("sim", "polyfem_sim")
+    b.set_option("sim", "time", {"tend": 0.2, "dt": 0.1})  # steps 0, 1, 2
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+
+    def counted():
+        found = [t for t in shown if t.startswith("frame ")]
+        shown.clear()
+        return found
     gui.run_window(b, "mock")
+    assert counted() == []
     b.viewer.set_stage("box", {"mesh": pipeline.read_input(str(tmp_path / "box.obj"))})
     rest = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
             "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
@@ -1287,9 +1299,17 @@ def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
     sim = next(s for s in b.viewer.stages if s["name"] == "sim")
     assert [s["shown"] for s in b.viewer.stages if s["name"] != "sim"] == [False]
     assert sim["shown"] and sim["frames"]["steps"] == [0, 1] and sim["frames"]["frame"] == 1
+    assert counted() == ["frame 1/2"]
+    b.viewer._frame(sim, 0)  # the slider moved back: the count follows the frame drawn
+    polyscope.show(1)
+    assert counted() == ["frame 0/2"]
     b.queue.put(("frame", "sim", (rest, 2, 0.2, U[2])))
     polyscope.show(1)
-    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 2
+    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 0
+    assert counted() == ["frame 0/2"]
+    b.viewer._frame(sim, 2)
+    polyscope.show(1)
+    assert counted() == ["frame 2/2"]
 
     done = dict(rest, vertex_attributes={f"displacement_{k}": u for k, u in enumerate(U)})
     b.queue.put(("done", "sim", {"outputs": {"mesh": done}, "report": {"time": [0, 0.1, 0.2]},
@@ -1298,6 +1318,7 @@ def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
     sim = next(s for s in b.viewer.stages if s["name"] == "sim")
     assert b.viewed["sim"] == "k" and "sim" not in b.live
     assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 2
+    assert counted() == []  # done: no count
 
     again = dict(rest)  # a new run: its own mesh at rest
     b.queue.put(("frame", "sim", (again, 0, 0.0, U[0])))

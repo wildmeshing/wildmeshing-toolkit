@@ -64,7 +64,8 @@ stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
 shown alone; a simulation as soon as it starts, its slider gaining each frame as it is solved
-(following the newest while on the last), its result replacing the frames so far when it is done.
+(following the newest while on the last), its result replacing the frames so far when it is done;
+while it runs, the top of the view shows the frame drawn and the last step, "frame 57/400".
 Each component runs in a process of its own: a crash fails only its stage, and
 "stop" ends the running one, the stages after it not run. The "log" window holds a stage's log,
 live while it runs, each line in its spdlog level's colour (else its ANSI colour); "clear" hides
@@ -477,6 +478,7 @@ class Gui:
         self.viewed = {}  # stage -> the key of the result the viewer shows
         # simulation stage -> the mesh at rest of its run whose frames so far the viewer shows
         self.live = {}
+        self.last_step = {}  # simulation stage -> the last step its run solves (_last_step)
         self.queue = queue.Queue()
         self.thread = None
         self.message = ""
@@ -1076,8 +1078,39 @@ class Gui:
             self.viewer.set_stage(name, {"mesh": mesh}, {}, self._input(name),
                                   folder=self._folder(name))
             self.live[name] = mesh
+            self.last_step[name] = self._last_step(name)
             self.viewed.pop(name, None)  # so that the result replaces this view
         self.viewer.add_frame(name, step, time, displacement)
+
+    def _last_step(self, name):
+        """The last step the simulation stage `name` solves (polyfem_sim.time_steps of its
+        options); None when not known."""
+        try:
+            from .polyfem_ops.polyfem_sim import time_steps
+            return time_steps(self.pipeline._resolved(self.stage(name)))
+        except (ImportError, ValueError, StopIteration):
+            return None
+
+    def _frame_counter(self, left, right):
+        """While a simulation runs: the frame of it the view draws and its last step,
+        "frame 57/400", at the top of the view between the two columns."""
+        psim = self.psim
+        # Text alone: no title bar, sized to it, and clicks go through to the view.
+        flags = (psim.ImGuiWindowFlags_NoDecoration | psim.ImGuiWindowFlags_AlwaysAutoResize
+                 | psim.ImGuiWindowFlags_NoInputs | psim.ImGuiWindowFlags_NoMove
+                 | psim.ImGuiWindowFlags_NoSavedSettings | psim.ImGuiWindowFlags_NoNav
+                 | psim.ImGuiWindowFlags_NoFocusOnAppearing)
+        for name in self.live:
+            stage = next((s for s in self.viewer.stages if s["name"] == name), None)
+            frames = stage["frames"] if stage else None
+            if not frames:
+                continue
+            last = self.last_step.get(name)
+            psim.SetNextWindowPos(((left + right) / 2, MARGIN), psim.ImGuiCond_Always, (0.5, 0.0))
+            psim.Begin(f"##frame{name}", True, flags)
+            psim.TextUnformatted(f"frame {frames['steps'][frames['frame']]}"
+                                 + (f"/{last}" if last is not None else ""))
+            psim.End()
 
     def _log_path(self):
         running = self.pipeline.running
@@ -2238,6 +2271,7 @@ class Gui:
         psim.Begin("view", True, psim.ImGuiWindowFlags_HorizontalScrollbar)
         self.viewer.panel()
         psim.End()
+        self._frame_counter(left, right)
 
         # The log spans the gap between the columns; its height is the one thing to drag.
         span = max(right - MARGIN - left, 200)
