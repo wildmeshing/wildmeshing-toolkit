@@ -120,13 +120,14 @@ struct Parameters : public wmtk::OptimizerParameters
     bool label_growth = true;
     /// EXPERIMENTAL_t_ops_loop (see the spec, 2026-12-06): the offset loop v0.1, t_split and
     /// t_collapse under the link condition on the band energy alone, in place of the march, label
-    /// growth and the optimization (TopoOffsetTriMesh::t_ops_loop()). 2D, one Out entry.
+    /// growth and the optimization (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()). One Out
+    /// entry.
     bool t_ops_loop = false;
     /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
-    /// touch under t_ops_loop (TopoOffsetTriMesh::t_ops_loop()).
+    /// touch under t_ops_loop (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
     std::vector<std::array<std::string, 2>> t_ops_allow_contact;
     /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
-    /// "free" or "off" (TopoOffsetTriMesh::t_ops_loop()).
+    /// "free" or "off" (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
     std::string t_ops_smooth = "level_set";
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).

@@ -440,11 +440,16 @@ bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
     // between a band cell and a cell of its old region's complement bounds nothing any more -- the
     // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
     // and the faces it uncovers are front, not that region's surface, from the flip on.
+    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a cell the loop gives the band keeps
+    // every tag (t_ops_loop()'s add_band()), so a cell's regions are its tags as stored, as the
+    // loop's tracking reads them (face_is_on_surface()). Read as above, the region boundary a
+    // join covers would be untracked while the loop still tracks it. As 2D's
+    // edge_bounds_regions().
     const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
     if (opp) {
         const auto regions = [&](const size_t t) {
             const CellTag& g = m_tet_attribute[t].tag;
-            return cell_is_offset_band(t) ? m_offset_params.protected_kept(g) : g;
+            return cell_is_offset_band(t) && !m_t_ops ? m_offset_params.protected_kept(g) : g;
         };
         if (regions(f.tid(*this)) != regions(opp->tid(*this))) return true;
     }
@@ -735,6 +740,9 @@ bool TopoOffsetTetMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TetOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    // The loop's sides of the level set (t_ops_side_excess()), the excess where the move started
+    // recorded by smooth_before(). As 2D's.
+    if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) return false;
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -2569,6 +2577,18 @@ bool TopoOffsetTetMesh::is_order_2_edge(const Tuple& e) const
 
 size_t TopoOffsetTetMesh::get_order_of_vertex(const size_t vid) const
 {
+    // EXPERIMENTAL_t_ops_loop: from the faces as face_is_on_surface() then reads them, from the
+    // tags, not the stored order, which the loop does not keep (2D reads its orders live,
+    // TriMesh); cached inside the loop's link condition (m_t_ops_in_link).
+    if (m_t_ops) {
+        if (!m_t_ops_in_link.local()) return compute_vertex_order(vid);
+        auto& cache = m_t_ops_order_cache.local();
+        const auto it = cache.find(vid);
+        if (it != cache.end()) return it->second;
+        const size_t order = compute_vertex_order(vid);
+        cache.emplace(vid, order);
+        return order;
+    }
     return m_vertex_attribute.at(vid).m_order;
 }
 
@@ -3436,6 +3456,19 @@ void TopoOffsetTetMesh::release_covered_face_tags()
     }
 }
 
+CellTag TopoOffsetTetMesh::face_own_tags_held(const size_t fid) const
+{
+    // See the declaration.
+    CellTag own;
+    if (m_sheet_tag > 0 && m_face_extra[fid].on_sheet) own.insert(m_sheet_tag);
+    const size_t F = m_face_tag_names.size();
+    const LabelIds& set = m_face_attribute[fid].labels();
+    for (const auto& [id, bit] : m_face_tag_bit) {
+        if (size_t(bit) < F && set.contains(LabelId(bit))) own.insert(id);
+    }
+    return own;
+}
+
 bool TopoOffsetTetMesh::offset_is_manifold()
 {
     // collect tets in closed offset (labelled 1 or 2)
@@ -3501,6 +3534,8 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat tet is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TetOptimizerMesh::smooth_after()).
+    // Inside a whole join of EXPERIMENTAL_t_ops_loop every cell passes (see m_t_ops_join).
+    if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }

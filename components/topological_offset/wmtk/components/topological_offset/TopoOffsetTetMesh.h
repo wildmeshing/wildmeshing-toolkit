@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 
 #include <wmtk/TetMesh.h>
 #include <wmtk/TetOptimizerMesh.h>
@@ -181,7 +182,8 @@ public: // mode for splitting in marching tets
         SphereTrace = 1, // marching_tets (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
-        Optimization = 5 // the optimization phase; the shared engine places the vertex
+        Optimization = 5, // the optimization phase; the shared engine places the vertex
+        TSplit = 6 // EXPERIMENTAL_t_ops_loop's t_split: at m_t_split's fraction from its end
     };
 
 public:
@@ -1995,6 +1997,12 @@ public:
     /// returns true; returns whether one did. A band face on the domain boundary counts.
     template <typename F>
     bool for_each_live_offset_face_at(size_t vid, F&& fn) const;
+    /// Every face through vid, from vid's own tet list alone: fn(sorted vertex triple, ta, tb),
+    /// ta < tb its two tets, tb = size_t(-1) for a face of the domain boundary, until fn returns
+    /// true; returns whether one did. for_each_live_offset_face_at() and, under m_t_ops,
+    /// vertex_is_on_surface() read the faces so.
+    template <typename F>
+    bool for_each_face_pair_at(size_t vid, F&& fn) const;
     /**
      * @brief Re-derive m_is_on_offset for one vertex from the cell labels, exactly.
      *
@@ -2012,6 +2020,16 @@ public:
      * unhold a vertex that is still on a region boundary. See the CLAUDE.md note.
      */
     void refresh_offset_membership(size_t vid);
+    /// After a cell's label changed, main's rule for its faces, edges and corners (label_cleanup(),
+    /// and EXPERIMENTAL_t_ops_loop after each of its operations), as 2D's
+    /// refresh_edge_after_relabel() and refresh_vertex_after_relabel(): the face's label; a region
+    /// face keeps its class (held; under label_growth or the loop), a face on the live front takes
+    /// the offset class, an offset face no longer on it is released; the edge's label; the
+    /// vertex's label, front membership (refresh_offset_membership()) and surface flag
+    /// (vertex_has_tracked_face()). Faces first: the vertex's reads the faces'.
+    void refresh_face_after_relabel(const Tuple& f);
+    void refresh_edge_after_relabel(const Tuple& e);
+    void refresh_vertex_after_relabel(size_t v);
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset face,
     /// and how many are the other way round. Whole-mesh, O(V x ring); zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
@@ -2315,6 +2333,10 @@ public:
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
     bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
+    /// The state collapse_after_vertex() reads, which collapse_before_vertex() takes first: the
+    /// merged faces' extras, the edge labels, the flattest cell, the edge's link. Alone under
+    /// EXPERIMENTAL_t_ops_loop (the engine's bookkeeping-only collapse). As 2D's.
+    void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
     /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
@@ -2387,6 +2409,11 @@ public:
     /// exempted it from the envelopes. init_surfaces_and_boundaries() tracks the faces it holds
     /// of at load; untrack_covered_boundaries() asks it again after the band's retagging.
     bool face_is_tag_boundary(const Tuple& f) const;
+    /// The tags face `fid` (Tuple::fid()) carries itself: the sheet group (on_sheet) and its face
+    /// tags (their input-set bits), as face_is_tag_boundary() reads them. The loop
+    /// (t_ops_loop()) tracks a face that carries one; it never releases them where the band
+    /// covers the face. 2D's edge_own_tags_held().
+    CellTag face_own_tags_held(size_t fid) const;
 
     /// Whether edge `loc` lies on a region boundary / on the offset surface, by the cached face
     /// classes.
@@ -3443,6 +3470,74 @@ public:
     bool invariants(const std::vector<Tuple>& tets) override;
     //// overriden splits/invariants
 
+    /**
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec, whose doc is the full description), 3D: the
+     * 3D twin of TopoOffsetTriMesh::t_ops_loop() (TOpsLoop2d.cpp), which says what each stage
+     * does and why; here one dimension up: cells are tets, the front is the faces with one cell
+     * in S, a split edge has a ring of cells. S is the input region (cell label 1) and the band
+     * (label 2), born by main's march. The march writes the band's output tags over a cell's own
+     * but the protected ones (set_offset_tet_tags()); in the loop a cell joining the band adds
+     * them to its own, and a cell leaving it drops them alone.
+     */
+    void t_ops_loop();
+    /// Set by t_ops_loop(), as 2D's: face_is_on_surface(), vertex_is_on_surface() and
+    /// get_order_of_vertex() read the cells' tags, the collapse hooks keep the bookkeeping alone.
+    bool m_t_ops = false;
+    /// Under m_t_ops, as 2D's m_t_ops_entity: >= 0, face_is_on_surface() tracks only the faces
+    /// whose two cells differ in this tag (one tag's boundary alone); -2: no face (the mesh
+    /// alone); -1: every boundary. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<int64_t> m_t_ops_entity{int64_t(-1)};
+    /// Set by t_ops_loop() around its link condition (substructure_link_condition()), which asks a
+    /// vertex's order once per tracked face at the edge's ends: get_order_of_vertex() then caches
+    /// the orders it computes (m_t_ops_order_cache, cleared at each set), the mesh and
+    /// m_t_ops_entity not changing within one call. 2D reads its orders live (TriMesh); 3D stores
+    /// them (m_order), which the loop's tracking from the tags does not keep, so under m_t_ops
+    /// they are computed. MEASURED (12-07, the 3D port's first version, a sphere overlay):
+    /// computing each one each time was ~85% of the link condition's time. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_in_link{char(0)};
+    mutable wmtk::threading::enumerable_thread_specific<std::unordered_map<size_t, size_t>>
+        m_t_ops_order_cache;
+    /// As 2D's m_t_ops_join: inside a whole join, invariants() lets a flat or inverted cell pass.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
+    /// As 2D's m_t_ops_hold: around a length collapse, collapse_edge_after() holds every tracked
+    /// face the collapse moves inside its envelope, the engine's after-check.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
+    /// Under m_t_ops: cell tid's tags as tracking reads them: as stored. As 2D's.
+    CellTag t_ops_tags(size_t tid) const;
+    /// Under m_t_ops: whether face `fid` (Tuple::fid()) between cells t1 and t2 is tracked, as
+    /// face_is_on_surface() says (see there); vertex_is_on_surface() asks it of the faces it finds
+    /// in the vertex's own tet list.
+    bool face_tracked_live(size_t fid, size_t t1, size_t t2) const;
+    /// EXPERIMENTAL_t_ops_loop's t_split: the split of an edge at `fraction` from end `from`,
+    /// exactly (EdgeSplitMode::TSplit, marching_split_edge_before()); new_vertex is the vertex it
+    /// made (marching_split_edge_after()). As 2D's.
+    struct TSplitPlacement
+    {
+        size_t from = 0;
+        Rational fraction = Rational(0.5);
+        size_t new_vertex = size_t(-1);
+    };
+    wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
+    /// Under m_t_ops, where vertex vid lies by its cells' labels, for the loop's smoothing
+    /// (EXPERIMENTAL_t_ops_smooth): on the input region (a cell of label 1), in the band alone,
+    /// off S alone, or on the front (cells of the band and of label 0). As 2D's.
+    enum class TOpsSide { Input, Band, Off, Front };
+    TOpsSide t_ops_side(size_t vid) const;
+    /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
+    /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
+    /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
+    /// starts), m_t_ops_side_pre, recorded by smooth_before() (smoothing_position_is_allowed()).
+    /// As 2D's.
+    double t_ops_side_excess(size_t vid, const Vector3d& p) const;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_t_ops_side_pre{0.};
+    /// EXPERIMENTAL_t_ops_smooth "level_set": front vertex t's move, the engine's projected step
+    /// (smooth_vertex_3d()) with the level set for the envelope, as 2D's
+    /// smooth_front_on_level_set(): each candidate x + 2^-k (y - x), y the engine's solve,
+    /// projected along the distance's gradient to d = delta; the first within tol of the level
+    /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
+    /// smoothing_position_is_allowed() is taken.
+    bool smooth_front_on_level_set(const Tuple& t);
+
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
     /// optimize_offset(), which the driver calls afterwards.
@@ -3505,7 +3600,8 @@ public:
     void untrack_covered_boundaries();
     /// Whether held face `f` still bounds two regions: the regions of its two cells differ -- a
     /// cell's regions are its tags, a band cell's its protected tags alone, the band's own tags
-    /// having replaced the rest -- or it carries a sheet or a face tag. The wall bounds none.
+    /// having replaced the rest (in the loop, m_t_ops, its tags as stored: the loop
+    /// concatenates) -- or it carries a sheet or a face tag. The wall bounds none.
     /// untrack_covered_boundaries()' rule for region faces; at load (no band) it is
     /// face_is_tag_boundary()'s.
     bool face_bounds_regions(const Tuple& f) const;

@@ -97,93 +97,25 @@ size_t TetOptimizerMesh::collapse_all_edges_impl(
     return accepted;
 }
 
-bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edge
+void TetOptimizerMesh::collapse_cache_begin(const Tuple& loc)
 {
     const auto& VA = m_vertex_attribute;
     auto& cache = collapse_cache.local();
-
     cache.changed_faces.clear();
     cache.changed_tids.clear();
     cache.changed_energies.clear();
     cache.surface_faces.clear();
     cache.renamed_orientations.clear();
     cache.boundary_edges.clear();
+    cache.v1_id = loc.vid(*this);
+    cache.v2_id = switch_vertex(loc).vid(*this);
+    cache.edge_length = (VA[cache.v1_id].m_posf - VA[cache.v2_id].m_posf).norm();
+}
 
-    size_t v1_id = loc.vid(*this);
-    auto loc1 = switch_vertex(loc);
-    size_t v2_id = loc1.vid(*this);
-
-    cache.v1_id = v1_id;
-    cache.v2_id = v2_id;
-
-    cache.edge_length =
-        (VA[v1_id].m_posf - VA[v2_id].m_posf).norm(); // todo: duplicated computation
-
-    // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
-    // an edge that is already at target only makes its neighbours longer, so this is where
-    // "as few elements as hold the max energy" has to be traded against "elements the size
-    // the user asked for". Deliberately NOT scaled by the sizing field: see
-    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work. With a
-    // sizing mesh the target is the length it asks for at the edge's ends.
-    if (m_coarsen_mode && !m_params.coarsen_unbounded) {
-        if (m_sizing_mesh) {
-            const double t =
-                0.8 * 0.5 * (coarsen_target_length(v1_id) + coarsen_target_length(v2_id));
-            if (cache.edge_length > t) {
-                return collapse_reject(CollapseReject::coarsen_length);
-            }
-        } else if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
-            return collapse_reject(CollapseReject::coarsen_length);
-        }
-    }
-
-    ///check if on bbox/surface/boundary
-    // bbox
-    if (!VA[v1_id].on_bbox_faces.empty()) {
-        if (VA[v2_id].on_bbox_faces.size() < VA[v1_id].on_bbox_faces.size()) {
-            return collapse_reject(CollapseReject::bbox);
-        }
-        for (int on_bbox : VA[v1_id].on_bbox_faces)
-            if (std::find(
-                    VA[v2_id].on_bbox_faces.begin(),
-                    VA[v2_id].on_bbox_faces.end(),
-                    on_bbox) == VA[v2_id].on_bbox_faces.end()) {
-                return collapse_reject(CollapseReject::bbox);
-            }
-    }
-
-    // surface
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
-        // Moving a surface vertex onto a non-surface one is only safe if the destination is
-        // inside the envelope. With no envelope to ask, that cannot be certified, so refuse --
-        // which is also what keeps this from dereferencing a null envelope. Both applications
-        // that reach here always have one, so the guard never fires for them.
-        //
-        // m_envelope is the union of every input's envelope, so this is only a NECESSARY
-        // condition where faces are held to their own inputs (surface_envelope_for_face()): a
-        // point outside the union is outside every face's envelope. It stays a cheap prefilter;
-        // the faces the survivor keeps are checked against their own sets after the collapse.
-        if (!VA[v2_id].m_is_on_surface &&
-            (!m_envelope || m_envelope->is_outside(VA[v2_id].m_posf))) {
-            return collapse_reject(CollapseReject::surface_leaves_envelope);
-        }
-    }
-
-    // Feature-point anchors (see TetOptimizerMesh). Immediately before the application's
-    // hook, which is where tetwild asked it first.
-    if (collapse_breaks_feature_point(v1_id, v2_id)) {
-        return collapse_reject(CollapseReject::feature_point);
-    }
-
-    // The application counts its own reasons (CollapseReject::app_*).
-    if (!collapse_before_vertex(v1_id, v2_id, cache.edge_length)) {
-        return false;
-    }
-
-    if (m_params.limit_collapse_length && collapse_leaves_long_edge(v1_id, v2_id)) {
-        return collapse_reject(CollapseReject::limit_length);
-    }
-
+bool TetOptimizerMesh::collapse_cache_tets(const Tuple& loc, const bool rules)
+{
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
 
     const auto n1_locs = get_one_ring_tids_for_vertex(loc);
 
@@ -209,7 +141,7 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
             }
         }
 
-        if (is_inverted(vs)) {
+        if (rules && is_inverted(vs)) {
             return collapse_reject(CollapseReject::inverted);
         }
         double q = get_quality(vs);
@@ -217,33 +149,21 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         // AFTER re-smoothing instead -- that is the whole point of it. The inversion check
         // above still applies: an inverted cell is not something smoothing can repair, since
         // smooth_vertex_3d refuses to start from one.
-        if (!m_coarsen_mode && !collapse_quality_allowed(v1_id, q, cache.max_energy)) {
+        if (rules && !m_coarsen_mode && !collapse_quality_allowed(v1_id, q, cache.max_energy)) {
             return collapse_reject(CollapseReject::quality);
         }
         cache.changed_energies.emplace_back(q);
     }
     assert(cache.changed_energies.size() == cache.changed_tids.size());
 
-    // If both vertices are on the surface and the edge is on no tracked face, the collapsing
-    // edge itself must be inside the envelope (collapsing_edge_envelope()), as in 2D
-    // (TriOptimizerMesh::collapse_edge_before()). The check of every face the collapse keeps
-    // does not cover it: the envelope is one-sided and the union of a whole input's faces, so
-    // a surface vertex moved through a solid onto another surface of its input keeps every
-    // face on a surface while the solid between folds away. Until 2026-11 3D had no such rule;
-    // measured on orientation-configurations (a box resting on a plate and the rest), 1956
-    // such collapses were tried, refused by the quality gate (976), which the coarsening pass
-    // skips, by the inversion test (967) and by the faces' own check (13), none by a rule of
-    // their own. After the energies, as in 2D: the exact segment test is the expensive one.
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface &&
-        get_num_surface_faces_for_edge({{v1_id, v2_id}}) == 0) {
-        const std::shared_ptr<Envelope> env = collapsing_edge_envelope(v1_id, v2_id);
-        if (env &&
-            env->is_outside(std::array<Eigen::Vector3d, 2>{{VA[v1_id].m_posf, VA[v2_id].m_posf}})) {
-            return collapse_reject(CollapseReject::edge_leaves_envelope);
-        }
-    }
+    return true;
+}
 
-    //
+void TetOptimizerMesh::collapse_cache_faces(const Tuple& loc)
+{
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+
     const auto n12_locs = get_incident_tids_for_edge(loc); // todo: duplicated computation
     for (const size_t& tid : n12_locs) {
         auto vs = oriented_tet_vids(tid);
@@ -267,6 +187,13 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         f_attr.add_orientation_from(m_face_attribute.at(global_fid2), merged, merged);
         cache.changed_faces.push_back(std::make_pair(f_attr, f_vids));
     }
+}
+
+bool TetOptimizerMesh::collapse_cache_features(const Tuple& loc, const bool rules)
+{
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+    const auto n1_locs = get_one_ring_tids_for_vertex(loc);
 
     // Feature-edge tags: cache every edge of every tet incident to v1 -- the tets that get
     // rewired or deleted. This includes the deleted tets' link edges (la,lb), which contain
@@ -283,7 +210,7 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         // the surface-split's surface_triangle_is_outside check, and of the open-boundary
         // collapse guard. Each kind refuses under its own reason, so the accounting can tell
         // the kinds apart.
-        if (m_feature_envelope || m_order2_edge_envelope) {
+        if (rules && (m_feature_envelope || m_order2_edge_envelope)) {
             // The edges as they will be: renamed, and two the collapse welds into one merged, so
             // the merged edge is held to the tubes of both its input sets.
             for (const auto& [p, tags] : remap_edge_tags(cache.changed_edges, v1_id, v2_id)) {
@@ -303,6 +230,16 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
             }
         }
     }
+
+    return true;
+}
+
+void TetOptimizerMesh::collapse_cache_surface(const Tuple& loc)
+{
+    const auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+    const auto n1_locs = get_one_ring_tids_for_vertex(loc);
 
     if (VA[v1_id].m_is_on_surface) {
         // this code must check if a face is tagged as surface face
@@ -411,6 +348,113 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         wmtk::vector_unique(bs);
         cache.boundary_edges = bs;
     }
+}
+
+bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edge
+{
+    const auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    collapse_cache_begin(loc);
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+
+    // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
+    // an edge that is already at target only makes its neighbours longer, so this is where
+    // "as few elements as hold the max energy" has to be traded against "elements the size
+    // the user asked for". Deliberately NOT scaled by the sizing field: see
+    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work. With a
+    // sizing mesh the target is the length it asks for at the edge's ends.
+    if (m_coarsen_mode && !m_params.coarsen_unbounded) {
+        if (m_sizing_mesh) {
+            const double t =
+                0.8 * 0.5 * (coarsen_target_length(v1_id) + coarsen_target_length(v2_id));
+            if (cache.edge_length > t) {
+                return collapse_reject(CollapseReject::coarsen_length);
+            }
+        } else if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
+            return collapse_reject(CollapseReject::coarsen_length);
+        }
+    }
+
+    ///check if on bbox/surface/boundary
+    // bbox
+    if (!VA[v1_id].on_bbox_faces.empty()) {
+        if (VA[v2_id].on_bbox_faces.size() < VA[v1_id].on_bbox_faces.size()) {
+            return collapse_reject(CollapseReject::bbox);
+        }
+        for (int on_bbox : VA[v1_id].on_bbox_faces)
+            if (std::find(
+                    VA[v2_id].on_bbox_faces.begin(),
+                    VA[v2_id].on_bbox_faces.end(),
+                    on_bbox) == VA[v2_id].on_bbox_faces.end()) {
+                return collapse_reject(CollapseReject::bbox);
+            }
+    }
+
+    // surface
+    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
+        // Moving a surface vertex onto a non-surface one is only safe if the destination is
+        // inside the envelope. With no envelope to ask, that cannot be certified, so refuse --
+        // which is also what keeps this from dereferencing a null envelope. Both applications
+        // that reach here always have one, so the guard never fires for them.
+        //
+        // m_envelope is the union of every input's envelope, so this is only a NECESSARY
+        // condition where faces are held to their own inputs (surface_envelope_for_face()): a
+        // point outside the union is outside every face's envelope. It stays a cheap prefilter;
+        // the faces the survivor keeps are checked against their own sets after the collapse.
+        if (!VA[v2_id].m_is_on_surface &&
+            (!m_envelope || m_envelope->is_outside(VA[v2_id].m_posf))) {
+            return collapse_reject(CollapseReject::surface_leaves_envelope);
+        }
+    }
+
+    // Feature-point anchors (see TetOptimizerMesh). Immediately before the application's
+    // hook, which is where tetwild asked it first.
+    if (collapse_breaks_feature_point(v1_id, v2_id)) {
+        return collapse_reject(CollapseReject::feature_point);
+    }
+
+    // The application counts its own reasons (CollapseReject::app_*).
+    if (!collapse_before_vertex(v1_id, v2_id, cache.edge_length)) {
+        return false;
+    }
+
+    if (m_params.limit_collapse_length && collapse_leaves_long_edge(v1_id, v2_id)) {
+        return collapse_reject(CollapseReject::limit_length);
+    }
+
+
+    // The tets the collapse changes, their qualities after it, and two of its rules: no tet
+    // inverted, the quality gate (collapse_cache_tets()).
+    if (!collapse_cache_tets(loc, /*rules=*/true)) {
+        return false;
+    }
+
+    // If both vertices are on the surface and the edge is on no tracked face, the collapsing
+    // edge itself must be inside the envelope (collapsing_edge_envelope()), as in 2D
+    // (TriOptimizerMesh::collapse_edge_before()). The check of every face the collapse keeps
+    // does not cover it: the envelope is one-sided and the union of a whole input's faces, so
+    // a surface vertex moved through a solid onto another surface of its input keeps every
+    // face on a surface while the solid between folds away. Until 2026-11 3D had no such rule;
+    // measured on orientation-configurations (a box resting on a plate and the rest), 1956
+    // such collapses were tried, refused by the quality gate (976), which the coarsening pass
+    // skips, by the inversion test (967) and by the faces' own check (13), none by a rule of
+    // their own. After the energies, as in 2D: the exact segment test is the expensive one.
+    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface &&
+        get_num_surface_faces_for_edge({{v1_id, v2_id}}) == 0) {
+        const std::shared_ptr<Envelope> env = collapsing_edge_envelope(v1_id, v2_id);
+        if (env &&
+            env->is_outside(std::array<Eigen::Vector3d, 2>{{VA[v1_id].m_posf, VA[v2_id].m_posf}})) {
+            return collapse_reject(CollapseReject::edge_leaves_envelope);
+        }
+    }
+
+    //
+    collapse_cache_faces(loc);
+    // The feature edges' cache, and their tubes' rule (collapse_cache_features()).
+    if (!collapse_cache_features(loc, /*rules=*/true)) {
+        return false;
+    }
+    collapse_cache_surface(loc);
 
     // A collapse can change the substructure's topology only when both ends are on it: the
     // tracked surface, a tagged curve, which the link condition counts wherever it lies, or an
@@ -439,6 +483,97 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     }
 
     return true;
+}
+
+bool TetOptimizerMesh::collapse_apply_cache(const Tuple& loc)
+{
+    auto& VA = m_vertex_attribute;
+    auto& cache = collapse_cache.local();
+    const size_t v1_id = cache.v1_id, v2_id = cache.v2_id;
+
+    //// update attrs
+    // tet attr
+    for (int i = 0; i < cache.changed_tids.size(); i++) {
+        set_cell_quality(cache.changed_tids[i], cache.changed_energies[i]);
+    }
+    // vertex attr
+    round(loc);
+    VA[v2_id].m_is_on_surface = VA.at(v1_id).m_is_on_surface || VA.at(v2_id).m_is_on_surface;
+    // v2 keeps its own sizing scalar. The scalars sample a field over space, and v2 stays where
+    // it is, so the field there is still v2's value. The min of the two, the rule until
+    // 2026-12, wrote v1's value at v2's position: each split/collapse cycle moved a small value
+    // one edge outward and nothing raised it again, so the refined region grew to the domain
+    // walls.
+    VA[v2_id].m_order = std::max(VA.at(v1_id).m_order, VA.at(v2_id).m_order);
+
+    // no need to update on_bbox_faces
+    // face attr
+    // Faces renamed in place keep their slot but not their vertex set; re-express their
+    // orientation against the new one. First, so the merged faces below -- which are among them
+    // when the face (v1,l1,l2) also bounds a tet of v1's ring -- overwrite with the sum.
+    for (const auto& [f, o] : cache.renamed_orientations) {
+        if (const auto found = try_tuple_from_face(f); found.has_value()) {
+            m_face_attribute[std::get<1>(found.value())].set_orientation_from(o, f, f);
+        }
+    }
+    for (auto& info : cache.changed_faces) {
+        auto& f_attr = info.first;
+        auto& old_vids = info.second;
+        //
+        const auto found = try_tuple_from_face({{v2_id, old_vids[1], old_vids[2]}});
+        if (!found.has_value()) {
+            // the collapse removed the face this attribute was to land on
+            return collapse_reject(CollapseReject::after_face_attribute);
+        }
+        m_face_attribute[std::get<1>(found.value())] = f_attr;
+    }
+
+    // Feature-edge tags: cache-driven restore with v1 renamed to v2 (see the cache comment
+    // in collapse_edge_before). False means a tagged edge no longer exists -- abort, the
+    // rollback undoes everything.
+    if (m_track_feature_edges) {
+        if (!feature_edges_restore_remap(cache.changed_edges, v1_id, v2_id)) {
+            return collapse_reject(CollapseReject::after_feature_edge);
+        }
+        // With the face tags written back above, the face counts are the post-collapse truth.
+        drop_stale_order2_tags(cache.changed_edges, v1_id, v2_id);
+        // After the restore, not in collapse_after_vertex: what the survivor's feature state
+        // is depends on the edge tags around it, and those are the post-collapse truth only
+        // from here on.
+        collapse_after_features(v1_id, v2_id);
+    }
+
+    // The survivor takes over the anchor the collapsed vertex carried, if it carries none.
+    if (m_track_feature_points &&
+        m_feature_point_attribute[v2_id].m_feature_point_id == NO_FEATURE_POINT) {
+        m_feature_point_attribute[v2_id].m_feature_point_id =
+            m_feature_point_attribute[v1_id].m_feature_point_id;
+    }
+
+    // Now that the vertex flag OR (above) and the face tags (the loop above) are the
+    // post-collapse truth, decide whether the survivor keeps its open-boundary flag.
+    collapse_after_vertex(v1_id, v2_id);
+    return true;
+}
+
+bool TetOptimizerMesh::collapse_edge_bookkeeping_before(const Tuple& loc)
+{
+    collapse_cache_begin(loc);
+    auto& cache = collapse_cache.local();
+    collapse_bookkeeping_before_vertex(cache.v1_id, cache.v2_id);
+    collapse_cache_tets(loc, /*rules=*/false);
+    collapse_cache_faces(loc);
+    collapse_cache_features(loc, /*rules=*/false);
+    collapse_cache_surface(loc);
+    return true;
+}
+
+bool TetOptimizerMesh::collapse_edge_bookkeeping_after(const Tuple& loc)
+{
+    if (!TetMesh::collapse_edge_after(loc)) {
+        return collapse_reject(CollapseReject::after_base);
+    }
+    return collapse_apply_cache(loc);
 }
 
 bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
@@ -517,68 +652,9 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
     // -- measured on feature_demo4: three corners lost their flags, every boundary guard went
     // blind to them, and the coarsening pass collapsed them away, 0.5 deep.)
 
-    //// update attrs
-    // tet attr
-    for (int i = 0; i < cache.changed_tids.size(); i++) {
-        set_cell_quality(cache.changed_tids[i], cache.changed_energies[i]);
+    if (!collapse_apply_cache(loc)) {
+        return false;
     }
-    // vertex attr
-    round(loc);
-    VA[v2_id].m_is_on_surface = VA.at(v1_id).m_is_on_surface || VA.at(v2_id).m_is_on_surface;
-    // v2 keeps its own sizing scalar. The scalars sample a field over space, and v2 stays where
-    // it is, so the field there is still v2's value. The min of the two, the rule until
-    // 2026-12, wrote v1's value at v2's position: each split/collapse cycle moved a small value
-    // one edge outward and nothing raised it again, so the refined region grew to the domain
-    // walls.
-    VA[v2_id].m_order = std::max(VA.at(v1_id).m_order, VA.at(v2_id).m_order);
-
-    // no need to update on_bbox_faces
-    // face attr
-    // Faces renamed in place keep their slot but not their vertex set; re-express their
-    // orientation against the new one. First, so the merged faces below -- which are among them
-    // when the face (v1,l1,l2) also bounds a tet of v1's ring -- overwrite with the sum.
-    for (const auto& [f, o] : cache.renamed_orientations) {
-        if (const auto found = try_tuple_from_face(f); found.has_value()) {
-            m_face_attribute[std::get<1>(found.value())].set_orientation_from(o, f, f);
-        }
-    }
-    for (auto& info : cache.changed_faces) {
-        auto& f_attr = info.first;
-        auto& old_vids = info.second;
-        //
-        const auto found = try_tuple_from_face({{v2_id, old_vids[1], old_vids[2]}});
-        if (!found.has_value()) {
-            // the collapse removed the face this attribute was to land on
-            return collapse_reject(CollapseReject::after_face_attribute);
-        }
-        m_face_attribute[std::get<1>(found.value())] = f_attr;
-    }
-
-    // Feature-edge tags: cache-driven restore with v1 renamed to v2 (see the cache comment
-    // in collapse_edge_before). False means a tagged edge no longer exists -- abort, the
-    // rollback undoes everything.
-    if (m_track_feature_edges) {
-        if (!feature_edges_restore_remap(cache.changed_edges, v1_id, v2_id)) {
-            return collapse_reject(CollapseReject::after_feature_edge);
-        }
-        // With the face tags written back above, the face counts are the post-collapse truth.
-        drop_stale_order2_tags(cache.changed_edges, v1_id, v2_id);
-        // After the restore, not in collapse_after_vertex: what the survivor's feature state
-        // is depends on the edge tags around it, and those are the post-collapse truth only
-        // from here on.
-        collapse_after_features(v1_id, v2_id);
-    }
-
-    // The survivor takes over the anchor the collapsed vertex carried, if it carries none.
-    if (m_track_feature_points &&
-        m_feature_point_attribute[v2_id].m_feature_point_id == NO_FEATURE_POINT) {
-        m_feature_point_attribute[v2_id].m_feature_point_id =
-            m_feature_point_attribute[v1_id].m_feature_point_id;
-    }
-
-    // Now that the vertex flag OR (above) and the face tags (the loop above) are the
-    // post-collapse truth, decide whether the survivor keeps its open-boundary flag.
-    collapse_after_vertex(v1_id, v2_id);
 
     if (!m_coarsen_mode) {
         return true;

@@ -1394,7 +1394,29 @@ public:
     void collapse_all_edges(bool is_limit_length = true);
     bool collapse_edge_before(const Tuple& t) override;
     bool collapse_edge_after(const Tuple& t) override;
+    /**
+     * @brief A collapse's bookkeeping alone, none of its rules: the 3D twin of
+     * TriOptimizerMesh::collapse_edge_bookkeeping_before()/after(), which says why. Before: the
+     * cache, collapse_bookkeeping_before_vertex(), the changed tets and their qualities, the
+     * merged faces, the feature edges, the surface faces. After: the base's connectivity check,
+     * then the write-back, then collapse_after_vertex(); not collapse_after_connectivity(), an
+     * application's rule.
+     */
+    bool collapse_edge_bookkeeping_before(const Tuple& t);
+    bool collapse_edge_bookkeeping_after(const Tuple& t);
 
+private:
+    // The parts collapse_edge_before()/after() and their bookkeeping-only twins share; with
+    // `rules`, false on what collapse_edge_before() refuses there (an inverted tet, the quality
+    // gate, a feature edge leaving its tube).
+    void collapse_cache_begin(const Tuple& loc);
+    bool collapse_cache_tets(const Tuple& loc, bool rules);
+    void collapse_cache_faces(const Tuple& loc);
+    bool collapse_cache_features(const Tuple& loc, bool rules);
+    void collapse_cache_surface(const Tuple& loc);
+    bool collapse_apply_cache(const Tuple& loc);
+
+public:
     /**
      * @brief Coarsen the mesh without letting the max energy rise.
      *
@@ -1659,6 +1681,8 @@ protected:
     /// Non-const: an override may cache what it measured before the collapse so its `after`
     /// counterpart can tell a regression from a defect that was already there.
     virtual bool collapse_before_vertex(size_t, size_t, double) { return true; }
+    /// As TriOptimizerMesh::collapse_bookkeeping_before_vertex().
+    virtual void collapse_bookkeeping_before_vertex(size_t, size_t) {}
     virtual bool collapse_quality_allowed(size_t v1, double quality, double ring_max) const
     {
         return !m_vertex_attribute.at(v1).m_is_rounded || quality <= ring_max;

@@ -202,6 +202,19 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
             cache.split_fraction = Rational(0.5);
             ++m_marching_midpoint_splits;
         }
+    } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
+        // EXPERIMENTAL_t_ops_loop's t_split (t_ops_loop()): at the fraction the loop chose, from
+        // the end it names. As 2D's.
+        const TSplitPlacement& placement = m_t_split.local();
+        const size_t from = placement.from;
+        if (from != cache.v1_id && from != cache.v2_id) {
+            log_and_throw_error("t_split: vertex {} is no end of the edge split", from);
+        }
+        const size_t to = from == cache.v1_id ? cache.v2_id : cache.v1_id;
+        const Vector3d& pf = VA[from].m_posf;
+        p_new = pf + placement.fraction.to_double() * (VA[to].m_posf - pf);
+        cache.split_from = from;
+        cache.split_fraction = placement.fraction;
     } else {
         log_and_throw_error("Invalid edge split mode.");
     }
@@ -364,6 +377,7 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
 
     // vertex attribute
     m_vertex_extra[v_id] = cache.new_v_extra;
+    if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.local().new_vertex = v_id;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
     // handed on in V_rational can make the double one invert a child. Until 2026-11-25 the split
@@ -487,6 +501,21 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
                 cache.split_edge_tags;
             m_feature_edge_attribute[tuple_from_edge({{v2_id, v_id}}).eid(*this)] =
                 cache.split_edge_tags;
+        }
+    }
+
+    // EXPERIMENTAL_t_ops_loop splits through here (its repair, length splits and t_splits) after
+    // the engine's state is built, which the march, running before, does not set: the rest of the
+    // engine's per-vertex state by its split's rule (TetOptimizerMesh::split_edge_after()), the
+    // split edge's tracking (on a tracked face iff the edge was; set above only on a region
+    // boundary, and a reused slot keeps its old flag), v1's partition, no feature point. As 2D's,
+    // which measured it: the engine's collapse holds a vertex's tracked faces to their envelopes
+    // only when the flag is set. Under the loop alone: main's path keeps its own.
+    if (m_t_ops) {
+        m_vertex_attribute[v_id].m_is_on_surface = vertex_has_tracked_face(v_id);
+        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
         }
     }
 
@@ -699,6 +728,17 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
         }
     }
 
+
+    // EXPERIMENTAL_t_ops_loop's repair splits faces after the engine's state is built: the rest of
+    // it, as marching_split_edge_after() sets it (the split face's tracking, v1's partition, no
+    // feature point). Under the loop alone.
+    if (m_t_ops) {
+        m_vertex_attribute[v_id].m_is_on_surface = vertex_has_tracked_face(v_id);
+        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
     return true;
 }
 
@@ -810,6 +850,20 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
         }
     }
 
+
+    // EXPERIMENTAL_t_ops_loop's repair splits cells after the engine's state is built: the rest of
+    // it, as marching_split_edge_after() sets it. A cell's interior is on no wall, no region
+    // boundary and no tracked face (a reused slot keeps its old values); v_ids[0]'s partition, no
+    // feature point. Under the loop alone.
+    if (m_t_ops) {
+        m_vertex_attribute[v_id].on_bbox_faces.clear();
+        m_vertex_extra[v_id].m_is_on_region = false;
+        m_vertex_attribute[v_id].m_is_on_surface = false;
+        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[cache.v_ids[0]].partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
     return true;
 }
 
