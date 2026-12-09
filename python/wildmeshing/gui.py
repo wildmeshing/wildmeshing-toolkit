@@ -75,7 +75,9 @@ smoothing pass -- on the operation axis, or one after another ("smoothing pass")
 table of the stages' results: vertices, cells, min and max AMIPS, whole and per body, and the
 time its run took (kept with its checkpoint; one saved before the time was recorded has none),
 and for an offset its turns and the remesh passes that ran, from its report. Editing is off
-while a run goes on.
+while a run goes on, the run reading the stages as it goes; the rest stays on: a stage and its
+"other options" fold and unfold, the filter filters, "log", an option's doc, "save checkpoint" and
+"write frames".
 "save" writes the pipeline file, asking first over a file this window has not read, or one
 changed since it read or wrote it; its paths stay relative to the folder the pipeline was loaded
 from (the current folder for a new one). An exception drawing the window shows as its message,
@@ -1242,7 +1244,8 @@ class Gui:
     # The window.
 
     def _tooltip(self, rule):
-        if rule.get("doc") and self.psim.IsItemHovered():
+        if rule.get("doc") and self.psim.IsItemHovered(
+                self.psim.ImGuiHoveredFlags_AllowWhenDisabled):  # also while a run goes on
             self.psim.SetTooltip(textwrap.fill(rule["doc"], 90))
 
     def _json(self, field, label, value):
@@ -1650,6 +1653,8 @@ class Gui:
         table = isinstance(stage["options"].get("input"), list) \
             and any(r.get("per_input") for r in rules.values())
         keys = self._per_input(name) if table else []
+        busy = self.running()  # the run reads the options as it goes
+        psim.BeginDisabled(busy)
         if table:
             self._inputs_table(stage, keys, rules, required)
         for key in list(stage["options"]):
@@ -1660,6 +1665,7 @@ class Gui:
                                    rules, unset)
             if c:
                 self.set_option(name, key, value)
+        psim.EndDisabled()
         unset = [k for k in required + optional if k not in stage["options"]]
         if not unset or not _viewer._node(psim, f"other options ({len(unset)})##other{name}"):
             return
@@ -1673,8 +1679,10 @@ class Gui:
                 continue
             for key in group_keys:
                 rule = rules.get(f"/{key}", {})
+                psim.BeginDisabled(busy)
                 if psim.SmallButton(f"+##add{name}/{key}"):
                     self.add_option(name, key)
+                psim.EndDisabled()
                 psim.SameLine()
                 psim.TextUnformatted(key)
                 self._tooltip(rule)
@@ -1981,12 +1989,15 @@ class Gui:
         psim.SetNextItemAllowOverlap()
         expanded = _viewer._node(psim, f"{i + 1}. {name}: {stage['component']} [{status}]"
                                        f"###stage{name}")
+        busy = self.running()  # one run at a time, and it reads the stages as it goes
         psim.SameLine()
+        psim.BeginDisabled(busy)
         if psim.SmallButton(f"run##run{name}"):
             self.start(name)
         if psim.IsItemHovered():
             psim.SetTooltip("Run this stage. The stages above it run only if they changed; the\n"
                             "others come from memory or the cache. The stages below wait.")
+        psim.EndDisabled()
         psim.SameLine()
         if psim.SmallButton(f"log##log{name}"):
             self.log_stage, self.unfold_log = name, True
@@ -1995,7 +2006,7 @@ class Gui:
         last = len(self.pipeline.stages) - 1
         for label, up, stuck in (("^", True, i <= 1), ("v", False, i in (0, last))):
             psim.SameLine()
-            psim.BeginDisabled(stuck)
+            psim.BeginDisabled(stuck or busy)
             if psim.SmallButton(f"{label}##{'up' if up else 'down'}{name}"):
                 self._try(self.move_stage, name, up)
             if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
@@ -2004,7 +2015,9 @@ class Gui:
                                 " inputs and stays first.")
             psim.EndDisabled()
         psim.SameLine()
+        psim.BeginDisabled(busy)
         removed = psim.SmallButton(f"x##remove{name}") and self._try(self.remove, name)
+        psim.EndDisabled()
         if not expanded:
             return
         if not removed:
@@ -2024,7 +2037,9 @@ class Gui:
         own = stage.get(field, "")
         if field == "save" and own:
             own += ".msh"
+        psim.BeginDisabled(self.running())  # the run reads the stage's paths as it goes
         _, typed[name] = psim.InputTextWithHint(f"##{field}{name}", hint, typed.get(name, own))
+        psim.EndDisabled()
         done = typed.pop(name) if psim.IsItemDeactivatedAfterEdit() else None
         if not psim.IsItemActive():
             typed.pop(name, None)  # the stage's own value again
@@ -2203,10 +2218,12 @@ class Gui:
                                 "pipeline file, and add it as an input; place it with \"move\".")
             psim.SameLine()
         psim.NewLine()
+        psim.EndDisabled()
         psim.Separator()
         for i, stage in enumerate(list(self.pipeline.stages)):
-            self._stage(i, stage)
+            self._stage(i, stage)  # editing off while busy, browsing on
         psim.Separator()
+        psim.BeginDisabled(busy)
         self._add()
         psim.EndDisabled()
         pipeline_height = psim.GetWindowHeight()  # its title bar only, when folded

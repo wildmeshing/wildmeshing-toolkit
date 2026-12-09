@@ -421,6 +421,49 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     assert not b.message.startswith("window error")
 
 
+def test_while_a_run_goes_on_the_stages_browse_but_do_not_edit(tmp_path, monkeypatch):
+    """A run reads the stages as it goes: while it does, every edit is off -- an option's value,
+    "+" for another, a stage's "run", "^", "x" and save field, the inputs, a new stage -- and the
+    rest stays on: a stage's fold, "other options" and its filter, "log", "save checkpoint", the
+    pipeline file's "save", "stop". With no run, the edits are on again."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    for name in ["a", "b", "c"]:
+        b.add_stage(name, "isotropic_remeshing")
+    b.set_option("c", "length_rel", 0.3)
+    b.pipeline.results["c"] = {"key": "k", "report": {}, "outputs": {}, "log": None}
+    imgui = pytest.importorskip("polyscope.imgui")
+    off, drawn = [], {}  # the BeginDisabled stack; each widget's label: whether drawn disabled
+    begin, end = imgui.BeginDisabled, imgui.EndDisabled
+    monkeypatch.setattr(imgui, "BeginDisabled", lambda disabled=True: (
+        off.append(disabled), begin(disabled))[1])
+    monkeypatch.setattr(imgui, "EndDisabled", lambda: (off.pop(), end())[1])
+    for widget in ["TreeNode", "SmallButton", "Button", "InputText", "InputTextWithHint",
+                   "InputDouble", "Combo"]:
+        draw = getattr(imgui, widget)
+        monkeypatch.setattr(imgui, widget, lambda label, *a, draw=draw, **k: (
+            drawn.__setitem__(label, any(off)), draw(label, *a, **k))[1])
+    edits = ["run##runc", "^##upc", "x##removec", "length_rel##c/length_rel", "##savec",
+             "##namebox", "new stage"]
+    browsing = ["###stagec", "log##logc", "##otherc", "filter##filterc",
+                "save checkpoint##checkpointc", "save"]
+
+    def disabled(label):  # the first widget drawn whose label ends so
+        return next(was for drawn_label, was in drawn.items() if drawn_label.endswith(label))
+    b.running = lambda: True
+    gui.run_window(b, "mock")
+    assert not b.message.startswith("window error") and not off
+    added = next(label for label in drawn if label.startswith("+##addc/"))
+    assert all(disabled(label) for label in edits + [added])
+    assert not any(disabled(label) for label in browsing + ["stop"])
+    drawn.clear()
+    b.running = lambda: False
+    polyscope.show(1)
+    assert not any(disabled(label) for label in edits + browsing + [added])
+
+
 def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch):
     b = gui.Gui(Pipeline([], str(tmp_path)))
     b.add_input("box", "box.obj")
