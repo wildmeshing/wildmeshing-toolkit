@@ -1,22 +1,91 @@
 #pragma once
 
 #include "volume_complex.hpp"
+#include "volume_dd.hpp"
 
-#include <wmtk/utils/dd.hpp>
+#include <wmtk/utils/Rational.hpp>
 
 #include <Eigen/Core>
 
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 /// The geometry of a volume map's local maps: patches embedded star-shaped, and the radial map
 /// between two of them.
 namespace wmtk::components::tracking::volume {
 
+/// Why an operation's map could not be built, or could not take a point: what catches it fails
+/// that alone -- the pair being built (another is tried), the operation, or the one point.
+struct Fail : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
 /// Positions by vertex id (local ids, then virtual ones); a vertex a patch does not use may hold
 /// anything.
 using Positions = std::vector<Eigen::Vector3d>;
+/// A point exactly, and positions exactly (the same layout as Positions).
+using QPoint = std::array<wmtk::Rational, 3>;
+using QPositions = std::vector<QPoint>;
+/// x exactly. A value that is not a number -- what a map in doubles gives where what it solved
+/// on is degenerate -- is a Fail, the point's or the pair's, not the Rational's error, which
+/// would fail every point of the call.
+wmtk::Rational to_q(double x);
+QPoint to_q(const Eigen::Vector3d& x);
+Eigen::Vector3d to_d(const QPoint& x);
+/// P exactly; a position that is not a number (a vertex no patch uses) as the origin.
+QPositions to_q(const Positions& P);
+/// det(b - a, c - a, d - a), exactly.
+wmtk::Rational qdet(const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d);
+/// The point with barycentric coordinates w (any non-negative weights, not all zero; normalized
+/// exactly) at the corners `c` of positions Q. Weights summing to zero, which give no point, are
+/// a Fail.
+QPoint q_combine_impl(const wmtk::Rational* w, const QPoint* const* c, size_t n);
+template <size_t N>
+QPoint q_combine(const std::array<wmtk::Rational, N>& w, const std::array<const QPoint*, N>& c)
+{
+    return q_combine_impl(w.data(), c.data(), N);
+}
+/// p's barycentric coordinates in the tet (a, b, c, d) exactly; nothing if the tet is flat.
+std::optional<std::array<wmtk::Rational, 4>>
+q_barycentric(const QPoint& p, const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d);
+/// A tet's exact integer-scaled barycentric frame (no intermediate GCDs when built or evaluated).
+struct QTetFrameImpl;
+struct QTetFrame
+{
+    std::shared_ptr<const QTetFrameImpl> impl;
+    bool flat = true;
+};
+QTetFrame q_frame(const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d);
+/// p's barycentric coordinates in the frame's tet, exactly (lambda_0 one minus the others).
+std::array<wmtk::Rational, 4> q_barycentric(const QTetFrame& f, const QPoint& p);
+/// An exact affine map between two non-degenerate tets (c -> img), evaluated directly in shared-
+/// denominator integers with at most 3 canonicalizations per point (0 for an identity tet).
+struct QAffineTetImpl;
+struct QAffineTet
+{
+    std::shared_ptr<const QAffineTetImpl> impl;
+    bool flat = true;
+    bool is_identity = false;
+};
+QAffineTet q_affine_tet(const std::array<QPoint, 4>& c, const std::array<QPoint, 4>& img);
+QPoint q_affine_eval(const QAffineTet& m, const QPoint& p);
+
+/// p's coordinates in tet t of positions P (its corners exactly there), in doubles, where they
+/// are provably within 2^-51 of the exact ones for the point p is the rounding of (by at most
+/// `delta` in each coordinate): 1 if provably in the closed tet (and `b` then those
+/// coordinates), -1 if provably out of it, 0 if the doubles cannot tell or are not that close
+/// (then exact arithmetic decides).
+int filtered_barycentric(
+    const Positions& P,
+    const Tet& t,
+    const Eigen::Vector3d& p,
+    double delta,
+    Eigen::Vector4d& b);
 
 /// The sign of det(b - a, c - a, d - a), exactly.
 int orient(
@@ -118,68 +187,13 @@ locate_in(const Tets& T, const Positions& X, const Eigen::Vector3d& p, const Acc
     return out;
 }
 
-/**
- * locate_in in double-double: positions X + XL (their low parts, history::VertexMove::lo) and the
- * point p + pl. A tet that is flat or turned over once its corners are rounded to doubles -- a
- * sliver an insertion leaves -- is positive here, and the tets do not overlap: a point is in
- * one. The tet holding p, among those `accept` takes, with p's coordinates in it (rounded,
- * clamped to it); else, of those whose box holds p (grown by 1e-9 of its size), the one p is
- * least far out of, with its smallest coordinate before clamping; nothing for a point that is
- * not a number, or out of them all.
- */
-template <typename Accept>
-std::optional<Location> locate_in_dd(
-    const Tets& T,
-    const Positions& X,
-    const Positions& XL,
-    const Eigen::Vector3d& p,
-    const Eigen::Vector3d& pl,
-    const Accept& accept)
-{
-    if (!p.allFinite()) return std::nullopt;
-    const Vector3dd q = to_dd(p, pl);
-    std::optional<Location> out;
-    for (size_t k = 0; k < T.size(); ++k) {
-        if (!accept(k)) continue;
-        const auto& t = T[k];
-        Eigen::Vector3d lo = X[t[0]], hi = lo;
-        for (int c = 1; c < 4; ++c) {
-            lo = lo.cwiseMin(X[t[c]]);
-            hi = hi.cwiseMax(X[t[c]]);
-        }
-        const double eps = 1e-9 * (hi - lo).norm();
-        if (((p.array() < lo.array() - eps) || (p.array() > hi.array() + eps)).any()) continue;
-        std::array<Vector3dd, 4> v;
-        for (int c = 0; c < 4; ++c) v[c] = to_dd(X[t[c]], XL[t[c]]);
-        // Cramer's rule: the coordinate of corner c is the volume of the tet with p in its
-        // place over the tet's.
-        const auto volume =
-            [](const Vector3dd& a, const Vector3dd& b, const Vector3dd& c, const Vector3dd& d) {
-                return (b - a).cross(Vector3dd(c - a)).dot(Vector3dd(d - a));
-            };
-        const dd whole = volume(v[0], v[1], v[2], v[3]);
-        if (!(whole.hi != 0)) continue;
-        Eigen::Vector4d b;
-        double smallest = std::numeric_limits<double>::infinity();
-        for (int c = 0; c < 4; ++c) {
-            std::array<Vector3dd, 4> w = v;
-            w[c] = q;
-            b[c] = (volume(w[0], w[1], w[2], w[3]) / whole).to_double();
-            smallest = std::min(smallest, b[c]);
-        }
-        if (!std::isfinite(smallest)) continue;
-        if (smallest >= 0) {
-            b = b.cwiseMax(0.);
-            return Location{k, b / b.sum(), 0.};
-        }
-        if (!out || smallest > out->min_coordinate) out = Location{k, b, smallest};
-    }
-    if (out) {
-        out->b = out->b.cwiseMax(0.);
-        out->b /= out->b.sum();
-    }
-    return out;
-}
+/// Where p (known to within its bounds) is with respect to the tet c: 1 if provably strictly
+/// inside (and then its coordinates in `l`, if given), -1 if provably outside (strictly out of a
+/// face's plane), 0 if the bounds cannot tell (or the tet is flat to them).
+int dd_where(
+    const bounded::Point& p,
+    const std::array<bounded::Point, 4>& c,
+    std::array<bounded::Bounded, 4>* l = nullptr);
 
 /**
  * @brief Tets embedded with every one the same way round, and a centre that sees every
@@ -188,11 +202,20 @@ std::optional<Location> locate_in_dd(
 class StarPatch
 {
 public:
-    /// Nothing if a tet is flat, or the tets are not all the same way round (exactly).
-    static std::optional<StarPatch> make(const Tets& T, const Positions& P);
+    /// Nothing if a tet is flat, or the tets are not all the same way round (exactly: at Q where
+    /// given, the exact positions P rounds, else at P). With Q, every predicate of the patch is
+    /// decided at Q, and its centre may be a point no double is.
+    static std::optional<StarPatch>
+    make(const Tets& T, const Positions& P, const QPositions* Q = nullptr);
 
     const Tets& tets() const { return m_T; }
     const Positions& positions() const { return m_P; }
+    /// Whether the patch holds exact positions (make() was given Q).
+    bool has_exact() const { return !m_Q.empty(); }
+    /// Vertex v's position exactly: Q's where given, else P's double.
+    QPoint exact(Vid v) const { return has_exact() ? m_Q[v] : to_q(m_P[v]); }
+    /// Whether some vertex of the patch is not at its double (Q differs from P).
+    bool off_doubles() const { return m_off_doubles; }
     /// The boundary faces, sorted, and the same faces oriented outwards.
     const std::vector<Tri>& faces() const { return m_F; }
     /// The diameter of the patch's bounding box.
@@ -204,11 +227,22 @@ public:
 
     /// Whether `s` is strictly inside every boundary face's plane, exactly.
     bool sees_all(const Eigen::Vector3d& s) const;
+    bool sees_all(const QPoint& s) const;
     /// Sets the centre; false (and nothing set) if it does not see every face.
     bool set_centre(const Eigen::Vector3d& s);
+    bool set_centre(const QPoint& s);
+    /// The centre, rounded, and exactly.
     const Eigen::Vector3d& centre() const { return m_s; }
+    const QPoint& exact_centre() const { return m_sq; }
+    /// Whether the centre is a double (centre() is it exactly).
+    bool centre_is_double() const { return m_centre_double; }
     /// The centre's distance to the nearest face plane, over scale().
     double margin() const;
+    /// The smallest volume, over the cube of its longest edge, of the patch's tets and of the
+    /// cones from the centre over its faces, in doubles at P and centre(); 0 if one is not
+    /// positive there. How well the patch's predicates and coordinates are conditioned in
+    /// doubles.
+    double conditioning() const;
 
     /// Where the ray from the centre through x leaves: the face (an index into faces()), the
     /// exit point's barycentric coordinates in its sorted corners, and |x - s| / |q - s|.
@@ -218,30 +252,88 @@ public:
         Eigen::Vector3d w;
         double t;
     };
-    Exit exit(const Eigen::Vector3d& x) const;
+    /// `min` is the smallest of the exit point's coordinates before they are made non-negative:
+    /// negative where doubles could not place the exit on a face.
+    Exit exit(const Eigen::Vector3d& x, double* min = nullptr) const;
+    /// The same exactly, for x in the patch: the face whose cone from the centre holds x, the
+    /// exit point's coordinates in its sorted corners and |x - s| / |q - s|, all exact.
+    struct ExactExit
+    {
+        size_t face;
+        std::array<wmtk::Rational, 3> w;
+        wmtk::Rational t;
+    };
+    ExactExit exit(const QPoint& x) const;
     /// The tet holding y (the one whose smallest barycentric coordinate is largest) and the
-    /// coordinates, in the order of tets()[tet], clamped to the tet.
+    /// coordinates, in the order of tets()[tet], clamped to the tet. `exact` (if given) tells
+    /// whether y is in it exactly (with coordinates computed exactly where doubles get them
+    /// wrong), else only within a rounding.
     struct Located
     {
         size_t tet;
         Eigen::Vector4d b;
     };
-    Located locate(const Eigen::Vector3d& y) const;
+    Located locate(const Eigen::Vector3d& y, bool* exact = nullptr) const;
+    /// The tet holding y exactly and its coordinates, exact and rounded once; `hint` is a tet
+    /// to try first. Nothing if y is in none (it is out of the patch).
+    std::optional<Located> locate(const QPoint& y, std::optional<size_t> hint = std::nullopt) const;
+    /// The same, the coordinates exact.
+    std::optional<std::pair<size_t, std::array<wmtk::Rational, 4>>> locate_exact(
+        const QPoint& y,
+        std::optional<size_t> hint = std::nullopt) const;
     /// The index in tets() of a tet given by its vertices, any order.
     std::optional<size_t> index_of(const Tet& t) const;
+
+    // ---- in double-doubles, with proven error bounds: each answers only where its bounds
+    // decide every sign, and says no (false) otherwise, for the caller to compute exactly.
+
+    /// Vertex v's exact position as double-doubles (exactly its double where it is at it).
+    bounded::Point dd_exact(Vid v) const;
+    /// Whether vertex v is exactly where it is in `o`, and whether the centres are the same
+    /// point: on the doubles where both are at them, else exactly.
+    bool same_position(Vid v, const StarPatch& o) const;
+    bool same_centre(const StarPatch& o) const;
+    /// The exact centre as double-doubles.
+    const bounded::Point& dd_centre() const { return m_sdd; }
+    /// exit(QPoint) for x known to within its bounds: the face whose cone from the centre holds
+    /// x strictly inside, provably; x's exit coordinates in its sorted corners and t.
+    struct DDExit
+    {
+        size_t face;
+        std::array<bounded::Bounded, 3> w;
+        bounded::Bounded t;
+    };
+    std::optional<DDExit> exit_dd(const bounded::Point& x) const;
+    /// locate_exact() for y known to within its bounds: the tet holding y strictly inside,
+    /// provably, and y's coordinates there.
+    std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> locate_dd(
+        const bounded::Point& y) const;
     /// About the memory it holds, in bytes.
     size_t bytes() const;
 
     /// The outward normal and a corner of each face (the plane is n.(x - a) = 0).
     std::vector<Eigen::Vector3d> normals, corners;
 
+    /// The oriented boundary faces (outward): faces()[k] with its corners in that order.
+    const std::vector<Tri>& oriented_faces() const { return m_Fo; }
+
 private:
     Tets m_T;
     Positions m_P;
+    QPositions m_Q;
+    bool m_off_doubles = false;
+    /// Per vertex, how far its exact position is from its double at most, per coordinate (0 at
+    /// its double; empty without exact positions).
+    std::vector<double> m_off;
+    /// Cached double-double exact positions for patches with vertices off doubles (empty otherwise).
+    std::vector<bounded::Point> m_Pdd;
     std::vector<Tri> m_F, m_Fo;
     std::vector<std::pair<Tet, uint32_t>> m_index; // by sorted vertices, sorted
     double m_scale = 0;
     Eigen::Vector3d m_s = Eigen::Vector3d::Zero();
+    QPoint m_sq;
+    bounded::Point m_sdd;
+    bool m_centre_double = true;
 };
 
 /**
@@ -266,6 +358,18 @@ std::optional<Eigen::Vector3d> apex_centre(const StarPatch& S);
 /// A centre for S: kernel(), else apex_centre(), else an interior apex that sees every face.
 /// `thin` tells whether the kernel was too thin for the LP.
 std::optional<Eigen::Vector3d> centre_of(const StarPatch& S, bool* thin = nullptr);
+/// Sets S's centre: centre_of()'s; else, for a patch with exact positions, a point no double
+/// may be -- the interior apex exactly, or c + eps d off a boundary apex c in exact arithmetic,
+/// eps halved down to 2^-200 of the patch. False if none.
+bool place_centre(StarPatch& S, bool* thin = nullptr);
+/// Sets one centre for both patches, so the radial map between them is the identity on the
+/// cones over the faces they share: kernel() of both; else, exactly, either one's centre if
+/// the other sees every face from it, or a vertex of both -- an apex of either, or one of
+/// `vertices` (an operation's) -- (exactly, then off it as
+/// place_centre() does, along a direction every face at it of both patches faces away from).
+/// The survivor of a collapse sees every face of both stars, so a collapse always has one.
+/// False (both centres as they were) if none.
+bool common_centre(StarPatch& a, StarPatch& b, const std::vector<Vid>& vertices = {});
 
 /**
  * @brief A fallback embedding of a cone from a boundary apex c: every vertex keeps its distance

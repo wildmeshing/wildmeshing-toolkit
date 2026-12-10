@@ -15,6 +15,7 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -46,6 +47,8 @@ using components::tracking::TetPoint;
 using components::tracking::Tracking;
 using components::tracking::VolumeMapOptions;
 using components::tracking::VolumePoint;
+using components::tracking::VolumeSurfaceMesh;
+using components::tracking::VolumeSurfaceStats;
 using components::tracking::VolumeTracking;
 
 std::vector<uint8_t> bytes_of(const py::bytes& history)
@@ -134,13 +137,30 @@ void require_volume_pair(
     }
 }
 
-VolumeMapOptions volume_options(const int64_t cache_bytes)
+VolumeMapOptions
+volume_options(const int64_t cache_bytes, const bool certify, const double source_accuracy)
 {
     if (cache_bytes < 0) throw py::value_error("cache_bytes is not negative");
+    if (!(source_accuracy > 0) || !std::isfinite(source_accuracy)) {
+        throw py::value_error("source_accuracy is a positive number");
+    }
     VolumeMapOptions options;
     options.cache_bytes = size_t(cache_bytes);
+    options.certify = certify;
+    options.source_accuracy = source_accuracy;
     return options;
 }
+
+/// What VolumeTracking's constructors' options mean, for their docstrings.
+constexpr const char* kVolumeOptionsDoc =
+    " cache_bytes: about how many bytes of operation maps to keep for later calls, 0 for none. "
+    "certify (default True): each mapped point is mapped back and must return to the point it "
+    "started as, to within source_accuracy (default 2^-50) of the diagonal of the operations' "
+    "box; one that does not is mapped again more precisely, and stored with a further term "
+    "(what with_lo returns), until it does -- about twice the cost of mapping. False: each "
+    "point is mapped once, at the precision it is given at (its low part, if any), and not "
+    "checked: stats counts no tailed or uncertified points. source_accuracy only decides how "
+    "precisely points are stored, never where a point goes.";
 
 /**
  * @brief A map, built by `build` with the GIL released: building may take long, and logs through
@@ -553,6 +573,9 @@ py::tuple volume_positions(
     std::vector<Eigen::Vector3d> positions_lo;
     if (!xyz_lo.is_none()) {
         const DataMatrix<double> L = read_bary(xyz_lo, X.rows(), 3);
+        if (!L.allFinite()) {
+            throw py::value_error("xyz_lo must contain only finite numbers");
+        }
         positions_lo.resize(size_t(X.rows()));
         for (Eigen::Index i = 0; i < X.rows(); ++i) positions_lo[i] = L.row(i).transpose();
     }
@@ -597,6 +620,254 @@ py::tuple volume_positions(
         return py::make_tuple(moved, region, moved_lo);
     }
     return py::make_tuple(moved, region);
+}
+
+/// Surfaces through the volume, either way: V float64 (n, 3), F int64 (m, 3), optional sheets
+/// int64 (m,), optional regions int64 (m,) (-1 for any), optional V_tail float64 (n, 3) or
+/// (n, k, 3). Returns (V, F, sheets, regions), appending V_tail (n_out, max_terms, 3) when
+/// with_tail=True and a stats dict when stats=True.
+py::tuple volume_surfaces(
+    const VolumeTracking& t,
+    py::handle vertices,
+    py::handle triangles,
+    const bool forward,
+    py::handle sheets,
+    py::handle regions,
+    py::handle v_tail,
+    const bool with_tail,
+    const bool with_stats,
+    const bool strict,
+    const int num_threads)
+{
+    if (num_threads < 0) {
+        throw py::value_error(
+            "num_threads must not be negative: here " + std::to_string(num_threads));
+    }
+    if (!py::isinstance<py::array>(vertices)) {
+        throw py::type_error("V must be a NumPy array of floats");
+    }
+    const auto va = py::reinterpret_borrow<py::array>(vertices);
+    if (va.dtype().kind() != 'f') {
+        throw py::type_error(
+            "V must have a floating dtype, not " + std::string(py::str(va.dtype())));
+    }
+    if (va.ndim() != 2 || va.shape(1) != 3) {
+        throw py::value_error("V must be of shape (n, 3), a vertex position per row");
+    }
+    const DataMatrix<double> V = matrix<double>(va);
+    if (!V.allFinite()) {
+        throw py::value_error("V must contain only finite numbers");
+    }
+
+    if (!py::isinstance<py::array>(triangles)) {
+        throw py::type_error("F must be a NumPy array of integers");
+    }
+    const auto fa = py::reinterpret_borrow<py::array>(triangles);
+    if (fa.dtype().kind() != 'i' && fa.dtype().kind() != 'u') {
+        throw py::type_error(
+            "F must have an integer dtype, not " + std::string(py::str(fa.dtype())));
+    }
+    if (fa.ndim() != 2 || fa.shape(1) != 3) {
+        throw py::value_error("F must be of shape (m, 3), three vertex indices per triangle");
+    }
+    const DataMatrix<int64_t> F = integers(fa, true);
+
+    const Eigen::Index nv = V.rows();
+    const Eigen::Index nf = F.rows();
+    if (nv > int64_t(std::numeric_limits<uint32_t>::max())) {
+        throw py::value_error("V has too many vertices");
+    }
+
+    VolumeSurfaceMesh in;
+    in.vertices.resize(size_t(nv));
+    for (Eigen::Index i = 0; i < nv; ++i) {
+        in.vertices[size_t(i)].position = V.row(i).transpose();
+    }
+
+    if (!v_tail.is_none()) {
+        if (!py::isinstance<py::array>(v_tail)) {
+            throw py::type_error("V_tail must be a NumPy array of floats");
+        }
+        const auto ta = py::reinterpret_borrow<py::array>(v_tail);
+        if (ta.dtype().kind() != 'f') {
+            throw py::type_error(
+                "V_tail must have a floating dtype, not " + std::string(py::str(ta.dtype())));
+        }
+        const auto tc = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(ta);
+        if (tc.ndim() == 2 && tc.shape(0) == nv && tc.shape(1) == 3) {
+            auto r = tc.unchecked<2>();
+            for (Eigen::Index i = 0; i < nv; ++i) {
+                const Eigen::Vector3d term(r(i, 0), r(i, 1), r(i, 2));
+                if (!term.allFinite()) {
+                    throw py::value_error("V_tail must contain only finite numbers");
+                }
+                if ((term.array() != 0.0).any()) {
+                    in.vertices[size_t(i)].tail.push_back(term);
+                }
+            }
+        } else if (tc.ndim() == 3 && tc.shape(0) == nv && tc.shape(2) == 3) {
+            const py::ssize_t nt = tc.shape(1);
+            auto r = tc.unchecked<3>();
+            for (Eigen::Index i = 0; i < nv; ++i) {
+                py::ssize_t last_nz = -1;
+                for (py::ssize_t k = 0; k < nt; ++k) {
+                    const double x = r(i, k, 0), y = r(i, k, 1), z = r(i, k, 2);
+                    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+                        throw py::value_error("V_tail must contain only finite numbers");
+                    }
+                    if (x != 0.0 || y != 0.0 || z != 0.0) {
+                        last_nz = k;
+                    }
+                }
+                if (last_nz >= 0) {
+                    auto& tl = in.vertices[size_t(i)].tail;
+                    tl.reserve(size_t(last_nz + 1));
+                    for (py::ssize_t k = 0; k <= last_nz; ++k) {
+                        tl.emplace_back(r(i, k, 0), r(i, k, 1), r(i, k, 2));
+                    }
+                }
+            }
+        } else {
+            throw py::value_error(
+                "V_tail must be of shape (n, 3) or (n, k, 3), one entry per vertex: here n = " +
+                std::to_string(nv));
+        }
+    }
+
+    DataMatrix<int64_t> S;
+    if (!sheets.is_none()) {
+        S = read_ids(sheets, 0, "a sheet id per triangle");
+        if (S.rows() != nf) {
+            throw py::value_error(
+                "sheets must be of shape (m,), one per triangle: here (" + std::to_string(nf) +
+                ",)");
+        }
+        for (Eigen::Index i = 0; i < nf; ++i) {
+            if (S(i, 0) < 0 || S(i, 0) > int64_t(std::numeric_limits<uint32_t>::max())) {
+                throw py::value_error(
+                    "sheets holds " + std::to_string(S(i, 0)) + ": a sheet id is not negative");
+            }
+        }
+    }
+
+    DataMatrix<int64_t> R;
+    if (!regions.is_none()) {
+        R = read_ids(regions, 0, "a region per triangle, -1 for any");
+        if (R.rows() != nf) {
+            throw py::value_error(
+                "regions must be of shape (m,), one per triangle: here (" + std::to_string(nf) +
+                ",)");
+        }
+        const size_t n_regions = t.map().history().regions.size();
+        for (Eigen::Index i = 0; i < nf; ++i) {
+            if (R(i, 0) >= int64_t(n_regions)) {
+                throw py::value_error(
+                    "regions holds " + std::to_string(R(i, 0)) + ": the history has " +
+                    std::to_string(n_regions) + " regions");
+            }
+        }
+    }
+
+    in.triangles.resize(size_t(nf));
+    for (Eigen::Index i = 0; i < nf; ++i) {
+        auto& tri = in.triangles[size_t(i)];
+        for (int k = 0; k < 3; ++k) {
+            const int64_t vid = F(i, k);
+            if (vid < 0 || vid >= nv) {
+                throw py::value_error(
+                    "F holds vertex index " + std::to_string(vid) + " out of range [0, " +
+                    std::to_string(nv) + ")");
+            }
+            tri.v[size_t(k)] = uint32_t(vid);
+        }
+        tri.sheet = sheets.is_none() ? uint32_t(0) : uint32_t(S(i, 0));
+        tri.region =
+            (regions.is_none() || R(i, 0) < 0) ? VolumePoint::kAnyRegion : uint32_t(R(i, 0));
+    }
+
+    VolumeSurfaceMesh out;
+    VolumeSurfaceStats st;
+    {
+        py::gil_scoped_release release;
+        out = forward ? t.surfaces_to_output(in, &st, strict, num_threads)
+                      : t.surfaces_to_input(in, &st, strict, num_threads);
+    }
+
+    const py::ssize_t n_out = py::ssize_t(out.vertices.size());
+    const py::ssize_t m_out = py::ssize_t(out.triangles.size());
+    py::array_t<double> V_out(std::vector<py::ssize_t>{n_out, 3});
+    py::array_t<int64_t> F_out(std::vector<py::ssize_t>{m_out, 3});
+    py::array_t<int64_t> sheets_out(std::vector<py::ssize_t>{m_out});
+    py::array_t<int64_t> regions_out(std::vector<py::ssize_t>{m_out});
+
+    double* vp = V_out.mutable_data();
+    size_t max_terms = 0;
+    for (size_t i = 0; i < out.vertices.size(); ++i) {
+        for (int k = 0; k < 3; ++k) vp[3 * i + k] = out.vertices[i].position[k];
+        max_terms = std::max(max_terms, out.vertices[i].tail.size());
+    }
+    int64_t* fp = F_out.mutable_data();
+    int64_t* sp = sheets_out.mutable_data();
+    int64_t* rp = regions_out.mutable_data();
+    for (size_t i = 0; i < out.triangles.size(); ++i) {
+        const auto& tri = out.triangles[i];
+        for (int k = 0; k < 3; ++k) fp[3 * i + k] = int64_t(tri.v[size_t(k)]);
+        sp[i] = int64_t(tri.sheet);
+        rp[i] = tri.region == VolumePoint::kAnyRegion ? -1 : int64_t(tri.region);
+    }
+
+    auto make_stats = [&]() {
+        const nlohmann::json report = {
+            {"vertices_in", st.vertices_in},
+            {"triangles_in", st.triangles_in},
+            {"vertices_out", st.vertices_out},
+            {"triangles_out", st.triangles_out},
+            {"polygons_out", st.polygons_out},
+            {"polygons_out_large", st.polygons_out_large},
+            {"ops_touched", st.ops_touched},
+            {"pieces_mapped", st.pieces_mapped},
+            {"ops_failed", st.ops_failed},
+            {"skipped_flat_ops", st.skipped_flat_ops},
+            {"inconsistent_vertices", st.inconsistent_vertices},
+            {"inserted_on_edges", st.inserted_on_edges},
+            {"edge_cells", st.edge_cells},
+            {"tailed", st.tailed},
+            {"stage0_checked", st.stage0_checked},
+            {"stage0_exact", st.stage0_exact},
+            {"stage0_rechecked", st.stage0_rechecked},
+            {"degenerate_in_doubles", st.degenerate_in_doubles},
+            {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},
+            {"stage0_unresolved", st.stage0_unresolved},
+            {"emission_stage1_unresolved", st.emission_stage1_unresolved},
+            {"emission_stage2_unresolved", st.emission_stage2_unresolved},
+            {"weld_dropped_triangles", st.weld_dropped_triangles},
+            {"triangulate_degenerate", st.triangulate_degenerate},
+            {"triangulate_fan_fallback", st.triangulate_fan_fallback},
+            {"seconds", st.seconds}};
+        return pyjson::from_json(report);
+    };
+
+    if (with_tail) {
+        py::array_t<double> tail_out(std::vector<py::ssize_t>{n_out, py::ssize_t(max_terms), 3});
+        double* tp = tail_out.mutable_data();
+        std::memset(tp, 0, size_t(n_out) * max_terms * 3 * sizeof(double));
+        for (size_t i = 0; i < out.vertices.size(); ++i) {
+            const auto& tl = out.vertices[i].tail;
+            for (size_t k = 0; k < tl.size(); ++k) {
+                for (int d = 0; d < 3; ++d) {
+                    tp[(i * max_terms + k) * 3 + size_t(d)] = tl[k][d];
+                }
+            }
+        }
+        if (with_stats) {
+            return py::make_tuple(V_out, F_out, sheets_out, regions_out, tail_out, make_stats());
+        }
+        return py::make_tuple(V_out, F_out, sheets_out, regions_out, tail_out);
+    }
+    if (with_stats) {
+        return py::make_tuple(V_out, F_out, sheets_out, regions_out, make_stats());
+    }
+    return py::make_tuple(V_out, F_out, sheets_out, regions_out);
 }
 
 } // namespace
@@ -825,11 +1096,14 @@ void bind_tracking(py::module_& module)
                         const py::bytes& volume_history,
                         py::handle input_mesh,
                         py::handle output_mesh,
-                        const int64_t cache_bytes) {
+                        const int64_t cache_bytes,
+                        const bool certify,
+                        const double source_accuracy) {
                 const std::vector<uint8_t> surface = bytes_of(surface_history);
                 const std::vector<uint8_t> volume = bytes_of(volume_history);
                 require_volume_pair(surface, volume);
-                const VolumeMapOptions options = volume_options(cache_bytes);
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 const MeshData in = mesh_data(dictionary(input_mesh, "input_mesh"));
                 const MeshData out = mesh_data(dictionary(output_mesh, "output_mesh"));
                 return built<VolumeTracking>([&] {
@@ -846,17 +1120,24 @@ void bind_tracking(py::module_& module)
             "input_mesh"_a,
             "output_mesh"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the bytes of both histories and the two meshes, as wm.read_mesh "
-            "and the memory calls return them. cache_bytes: about how many bytes of operation "
-            "maps to keep for later calls, 0 for none.")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the bytes of both histories and the two meshes, as "
+                 "wm.read_mesh and the memory calls return them.") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def(
             py::init([](const py::bytes& surface_history,
                         const py::bytes& volume_history,
-                        const int64_t cache_bytes) {
+                        const int64_t cache_bytes,
+                        const bool certify,
+                        const double source_accuracy) {
                 const std::vector<uint8_t> surface = bytes_of(surface_history);
                 const std::vector<uint8_t> volume = bytes_of(volume_history);
                 require_volume_pair(surface, volume);
-                const VolumeMapOptions options = volume_options(cache_bytes);
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 return built<VolumeTracking>([&] {
                     return std::make_unique<VolumeTracking>(
                         history::SurfaceHistory::from_bytes(surface),
@@ -867,16 +1148,25 @@ void bind_tracking(py::module_& module)
             "surface_history"_a,
             "volume_history"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the bytes of both histories alone, without the meshes: it maps "
-            "positions (map_positions) only.")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the bytes of both histories alone, without the "
+                 "meshes: it maps positions (map_positions) and surfaces "
+                 "(surfaces_to_output, surfaces_to_input) only.") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def_static(
             "load",
             [](const std::filesystem::path& surface_history,
                const std::filesystem::path& volume_history,
                const std::filesystem::path& input_mesh,
                const std::filesystem::path& output_mesh,
-               const int64_t cache_bytes) {
-                const VolumeMapOptions options = volume_options(cache_bytes);
+               const int64_t cache_bytes,
+               const bool certify,
+               const double source_accuracy) {
+                const VolumeMapOptions options =
+                    volume_options(cache_bytes, certify, source_accuracy);
                 require_volume_pair(
                     history::read_history(surface_history),
                     history::read_history(volume_history));
@@ -894,9 +1184,14 @@ void bind_tracking(py::module_& module)
             "input_mesh"_a,
             "output_mesh"_a,
             "cache_bytes"_a = int64_t(VolumeMapOptions().cache_bytes),
-            "Build the map from the files the file route writes: the two histories and the two "
-            "meshes (<output>_history_input.msh, and simwild's <output>.msh or tetwild's "
-            "<output>_history_output.msh).")
+            "certify"_a = VolumeMapOptions().certify,
+            "source_accuracy"_a = VolumeMapOptions().source_accuracy,
+            (std::string(
+                 "Build the map from the files the file route writes: the two histories "
+                 "and the two meshes (<output>_history_input.msh, and simwild's "
+                 "<output>.msh or tetwild's <output>_history_output.msh).") +
+             kVolumeOptionsDoc)
+                .c_str())
         .def(
             "to_output",
             [](const VolumeTracking& t,
@@ -946,6 +1241,93 @@ void bind_tracking(py::module_& module)
             "(xyz, region, xyz_lo) with with_lo=True -- where they end and the region each ends "
             "in, -1 for a position no operation took. A position that is not a number comes back "
             "as it is.")
+        .def(
+            "surfaces_to_output",
+            [](const VolumeTracking& t,
+               py::handle V,
+               py::handle F,
+               py::handle sheets,
+               py::handle regions,
+               py::handle V_tail,
+               const bool with_tail,
+               const bool stats,
+               const bool strict,
+               const int num_threads) {
+                return volume_surfaces(
+                    t,
+                    V,
+                    F,
+                    true,
+                    sheets,
+                    regions,
+                    V_tail,
+                    with_tail,
+                    stats,
+                    strict,
+                    num_threads);
+            },
+            "V"_a,
+            "F"_a,
+            "sheets"_a = py::none(),
+            "regions"_a = py::none(),
+            "V_tail"_a = py::none(),
+            "with_tail"_a = false,
+            "stats"_a = false,
+            "strict"_a = false,
+            "num_threads"_a = 0,
+            "Exact surface arrangement mapping from the input volume to the output volume. "
+            "IMPORTANT: certified exact, intersection-free geometry is represented by the "
+            "floating-point expansion V + sum(V_tail) and requires with_tail=True (pass V_tail "
+            "when mapping back). The rounded double coordinates V alone can have zero-area "
+            "triangles and coincident vertices where slivers are thinner than 1 ULP "
+            "(reported in stats['degenerate_in_doubles'] and "
+            "stats['duplicate_vertices_in_doubles']). "
+            "V: float64 (n, 3) finite vertex positions; F: int64 (m, 3) triangle vertex indices; "
+            "sheets: optional int64 (m,) sheet id per triangle (default 0); regions: optional "
+            "int64 (m,) region index per triangle (-1 for any, the default); V_tail: optional "
+            "float64 (n, 3) or (n, k, 3) finite expansion tail terms per vertex; strict: if True, "
+            "raise RuntimeError when any warning counter in stats is nonzero; num_threads: the "
+            "threads the checks of the output vertices' further terms run on (0, the default, or "
+            "1: the calling thread; the result is the same for any number). Returns "
+            "(V, F, sheets, regions) -- appending V_tail (n_out, max_terms, 3) when "
+            "with_tail=True, and a stats dict when stats=True. Releases the GIL while mapping.")
+        .def(
+            "surfaces_to_input",
+            [](const VolumeTracking& t,
+               py::handle V,
+               py::handle F,
+               py::handle sheets,
+               py::handle regions,
+               py::handle V_tail,
+               const bool with_tail,
+               const bool stats,
+               const bool strict,
+               const int num_threads) {
+                return volume_surfaces(
+                    t,
+                    V,
+                    F,
+                    false,
+                    sheets,
+                    regions,
+                    V_tail,
+                    with_tail,
+                    stats,
+                    strict,
+                    num_threads);
+            },
+            "V"_a,
+            "F"_a,
+            "sheets"_a = py::none(),
+            "regions"_a = py::none(),
+            "V_tail"_a = py::none(),
+            "with_tail"_a = false,
+            "stats"_a = false,
+            "strict"_a = false,
+            "num_threads"_a = 0,
+            "Exact surface arrangement mapping from the output volume back to the input volume; "
+            "arguments, with_tail=True precision requirement, and return value as "
+            "surfaces_to_output.")
         .def_property_readonly(
             "has_meshes",
             &VolumeTracking::has_meshes,

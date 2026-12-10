@@ -61,6 +61,7 @@ struct TetMesh::VolumeRecording
     std::function<Eigen::Vector3d(size_t)> position;
     /// The low part of a position (history::VertexMove::lo), if the mesh has them.
     std::function<Eigen::Vector3d(size_t)> low;
+    std::function<std::optional<history::ExactPoint>(size_t)> exact;
     wmtk::threading::enumerable_thread_specific<history::VolumeCapture> before;
 };
 
@@ -1754,7 +1755,8 @@ void TetMesh::stop_surface_history()
 }
 
 std::shared_ptr<history::VolumeRecorder> TetMesh::start_volume_history(
-    std::function<Eigen::Vector3d(size_t)> position)
+    std::function<Eigen::Vector3d(size_t)> position,
+    std::function<std::optional<history::ExactPoint>(size_t)> exact)
 {
     if (!m_surface_history) {
         log_and_throw_error("start_volume_history: the surface history is not being recorded");
@@ -1762,6 +1764,7 @@ std::shared_ptr<history::VolumeRecorder> TetMesh::start_volume_history(
     m_volume_history = std::make_shared<VolumeRecording>();
     m_volume_history->recorder = std::make_shared<history::VolumeRecorder>();
     m_volume_history->position = std::move(position);
+    m_volume_history->exact = std::move(exact);
     return m_volume_history->recorder;
 }
 
@@ -2036,6 +2039,16 @@ history::VolumeCapture TetMesh::volume_capture(const std::vector<size_t>& vs) co
     for (const size_t v : c.vertices) c.positions.push_back(m_volume_history->position(v));
     if (m_volume_history->low) {
         for (const size_t v : c.vertices) c.positions_lo.push_back(m_volume_history->low(v));
+    }
+    if (m_volume_history->exact) {
+        bool any = false;
+        std::vector<std::optional<history::ExactPoint>> ex;
+        ex.reserve(c.vertices.size());
+        for (const size_t v : c.vertices) {
+            ex.push_back(m_volume_history->exact(v));
+            any = any || ex.back().has_value();
+        }
+        if (any) c.exact = std::move(ex);
     }
     c.surface = m_surface_history->vertex_ids(c.vertices);
     return c;

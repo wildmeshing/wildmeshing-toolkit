@@ -76,17 +76,20 @@ DD neg(const DD a)
 {
     return {-a.hi, -a.lo};
 }
-/// Within 5u^2 of a b, relatively (ibid., Algorithm 11).
+/// Within 4u^2 of a b, relatively (JMP 2017, Algorithm 12, DWTimesDW3 with FMA).
 DD mul(const DD a, const DD b)
 {
     const DD c = two_prod(a.hi, b.hi);
-    return fast_two_sum(c.hi, c.lo + (a.hi * b.lo + a.lo * b.hi));
+    const double tl0 = a.lo * b.lo;
+    const double tl1 = std::fma(a.hi, b.lo, tl0);
+    const double cl2 = std::fma(a.lo, b.hi, tl1);
+    return fast_two_sum(c.hi, c.lo + cl2);
 }
-/// Within 2u^2 of a b, relatively (ibid., Algorithm 9).
+/// Within 2u^2 of a b, relatively (JMP 2017, Algorithm 9, DWTimesFP3 with FMA).
 DD mul(const DD a, const double b)
 {
     const DD c = two_prod(a.hi, b);
-    return fast_two_sum(c.hi, c.lo + a.lo * b);
+    return fast_two_sum(c.hi, std::fma(a.lo, b, c.lo));
 }
 /// Within 16u^2 of a / b, relatively.
 DD div(const DD a, const DD b)

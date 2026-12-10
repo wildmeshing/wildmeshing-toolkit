@@ -115,6 +115,179 @@ TEST_CASE("volume-history-low-parts", "[volume_map]")
     CHECK(g.to_bytes() == bytes);
 }
 
+TEST_CASE("volume-history-exact-positions", "[volume_map]")
+{
+    // Exact positions -- an application's vertices not rounded yet -- are kept through the bytes,
+    // before and where a vertex moves, written again only when they change; version 2 bytes,
+    // which have none, are read still.
+    using R = wmtk::Rational;
+    const auto q = [](int n, int d) { return R(double(n)) / R(double(d)); };
+    history::VolumeHistory h;
+    h.regions = {{}};
+    history::VolumeEdit e;
+    e.op = history::VolumeOp::collapse;
+    e.first_edit = 0;
+    e.n_edits = 1;
+    e.vertices = {10, 11, 12, 13, 14};
+    const history::ExactPoint third = {{q(1, 3), q(-2, 7), q(5, 11)}};
+    const history::ExactPoint big = {
+        {q(123456789, 1000003) * q(987654321, 1000033), R(0.), q(-1, 1)}};
+    e.positions = {
+        {third[0].to_double(), third[1].to_double(), third[2].to_double()},
+        {1, 0, 0},
+        {0, 1, 0},
+        {0, 0, 1},
+        {1, 1, 1}};
+    e.exact[0] = third;
+    e.surface_before = {0, 1, 2, 3, 4};
+    e.surface_after = {history::kNoVertex, 1, 2, 3, 4};
+    e.tets = {{{0, 1, 2, 3}}, {{1, 2, 3, 4}}};
+    e.regions = {0, 0};
+    e.op_vertices = {0, 1};
+    e.removed = {0};
+    h.edits.push_back(e);
+    // the same vertices again: vertex 0's exact position unchanged (not written again), vertex 4
+    // moved to an exact one
+    history::VolumeEdit m;
+    m.op = history::VolumeOp::smooth;
+    m.first_edit = 1;
+    m.n_edits = 1;
+    m.vertices = e.vertices;
+    m.positions = e.positions;
+    m.exact = e.exact;
+    m.surface_before = {0, 1, 2, 3, 4};
+    m.surface_after = m.surface_before;
+    m.moved = {{4, Eigen::Vector3d(big[0].to_double(), 0, -1)}};
+    m.moved_exact[4] = big;
+    m.tets = e.tets;
+    m.regions = e.regions;
+    m.op_vertices = {4};
+    h.edits.push_back(m);
+    const auto g = history::VolumeHistory::from_bytes(h.to_bytes());
+    REQUIRE(g.edits.size() == 2);
+    const auto same = [](const history::ExactPoint& a, const history::ExactPoint& b) {
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    };
+    for (size_t k = 0; k < 2; ++k) {
+        const auto& f = g.edits[k];
+        REQUIRE(f.exact.size() == 1);
+        CHECK(same(f.exact.at(0), third));
+        CHECK(f.has_exact());
+        CHECK(same(f.exact_positions()[0], third));
+        CHECK(same(f.exact_positions()[1], {{R(1.), R(0.), R(0.)}}));
+    }
+    REQUIRE(g.edits[1].moved_exact.size() == 1);
+    CHECK(same(g.edits[1].moved_exact.at(4), big));
+    CHECK(same(g.edits[1].exact_positions_after()[4], big));
+    CHECK(g.edits[0].moved_exact.empty());
+
+    // version 2: no exact positions, no byte per moved vertex
+    history::VolumeHistory old = h;
+    for (auto& x : old.edits) {
+        x.exact.clear();
+        x.moved_exact.clear();
+        x.moved.clear();
+    }
+    std::vector<uint8_t> bytes = old.to_bytes();
+    const uint32_t v2 = 2;
+    std::memcpy(bytes.data() + 8, &v2, sizeof(v2));
+    const auto o = history::VolumeHistory::from_bytes(bytes);
+    REQUIRE(o.edits.size() == 2);
+    CHECK_FALSE(o.edits[0].has_exact());
+    CHECK(o.edits[1].positions == old.edits[1].positions);
+    // a version 2 file with flag 8 is damaged
+    std::vector<uint8_t> v3 = h.to_bytes();
+    std::memcpy(v3.data() + 8, &v2, sizeof(v2));
+    CHECK_THROWS_AS(history::VolumeHistory::from_bytes(v3), std::runtime_error);
+}
+
+TEST_CASE("volume-history-v4-low-parts", "[volume_map]")
+{
+    // Version 4: an exact position 106 bits hold is stored as its double's low part (24 bytes),
+    // any other as rationals; version 3 (low parts only, the double-double branch's) is read
+    // still. round_exact_to_dd() rounds exact positions to 106 bits where every tet they are in
+    // stays turned the same way, and keeps the rational of one that would flatten a tet.
+    using R = wmtk::Rational;
+    const auto same = [](const history::ExactPoint& a, const history::ExactPoint& b) {
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    };
+    const auto dd_point = [](const Eigen::Vector3d& p, const Eigen::Vector3d& lo) {
+        return history::ExactPoint{{R(p[0]) + R(lo[0]), R(p[1]) + R(lo[1]), R(p[2]) + R(lo[2])}};
+    };
+    const auto make = [](const std::vector<Eigen::Vector3d>& P) {
+        history::VolumeHistory h;
+        h.regions = {{}};
+        history::VolumeEdit e;
+        e.op = history::VolumeOp::smooth;
+        e.first_edit = 0;
+        e.n_edits = 1;
+        e.vertices = {0, 1, 2, 3, 4};
+        e.positions = P;
+        e.surface_before = {0, 1, 2, 3, 4};
+        e.surface_after = e.surface_before;
+        e.tets = {{{0, 1, 2, 3}}, {{1, 2, 3, 4}}};
+        e.regions = {0, 0};
+        e.op_vertices = {4};
+        h.edits.push_back(e);
+        return h;
+    };
+    const std::vector<Eigen::Vector3d> P =
+        {{0.25, 0.25, 0.25}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}};
+    {
+        // a low part and a rational, through the bytes exactly
+        history::VolumeHistory h = make(P);
+        const Eigen::Vector3d lo(0x1p-60, -0x1p-61, 0x1p-62);
+        h.edits[0].exact[0] = dd_point(P[0], lo);
+        h.edits[0].moved = {{4, Eigen::Vector3d(1, 1, 1.5)}};
+        h.edits[0].moved_exact[4] = {{R(1.), R(1.), R(1.5) + R(1.) / R(3.) * R(0x1p-60)}};
+        const auto g = history::VolumeHistory::from_bytes(h.to_bytes());
+        CHECK(same(g.edits[0].exact.at(0), h.edits[0].exact.at(0)));
+        CHECK(same(g.edits[0].moved_exact.at(4), h.edits[0].moved_exact.at(4)));
+    }
+    {
+        // version 3: low parts only (flag 8 as in version 4); no moved vertex here, whose tag
+        // differs
+        history::VolumeHistory h = make(P);
+        const Eigen::Vector3d lo(0x1p-58, 0, -0x1p-57);
+        h.edits[0].exact[0] = dd_point(P[0], lo);
+        std::vector<uint8_t> bytes = h.to_bytes();
+        const uint32_t v3 = 3;
+        std::memcpy(bytes.data() + 8, &v3, sizeof(v3));
+        const auto g = history::VolumeHistory::from_bytes(bytes);
+        CHECK(same(g.edits[0].exact.at(0), h.edits[0].exact.at(0)));
+        // a rational (flag 16) in a version 3 file is damaged
+        history::VolumeHistory q = make(P);
+        q.edits[0].exact[0] = {{R(1.) / R(3.), R(0.25), R(0.25)}};
+        std::vector<uint8_t> b16 = q.to_bytes();
+        std::memcpy(b16.data() + 8, &v3, sizeof(v3));
+        CHECK_THROWS_AS(history::VolumeHistory::from_bytes(b16), std::runtime_error);
+    }
+    {
+        // rounding: a third in a well-shaped tet goes to 106 bits; a vertex an exact distance of
+        // 2^-120 off the plane of three others, where 106 bits would make the tet flat, keeps its
+        // rational
+        history::VolumeHistory h = make(P);
+        const R third = R(1.) / R(3.);
+        h.edits[0].exact[0] = {{R(0.25) + third * R(0x1p-55), R(0.25), R(0.25)}};
+        // vertex 4 near the plane x + y + z = 1 of vertices 1, 2, 3, on the side it is on
+        std::vector<Eigen::Vector3d> Q = P;
+        Q[4] = Eigen::Vector3d(1. / 3, 1. / 3, 1. / 3);
+        h.edits[0].positions = Q;
+        const R t3 = R(1.) / R(3.);
+        h.edits[0].exact[4] = {{t3, t3, t3 + R(0x1p-120)}};
+        const size_t kept = history::round_exact_to_dd(h);
+        CHECK(kept == 1);
+        REQUIRE(h.edits[0].exact.count(0));
+        // vertex 0 now 106 bits: a low part in the file
+        const auto& x0 = h.edits[0].exact.at(0);
+        CHECK((x0[0] - R(0.25)).get_sign() > 0);
+        CHECK(same(h.edits[0].exact.at(4), {{t3, t3, t3 + R(0x1p-120)}}));
+        const auto g = history::VolumeHistory::from_bytes(h.to_bytes());
+        CHECK(same(g.edits[0].exact.at(0), x0));
+        CHECK(same(g.edits[0].exact.at(4), h.edits[0].exact.at(4)));
+    }
+}
+
 TEST_CASE("volume-history-bytes", "[volume_map]")
 {
     // A volume history in memory is the bytes of its file, as a surface history is: what the
@@ -824,6 +997,15 @@ TEST_CASE("volume-map-app-memory", "[volume_map]")
     CHECK(report.at("located") == 50);
     CHECK(report.at("regions_kept") == 50);
     CHECK(report.at("round_trip").at("max").get<double>() < 1e-12);
+    // certify and source_accuracy reach the map: finer than doubles hold, certify stores every
+    // point it maps with a further term; off, none.
+    const auto tailed = [&]() {
+        return components::tracking::tracking(j, meshes).second.at("stats").at("tailed");
+    };
+    j["source_accuracy"] = std::ldexp(1.0, -60);
+    CHECK(tailed().get<size_t>() > 0);
+    j["certify"] = false;
+    CHECK(tailed() == 0);
     // Without the meshes, every operation's map is built.
     const nlohmann::json built = components::tracking::tracking(base, {}).second;
     CHECK(built.at("stats").at("built") == 1);
@@ -1022,6 +1204,12 @@ TEST_CASE("volume-map-non-finite", "[volume_map]")
     const auto any = [](size_t) { return true; };
     CHECK_FALSE(volume::locate_in(T, X, Eigen::Vector3d(nan, 0.1, 0.1), any));
     CHECK(volume::locate_in(T, X, Eigen::Vector3d(0.1, 0.1, 0.1), any));
+    // Within the map, a value computed in doubles and taken as exact that is not a number (a
+    // degenerate pair's) is a Fail, which the map counts against that point alone
+    // (through_failed), not the Rational's error, which would end the call for every point.
+    CHECK_THROWS_AS(volume::to_q(nan), volume::Fail);
+    CHECK_THROWS_AS(volume::to_q(Eigen::Vector3d(0.5, -inf, 0)), volume::Fail);
+    CHECK(volume::to_q(0.5) == wmtk::Rational(0.5));
 
     const history::SurfaceHistory h = square_history();
     const VolumeMap map(h, square_volume(h));
@@ -1051,6 +1239,43 @@ TEST_CASE("volume-map-non-finite", "[volume_map]")
     CHECK(locator.locate(Eigen::Vector3d(nan, 0.1, 0.1)).first == -1);
     CHECK(locator.locate(Eigen::Vector3d(0.1, inf, 0.1)).first == -1);
     CHECK(locator.locate(Eigen::Vector3d(0.1, 1e300, 0.1)).first == -1);
+}
+
+TEST_CASE("volume-q-combine", "[volume_map]")
+{
+    // The point of exact weights at exact corners, normalized; weights summing to zero are no
+    // point, a Fail -- the point's or the pair's whose weights they are -- not the origin, which
+    // would stand for one. Up to 8 corners and past them (two ways of computing it).
+    using Q = wmtk::Rational;
+    std::vector<volume::QPoint> P;
+    for (int k = 0; k < 9; ++k) P.push_back(volume::to_q(Eigen::Vector3d(k + 1, 2 * k, -k)));
+    const auto combine = [&](const std::vector<double>& w) {
+        std::array<Q, 3> w3;
+        std::array<const volume::QPoint*, 3> c3;
+        std::array<Q, 9> w9;
+        std::array<const volume::QPoint*, 9> c9;
+        for (size_t k = 0; k < 9; ++k) {
+            w9[k] = Q(k < w.size() ? w[k] : 0.);
+            c9[k] = &P[k];
+            if (k < 3) {
+                w3[k] = w9[k];
+                c3[k] = &P[k];
+            }
+        }
+        return w.size() <= 3 ? volume::q_combine(w3, c3) : volume::q_combine(w9, c9);
+    };
+    const volume::QPoint want = volume::to_q(Eigen::Vector3d(2.5, 3, -1.5)); // (P[0] + 3 P[2]) / 4
+    for (const auto& w : {std::vector<double>{1, 0, 3}, std::vector<double>{1, 0, 3, 0}}) {
+        const volume::QPoint y = combine(w);
+        CHECK((y[0] == want[0] && y[1] == want[1] && y[2] == want[2]));
+    }
+    for (const auto& w :
+         {std::vector<double>{0, 0, 0},
+          std::vector<double>{1, -1, 0},
+          std::vector<double>{0, 0, 0, 0},
+          std::vector<double>{1, 0, 0, 0, 0, 0, 0, 0, -1}}) {
+        CHECK_THROWS_AS(combine(w), volume::Fail);
+    }
 }
 
 namespace {

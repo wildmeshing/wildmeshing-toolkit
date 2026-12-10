@@ -1680,6 +1680,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                              const std::vector<Tri>& after_t_uncut,
                              const uint64_t removed,
                              const uint64_t kept,
+                             const uint64_t slide_other,
                              const Positions& P_uncut,
                              const Positions& Pa_uncut,
                              Cell& cell) -> bool {
@@ -1719,18 +1720,45 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             return ids.vertex_of(v) == kept;
         });
         bool split_all = true, kept_placed = false;
+        const size_t n_loop = loop->size();
         for (const size_t i : on_outline) {
             const auto [prev, next] = neighbours(i);
-            const double a = length(prev, (*loop)[i]), b = length((*loop)[i], next);
-            const double tau = std::clamp(a + b > 0 ? a / (a + b) : 0.5, 0.01, 0.99);
             const uint64_t w = ids.fresh(removed);
             if (kept_inside && !kept_placed) {
                 slots[i].second = kept;
                 kept_placed = true;
-            } else if (after.split(prev, next, tau, w)) {
-                slots[i].second = w;
+            } else if (
+                slide_other != kNone &&
+                (ids.vertex_of(next) == kept || ids.vertex_of(prev) == kept)) {
+                // A curve junction collapsed along one of its curves into a regular curve vertex:
+                // sheets off this curve map removed -> kept, so sheets on this curve also map
+                // removed -> kept and absorb the collapsed edge by sliding kept onto its surviving
+                // continuation edge (kept, slide_other) at the same canonical ratio on every sheet.
+                const bool fwd_dir = ids.vertex_of(next) == kept;
+                const size_t i_kp = fwd_dir ? (i + 1) % n_loop : (i + n_loop - 1) % n_loop;
+                const size_t i_ot = fwd_dir ? (i_kp + 1) % n_loop : (i_kp + n_loop - 1) % n_loop;
+                const uint64_t kp_id = (*loop)[i_kp];
+                const uint64_t ot_id = (*loop)[i_ot];
+                const double a = length((*loop)[i], kp_id), b = length(kp_id, ot_id);
+                const double tau = std::clamp(a + b > 0 ? a / (a + b) : 0.5, 0.01, 0.99);
+                if (ids.vertex_of(ot_id) == slide_other && after.split(kp_id, ot_id, tau, w)) {
+                    slots[i].second = kp_id;
+                    slots[i_kp].second = w;
+                } else {
+                    split_all = false;
+                }
             } else {
-                split_all = false;
+                // Canonical endpoint order so sheets on opposite sides of a non-manifold curve get
+                // the bit-identical virtual split point along (prev, next).
+                const uint64_t u_id = ids.vertex_of(prev) < ids.vertex_of(next) ? prev : next;
+                const uint64_t v_id = u_id == prev ? next : prev;
+                const double a = length(u_id, (*loop)[i]), b = length((*loop)[i], v_id);
+                const double tau = std::clamp(a + b > 0 ? a / (a + b) : 0.5, 0.01, 0.99);
+                if (after.split(u_id, v_id, tau, w)) {
+                    slots[i].second = w;
+                } else {
+                    split_all = false;
+                }
             }
         }
         if (split_all) return joint(before, after, slots, cell);
@@ -2025,18 +2053,27 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             // On a curve of the complex: on an edge of one face, of three or more, or a feature
             // edge -- the edges sides_of() cuts at. Read before the replay applies the collapse,
             // which puts the survivor on the removed vertex's curves.
-            const auto on_curve = [&r](const uint64_t v) {
+            const auto curve_neighbors = [&r](const uint64_t v) {
                 std::map<uint64_t, int> n;
                 for (const uint64_t f : r.faces_of(v)) {
                     for (const uint64_t x : r.faces()[f]) {
                         if (x != v) ++n[x];
                     }
                 }
-                return std::any_of(n.begin(), n.end(), [&](const auto& xn) {
-                    return xn.second != 2 || r.is_feature({{v, xn.first}});
-                });
+                std::vector<uint64_t> out;
+                for (const auto& [x, cnt] : n) {
+                    if (cnt != 2 || r.is_feature({{v, x}})) out.push_back(x);
+                }
+                return out;
             };
-            const bool curve_into_sheet = star && on_curve(removed) && !on_curve(kept);
+            const std::vector<uint64_t> rm_cn = curve_neighbors(removed);
+            const std::vector<uint64_t> kp_cn = curve_neighbors(kept);
+            const bool curve_into_sheet = star && !rm_cn.empty() && kp_cn.empty();
+            uint64_t slide_other = kNone;
+            if (rm_cn.size() >= 3 && kp_cn.size() == 2 &&
+                std::find(kp_cn.begin(), kp_cn.end(), removed) != kp_cn.end()) {
+                slide_other = (kp_cn[0] == removed) ? kp_cn[1] : kp_cn[0];
+            }
             r.apply(e);
             const std::vector<uint64_t> after_f = r.faces_of(kept);
             if (after_f.size() + n_spanning < both.f.size()) {
@@ -2081,6 +2118,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                             side_after_t,
                             removed,
                             kept,
+                            slide_other,
                             b.P,
                             positions_of(side_after_t),
                             cell)) {
@@ -2092,7 +2130,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 }
                 return all;
             };
-            if (star) {
+            if (star && slide_other == kNone) {
                 const MapWarnings warnings = m_build_warnings;
                 const size_t curve_collapses = m_curve_collapses, folded = m_folded_cells;
                 Step tried{e.kind, {}, {}, {}, {}};
@@ -2123,6 +2161,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     before_features,
                     fs,
                     corners_of(fs),
+                    kNone,
                     kNone,
                     kNone,
                     P,
