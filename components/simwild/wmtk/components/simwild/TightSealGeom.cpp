@@ -567,7 +567,8 @@ void SimWildMeshTri::tight_seal_topology_check(
 void SimWildMeshTri::tight_seal_geom_sanity(
     const std::vector<CellTag>& fill_tags,
     const std::function<int(size_t)>& color_of,
-    const std::vector<char>& filled) const
+    const std::vector<char>& filled,
+    const size_t min_regions) const
 {
     std::vector<size_t> filled_ids;
     for (const Tuple& t : get_faces()) {
@@ -622,19 +623,21 @@ void SimWildMeshTri::tight_seal_geom_sanity(
             }
         }
         ++n_parts;
-        if (borders.size() < 2) {
+        if (borders.size() < min_regions) {
             log_and_throw_error(
                 "tight_seal_geom sanity check: a filled part of {} faces borders only the "
-                "colors {}, so a concave feature of one body was filled",
+                "colors {}, fewer than min_regions ({})",
                 part.size(),
-                std::vector<int>(borders.begin(), borders.end()));
+                std::vector<int>(borders.begin(), borders.end()),
+                min_regions);
         }
     }
     logger().info(
         "tight_seal_geom sanity check passed: no face inverted; {} filled faces in {} "
-        "parts, each bordering two colors or more",
+        "parts, each bordering {} colors or more",
         filled_ids.size(),
-        n_parts);
+        n_parts,
+        min_regions);
 }
 
 } // namespace wmtk::components::simwild::tri
@@ -973,7 +976,8 @@ void SimWildMesh::tight_seal_topology_check(
 void SimWildMesh::tight_seal_geom_sanity(
     const std::vector<CellTag>& fill_tags,
     const std::function<int(size_t)>& color_of,
-    const std::vector<char>& filled) const
+    const std::vector<char>& filled,
+    const size_t min_regions) const
 {
     std::vector<size_t> filled_ids;
     for (const Tuple& t : get_tets()) {
@@ -1028,19 +1032,21 @@ void SimWildMesh::tight_seal_geom_sanity(
             }
         }
         ++n_parts;
-        if (borders.size() < 2) {
+        if (borders.size() < min_regions) {
             log_and_throw_error(
                 "tight_seal_geom sanity check: a filled part of {} tets borders only the "
-                "colors {}, so a concave feature of one body was filled",
+                "colors {}, fewer than min_regions ({})",
                 part.size(),
-                std::vector<int>(borders.begin(), borders.end()));
+                std::vector<int>(borders.begin(), borders.end()),
+                min_regions);
         }
     }
     logger().info(
         "tight_seal_geom sanity check passed: no tet inverted; {} filled tets in {} "
-        "parts, each bordering two colors or more",
+        "parts, each bordering {} colors or more",
         filled_ids.size(),
-        n_parts);
+        n_parts,
+        min_regions);
 }
 
 } // namespace wmtk::components::simwild

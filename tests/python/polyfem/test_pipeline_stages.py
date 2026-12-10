@@ -80,6 +80,7 @@ def test_a_simulation_stage_keeps_polyfem_s_frames_and_they_come_back_from_the_c
     steps = {}
     cfg = {k: v for k, v in SIMULATION.items() if k != "bodies"}
     polyfem_sim.simulate(cfg, sim, step_callback=lambda step, d: steps.__setitem__(step, d.copy()))
+    assert sorted(steps) == list(range(polyfem_sim.time_steps(SIMULATION) + 1))  # PolyFEM's count
     mesh = r["outputs"]["mesh"]
     np.testing.assert_array_equal(mesh["V"], sim["V"])  # at rest
     for step in [0, 2, 4]:

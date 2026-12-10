@@ -653,14 +653,13 @@
     "pointer": "/tight_seal_tag_sets",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]. Each cell of a hole joins the set whose cells' boundary is nearer, as tight_seal_geom fills: the two distances are taken at the vertices and linear in each cell, the cells are cut where they are equal by exact edge splits, and each cell takes the side its corners share. The cut can leave a region non-manifold at a vertex equally far from both: the operation warns there and leaves it."
+    "doc": "For tight_seal_topo: a list of tag sets, each sealed in turn. A tag set is a list of two or more tag expressions, e.g. [[\"tag_0\", \"tag_1\", \"tag_2\"]]; each expression is an intersection of tags (& alone), and its region is the cells including all of them. Its holes are the largest connected sets (through edges in 2D, faces in 3D) of the cells in none of its regions, whatever other tags they hold. A hole is filled if it does not touch the mesh's boundary, is under tight_seal_threshold, and shares a facet with a cell of every region of the set; it borders nothing else: every cell next to a hole is in one of them, as another tag's cells are part of the hole (and gain the fill's tags, keeping their own). For holes next to one region alone, fill_holes_topo. Each cell of a hole joins the region of the set whose cells' boundary is nearest, as tight_seal_geom fills: the distances are taken at the vertices and linear in each cell, the cells are cut where two are equal by exact edge splits, and each cell gains the tags of the region its corners share. The cut can leave a region non-manifold at a vertex equally far from two: the operation warns there and leaves it. The regions of a set may not overlap: the operation throws, before changing anything, if a cell is in two of them; resolve_overlaps separates them first."
   },
   {
     "pointer": "/tight_seal_tag_sets/*",
     "type": "list",
     "min": 2,
-    "max": 2,
-    "doc": "One tag set: a list of tag values that are treated as a group for hole filling."
+    "doc": "One tag set: two or more tag expressions, the regions whose holes are filled together."
   },
   {
     "pointer": "/tight_seal_tag_sets/*/*",
@@ -678,7 +677,7 @@
     "pointer": "/tight_seal_geom_fill_selections",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_geom: the colors of the fill, two or more Boolean expressions on tags, as in resolve_overlaps_tags; a cell that satisfies expression k has color k. Their union, the cells with a color, is the region R that is closed to find the parts to fill (see tight_seal_geom_distance), so a cell of a part has none; until 2026-12-02 R was an expression of its own, tight_seal_geom_input_selection. A part borders a color if one of its cells shares a facet (an edge in 2D, a face in 3D) with a cell of that color, and is filled if it borders tight_seal_geom_min_regions colors or more, with those it borders. The expressions may not overlap: the operation throws, before changing anything, if any cell of the mesh satisfies more than one of them, so that each color's distance is defined over cells no other color shares. A part is filled thus (tight seal v2 note, section 4.2). Its functions are the distances to the colors it borders, taken at its vertices and linear in each of its cells. In each cell, a function another is strictly smaller than at all its corners is left out; for each pair of the others in turn, every edge of the cell's pieces whose ends lie on opposite sides of the level set where the two are equal is split there, exactly, the new vertex's values interpolated along the edge and the pair counted as equal at it (as is every pair equal at both ends of its edge). A cell is labelled once the label sets of its corners (the functions smallest at each, a pair counted as equal tying) share a color, the first if several; by linearity that color is the nearest on the whole cell. A cell still without one at the end (possible only after a refused split) takes the color nearest its centroid, with a warning. It gets that color's tags (tight_seal_geom_fill_tags) added to its own. A color the fill leaves non-manifold is warned about, not mended."
+    "doc": "For tight_seal_geom: the colors of the fill, one or more Boolean expressions on tags, as in resolve_overlaps_tags; a cell that satisfies expression k has color k. With one, only tight_seal_geom_min_regions 1 fills anything: a part then borders that one color at most. Their union, the cells with a color, is the region R that is closed to find the parts to fill (see tight_seal_geom_distance), so a cell of a part has none; until 2026-12-02 R was an expression of its own, tight_seal_geom_input_selection. A part borders a color if one of its cells shares a facet (an edge in 2D, a face in 3D) with a cell of that color, and is filled if it borders tight_seal_geom_min_regions colors or more, with those it borders. The expressions may not overlap: the operation throws, before changing anything, if any cell of the mesh satisfies more than one of them, so that each color's distance is defined over cells no other color shares. A part is filled thus (tight seal v2 note, section 4.2). Its functions are the distances to the colors it borders, taken at its vertices and linear in each of its cells. In each cell, a function another is strictly smaller than at all its corners is left out; for each pair of the others in turn, every edge of the cell's pieces whose ends lie on opposite sides of the level set where the two are equal is split there, exactly, the new vertex's values interpolated along the edge and the pair counted as equal at it (as is every pair equal at both ends of its edge). A cell is labelled once the label sets of its corners (the functions smallest at each, a pair counted as equal tying) share a color, the first if several; by linearity that color is the nearest on the whole cell. A cell still without one at the end (possible only after a refused split) takes the color nearest its centroid, with a warning. It gets that color's tags (tight_seal_geom_fill_tags) added to its own. A color the fill leaves non-manifold is warned about, not mended."
   },
   {
     "pointer": "/tight_seal_geom_fill_selections/*",
@@ -718,14 +717,14 @@
     "pointer": "/tight_seal_geom_min_regions",
     "type": "int",
     "default": 2,
-    "min": 2,
-    "doc": "For tight_seal_geom: a part is filled only if it borders at least this many colors (see tight_seal_geom_fill_selections), 2 or more; parts bordering fewer are left alone."
+    "min": 1,
+    "doc": "For tight_seal_geom: a part is filled only if it borders at least this many colors (see tight_seal_geom_fill_selections), 1 or more; parts bordering fewer are left alone. With 1, a part bordering a single color, a concave feature of one body, is filled too, with that color. More than there are fill selections: nothing can be filled, and the operation warns."
   },
   {
     "pointer": "/tight_seal_geom_sanity",
     "type": "bool",
     "default": false,
-    "doc": "For tight_seal_geom: check the output and throw if a cell is inverted, a filled cell holds none of the tight_seal_geom_fill_tags sets, or a part of the filled cells (connected through edges in 2D, faces in 3D) borders fewer than two colors, which would be a concave feature of one body, filled. For tests; the integration tests set it."
+    "doc": "For tight_seal_geom: check the output and throw if a cell is inverted, a filled cell holds none of the tight_seal_geom_fill_tags sets, or a part of the filled cells (connected through edges in 2D, faces in 3D) borders fewer than tight_seal_geom_min_regions colors. For tests; the integration tests set it."
   },
   {
     "pointer": "/keep_lcc_tags",

@@ -54,6 +54,7 @@ Example:
 """
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -556,6 +557,25 @@ def simulate(cfg: dict, mesh: dict, out_dir=None, step_callback=None,
 # simulation()'s options that go to PolyFEM as run() passes them, checked by PolyFEM.
 _SECTIONS = ("transformation", "materials", "boundary_conditions", "initial_conditions",
              "contact", "time", "solver", "space", "output")
+
+
+def time_steps(options: dict):
+    """The last step simulation(options, ...) solves: its steps run from 0 to it. Read as
+    PolyFEM's State reads the time section it gets (options' "time" over SIM_SECTION_DEFAULTS'):
+    time_steps when set, else ceil((tend - t0) / dt), t0 being 0 when not set. None when those
+    are not plain numbers (a time with a unit)."""
+    time = deep_merge(SIM_SECTION_DEFAULTS["time"], (options or {}).get("time") or {})
+
+    def number(key, default=None):
+        value = time.get(key, default)
+        return None if isinstance(value, bool) or not isinstance(value, (int, float)) else value
+    if time.get("time_steps") is not None:
+        n = number("time_steps")
+        return None if n is None else int(n)
+    tend, dt, t0 = number("tend"), number("dt"), number("t0", 0)
+    if tend is None or dt is None or t0 is None or dt <= 0:
+        return None
+    return math.ceil((tend - t0) / dt)
 
 
 def simulation(options: dict, meshes: dict, on_frame=None) -> tuple:

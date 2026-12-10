@@ -348,6 +348,8 @@ public:
         std::vector<CellTag>& tags_before,
         const std::string& op);
 
+    /// As SimWildMesh::tight_seal_topo, with triangles for tets (holes edge-connected, sized by
+    /// area).
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());
@@ -374,10 +376,11 @@ public:
      *     others not; the new vertex takes no label. R's faces may thus be split. J is the marked
      *     faces outside R.
      *  3. The connected components of J, through edges.
-     * The colors: fill selection k (two or more) is color k; a face outside J satisfying it has
+     * The colors: fill selection k (one or more) is color k; a face outside J satisfying it has
      * that color (a face of J is no color, whatever its tags). A component borders a color if one
      * of its faces shares an edge with a face of that color, and is filled if it borders
-     * `min_regions` colors or more (2 or more), with those it borders. The operation throws if a
+     * `min_regions` colors or more (1 or more; with 1, a component bordering a single color, a
+     * concave feature of one body, is filled too), with those it borders. The operation throws if a
      * face of the mesh satisfies several fill selections (checked first, on the input, so that
      * each color's distance is defined over faces no other color shares), or if a face of J has a
      * vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from
@@ -389,9 +392,10 @@ public:
      * through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned
      * about, not mended.
      *
+     * `min_regions` more than the fill selections fills nothing, with a warning.
+     *
      * `sanity`: afterwards, throw if a face is inverted, a filled face holds none of the fill tag
-     * sets, or a part of the filled faces borders fewer than two colors (a concave feature of one
-     * body, filled).
+     * sets, or a part of the filled faces borders fewer than `min_regions` colors.
      */
     void tight_seal_geom(
         const std::vector<ExprPtr>& fill_selections,
@@ -475,11 +479,12 @@ private:
         const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a face is inverted, a filled
     /// face (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled faces,
-    /// connected through edges, borders fewer than two colors (by color_of).
+    /// connected through edges, borders fewer than `min_regions` colors (by color_of).
     void tight_seal_geom_sanity(
         const std::vector<CellTag>& fill_tags,
         const std::function<int(size_t)>& color_of,
-        const std::vector<char>& filled) const;
+        const std::vector<char>& filled,
+        size_t min_regions) const;
 
 protected:
     std::tuple<double, double> optimization_quality_stats() override;
