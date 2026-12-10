@@ -317,8 +317,7 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>fill_holes_topo</b> (
 <tr class="separator:a1387c9898c5ebc4d9f3a0873b5c4ace0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1ad8daa5a5c59a97c7c412d40b03f1a0" id="r_a1ad8daa5a5c59a97c7c412d40b03f1a0"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a1ad8daa5a5c59a97c7c412d40b03f1a0">march_labels</a> (const std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1simwild_1_1_connected_component.html">ConnectedComponent</a> &gt; &amp;domain, const std::vector&lt; std::vector&lt; size_t &gt; &gt; &amp;labels, const std::vector&lt; CellTag &gt; &amp;label_tags, const std::function&lt; bool(size_t, size_t)&gt; &amp;in_region, const CellTag &amp;removed, const std::function&lt; double(size_t, size_t)&gt; &amp;field, std::vector&lt; char &gt; &amp;filled, std::vector&lt; CellTag &gt; &amp;tags_before, const std::string &amp;op)</td></tr>
 <tr class="separator:a1ad8daa5a5c59a97c7c412d40b03f1a0"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab3b930af14d5f173ac14b73873dccb3b" id="r_ab3b930af14d5f173ac14b73873dccb3b"><td class="memItemLeft" align="right" valign="top"><a id="ab3b930af14d5f173ac14b73873dccb3b" name="ab3b930af14d5f173ac14b73873dccb3b"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>tight_seal_topo</b> (const std::vector&lt; std::vector&lt; CellTag &gt; &gt; &amp;tight_seal_tag_sets, double threshold=std::numeric_limits&lt; double &gt;::infinity())</td></tr>
+<tr class="memitem:ab3b930af14d5f173ac14b73873dccb3b" id="r_ab3b930af14d5f173ac14b73873dccb3b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#ab3b930af14d5f173ac14b73873dccb3b">tight_seal_topo</a> (const std::vector&lt; std::vector&lt; CellTag &gt; &gt; &amp;tight_seal_tag_sets, double threshold=std::numeric_limits&lt; double &gt;::infinity())</td></tr>
 <tr class="separator:ab3b930af14d5f173ac14b73873dccb3b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae3dd681fcc6e7a5a5ca8febcdea6a308" id="r_ae3dd681fcc6e7a5a5ca8febcdea6a308"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#ae3dd681fcc6e7a5a5ca8febcdea6a308">tight_seal_geom</a> (const std::vector&lt; ExprPtr &gt; &amp;fill_selections, const std::vector&lt; CellTag &gt; &amp;fill_tags, double distance, double trace_rel_tol=0.001, int64_t min_regions=2, bool sanity=false)</td></tr>
 <tr class="memdesc:ae3dd681fcc6e7a5a5ca8febcdea6a308"><td class="mdescLeft">&#160;</td><td class="mdescRight">Geometric tight seal: closes the region R, the union of the colors <code>fill_selections</code> define (the tets one of them holds for), and fills the gaps found with those colors. The 3D counterpart of SimWildMeshTri::tight_seal_geom.  <br /></td></tr>
@@ -1623,8 +1622,8 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>tight_seal_cells_on
 <tr class="separator:a34570c84fd84a2cf9f2339e8507c11b0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a32a35a3ca97b0241640b5bd1829692b4" id="r_a32a35a3ca97b0241640b5bd1829692b4"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a32a35a3ca97b0241640b5bd1829692b4">tight_seal_topology_check</a> (const std::vector&lt; char &gt; &amp;filled, const std::vector&lt; CellTag &gt; &amp;tags_before, const std::string &amp;op) const</td></tr>
 <tr class="separator:a32a35a3ca97b0241640b5bd1829692b4"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7a41796d658b403beb6f3c31662915d7" id="r_a7a41796d658b403beb6f3c31662915d7"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a7a41796d658b403beb6f3c31662915d7">tight_seal_geom_sanity</a> (const std::vector&lt; CellTag &gt; &amp;fill_tags, const std::function&lt; int(size_t)&gt; &amp;color_of, const std::vector&lt; char &gt; &amp;filled) const</td></tr>
-<tr class="separator:a7a41796d658b403beb6f3c31662915d7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afe0be8a70a21895a483cd0ce75f9c3af" id="r_afe0be8a70a21895a483cd0ce75f9c3af"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#afe0be8a70a21895a483cd0ce75f9c3af">tight_seal_geom_sanity</a> (const std::vector&lt; CellTag &gt; &amp;fill_tags, const std::function&lt; int(size_t)&gt; &amp;color_of, const std::vector&lt; char &gt; &amp;filled, size_t min_regions) const</td></tr>
+<tr class="separator:afe0be8a70a21895a483cd0ce75f9c3af"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
@@ -2765,7 +2764,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The march of resolve_overlaps and tight_seal_topo: march_labels with the two labels <code>tag_sets</code>, region k being the tets including all of tag_sets[k]. <code>op</code>: the calling operation, for the log; <code>removed</code>: the tags the caller took off the components' tets before (resolve_overlaps), part of the regions before the operation. </p>
+<p>The march of resolve_overlaps and tight_seal_topo: march_labels with one label per tag set of <code>tag_sets</code>, two or more (resolve_overlaps: two), every component taking any of them, region k being the tets including all of tag_sets[k]. <code>op</code>: the calling operation, for the log; <code>removed</code>: the tags the caller took off the components' tets before (resolve_overlaps), part of the regions before the operation. </p>
 
 </div>
 </div>
@@ -3382,14 +3381,15 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <p>J is the closing of R by the ball B of diameter <code>distance</code>, minus R: the part of the rest that B cannot reach. R, S and J are the tight seal v2 note's I, D and J (<a href="https://hackmd.io/@Spenbert02/HkX3vAvaGg">https://hackmd.io/@Spenbert02/HkX3vAvaGg</a>); the log says I and D. J is found in three steps.</p><ol type="1">
 <li>The dilation surface S, d(x, R) = distance/2, found on the edges that cross it (sphere traced, then bisected to the level). The mesh's boundary is no part of S, so where R + B reaches it, it acts as a wall.</li>
 <li>The vertices' labels and the marching (tight seal v2 note, section 2), with tol = trace_rel_tol x the mesh's bounding box diagonal (also the tolerance of both sphere traces). A vertex within distance/2 of R, R's own included, is IN if d(v, S) &gt;= distance/2 + tol, else OUT; the others are OUT. The tets whose vertices are all IN are marked, R's included. Each edge from an IN vertex to an OUT one is split at d(x, S) = distance/2 + tol, the labels' level (sphere traced from the IN end, then bisected), and of the tets it makes, those touching its IN end are marked and the others not; the new vertex takes no label. R's tets may thus be split. J is the marked tets outside R.</li>
-<li>The connected components of J, through faces. The colors: fill selection k (two or more) is color k; a tet outside J satisfying it has that color (a tet of J is no color, whatever its tags). A component borders a color if one of its tets shares a face with a tet of that color, and is filled if it borders <code>min_regions</code> colors or more (2 or more), with those it borders. The operation throws if a tet of the mesh satisfies several fill selections (checked first, on the input, so that each color's distance is defined over tets no other color shares), or if a tet of J has a vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary keeps J off it). Each component to fill (connected through faces, so two touching at an edge or a vertex are filled separately) is then cut along the level sets where the distances to two of its colors, linear in each of its tets, are equal, until the corners of each tet share a nearest color; each tet gets that color's tags, <code>fill_tags[k]</code> (as many as there are fill selections), added to its own (tight_seal_fill, through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about, not mended.</li>
+<li>The connected components of J, through faces. The colors: fill selection k (one or more) is color k; a tet outside J satisfying it has that color (a tet of J is no color, whatever its tags). A component borders a color if one of its tets shares a face with a tet of that color, and is filled if it borders <code>min_regions</code> colors or more (1 or more; with 1, a component bordering a single color, a concave feature of one body, is filled too), with those it borders. The operation throws if a tet of the mesh satisfies several fill selections (checked first, on the input, so that each color's distance is defined over tets no other color shares), or if a tet of J has a vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary keeps J off it). Each component to fill (connected through faces, so two touching at an edge or a vertex are filled separately) is then cut along the level sets where the distances to two of its colors, linear in each of its tets, are equal, until the corners of each tet share a nearest color; each tet gets that color's tags, <code>fill_tags[k]</code> (as many as there are fill selections), added to its own (tight_seal_fill, through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about, not mended.</li>
 </ol>
-<p><code>sanity</code>: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag sets, or a part of the filled tets borders fewer than two colors (a concave feature of one body, filled). </p>
+<p><code>min_regions</code> more than the fill selections fills nothing, with a warning.</p>
+<p><code>sanity</code>: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag sets, or a part of the filled tets borders fewer than <code>min_regions</code> colors. </p>
 
 </div>
 </div>
-<a id="a7a41796d658b403beb6f3c31662915d7" name="a7a41796d658b403beb6f3c31662915d7"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a7a41796d658b403beb6f3c31662915d7">&#9670;&#160;</a></span>tight_seal_geom_sanity()</h2>
+<a id="afe0be8a70a21895a483cd0ce75f9c3af" name="afe0be8a70a21895a483cd0ce75f9c3af"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afe0be8a70a21895a483cd0ce75f9c3af">&#9670;&#160;</a></span>tight_seal_geom_sanity()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -3413,7 +3413,13 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const std::vector&lt; char &gt; &amp;&#160;</td>
-          <td class="paramname"><em>filled</em>&#160;</td>
+          <td class="paramname"><em>filled</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>min_regions</em>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -3427,7 +3433,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
   </tr>
 </table>
 </div><div class="memdoc">
-<p>tight_seal_geom's <code>sanity</code> checks, on the output: throws if a tet is inverted, a filled tet (filled[id] set) holds none of the <code>fill_tags</code> sets, or a part of the filled tets, connected through faces, borders fewer than two colors (by color_of). </p>
+<p>tight_seal_geom's <code>sanity</code> checks, on the output: throws if a tet is inverted, a filled tet (filled[id] set) holds none of the <code>fill_tags</code> sets, or a part of the filled tets, connected through faces, borders fewer than <code>min_regions</code> colors (by color_of). </p>
 
 </div>
 </div>
@@ -3477,6 +3483,35 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </table>
 </div><div class="memdoc">
 <p>Split edge e, keeping <code>cells</code> up to date: the children of a tet in it replace it, and each child takes its parent's flag in <code>filled</code> (resized to the new capacity). If given, <code>children_of</code> is set to a (parent, child) pair per tet the split made. Returns the new vertex, or -1 if the split was refused. </p>
+
+</div>
+</div>
+<a id="ab3b930af14d5f173ac14b73873dccb3b" name="ab3b930af14d5f173ac14b73873dccb3b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab3b930af14d5f173ac14b73873dccb3b">&#9670;&#160;</a></span>tight_seal_topo()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::simwild::SimWildMesh::tight_seal_topo </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; std::vector&lt; CellTag &gt; &gt; &amp;&#160;</td>
+          <td class="paramname"><em>tight_seal_tag_sets</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double&#160;</td>
+          <td class="paramname"><em>threshold</em> = <code>std::numeric_limits&lt;double&gt;::infinity()</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Topological tight seal, for each tag set of <code>tight_seal_tag_sets</code> in turn (two or more tag sets each, a tag set an intersection of tags): its holes are the largest face-connected sets of the tets in none of them. A hole is sealed if it does not touch the mesh's boundary, its volume is at most <code>threshold</code>, and it shares a face with a tet of every tag set; being next to those alone needs no check, as every tet sharing a face with a hole is in one. The sealed holes are filled by seal_connected_components, each tet gaining the tags of the tag set nearest it. Throws, before filling anything, if a tet includes two tag sets of a set (resolve_overlaps separates them). </p>
 
 </div>
 </div>
