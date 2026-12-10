@@ -348,6 +348,8 @@ public:
         std::vector<CellTag>& tags_before,
         const std::string& op);
 
+    /// As SimWildMesh::tight_seal_topo, with triangles for tets (holes edge-connected, sized by
+    /// area).
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());

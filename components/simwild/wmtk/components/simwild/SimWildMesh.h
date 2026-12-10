@@ -569,8 +569,9 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
-    /// The march of resolve_overlaps and tight_seal_topo: march_labels with the two labels
-    /// `tag_sets`, region k being the tets including all of tag_sets[k]. `op`: the calling
+    /// The march of resolve_overlaps and tight_seal_topo: march_labels with one label per tag
+    /// set of `tag_sets`, two or more (resolve_overlaps: two), every component taking any of
+    /// them, region k being the tets including all of tag_sets[k]. `op`: the calling
     /// operation, for the log; `removed`: the tags the caller took off the components' tets
     /// before (resolve_overlaps), part of the regions before the operation.
     void seal_connected_components(
@@ -603,6 +604,14 @@ public:
         std::vector<CellTag>& tags_before,
         const std::string& op);
 
+    /// Topological tight seal, for each tag set of `tight_seal_tag_sets` in turn (two or more
+    /// tag sets each, a tag set an intersection of tags): its holes are the largest
+    /// face-connected sets of the tets in none of them. A hole is sealed if it does not touch the
+    /// mesh's boundary, its volume is at most `threshold`, and it shares a face with a tet of
+    /// every tag set; being next to those alone needs no check, as every tet sharing a face with
+    /// a hole is in one. The sealed holes are filled by seal_connected_components, each tet
+    /// gaining the tags of the tag set nearest it. Throws, before filling anything, if a tet
+    /// includes two tag sets of a set (resolve_overlaps separates them).
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());

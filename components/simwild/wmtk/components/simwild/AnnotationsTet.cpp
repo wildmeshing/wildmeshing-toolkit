@@ -4,6 +4,7 @@
 
 #include <array>
 #include <map>
+#include <numeric>
 #include <optional>
 
 
@@ -261,10 +262,13 @@ void SimWildMesh::seal_connected_components(
     const std::string& op,
     const CellTag& removed)
 {
-    // The seal is the march (march_labels) with two labels, region k being the tets including
-    // all of tag_set[k] and a filled tet getting tag_set[k]. Every component may take either.
-    if (tag_set.size() != 2) {
-        log_and_throw_error("seal_connected_components needs two tag sets, got {}", tag_set.size());
+    // The seal is the march (march_labels) with one label per tag set, two or more, region k
+    // being the tets including all of tag_set[k] and a filled tet getting tag_set[k].
+    // Every component may take any of them.
+    if (tag_set.size() < 2) {
+        log_and_throw_error(
+            "seal_connected_components needs two or more tag sets, got {}",
+            tag_set.size());
     }
     for (const CellTag& tags : tag_set) {
         if (tags.empty()) {
@@ -274,7 +278,9 @@ void SimWildMesh::seal_connected_components(
                 op);
         }
     }
-    const std::vector<std::vector<size_t>> labels(components.size(), {0, 1});
+    std::vector<size_t> all(tag_set.size());
+    std::iota(all.begin(), all.end(), size_t(0));
+    const std::vector<std::vector<size_t>> labels(components.size(), all);
     std::vector<char> filled(tet_capacity(), 0);
     std::vector<CellTag> tags_before;
     march_labels(
@@ -429,62 +435,117 @@ void SimWildMesh::tight_seal_topo(
     }
 
     for (const std::vector<CellTag>& tag_set : tight_seal_tag_sets) {
-        if (tag_set.size() != 2) {
+        // Two or more tag sets: the holes next to one alone are fill_holes_topo's.
+        if (tag_set.size() < 2) {
             log_and_throw_error(
-                "Can only create a tight seal between two tags. Input contains {} tags. Input was "
-                "{}",
+                "tight_seal_topo needs two or more tags in a tag set (fill_holes_topo fills the "
+                "holes of one). Input contains {} tags. Input was {}",
                 tag_set.size(),
                 tag_set);
         }
+        // NOTE (2026-12-09): a tag set is an intersection of tags (an expression of & alone,
+        // parsed in simwild.cpp), both what selects its region and what a filled tet gains;
+        // tight_seal_geom takes any expression, with fill tags of its own. This may change.
 
+        // The tag sets may not overlap: a tet including two of them would be part of both
+        // regions, and the march's distances to both would count it. Checked over every tet,
+        // before anything is filled; resolve_overlaps separates them.
+        const auto names = [&](const CellTag& tags) {
+            std::vector<std::string> out;
+            for (const int64_t t : tags) {
+                const auto it = m_tag_id_to_name.find(t);
+                out.push_back(it != m_tag_id_to_name.end() ? it->second : std::to_string(t));
+            }
+            return out;
+        };
+        std::vector<size_t> overlapping;
+        for (const Tuple& t : get_tets()) {
+            const size_t id = t.tid(*this);
+            size_t n_in = 0;
+            for (const CellTag& tags : tag_set) {
+                n_in += has_tags(m_tet_attribute[id].tags, tags, m_overlay_tag_ids) ? 1 : 0;
+            }
+            if (n_in > 1) {
+                overlapping.push_back(id);
+            }
+        }
+        if (!overlapping.empty()) {
+            const size_t id = overlapping.front();
+            std::vector<std::vector<std::string>> set_names;
+            for (const CellTag& tags : tag_set) {
+                set_names.push_back(names(tags));
+            }
+            Vector3d centroid = Vector3d::Zero();
+            for (const size_t v : oriented_tet_vids(id)) {
+                centroid += m_vertex_attribute[v].m_posf / 4.;
+            }
+            log_and_throw_error(
+                "tight_seal_topo: the tag sets {} overlap: {} tets include more than one of "
+                "them, one with tags {} and its centroid at ({}, {}, {}). Run resolve_overlaps on "
+                "them first",
+                set_names,
+                overlapping.size(),
+                names(m_tet_attribute[id].tags),
+                centroid[0],
+                centroid[1],
+                centroid[2]);
+        }
+
+        // The holes: the largest face-connected sets of the tets in no tag set. One is sealed if
+        // it is enclosed (it does not touch the mesh's boundary), within the threshold, and next
+        // to every tag set: a tet of it shares a face with a tet of each. Next to those alone
+        // needs no check: a tet sharing a face with a hole is in a tag set, else it would be in
+        // the hole.
         const std::vector<ConnectedComponent> holes = find_holes(tag_set);
-        // logger().info("Found {} holes in between tags {}", holes.size(), tag_set);
-
-        // find the holes that connect to all tags in tag_set
         std::vector<ConnectedComponent> holes_seal;
+        size_t n_boundary = 0;
+        size_t n_large = 0;
+        size_t n_partial = 0;
         for (const ConnectedComponent& hole : holes) {
             if (hole.touches_boundary) {
+                ++n_boundary;
                 continue;
             }
-
             if (threshold >= 0 && hole.volume > threshold) {
-                continue; // only consider holes smaller than the threshold
+                ++n_large;
+                continue;
             }
-
-            std::vector<bool> found_tag_set(tag_set.size(), false);
-
-            for (const size_t tid : hole.cells) {
+            std::vector<char> next_to(tag_set.size(), 0);
+            size_t n_next_to = 0;
+            for (const size_t id : hole.cells) {
                 for (int j = 0; j < 4; ++j) {
-                    const Tuple edge_tup = tuple_from_face(tid, j);
-                    const auto t_opp = edge_tup.switch_tetrahedron(*this);
+                    const auto t_opp = tuple_from_face(id, j).switch_tetrahedron(*this);
                     if (!t_opp) {
-                        // boundary
                         continue;
                     }
-                    const size_t nbr = t_opp->tid(*this);
-                    const CellTag& ntag = m_tet_attribute[nbr].tags;
+                    const CellTag& ntag = m_tet_attribute[t_opp->tid(*this)].tags;
                     for (size_t i = 0; i < tag_set.size(); ++i) {
-                        if (has_tags(ntag, tag_set[i], m_overlay_tag_ids)) {
-                            found_tag_set[i] = true;
+                        if (!next_to[i] && has_tags(ntag, tag_set[i], m_overlay_tag_ids)) {
+                            next_to[i] = 1;
+                            ++n_next_to;
                         }
                     }
                 }
-
-                bool found_all = true;
-                for (size_t i = 0; i < tag_set.size(); ++i) {
-                    if (!found_tag_set[i]) {
-                        found_all = false;
-                        break;
-                    }
-                }
-                if (found_all) {
-                    holes_seal.push_back(hole);
+                if (n_next_to == tag_set.size()) {
                     break;
                 }
             }
+            if (n_next_to == tag_set.size()) {
+                holes_seal.push_back(hole);
+            } else {
+                ++n_partial;
+            }
         }
 
-        logger().info("Seal {} holes in between tags {}", holes_seal.size(), tag_set);
+        logger().info(
+            "tight_seal_topo: tag sets {}: {} holes, {} of them sealed; left alone: {} touching "
+            "the mesh boundary, {} over the threshold, {} not next to every tag set",
+            tag_set,
+            holes.size(),
+            holes_seal.size(),
+            n_boundary,
+            n_large,
+            n_partial);
 
         if (holes_seal.empty()) {
             continue;

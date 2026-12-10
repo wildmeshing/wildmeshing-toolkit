@@ -653,14 +653,13 @@
     "pointer": "/tight_seal_tag_sets",
     "type": "list",
     "default": [],
-    "doc": "For tight_seal_topo: list of tag sets. Each inner list defines a group of tags whose enclosed holes are filled; each set is exactly two tag names, e.g. [[\"tag_0\", \"tag_1\"]]. Each cell of a hole joins the set whose cells' boundary is nearer, as tight_seal_geom fills: the two distances are taken at the vertices and linear in each cell, the cells are cut where they are equal by exact edge splits, and each cell takes the side its corners share. The cut can leave a region non-manifold at a vertex equally far from both: the operation warns there and leaves it."
+    "doc": "For tight_seal_topo: a list of tag sets, each sealed in turn. A tag set is a list of two or more tag expressions, e.g. [[\"tag_0\", \"tag_1\", \"tag_2\"]]; each expression is an intersection of tags (& alone), and its region is the cells including all of them. Its holes are the largest connected sets (through edges in 2D, faces in 3D) of the cells in none of its regions, whatever other tags they hold. A hole is filled if it does not touch the mesh's boundary, is under tight_seal_threshold, and shares a facet with a cell of every region of the set; it borders nothing else: every cell next to a hole is in one of them, as another tag's cells are part of the hole (and gain the fill's tags, keeping their own). For holes next to one region alone, fill_holes_topo. Each cell of a hole joins the region of the set whose cells' boundary is nearest, as tight_seal_geom fills: the distances are taken at the vertices and linear in each cell, the cells are cut where two are equal by exact edge splits, and each cell gains the tags of the region its corners share. The cut can leave a region non-manifold at a vertex equally far from two: the operation warns there and leaves it. The regions of a set may not overlap: the operation throws, before changing anything, if a cell is in two of them; resolve_overlaps separates them first."
   },
   {
     "pointer": "/tight_seal_tag_sets/*",
     "type": "list",
     "min": 2,
-    "max": 2,
-    "doc": "One tag set: a list of tag values that are treated as a group for hole filling."
+    "doc": "One tag set: two or more tag expressions, the regions whose holes are filled together."
   },
   {
     "pointer": "/tight_seal_tag_sets/*/*",
