@@ -109,6 +109,44 @@ def test_labels_take_the_palette_in_order_and_an_input_matches_its_tag():
     assert np.allclose(input_layer.get_color(), v.colour("box"))
 
 
+def test_invert_turns_the_slice_plane_around_where_it_is(monkeypatch):
+    """"invert" beside "slice" turns the plane's normal around and keeps its centre; twice, it is
+    as it was. Off, the plane is turned around all the same, though polyscope reports no pose for
+    a disabled plane."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    v = viewer.Viewer(polyscope, imgui)
+    v.set_stage("mesh", stage())
+    v.gizmos["slice"] = True
+    v.apply()
+    v.plane.set_pose((0.25, 0.5, 0.0), (0.0, 1.0, 0.0))
+    button, clicks = imgui.SmallButton, []
+
+    def click(label):  # "invert", once
+        if label == "invert##slice" and not clicks:
+            clicks.append(label)
+            return True
+        return button(label)
+    monkeypatch.setattr(imgui, "SmallButton", click)
+    polyscope.set_user_callback(v.panel)
+    polyscope.show(1)
+    assert clicks == ["invert##slice"]
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, -1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    v.invert_slice()
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, 1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    v.gizmos["slice"] = False
+    v.apply()
+    v.invert_slice()
+    assert not v.plane.get_enabled()
+    v.gizmos["slice"] = True
+    v.apply()
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, -1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    polyscope.clear_user_callback()
+
+
 def test_the_stages_are_listed_in_the_pipeline_order():
     """A stage added between two others is set after them, and listed between them, as its
     number says; the unnumbered ones (the GUI's inputs) come first."""

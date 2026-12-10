@@ -20,7 +20,8 @@ in every stage: the labels take the palette's colours in the order they first ap
 first ten never share one; an untagged mesh takes the colour of its stage's name, so an input
 matches the tag named after it. Ambient is off-white in 2D and light grey in 3D, colours no other
 label takes. The stages are listed in the pipeline's order. A slice plane, off at start, cuts the
-volumes. Every stage is moved and
+volumes; "invert" beside it turns it around where it is, to show the other side. Every stage is
+moved and
 scaled alike, so that the whole chain fills the unit box around the origin, z up; each mesh is
 placed about its own centre, where its transform gizmo sits. A 2D chain (every vertex at one z)
 is seen from above, as image-simulation's scene_setup shows one: orthographic, panned and zoomed
@@ -675,6 +676,17 @@ class Viewer:
         items = sorted(self._items(stage), key=lambda item: not item["show"]) if stage else []
         return [s for item in items for s in item["layers"]]
 
+    def invert_slice(self):
+        """Turn the slice plane's normal around, its centre kept: the volumes show the other side
+        of it. The pose is read with the plane enabled: polyscope reports none for a disabled one
+        (its centre at infinity, its normal -x), though it keeps the one set."""
+        enabled = self.plane.get_enabled()
+        self.plane.set_enabled(True)
+        centre = np.asarray(self.plane.get_center(), float)
+        normal = np.asarray(self.plane.get_normal(), float)
+        self.plane.set_pose(tuple(centre), tuple(-normal))
+        self.plane.set_enabled(enabled)
+
     def apply(self):
         for stage in self.stages:
             placing = stage["name"] in self.placing and stage["shown"]
@@ -778,6 +790,14 @@ class Viewer:
         psim.Separator()
         c, self.gizmos["slice"] = psim.Checkbox("slice", self.gizmos["slice"])
         changed |= c
+        psim.SameLine()
+        psim.BeginDisabled(not self.gizmos["slice"])  # nothing to see turned around while off
+        if psim.SmallButton("invert##slice"):
+            self.invert_slice()
+        if psim.IsItemHovered():
+            psim.SetTooltip("Turn the slice plane around where it is: the volumes show the\n"
+                            "other side of it.")
+        psim.EndDisabled()
         c, self.gizmos["transform"] = psim.Checkbox("transform gizmos", self.gizmos["transform"])
         changed |= c
         self._place_shown()
