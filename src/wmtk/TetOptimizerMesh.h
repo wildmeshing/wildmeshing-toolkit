@@ -1257,6 +1257,9 @@ public:
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     std::shared_ptr<history::TrackedSurfaceRecorder> m_recorded_surface;
     /// What the tracked faces around an operation were before it, for check_surface_folds: their
     /// area vectors summed, how many do not face along that, and the folds in the stars of their

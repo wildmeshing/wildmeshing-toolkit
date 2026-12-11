@@ -151,7 +151,7 @@ public:
         const auto refined = wmtk::utils::apply_sizing_refinement(
             region,
             m_params.stuck_refine_factor,
-            m_params.stuck_refine_min_scalar,
+            m_params.stuck_refine_floor(),
             [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
         gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
         refinements.push_back(
