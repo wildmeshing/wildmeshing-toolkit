@@ -717,7 +717,7 @@ Public Attributes</h2></td></tr>
 <tr class="separator:a83b0fbb35b3ec202a6c2c0c6d9cffc00"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af47f1c426ed7aad35a55096d03115fc8" id="r_af47f1c426ed7aad35a55096d03115fc8"><td class="memItemLeft" align="right" valign="top"><a id="af47f1c426ed7aad35a55096d03115fc8" name="af47f1c426ed7aad35a55096d03115fc8"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_tracks_orientation</b> = false</td></tr>
-<tr class="memdesc:af47f1c426ed7aad35a55096d03115fc8"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set EdgeAttributes::m_orientation at insertion, so the tracked curves carry the input's direction and the operations keep it. See <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a13c1014ea0e9e44248803d5473ebcda6" title="The application set FaceAttributes::m_orientation at insertion, so the tracked surface carries the in...">TetOptimizerMesh::m_tracks_orientation</a>; this is the same thing one dimension down. <br /></td></tr>
+<tr class="memdesc:af47f1c426ed7aad35a55096d03115fc8"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a20141019339d52b2b10fac74a7d8c569">EdgeAttributes::m_orientation</a> at insertion, so the tracked curves carry the input's direction and the operations keep it. See <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a13c1014ea0e9e44248803d5473ebcda6" title="The application set FaceAttributes::m_orientation at insertion, so the tracked surface carries the in...">TetOptimizerMesh::m_tracks_orientation</a>; this is the same thing one dimension down. <br /></td></tr>
 <tr class="separator:af47f1c426ed7aad35a55096d03115fc8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ab89a5173b907aa8bdc43fbbb46691916" id="r_ab89a5173b907aa8bdc43fbbb46691916"><td class="memItemLeft" align="right" valign="top"><a id="ab89a5173b907aa8bdc43fbbb46691916" name="ab89a5173b907aa8bdc43fbbb46691916"></a>
 <a class="el" href="structwmtk_1_1_attribute_collection.html">FaceAttCol</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_face_attribute</b></td></tr>
@@ -784,6 +784,8 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>m_prev_long_edge_fr
 int&#160;</td><td class="memItemRight" valign="bottom"><b>m_iterations_used</b> = 0</td></tr>
 <tr class="memdesc:abd8584b901f6cbf3af6339c9b1887539"><td class="mdescLeft">&#160;</td><td class="mdescRight">Shared TriWild/SimWild outer optimization schedule. <br /></td></tr>
 <tr class="separator:abd8584b901f6cbf3af6339c9b1887539"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4b6d5f5f1e4c461e7bfd48947b20317a" id="r_a4b6d5f5f1e4c461e7bfd48947b20317a"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a4b6d5f5f1e4c461e7bfd48947b20317a">m_warned_sizing_floor</a> = false</td></tr>
+<tr class="separator:a4b6d5f5f1e4c461e7bfd48947b20317a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa30a7998bdac76b05b2b1b68ec004113" id="r_aa30a7998bdac76b05b2b1b68ec004113"><td class="memItemLeft" align="right" valign="top"><a id="aa30a7998bdac76b05b2b1b68ec004113" name="aa30a7998bdac76b05b2b1b68ec004113"></a>
 std::set&lt; <a class="el" href="classwmtk_1_1simplex_1_1_edge.html">simplex::Edge</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_force_split_edges</b></td></tr>
 <tr class="separator:aa30a7998bdac76b05b2b1b68ec004113"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -987,6 +989,8 @@ std::vector&lt; <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &
 <tr class="separator:a8ce2585f6652ea33412e5bec957e183a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ace3fb1d2e341955935d4042b0ab24516" id="r_ace3fb1d2e341955935d4042b0ab24516"><td class="memItemLeft" align="right" valign="top">std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ace3fb1d2e341955935d4042b0ab24516">m_feature_rejects</a> = 0</td></tr>
 <tr class="separator:ace3fb1d2e341955935d4042b0ab24516"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4d478eb3257b79d53b45ceb4d7baea7e" id="r_a4d478eb3257b79d53b45ceb4d7baea7e"><td class="memItemLeft" align="right" valign="top">std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a4d478eb3257b79d53b45ceb4d7baea7e">m_off_curve_rejects</a> = 0</td></tr>
+<tr class="separator:a4d478eb3257b79d53b45ceb4d7baea7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6649d65ae0b0400ca539523445cb416a" id="r_a6649d65ae0b0400ca539523445cb416a"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a6649d65ae0b0400ca539523445cb416a">m_in_operation_pass</a> = false</td></tr>
 <tr class="memdesc:a6649d65ae0b0400ca539523445cb416a"><td class="mdescLeft">&#160;</td><td class="mdescRight">True while a pass of the shared operations runs.  <br /></td></tr>
 <tr class="separator:a6649d65ae0b0400ca539523445cb416a"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -3421,6 +3425,21 @@ static <a class="el" href="structwmtk_1_1_tri_mesh_1_1_slot_usage.html">SlotUsag
 
 </div>
 </div>
+<a id="a4d478eb3257b79d53b45ceb4d7baea7e" name="a4d478eb3257b79d53b45ceb4d7baea7e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4d478eb3257b79d53b45ceb4d7baea7e">&#9670;&#160;</a></span>m_off_curve_rejects</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::atomic&lt;size_t&gt; wmtk::TriOptimizerMesh::m_off_curve_rejects = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Collapses refused under preserve_topology because they would move a vertex of a tracked curve off it (<a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#aeb199d4e0cf5bd0bedc5cb4e78d8ef55" title="User specified preparations and desideratas for an edge collapse including the link check as collapse...">collapse_edge_before()</a>), in the current collapse pass. Diagnostic, as m_feature_rejects. </p>
+
+</div>
+</div>
 <a id="af07922534cf731f10ac24c0824e26bdf" name="af07922534cf731f10ac24c0824e26bdf"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#af07922534cf731f10ac24c0824e26bdf">&#9670;&#160;</a></span>m_op_epoch</h2>
 
@@ -3533,6 +3552,21 @@ static <a class="el" href="structwmtk_1_1_tri_mesh_1_1_slot_usage.html">SlotUsag
 
 <p>What p_vertex_attrs points at, so a derived class can register more. </p>
 <p><a class="el" href="structwmtk_1_1_tri_optimizer_mesh_1_1_vertex_attributes.html">VertexAttributes</a> holds only what both 2D applications need. The feature-point ids are registered through here only when there are feature points to anchor (see <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#ad74b7a474b46f6f7d8ce02b68dd81972" title="Turn on feature-point tracking.">enable_feature_point_tracking()</a> and <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#abecbaaf0adadbffe79e697c57593cb87" title="Anchor the 0-dimensional features, after the tracked curves are final: every order-2 vertex holds_ord...">anchor_feature_points()</a>), so a run without any does not carry the field. </p>
+
+</div>
+</div>
+<a id="a4b6d5f5f1e4c461e7bfd48947b20317a" name="a4b6d5f5f1e4c461e7bfd48947b20317a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4b6d5f5f1e4c461e7bfd48947b20317a">&#9670;&#160;</a></span>m_warned_sizing_floor</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TriOptimizerMesh::m_warned_sizing_floor = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Whether a stuck refinement has already warned that its region sat at the sizing floor (utils::warn_if_sizing_at_floor()): once per run. </p>
 
 </div>
 </div>

@@ -3595,9 +3595,17 @@ storage: ids change, and every tuple held across it is invalid.</p>
 around the worst cells. tetwild's (<a href="https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/tetwild/wmtk/components/tetwild/TetWildMesh.cpp"><code>TetWildMesh.cpp</code></a>)
 picks the cells above a filter energy, marks the longest edge of each for a forced split in the
 next split pass (<code>stuck_refine_force_split</code>), multiplies the sizing scalar of their vertices
-(grown by <code>stuck_refine_rings</code> rings) by <code>stuck_refine_factor</code>, down to <code>stuck_refine_min_scalar</code>,
-and grades the result into its surroundings (<code>stuck_refine_gradation</code>). After a refinement, the
-next <code>stuck_refine_cooldown</code> iterations do not refine.</p>
+(grown by <code>stuck_refine_rings</code> rings) by <code>stuck_refine_factor</code>, down to the floor
+<code>OptimizerParameters::stuck_refine_floor()</code>, and grades the result into its surroundings
+(<code>stuck_refine_gradation</code>). After a refinement, the next <code>stuck_refine_cooldown</code> iterations do
+not refine.</p>
+<p>The floor is <code>stuck_refine_min_scalar</code> when that is positive. tetwild, triwild and simwild
+default it to -1, which means <code>min(1e-3, l_min / l)</code>: the target length can come down to <code>l_min</code>
+(eps, or eps / 2 in simwild). A fixed 1e-3 stops the target length far above eps when eps is
+small. Then cells around vertices the run may not merge, closer together than eps, can never
+be refined, and the run stalls. topological_offset and prismatic_mesh keep 1e-3: they have
+floors of their own. <code>utils::warn_if_sizing_at_floor()</code> logs once per run when a refinement
+lowers no vertex of its region because all of them are at the floor.</p>
 <p><strong>A sizing mesh.</strong> With a <a href="../../tutorials/workflows/sizing-mesh/">sizing mesh</a> (the components'
 <code>sizing_mesh</code>, a <code>SizingMesh</code> in
 <a href="https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/utils/SizingMesh.hpp"><code>SizingMesh.hpp</code></a>),

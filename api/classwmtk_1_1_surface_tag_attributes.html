@@ -78,6 +78,7 @@ $(function() {
 <a href="#pub-static-methods">Static Public Member Functions</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
 <a href="#pub-static-attribs">Static Public Attributes</a> &#124;
+<a href="#pri-methods">Private Member Functions</a> &#124;
 <a href="classwmtk_1_1_surface_tag_attributes-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::SurfaceTagAttributes Class Reference</div></div>
 </div><!--header-->
@@ -93,6 +94,16 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a3c3506a88eba35b374a5a551a8889f45"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aedfcac35ed3a515fd2268c85f9457669" id="r_aedfcac35ed3a515fd2268c85f9457669"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#aedfcac35ed3a515fd2268c85f9457669">orientation</a> () const</td></tr>
 <tr class="separator:aedfcac35ed3a515fd2268c85f9457669"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7d51700efac2512375bb5b5ed18929be" id="r_a7d51700efac2512375bb5b5ed18929be"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be">direction</a> () const</td></tr>
+<tr class="memdesc:a7d51700efac2512375bb5b5ed18929be"><td class="mdescLeft">&#160;</td><td class="mdescRight">The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count, and where the count is 0 the tie-break.  <br /></td></tr>
+<tr class="separator:a7d51700efac2512375bb5b5ed18929be"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad001d0496db432471b65f216bacc7c8f" id="r_ad001d0496db432471b65f216bacc7c8f"><td class="memTemplParams" colspan="2"><a id="ad001d0496db432471b65f216bacc7c8f" name="ad001d0496db432471b65f216bacc7c8f"></a>
+template&lt;size_t N&gt; </td></tr>
+<tr class="memitem:ad001d0496db432471b65f216bacc7c8f"><td class="memTemplItemLeft" align="right" valign="top">int&#160;</td><td class="memTemplItemRight" valign="bottom"><b>direction_along</b> (const std::array&lt; size_t, N &gt; &amp;v) const</td></tr>
+<tr class="memdesc:ad001d0496db432471b65f216bacc7c8f"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">direction()</a>, measured against the simplex ordered as <code>v</code>. <br /></td></tr>
+<tr class="separator:ad001d0496db432471b65f216bacc7c8f"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a37a21a46ba9e161c955d6f011ad98ba1" id="r_a37a21a46ba9e161c955d6f011ad98ba1"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a37a21a46ba9e161c955d6f011ad98ba1">set_tie</a> (int s)</td></tr>
+<tr class="separator:a37a21a46ba9e161c955d6f011ad98ba1"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae88c5b4bfecdce17e23ebeee57c8db57" id="r_ae88c5b4bfecdce17e23ebeee57c8db57"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#ae88c5b4bfecdce17e23ebeee57c8db57">oriented</a> () const</td></tr>
 <tr class="separator:ae88c5b4bfecdce17e23ebeee57c8db57"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a452023533841a7afc5eb2541c3e62c93" id="r_a452023533841a7afc5eb2541c3e62c93"><td class="memTemplParams" colspan="2"><a id="a452023533841a7afc5eb2541c3e62c93" name="a452023533841a7afc5eb2541c3e62c93"></a>
@@ -120,6 +131,10 @@ template&lt;size_t N&gt; </td></tr>
 <tr class="memitem:a06bedfd203e8653552f18d0cd6e2c77b" id="r_a06bedfd203e8653552f18d0cd6e2c77b"><td class="memTemplParams" colspan="2">template&lt;size_t N&gt; </td></tr>
 <tr class="memitem:a06bedfd203e8653552f18d0cd6e2c77b"><td class="memTemplItemLeft" align="right" valign="top">bool&#160;</td><td class="memTemplItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a06bedfd203e8653552f18d0cd6e2c77b">same_orientation</a> (const std::array&lt; size_t, N &gt; &amp;v, const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">SurfaceTagAttributes</a> &amp;other, const std::array&lt; size_t, N &gt; &amp;w) const</td></tr>
 <tr class="separator:a06bedfd203e8653552f18d0cd6e2c77b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a74b5560fa69db61816068886fcdf9db1" id="r_a74b5560fa69db61816068886fcdf9db1"><td class="memItemLeft" align="right" valign="top"><a id="a74b5560fa69db61816068886fcdf9db1" name="a74b5560fa69db61816068886fcdf9db1"></a>
+int&#160;</td><td class="memItemRight" valign="bottom"><b>tie</b> () const</td></tr>
+<tr class="memdesc:a74b5560fa69db61816068886fcdf9db1"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tie-break alone, +1 or -1 (see <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">direction()</a>). <br /></td></tr>
+<tr class="separator:a74b5560fa69db61816068886fcdf9db1"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0f0b90f92ba5596a9cb9562ba0059da7" id="r_a0f0b90f92ba5596a9cb9562ba0059da7"><td class="memItemLeft" align="right" valign="top"><a id="a0f0b90f92ba5596a9cb9562ba0059da7" name="a0f0b90f92ba5596a9cb9562ba0059da7"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>reset</b> ()</td></tr>
 <tr class="separator:a0f0b90f92ba5596a9cb9562ba0059da7"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -147,8 +162,7 @@ int8_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_is_bbox_fs</b> = 
 <tr class="memitem:adafbc2ff3b07876e7922846baa80c573" id="r_adafbc2ff3b07876e7922846baa80c573"><td class="memItemLeft" align="right" valign="top">int8_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#adafbc2ff3b07876e7922846baa80c573">m_surface_class</a>: 3</td></tr>
 <tr class="memdesc:adafbc2ff3b07876e7922846baa80c573"><td class="mdescLeft">&#160;</td><td class="mdescRight">Which tracked surface this simplex belongs to, for applications that track more than one. 0 to 3.  <br /></td></tr>
 <tr class="separator:adafbc2ff3b07876e7922846baa80c573"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a20141019339d52b2b10fac74a7d8c569" id="r_a20141019339d52b2b10fac74a7d8c569"><td class="memItemLeft" align="right" valign="top"><a id="a20141019339d52b2b10fac74a7d8c569" name="a20141019339d52b2b10fac74a7d8c569"></a>
-int8_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_orientation</b>: 5</td></tr>
+<tr class="memitem:a20141019339d52b2b10fac74a7d8c569" id="r_a20141019339d52b2b10fac74a7d8c569"><td class="memItemLeft" align="right" valign="top">int8_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a20141019339d52b2b10fac74a7d8c569">m_orientation</a>: 5</td></tr>
 <tr class="separator:a20141019339d52b2b10fac74a7d8c569"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abe217cd4164d8fcd52d410d449bb5971" id="r_abe217cd4164d8fcd52d410d449bb5971"><td class="memItemLeft" align="right" valign="top"><a id="abe217cd4164d8fcd52d410d449bb5971" name="abe217cd4164d8fcd52d410d449bb5971"></a>
 <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_labels</b></td></tr>
@@ -159,12 +173,22 @@ Static Public Attributes</h2></td></tr>
 <tr class="memitem:a09ee93fdf33b15231fe703d694d0a3b4" id="r_a09ee93fdf33b15231fe703d694d0a3b4"><td class="memItemLeft" align="right" valign="top">static constexpr bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a09ee93fdf33b15231fe703d694d0a3b4">per_input_orientation</a> = false</td></tr>
 <tr class="memdesc:a09ee93fdf33b15231fe703d694d0a3b4"><td class="mdescLeft">&#160;</td><td class="mdescRight">The input's orientation on this simplex: a signed count of input sheets lying on it, measured against its vertices in ASCENDING id order. -15 to 15.  <br /></td></tr>
 <tr class="separator:a09ee93fdf33b15231fe703d694d0a3b4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0560a61db4bccbca3100345a61443b50" id="r_a0560a61db4bccbca3100345a61443b50"><td class="memItemLeft" align="right" valign="top"><a id="a0560a61db4bccbca3100345a61443b50" name="a0560a61db4bccbca3100345a61443b50"></a>
+static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>kReversedTie</b> = -16</td></tr>
+<tr class="separator:a0560a61db4bccbca3100345a61443b50"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac18a0296017965b5a35aa345d7ff6c7e" id="r_ac18a0296017965b5a35aa345d7ff6c7e"><td class="memItemLeft" align="right" valign="top"><a id="ac18a0296017965b5a35aa345d7ff6c7e" name="ac18a0296017965b5a35aa345d7ff6c7e"></a>
 static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>max_orientation</b> = <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a09ee93fdf33b15231fe703d694d0a3b4">per_input_orientation</a> ? 7 : 15</td></tr>
 <tr class="separator:ac18a0296017965b5a35aa345d7ff6c7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa65416d95eb325a53cb34a6a9ed931bd" id="r_aa65416d95eb325a53cb34a6a9ed931bd"><td class="memItemLeft" align="right" valign="top"><a id="aa65416d95eb325a53cb34a6a9ed931bd" name="aa65416d95eb325a53cb34a6a9ed931bd"></a>
 static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>min_orientation</b> = <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a09ee93fdf33b15231fe703d694d0a3b4">per_input_orientation</a> ? -8 : -15</td></tr>
 <tr class="separator:aa65416d95eb325a53cb34a6a9ed931bd"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
+Private Member Functions</h2></td></tr>
+<tr class="memitem:ac5b8c42d51c8af36645cd76b65ba572a" id="r_ac5b8c42d51c8af36645cd76b65ba572a"><td class="memItemLeft" align="right" valign="top"><a id="ac5b8c42d51c8af36645cd76b65ba572a" name="ac5b8c42d51c8af36645cd76b65ba572a"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>store_count</b> (int o, int <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a74b5560fa69db61816068886fcdf9db1">tie</a>)</td></tr>
+<tr class="memdesc:ac5b8c42d51c8af36645cd76b65ba572a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Store count <code>o</code>, clamped, and where it is 0 the tie-break <code>tie</code>. <br /></td></tr>
+<tr class="separator:ac5b8c42d51c8af36645cd76b65ba572a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <h2 class="groupheader">Member Function Documentation</h2>
 <a id="ab339e76b02a65622ef33188e42150c01" name="ab339e76b02a65622ef33188e42150c01"></a>
@@ -209,6 +233,34 @@ template&lt;size_t N&gt; </div>
 </table>
 </div><div class="memdoc">
 <p><a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a078527ad40fe9fc378abedeb64d0b26f" title="Take the orientation of src, simplex from, as this simplex&#39;s, to – every input&#39;s count with WMTK_PER_...">set_orientation_from()</a>, adding to this simplex's orientation rather than replacing it: the face a collapse merges two into covers what both covered. </p>
+
+</div>
+</div>
+<a id="a7d51700efac2512375bb5b5ed18929be" name="a7d51700efac2512375bb5b5ed18929be"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7d51700efac2512375bb5b5ed18929be">&#9670;&#160;</a></span>direction()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">int wmtk::SurfaceTagAttributes::direction </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count, and where the count is 0 the tie-break. </p>
+<p>A count of 0 says nothing of a direction: coincident sheets facing opposite ways cancel there, or none was counted. Ascending order, the tie-break's default, then flips from one face of a sheet to the next, and again whenever an operation renames a corner. tetwild sets it once, after the insertion, to face as the faces around do (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00" title="Turn the tracked faces whose orientation count is 0 to face as the faces around them do (SurfaceTagAt...">TetOptimizerMesh::orient_tied_faces()</a>), and the operations carry it as they carry the count (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a078527ad40fe9fc378abedeb64d0b26f" title="Take the orientation of src, simplex from, as this simplex&#39;s, to – every input&#39;s count with WMTK_PER_...">set_orientation_from()</a>, <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#ab339e76b02a65622ef33188e42150c01">add_orientation_from()</a>). It is no part of the count: winding numbers and oriented_tracked_faces() never see it. Until 2026-12 there was none, and the tracked surface's corner order &ndash; the surface history's, the fold checks' &ndash; flipped face to face where coincident inputs faced opposite ways. </p>
 
 </div>
 </div>
@@ -429,7 +481,49 @@ template&lt;size_t N&gt; </div>
 
 </div>
 </div>
+<a id="a37a21a46ba9e161c955d6f011ad98ba1" name="a37a21a46ba9e161c955d6f011ad98ba1"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a37a21a46ba9e161c955d6f011ad98ba1">&#9670;&#160;</a></span>set_tie()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::SurfaceTagAttributes::set_tie </td>
+          <td>(</td>
+          <td class="paramtype">int&#160;</td>
+          <td class="paramname"><em>s</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Set the tie-break, against the ascending vertex order: reversed if <code>s</code> &lt; 0. Kept where the count is not 0, with WMTK_PER_INPUT_ORIENTATION; without, the count's own sign is the direction there and nothing is kept. </p>
+
+</div>
+</div>
 <h2 class="groupheader">Member Data Documentation</h2>
+<a id="a20141019339d52b2b10fac74a7d8c569" name="a20141019339d52b2b10fac74a7d8c569"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a20141019339d52b2b10fac74a7d8c569">&#9670;&#160;</a></span>m_orientation</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">int8_t wmtk::SurfaceTagAttributes::m_orientation</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The count, -15 to 15, or kReversedTie: a count of 0 whose tie-break is reversed (see <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">direction()</a>). The 5 bits hold -16, which no count reaches, so the tie-break takes no room. </p>
+
+</div>
+</div>
 <a id="adafbc2ff3b07876e7922846baa80c573" name="adafbc2ff3b07876e7922846baa80c573"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#adafbc2ff3b07876e7922846baa80c573">&#9670;&#160;</a></span>m_surface_class</h2>
 

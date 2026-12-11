@@ -60,7 +60,7 @@
   "stuck_refine_num_worst": 0,
   "stuck_refine_rings": 0,
   "stuck_refine_factor": 0.5,
-  "stuck_refine_min_scalar": 0.001,
+  "stuck_refine_min_scalar": -1,
   "stuck_refine_gradation": 2.0,
   "stuck_refine_force_split": true,
   "skip_good_regions": false,

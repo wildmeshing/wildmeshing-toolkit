@@ -167,6 +167,9 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>import_forced_edges</
 std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>oriented_tracked_faces</b> () const</td></tr>
 <tr class="memdesc:a41206b9d68463951edecc2d60fe9f75e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tracked surface as an oriented soup: each tracked face emitted |m_orientation| times, in the orientation the input gave it. Faces whose sheets cancel are left out. Vertex ids index m_vertex_attribute. <br /></td></tr>
 <tr class="separator:a41206b9d68463951edecc2d60fe9f75e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3cf3dd5974ea91886f39d5c458e84d00 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3cf3dd5974ea91886f39d5c458e84d00"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00">orient_tied_faces</a> ()</td></tr>
+<tr class="memdesc:a3cf3dd5974ea91886f39d5c458e84d00 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Turn the tracked faces whose orientation count is 0 to face as the faces around them do (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">SurfaceTagAttributes::direction()</a>): once, after the insertion, before anything records the surface. Returns how many it turned.  <br /></td></tr>
+<tr class="separator:a3cf3dd5974ea91886f39d5c458e84d00 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9e8f260061f594ffeba877edd3b3ce05 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a9e8f260061f594ffeba877edd3b3ce05"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; std::array&lt; size_t, 2 &gt;, int &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9e8f260061f594ffeba877edd3b3ce05">tracked_surface_boundary</a> () const</td></tr>
 <tr class="memdesc:a9e8f260061f594ffeba877edd3b3ce05 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Mesh edges where the oriented tracked surface has a boundary.  <br /></td></tr>
 <tr class="separator:a9e8f260061f594ffeba877edd3b3ce05 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -195,6 +198,9 @@ const <a class="el" href="classwmtk_1_1_input_envelopes.html">InputEnvelopes</a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>vertex_has_tagged_edge</b> (size_t vid) const</td></tr>
 <tr class="memdesc:a69867d80e0a98bc8f3a46a5ddf02f3e5 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Does any edge incident to <code>vid</code> carry a tag, of any kind? Derived like the above. <br /></td></tr>
 <tr class="separator:a69867d80e0a98bc8f3a46a5ddf02f3e5 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4a780b9d5e39bd1d4d51ffc2683eef15 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a4a780b9d5e39bd1d4d51ffc2683eef15"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4a780b9d5e39bd1d4d51ffc2683eef15">collapse_leaves_curve</a> (size_t v1, size_t v2, size_t eid) const</td></tr>
+<tr class="memdesc:a4a780b9d5e39bd1d4d51ffc2683eef15 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Would collapsing v1 into v2, across edge <code>eid</code>, move a vertex of a curve off it? Asked under preserve_topology.  <br /></td></tr>
+<tr class="separator:a4a780b9d5e39bd1d4d51ffc2683eef15 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afcf86ff9e09cb6d2e2d9c01af9c4f8ab inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_afcf86ff9e09cb6d2e2d9c01af9c4f8ab"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#afcf86ff9e09cb6d2e2d9c01af9c4f8ab">tagged_edge_pull_envelope</a> (size_t vid) const</td></tr>
 <tr class="memdesc:afcf86ff9e09cb6d2e2d9c01af9c4f8ab inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tube a vertex on a tagged curve is pulled toward while smoothing: the feature tube for a vertex with a <code>feature</code> edge, else the order-2 tube for one with an <code>order2</code> edge; null for any other vertex, or without the tube.  <br /></td></tr>
 <tr class="separator:afcf86ff9e09cb6d2e2d9c01af9c4f8ab inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1015,11 +1021,13 @@ Json&#160;</td><td class="memItemRight" valign="bottom"><b>refinements</b> = Jso
 <a class="el" href="structwmtk_1_1_attribute_collection.html">FaceAttCol</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_face_attribute</b></td></tr>
 <tr class="separator:aa0dce79266ad1b852b198021752e776c inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a13c1014ea0e9e44248803d5473ebcda6 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a13c1014ea0e9e44248803d5473ebcda6"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a13c1014ea0e9e44248803d5473ebcda6">m_tracks_orientation</a> = false</td></tr>
-<tr class="memdesc:a13c1014ea0e9e44248803d5473ebcda6 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set FaceAttributes::m_orientation at insertion, so the tracked surface carries the input's orientation and the operations keep it.  <br /></td></tr>
+<tr class="memdesc:a13c1014ea0e9e44248803d5473ebcda6 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a20141019339d52b2b10fac74a7d8c569">FaceAttributes::m_orientation</a> at insertion, so the tracked surface carries the input's orientation and the operations keep it.  <br /></td></tr>
 <tr class="separator:a13c1014ea0e9e44248803d5473ebcda6 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8859f99ac984292717893b4946526c37 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a8859f99ac984292717893b4946526c37"><td class="memItemLeft" align="right" valign="top">std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8859f99ac984292717893b4946526c37">m_inconsistent_orientation_flips</a> = 0</td></tr>
 <tr class="memdesc:a8859f99ac984292717893b4946526c37 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Surface flips that joined two faces not oriented alike (a fold of the tracked surface, or unequal multiplicities).  <br /></td></tr>
 <tr class="separator:a8859f99ac984292717893b4946526c37 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae8de1b0e947054fd5802b7961638dc63 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_ae8de1b0e947054fd5802b7961638dc63"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ae8de1b0e947054fd5802b7961638dc63">m_orients_tied_faces</a> = false</td></tr>
+<tr class="separator:ae8de1b0e947054fd5802b7961638dc63 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1bef57efdf12f4cc7501189f243b7ee8 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a1bef57efdf12f4cc7501189f243b7ee8"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1_attribute_container_group.html">AttributeContainerGroup</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1bef57efdf12f4cc7501189f243b7ee8">m_vertex_attr_group</a></td></tr>
 <tr class="memdesc:a1bef57efdf12f4cc7501189f243b7ee8 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">What p_vertex_attrs points at, so a derived class can register more.  <br /></td></tr>
 <tr class="separator:a1bef57efdf12f4cc7501189f243b7ee8 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1136,6 +1144,8 @@ std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><
 int&#160;</td><td class="memItemRight" valign="bottom"><b>m_iterations_used</b> = 0</td></tr>
 <tr class="memdesc:a767e64b2672251bb3fe7482ff98c34ac inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Shared TetWild/SimWild outer optimization schedule. <br /></td></tr>
 <tr class="separator:a767e64b2672251bb3fe7482ff98c34ac inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa4789d890777b5a305c96ba70ef5b7ee inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_aa4789d890777b5a305c96ba70ef5b7ee"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa4789d890777b5a305c96ba70ef5b7ee">m_warned_sizing_floor</a> = false</td></tr>
+<tr class="separator:aa4789d890777b5a305c96ba70ef5b7ee inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a71fac4047654c22083fd2f5f4968b035 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a71fac4047654c22083fd2f5f4968b035"><td class="memItemLeft" align="right" valign="top">
 std::shared_ptr&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html">history::TrackedSurfaceRecorder</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_recorded_surface</b></td></tr>
 <tr class="separator:a71fac4047654c22083fd2f5f4968b035 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1448,29 +1458,30 @@ static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>FACES
 &#160;&#160;<b>quality</b>
 , <b>edge_leaves_envelope</b>
 , <b>substructure_link</b>
-, <b>feature_leaves_tube</b>
+, <b>off_curve</b>
 , <br />
-&#160;&#160;<b>order2_leaves_tube</b>
+&#160;&#160;<b>feature_leaves_tube</b>
+, <b>order2_leaves_tube</b>
 , <b>feature_point</b>
 , <b>limit_length</b>
-, <b>app_both_surfaces</b>
 , <br />
-&#160;&#160;<b>app_front_unlimited</b>
+&#160;&#160;<b>app_both_surfaces</b>
+, <b>app_front_unlimited</b>
 , <b>app_leaves_input</b>
 , <b>app_leaves_offset</b>
-, <b>app_leaves_region</b>
 , <br />
-&#160;&#160;<b>app_order2</b>
+&#160;&#160;<b>app_leaves_region</b>
+, <b>app_order2</b>
 , <b>app_substructure_link</b>
 , <b>app_ops_guard</b>
-, <b>after_base</b>
 , <br />
-&#160;&#160;<b>after_connectivity</b>
+&#160;&#160;<b>after_base</b>
+, <b>after_connectivity</b>
 , <b>after_envelope</b>
 , <b>after_face_attribute</b>
-, <b>after_order2_chord</b>
 , <br />
-&#160;&#160;<b>after_feature_edge</b>
+&#160;&#160;<b>after_order2_chord</b>
+, <b>after_feature_edge</b>
 , <b>after_coarsen_region</b>
 , <b>COUNT</b>
 <br />

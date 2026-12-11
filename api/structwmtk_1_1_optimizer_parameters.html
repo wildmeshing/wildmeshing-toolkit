@@ -102,6 +102,9 @@ Inheritance diagram for wmtk::OptimizerParameters:</div>
 Public Member Functions</h2></td></tr>
 <tr class="memitem:a3cbde7e1a00eba52ae217f7a44431122" id="r_a3cbde7e1a00eba52ae217f7a44431122"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#a3cbde7e1a00eba52ae217f7a44431122">order2_eps</a> () const</td></tr>
 <tr class="separator:a3cbde7e1a00eba52ae217f7a44431122"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9a8f846da6a820c4677076c09ad527b2" id="r_a9a8f846da6a820c4677076c09ad527b2"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#a9a8f846da6a820c4677076c09ad527b2">stuck_refine_floor</a> () const</td></tr>
+<tr class="memdesc:a9a8f846da6a820c4677076c09ad527b2"><td class="mdescLeft">&#160;</td><td class="mdescRight">The floor stuck-element refinement may lower m_sizing_scalar to.  <br /></td></tr>
+<tr class="separator:a9a8f846da6a820c4677076c09ad527b2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a78f7816473bd1a74aca85f74774a9a52" id="r_a78f7816473bd1a74aca85f74774a9a52"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#a78f7816473bd1a74aca85f74774a9a52">init_lengths_from_diagonal</a> (const double diag)</td></tr>
 <tr class="memdesc:a78f7816473bd1a74aca85f74774a9a52"><td class="mdescLeft">&#160;</td><td class="mdescRight">Derive the edge-length and envelope quantities from the bounding-box diagonal.  <br /></td></tr>
 <tr class="separator:a78f7816473bd1a74aca85f74774a9a52"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -298,6 +301,35 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
 </table>
 </div><div class="memdoc">
 <p>The eps the order-2 tubes and the curve anchors are built at, before their ratio: the surface envelope's, eps, around whichever geometry envelope_around_simplified names. </p>
+
+</div>
+</div>
+<a id="a9a8f846da6a820c4677076c09ad527b2" name="a9a8f846da6a820c4677076c09ad527b2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9a8f846da6a820c4677076c09ad527b2">&#9670;&#160;</a></span>stuck_refine_floor()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double wmtk::OptimizerParameters::stuck_refine_floor </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>The floor stuck-element refinement may lower m_sizing_scalar to. </p>
+<p>With stuck_refine_min_scalar negative: min(1e-3, l_min / l), so the target length can come down to l_min (eps in tetwild and triwild, eps / 2 in simwild) but the floor is never above 1e-3. At the default eps_rel 1e-3 and length_rel 0.05, l_min / l is 0.02 and the floor is 1e-3, the fixed floor this replaced. It only binds for eps_rel below 1e-3 * length_rel.</p>
+<p>Why it follows eps: where the inserted surface leaves vertices closer together than eps that the run may not merge (preserve_topology, coincident inputs), smoothing spreads them by at most eps, and the cells around them need edges near eps. A model of offset pyramids at eps = 1e-6 of a 4.3 m bounding box stalled for 30 minutes at max energy 3.8e16 with the fixed floor (a target length of 213 eps), and also with a floor ten times lower; with l_min / l it converged in 98 s. The floor was l_min / l before the fixed 1e-3, which was meant to be lower than it. </p>
 
 </div>
 </div>

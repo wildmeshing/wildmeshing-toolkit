@@ -4256,8 +4256,19 @@ change. So the tracked surface gets ids of its own, in
 <p><code>TetOptimizerMesh</code> (<code>src/wmtk/TetOptimizerMesh.{h,cpp}</code>), the base of tetwild and simwild,
 fills these in:
 - <strong><code>is_tracked_face</code>:</strong> <code>m_is_surface_fs</code>.
-- <strong><code>orient_tracked_face</code>:</strong> the input orientation <code>m_orientation</code> on the face (its id from
-  its lowest tet), ascending vertex order where it is 0.
+- <strong><code>orient_tracked_face</code>:</strong> the input orientation on the face (its id from its lowest tet):
+  the sign of the count <code>m_orientation</code>, and where the count is 0 -- coincident inputs facing
+  opposite ways cancel there -- a tie-break stored with it (<code>SurfaceTagAttributes::direction()</code>).
+  tetwild sets the tie-break once, after the insertion (<code>orient_tied_faces()</code>): a patch of
+  count 0 is oriented consistently, then faces as most of the oriented faces at its edges do;
+  where two sheets each claim it (the rim of a solid resting on another) it keeps its least
+  face's ascending order. The operations carry it as they carry the count, and winding numbers
+  do not see it: it is the value -16 of the 5-bit count, which no count reaches, so it takes no
+  room. Until 2026-12 a count of 0 meant ascending vertex order, so the faces of such a patch
+  faced every which way and flipped again whenever a collapse renamed a corner. That reached the
+  history and the fold checks (<code>tracked_surface_before()</code>), which counted folds that were not
+  there. A mesh that never ran <code>orient_tied_faces()</code> (simwild, which orients by its regions)
+  still reads ascending order.
 - <strong><code>tracked_feature_edges</code>:</strong> tagged feature edges (<code>m_feature_edge_attribute</code>) that are edges
   of tracked faces. tetwild's operations keep them by the history's rules: a split halves one,
   a collapse remaps, swaps refuse them.
@@ -4377,6 +4388,21 @@ in its ball (<code>input-points-stay-apart-under-preserve-topology</code>: 4 anc
 <code>free-points-stay-apart-under-preserve-topology</code>). On <code>tetwild_features.json</code> and
 <code>triwild_free_points.json</code> under <code>preserve_topology</code> the condition refused 0 collapses before
 and after, and the outputs are byte-identical.</p>
+<p><strong>preserve_topology and curve vertices.</strong> A vertex of a curve moves along it only. In 3D
+(<code>TetOptimizerMesh::collapse_leaves_curve()</code>) the curves are the tagged edges and the order-2
+edges of the tracked surface: its boundary, and where three or more of its faces meet, which no
+tag need mark. A collapse of a vertex on one goes into a neighbour across a curve edge, or is
+refused (<code>CollapseReject::off_curve</code>). In 2D (<code>TriOptimizerMesh::collapse_edge_before()</code>) the
+curves are the tracked edges themselves, and the refusals are counted in <code>m_off_curve_rejects</code>.
+There the link condition already refused a collapse onto another curve or across a shortcut of
+the vertex's own, and a rounded curve vertex never collapsed off every curve: what is new is an
+unrounded one doing so.
+Into any other vertex the curve would be rerouted through it. The envelope allows that, and so
+do the tubes, which only ask that the rerouted edges stay within eps of the curve. But the
+history then cannot say where the curve's points went: every sheet at the curve has its own
+idea. Until 2026-12 such collapses were made, and the map's sides of the curve disagreed (see
+the slide under <em>The map</em>). A junction may still collapse along one of its curves. Without
+<code>preserve_topology</code> nothing changes.</p>
 <h2 id="from-the-input-files-the-chain">From the input files: the chain<a class="headerlink" href="#from-the-input-files-the-chain" title="Permanent link">&para;</a></h2>
 <p>The tet histories, and isotropic's, start at the input files as read, so that a user's
 triangle id is a triangle of their own file. The stages before the mesh go into one history:
@@ -4523,8 +4549,26 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
         rational coordinates, and was 100 times slower.
     - Feature curves split a patch into sides, each flattened on its own.
     - Curves that end inside a patch are cut into wedges.
+    - A patch is oriented before it is flattened. A face facing against its neighbours, across
+      an edge the patch keeps whole, is laid out turned over, its corners 0 and 1 swapped in
+      <code>Face::sub</code>. tetwild left such faces where coincident inputs face opposite ways, until its
+      tie-break (see <code>orient_tracked_face</code> above); the turn stays for any history that has
+      them. Until 2026-12 those patches were not disks: they were
+      relabelled, counted in <code>not_a_disk</code>, and their points jumped by up to an edge. That gave
+      593 warnings on the offsetting pyramid (a tetwild run, relative eps 1e-3,
+      <code>preserve_topology</code>).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
+      a moved vertex does. The survivor takes its place on every side of the curve, and each
+      side gets a virtual vertex at the two places, measured from the same end. The curve's
+      points keep their place along it, the same on every side.
+      - Until 2026-12, the sides without the survivor kept their layouts, so their points rode
+        with the vertex, up to an edge.
+      - On the offsetting pyramid (a vertex where two sheets cross, collapsed into one of them)
+        that left 41 output points more than three edge lengths from their preimages.
+      - Under <code>preserve_topology</code> the applications no longer make such a collapse (see
+        <em>preserve_topology and curve vertices</em>); the slide is for histories without it.
   - <strong>Vertex moves</strong> (smoothing), by <code>Smoothing</code>:
     - <code>flatten</code>, the default: the vertex's star before and after, flattened jointly per side,
       so points stay where they were on the surface. A curve vertex slides along the curve by
@@ -4544,7 +4588,11 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
 </code></pre></div>
 <ul>
 <li><strong><code>relabel</code>:</strong> a renumbering.</li>
-<li><strong><code>embed</code>:</strong> location in space among the sources.</li>
+<li><strong><code>embed</code>:</strong> location in space among the sources. Between steps a point's coordinates are
+    homogeneous: a split leaves their sum at t0 or t1, and they are scaled to 1 only at the end.
+    The embed scales them before placing the point in space. Until 2026-12 it did not, so a
+    point landed at that sum times its place, measured from the origin, clamped onto the
+    nearest face: 0.4 m off on the offsetting pyramid.</li>
 <li><strong><code>replace_faces</code>:</strong> faces with nowhere to go.</li>
 <li><strong>Warnings.</strong> <code>build_warnings()</code>, and the <code>MapWarnings</code> a <code>to_input</code> / <code>to_output</code> call fills
   when given one, say where the map is not a bijection. A call's warnings are its own: mapping
@@ -5212,6 +5260,9 @@ is gone; tetwild and triwild warn if a config still sets it.)</p>
   the joint flattening refuses, and each such face is mapped onto itself by barycentric
   coordinates. That is a bijection on the face, though possibly not consistent with its
   neighbours along the curves; not looked into.</p>
+<p>Not counted: a curve junction collapsed along one of its curves. The sheets off that curve
+keep their layouts, because the junction is a corner of their outline between two curves and
+has to map to the junction. Their points ride with it.</p>
 <h2 id="extending-the-mapping-component">Extending the mapping component<a class="headerlink" href="#extending-the-mapping-component" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>A new edit kind:</strong></li>

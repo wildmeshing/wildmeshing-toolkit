@@ -223,6 +223,9 @@ Public Member Functions</h2></td></tr>
 std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>oriented_tracked_faces</b> () const</td></tr>
 <tr class="memdesc:a41206b9d68463951edecc2d60fe9f75e"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tracked surface as an oriented soup: each tracked face emitted |m_orientation| times, in the orientation the input gave it. Faces whose sheets cancel are left out. Vertex ids index m_vertex_attribute. <br /></td></tr>
 <tr class="separator:a41206b9d68463951edecc2d60fe9f75e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3cf3dd5974ea91886f39d5c458e84d00" id="r_a3cf3dd5974ea91886f39d5c458e84d00"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00">orient_tied_faces</a> ()</td></tr>
+<tr class="memdesc:a3cf3dd5974ea91886f39d5c458e84d00"><td class="mdescLeft">&#160;</td><td class="mdescRight">Turn the tracked faces whose orientation count is 0 to face as the faces around them do (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">SurfaceTagAttributes::direction()</a>): once, after the insertion, before anything records the surface. Returns how many it turned.  <br /></td></tr>
+<tr class="separator:a3cf3dd5974ea91886f39d5c458e84d00"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9e8f260061f594ffeba877edd3b3ce05" id="r_a9e8f260061f594ffeba877edd3b3ce05"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; std::array&lt; size_t, 2 &gt;, int &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9e8f260061f594ffeba877edd3b3ce05">tracked_surface_boundary</a> () const</td></tr>
 <tr class="memdesc:a9e8f260061f594ffeba877edd3b3ce05"><td class="mdescLeft">&#160;</td><td class="mdescRight">Mesh edges where the oriented tracked surface has a boundary.  <br /></td></tr>
 <tr class="separator:a9e8f260061f594ffeba877edd3b3ce05"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -251,6 +254,9 @@ const <a class="el" href="classwmtk_1_1_input_envelopes.html">InputEnvelopes</a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>vertex_has_tagged_edge</b> (size_t vid) const</td></tr>
 <tr class="memdesc:a69867d80e0a98bc8f3a46a5ddf02f3e5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Does any edge incident to <code>vid</code> carry a tag, of any kind? Derived like the above. <br /></td></tr>
 <tr class="separator:a69867d80e0a98bc8f3a46a5ddf02f3e5"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4a780b9d5e39bd1d4d51ffc2683eef15" id="r_a4a780b9d5e39bd1d4d51ffc2683eef15"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4a780b9d5e39bd1d4d51ffc2683eef15">collapse_leaves_curve</a> (size_t v1, size_t v2, size_t eid) const</td></tr>
+<tr class="memdesc:a4a780b9d5e39bd1d4d51ffc2683eef15"><td class="mdescLeft">&#160;</td><td class="mdescRight">Would collapsing v1 into v2, across edge <code>eid</code>, move a vertex of a curve off it? Asked under preserve_topology.  <br /></td></tr>
+<tr class="separator:a4a780b9d5e39bd1d4d51ffc2683eef15"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afcf86ff9e09cb6d2e2d9c01af9c4f8ab" id="r_afcf86ff9e09cb6d2e2d9c01af9c4f8ab"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#afcf86ff9e09cb6d2e2d9c01af9c4f8ab">tagged_edge_pull_envelope</a> (size_t vid) const</td></tr>
 <tr class="memdesc:afcf86ff9e09cb6d2e2d9c01af9c4f8ab"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tube a vertex on a tagged curve is pulled toward while smoothing: the feature tube for a vertex with a <code>feature</code> edge, else the order-2 tube for one with an <code>order2</code> edge; null for any other vertex, or without the tube.  <br /></td></tr>
 <tr class="separator:afcf86ff9e09cb6d2e2d9c01af9c4f8ab"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1041,11 +1047,13 @@ Public Attributes</h2></td></tr>
 <a class="el" href="structwmtk_1_1_attribute_collection.html">FaceAttCol</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_face_attribute</b></td></tr>
 <tr class="separator:aa0dce79266ad1b852b198021752e776c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a13c1014ea0e9e44248803d5473ebcda6" id="r_a13c1014ea0e9e44248803d5473ebcda6"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a13c1014ea0e9e44248803d5473ebcda6">m_tracks_orientation</a> = false</td></tr>
-<tr class="memdesc:a13c1014ea0e9e44248803d5473ebcda6"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set FaceAttributes::m_orientation at insertion, so the tracked surface carries the input's orientation and the operations keep it.  <br /></td></tr>
+<tr class="memdesc:a13c1014ea0e9e44248803d5473ebcda6"><td class="mdescLeft">&#160;</td><td class="mdescRight">The application set <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a20141019339d52b2b10fac74a7d8c569">FaceAttributes::m_orientation</a> at insertion, so the tracked surface carries the input's orientation and the operations keep it.  <br /></td></tr>
 <tr class="separator:a13c1014ea0e9e44248803d5473ebcda6"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8859f99ac984292717893b4946526c37" id="r_a8859f99ac984292717893b4946526c37"><td class="memItemLeft" align="right" valign="top">std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8859f99ac984292717893b4946526c37">m_inconsistent_orientation_flips</a> = 0</td></tr>
 <tr class="memdesc:a8859f99ac984292717893b4946526c37"><td class="mdescLeft">&#160;</td><td class="mdescRight">Surface flips that joined two faces not oriented alike (a fold of the tracked surface, or unequal multiplicities).  <br /></td></tr>
 <tr class="separator:a8859f99ac984292717893b4946526c37"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae8de1b0e947054fd5802b7961638dc63" id="r_ae8de1b0e947054fd5802b7961638dc63"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ae8de1b0e947054fd5802b7961638dc63">m_orients_tied_faces</a> = false</td></tr>
+<tr class="separator:ae8de1b0e947054fd5802b7961638dc63"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1bef57efdf12f4cc7501189f243b7ee8" id="r_a1bef57efdf12f4cc7501189f243b7ee8"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1_attribute_container_group.html">AttributeContainerGroup</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1bef57efdf12f4cc7501189f243b7ee8">m_vertex_attr_group</a></td></tr>
 <tr class="memdesc:a1bef57efdf12f4cc7501189f243b7ee8"><td class="mdescLeft">&#160;</td><td class="mdescRight">What p_vertex_attrs points at, so a derived class can register more.  <br /></td></tr>
 <tr class="separator:a1bef57efdf12f4cc7501189f243b7ee8"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1162,6 +1170,8 @@ std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><
 int&#160;</td><td class="memItemRight" valign="bottom"><b>m_iterations_used</b> = 0</td></tr>
 <tr class="memdesc:a767e64b2672251bb3fe7482ff98c34ac"><td class="mdescLeft">&#160;</td><td class="mdescRight">Shared TetWild/SimWild outer optimization schedule. <br /></td></tr>
 <tr class="separator:a767e64b2672251bb3fe7482ff98c34ac"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa4789d890777b5a305c96ba70ef5b7ee" id="r_aa4789d890777b5a305c96ba70ef5b7ee"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa4789d890777b5a305c96ba70ef5b7ee">m_warned_sizing_floor</a> = false</td></tr>
+<tr class="separator:aa4789d890777b5a305c96ba70ef5b7ee"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a71fac4047654c22083fd2f5f4968b035" id="r_a71fac4047654c22083fd2f5f4968b035"><td class="memItemLeft" align="right" valign="top"><a id="a71fac4047654c22083fd2f5f4968b035" name="a71fac4047654c22083fd2f5f4968b035"></a>
 std::shared_ptr&lt; <a class="el" href="classwmtk_1_1history_1_1_tracked_recorder.html">history::TrackedSurfaceRecorder</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_recorded_surface</b></td></tr>
 <tr class="separator:a71fac4047654c22083fd2f5f4968b035"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1316,29 +1326,30 @@ Protected Types</h2></td></tr>
 &#160;&#160;<b>quality</b>
 , <b>edge_leaves_envelope</b>
 , <b>substructure_link</b>
-, <b>feature_leaves_tube</b>
+, <b>off_curve</b>
 , <br />
-&#160;&#160;<b>order2_leaves_tube</b>
+&#160;&#160;<b>feature_leaves_tube</b>
+, <b>order2_leaves_tube</b>
 , <b>feature_point</b>
 , <b>limit_length</b>
-, <b>app_both_surfaces</b>
 , <br />
-&#160;&#160;<b>app_front_unlimited</b>
+&#160;&#160;<b>app_both_surfaces</b>
+, <b>app_front_unlimited</b>
 , <b>app_leaves_input</b>
 , <b>app_leaves_offset</b>
-, <b>app_leaves_region</b>
 , <br />
-&#160;&#160;<b>app_order2</b>
+&#160;&#160;<b>app_leaves_region</b>
+, <b>app_order2</b>
 , <b>app_substructure_link</b>
 , <b>app_ops_guard</b>
-, <b>after_base</b>
 , <br />
-&#160;&#160;<b>after_connectivity</b>
+&#160;&#160;<b>after_base</b>
+, <b>after_connectivity</b>
 , <b>after_envelope</b>
 , <b>after_face_attribute</b>
-, <b>after_order2_chord</b>
 , <br />
-&#160;&#160;<b>after_feature_edge</b>
+&#160;&#160;<b>after_order2_chord</b>
+, <b>after_feature_edge</b>
 , <b>after_coarsen_region</b>
 , <b>COUNT</b>
 <br />
@@ -2429,6 +2440,43 @@ Additional Inherited Members</h2></td></tr>
 
 </div>
 </div>
+<a id="a4a780b9d5e39bd1d4d51ffc2683eef15" name="a4a780b9d5e39bd1d4d51ffc2683eef15"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4a780b9d5e39bd1d4d51ffc2683eef15">&#9670;&#160;</a></span>collapse_leaves_curve()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::collapse_leaves_curve </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>v1</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>v2</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>eid</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Would collapsing v1 into v2, across edge <code>eid</code>, move a vertex of a curve off it? Asked under preserve_topology. </p>
+<p>The curves: the edges tagged in m_feature_edge_attribute (with m_track_feature_edges), and the order-2 edges of the tracked surface &ndash; its boundary, and where three or more of its faces meet, which no tag need mark. A vertex on one moves along a curve only: into a neighbour across a curve edge. Into any other &ndash; a vertex of the surface beside the curve, of another curve, or off the surface &ndash; the curve would be rerouted through v2: the envelope and the tubes allow it (a tube only asks that the rerouted edges stay within eps of the curve), but the surface history then cannot say where the points of the curve went &ndash; every sheet at the curve has its own idea &ndash; and the map rode them along with v1. On a model of offset pyramids (eps 1e-3 relative), one of the three causes of the map's error before 2026-12 (docs/tracking.md). Feature points are held by their own rule (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5129e6391c0b6c29c609b4402786d800">collapse_breaks_feature_point()</a>). </p>
+
+</div>
+</div>
 <a id="a3760b5f7637c02d24b662f4a674214e3" name="a3760b5f7637c02d24b662f4a674214e3"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3760b5f7637c02d24b662f4a674214e3">&#9670;&#160;</a></span>collapse_quality_allowed()</h2>
 
@@ -3435,6 +3483,26 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
+<a id="a3cf3dd5974ea91886f39d5c458e84d00" name="a3cf3dd5974ea91886f39d5c458e84d00"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3cf3dd5974ea91886f39d5c458e84d00">&#9670;&#160;</a></span>orient_tied_faces()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::TetOptimizerMesh::orient_tied_faces </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Turn the tracked faces whose orientation count is 0 to face as the faces around them do (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">SurfaceTagAttributes::direction()</a>): once, after the insertion, before anything records the surface. Returns how many it turned. </p>
+<p>A count of 0 is where coincident sheets face opposite ways &ndash; a solid resting on another, two offsets that touch &ndash; and cancel. Until 2026-12 their direction was the ascending vertex order, so it flipped from one face of such a patch to the next, and again whenever an operation renamed a corner: the surface history recorded a patch folded on itself, and the fold checks (tracked_surface_before()) counted folds that were not there. The faces of count 0 joined across edges of two tracked faces are a patch; the patch is oriented consistently from its least face, then turned as a whole if more of the oriented faces at its edges disagree with it than agree. Where the two sheets around a patch each claim it &ndash; the rim of a solid resting on another &ndash; they cancel and the patch keeps its least face's ascending order. Every slot of a face is written (insertion's convention), and the operations carry the tie-break from there. Winding numbers do not see it. </p>
+
+</div>
+</div>
 <a id="a652056f10c4678800d8a65751b91d6dd" name="a652056f10c4678800d8a65751b91d6dd"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a652056f10c4678800d8a65751b91d6dd">&#9670;&#160;</a></span>orient_tracked_face() <span class="overload">[1/3]</span></h2>
 
@@ -3458,7 +3526,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The input's orientation on the face (m_orientation), where insertion recorded one; ascending vertex order where it did not. </p>
+<p>The input's orientation on the face (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">SurfaceTagAttributes::direction()</a>): the count's sign, and where the count is 0 its tie-break (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00" title="Turn the tracked faces whose orientation count is 0 to face as the faces around them do (SurfaceTagAt...">orient_tied_faces()</a>); ascending vertex order on a mesh that recorded none. </p>
 
 </div>
 </div>
@@ -3495,7 +3563,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The input's orientation on the face (m_orientation), where insertion recorded one; ascending vertex order where it did not. </p>
+<p>The input's orientation on the face (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a7d51700efac2512375bb5b5ed18929be" title="The direction of the simplex against the ascending vertex order, +1 or -1: the sign of the count,...">SurfaceTagAttributes::direction()</a>): the count's sign, and where the count is 0 its tie-break (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00" title="Turn the tracked faces whose orientation count is 0 to face as the faces around them do (SurfaceTagAt...">orient_tied_faces()</a>); ascending vertex order on a mesh that recorded none. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_mesh.html#ac20dad1b6a0bd61649a381711b40d21d">wmtk::TetMesh</a>.</p>
 
@@ -6345,6 +6413,21 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
+<a id="ae8de1b0e947054fd5802b7961638dc63" name="ae8de1b0e947054fd5802b7961638dc63"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae8de1b0e947054fd5802b7961638dc63">&#9670;&#160;</a></span>m_orients_tied_faces</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::m_orients_tied_faces = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3cf3dd5974ea91886f39d5c458e84d00" title="Turn the tracked faces whose orientation count is 0 to face as the faces around them do (SurfaceTagAt...">orient_tied_faces()</a> ran: the tracked faces' corner order (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4d2c50c6c714c9e6867b4ed699ecbbbf">orient_tracked_face()</a>, the tagged output) reads the tie-break where the count is 0. Elsewhere &ndash; simwild, which orients by its regions, and a mesh that never tracked orientation &ndash; the ascending order, as before 2026-12; the operations carry the tie-break regardless, unread. </p>
+
+</div>
+</div>
 <a id="add3575ab09676dbf58dfe83f39323e6c" name="add3575ab09676dbf58dfe83f39323e6c"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#add3575ab09676dbf58dfe83f39323e6c">&#9670;&#160;</a></span>m_params</h2>
 
@@ -6464,7 +6547,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
       </table>
 </div><div class="memdoc">
 
-<p>The application set FaceAttributes::m_orientation at insertion, so the tracked surface carries the input's orientation and the operations keep it. </p>
+<p>The application set <a class="el" href="classwmtk_1_1_surface_tag_attributes.html#a20141019339d52b2b10fac74a7d8c569">FaceAttributes::m_orientation</a> at insertion, so the tracked surface carries the input's orientation and the operations keep it. </p>
 <p>The operations maintain the orientation whether or not this is set (it is 0 everywhere on a mesh that never set it, and stays 0); the flag says whether a consumer may trust it. See <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9e8f260061f594ffeba877edd3b3ce05" title="Mesh edges where the oriented tracked surface has a boundary.">tracked_surface_boundary()</a> for the invariant it obeys. The orientation never changes which operations run: it only feeds the tracked winding number. </p>
 
 </div>
@@ -6483,6 +6566,21 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>What p_vertex_attrs points at, so a derived class can register more. </p>
 <p><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_vertex_attributes.html">VertexAttributes</a> holds only what both 3D applications need. tetwild adds a per-vertex open-boundary flag through here; simwild never sets one, so it does not carry the field. </p>
+
+</div>
+</div>
+<a id="aa4789d890777b5a305c96ba70ef5b7ee" name="aa4789d890777b5a305c96ba70ef5b7ee"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa4789d890777b5a305c96ba70ef5b7ee">&#9670;&#160;</a></span>m_warned_sizing_floor</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::m_warned_sizing_floor = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Whether a stuck refinement has already warned that its region sat at the sizing floor (utils::warn_if_sizing_at_floor()): once per run. </p>
 
 </div>
 </div>
