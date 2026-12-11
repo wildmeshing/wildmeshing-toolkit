@@ -1604,6 +1604,8 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
             }
         }
         if (!energy_lowered()) return false;
+        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), after the cheaper rules
+        if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
         ++iter_cnt_swap;
         return true;
     }
@@ -1664,6 +1666,9 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
     // surface faces, so a flip refused there is rolled back -- m_vertex_extra is registered in
     // m_vertex_attr_group, so these writes roll back with it.
     for (const size_t v : sides.abcd) refresh_offset_membership(v);
+    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): the loop's front flips too, on the
+    // refreshed state (rolled back with it)
+    if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
     if (sides.worthwhile) ++funnel_committed;
     if (sides.on_complex) ++m_complex_flips;
     if (m_t_ops) ++m_t_ops_front_flips_done;
@@ -1689,7 +1694,10 @@ bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
                 if (surface_triangle_is_outside(vids[0], vids[1], vids[2], attr)) return false;
             }
         }
-        return TetOptimizerMesh::collapse_edge_bookkeeping_after(t);
+        if (!TetOptimizerMesh::collapse_edge_bookkeeping_after(t)) return false;
+        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): t is at the survivor, whose cells are
+        // the ones the collapse made.
+        return t_ops_cannot_advance_kept(get_one_ring_tids_for_vertex(t.vid(*this)));
     }
     if (!TetOptimizerMesh::collapse_edge_after(t)) {
         return false;

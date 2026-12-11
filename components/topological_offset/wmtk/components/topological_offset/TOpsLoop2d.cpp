@@ -3,6 +3,7 @@
 #include <wmtk/utils/AMIPS2D.h>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/RunPass.hpp>
+#include <wmtk/utils/SimplicialEmbedding.hpp>
 
 #include <array>
 #include <atomic>
@@ -231,7 +232,8 @@ void TopoOffsetTriMesh::t_ops_loop()
     };
     // S's fullness, read only (12-08): the edges and faces whose corners are all on S but which
     // are not in S, the simplices the next round's repair splits. Measures which stage breaks it.
-    const auto not_full = [&]() {
+    // `list`: those edges, if given (the vertex take's repair log, 12-10).
+    const auto not_full = [&](std::vector<std::array<size_t, 2>>* list = nullptr) {
         std::vector<char> on(vert_capacity(), 0);
         for (const Tuple& f : get_faces()) {
             if (m_face_extra[f.fid(*this)].label == 0) continue;
@@ -247,8 +249,10 @@ void TopoOffsetTriMesh::t_ops_loop()
             if (!on[e.vid(*this)] || !on[e.switch_vertex(*this).vid(*this)]) continue;
             const std::optional<Tuple> o = e.switch_face(*this);
             if (m_face_extra[e.fid(*this)].label == 0 &&
-                (!o || m_face_extra[o->fid(*this)].label == 0))
+                (!o || m_face_extra[o->fid(*this)].label == 0)) {
                 ++edges;
+                if (list) list->push_back({{e.vid(*this), e.switch_vertex(*this).vid(*this)}});
+            }
         }
         return fmt::format("S not full: {} edges, {} faces", edges, faces);
     };
@@ -317,8 +321,10 @@ void TopoOffsetTriMesh::t_ops_loop()
 
     // EXPERIMENTAL_t_ops_allow_contact (v0.2): the tag pairs whose boundaries may touch. The tags a
     // vertex lies on the boundary of: per tracked edge at it, the tags its two faces differ in.
-    std::set<std::array<int64_t, 2>> allowed_contact;
-    for (const auto& [n1, n2] : m_offset_params.t_ops_allow_contact) {
+    // weld_contact (12-10): the pairs of contact type "weld", which only the vertex take reads
+    // (weld_tags below); the link condition reads every pair alike, whatever its type.
+    std::set<std::array<int64_t, 2>> allowed_contact, weld_contact;
+    for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
         const auto i1 = m_tag_name_to_id.find(n1), i2 = m_tag_name_to_id.find(n2);
         if (i1 == m_tag_name_to_id.end() || i2 == m_tag_name_to_id.end()) {
             log_and_throw_error(
@@ -326,8 +332,10 @@ void TopoOffsetTriMesh::t_ops_loop()
                 n1,
                 n2);
         }
-        allowed_contact.insert(
-            {{std::min(i1->second, i2->second), std::max(i1->second, i2->second)}});
+        const std::array<int64_t, 2> pair = {
+            {std::min(i1->second, i2->second), std::max(i1->second, i2->second)}};
+        allowed_contact.insert(pair);
+        if (type == "weld") weld_contact.insert(pair);
     }
     const auto boundary_tags_at = [&](const size_t x) {
         std::set<int64_t> out;
@@ -546,6 +554,833 @@ void TopoOffsetTriMesh::t_ops_loop()
     std::atomic<size_t> hint_logged{0}; // lines for x the direct check allows but H_int refuses
     std::atomic<size_t> rule_logged{0}; // lines for x on T where Rule B and per corner differ
     std::atomic<size_t> ca_logged{0}; // the same for the contact-aware check (LOG-ONLY, 12-09)
+    // EXPERIMENTAL_t_ops_vertex_take (12-10, step 3's take_pass()): why a far end of a take is
+    // refused (kNoRoot to kSigmaOneSide), and how a take at s ends (kWhole to kBlocked). Counted
+    // per pass and per round (TakeCounts); a take that takes nothing is logged, capped.
+    enum TakeWhy {
+        kKept,
+        kNoRoot,
+        kWall,
+        kOnSigma,
+        kXNotOneArc,
+        kXWeld,
+        kXOnT,
+        kSigmaOneSide,
+        kPastLayer,
+        kWhole,
+        kPartial,
+        kWallAtS,
+        kNotOneArc,
+        kOffE,
+        kSigmaAtS,
+        kBlocked,
+        kTakeWhyCount
+    };
+    const std::array<const char*, kTakeWhyCount> take_why_name = {
+        {"kept",
+         "no root on the edge",
+         "on the domain wall",
+         "on a tracked set the band may not touch, s off it",
+         "x's link meets S' off one arc",
+         "a face x would join in a weld region",
+         "a tracked set the band may not touch on x's arc",
+         "sigma, its faces reached from one side",
+         "past the layer of Σ (f > 1/2), s off Σ",
+         "whole",
+         "partial",
+         "s on the domain wall",
+         "s's faces off S not one arc",
+         "S meets s's link off E",
+         "s on a tracked set the band may not touch, which does not cross the front there",
+         "every face blocked"}};
+    struct TakeCounts
+    {
+        std::array<size_t, kTakeWhyCount> n{}; // far ends refused, and takes ended, by why
+        size_t splits = 0, faces = 0, row_s = 0, root_differs = 0;
+        size_t off_e_vertices = 0; // kOffE: the far ends on S, summed
+        size_t off_e_edges = 0; // and the edges of s's outside arc in S
+        size_t fan_faces = 0; // faces taken with a far end that joined, its front fan
+        size_t after_not_one_arc = 0; // LOG-ONLY: s's link not one arc of S after a take
+        size_t after_x_not_full = 0; // LOG-ONLY: a joined far end not one arc of S, or not full
+        size_t resettled = 0; // walks made again with ref the take the last walk made
+        size_t after_x_inside = 0; // LOG-ONLY: a joined far end inside S after the take (valid)
+        size_t fan_skipped = 0; // LOG-ONLY: fan faces whose far edge is off S at the commit
+        void add(const TakeCounts& o)
+        {
+            for (size_t i = 0; i < n.size(); ++i) n[i] += o.n[i];
+            splits += o.splits;
+            faces += o.faces;
+            row_s += o.row_s;
+            root_differs += o.root_differs;
+            off_e_vertices += o.off_e_vertices;
+            off_e_edges += o.off_e_edges;
+            fan_faces += o.fan_faces;
+            after_not_one_arc += o.after_not_one_arc;
+            after_x_not_full += o.after_x_not_full;
+            resettled += o.resettled;
+            after_x_inside += o.after_x_inside;
+            fan_skipped += o.fan_skipped;
+        }
+    };
+    std::atomic<size_t> take_logged{0}; // lines for takes that take nothing, capped
+    // LOG-ONLY (12-10, EXPERIMENTAL_t_ops_vertex_take): where the last converged test found a
+    // front vertex that can advance (positions: the round's consolidate_mesh() renumbers the
+    // vertices), the first 10, and what the next round's first take pass did there.
+    std::vector<Vector2d> can_at_test;
+    // From here to take_plan(): read by step 3 and, under EXPERIMENTAL_t_ops_vertex_take, by
+    // the round's converged test (12-10) and under EXPERIMENTAL_t_ops_keep_cannot_advance by the
+    // remeshing steps (m_t_ops_can_advance below), so before the round loop. They read the mesh
+    // alone. Whether the edge (p, q) of face fid is on the front: the face across it is in S.
+    const auto on_front = [&](const size_t fid, const size_t p, const size_t q) {
+        for (const size_t g : get_one_ring_fids_for_vertex(p)) {
+            if (g == fid) continue;
+            const auto vs = oriented_tri_vids(g);
+            if (std::find(vs.begin(), vs.end(), q) != vs.end()) return m_face_extra[g].label != 0;
+        }
+        return false;
+    };
+    const auto edge_from = [&](const size_t a, const size_t b) {
+        Tuple e = get_tuple_from_edge(simplex::Edge(a, b));
+        if (e.vid(*this) != a) e = e.switch_vertex(*this);
+        return e;
+    };
+    // A tracked edge other than the front: its two faces' tags differ in more than the
+    // band's output tags and ambient, or it carries tags of its own. LOG-ONLY (12-08).
+    // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch, the tags
+    // EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band left out.
+    const auto paired_with_band = [&](const std::set<std::array<int64_t, 2>>& pairs) {
+        CellTag g;
+        for (const auto& pr : pairs) {
+            if (out_ids.count(pr[0])) g.insert(pr[1]);
+            if (out_ids.count(pr[1])) g.insert(pr[0]);
+        }
+        return g;
+    };
+    const CellTag contact_tags = paired_with_band(allowed_contact);
+    // The tags of contact type "weld" with an output tag of the band (12-10): the vertex
+    // take takes no face of theirs (DESIGN.md "Regions and tracked sets").
+    CellTag weld_tags = paired_with_band(weld_contact);
+    // EXPERIMENTAL_t_ops_no_march (12-10, Uday 17:00: "a region with contact none never has its
+    // cells taken"): the faces of a tag the band has no contact entry with are refused as a weld
+    // region's are; the band then touches such a region only where the crossing it starts with
+    // moves (Rule B). MEASURED before (dd_regions, no march): 53 band faces inside tag_1, grown
+    // from the part of the input inside it.
+    if (m_offset_params.t_ops_no_march) {
+        for (const auto& [name, id] : m_tag_name_to_id) {
+            if (id != 0 && !out_ids.count(id) && !contact_tags.count(id)) weld_tags.insert(id);
+        }
+    }
+    const auto rest_tags = [&](const size_t fid, const bool strict) {
+        CellTag g = m_face_attribute[fid].tags;
+        for (const int64_t id : out_ids) g.erase(id);
+        if (strict) {
+            for (const int64_t id : contact_tags) g.erase(id);
+        }
+        g.erase(0);
+        return g;
+    };
+    const auto edge_on_T = [&](const size_t a, const size_t b, const bool strict) {
+        const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
+        if (fs.size() != 2) return false; // the domain wall
+        CellTag own = edge_own_tags_held(edge_from(a, b));
+        if (strict) {
+            for (const int64_t id : contact_tags) own.erase(id);
+            // EXPERIMENT kca10 (12-10), the vertex take only, as 3D's (which says what measured
+            // it): an edge on the boundary of a region the band may touch (its two faces differ
+            // in a contact tag) is no T by tags of its own.
+            if (m_offset_params.t_ops_vertex_take) {
+                const CellTag& g1 = m_face_attribute[fs[0]].tags;
+                const CellTag& g2 = m_face_attribute[fs[1]].tags;
+                for (const int64_t id : contact_tags) {
+                    if (g1.count(id) != g2.count(id)) own.clear();
+                }
+            }
+        }
+        return rest_tags(fs[0], strict) != rest_tags(fs[1], strict) || !own.empty();
+    };
+    const auto T_nbrs = [&](const size_t v, const bool strict) {
+        std::set<size_t> ring;
+        for (const size_t g : get_one_ring_fids_for_vertex(v)) {
+            for (const size_t u : oriented_tri_vids(g)) {
+                if (u != v) ring.insert(u);
+            }
+        }
+        std::vector<size_t> n;
+        for (const size_t u : ring) {
+            if (edge_on_T(v, u, strict)) n.push_back(u);
+        }
+        return n;
+    };
+    // trace_root(): the sphere trace from u towards x, see trace_t() in step 3 (hoisted for
+    // the vertex take's converged test, 12-10).
+    const auto trace_root = [&](const size_t u, const size_t x) {
+        Vector2d p;
+        size_t steps = 0;
+        Rational fraction;
+        if (!sphere_trace_on_edge(
+                [&](const Vector2d& q) { return bx->distance(q); },
+                delta,
+                P(u),
+                P(x),
+                p,
+                steps,
+                fraction))
+            return 0.;
+        const double t = (p - P(u)).norm() / (P(x) - P(u)).norm();
+        return t > 0. && t < 1. ? t : 0.;
+    };
+    // ---- EXPERIMENTAL_t_ops_vertex_take (12-10): the vertex take, the agreed 2D design of
+    // offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, the part above its `---`
+    // line, whose sections are cited by name below; argued on paper, not proven or
+    // measured. It replaces pass() in the loop below; the releases stay. A front vertex s
+    // more than tol inside the level set takes all or part of K, its faces off S, in one
+    // decision read from the mesh before any split (the take rule, "Revision 12-10"), where
+    // pass() decides edge by edge. The front is the code's, as pass()'s: the edges
+    // between S and the faces off it (Uday 12-10).
+    //
+    // s's outside arc: the vertices a = v[0], ..., v[n] = b of s's link in K, in order,
+    // f[i] (1 <= i <= n) the face (s, v[i - 1], v[i]). a and b are s's front neighbours,
+    // on S; v[1..n-1] are the far ends. Empty where K is not one arc: no face (s inside
+    // S), all of s's star (s off S), or several arcs (S touching itself at s, which the
+    // march does not make and the take rule below keeps out).
+    struct Arc
+    {
+        std::vector<size_t> v, f; // f[0] unused
+    };
+    const auto outside_arc = [&](const size_t s) {
+        std::map<size_t, std::vector<size_t>> at; // a link vertex -> its faces in K
+        size_t nf = 0;
+        for (const size_t fid : get_one_ring_fids_for_vertex(s)) {
+            if (m_face_extra[fid].label != 0) continue;
+            ++nf;
+            for (const size_t v : oriented_tri_vids(fid)) {
+                if (v != s) at[v].push_back(fid);
+            }
+        }
+        std::vector<size_t> ends;
+        for (const auto& [v, fs] : at) {
+            if (fs.size() > 2) return Arc{};
+            if (fs.size() == 1) ends.push_back(v);
+        }
+        if (ends.size() != 2) return Arc{};
+        Arc arc{{ends[0]}, {size_t(-1)}};
+        while (arc.v.back() != ends[1] && arc.f.size() <= nf) {
+            const std::vector<size_t>& fs = at[arc.v.back()];
+            const size_t fid = fs[0] != arc.f.back() ? fs[0] : fs[1];
+            for (const size_t v : oriented_tri_vids(fid)) {
+                if (v != s && v != arc.v.back()) {
+                    arc.v.push_back(v);
+                    break;
+                }
+            }
+            arc.f.push_back(fid);
+        }
+        if (arc.f.size() != nf + 1) return Arc{};
+        return arc;
+    };
+    // The take rule's count (DESIGN.md "Revision 12-10", take_rule_2d.png): S's simplices
+    // on s's link off E, E the arc of s's link in S's faces at s (from a to b): the far
+    // ends on S, and the edges (v[i - 1], v[i]) in S (the face across from f[i] in S,
+    // on_front()). Both 0: s's link meets S in E alone.
+    const auto off_e = [&](const Arc& arc) {
+        std::array<size_t, 2> n{}; // far ends, edges
+        for (size_t j = 1; j + 1 < arc.v.size(); ++j) n[0] += onS(arc.v[j]);
+        for (size_t i = 1; i < arc.v.size(); ++i) {
+            n[1] += on_front(arc.f[i], arc.v[i - 1], arc.v[i]);
+        }
+        return n;
+    };
+    // Whether a face of F (in()) has the vertices p and q (q = p: has p), i.e. whether
+    // the edge (p, q), or the vertex p, lies in F's closure.
+    const auto in_closure =
+        [&](const size_t p, const size_t q, const std::function<bool(size_t)>& in) {
+            for (const size_t g : get_one_ring_fids_for_vertex(p)) {
+                if (!in(g)) continue;
+                const auto vs = oriented_tri_vids(g);
+                if (std::find(vs.begin(), vs.end(), q) != vs.end()) return true;
+            }
+            return false;
+        };
+    // The edge of face fid opposite x: x's link edge in fid.
+    const auto opposite = [&](const size_t fid, const size_t x) {
+        std::array<size_t, 2> e{};
+        size_t k = 0;
+        for (const size_t y : oriented_tri_vids(fid)) {
+            if (y != x) e[k++] = y;
+        }
+        return e;
+    };
+    // The part of x's link in the closure of F (in()), x off the domain wall: its
+    // vertices, each with its number of edges in that part, and its edges; m, the link's
+    // size (a cycle of m vertices and m edges). One arc: one more vertex than edges, and
+    // fewer edges than m; the whole cycle: m edges.
+    struct LinkPart
+    {
+        std::map<size_t, int> deg;
+        std::vector<std::array<size_t, 2>> edges;
+        size_t m = 0;
+        bool one_arc() const { return deg.size() == edges.size() + 1 && edges.size() < m; }
+    };
+    const auto link_part = [&](const size_t x, const std::function<bool(size_t)>& in) {
+        LinkPart lp;
+        for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+            ++lp.m;
+            const std::array<size_t, 2> e = opposite(fid, x);
+            for (const size_t y : e) {
+                if (in_closure(y, y, in)) lp.deg.emplace(y, 0);
+            }
+            if (!in_closure(e[0], e[1], in)) continue;
+            lp.edges.push_back(e);
+            ++lp.deg[e[0]];
+            ++lp.deg[e[1]];
+        }
+        return lp;
+    };
+    // The decision at s, read from the mesh alone. Per far end j: kind[j], 0 joins unsplit
+    // (its root at t >= 1), 1 split at t[j], 2 no root found; why[j], kKept or what refuses
+    // it. Per face i: weld[i], taken[i]. fan: the front fans' faces (x, and x's link edge in
+    // the face), in the order their far ends were accepted. sigma: the place on the arc of
+    // s's vertex on a tracked set the band may not touch (0: s on none). s_why: why s takes
+    // nothing before any walk. c: the plan's counts.
+    struct TakePlan
+    {
+        Arc arc;
+        std::vector<int> kind, why;
+        std::vector<double> t;
+        std::vector<char> weld, taken;
+        std::vector<std::array<size_t, 3>> fan;
+        size_t sigma = 0;
+        int s_why = kKept;
+        TakeCounts c;
+    };
+    const auto take_plan = [&](const size_t s) {
+        TakePlan p;
+        // s on the domain wall takes nothing (Uday 12-10): its link is no cycle, and the
+        // design sets the wall aside.
+        if (frozen(s)) {
+            p.s_why = kWallAtS;
+            return p;
+        }
+        p.arc = outside_arc(s);
+        if (p.arc.v.size() < 2) {
+            p.s_why = kNotOneArc;
+            return p;
+        }
+        // The take rule (DESIGN.md "Revision 12-10", take_rule_2d.png; Uday 12-10): s
+        // takes its faces off S only if s's link meets S in one arc E and in nothing else
+        // (off_e()). Then the faces taken meet S exactly in the arc a-s-b, a disk glued
+        // along an arc, and the topology of S, O and the outside is unchanged. S stays full
+        // at the far ends that join by the rule for them below (their front fans); a far
+        // end next to another part of S is refused there: the front stops one edge from
+        // that part. Read before any split.
+        const std::array<size_t, 2> oe = off_e(p.arc);
+        if (oe[0] + oe[1] > 0) {
+            p.s_why = kOffE;
+            p.c.off_e_vertices = oe[0];
+            p.c.off_e_edges = oe[1];
+            return p;
+        }
+        const std::vector<size_t>& v = p.arc.v;
+        const size_t n = v.size() - 1;
+        std::map<size_t, size_t> place; // an arc vertex -> its place on the arc
+        for (size_t m = 0; m <= n; ++m) place[v[m]] = m;
+        const auto far_end = [&](const size_t y) { // y's place if a far end, else 0
+            const auto it = place.find(y);
+            return it == place.end() || it->second == n ? size_t(0) : it->second;
+        };
+        p.kind.assign(n + 1, 0);
+        p.why.assign(n + 1, kKept);
+        p.t.assign(n + 1, 0.);
+        p.weld.assign(n + 1, 0);
+        p.taken.assign(n + 1, 0);
+        // The roots ("Roots, not inside/outside"; Uday 12-10: trace every edge for the
+        // first exit, with HEAD's tolerance): x within tol of the level set joins unsplit,
+        // as in pass(); else the trace from s towards x (trace_root()) decides: its point
+        // on the edge splits (s, x) there, and where it leaves the edge x joins unsplit, x
+        // then inside. x beyond with no point found is refused. HEAD's rule reads d at x
+        // alone (inside_or_on()) and joins an x inside whose edge the trace finds reaching
+        // the level set first: the splits made so are counted (take_commit(),
+        // root_differs).
+        for (size_t j = 1; j < n; ++j) {
+            if (on_level_set(v[j])) continue;
+            const double t = trace_root(s, v[j]);
+            if (t > 0.) {
+                p.kind[j] = 1;
+                p.t[j] = t;
+            } else if (!(dist(v[j]) < delta)) {
+                p.kind[j] = 2;
+                p.why[j] = kNoRoot;
+            }
+        }
+        // A face of K that carries a weld tag is refused: the band may touch that region's
+        // boundary but takes none of its faces ("Regions and tracked sets", weld).
+        for (size_t i = 1; i <= n; ++i) {
+            for (const int64_t id : m_face_attribute[p.arc.f[i]].tags) {
+                if (weld_tags.count(id)) p.weld[i] = 1;
+            }
+        }
+        // T (DESIGN.md's Sigma): the tracked sets the band may not touch, as one set, as
+        // flip_direct() reads them (T_nbrs(), edge_on_T(), strict: every tag but those
+        // EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band),
+        // "Regions and tracked sets", contact none. s on T: Rule B of flip_proof_draft.md
+        // with s and x swapped. T crosses the front at s: of its two edges at s one goes
+        // into S and one into K, to sigma, a far end inside the arc (not a or b) or the
+        // split point on its edge; T is a curve at sigma and meets the arc nowhere else (a
+        // split far end leaves the arc for its split point, on T only if s is); sigma's
+        // two faces are both taken or neither (the walk below). Any other T at s, touching
+        // the front without crossing it or a junction of T, and s takes nothing. s off T:
+        // a far end on T that would join is refused.
+        const std::vector<size_t> sT = T_nbrs(s, true);
+        if (!sT.empty()) {
+            bool ok = sT.size() == 2;
+            for (const size_t y : sT) {
+                if (!place.count(y)) continue; // its edge from s goes into S
+                if (p.sigma != 0 || far_end(y) == 0) ok = false;
+                p.sigma = far_end(y);
+            }
+            ok = ok && p.sigma != 0;
+            if (ok && p.kind[p.sigma] != 1) ok = T_nbrs(v[p.sigma], true).size() == 2;
+            for (size_t m = 0; ok && m <= n; ++m) {
+                if (m != p.sigma && p.kind[m] != 1 && !T_nbrs(v[m], true).empty()) ok = false;
+            }
+            if (!ok) {
+                p.s_why = kSigmaAtS;
+                return p;
+            }
+        }
+        // A far end that would join is refused on the domain wall (Uday 12-10); on T with s
+        // off it, by Rule B at x in judge() (kca9).
+        // EXPERIMENTAL_t_ops_gap_no_split (12-10, Uday away; a new split refusal to be agreed): a
+        // far end on T to be split too, s off T. Its split point w is placed by the level set
+        // alone, and the face (w, x, y) off S beside it is what keeps the band off T there. x is
+        // held (a region boundary) and may not join, so no step can reshape that face.
+        // MEASURED (vtake4, kca3, kca5; scene 1.2, both smoothing settings): the take split
+        // (156, 170) at its root 0.015 delta from 170 on R3's boundary; the face (366, 155, 170)
+        // had AMIPS 35, to the end. With the refusal the band stops one face short of T there, as
+        // where it meets itself (contact none), and that face is the mesh's. The length splits
+        // are not refused (gap1 refused them too: refusing a due split can keep the split pass
+        // from ending, kca2's hang).
+        for (size_t j = 1; j < n; ++j) {
+            if (p.kind[j] == 1 && m_offset_params.t_ops_gap_no_split && sT.empty() &&
+                !T_nbrs(v[j], true).empty()) {
+                p.why[j] = kOnSigma;
+            }
+            // EXPERIMENTAL_t_ops_sigma_layer (12-10, Uday away; a new refusal to be agreed): O
+            // stays in f <= 1/2 (VertexExtra2d::m_sigma_f). With s off Σ, the point a far end adds
+            // to S, x joining or the split point w = s + t (x - s), has f <= 1/2; x on Σ (f = 1)
+            // joining is Rule B's (judge()). MEASURED without it (scene 1.2): the take split
+            // (199, 149), 149 on R3, at w 0.03 from R3, past the layer; remeshing undid it every
+            // round (rounds 7-15, not converged); with the take's refusals all read, S reached
+            // 0.0003 from R3 and max AMIPS 59.7.
+            if (m_offset_params.t_ops_sigma_layer && sT.empty() && p.why[j] == kKept &&
+                p.kind[j] != 2) {
+                const double fs = m_vertex_extra[s].m_sigma_f, fx = m_vertex_extra[v[j]].m_sigma_f;
+                const bool past =
+                    p.kind[j] == 1 ? fs + p.t[j] * (fx - fs) > 0.5 : fx > 0.5 && fx < 1.;
+                if (past) p.why[j] = kPastLayer;
+            }
+            if (p.kind[j] != 0) continue;
+            if (frozen(v[j])) {
+                p.why[j] = kWall;
+            }
+            // A far end on T with s off T that would join is judged by Rule B at x in judge()
+            // below (EXPERIMENT kca9, 12-10), not refused here.
+        }
+        const auto kept = [&](const size_t m) { return m == 0 || m == n || p.why[m] == kKept; };
+        const auto takeable = [&](const size_t i) { return !p.weld[i] && kept(i - 1) && kept(i); };
+        // A far end x that joins unsplit joins with its front fan (12-10): every face of x
+        // off S' whose edge opposite x is in S'. x may join only if its link meets S' in one
+        // arc and nothing else (link_part_in()): then its fan meets S' in an arc of its
+        // boundary, a disk glued along an arc, and S stays full at x. S' is S as it stands
+        // when x joins, the gluing argument being sequential: first s's faces taken (ref),
+        // each piece a disk glued along (s, a) or (s, b) (the rule at s above), then the
+        // fans in walk order (judge(), from a first, then from b; take_commit() adds them in
+        // that order). So S' = S, ref and the fans accepted before x (acc), and ref is the
+        // take made, not every face of K takeable: settle() walks again with ref the faces the
+        // last walk took until the two agree (ref only shrinks: the walk takes no face off
+        // ref). Read with every takeable face, a far end whose face beyond it is then left out
+        // could join with a fan face across that face's far edge, glued at x alone (12-10).
+        // Read without the fans, two far ends next to one vertex u on S could each pass and
+        // leave the face (x, x', u) out of S with its three edges in S (argued 12-10).
+        // MEASURED (vtake2, 12-10), with the rule at s alone: a far end joined next to
+        // another part of S, the repair split the edge between them, the next take took the
+        // split point, and the gap halved every round; the repair added more vertices each
+        // round (c_shape 22, 26, ... 208 by round 15; disks 43 ... 297).
+        // A split far end v[m] stands for its split point w, read before the split: w lies
+        // between s and v[m], adjacent to s, v[m - 1], v[m + 1] and v[m]. Of a face of ref
+        // at v[m] only the edge (s, v[m]) counts (for (s, w)), and v[m] is on S' only in the
+        // links of v[m - 1] and v[m + 1], which hold w between s and v[m]; v[m] itself never
+        // joins. Split points need no rule: w's link is the cycle s, v[m - 1], v[m], v[m + 1];
+        // v[m] is never on S', and a neighbour on S' has its edge to s on S' (S' full), so w's
+        // link meets S' in an arc through s, and w's star in S' is the cone over it.
+        // Refused too: a face x would join in a weld region; x off T with a simplex of T
+        // inside its arc (its two ends left out, and s with its edges, which the rule at s
+        // above reads); x on T (x is sigma) with a vertex of T on its arc other than s. A
+        // split far end stands for its split point, off T.
+        std::vector<int> why0; // p.why before this rule
+        std::vector<char> judged;
+        std::set<size_t> ref, acc; // s's take; the fans accepted so far
+        const auto in_ref = [&](const size_t fid) {
+            return m_face_extra[fid].label != 0 || ref.count(fid) > 0 || acc.count(fid) > 0;
+        };
+        const auto split_place = [&](const size_t y) { // y's place if a split far end, else 0
+            const size_t m = far_end(y);
+            return m != 0 && p.kind[m] == 1 ? m : size_t(0);
+        };
+        // y on S', read in the link of x.
+        const auto v_in = [&](const size_t x, const size_t y) {
+            const size_t m = split_place(y);
+            for (const size_t g : get_one_ring_fids_for_vertex(y)) {
+                if (m_face_extra[g].label != 0 || acc.count(g) > 0) return true;
+                if (ref.count(g) == 0) continue;
+                if (m == 0 || x == v[m - 1] || x == v[m + 1]) return true;
+            }
+            return false;
+        };
+        // The edge (q0, q1) on S'.
+        const auto e_in = [&](const size_t q0, const size_t q1) {
+            const size_t m0 = split_place(q0), m1 = split_place(q1);
+            for (const size_t g : get_one_ring_fids_for_vertex(q0)) {
+                const auto vs = oriented_tri_vids(g);
+                if (std::find(vs.begin(), vs.end(), q1) == vs.end()) continue;
+                if (m_face_extra[g].label != 0 || acc.count(g) > 0) return true;
+                if (ref.count(g) == 0) continue;
+                if (m0 == 0 && m1 == 0) return true;
+                if ((q0 == s && m0 == 0) || (q1 == s && m1 == 0)) return true;
+            }
+            return false;
+        };
+        // link_part() with S' read by v_in() and e_in().
+        const auto link_part_in = [&](const size_t x) {
+            LinkPart lp;
+            for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                ++lp.m;
+                const std::array<size_t, 2> e = opposite(fid, x);
+                for (const size_t y : e) {
+                    if (v_in(x, y)) lp.deg.emplace(y, 0);
+                }
+                if (!e_in(e[0], e[1])) continue;
+                lp.edges.push_back(e);
+                ++lp.deg[e[0]];
+                ++lp.deg[e[1]];
+            }
+            return lp;
+        };
+        const auto on_T = [&](const size_t y) {
+            return split_place(y) == 0 && !T_nbrs(y, true).empty();
+        };
+        const auto judge = [&](const size_t j) {
+            if (p.kind[j] != 0 || p.why[j] != kKept || judged[j]) return;
+            judged[j] = 1;
+            const size_t x = v[j];
+            const LinkPart lp = link_part_in(x);
+            if (!lp.one_arc()) {
+                p.why[j] = kXNotOneArc;
+                return;
+            }
+            std::vector<size_t> fan;
+            for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                if (in_ref(fid)) continue;
+                const std::array<size_t, 2> o = opposite(fid, x);
+                if (!e_in(o[0], o[1])) continue;
+                fan.push_back(fid);
+                for (const int64_t id : m_face_attribute[fid].tags) {
+                    if (weld_tags.count(id)) p.why[j] = kXWeld;
+                }
+            }
+            if (p.why[j] != kKept) return;
+            // EXPERIMENT kca9 (12-10): x on T, s off T: HEAD's Rule B at x (flip_direct()'s rb),
+            // read on x's arc in S' for HEAD's L: of x's two neighbours on T exactly one, y, on
+            // the arc, inside it, T a curve at y, and nothing else of the arc on T (no edge, no
+            // other vertex). T then crosses the front at x after the take. Else refused as before
+            // (kOnSigma).
+            if (sT.empty() && !T_nbrs(x, true).empty()) {
+                const std::vector<size_t> xT = T_nbrs(x, true);
+                std::vector<size_t> y;
+                for (const size_t u : xT) {
+                    if (lp.deg.count(u)) y.push_back(u);
+                }
+                bool ok = xT.size() == 2 && y.size() == 1 && lp.deg.at(y[0]) == 2 && on_T(y[0]) &&
+                          T_nbrs(y[0], true).size() == 2;
+                for (const auto& e : lp.edges) {
+                    if (ok && edge_on_T(e[0], e[1], true)) ok = false;
+                }
+                for (const auto& [u, d] : lp.deg) {
+                    if (ok && u != y[0] && on_T(u)) ok = false;
+                }
+                if (!ok) {
+                    p.why[j] = kOnSigma;
+                    return;
+                }
+                for (const size_t fid : fan) {
+                    const std::array<size_t, 2> o = opposite(fid, x);
+                    acc.insert(fid);
+                    p.fan.push_back({{x, o[0], o[1]}});
+                }
+                return;
+            }
+            for (const auto& [y, d] : lp.deg) {
+                if (y != s && (j == p.sigma || d == 2) && on_T(y)) p.why[j] = kXOnT;
+            }
+            for (const auto& e : lp.edges) {
+                if (j != p.sigma && e[0] != s && e[1] != s && edge_on_T(e[0], e[1], true))
+                    p.why[j] = kXOnT;
+            }
+            if (p.why[j] != kKept) return;
+            for (const size_t fid : fan) {
+                const std::array<size_t, 2> o = opposite(fid, x);
+                acc.insert(fid);
+                p.fan.push_back({{x, o[0], o[1]}});
+            }
+        };
+        // The walk ("Partial takes (2D)"): from a, the faces of K in order while both
+        // their far ends are kept and the face is no weld face and in ref, up to the first
+        // refused, each far end judged as the walk reaches it; the same from b. A face
+        // reached from neither stays outside (taking it would leave s's taken faces in two
+        // pieces, row s), counted. sigma with one of its two faces taken is refused and the
+        // walk made again from the start (Uday 12-10): the crossing stays at s.
+        const auto walk = [&]() {
+            // A far end is read again only while a face of ref is at it; one whose faces ref has
+            // dropped keeps the refusal that dropped them, as 3D's walk keeps it. The take is the
+            // same either way (the walk takes no face off ref); region_at(), the counts and the
+            // log read the refusal. MEASURED (runs2d_nmLR, scene 1.2, 12-10): front vertex 199's
+            // far end 139 was refused, the walk made again without it read it kept, so 199 was
+            // not kept by the length collapse and the swap; they undid its partial take every
+            // round (rounds 7-15) and the loop did not converge.
+            const std::vector<int> before = p.why;
+            p.why = why0;
+            for (size_t j = 1; j < n; ++j) {
+                if (!ref.count(p.arc.f[j]) && !ref.count(p.arc.f[j + 1])) p.why[j] = before[j];
+            }
+            judged.assign(n + 1, 0);
+            acc.clear();
+            p.fan.clear();
+            std::fill(p.taken.begin(), p.taken.end(), 0);
+            for (size_t i = 1; i <= n && !p.weld[i] && kept(i - 1) && ref.count(p.arc.f[i]) > 0;
+                 ++i) {
+                if (i < n) judge(i);
+                if (!kept(i)) break;
+                p.taken[i] = 1;
+            }
+            for (size_t i = n; i >= 1 && !p.weld[i] && kept(i) && ref.count(p.arc.f[i]) > 0; --i) {
+                if (i > 1) judge(i - 1);
+                if (!kept(i - 1)) break;
+                p.taken[i] = 1;
+            }
+        };
+        const auto settle = [&]() {
+            p.why = why0;
+            ref.clear();
+            for (size_t i = 1; i <= n; ++i) {
+                if (takeable(i)) ref.insert(p.arc.f[i]);
+            }
+            for (;;) {
+                walk();
+                std::set<size_t> made;
+                for (size_t i = 1; i <= n; ++i) {
+                    if (p.taken[i]) made.insert(p.arc.f[i]);
+                }
+                if (made == ref) break;
+                ref = std::move(made);
+                ++p.c.resettled;
+            }
+        };
+        why0 = p.why;
+        settle();
+        if (p.sigma != 0 && p.taken[p.sigma] != p.taken[p.sigma + 1]) {
+            why0[p.sigma] = kSigmaOneSide;
+            settle();
+        }
+        for (size_t i = 1; i <= n; ++i) p.c.row_s += takeable(i) && !p.taken[i];
+        for (size_t j = 1; j < n; ++j) {
+            if (p.why[j] != kKept) ++p.c.n[p.why[j]];
+        }
+        return p;
+    };
+    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10, Uday away; to be agreed): the length
+    // collapses and the swaps keep every front vertex that cannot advance next to a region so. A
+    // front vertex more than tol inside the level set can advance when its take takes a face (the
+    // converged test's reading); the loop has converged when none can. It is next to a region when
+    // its take refuses something for a region (region_at()): s on the domain wall, or on T where
+    // T does not cross the front there; a far end on the wall, on T with s off it, at a weld
+    // region, or sigma reached from one side; a face in a weld region. Regions are fixed by
+    // construction and no remeshing step moves one: what a step opens to the take there is a new
+    // vertex or edge between the vertex and the region, or a take a collapse has just undone, which
+    // the take makes again and the collapse undoes again. Each step marks those vertices as it
+    // starts (mark_cannot_advance()); an operation after which a marked vertex within two edges of
+    // the faces it made can advance is rolled back (t_ops_cannot_advance_kept()). MEASURED (gap1,
+    // scene 1.5, smoothing off, rounds 10-15): front vertex 22 (0.22 delta inside, its other faces
+    // at the domain wall) took part of its link every round, splitting (22, 11) at w on the level
+    // set; the length collapse w -> 223 (both on the level set) removed the face taken, and a swap
+    // of two faces off S made the edge (22, 11) again: 22 could advance at every test, and the loop
+    // never converged. MEASURED (kca3, the rule only where every refusal comes from a region, 3D
+    // ds_0.15, smoothing off): the same at vertex 2326 (0.33 delta inside; far ends refused at T
+    // twice and for their links twice), its cells in S 12 after its take and 11 after the length
+    // collapse, then the swaps let it advance; 15 rounds, not converged (2 with this rule).
+    // A vertex with no refusal from a region is not kept: its stop is the mesh's, which remeshing
+    // is there to clear. MEASURED (kca1, every vertex that cannot advance kept, 3D smoothing off):
+    // screw15_out (no region) stopped converging (7 vertices 0.97 delta inside, max AMIPS 241; 3
+    // rounds without the rule), as the swaps that let the 13 vertices round 1 left unable to
+    // advance (far ends whose link meets S' in two pieces) advance were refused.
+    // Not a rule against the collapse that undoes the take: it is a quality repair the take cannot
+    // see. MEASURED (kca4, a collapse with both ends on the level set refused when it removed a
+    // face of S at a front vertex off it): scene 1.5, smoothing off, kept max AMIPS at 11.5 (stop
+    // 10) for 15 rounds, 8 such refusals a round; refusing the swap instead, 7.8 in 2 rounds.
+    // Not the length splits. The split pass runs longest edge first and ends because each
+    // triangle's longest due edge is split. With that edge refused, the other edges of its
+    // triangles are split instead: each split halves the triangle at the refused edge, and the
+    // two edges from its ends to the triangle's third vertex still sum to more than the refused
+    // edge, so one of them stays due while the refused edge is more than twice the length gate,
+    // and the pass need not end (argued). MEASURED (kca2, the rule at the length splits alone,
+    // scene 1.2, smoothing off): round 5's length split did not end (killed after 11 minutes at
+    // 100% CPU; sampled: splits in progress, each reading the rule's takes; the process growing),
+    // after round 4's refinement lowered the sizing at 3 vertices and queued a forced split. The
+    // length split's own cycle (a midpoint between a stopped vertex and its stop, joined by the
+    // take) is the collapse rule's: the collapse that removed it moved the front away from the
+    // level set.
+    const bool keep_cannot_advance =
+        m_offset_params.t_ops_vertex_take && m_offset_params.t_ops_keep_cannot_advance;
+    const auto front_inside = [&](const size_t x) {
+        bool in = false, out = false;
+        for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+            (m_face_extra[fid].label != 0 ? in : out) = true;
+        }
+        return in && out && delta - dist(x) > tol;
+    };
+    const auto advances = [&](const TakePlan& p) {
+        return p.s_why == kKept && std::count(p.taken.begin(), p.taken.end(), char(1)) > 0;
+    };
+    const auto region_at = [&](const TakePlan& p) {
+        if (p.s_why == kWallAtS || p.s_why == kSigmaAtS) return true;
+        for (const int w : p.why) {
+            if (w == kWall || w == kOnSigma || w == kXWeld || w == kXOnT || w == kSigmaOneSide ||
+                w == kPastLayer)
+                return true;
+        }
+        return std::count(p.weld.begin(), p.weld.end(), char(1)) > 0;
+    };
+    // The hooks read beyond the pass lock (PassLock::EdgeRing: the two-rings of the edge's ends):
+    // take_plan() at a marked vertex up to two edges from what the operation made reads that
+    // vertex's two-ring. So while a vertex is marked the step runs serially (NUM_THREADS 0 for its
+    // pass); at num_threads 0 nothing changes. MEASURED (kca7, num_threads 4, scene 1.0, smoothing
+    // off): "Invalid Tuple ... vertices 180, 180" in round 1's length collapse.
+    const int threads = NUM_THREADS;
+    const auto mark_cannot_advance = [&]() {
+        m_t_ops_cannot_advance_refused = 0;
+        if (!keep_cannot_advance) return;
+        m_t_ops_cannot_advance.assign(vert_capacity(), 0);
+        for (const Tuple& t : get_vertices()) {
+            const size_t x = t.vid(*this);
+            if (!front_inside(x)) continue;
+            const TakePlan p = take_plan(x);
+            if (!advances(p) && region_at(p)) m_t_ops_cannot_advance[x] = 1;
+        }
+        // none marked: the hooks return at once, and the step keeps its threads
+        if (std::count(m_t_ops_cannot_advance.begin(), m_t_ops_cannot_advance.end(), char(1)) == 0)
+            m_t_ops_cannot_advance.clear();
+        else
+            NUM_THREADS = 0;
+    };
+    const auto unmark_cannot_advance = [&]() {
+        m_t_ops_cannot_advance.clear();
+        NUM_THREADS = threads;
+    };
+    const auto kept_note = [&]() {
+        return keep_cannot_advance
+                   ? fmt::format(
+                         ", {} refused for letting a front vertex next to a region advance",
+                         m_t_ops_cannot_advance_refused.load())
+                   : std::string();
+    };
+    if (keep_cannot_advance) {
+        m_t_ops_can_advance = [&](const size_t x) {
+            return front_inside(x) && advances(take_plan(x));
+        };
+    }
+    // EXPERIMENTAL_t_ops_sigma_layer (12-10, Uday; DESIGN.md revision 17:41): the repair's part
+    // for Σ, the cells of the tags the band has no contact entry with and the tracked edges of
+    // those tags (rest_tags(), edge_on_T(), strict). Σ is made simplicially embedded (the shared
+    // embedding), f set to 1 on Σ and 0 on the vertices the embedding made (VertexExtra2d::
+    // m_sigma_f), then every edge with f > 1/2 at one end and f < 1/2 at the other is split where
+    // f = 1/2, the layer. After the first repair that is each edge from Σ at its midpoint. The
+    // cells with no vertex on Σ are then f <= 1/2, which has the connectivity of the domain minus
+    // Σ (Σ full: f >= 1/2 is a derived neighbourhood of Σ; ARGUED), so a take can pass between two
+    // parts of Σ one edge apart (gap2d: every cell between two squares had its vertices on them).
+    // An edge from Σ to a layer vertex crosses no level and is not split again: embedding S ∪ Σ
+    // instead halves O's distance to Σ at every repair (sigma_repair_2d.png, top row). Returns the
+    // vertices added.
+    const auto sigma_layer = [&]() {
+        const auto sigma_face = [&](const size_t fid) { return !rest_tags(fid, true).empty(); };
+        const auto sigma_vertex = [&](const size_t v) {
+            for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+                if (sigma_face(f)) return true;
+            }
+            return !T_nbrs(v, true).empty();
+        };
+        const auto sigma_edge = [&](const size_t a, const size_t b) {
+            for (const size_t f : get_incident_fids_for_edge(a, b)) {
+                if (sigma_face(f)) return true;
+            }
+            return edge_on_T(a, b, true);
+        };
+        const wmtk::utils::TriComplex K{
+            sigma_vertex,
+            [&](const Tuple& e) {
+                return sigma_edge(e.vid(*this), e.switch_vertex(*this).vid(*this));
+            },
+            [&](const Tuple& f) { return sigma_face(f.fid(*this)); }};
+        const size_t before = get_vertices().size();
+        std::vector<char> alive(vert_capacity(), 0);
+        for (const Tuple& v : get_vertices()) alive[v.vid(*this)] = 1;
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        const wmtk::utils::SimplicialEmbeddingStats st =
+            wmtk::utils::simplicial_embedding(*this, K);
+        if (st.refused > 0) log_and_throw_error("sigma_layer: {} splits failed", st.refused);
+        // The vertices the embedding made are off Σ (f = 0), whatever the split hook carried
+        // from the two vertices of Σ they lie between; Σ's own vertices are f = 1.
+        for (const Tuple& v : get_vertices()) {
+            const size_t x = v.vid(*this);
+            if (x >= alive.size() || !alive[x]) m_vertex_extra[x].m_sigma_f = 0.;
+            if (sigma_vertex(x)) m_vertex_extra[x].m_sigma_f = 1.;
+        }
+        const auto f = [&](const size_t x) { return m_vertex_extra[x].m_sigma_f; };
+        std::vector<std::array<size_t, 2>> cut; // (f < 1/2, f > 1/2)
+        for (const Tuple& e : get_edges()) {
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            if (!((f(a) < 0.5 && f(b) > 0.5) || (f(a) > 0.5 && f(b) < 0.5))) continue;
+            const size_t x = f(a) < 0.5 ? a : b, y = x == a ? b : a;
+            // No cut at a vertex of S (12-10, Uday "ok"): there S already crosses Σ, and the
+            // crossing moves with the front (Rule B). MEASURED (dd_regions, the input disk across
+            // tag_1's boundary): cutting there stopped the crossing 0.72 δ short of the level set
+            // (3 front vertices short, 0 without the layer); without it, 0 short, and the other
+            // 23 2D cases unchanged from the layer that cuts everywhere.
+            if (m_vertex_extra[y].label != 0) continue;
+            cut.push_back({{x, y}});
+        }
+        m_edge_split_mode = EdgeSplitMode::TSplit;
+        for (const auto& [x, y] : cut) {
+            const Tuple e = edge_from(x, y);
+            reserve_free_slots(cell_slot_bound(e), 1);
+            m_t_split.local().from = x;
+            m_t_split.local().fraction = Rational((0.5 - f(x)) / (f(y) - f(x)));
+            m_t_split.local().new_vertex = size_t(-1);
+            std::vector<Tuple> made;
+            if (!split_edge(e, made) || m_t_split.local().new_vertex == size_t(-1)) {
+                log_and_throw_error("sigma_layer: the split of edge ({}, {}) failed", x, y);
+            }
+            m_vertex_extra[m_t_split.local().new_vertex].m_sigma_f = 0.5;
+        }
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        if (st.faces_split + st.edges_split + cut.size() > 0) {
+            logger().info(
+                "\t[t_ops] sigma layer: the embedding of Σ split {} faces and {} edges; {} edges "
+                "cut where f = 1/2",
+                st.faces_split,
+                st.edges_split,
+                cut.size());
+        }
+        return get_vertices().size() - before;
+    };
     for (int round = 1; round <= max_rounds; ++round) {
         partition_mesh_morton(); // ids change at consolidate_mesh(); a no-op at num_threads 0
         // ---- smoothing (12-08; Uday 12-07: on, with a key to turn it off), first in the round:
@@ -611,16 +1446,22 @@ void TopoOffsetTriMesh::t_ops_loop()
                     off_before,
                     front_off()));
         }
-        // ---- t_split, repair S: the simplicial embedding of S.
-        relabel();
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        size_t repaired = 0;
-        if (!is_simplicially_embedded()) {
-            const size_t before = get_vertices().size();
-            simplicial_embedding();
-            repaired = get_vertices().size() - before;
-        }
-        relabel();
+        // ---- t_split, repair S: the simplicial embedding of S. Also at the end of step 3's
+        // growth step under EXPERIMENTAL_t_ops_vertex_take (12-10). Returns the vertices added.
+        const auto repair_s = [&]() {
+            relabel();
+            m_edge_split_mode = EdgeSplitMode::Midpoint;
+            size_t added = 0;
+            if (!is_simplicially_embedded()) {
+                const size_t before = get_vertices().size();
+                simplicial_embedding();
+                added = get_vertices().size() - before;
+            }
+            if (m_offset_params.t_ops_sigma_layer) added += sigma_layer();
+            relabel();
+            return added;
+        };
+        const size_t repaired = repair_s();
         report(fmt::format("tops_r{}_1_repair", round), fmt::format("{} vertices added", repaired));
 
         // ---- t_split, length splits: main's gate (split_edge_is_due(): length >= 4/3 l s, s the
@@ -695,22 +1536,9 @@ void TopoOffsetTriMesh::t_ops_loop()
         // x off such a T, + Rule B's clause on them (cmp_ca_off); x on one, Rule B (cmp_ca_on).
         std::array<std::atomic<size_t>, 4> cmp_ca_off{}, cmp_ca_on{};
         size_t join_passes = 0;
+        TakeCounts take_total; // EXPERIMENTAL_t_ops_vertex_take, this round's
+        size_t take_repaired = 0; // and its repair's vertices, at the end of the growth step
         {
-            // Whether the edge (p, q) of face fid is on the front: the face across it is in S.
-            const auto on_front = [&](const size_t fid, const size_t p, const size_t q) {
-                for (const size_t g : get_one_ring_fids_for_vertex(p)) {
-                    if (g == fid) continue;
-                    const auto vs = oriented_tri_vids(g);
-                    if (std::find(vs.begin(), vs.end(), q) != vs.end())
-                        return m_face_extra[g].label != 0;
-                }
-                return false;
-            };
-            const auto edge_from = [&](const size_t a, const size_t b) {
-                Tuple e = get_tuple_from_edge(simplex::Edge(a, b));
-                if (e.vid(*this) != a) e = e.switch_vertex(*this);
-                return e;
-            };
             const auto collapse = [&](const size_t a, const size_t b) {
                 std::vector<Tuple> made;
                 if (!collapse_edge(edge_from(a, b), made)) {
@@ -876,45 +1704,23 @@ void TopoOffsetTriMesh::t_ops_loop()
                 // B (Rule A, no other simplex of L on T, y interior to L and to T).
                 bool w = false, t = false, on_t = false, ra = false, rb = false;
             };
-            // A tracked edge other than the front: its two faces' tags differ in more than the
-            // band's output tags and ambient, or it carries tags of its own. LOG-ONLY (12-08).
-            // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch, the tags
-            // EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band left out.
-            CellTag contact_tags;
-            for (const auto& pr : allowed_contact) {
-                if (out_ids.count(pr[0])) contact_tags.insert(pr[1]);
-                if (out_ids.count(pr[1])) contact_tags.insert(pr[0]);
-            }
-            const auto rest_tags = [&](const size_t fid, const bool strict) {
-                CellTag g = m_face_attribute[fid].tags;
-                for (const int64_t id : out_ids) g.erase(id);
-                if (strict) {
-                    for (const int64_t id : contact_tags) g.erase(id);
-                }
-                g.erase(0);
-                return g;
-            };
-            const auto edge_on_T = [&](const size_t a, const size_t b, const bool strict) {
-                const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
-                if (fs.size() != 2) return false; // the domain wall
-                CellTag own = edge_own_tags_held(edge_from(a, b));
-                if (strict) {
-                    for (const int64_t id : contact_tags) own.erase(id);
-                }
-                return rest_tags(fs[0], strict) != rest_tags(fs[1], strict) || !own.empty();
-            };
-            const auto T_nbrs = [&](const size_t v, const bool strict) {
-                std::set<size_t> ring;
-                for (const size_t g : get_one_ring_fids_for_vertex(v)) {
-                    for (const size_t u : oriented_tri_vids(g)) {
-                        if (u != v) ring.insert(u);
+            // Clause (b) of the direct check (flip_direct() below) on its own: the vertices of x's
+            // link on S (`on`) that are not on L (`in_L`), as flip_direct() reads it with S and L
+            // as they are.
+            const auto loose_at = [&](const size_t x,
+                                      const std::function<bool(size_t)>& on,
+                                      const std::function<bool(size_t)>& in_L) {
+                std::set<size_t> link;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    for (const size_t v : oriented_tri_vids(fid)) {
+                        if (v != x) link.insert(v);
                     }
                 }
-                std::vector<size_t> n;
-                for (const size_t u : ring) {
-                    if (edge_on_T(v, u, strict)) n.push_back(u);
+                std::vector<size_t> loose;
+                for (const size_t v : link) {
+                    if (on(v) && !in_L(v)) loose.push_back(v);
                 }
-                return n;
+                return loose;
             };
             const auto flip_direct = [&](const size_t x, const bool strict) {
                 FlipCheck c;
@@ -931,14 +1737,12 @@ void TopoOffsetTriMesh::t_ops_loop()
                     while (root[v] != v) v = root[v];
                     return v;
                 };
-                std::set<size_t> link;
                 for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
                     std::array<size_t, 2> f{};
                     size_t k = 0;
                     for (const size_t v : oriented_tri_vids(fid)) {
                         if (v != x) f[k++] = v;
                     }
-                    link.insert(f.begin(), f.end());
                     if (!on_front(fid, f[0], f[1])) continue;
                     ++c.ne;
                     root.emplace(f[0], f[0]);
@@ -947,9 +1751,7 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
                 c.nv = root.size();
                 for (const auto& [v, r] : root) c.pieces += find(v) == v;
-                for (const size_t v : link) {
-                    if (onS(v) && !root.count(v)) c.loose.push_back(v);
-                }
+                c.loose = loose_at(x, onS, [&](const size_t v) { return root.count(v) > 0; });
                 c.a = c.pieces == 1 && c.nv - c.ne == 1;
                 c.b = c.loose.empty();
                 // H_int (12-08, LOG-ONLY; offset-runs/loop_v01_cpp_2026-12-06/flip_proof_draft.md,
@@ -1024,22 +1826,13 @@ void TopoOffsetTriMesh::t_ops_loop()
             // growth's corner rule and growth_splits(); tol = sphere_trace_tol(delta)). E no longer
             // decides a split; it still guards the length collapses.
             // The split point of (u, x), as a fraction of the edge from u; 0 if it has none.
+            // trace_root(): the trace alone, from u towards x, at any d(x): the first point where
+            // it comes within tol of the level set, 0 if it leaves the edge first; trace_t() asks
+            // it only for u more than tol inside and x more than tol beyond. The vertex take reads
+            // trace_root() on every edge from s (12-10, DESIGN.md "Roots, not inside/outside").
             const auto trace_t = [&](const size_t u, const size_t x) {
                 if (!(delta - dist(u) > tol) || !(dist(x) - delta > tol)) return 0.;
-                Vector2d p;
-                size_t steps = 0;
-                Rational fraction;
-                if (!sphere_trace_on_edge(
-                        [&](const Vector2d& q) { return bx->distance(q); },
-                        delta,
-                        P(u),
-                        P(x),
-                        p,
-                        steps,
-                        fraction))
-                    return 0.;
-                const double t = (p - P(u)).norm() / (P(x) - P(u)).norm();
-                return t > 0. && t < 1. ? t : 0.;
+                return trace_root(u, x);
             };
             // Whether the band can take a face at (u, x): a face (u, x, o) with (u, o) on the
             // front.
@@ -1330,6 +2123,227 @@ void TopoOffsetTriMesh::t_ops_loop()
                 });
                 return joined.load();
             };
+
+            // The take (no edge split for a face not taken, "Partial takes (2D)"): each edge from
+            // s to a far end of a taken face with its root on the edge split there (split_at(),
+            // labels and tags carried), then the taken faces into the band (add_band(): each keeps
+            // its tags and gains the band's output tags), then the front fans of the far ends
+            // that joined unsplit, in the order take_plan() accepted them, each face added where
+            // its edge opposite its far end is in S as it stands then (always, but where s's whole
+            // take, which take_plan() reads, has a face the take made has not); then the region
+            // edges it covers untracked (untrack_covered(); s's faces and the joined far ends'
+            // hold every face taken). No check after it: the rules decide before any split
+            // (DESIGN.md "Revision 12-10"). LOG-ONLY (Uday 12-10), the rules' claims on the S the
+            // take leaves, counted where not: s's link meets S in one arc (outside_arc() with
+            // off_e() 0, as the rule reads it) or s is inside S (no face off S left); each joined
+            // far end's link meets S in one arc, and S is full at it (t_ops_full_at()). took_by:
+            // per vertex the take (its s) that put it on S this round, for the repair's log.
+            // Serially at any num_threads: split_at() reserves storage at num_threads 0 alone (a
+            // parallel pass reserved its slots before), so here it is reserved before each split
+            // at any other.
+            std::vector<size_t> took_by;
+            const auto take_commit = [&](const size_t s, const TakePlan& p, TakeCounts& c) {
+                const std::vector<size_t>& v = p.arc.v;
+                const size_t n = v.size() - 1;
+                std::vector<size_t> r = v; // each arc vertex, or its split point
+                for (size_t j = 1; j < n; ++j) {
+                    if (p.kind[j] != 1 || !(p.taken[j] || p.taken[j + 1])) continue;
+                    if (NUM_THREADS != 0) {
+                        reserve_free_slots(cell_slot_bound(edge_from(s, v[j])), 1);
+                    }
+                    r[j] = split_at(s, v[j], p.t[j]);
+                    ++c.splits;
+                    c.root_differs += dist(v[j]) < delta; // x inside, which HEAD's rule joins
+                }
+                for (size_t i = 1; i <= n; ++i) {
+                    if (!p.taken[i]) continue;
+                    add_band(tuple_from_simplex(simplex::Face(s, r[i - 1], r[i])).fid(*this));
+                    ++c.faces;
+                }
+                const auto inS = [&](const size_t fid) { return m_face_extra[fid].label != 0; };
+                for (const auto& f : p.fan) {
+                    const size_t fid =
+                        tuple_from_simplex(simplex::Face(f[0], f[1], f[2])).fid(*this);
+                    if (inS(fid)) continue;
+                    if (!in_closure(f[1], f[2], inS)) {
+                        ++c.fan_skipped;
+                        continue;
+                    }
+                    add_band(fid);
+                    ++c.fan_faces;
+                }
+                std::vector<size_t> joined;
+                for (size_t j = 1; j < n; ++j) {
+                    if (p.kind[j] == 0 && (p.taken[j] || p.taken[j + 1])) joined.push_back(v[j]);
+                }
+                untrack_covered(s);
+                for (const size_t x : joined) untrack_covered(x);
+                if (took_by.size() < vert_capacity()) took_by.resize(vert_capacity(), size_t(-1));
+                took_by[s] = s;
+                for (size_t j = 1; j < n; ++j) {
+                    if (p.taken[j] || p.taken[j + 1]) took_by[r[j]] = s;
+                }
+                bool off = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(s)) {
+                    off = off || m_face_extra[fid].label == 0;
+                }
+                if (off) {
+                    const Arc arc = outside_arc(s);
+                    const std::array<size_t, 2> e = off_e(arc);
+                    if (arc.v.size() < 2 || e[0] + e[1] > 0) ++c.after_not_one_arc;
+                }
+                // A far end inside S after the take (later fans closed its link) is valid: its
+                // link is all on S, a cycle, not an arc (12-10: counted apart; with it in the
+                // failures, vtake4-6 showed 30 / 26 per suite set where vtake3 showed 0).
+                for (const size_t x : joined) {
+                    bool inside = true;
+                    for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                        inside = inside && inS(fid);
+                    }
+                    if (inside) {
+                        ++c.after_x_inside;
+                        continue;
+                    }
+                    if (!link_part(x, inS).one_arc() || !t_ops_full_at(x)) ++c.after_x_not_full;
+                }
+            };
+            // A vertex with a face of S and one off it, the front's (as the exit test reads it).
+            const auto front_vertex = [&](const size_t x) {
+                bool in = false, out = false;
+                for (const size_t fid : get_one_ring_fids_for_vertex(x)) {
+                    (m_face_extra[fid].label != 0 ? in : out) = true;
+                }
+                return in && out;
+            };
+            // One pass of takes ("The growth step", 2.): every front vertex more than tol inside
+            // the level set at the pass's start, in id order, each at its turn on the mesh as the
+            // ones before left it, and asked again then. Serially at any num_threads (Uday 12-10;
+            // in parallel the lock would have to cover each far end's star, DESIGN.md "Open").
+            // take_why: how the take at each vertex ended in the pass, for the count at the exit;
+            // kKept at a vertex the pass did not try. Each take that takes nothing is logged with
+            // what refused it (DESIGN.md "Partial takes (3D)": log every failure), capped.
+            std::vector<int> take_why;
+            const auto take_pass = [&]() {
+                TakeCounts c;
+                const auto inside = [&](const size_t x) {
+                    return front_vertex(x) && delta - dist(x) > tol;
+                };
+                std::vector<size_t> cand;
+                for (const Tuple& t : get_vertices()) {
+                    if (inside(t.vid(*this))) cand.push_back(t.vid(*this));
+                }
+                take_why.assign(vert_capacity(), kKept);
+                for (const size_t s : cand) {
+                    if (!inside(s)) continue;
+                    const TakePlan p = take_plan(s);
+                    c.add(p.c);
+                    int why = p.s_why;
+                    if (why == kKept) {
+                        const size_t k =
+                            size_t(std::count(p.taken.begin(), p.taken.end(), char(1)));
+                        if (k == 0) {
+                            why = kBlocked;
+                        } else {
+                            take_commit(s, p, c);
+                            why = k + 1 == p.taken.size() ? kWhole : kPartial;
+                            if (m_offset_params.debug_output && m_offset_params.debug_take_frames) {
+                                write_debug_frame(
+                                    fmt::format(
+                                        "tops_r{}_3_take_pass{}_s{}_{}",
+                                        round,
+                                        join_passes + 1,
+                                        s,
+                                        why == kWhole ? "whole" : "partial"));
+                            }
+                        }
+                    }
+                    ++c.n[why];
+                    take_why[s] = why;
+                    if (std::find(can_at_test.begin(), can_at_test.end(), P(s)) !=
+                        can_at_test.end()) {
+                        logger().info(
+                            "\t[t_ops] round {} pass {} LOG-ONLY: s {} ({:.6g}, {:.6g}), which "
+                            "could "
+                            "advance at the last test: {}",
+                            round,
+                            join_passes + 1,
+                            s,
+                            P(s)[0],
+                            P(s)[1],
+                            take_why_name[why]);
+                    }
+                    if (why < kWallAtS || take_logged++ >= 50) continue;
+                    std::string ends;
+                    for (size_t j = 1; j + 1 < p.why.size(); ++j) {
+                        if (p.why[j] == kKept) continue;
+                        ends += fmt::format(" {} ({})", p.arc.v[j], take_why_name[p.why[j]]);
+                    }
+                    logger().info(
+                        "\t[t_ops] vertex take at s {} ({:.6g}, {:.6g}), (d - delta) / delta "
+                        "{:.3g}, round {}, pass {}: nothing taken, {}{}; far ends refused:{}",
+                        s,
+                        P(s)[0],
+                        P(s)[1],
+                        (dist(s) - delta) / delta,
+                        round,
+                        join_passes + 1,
+                        take_why_name[why],
+                        why == kOffE ? fmt::format(
+                                           " ({} far ends on S, {} edges of the outside arc in S)",
+                                           p.c.off_e_vertices,
+                                           p.c.off_e_edges)
+                                     : std::string(),
+                        ends.empty() ? " none" : ends);
+                }
+                return c;
+            };
+            const auto take_text = [&](const TakeCounts& c) {
+                return fmt::format(
+                    "vertex takes: {} whole, {} partial, {} nothing (s on the domain wall {}, s's "
+                    "faces off S not one arc {}, S meets s's link off E {} ({} far ends on S, {} "
+                    "edges of the outside arc in S), s on a tracked set the band may not touch "
+                    "which does not cross the front there {}, every face blocked {}); far ends "
+                    "refused: no root on the edge {}, on the domain wall {}, on a tracked set the "
+                    "band may not touch with s off it {}, x's link meets S' off one arc {}, a face "
+                    "x would join in a weld region {}, a tracked set the band may not touch on x's "
+                    "arc {}, sigma with its faces reached from one side {}, past the layer of Σ, s "
+                    "off Σ {}; faces left out by row "
+                    "s {}; walks made again with the take made {}; {} splits, {} faces taken at s "
+                    "and {} in the front fans of far ends that joined; {} of the splits at a far "
+                    "end inside the level set, which HEAD's "
+                    "rule (d at the far end alone) joins unsplit; LOG-ONLY, takes after which s's "
+                    "link does not meet S in one arc, s not inside S: {}; far ends joined whose "
+                    "link does not meet S in one arc, or where S is not full: {} (and {} inside S, "
+                    "valid); fan faces whose far edge is off S at the commit: {}",
+                    c.n[kWhole],
+                    c.n[kPartial],
+                    c.n[kWallAtS] + c.n[kNotOneArc] + c.n[kOffE] + c.n[kSigmaAtS] + c.n[kBlocked],
+                    c.n[kWallAtS],
+                    c.n[kNotOneArc],
+                    c.n[kOffE],
+                    c.off_e_vertices,
+                    c.off_e_edges,
+                    c.n[kSigmaAtS],
+                    c.n[kBlocked],
+                    c.n[kNoRoot],
+                    c.n[kWall],
+                    c.n[kOnSigma],
+                    c.n[kXNotOneArc],
+                    c.n[kXWeld],
+                    c.n[kXOnT],
+                    c.n[kSigmaOneSide],
+                    c.n[kPastLayer],
+                    c.row_s,
+                    c.resettled,
+                    c.splits,
+                    c.faces,
+                    c.fan_faces,
+                    c.root_differs,
+                    c.after_not_one_arc,
+                    c.after_x_not_full,
+                    c.after_x_inside,
+                    c.fan_skipped);
+            };
             // Step 3, one loop of one pass (12-07): releases (above), then over every edge from S
             // to x, t = 1 if x may enter, else 0 < t < 1 where the edge crosses the level set;
             // again until a pass keeps neither a t = 1 nor a split. Ends: a t = 1 adds a vertex to
@@ -1340,7 +2354,34 @@ void TopoOffsetTriMesh::t_ops_loop()
             refused_s = refused_split = refused_into_x = 0; // counted in the last pass alone
             refused_not_full = hint_fail = hint_fail_pc_yes = 0;
             for (size_t kept = 1; kept > 0;) {
+                // EXPERIMENTAL_t_ops_repair_each_pass (12-10, Uday: "repair, sub-loop, exit"): a
+                // repair before the first pass and after every pass that advanced, so every pass
+                // reads an embedded mesh and the loop ends when a pass right after a repair
+                // advances nothing ("The growth step" in DESIGN.md).
+                if (m_offset_params.t_ops_repair_each_pass) {
+                    const size_t added = repair_s();
+                    m_edge_split_mode = EdgeSplitMode::TSplit;
+                    if (added > 0) {
+                        report(
+                            fmt::format("tops_r{}_3_take_repair{}", round, join_passes + 1),
+                            fmt::format("{} vertices added", added));
+                    }
+                }
                 const size_t r = release_pass(); // the inverse case first, its edges split next
+                // EXPERIMENTAL_t_ops_vertex_take: the takes in place of pass(), again until a pass
+                // makes no release and no take ("The growth step").
+                if (m_offset_params.t_ops_vertex_take) {
+                    const TakeCounts c = take_pass();
+                    take_total.add(c);
+                    ++join_passes;
+                    kept = r + c.n[kWhole] + c.n[kPartial];
+                    if (kept > 0) {
+                        report(
+                            fmt::format("tops_r{}_3_take_pass{}", round, join_passes),
+                            fmt::format("{} releases; {}", r, take_text(c)));
+                    }
+                    continue;
+                }
                 const size_t before = splits.load();
                 std::array<size_t, 5> cmp_before;
                 for (size_t i = 0; i < 5; ++i) cmp_before[i] = flip_cmp[i].load();
@@ -1366,6 +2407,74 @@ void TopoOffsetTriMesh::t_ops_loop()
                 }
             }
             m_edge_split_mode = EdgeSplitMode::Midpoint;
+            // EXPERIMENTAL_t_ops_vertex_take, at the exit ("The growth step", 3.): each front
+            // vertex off the level set, by how its take in the last pass ended, which holds for
+            // the mesh as it is (that pass changed nothing): cannot advance, by why; more than tol
+            // past the level set (no take; its release refused); other (inside, not tried: a
+            // defect). The round's converged test reads the takes again, on the mesh the round
+            // leaves (below, at the quality refinement). Then step 1's repair
+            // (repair_s(); Uday 12-10), with S's fullness (not_full()) before it and, in report(),
+            // after it. The takes keep S full (the front fans), so it should add nothing: each
+            // edge it would split is logged with its two ends (the first 20), a case the rules
+            // miss.
+            if (m_offset_params.t_ops_vertex_take) {
+                std::array<size_t, kTakeWhyCount> stuck{};
+                size_t past = 0, other = 0;
+                for (const Tuple& t : get_vertices()) {
+                    const size_t x = t.vid(*this);
+                    if (!front_vertex(x) || on_level_set(x)) continue;
+                    if (dist(x) > delta) {
+                        ++past;
+                        continue;
+                    }
+                    const int why = x < take_why.size() ? take_why[x] : int(kKept);
+                    if (why >= kWallAtS) {
+                        ++stuck[why];
+                    } else {
+                        ++other;
+                    }
+                }
+                logger().info(
+                    "\t[t_ops] round {} vertex take: {}; at the exit, front vertices off the level "
+                    "set: {} cannot advance (s on the domain wall {}, s's faces off S not one arc "
+                    "{}, S meets s's link off E {}, s on a tracked set the band may not touch "
+                    "which does not cross the front there {}, every face blocked {}), {} more than "
+                    "tol past it, {} other",
+                    round,
+                    take_text(take_total),
+                    stuck[kWallAtS] + stuck[kNotOneArc] + stuck[kOffE] + stuck[kSigmaAtS] +
+                        stuck[kBlocked],
+                    stuck[kWallAtS],
+                    stuck[kNotOneArc],
+                    stuck[kOffE],
+                    stuck[kSigmaAtS],
+                    stuck[kBlocked],
+                    past,
+                    other);
+                std::vector<std::array<size_t, 2>> gaps;
+                const std::string before = not_full(&gaps);
+                const auto end_text = [&](const size_t y) {
+                    const size_t t = y < took_by.size() ? took_by[y] : size_t(-1);
+                    return fmt::format(
+                        "{} ((d - delta) / delta {:.3g}, {})",
+                        y,
+                        (dist(y) - delta) / delta,
+                        t == size_t(-1) ? std::string("on S before this round's takes")
+                                        : fmt::format("put on S by the take at {}", t));
+                };
+                for (size_t i = 0; i < gaps.size() && i < 20; ++i) {
+                    logger().info(
+                        "\t[t_ops] round {} vertex take, before the repair: edge {} - {} has both "
+                        "ends on S and is not in S",
+                        round,
+                        end_text(gaps[i][0]),
+                        end_text(gaps[i][1]));
+                }
+                take_repaired = repair_s();
+                report(
+                    fmt::format("tops_r{}_3_take_repair", round),
+                    fmt::format("before it, {}; {} vertices added", before, take_repaired));
+            }
         }
         report(
             fmt::format("tops_r{}_3_split", round),
@@ -1433,8 +2542,9 @@ void TopoOffsetTriMesh::t_ops_loop()
         // link condition, every tracked edge it leaves inside its envelope (m_t_ops_hold) and no
         // inversion (invariants()).
         std::atomic<size_t> length_collapses{0}, refused_full{0}, refused_quality{0},
-            refused_engine{0};
+            refused_engine{0}, refused_front{0};
         {
+            mark_cannot_advance();
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
             for (const Tuple& e : get_edges()) {
                 const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -1480,6 +2590,68 @@ void TopoOffsetTriMesh::t_ops_loop()
                                    front_after = in_after && out_after;
                         if (front_after && !front_before && !on_level_set(b)) continue;
                     }
+                    // EXPERIMENTAL_t_ops_vertex_take (12-10): with b off the level set, the
+                    // collapse moves no front vertex away from the level set: no front vertex
+                    // nearer it than b (on it, or less far off it, on either side) leaves the
+                    // front for b. Only a, b and the vertices c opposite (a, b) change their place
+                    // on the front: a goes, b gains a's faces, c loses the faces with (a, b). The
+                    // rule above is b newly on the front; this adds a on the front (b takes its
+                    // place) and such a c whose last faces in S are those at (a, b) (the front
+                    // leaves c for b). A vertex the collapse takes into S is free, and every
+                    // vertex when b is on the level set. Of the two directions of a front edge
+                    // with neither end on the level set one always passes, so a front that cannot
+                    // advance is still remeshed (v3d1's lesson below). MEASURED (vtake4, c_shape,
+                    // smoothing off, rounds 8-15): a partial take at s (d 0.85 delta, its other
+                    // side blocked) split one edge, its split point w on the level set; the
+                    // collapse w -> s undid it, and the same take and collapse repeated every
+                    // round (2 per round; disks, scene 1.5 the same), the loop never converged;
+                    // HEAD the same in c_shape (4 splits, 4 collapses per round). MEASURED (v3d2,
+                    // the rule read with the vertices on the level set alone, scene 1.5,
+                    // smoothing off, round 15): front vertices 134 and 135 could not advance,
+                    // their far end 146 on R3's boundary (no contact); the length split cut
+                    // (134, 146) at 331, the take joined 331, and the length collapse 331 -> 134
+                    // (331 the nearer, neither on the level set) removed it; the same three every
+                    // round. MEASURED (v3d1, 12-10, 3D, smoothing off): the rule read on the front
+                    // faces instead (every new one with all its vertices on the level set; edges
+                    // here) refused every collapse at a front that cannot advance, so the repair of
+                    // the worst cells there: ds_0.15's max AMIPS stayed at 529 for 15 rounds
+                    // (HEAD's fell to 99); with no rule it fell to 45, but the cycle came back (20
+                    // vertices that can advance at round 15).
+                    if (m_offset_params.t_ops_vertex_take && !on_level_set(b)) {
+                        const double gap_b = std::abs(dist(b) - delta);
+                        const auto nearer = [&](const size_t v) {
+                            return on_level_set(v) || std::abs(dist(v) - delta) < gap_b;
+                        };
+                        bool in_a = false, out_a = false;
+                        std::set<size_t> cs;
+                        for (const size_t fid : get_one_ring_fids_for_vertex(a)) {
+                            (m_face_extra[fid].label != 0 ? in_a : out_a) = true;
+                            const auto vs = oriented_tri_vids(fid);
+                            if (std::find(vs.begin(), vs.end(), b) == vs.end()) continue;
+                            for (const size_t u : vs) {
+                                if (u != a && u != b) cs.insert(u);
+                            }
+                        }
+                        bool sinks = in_a && out_a && nearer(a);
+                        for (const size_t c : cs) {
+                            if (sinks) break;
+                            if (!nearer(c)) continue;
+                            bool in = false, out = false, kept = false;
+                            for (const size_t fid : get_one_ring_fids_for_vertex(c)) {
+                                const bool s_face = m_face_extra[fid].label != 0;
+                                (s_face ? in : out) = true;
+                                const auto vs = oriented_tri_vids(fid);
+                                const bool gone = std::find(vs.begin(), vs.end(), a) != vs.end() &&
+                                                  std::find(vs.begin(), vs.end(), b) != vs.end();
+                                kept = kept || (s_face && !gone);
+                            }
+                            sinks = in && out && !kept;
+                        }
+                        if (sinks) {
+                            ++refused_front;
+                            continue;
+                        }
+                    }
                     // E-free (12-07): the worst AMIPS of the faces the collapse makes may not
                     // exceed the worst of the faces at a it replaces or removes (a face flat or
                     // inverted after it refuses it). Stricter than the engine's rule
@@ -1511,27 +2683,37 @@ void TopoOffsetTriMesh::t_ops_loop()
                     if (!link_ok(e)) continue;
                     std::vector<Tuple> made;
                     m_t_ops_hold.local() = 1;
+                    const size_t kept_before = m_t_ops_cannot_advance_refused.load();
                     const bool done = collapse_edge(e, made);
                     m_t_ops_hold.local() = 0;
                     if (done) {
                         ++length_collapses;
                         return true;
                     }
-                    ++refused_engine;
+                    // the rollback of EXPERIMENTAL_t_ops_keep_cannot_advance is counted apart
+                    if (m_t_ops_cannot_advance_refused.load() == kept_before) ++refused_engine;
                 }
                 return false;
             });
+            unmark_cannot_advance();
         }
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
             fmt::format(
                 "{} collapses, {} refused for breaking S's fullness, {} for the worst AMIPS "
                 "rising, {} by the engine (a tracked edge outside its envelope, or an inverted "
-                "face)",
+                "face){}",
                 length_collapses.load(),
                 refused_full.load(),
                 refused_quality.load(),
-                refused_engine.load()));
+                refused_engine.load(),
+                (m_offset_params.t_ops_vertex_take
+                     ? fmt::format(
+                           ", {} for taking a front vertex off the front for a b farther from "
+                           "the level set",
+                           refused_front.load())
+                     : std::string()) +
+                    kept_note()));
 
         // ---- swaps, the engine's (12-07): swap_all_edges(), longest edge first, under TriWild's
         // rules (m_op_rules), which turn the offset's E rule off and the engine's AMIPS rule on
@@ -1549,15 +2731,18 @@ void TopoOffsetTriMesh::t_ops_loop()
             const OpRules saved_rules = m_op_rules;
             m_op_rules = OpRules::TriWild;
             m_t_ops_swap_not_full = 0;
+            mark_cannot_advance();
             swaps = swap_all_edges();
+            unmark_cannot_advance();
             m_op_rules = saved_rules;
         }
         report(
             fmt::format("tops_r{}_5_swap", round),
             fmt::format(
-                "{} swaps, {} refused for leaving S not full",
+                "{} swaps, {} refused for leaving S not full{}",
                 swaps,
-                m_t_ops_swap_not_full.load()));
+                m_t_ops_swap_not_full.load(),
+                kept_note()));
 
         // ---- quality refinement, the engine's (12-07): TriOptimizerMesh::optimize()'s stuck
         // refinement, a round of this loop for one of the engine's iterations, through the
@@ -1581,6 +2766,22 @@ void TopoOffsetTriMesh::t_ops_loop()
             const double max_q = std::get<0>(optimization_quality_stats());
             size_t n_front = 0, n_off = 0;
             double worst = 0.;
+            // EXPERIMENTAL_t_ops_vertex_take (Uday 12-10, "The growth step", 3.): the design's
+            // exit. Each front vertex more than tol inside the level set either can advance (its
+            // take, take_plan() read on the mesh as it is, takes a face) or cannot; the loop has
+            // converged when none can advance, none is more than tol past the level set (the
+            // releases' case, as without the take) and the max AMIPS is under stop_energy. The
+            // refinement is as without the take, at every worst face. From vtake4 (12-10) to kca6
+            // it left the faces at the vertices that cannot advance alone: refining there crept the
+            // front toward where it stops (vtake4b, scene 1.2: 3 -> 57 vertices off), because a
+            // face no step could fix (the take's split point next to a held vertex) kept the max
+            // AMIPS high. EXPERIMENTAL_t_ops_gap_no_split removes that face. MEASURED (12-10, all
+            // three keys on): without the exclusion 2D is unchanged (24/24 at both smoothing
+            // settings, each case the same), and 3D at smoothing off goes from 13/14 to 14/14:
+            // loop_ds_contact's worst cell (AMIPS 292) is at a front vertex the keep rule holds,
+            // and the exclusion kept the refinement from it.
+            size_t can = 0, cannot = 0, past = 0;
+            can_at_test.clear();
             for (const Tuple& v : get_vertices()) {
                 const size_t x = v.vid(*this);
                 bool in = false, out = false;
@@ -1592,9 +2793,35 @@ void TopoOffsetTriMesh::t_ops_loop()
                 const double e = std::abs(dist(x) - delta);
                 worst = std::max(worst, e / delta);
                 if (e > tol) ++n_off;
+                if (!m_offset_params.t_ops_vertex_take || !(e > tol)) continue;
+                if (dist(x) > delta) {
+                    ++past;
+                    continue;
+                }
+                const TakePlan p = take_plan(x);
+                if (p.s_why == kKept && std::count(p.taken.begin(), p.taken.end(), char(1)) > 0) {
+                    ++can;
+                    if (can_at_test.size() < 10) {
+                        can_at_test.push_back(P(x));
+                        logger().info(
+                            "\t[t_ops] round {} LOG-ONLY: front vertex {} ({:.6g}, {:.6g}), (d - "
+                            "delta) / "
+                            "delta {:.3g}, can advance at the test",
+                            round,
+                            x,
+                            P(x)[0],
+                            P(x)[1],
+                            (dist(x) - delta) / delta);
+                    }
+                    continue;
+                }
+                ++cannot;
             }
             const double stop = optimization_stop_metric();
             converged = n_off == 0 && max_q < stop;
+            if (m_offset_params.t_ops_vertex_take) {
+                converged = can == 0 && past == 0 && max_q < stop;
+            }
             size_t refined = 0;
             bool refine = false;
             if (!converged) {
@@ -1609,13 +2836,21 @@ void TopoOffsetTriMesh::t_ops_loop()
             }
             logger().info(
                 "\t[t_ops] round {} quality: max AMIPS {:.6g} (stop_energy {:.6g}); front vertices "
-                "{}, off the level set by more than tol {} (worst {:.3g} delta){}{}",
+                "{}, off the level set by more than tol {} (worst {:.3g} delta){}{}{}",
                 round,
                 max_q,
                 stop,
                 n_front,
                 n_off,
                 worst,
+                m_offset_params.t_ops_vertex_take
+                    ? fmt::format(
+                          "; vertex take: {} of them can advance, {} cannot, {} more than tol past "
+                          "the level set",
+                          can,
+                          cannot,
+                          past)
+                    : std::string(),
                 converged ? "; converged" : "",
                 refine ? fmt::format(
                              "; refined: {} vertices' sizing lowered, {} edges to "
@@ -1633,14 +2868,19 @@ void TopoOffsetTriMesh::t_ops_loop()
         // A round that refined changed the sizing (or queued forced splits): the next round's
         // length splits act on it. MEASURED (small circle, stop_energy 20): round 2 refined,
         // changed nothing else, and the loop stopped there, max AMIPS still 72. A release, and the
-        // splits before it, change the mesh as well (12-07).
+        // splits before it, change the mesh as well (12-07); so does a vertex take, its splits
+        // and its faces (12-10, a take of faces alone splitting nothing), and the repair after
+        // the takes.
         if (!refined_now && repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
-            released == 0 && release_splits == 0 && length_collapses == 0 && swaps == 0) {
+            released == 0 && release_splits == 0 && length_collapses == 0 && swaps == 0 &&
+            take_total.n[kWhole] + take_total.n[kPartial] == 0 && take_repaired == 0) {
             logger().info("\t[t_ops] round {} changed nothing: stop", round);
             break;
         }
         consolidate_mesh();
     }
+    m_t_ops_cannot_advance.clear();
+    m_t_ops_can_advance = nullptr;
     relabel();
     consolidate_mesh();
     m_t_ops = false;

@@ -109,6 +109,12 @@ public:
     /// never split again. Read by growth only.
     bool m_growth_split_point = false;
 
+    /// EXPERIMENTAL_t_ops_sigma_layer (12-10): f, linear on each edge, 1 on Σ (the no-contact
+    /// sets), the layer f = 1/2; set by the repair, carried by the edge splits
+    /// (marching_split_edge_before()), kept by a collapse's survivor; the take adds no point with
+    /// f > 1/2 to S. As 2D's VertexExtra2d::m_sigma_f, which says more.
+    double m_sigma_f = 0.;
+
     /// How much the vertex's latest front solve changed its own error,
     /// |r(after) - r(before)| / front_conv_frac() (r = relative_residual()), in bars -- 0 for a
     /// move that was refused and rolled back -- and the operation group that solve ran in
@@ -3543,6 +3549,19 @@ public:
     bool t_ops_full_at(size_t v) const;
     /// Swaps swap_after_cells() refused for leaving S not full, for the loop's report. As 2D's.
     std::atomic<size_t> m_t_ops_swap_not_full{0};
+    /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
+    /// that cannot advance next to a region, as the loop marked them at the start of its length
+    /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
+    /// reading of whether a
+    /// vertex can advance (a front vertex more than tol inside the level set whose take takes
+    /// a face), set for the loop's run.
+    std::vector<char> m_t_ops_cannot_advance;
+    std::function<bool(size_t)> m_t_ops_can_advance;
+    /// The operations t_ops_cannot_advance_kept() refused, for the loop's report.
+    std::atomic<size_t> m_t_ops_cannot_advance_refused{0};
+    /// Whether no marked vertex within two edges of a vertex of the cells tids (an operation's new
+    /// cells) can advance; false, and counted, refuses the operation, which the engine rolls back.
+    bool t_ops_cannot_advance_kept(const std::vector<size_t>& tids);
     /// Set by t_ops_loop() around its swap pass when it flips the front
     /// (EXPERIMENTAL_t_ops_front_flips, 12-09): swap_before_surface() takes a flip of a front edge
     /// (a, b) that m_t_ops_front_flip_ok(a, b, c, d) passes, judged as every other swap of the pass,

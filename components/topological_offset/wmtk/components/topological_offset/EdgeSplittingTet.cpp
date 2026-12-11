@@ -102,6 +102,31 @@ bool TopoOffsetTetMesh::split_edge_before(const Tuple& t)
     return marching_split_edge_before(t);
 }
 
+bool TopoOffsetTetMesh::t_ops_cannot_advance_kept(const std::vector<size_t>& tids)
+{
+    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), as 2D's (TopoOffsetTriMesh's, which says
+    // why two edges, and the loop's keep_cannot_advance).
+    if (m_t_ops_cannot_advance.empty() || !m_t_ops_can_advance) return true;
+    std::set<size_t> near;
+    for (const size_t tid : tids) {
+        for (const size_t v : oriented_tet_vids(tid)) near.insert(v);
+    }
+    for (int ring = 0; ring < 2; ++ring) {
+        const std::set<size_t> from = near;
+        for (const size_t v : from) {
+            for (const size_t u : get_one_ring_vids_for_vertex(v)) near.insert(u);
+        }
+    }
+    for (const size_t v : near) {
+        if (v < m_t_ops_cannot_advance.size() && m_t_ops_cannot_advance[v] &&
+            m_t_ops_can_advance(v)) {
+            ++m_t_ops_cannot_advance_refused;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool TopoOffsetTetMesh::split_edge_is_due(const Tuple& e) const
 {
     // Must stay the shared pass's own test, or the order above waits on edges the pass will never
@@ -230,6 +255,14 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
         const bool in2 = m_vertex_extra[cache.v2_id].label != 0;
         cache.new_v_extra.m_corr_input_vid =
             (in1 != in2) ? int64_t(in1 ? cache.v1_id : cache.v2_id) : int64_t(-1);
+    }
+    // EXPERIMENTAL_t_ops_sigma_layer: f at the new vertex's point of the edge (f is linear on it).
+    // As in 2D, which says what measured it.
+    {
+        const size_t to = cache.split_from == cache.v1_id ? cache.v2_id : cache.v1_id;
+        const double f0 = m_vertex_extra[cache.split_from].m_sigma_f;
+        cache.new_v_extra.m_sigma_f =
+            f0 + cache.split_fraction.to_double() * (m_vertex_extra[to].m_sigma_f - f0);
     }
 
     // split edge

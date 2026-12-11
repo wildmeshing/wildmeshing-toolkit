@@ -430,6 +430,8 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
                 }
             }
         }
+        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10)
+        if (!t_ops_cannot_advance_kept(made)) return false;
     }
     // TriWild's rules (m_op_rules): the engine's max rule decided before this hook
     // (swap_quality_allowed()); no sum rule. As 3D's.
@@ -469,7 +471,10 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
                 if (surface_segment_is_outside(vids[0], vids[1], attr)) return false;
             }
         }
-        return TriOptimizerMesh::collapse_edge_bookkeeping_after(t);
+        if (!TriOptimizerMesh::collapse_edge_bookkeeping_after(t)) return false;
+        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): t is at the survivor, whose faces are
+        // the ones the collapse made.
+        return t_ops_cannot_advance_kept(get_one_ring_fids_for_vertex(t.vid(*this)));
     }
     const size_t v2_id = collapse_cache.local().v2_id;
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces

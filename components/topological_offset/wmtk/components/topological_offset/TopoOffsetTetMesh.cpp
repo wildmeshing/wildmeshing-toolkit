@@ -2631,20 +2631,28 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     if (m_offset_params.optimize_offset) record_held_patches();
 
 
-    // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
-    repulsion_smoothing();
+    // EXPERIMENTAL_t_ops_no_march (Uday 12-10): no march and no repulsion pass (it pushes the
+    // marched edges' outer ends). O starts empty, the front is the input complex's boundary, and
+    // the loop's takes grow O from round 1 (vertex_take/DESIGN.md, revision 16:50). As in 2D.
+    if (m_offset_params.t_ops_no_march) {
+        logger().info(
+            "\t[construction] EXPERIMENTAL_t_ops_no_march: no march; O starts empty on the input "
+            "complex's boundary");
+    } else {
+        // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
+        repulsion_smoothing();
 
+        // initialize offset
+        logger().info("Initializing offset...");
+        // marching_tets() chooses the placement itself (construction_mode) and leaves the split
+        // mode at Midpoint.
+        marching_tets();
 
-    // initialize offset
-    logger().info("Initializing offset...");
-    // marching_tets() chooses the placement itself (construction_mode) and leaves the split mode
-    // at Midpoint.
-    marching_tets();
-
-    m_edge_split_mode = EdgeSplitMode::Midpoint;
-    consolidate_mesh();
-    if (m_offset_params.debug_output) { // intermediate output
-        write_debug_frame("marching");
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        consolidate_mesh();
+        if (m_offset_params.debug_output) { // intermediate output
+            write_debug_frame("marching");
+        }
     }
 
     // Must stay outside the branch above and unconditional: consolidating renumbers, which

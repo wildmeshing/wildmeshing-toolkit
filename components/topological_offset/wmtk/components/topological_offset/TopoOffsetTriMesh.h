@@ -93,6 +93,14 @@ public:
     /// Placed by a label growth split (growth_splits()): at the level set to the last double, so
     /// never split again. Read by growth only. As 3D.
     bool m_growth_split_point = false;
+
+    /// EXPERIMENTAL_t_ops_sigma_layer (12-10): f, linear on each edge, 1 on Σ (the no-contact
+    /// sets), the layer f = 1/2. The repair sets 1 on Σ's vertices and 0 on the vertices its
+    /// embedding of Σ makes, and splits every edge with f > 1/2 at one end and f < 1/2 at the
+    /// other where f = 1/2. An edge split's new vertex has f at its point of the edge
+    /// (marching_split_edge_before()); a collapse's survivor keeps its own. The take adds no
+    /// point with f > 1/2 to S (s off Σ), so O stays in f <= 1/2.
+    double m_sigma_f = 0.;
 };
 
 
@@ -3330,12 +3338,16 @@ public:
      *   repair:     the simplicial embedding of S (S full);
      *   splits:     main's length splits; then passes of releases and t_splits over the edges
      *               (u, x) from S to a vertex x off it: x joins whole (t = 1) if d(x) <= delta +
-     *               tol, else the edge is split where d = delta; each under the link condition;
+     *               tol, else the edge is split where d = delta; each under the link condition
+     *               (EXPERIMENTAL_t_ops_vertex_take: instead, each front vertex inside the level
+     *               set takes all or part of its star off S in one decision, see the spec);
      *   collapses:  main's length collapses, S kept full, region boundaries in their envelopes;
      *   swaps:      the engine's, under TriWild's rules;
      *   refinement: the engine's stuck refinement;
      * until a round ends with the front within tol of the level set and the max AMIPS below
-     * stop_energy, a round changes nothing, or max_rounds. Each stage runs through main's
+     * stop_energy (EXPERIMENTAL_t_ops_vertex_take: no front vertex that can advance and none past
+     * the level set; the refinement leaves alone the ones that cannot advance), a round changes
+     * nothing, or max_rounds. Each stage runs through main's
      * scheduler at num_threads. The link condition is main's substructure_link_condition() with
      * the tracked edges read from the tags (edge_is_on_surface() under m_t_ops); where
      * EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at the collapse's two
@@ -3375,6 +3387,19 @@ public:
     bool t_ops_full_at(size_t v) const;
     /// Swaps swap_edge_after() refused for leaving S not full, for the loop's report.
     std::atomic<size_t> m_t_ops_swap_not_full{0};
+    /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
+    /// that cannot advance next to a region, as the loop marked them at the start of its length
+    /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
+    /// reading of whether a
+    /// vertex can advance (a front vertex more than tol inside the level set whose take takes
+    /// a face), set for the loop's run.
+    std::vector<char> m_t_ops_cannot_advance;
+    std::function<bool(size_t)> m_t_ops_can_advance;
+    /// The operations t_ops_cannot_advance_kept() refused, for the loop's report.
+    std::atomic<size_t> m_t_ops_cannot_advance_refused{0};
+    /// Whether no marked vertex within two edges of a vertex of the faces fids (an operation's new
+    /// faces) can advance; false, and counted, refuses the operation, which the engine rolls back.
+    bool t_ops_cannot_advance_kept(const std::vector<size_t>& fids);
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move

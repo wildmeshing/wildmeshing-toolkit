@@ -21,6 +21,12 @@
       "EXPERIMENTAL_t_ops_smooth",
       "EXPERIMENTAL_t_ops_front_flips",
       "EXPERIMENTAL_t_ops_direct_join",
+      "EXPERIMENTAL_t_ops_vertex_take",
+      "EXPERIMENTAL_t_ops_no_march",
+      "EXPERIMENTAL_t_ops_sigma_layer",
+      "EXPERIMENTAL_t_ops_repair_each_pass",
+      "EXPERIMENTAL_t_ops_gap_no_split",
+      "EXPERIMENTAL_t_ops_keep_cannot_advance",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -76,6 +82,7 @@
       "project_line_search_nested_steps",
       "offset_amips_weight",
       "DEBUG_held_topology",
+      "DEBUG_take_frames",
       "EXPERIMENTAL_label_cleanup",
       "remesh_pass_after_growth_envelope",
       "remesh_pass_before_growth",
@@ -208,17 +215,17 @@
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
     "type": "list",
     "default": [],
-    "doc": "With EXPERIMENTAL_t_ops_loop (v0.2, 2026-12-06): pairs of tags whose boundaries may come to touch, e.g. [[\"band\", \"R2\"]] lets the front (the boundary of the band's output tag) touch R2's boundary. A collapse whose two ends lie on boundaries of only such pairs is checked with the link condition once per tag, each time with that tag's boundary alone tracked, instead of once with every boundary tracked: each boundary keeps its own topology, their contact is not checked. A tag paired with itself, e.g. [\"band\", \"band\"], lets its boundary touch itself: that tag's boundary is then not checked at all, which can change the band's topology (a hole formed and closed again in the 2D scene, 12-06)."
+    "doc": "With EXPERIMENTAL_t_ops_loop (v0.2, 2026-12-06): pairs of tags whose boundaries may come to touch, e.g. [[\"band\", \"R2\"]] lets the front (the boundary of the band's output tag) touch R2's boundary. A collapse whose two ends lie on boundaries of only such pairs is checked with the link condition once per tag, each time with that tag's boundary alone tracked, instead of once with every boundary tracked: each boundary keeps its own topology, their contact is not checked. A tag paired with itself, e.g. [\"band\", \"band\"], lets its boundary touch itself: that tag's boundary is then not checked at all, which can change the band's topology (a hole formed and closed again in the 2D scene, 12-06). An entry may name a third string, the contact type (12-10), \"through\" or \"weld\" (\"through\" if none), which only EXPERIMENTAL_t_ops_vertex_take reads, for a pair of a band output tag and another tag: \"through\", the band may take that tag's faces, which keep the tag; \"weld\", the band may touch that tag's boundary but takes none of its faces. Either way the collapses' link condition is as above."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*",
     "type": "list",
-    "doc": "Two tag names."
+    "doc": "Two tag names, then optionally the contact type, \"through\" or \"weld\"."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*/*",
     "type": "string",
-    "doc": "A tag name."
+    "doc": "A tag name, or the contact type."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_smooth",
@@ -236,6 +243,42 @@
     "type": "bool",
     "default": true,
     "doc": "With EXPERIMENTAL_t_ops_loop, 3D (12-09): the loop's one swap pass (TetWild's rules: the worst AMIPS of the new cells strictly below the old cells') flips front edges too, as main's one swap step flips the offset surface. A front edge (a, b) has exactly two tracked faces around it, (a, b, c) and (a, b, d), both on the front and on no other tracked set, the cells on its inside all of the band (none of the input region), the cells on each side all of one label and tag set. It is flipped to (c, d) by the engine's surface swap (3-2, 4-4 or 5-6; a ring of more than 5 cells is not flipped), each new cell taking the side of a ring vertex it contains, when the pass's rule passes, no new cell is inverted, and S stays full. No distance test: a flip moves no vertex, and the front is judged by its vertices for now (Uday 12-09). No band term. false: the pass flips no front edge. Default true (12-09): main's 3D optimization flips the offset surface, and the loop does as main."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_no_march",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_loop and EXPERIMENTAL_t_ops_vertex_take, 2D and 3D (3D not run yet; Uday 12-10: \"skip the construction step completely, now O should start as a surface/front solely on the boundary of the input complex, it should advance exactly how front advances in the loop\"; offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, revision 16:50): the construction makes the simplicial embedding and no march (and no repulsion pass). O starts empty, the front is the input complex's boundary, and the loop's takes grow O from round 1. O and the selection are welded (Uday 12-10): every output tag gets a weld pair with its entry's selection in EXPERIMENTAL_t_ops_allow_contact unless the config pairs them itself. false: the march builds O one cell thick, as before."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_sigma_layer",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_no_march, 2D and 3D (3D not run yet; Uday 12-10; offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, revisions 17:41 and 18:55, flevel_schematic.png): Sigma is the cells of the tags the band has no contact entry with, and the tracked edges of those tags. Each vertex carries a number f, linear on each edge. The loop's repair also makes Sigma simplicially embedded, sets f to 1 on the vertices of Sigma and to 0 on the vertices that embedding made, then splits every edge with f > 1/2 at one end and f < 1/2 at the other where f = 1/2 (at the first repair: each edge from Sigma at its midpoint), except an edge whose end with f > 1/2 is in S: there S already crosses Sigma, and that crossing moves with the front. An edge split's new vertex takes f at its point of the edge; a collapse's surviving vertex keeps its own. The cells with f <= 1/2 reach wherever there is room between parts of Sigma (a gap one edge wide included), so the band can pass. The take keeps O in f <= 1/2 (a new refusal, to be agreed): with s off Sigma, a far end that would add a point with f > 1/2 to S is refused (x joining unsplit with 1/2 < f(x) < 1, or a split point with f > 1/2); x on Sigma (f = 1) is judged as under EXPERIMENTAL_t_ops_vertex_take. MEASURED (2D, 12-10, FINDINGS_12-10.md): the refusal is the part that acts (without it, scene 1.2 and the gap of width 0.05 fail as without f); its cost is that the band can stop up to about half an input edge short of the level set next to Sigma, less on a finer input. false: Sigma is not split."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_repair_each_pass",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_vertex_take, 2D and 3D (3D not run yet; Uday 12-10; DESIGN.md revision 17:41): the take sub-loop repairs before its first pass and after every pass that advanced, and ends when a pass right after a repair advances nothing. false: it repeats passes until one changes nothing, then repairs once."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_vertex_take",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_loop, 2D and 3D (12-10, offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md): step (3)'s passes take per front vertex instead of per edge. Each pass makes the releases as before, then, serially and each on the mesh as the ones before left it, every front vertex s more than tol inside the level set takes all or part of its faces off S (s's outside star K) in one decision, made before any split. s takes nothing unless its link meets S in one arc (the arc through S's faces at s, between s's two front neighbours) and nowhere else: no other vertex of its link on S, and no other edge of its link in S. Each edge (s, x) of K is typed by its root, the first point where the sphere trace from s reaches the level set (|d - delta| <= tol): x within tol of the level set joins unsplit, and so does x when the trace leaves the edge with d(x) < delta; else the edge is split at the root (none found: x is refused). A far end x that joins is refused if it lies on the domain wall, or if s is off every tracked set the band may not touch (every tag but those EXPERIMENTAL_t_ops_allow_contact pairs with an output tag of the band) and x lies on one. A face of K that carries a tag with a \"weld\" contact is refused. A far end x that joins unsplit joins with its front fan, every face of x off S' whose edge opposite x is in S', so that S stays full; S' is S as it stands when x joins: S, all of K that can be taken, and the fans of the far ends accepted before x in the walk's order (from the first front neighbour, then from the second), the order in which the fans are added. x may join only if its link meets S' in one arc and nowhere else, no face of its fan lies in a \"weld\" region, and no tracked set the band may not touch lies inside x's arc (x off them; s and its edges, judged at s, left out) or, for x on one (where it crosses the front at s), on x's arc but at s; otherwise x is refused. From each of s's two front neighbours the faces of K are taken in order while both their far ends are kept, up to the first refused one, each far end judged as the walk reaches it. At s on a tracked set the band may not touch, that set must cross the front at s: exactly one of its vertices in s's outside link, a far end or split point other than the front neighbours, the set meeting that link nowhere else, and that vertex's two faces both taken or neither (if the walk reaches only one, the vertex counts as refused). Otherwise, and at s on the domain wall or where s's faces off S do not form one arc, s takes nothing. Only the edges of taken faces are split; the taken faces and the fans join the band, each keeping its tags and gaining the band's output tags. No check follows the take; whether s's link then meets S in one arc, and each joined far end's too with S full there, is counted (log only). Passes repeat until one makes no release and no take; then, if S is not simplicially embedded (not expected: a case the rules miss), the repair of step (1) runs, logged with S's fullness before and after and the first 20 edges it splits. Each s that takes nothing is counted by its reason, the first 50 logged. The stop counts the takes and that repair. The converged test reads the takes again on the mesh the round leaves: converged when no front vertex more than tol inside the level set can advance (its take would take a face), none is more than tol past it, and the max AMIPS is below stop_energy. The stuck refinement acts as without the take. 3D (12-10, DESIGN.md \"3D, with the condition at every vertex that joins\"; not measured): the same on s's link, a sphere, cells for faces. s takes nothing unless its cells off S form one disk of its link and S meets its link in their complement and nowhere else. The far ends (the vertices of that disk off its boundary) are typed by their roots as in 2D. The triangles taken are those of the disk whose far ends are all kept and whose cell carries no \"weld\" tag, in the pieces (by shared edges) that share an edge with its boundary, settled on the take made as in 2D. A split point is kept only if the cells taken at its far end cover one arc or all of the link of the edge from s to it, every vertex of that cycle on S' is on that arc, and every edge of it with both ends on S' is in it; a far end that joins unsplit is judged as in 2D, its link meeting S' in one disk and nothing else, in breadth-first order from the boundary, ties by id, a split far end standing for its split point. At s on a tracked set the band may not touch, the set must be a surface at s crossing the front there: its part in the disk one path with only its ends on the boundary, the set meeting the disk nowhere else, and the cells at that path's far ends all taken or none. Then s takes nothing unless its cells in S and those taken form one disk (or all of its link). LOG-ONLY checks as in 2D, and at each split point. A length collapse a -> b with b off the level set is refused if it takes a front vertex nearer the level set than b (on it, or less far off it, on either side) off the front for b: a itself, or a vertex of the cells at (a, b) whose last cells in S are those cells (2D and 3D); such a collapse moves the front away from the level set, and the take then has that face or cell to take again. false: step (3) as described under EXPERIMENTAL_t_ops_loop."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_gap_no_split",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_vertex_take, 2D and 3D (12-10, Uday away; a new split refusal, to be agreed): the take refuses a far end on a tracked set the band may not touch (s off the set) when it would be split, as it does when it would join. The split point would be placed by the level set alone, and the face beside it off S, the one that keeps the band off the set there, has a held vertex that may not join, so no step could reshape it (scene 1.2: AMIPS 35). So the band stops one face short of the set there, as where it meets itself with contact none. The length splits and the stuck refinement split such edges as any other. false: the take splits such an edge at its root."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_keep_cannot_advance",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_vertex_take, 2D and 3D (12-10, Uday away; a refusal of collapses and swaps, to be agreed): the loop's length collapses and swaps (3D: the front flips included) keep every front vertex that cannot advance next to a region so. A front vertex more than tol inside the level set can advance when its take takes a face; the loop has converged when none can. It is next to a region when its take refuses something for a region: s on the domain wall, or on a tracked set the band may not touch that does not cross the front there; a far end on the domain wall, on such a set with s off it, at a weld region, or where the set's crossing is reached from one side; a face (3D: cell) in a weld region. Regions are fixed by construction, so remeshing cannot clear such a stop: what a step opens to the take there is a new vertex or edge between the vertex and the region, or a take a collapse has just undone, which the take makes again, and the loop does not converge. Each of the two steps marks those vertices as it starts, and an operation after which a marked vertex within two edges of a vertex of what it made can advance is rolled back. While a vertex is marked the step runs serially (the check reads beyond the pass lock). A vertex with no refusal from a region is not kept: its stop is the mesh's (keeping those kept screw15_out from converging). The length splits are not covered: refusing a due split can keep the split pass from ending. false: those operations are made, and the next take advances there."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_direct_join",
@@ -642,6 +685,12 @@
     "type": "bool",
     "default": false,
     "doc": "Log only: after construction and every operation pass, warn if the band's contact with a held object (the input, held curves and points, region boundaries, the box) changed topology. Slower; changes no result."
+  },
+  {
+    "pointer": "/DEBUG_take_frames",
+    "type": "bool",
+    "default": false,
+    "doc": "With DEBUG_output and EXPERIMENTAL_t_ops_vertex_take, 2D only (Uday 12-10: frames \"with subframes in the growth step\"): a debug frame after every take that changes the mesh, labelled tops_r<round>_3_take_pass<pass>_s<vertex>_<whole or partial>, between the growth step's per-pass frames. One frame per take: off by default, a real model makes thousands. Changes no result."
   },
   {
     "pointer": "/smoothing_mode",

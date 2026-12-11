@@ -124,8 +124,10 @@ struct Parameters : public wmtk::OptimizerParameters
     /// entry.
     bool t_ops_loop = false;
     /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
-    /// touch under t_ops_loop (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
-    std::vector<std::array<std::string, 2>> t_ops_allow_contact;
+    /// touch under t_ops_loop (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()), each with its
+    /// contact type (12-10), "through" or "weld", which only the vertex take reads
+    /// (EXPERIMENTAL_t_ops_vertex_take); "through" where the entry names none.
+    std::vector<std::array<std::string, 3>> t_ops_allow_contact;
     /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
     /// "free" or "off" (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
     std::string t_ops_smooth = "level_set";
@@ -137,6 +139,31 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_t_ops_direct_join (see the spec, 12-09): 3D, the contact-aware direct check
     /// decides the t = 1 where it can and x enters by relabelling (TopoOffsetTetMesh::t_ops_loop()).
     bool t_ops_direct_join = false;
+    /// EXPERIMENTAL_t_ops_vertex_take (see the spec, 12-10): the growth step's takes are made
+    /// per front vertex, each taking all or part of its star off S in one decision
+    /// (TopoOffsetTriMesh::t_ops_loop(), and in 3D TopoOffsetTetMesh::t_ops_loop();
+    /// offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md).
+    bool t_ops_vertex_take = false;
+    /// EXPERIMENTAL_t_ops_no_march (see the spec, 12-10): no march; O starts empty on the input's
+    /// boundary and the loop's takes grow it (construct_offset(); 3D not run yet, 12-10). It
+    /// adds a weld pair (output tag, selection) to t_ops_allow_contact for every entry.
+    bool t_ops_no_march = false;
+    /// EXPERIMENTAL_t_ops_sigma_layer (see the spec, 12-10): the loop's repair also embeds Σ and
+    /// cuts the edges from Σ at the level f = 1/2, and the take keeps O in f <= 1/2 (needs
+    /// t_ops_no_march; 3D not run yet, 12-10).
+    bool t_ops_sigma_layer = false;
+    /// EXPERIMENTAL_t_ops_repair_each_pass (see the spec, 12-10): the take sub-loop repairs
+    /// before its first pass and after every pass that advanced (needs t_ops_vertex_take; 3D not
+    /// run yet, 12-10).
+    bool t_ops_repair_each_pass = false;
+    /// EXPERIMENTAL_t_ops_gap_no_split (see the spec, 12-10, Uday away; a NEW SPLIT REFUSAL to be
+    /// agreed): with t_ops_vertex_take, the take splits no edge from S to a vertex of a tracked
+    /// set the band may not touch.
+    bool t_ops_gap_no_split = false;
+    /// EXPERIMENTAL_t_ops_keep_cannot_advance (see the spec, 12-10, Uday away; a refusal of
+    /// collapses and swaps, to be agreed): the loop's length collapses and swaps keep every front
+    /// vertex that cannot advance next to a region so.
+    bool t_ops_keep_cannot_advance = false;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -190,6 +217,8 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Log-only: after every operation pass, the held objects' contact topology against the pass
     /// before (TopoOffsetTetMesh / TopoOffsetTriMesh::held_topology_check(); see the spec).
     bool debug_held_topology = false;
+    /// DEBUG_take_frames (see the spec): a debug frame after every vertex take (2D).
+    bool debug_take_frames = false;
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
     /// (TopoOffsetTetMesh::fold_test()) remains.
     bool exit_no_folds = true;
@@ -427,16 +456,57 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_loop = json_params["EXPERIMENTAL_t_ops_loop"];
         t_ops_allow_contact.clear();
         for (const auto& pair : json_params["EXPERIMENTAL_t_ops_allow_contact"]) {
-            if (pair.size() != 2) {
+            if (pair.size() != 2 && pair.size() != 3) {
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two tag names");
+                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two tag names and, "
+                    "optionally, a contact type");
+            }
+            const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "through";
+            if (type != "through" && type != "weld") {
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is neither 'through' "
+                    "nor 'weld'",
+                    type);
             }
             t_ops_allow_contact.push_back(
-                {{pair[0].get<std::string>(), pair[1].get<std::string>()}});
+                {{pair[0].get<std::string>(), pair[1].get<std::string>(), type}});
         }
         t_ops_smooth = json_params["EXPERIMENTAL_t_ops_smooth"];
         t_ops_front_flips = json_params["EXPERIMENTAL_t_ops_front_flips"];
         t_ops_direct_join = json_params["EXPERIMENTAL_t_ops_direct_join"];
+        t_ops_vertex_take = json_params["EXPERIMENTAL_t_ops_vertex_take"];
+        t_ops_no_march = json_params["EXPERIMENTAL_t_ops_no_march"];
+        if (t_ops_no_march && !(t_ops_loop && t_ops_vertex_take)) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_no_march needs EXPERIMENTAL_t_ops_loop and "
+                "EXPERIMENTAL_t_ops_vertex_take: without the march only the takes grow O");
+        }
+        // O and I (the selection, where O starts) are welded (Uday 12-10): every output tag of an
+        // entry gets a weld pair with its selection unless the config pairs them itself. Without
+        // it I's boundary is a no-contact set and no take can start (gap2d, 12-10: nothing grew).
+        if (t_ops_no_march) {
+            for (const Offset& entry : offsets) {
+                for (const std::string& tag : entry.output_tags) {
+                    bool listed = false;
+                    for (const auto& [n1, n2, type] : t_ops_allow_contact) {
+                        listed = listed || (n1 == tag && n2 == entry.selection) ||
+                                 (n2 == tag && n1 == entry.selection);
+                    }
+                    if (!listed) t_ops_allow_contact.push_back({{tag, entry.selection, "weld"}});
+                }
+            }
+        }
+        t_ops_sigma_layer = json_params["EXPERIMENTAL_t_ops_sigma_layer"];
+        if (t_ops_sigma_layer && !t_ops_no_march) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_sigma_layer needs EXPERIMENTAL_t_ops_no_march");
+        }
+        t_ops_repair_each_pass = json_params["EXPERIMENTAL_t_ops_repair_each_pass"];
+        if (t_ops_repair_each_pass && !t_ops_vertex_take) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_repair_each_pass needs EXPERIMENTAL_t_ops_vertex_take");
+        }
+        t_ops_gap_no_split = json_params["EXPERIMENTAL_t_ops_gap_no_split"];
+        t_ops_keep_cannot_advance = json_params["EXPERIMENTAL_t_ops_keep_cannot_advance"];
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];
@@ -523,6 +593,7 @@ struct Parameters : public wmtk::OptimizerParameters
         stuck_refine_force_split = json_params["stuck_refine_force_split"];
         offset_amips_weight = json_params["offset_amips_weight"];
         debug_held_topology = json_params["DEBUG_held_topology"];
+        debug_take_frames = json_params["DEBUG_take_frames"];
         exit_no_folds = json_params["EXPERIMENTAL_exit_no_folds"];
         remesh_pass_after_growth_envelope = json_params["remesh_pass_after_growth_envelope"];
         if (remesh_pass_after_growth_envelope != "front_conv" &&

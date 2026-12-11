@@ -103,6 +103,36 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
     return marching_split_edge_before(t);
 }
 
+bool TopoOffsetTriMesh::t_ops_cannot_advance_kept(const std::vector<size_t>& fids)
+{
+    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): see the loop (t_ops_loop(),
+    // keep_cannot_advance); the length collapses and the swaps. The operation changed the stars
+    // of the vertices of fids alone; the take at s reads the stars of the vertices within two
+    // edges of s (its far ends' links, and whether their vertices are on S), so s is read again
+    // when it lies within two edges of a vertex of fids.
+    if (m_t_ops_cannot_advance.empty() || !m_t_ops_can_advance) return true;
+    std::set<size_t> near;
+    for (const size_t fid : fids) {
+        for (const size_t v : oriented_tri_vids(fid)) near.insert(v);
+    }
+    for (int ring = 0; ring < 2; ++ring) {
+        const std::set<size_t> from = near;
+        for (const size_t v : from) {
+            for (const size_t g : get_one_ring_fids_for_vertex(v)) {
+                for (const size_t u : oriented_tri_vids(g)) near.insert(u);
+            }
+        }
+    }
+    for (const size_t v : near) {
+        if (v < m_t_ops_cannot_advance.size() && m_t_ops_cannot_advance[v] &&
+            m_t_ops_can_advance(v)) {
+            ++m_t_ops_cannot_advance_refused;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
 {
     // load and clear cache
@@ -187,6 +217,18 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     cache.new_v_extra.m_is_on_region = edge_is_region(e_id);
     cache.new_v_extra.m_boundary_labels =
         cache.new_v_extra.m_is_on_region ? held_labels(m_edge_attribute[e_id]) : LabelIds{};
+    // EXPERIMENTAL_t_ops_sigma_layer: f at the new vertex's point of the edge (f is linear on it).
+    // MEASURED with a mark for f >= 1/2 in its place (12-10, the new vertex marked when both ends
+    // were): a point between the layer and Σ read as on the layer, the take put it in S, and S
+    // came closer to Σ by half each time (scene 1.2: 0.037, 0.018, 0.009 from R3 in rounds 2-5).
+    // Without either, the take's split of an edge between two layer vertices made a vertex next to
+    // Σ that the next repair cut again, without end (gap2d: 1695 frames, 1410 faces flat).
+    {
+        const size_t to = cache.split_from == cache.v1_id ? cache.v2_id : cache.v1_id;
+        const double f0 = m_vertex_extra[cache.split_from].m_sigma_f;
+        cache.new_v_extra.m_sigma_f =
+            f0 + cache.split_fraction.to_double() * (m_vertex_extra[to].m_sigma_f - f0);
+    }
 
     // split edge attribute
     cache.split_eattr = edge_snapshot(e_id);

@@ -3,6 +3,7 @@
 #include <wmtk/utils/AMIPS.h>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/RunPass.hpp>
+#include <wmtk/utils/SimplicialEmbedding.hpp>
 
 #include <array>
 #include <atomic>
@@ -233,7 +234,8 @@ void TopoOffsetTetMesh::t_ops_loop()
     // S's fullness, read only, as 2D's: the edges, faces and cells whose corners are all on S but
     // which are not in S, the simplices the next round's repair splits. Measures which stage
     // breaks it.
-    const auto not_full = [&]() {
+    // `list`: those simplices by their vertices, if given (the vertex take's repair log, 12-10).
+    const auto not_full = [&](std::vector<std::vector<size_t>>* list = nullptr) {
         std::vector<char> on(vert_capacity(), 0);
         for (const Tuple& t : get_tets()) {
             if (m_tet_attribute[t.tid(*this)].label == 0) continue;
@@ -243,16 +245,21 @@ void TopoOffsetTetMesh::t_ops_loop()
         for (const Tuple& t : get_tets()) {
             const size_t tid = t.tid(*this);
             const auto vs = oriented_tet_vids(tid);
-            if (m_tet_attribute[tid].label == 0 && on[vs[0]] && on[vs[1]] && on[vs[2]] && on[vs[3]])
+            if (m_tet_attribute[tid].label == 0 && on[vs[0]] && on[vs[1]] && on[vs[2]] &&
+                on[vs[3]]) {
                 ++cells;
+                if (list) list->push_back({vs.begin(), vs.end()});
+            }
         }
         for (const Tuple& f : get_faces()) {
             const auto vs = get_face_vids(f);
             if (!on[vs[0]] || !on[vs[1]] || !on[vs[2]]) continue;
             const std::optional<Tuple> o = f.switch_tetrahedron(*this);
             if (m_tet_attribute[f.tid(*this)].label == 0 &&
-                (!o || m_tet_attribute[o->tid(*this)].label == 0))
+                (!o || m_tet_attribute[o->tid(*this)].label == 0)) {
                 ++faces;
+                if (list) list->push_back({vs.begin(), vs.end()});
+            }
         }
         for (const Tuple& e : get_edges()) {
             const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -261,7 +268,10 @@ void TopoOffsetTetMesh::t_ops_loop()
             for (const size_t t : get_incident_tids_for_edge(a, b)) {
                 in_S = in_S || m_tet_attribute[t].label != 0;
             }
-            if (!in_S) ++edges;
+            if (!in_S) {
+                ++edges;
+                if (list) list->push_back({a, b});
+            }
         }
         return fmt::format("S not full: {} edges, {} faces, {} cells", edges, faces, cells);
     };
@@ -335,8 +345,10 @@ void TopoOffsetTetMesh::t_ops_loop()
 
     // EXPERIMENTAL_t_ops_allow_contact, as 2D's. The tags a vertex lies on the boundary of: per
     // face at it with two cells, the tags the cells differ in.
-    std::set<std::array<int64_t, 2>> allowed_contact;
-    for (const auto& [n1, n2] : m_offset_params.t_ops_allow_contact) {
+    // weld_contact (12-10): the pairs of contact type "weld", which only the vertex take reads
+    // (weld_tags below), as 2D's; the link condition reads every pair alike, whatever its type.
+    std::set<std::array<int64_t, 2>> allowed_contact, weld_contact;
+    for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
         const auto i1 = m_tag_name_to_id.find(n1), i2 = m_tag_name_to_id.find(n2);
         if (i1 == m_tag_name_to_id.end() || i2 == m_tag_name_to_id.end()) {
             log_and_throw_error(
@@ -344,8 +356,10 @@ void TopoOffsetTetMesh::t_ops_loop()
                 n1,
                 n2);
         }
-        allowed_contact.insert(
-            {{std::min(i1->second, i2->second), std::max(i1->second, i2->second)}});
+        const std::array<int64_t, 2> pair = {
+            {std::min(i1->second, i2->second), std::max(i1->second, i2->second)}};
+        allowed_contact.insert(pair);
+        if (type == "weld") weld_contact.insert(pair);
     }
     const auto boundary_tags_at = [&](const size_t x) {
         std::set<int64_t> out;
@@ -630,6 +644,1115 @@ void TopoOffsetTetMesh::t_ops_loop()
     std::atomic<size_t> flip_logged{0}; // disagreement lines of the direct flip check, capped
     std::atomic<size_t> hint_logged{0}; // lines for x the direct check allows but H_int refuses
     std::atomic<size_t> rule_logged{0}; // lines for x on T where Rule B and per corner differ
+    // EXPERIMENTAL_t_ops_vertex_take (12-10, step 3's take_pass()), as 2D's: why a far end of a
+    // take is refused (kNoRoot to kWNotOneDisk), and how a take at s ends (kWhole to kBlocked).
+    // 3D's own: kWNotOneDisk, a split point refused (DESIGN.md "3D, with the condition at every
+    // vertex that joins", 3.; 2D's split points need no rule), and kNotDisk, row s's clause 1
+    // failing on the take made (5.; 2D's walk meets it by construction). Counted per pass and
+    // per round (TakeCounts); a take that takes nothing is logged, capped.
+    enum TakeWhy {
+        kKept,
+        kNoRoot,
+        kWall,
+        kOnSigma,
+        kXNotOneDisk,
+        kXWeld,
+        kXOnT,
+        kSigmaOneSide,
+        kWNotOneDisk,
+        kPastLayer,
+        kWhole,
+        kPartial,
+        kWallAtS,
+        kNotOneDisk,
+        kOffD,
+        kSigmaAtS,
+        kNotDisk,
+        kBlocked,
+        kTakeWhyCount
+    };
+    const std::array<const char*, kTakeWhyCount> take_why_name = {
+        {"kept",
+         "no root on the edge",
+         "on the domain wall",
+         "on a tracked set the band may not touch, s off it",
+         "x's link meets S' off one disk",
+         "a cell x would join in a weld region",
+         "a tracked set the band may not touch on x's disk",
+         "sigma, some of its cells taken and some not",
+         "the split point's link meets S' off one disk",
+         "past the layer of Σ (f > 1/2), s off Σ",
+         "whole",
+         "partial",
+         "s on the domain wall",
+         "s's cells off S not one disk",
+         "S meets s's link off D_s",
+         "s on a tracked set the band may not touch, which does not cross the front there",
+         "D_s with the cells taken not one disk",
+         "every cell blocked"}};
+    struct TakeCounts
+    {
+        std::array<size_t, kTakeWhyCount> n{}; // far ends refused, and takes ended, by why
+        size_t splits = 0, cells = 0, row_s = 0, root_differs = 0;
+        size_t off_d_vertices = 0; // kOffD: the far ends on S, summed
+        size_t off_d_edges = 0; // the edges of L' off D_s in S
+        size_t off_d_triangles = 0; // and the triangles of L' in S
+        size_t fan_cells = 0; // cells taken with a far end that joined, its front fan
+        size_t after_not_one_disk = 0; // LOG-ONLY: s's link not one disk of S after a take
+        size_t after_x_not_full = 0; // LOG-ONLY: a joined far end not one disk of S, or not full
+        size_t after_w_not_full = 0; // LOG-ONLY: the same at a split point
+        size_t resettled = 0; // walks made again with ref the take the last walk made
+        size_t after_x_inside = 0; // LOG-ONLY: a joined far end inside S after the take (valid)
+        size_t fan_skipped = 0; // LOG-ONLY: fan cells whose face opposite x is off S at the commit
+        void add(const TakeCounts& o)
+        {
+            for (size_t i = 0; i < n.size(); ++i) n[i] += o.n[i];
+            splits += o.splits;
+            cells += o.cells;
+            row_s += o.row_s;
+            root_differs += o.root_differs;
+            off_d_vertices += o.off_d_vertices;
+            off_d_edges += o.off_d_edges;
+            off_d_triangles += o.off_d_triangles;
+            fan_cells += o.fan_cells;
+            after_not_one_disk += o.after_not_one_disk;
+            after_x_not_full += o.after_x_not_full;
+            after_w_not_full += o.after_w_not_full;
+            resettled += o.resettled;
+            after_x_inside += o.after_x_inside;
+            fan_skipped += o.fan_skipped;
+        }
+    };
+    std::atomic<size_t> take_logged{0}; // lines for takes that take nothing, capped
+    // LOG-ONLY (12-10, EXPERIMENTAL_t_ops_vertex_take): where the last converged test found a
+    // front vertex that can advance (positions: the round's consolidate_mesh() renumbers the
+    // vertices), the first 10, and what the next round's first take pass did there.
+    std::vector<Vector3d> can_at_test;
+    // From here to take_plan(): read by step 3 and, under EXPERIMENTAL_t_ops_vertex_take, by
+    // the round's converged test (12-10) and under EXPERIMENTAL_t_ops_keep_cannot_advance by the
+    // remeshing steps (m_t_ops_can_advance below), so before the round loop, as 2D's. They read the
+    // mesh alone.
+    // Whether the face of cell tid opposite its corner v is on the front: the cell across
+    // it is in S.
+    const auto front_opposite = [&](const size_t tid, const size_t v) {
+        for (int j = 0; j < 4; ++j) {
+            const Tuple f = tuple_from_face(tid, j);
+            const auto vs = get_face_vids(f);
+            if (vs[0] == v || vs[1] == v || vs[2] == v) continue;
+            const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+            return o.has_value() && m_tet_attribute[o->tid(*this)].label != 0;
+        }
+        return false;
+    };
+    // Whether faces form a disk: connected through their edges, V - E + F = 1. In x's
+    // link, a sphere, a connected proper subcomplex with chi 1 is contractible.
+    const auto is_disk = [](const std::vector<std::array<size_t, 3>>& U) {
+        if (U.empty()) return true;
+        std::set<size_t> V;
+        std::map<std::array<size_t, 2>, size_t> E; // edge -> a face of U at it
+        std::vector<size_t> root(U.size());
+        for (size_t i = 0; i < U.size(); ++i) root[i] = i;
+        const std::function<size_t(size_t)> find = [&](const size_t i) {
+            return root[i] == i ? i : (root[i] = find(root[i]));
+        };
+        for (size_t i = 0; i < U.size(); ++i) {
+            const auto& f = U[i];
+            V.insert(f.begin(), f.end());
+            for (const auto& e :
+                 {std::array<size_t, 2>{{f[0], f[1]}},
+                  std::array<size_t, 2>{{f[0], f[2]}},
+                  std::array<size_t, 2>{{f[1], f[2]}}}) {
+                const auto [it, fresh] = E.emplace(e, i);
+                if (!fresh) root[find(i)] = find(it->second);
+            }
+        }
+        size_t pieces = 0;
+        for (size_t i = 0; i < U.size(); ++i) pieces += find(i) == i;
+        return pieces == 1 && long(V.size()) - long(E.size()) + long(U.size()) == 1;
+    };
+    // The tags EXPERIMENTAL_t_ops_allow_contact pairs (of `pairs`) with an output tag of the
+    // band, as 2D's.
+    const auto paired_with_band = [&](const std::set<std::array<int64_t, 2>>& pairs) {
+        CellTag g;
+        for (const auto& pr : pairs) {
+            if (out_ids.count(pr[0])) g.insert(pr[1]);
+            if (out_ids.count(pr[1])) g.insert(pr[0]);
+        }
+        return g;
+    };
+    // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch.
+    const CellTag contact_tags = paired_with_band(allowed_contact);
+    // The tags of contact type "weld" with an output tag of the band (12-10): the vertex
+    // take takes no cell of theirs (DESIGN.md "Regions and tracked sets"), as 2D's.
+    CellTag weld_tags = paired_with_band(weld_contact);
+    // EXPERIMENTAL_t_ops_no_march (12-10, Uday: "a region with contact none never has its cells
+    // taken"): the cells of a tag the band has no contact entry with are refused as a weld
+    // region's are; the band then touches such a region only where the crossing it starts with
+    // moves (Rule B). As 2D's, which says what measured it.
+    if (m_offset_params.t_ops_no_march) {
+        for (const auto& [name, id] : m_tag_name_to_id) {
+            if (id != 0 && !out_ids.count(id) && !contact_tags.count(id)) weld_tags.insert(id);
+        }
+    }
+    // A face on a tracked set other than the front, T (flip_direct()'s Rule B, the vertex
+    // take's Sigma): its two cells' tags differ in more than the band's output tags and
+    // ambient, or it carries tags of its own; strict: T only the tracked sets the band may not
+    // touch (12-09). The face of cell tid with local index j.
+    const auto rest_tags = [&](const size_t t, const bool strict) {
+        CellTag g = m_tet_attribute[t].tag;
+        for (const int64_t id : out_ids) g.erase(id);
+        if (strict) {
+            for (const int64_t id : contact_tags) g.erase(id);
+        }
+        g.erase(0);
+        return g;
+    };
+    const auto face_on_T = [&](const size_t tid, const int j, const bool strict) {
+        const Tuple f = tuple_from_face(tid, j);
+        const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+        if (!o) return false; // the domain wall
+        CellTag own = face_own_tags_held(f.fid(*this));
+        if (strict) {
+            for (const int64_t id : contact_tags) own.erase(id);
+            // EXPERIMENT kca10 (12-10, Uday "yes try"), the vertex take only: a face on the
+            // boundary of a region the band may touch (its two cells differ in a contact tag)
+            // is no T by tags of its own: contact with the region is contact with what is
+            // tracked on its boundary. loop_ds_contact: 13 faces between ambient and tag_1
+            // carry the sheet group EnvelopeSurface (the outer surface of tag_0 u tag_1); its
+            // 6-8 front vertices short of the level set were all refused there.
+            if (m_offset_params.t_ops_vertex_take) {
+                const CellTag& g1 = m_tet_attribute[tid].tag;
+                const CellTag& g2 = m_tet_attribute[o->tid(*this)].tag;
+                for (const int64_t id : contact_tags) {
+                    if (g1.count(id) != g2.count(id)) own.clear();
+                }
+            }
+        }
+        return rest_tags(tid, strict) != rest_tags(o->tid(*this), strict) || !own.empty();
+    };
+    // lk_T(v): the edges (p, q) of v's link whose face (v, p, q) is on T; a cycle
+    // iff T is a surface with v inside it.
+    const auto lkT = [&](const size_t v, const bool strict) {
+        std::set<std::array<size_t, 2>> E;
+        for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
+            for (int j = 0; j < 4; ++j) {
+                auto vs = get_face_vids(tuple_from_face(tid, j));
+                if (vs[0] != v && vs[1] != v && vs[2] != v) continue;
+                if (!face_on_T(tid, j, strict)) continue;
+                std::array<size_t, 2> e{};
+                size_t k = 0;
+                for (const size_t u : vs) {
+                    if (u != v) e[k++] = u;
+                }
+                std::sort(e.begin(), e.end());
+                E.insert(e);
+            }
+        }
+        return E;
+    };
+    // Whether edges form one path (cycle = false) or one cycle (cycle = true).
+    const auto one_piece = [](const std::set<std::array<size_t, 2>>& E, const bool cycle) {
+        if (E.empty()) return false;
+        std::map<size_t, std::vector<size_t>> adj;
+        for (const auto& e : E) {
+            adj[e[0]].push_back(e[1]);
+            adj[e[1]].push_back(e[0]);
+        }
+        size_t ends = 0;
+        for (const auto& [v, n] : adj) {
+            if (n.size() > 2) return false;
+            ends += n.size() == 1;
+        }
+        if (cycle ? ends != 0 : ends != 2) return false;
+        std::set<size_t> seen{adj.begin()->first};
+        std::vector<size_t> todo{adj.begin()->first};
+        while (!todo.empty()) {
+            const size_t v = todo.back();
+            todo.pop_back();
+            for (const size_t u : adj[v]) {
+                if (seen.insert(u).second) todo.push_back(u);
+            }
+        }
+        return seen.size() == adj.size();
+    };
+    // trace_root(): the sphere trace from u towards x, see trace_t() in step 3 (hoisted for
+    // the vertex take, 12-10, as 2D's).
+    const auto trace_root = [&](const size_t u, const size_t x) {
+        Vector3d p;
+        size_t steps = 0;
+        Rational fraction;
+        if (!sphere_trace_on_edge(
+                [&](const Vector3d& q) { return bx->distance(q); },
+                delta,
+                P(u),
+                P(x),
+                p,
+                steps,
+                fraction))
+            return 0.;
+        const double t = (p - P(u)).norm() / (P(x) - P(u)).norm();
+        return t > 0. && t < 1. ? t : 0.;
+    };
+    // ---- EXPERIMENTAL_t_ops_vertex_take, 3D (12-10): 2D's vertex take (TOpsLoop2d.cpp, which
+    // says what each part is for and the measurements behind it) on s's link, a sphere: the
+    // rule of offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, section "3D, with
+    // the condition at every vertex that joins" (its parts cited as 1. to 7.), with
+    // "Revision 12-10 night, 03:05" (verdicts settled on the take made; a split far end
+    // standing for its split point). Argued on paper, not proven; NOT MEASURED in 3D. The
+    // terms are the design's: Lk(s), a triangle per cell of s (the cell's face opposite s);
+    // D_s, its triangles whose cell is in S; L', the others, whose cells are K; dL', the
+    // cycle where the two meet (s's front neighbours); the far ends, L''s vertices off dL';
+    // T, DESIGN.md's Sigma (the tracked sets the band may not touch). Everything is read
+    // before any split.
+    //
+    // The vertices of cell tid but v, sorted: v's link triangle in tid.
+    const auto opposite = [&](const size_t tid, const size_t v) {
+        std::array<size_t, 3> f{};
+        size_t k = 0;
+        for (const size_t u : oriented_tet_vids(tid)) {
+            if (u != v) f[k++] = u;
+        }
+        std::sort(f.begin(), f.end());
+        return f;
+    };
+    const auto edges_of = [](const std::array<size_t, 3>& f) {
+        return std::array<std::array<size_t, 2>, 3>{
+            {{{f[0], f[1]}}, {{f[0], f[2]}}, {{f[1], f[2]}}}};
+    };
+    // The cell across the face of cell tid opposite its corner v (none: the domain wall).
+    const auto across = [&](const size_t tid, const size_t v) {
+        std::optional<size_t> o;
+        for (int j = 0; j < 4; ++j) {
+            const Tuple f = tuple_from_face(tid, j);
+            const auto vs = get_face_vids(f);
+            if (vs[0] == v || vs[1] == v || vs[2] == v) continue;
+            const std::optional<Tuple> c = f.switch_tetrahedron(*this);
+            if (c) o = c->tid(*this);
+            break;
+        }
+        return o;
+    };
+    // A cell with every vertex of q, if any.
+    const auto cell_with = [&](const std::vector<size_t>& q) {
+        std::optional<size_t> o;
+        for (const size_t t : get_one_ring_tids_for_vertex(q[0])) {
+            if (has_all(oriented_tet_vids(t), q)) {
+                o = t;
+                break;
+            }
+        }
+        return o;
+    };
+    // Whether the simplex q (one to three vertices) lies on T, strict (face_on_T()): a face of
+    // T has every vertex of q, or, q a vertex, it has a tagged edge (as flip_direct()'s Rule B
+    // reads a vertex of L).
+    const auto on_T = [&](const std::vector<size_t>& q) {
+        if (q.size() == 1 && m_track_feature_edges && vertex_has_tagged_edge(q[0])) return true;
+        const std::vector<size_t> tids = q.size() == 1 ? get_one_ring_tids_for_vertex(q[0])
+                                                       : get_incident_tids_for_edge(q[0], q[1]);
+        for (const size_t t : tids) {
+            for (int j = 0; j < 4; ++j) {
+                const auto vs = get_face_vids(tuple_from_face(t, j));
+                bool all = true;
+                for (const size_t u : q) {
+                    all = all && (vs[0] == u || vs[1] == u || vs[2] == u);
+                }
+                if (all && face_on_T(t, j, true)) return true;
+            }
+        }
+        return false;
+    };
+    // s's link split by S: D (D_s), the triangles whose cell is in S, with its vertices DV and
+    // edges DE; L (L'), the others, with their cells L_tid (K). one_disk: L is one disk
+    // (is_disk(); on a sphere then so is D, its complement), neither empty, 2D's "s's faces
+    // off S one arc". off, the rule at s (1.): S's simplices on Lk(s) off D, by kind: far ends
+    // on S, edges of L off D in S, triangles of L in S (the face opposite s on the front, a
+    // cell of K closed off by S; 2D's arc has no such simplex); all 0: Lk(s) meets S in D and
+    // nothing else. An edge of L' between two vertices of dL' (the design's own example) is
+    // in S whenever it exists, S being full, and is counted with the edges.
+    struct SLink
+    {
+        std::vector<std::array<size_t, 3>> D, L;
+        std::vector<size_t> L_tid;
+        std::set<size_t> DV;
+        std::set<std::array<size_t, 2>> DE;
+        bool one_disk = false;
+        std::array<size_t, 3> off{};
+    };
+    const auto s_link = [&](const size_t s) {
+        SLink k;
+        for (const size_t tid : get_one_ring_tids_for_vertex(s)) {
+            const auto f = opposite(tid, s);
+            if (m_tet_attribute[tid].label != 0) {
+                k.D.push_back(f);
+                k.DV.insert(f.begin(), f.end());
+                for (const auto& e : edges_of(f)) k.DE.insert(e);
+            } else {
+                k.L.push_back(f);
+                k.L_tid.push_back(tid);
+            }
+        }
+        k.one_disk = !k.D.empty() && !k.L.empty() && is_disk(k.L);
+        if (!k.one_disk) return k;
+        std::set<size_t> far;
+        std::set<std::array<size_t, 2>> LE;
+        for (size_t i = 0; i < k.L.size(); ++i) {
+            for (const size_t v : k.L[i]) {
+                if (!k.DV.count(v)) far.insert(v);
+            }
+            for (const auto& e : edges_of(k.L[i])) {
+                if (!k.DE.count(e)) LE.insert(e);
+            }
+            k.off[2] += front_opposite(k.L_tid[i], s);
+        }
+        for (const size_t x : far) k.off[0] += onS(x);
+        for (const auto& e : LE) {
+            for (const size_t t : get_incident_tids_for_edge(e[0], e[1])) {
+                if (m_tet_attribute[t].label != 0) {
+                    ++k.off[1];
+                    break;
+                }
+            }
+        }
+        return k;
+    };
+    // The part of x's link on a complex S' given by its cells (in()), x off the domain wall so
+    // that Lk(x) is a sphere (6.): a triangle of Lk(x) is on S' where one of its two cells is
+    // (x's, or the one across), an edge or a vertex where a cell of S' has it. tri: the
+    // triangles on S'; tid: their cells with x. one_disk: S' meets Lk(x) in one disk and
+    // nothing else: every vertex and edge on S' lies in a triangle on S' (loose: those that do
+    // not), and those triangles are one disk (is_disk(): connected through edges with chi 1,
+    // which on a sphere is a disk, with no vertex where two of its fans touch: such a vertex
+    // costs chi 1).
+    // The take's reading (split(), s; take_plan() below): a split far end y stands for its
+    // split point w, the edge (s, y) being split at w before any cell is taken. The split
+    // replaces the edge (s, y) of Lk(x) (x a neighbour of y in Lk(s)) by s - w - y, and y
+    // never joins. So of the simplices of Lk(x) with y and without s, only those that lie in
+    // one cell with s and x (y itself; (y, c) with (s, x, y, c) a cell) are read, as their
+    // images w and (w, c), from the cells of S' with y (the cells taken, all with s); every
+    // other simplex with y and without s is off S'. 2D's v_in() and e_in(), one dimension up.
+    // The part on S' so read is the part after the split, y in w's place (checked simplex by
+    // simplex, 12-10; not proven). Elsewhere split() is false everywhere.
+    struct LinkOn
+    {
+        std::vector<std::array<size_t, 3>> tri;
+        std::vector<size_t> tid;
+        size_t loose = 0;
+        bool one_disk = false;
+    };
+    const auto link_on = [&](const size_t x,
+                             const std::function<bool(size_t)>& in,
+                             const size_t s,
+                             const std::function<bool(size_t)>& split) {
+        LinkOn lo;
+        const auto split_not_s = [&](const std::vector<size_t>& q) {
+            bool sp = false;
+            for (const size_t u : q) {
+                if (u == s) return false;
+                sp = sp || split(u);
+            }
+            return sp;
+        };
+        std::set<size_t> V, TV;
+        std::set<std::array<size_t, 2>> E, TE;
+        for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+            const auto f = opposite(tid, x);
+            V.insert(f.begin(), f.end());
+            for (const auto& e : edges_of(f)) E.insert(e);
+            if (split_not_s({f[0], f[1], f[2]})) continue;
+            const std::optional<size_t> o = across(tid, x);
+            if (!in(tid) && !(o && in(*o))) continue;
+            lo.tri.push_back(f);
+            lo.tid.push_back(tid);
+            TV.insert(f.begin(), f.end());
+            for (const auto& e : edges_of(f)) TE.insert(e);
+        }
+        for (const size_t y : V) {
+            if (TV.count(y)) continue;
+            if (split_not_s({y}) && !cell_with({s, x, y})) continue;
+            for (const size_t t : get_one_ring_tids_for_vertex(y)) {
+                if (in(t)) {
+                    ++lo.loose;
+                    break;
+                }
+            }
+        }
+        for (const auto& e : E) {
+            if (TE.count(e)) continue;
+            if (split_not_s({e[0], e[1]}) && !cell_with({s, x, e[0], e[1]})) continue;
+            for (const size_t t : get_incident_tids_for_edge(e[0], e[1])) {
+                if (in(t)) {
+                    ++lo.loose;
+                    break;
+                }
+            }
+        }
+        lo.one_disk = lo.loose == 0 && !lo.tri.empty() && is_disk(lo.tri);
+        return lo;
+    };
+    // The decision at s, read from the mesh alone, as 2D's TakePlan. k: s's link. far: the far
+    // ends, breadth first over L''s edges from dL', ties by id (4.: the order the far ends are
+    // judged in and their fans added in); at: a far end's place in far. Per far end: kind (0
+    // joins unsplit, its root at t >= 1; 1 split at t; 2 no root found) and why (kKept or what
+    // refuses it). Per triangle of k.L: weld, taken. fan: the front fans' cells (their far
+    // end, the cell's corners), in the order their far ends were accepted. sig: the edges of
+    // sigma (s on T), sigma: the places of its far ends. s_why: why s takes nothing.
+    struct TakePlan
+    {
+        SLink k;
+        std::vector<size_t> far;
+        std::map<size_t, size_t> at;
+        std::vector<int> kind, why;
+        std::vector<double> t;
+        std::vector<char> weld, taken;
+        std::vector<std::pair<size_t, std::array<size_t, 4>>> fan;
+        std::set<std::array<size_t, 2>> sig;
+        std::vector<size_t> sigma;
+        int s_why = kKept;
+        TakeCounts c;
+    };
+    const auto take_plan = [&](const size_t s) {
+        TakePlan p;
+        // s on the domain wall takes nothing (Uday 12-10), as 2D's: its link is no sphere.
+        if (frozen(s)) {
+            p.s_why = kWallAtS;
+            return p;
+        }
+        // The rule at s (1.): Lk(s) meets S in one disk D_s and nothing else (s_link()). Then
+        // the cells taken meet S in the cone from s over their part of dL', and the gluing
+        // argument of 2D's take rule holds one dimension up (a ball glued along a disk).
+        p.k = s_link(s);
+        if (!p.k.one_disk) {
+            p.s_why = kNotOneDisk;
+            return p;
+        }
+        if (p.k.off[0] + p.k.off[1] + p.k.off[2] > 0) {
+            p.s_why = kOffD;
+            p.c.off_d_vertices = p.k.off[0];
+            p.c.off_d_edges = p.k.off[1];
+            p.c.off_d_triangles = p.k.off[2];
+            return p;
+        }
+        const std::vector<std::array<size_t, 3>>& L = p.k.L;
+        const size_t n = L.size();
+        // The order (4.): breadth first over L''s edges from dL' (level 0), ties by id.
+        std::map<size_t, std::set<size_t>> adj;
+        std::set<std::array<size_t, 2>> LE; // L''s edges
+        for (const auto& f : L) {
+            for (const auto& e : edges_of(f)) {
+                adj[e[0]].insert(e[1]);
+                adj[e[1]].insert(e[0]);
+                LE.insert(e);
+            }
+        }
+        std::map<size_t, int> level;
+        std::vector<size_t> queue;
+        for (const auto& [v, nb] : adj) {
+            if (!p.k.DV.count(v)) continue;
+            level[v] = 0;
+            queue.push_back(v);
+        }
+        for (size_t i = 0; i < queue.size(); ++i) {
+            const int next = level.at(queue[i]) + 1;
+            for (const size_t u : adj[queue[i]]) {
+                if (level.emplace(u, next).second) queue.push_back(u);
+            }
+        }
+        std::vector<std::pair<int, size_t>> by_level;
+        for (const auto& [v, l] : level) {
+            if (l > 0) by_level.push_back({l, v});
+        }
+        std::sort(by_level.begin(), by_level.end());
+        for (const auto& lv : by_level) {
+            p.at[lv.second] = p.far.size();
+            p.far.push_back(lv.second);
+        }
+        const size_t m = p.far.size();
+        p.kind.assign(m, 0);
+        p.why.assign(m, kKept);
+        p.t.assign(m, 0.);
+        p.weld.assign(n, 0);
+        p.taken.assign(n, 0);
+        // The roots ("Roots, not inside/outside"), as 2D's: x within tol of the level set
+        // joins unsplit; else the trace from s towards x decides: its point on the edge
+        // splits (s, x) there, and where it leaves the edge x joins unsplit, x then inside. x
+        // beyond with no point found is refused.
+        for (size_t j = 0; j < m; ++j) {
+            const size_t x = p.far[j];
+            if (on_level_set(x)) continue;
+            const double t = trace_root(s, x);
+            if (t > 0.) {
+                p.kind[j] = 1;
+                p.t[j] = t;
+            } else if (!(dist(x) < delta)) {
+                p.kind[j] = 2;
+                p.why[j] = kNoRoot;
+            }
+        }
+        // A cell of K that carries a weld tag is refused: its triangle is never taken (7.,
+        // "Regions and tracked sets", weld), as 2D's.
+        for (size_t i = 0; i < n; ++i) {
+            for (const int64_t id : m_tet_attribute[p.k.L_tid[i]].tag) {
+                if (weld_tags.count(id)) p.weld[i] = 1;
+            }
+        }
+        const auto split_v = [&](const size_t y) {
+            const auto it = p.at.find(y);
+            return it != p.at.end() && p.kind[it->second] == 1;
+        };
+        // T at s (7., "Regions and tracked sets", contact none), read strict as the
+        // contact-aware flip check reads it. s on T: T crosses the front at s: lk_T(s) is one
+        // cycle (T a surface at s), and sigma, its edges in L', is one path whose two ends lie
+        // on dL' and whose other vertices are far ends (an edge of sigma on dL' would be T on
+        // the front); T meets L' nowhere else: no other vertex, edge or triangle of L' on T (a
+        // split far end left out, as 2D's: it leaves L' for its split point, which is on T only
+        // if its edge to s is, on sigma); T is a surface at each unsplit far end of sigma (its
+        // lk_T one cycle; 2D's "T a curve at sigma"). Any other T at s (touching the front
+        // without crossing it, a junction of T, a tagged edge) and s takes nothing. s off T: a
+        // far end on T that would join is judged by Rule B at x (judge(), kca9).
+        const bool s_on_T = on_T({s});
+        if (s_on_T) {
+            const std::set<std::array<size_t, 2>> cyc = lkT(s, true);
+            bool ok = one_piece(cyc, true);
+            for (const auto& e : cyc) {
+                if (LE.count(e)) p.sig.insert(e);
+            }
+            ok = ok && one_piece(p.sig, false);
+            std::map<size_t, int> deg;
+            for (const auto& e : p.sig) {
+                ok = ok && !p.k.DE.count(e);
+                ++deg[e[0]];
+                ++deg[e[1]];
+            }
+            for (const auto& [v, d] : deg) {
+                const auto it = p.at.find(v);
+                ok = ok && (d == 1 ? p.k.DV.count(v) > 0 : it != p.at.end());
+                if (d != 1 && it != p.at.end()) p.sigma.push_back(it->second);
+            }
+            for (const auto& [v, nb] : adj) {
+                if (!split_v(v) && !deg.count(v) && on_T({v})) ok = false;
+            }
+            for (const auto& e : LE) {
+                if (ok && !split_v(e[0]) && !split_v(e[1]) && !p.sig.count(e) && on_T({e[0], e[1]}))
+                    ok = false;
+            }
+            for (size_t i = 0; ok && i < n; ++i) {
+                const auto& f = L[i];
+                if (split_v(f[0]) || split_v(f[1]) || split_v(f[2])) continue;
+                if (on_T({f[0], f[1], f[2]})) ok = false;
+            }
+            for (const size_t j : p.sigma) {
+                if (ok && p.kind[j] != 1 && !one_piece(lkT(p.far[j], true), true)) ok = false;
+            }
+            if (!ok) {
+                p.s_why = kSigmaAtS;
+                return p;
+            }
+        }
+        // A far end that would join is refused on the domain wall (Uday 12-10), as 2D's; on T
+        // with s off it, by Rule B at x in judge() (kca9).
+        // EXPERIMENTAL_t_ops_gap_no_split (12-10), as 2D's (which says what measured it): a far
+        // end on T to be split too, s off T.
+        for (size_t j = 0; j < m; ++j) {
+            if (p.kind[j] == 1 && m_offset_params.t_ops_gap_no_split && !s_on_T &&
+                on_T({p.far[j]})) {
+                p.why[j] = kOnSigma;
+            }
+            // EXPERIMENTAL_t_ops_sigma_layer (12-10; a new refusal to be agreed): O stays in
+            // f <= 1/2, as 2D's, which says what measured it.
+            if (m_offset_params.t_ops_sigma_layer && !s_on_T && p.why[j] == kKept &&
+                p.kind[j] != 2) {
+                const double fs = m_vertex_extra[s].m_sigma_f;
+                const double fx = m_vertex_extra[p.far[j]].m_sigma_f;
+                const bool past =
+                    p.kind[j] == 1 ? fs + p.t[j] * (fx - fs) > 0.5 : fx > 0.5 && fx < 1.;
+                if (past) p.why[j] = kPastLayer;
+            }
+            if (p.kind[j] != 0) continue;
+            if (frozen(p.far[j])) {
+                p.why[j] = kWall;
+            }
+            // A far end on T with s off T that would join is judged by Rule B at x in judge()
+            // below (EXPERIMENT kca9, 12-10), not refused here.
+        }
+        // T, the triangles taken (2., 5.): those of L' whose far ends are all kept and whose
+        // cell is no weld cell, in the pieces (by shared edges) that share an edge with dL'.
+        // ref: the take the far ends are judged against (its cells), as 2D's; settle() walks
+        // again with ref the take the last walk made until the two agree (Revision 12-10
+        // night, 03:05; ref only shrinks, so this ends). Judged against every triangle s could
+        // take, a far end could join with a fan cell across the far face of a cell the walk
+        // then leaves out, glued at x alone (2D's reason). A far end refused leaves ref with
+        // all its triangles, for good, and keeps its reason; the others are judged afresh at
+        // each walk.
+        std::vector<int> why0;
+        std::vector<char> in_ref(n, 0);
+        // ref's cells; the fans accepted so far; ref's vertices.
+        std::set<size_t> ref, acc, refV;
+        const auto kept = [&](const size_t v) {
+            const auto it = p.at.find(v);
+            return it == p.at.end() || p.why[it->second] == kKept;
+        };
+        const auto all_kept = [&](const size_t i) {
+            return kept(L[i][0]) && kept(L[i][1]) && kept(L[i][2]);
+        };
+        // The pieces of the triangles `in` that share an edge with dL'.
+        const auto touching = [&](const std::vector<char>& in) {
+            std::vector<size_t> root(n);
+            for (size_t i = 0; i < n; ++i) root[i] = i;
+            const std::function<size_t(size_t)> find = [&](const size_t i) {
+                return root[i] == i ? i : (root[i] = find(root[i]));
+            };
+            std::map<std::array<size_t, 2>, size_t> first;
+            for (size_t i = 0; i < n; ++i) {
+                if (!in[i]) continue;
+                for (const auto& e : edges_of(L[i])) {
+                    const auto [it, fresh] = first.emplace(e, i);
+                    if (!fresh) root[find(i)] = find(it->second);
+                }
+            }
+            std::vector<char> base(n, 0), out(n, 0);
+            for (size_t i = 0; i < n; ++i) {
+                if (!in[i]) continue;
+                for (const auto& e : edges_of(L[i])) {
+                    if (p.k.DE.count(e)) base[find(i)] = 1;
+                }
+            }
+            for (size_t i = 0; i < n; ++i) out[i] = in[i] && base[find(i)];
+            return out;
+        };
+        // S' (4.): S, ref, and the fans accepted before the far end being judged.
+        const auto in_Sp = [&](const size_t tid) {
+            return m_tet_attribute[tid].label != 0 || ref.count(tid) > 0 || acc.count(tid) > 0;
+        };
+        // A split point w on (s, y) (3.), read before the split: w's link is the double cone
+        // over C_y (the link of the edge (s, y), a cycle of y's neighbours in Lk(s)) with poles
+        // s and y; y never joins. w's cells taken are (s, w, c, c') for the cells (s, y, c, c')
+        // of ref, whose edges (c, c') form A; S' meets w's link after the take in A's cone from
+        // s. w is kept iff S' is full at w and meets w's link in one disk and nothing else: A
+        // is one arc or all of C_y (its cone from s a disk); every vertex of C_y on S' is on A
+        // (else the edge from w to it is left out); every edge of C_y with both ends on S' is
+        // in A (else the face (w, c, c') is: A all of C_y but that edge, a case DESIGN.md's 3.
+        // does not name). A vertex of Lk(s) is on S' iff it is on D_s or on ref (the rule at s;
+        // a fan adds no vertex but its far end, a vertex of ref), so the rule reads ref alone,
+        // before the fans. Unlike 2D (C_y two points, where it always holds) it can fail:
+        // panels (c) and (d) of partial_take_3d_link.png.
+        const auto w_ok = [&](const size_t y) {
+            std::set<std::array<size_t, 2>> C, A;
+            std::set<size_t> AV;
+            for (const size_t t : get_incident_tids_for_edge(s, y)) {
+                std::array<size_t, 2> e{};
+                size_t k = 0;
+                for (const size_t u : oriented_tet_vids(t)) {
+                    if (u != s && u != y) e[k++] = u;
+                }
+                std::sort(e.begin(), e.end());
+                C.insert(e);
+                if (!ref.count(t)) continue;
+                A.insert(e);
+                AV.insert(e.begin(), e.end());
+            }
+            if (A.size() != C.size() && !one_piece(A, false)) return false;
+            const auto on = [&](const size_t c) {
+                return p.k.DV.count(c) > 0 || refV.count(c) > 0;
+            };
+            for (const auto& e : C) {
+                for (const size_t c : e) {
+                    if (on(c) && !AV.count(c)) return false;
+                }
+                if (on(e[0]) && on(e[1]) && !A.count(e)) return false;
+            }
+            return true;
+        };
+        // A simplex q of x's link on T, a simplex with a split far end and without s read as
+        // its image on the split point's side (link_on()): y as (s, y), (y, c) as (s, y, c).
+        const auto on_T_read = [&](std::vector<size_t> q) {
+            if (std::find(q.begin(), q.end(), s) == q.end() &&
+                std::any_of(q.begin(), q.end(), split_v)) {
+                q.push_back(s);
+                if (!cell_with(q)) return false;
+            }
+            return on_T(q);
+        };
+        const std::function<bool(size_t)> split_fn = split_v;
+        // A far end x with its root at t >= 1 (4.) joins with its front fan (its cells off S'
+        // whose face opposite x is on S'), iff Lk(x) meets S' in one disk and nothing else
+        // (link_on(), with the take's reading of split far ends): its fan is then a cone over
+        // the part of that disk not yet in S', glued along it, and S stays full at x. MEASURED
+        // in 2D (vtake2, 12-10, FINDINGS_12-10.md): with the rule at s alone, the repair split
+        // a gap every round and the take grew into it. Refused too, as 2D's: a fan cell in a
+        // weld region; x off T with a simplex of T inside its disk (a triangle, an inner edge
+        // or an inner vertex; s and the simplices with s left out, which the rule at s reads);
+        // x on T where Rule B fails at x (below).
+        const auto judge = [&](const size_t j) {
+            const size_t x = p.far[j];
+            const LinkOn lo = link_on(x, in_Sp, s, split_fn);
+            if (!lo.one_disk) {
+                p.why[j] = kXNotOneDisk;
+                return;
+            }
+            std::vector<size_t> fan;
+            for (const size_t tid : lo.tid) {
+                if (in_Sp(tid)) continue;
+                fan.push_back(tid);
+                for (const int64_t id : m_tet_attribute[tid].tag) {
+                    if (weld_tags.count(id)) p.why[j] = kXWeld;
+                }
+            }
+            if (p.why[j] != kKept) return;
+            std::map<std::array<size_t, 2>, int> ne; // x's disk's edges, their triangles
+            for (const auto& f : lo.tri) {
+                for (const auto& e : edges_of(f)) ++ne[e];
+            }
+            std::set<size_t> rim, verts; // its vertices on its boundary, all its vertices
+            for (const auto& [e, k] : ne) {
+                verts.insert(e.begin(), e.end());
+                if (k == 1) rim.insert(e.begin(), e.end());
+            }
+            // x on T (EXPERIMENT kca9, kca11, kca12, 12-10): HEAD's Rule B at x (flip_direct()'s
+            // rb), read on x's disk in S' (lo.tri) for HEAD's L: lk_T(x) one cycle; a, its part
+            // on the disk, one path of at least one edge; T n disk = a; a's edges inside the
+            // disk, its ends on the disk's rim and its other vertices off it; every vertex of a
+            // inside T. T then crosses the front at x after the take. With s on T, x is on sigma
+            // (the rule at s); 2D's rule for its single sigma vertex says the same on x's arc. In
+            // place of two stricter rules, each measured: s off T, every such far end refused
+            // (ds_0.15: 162 / 139 front vertices short of the level set); x on sigma, T on x's
+            // disk only at s, x's two neighbours on sigma and their edges to s (loop_ds: 2 front
+            // neighbours on T refused their common far end every round, the crossing in x's disk
+            // running on past the other one). Over the 28 3D runs (kca12) Rule B and that second
+            // rule disagree 66 times, every time the old rule refusing.
+            if (on_T({x})) {
+                const std::set<std::array<size_t, 2>> cyc = lkT(x, true);
+                bool ok = one_piece(cyc, true) && cyc.size() >= 3;
+                std::set<std::array<size_t, 2>> aE;
+                std::set<size_t> aV, aEV;
+                for (const auto& e : cyc) {
+                    for (const size_t c : e) {
+                        if (verts.count(c)) aV.insert(c);
+                    }
+                    if (ne.count(e)) aE.insert(e);
+                }
+                for (const auto& e : aE) aEV.insert(e.begin(), e.end());
+                ok = ok && one_piece(aE, false) && aEV == aV;
+                for (const auto& f : lo.tri) {
+                    if (ok && on_T_read({f[0], f[1], f[2]})) ok = false;
+                }
+                for (const auto& [e, k] : ne) {
+                    if (ok && on_T_read({e[0], e[1]}) != (aE.count(e) > 0)) ok = false;
+                }
+                for (const size_t y : verts) {
+                    if (ok && on_T_read({y}) != (aV.count(y) > 0)) ok = false;
+                }
+                std::map<size_t, int> deg;
+                for (const auto& e : aE) {
+                    ++deg[e[0]];
+                    ++deg[e[1]];
+                    if (ne.at(e) != 2) ok = false;
+                }
+                for (const auto& [v, d] : deg) {
+                    if ((d == 1) != (rim.count(v) > 0)) ok = false;
+                }
+                // A split far end of a stands for its split point on (s, v), on T only with s on
+                // T (else on_T_read() left it out of a, above): inside T, (s, v) being an edge of
+                // T where T is a surface (lk_T(s) one cycle, the rule at s). EXPERIMENT kca12
+                // (12-10): kca11 refused it, 1 to 2 far ends per double-sphere case that the rule
+                // for x on sigma it replaced had allowed.
+                for (const size_t v : aV) {
+                    if (ok && (split_v(v) ? !s_on_T : !one_piece(lkT(v, true), true))) ok = false;
+                }
+                if (!ok) {
+                    p.why[j] = s_on_T ? kXOnT : kOnSigma;
+                    return;
+                }
+                for (const size_t tid : fan) {
+                    std::array<size_t, 4> vs = oriented_tet_vids(tid);
+                    std::sort(vs.begin(), vs.end());
+                    acc.insert(tid);
+                    p.fan.push_back({x, vs});
+                }
+                return;
+            }
+            bool hit = false;
+            for (const auto& f : lo.tri) {
+                const bool with_s = f[0] == s || f[1] == s || f[2] == s;
+                if (!with_s && on_T_read({f[0], f[1], f[2]})) hit = true;
+            }
+            for (const auto& [e, k] : ne) {
+                const bool with_s = e[0] == s || e[1] == s;
+                if (!with_s && k == 2 && on_T_read({e[0], e[1]})) hit = true;
+            }
+            for (const size_t y : verts) {
+                if (y != s && !rim.count(y) && on_T_read({y})) hit = true;
+            }
+            if (hit) {
+                p.why[j] = kXOnT;
+                return;
+            }
+            for (const size_t tid : fan) {
+                std::array<size_t, 4> vs = oriented_tet_vids(tid);
+                std::sort(vs.begin(), vs.end());
+                acc.insert(tid);
+                p.fan.push_back({x, vs});
+            }
+        };
+        // The walk: the split points of ref (3.; they read ref alone), then its unsplit far
+        // ends in the order (4.), each judged as the walk reaches it, against S' = S, ref and
+        // the fans accepted before it. The take it makes: the triangles of ref whose far ends
+        // were all kept, in the pieces that share an edge with dL' (2D's walks from a and b,
+        // which stop at the first refused far end).
+        const auto walk = [&]() {
+            ref.clear();
+            refV.clear();
+            for (size_t i = 0; i < n; ++i) {
+                if (!in_ref[i]) continue;
+                ref.insert(p.k.L_tid[i]);
+                refV.insert(L[i].begin(), L[i].end());
+            }
+            acc.clear();
+            p.fan.clear();
+            for (size_t j = 0; j < m; ++j) {
+                if (refV.count(p.far[j])) p.why[j] = why0[j];
+            }
+            for (size_t j = 0; j < m; ++j) {
+                if (p.kind[j] == 1 && p.why[j] == kKept && refV.count(p.far[j]) && !w_ok(p.far[j]))
+                    p.why[j] = kWNotOneDisk;
+            }
+            for (size_t j = 0; j < m; ++j) {
+                if (p.kind[j] == 0 && p.why[j] == kKept && refV.count(p.far[j])) judge(j);
+            }
+            std::vector<char> made(n, 0);
+            for (size_t i = 0; i < n; ++i) made[i] = in_ref[i] && all_kept(i);
+            return touching(made);
+        };
+        const auto settle = [&]() {
+            p.why = why0;
+            std::vector<char> all(n, 0);
+            for (size_t i = 0; i < n; ++i) all[i] = !p.weld[i] && all_kept(i);
+            in_ref = touching(all);
+            for (;;) {
+                const std::vector<char> made = walk();
+                if (made == in_ref) break;
+                in_ref = made;
+                ++p.c.resettled;
+            }
+            p.taken = in_ref;
+        };
+        why0 = p.why;
+        settle();
+        // sigma read per edge (EXPERIMENT kca10, 12-10, Uday "yes try"; in place of 7.'s "all
+        // taken or none", which left loop_ds's last 3 front vertices short of the level set, all
+        // on tag_1's boundary, where HEAD moves the crossing one far end at a time): after the
+        // take, T crosses the front in s's star in one arc. (i) No face of T on the front: the
+        // two triangles of L' at an edge e of sigma are both taken (the face (s, e) in S') or
+        // neither. (ii) The faces (s, e), e in lk_T(s), in S' (D_s's all) form one path of
+        // lk_T(s), or all of it with the take whole (s then off the front). (iii) An edge
+        // (s, y), y on lk_T(s), is on the front (Lk(s)'s triangles at y some in S', some not) iff
+        // y ends that path (its two faces on T differ). 2D's sigma is one vertex, where (i) is
+        // "both or neither". Else, as before: sigma's far ends refused, the take settled again.
+        if (!p.sigma.empty()) {
+            std::map<std::array<size_t, 2>, int> st; // (s, e) in S' 1, off 0, mixed -1, unread 2
+            for (const auto& e : lkT(s, true)) st[e] = p.sig.count(e) ? 2 : 1;
+            std::map<size_t, std::array<bool, 2>> at; // y: a triangle at y in S', one off it
+            for (const auto& f : p.k.D) {
+                for (const size_t y : f) at[y][0] = true;
+            }
+            size_t whole = 0;
+            for (size_t i = 0; i < n; ++i) {
+                whole += p.taken[i];
+                for (const size_t y : L[i]) at[y][p.taken[i] ? 0 : 1] = true;
+                for (const auto& e : edges_of(L[i])) {
+                    if (!p.sig.count(e)) continue;
+                    int& v = st[e];
+                    const int b = p.taken[i] ? 1 : 0;
+                    v = v == 2 ? b : (v == b ? b : -1);
+                }
+            }
+            bool ok = true, all = true;
+            std::map<size_t, std::vector<int>> inc;
+            for (const auto& [e, v] : st) {
+                ok = ok && (v == 0 || v == 1);
+                all = all && v == 1;
+                inc[e[0]].push_back(v);
+                inc[e[1]].push_back(v);
+            }
+            size_t ends = 0;
+            for (const auto& [y, vs] : inc) {
+                const bool end = vs.size() == 2 && vs[0] != vs[1];
+                ends += end;
+                if ((at[y][0] && at[y][1]) != end) ok = false;
+            }
+            if (!(ends == 2 || (ends == 0 && all && whole == n))) ok = false;
+            if (!ok) {
+                for (const size_t j : p.sigma) {
+                    if (why0[j] == kKept) why0[j] = kSigmaOneSide;
+                }
+                settle();
+            }
+        }
+        // Row s, clause 1 (5.): D_s with the triangles taken is one disk, or the take is whole
+        // (all of Lk(s); s then inside S). Then each piece of T meets dL' in one arc, and its
+        // cells are a ball glued to S along the cone from s over that arc. Else s takes nothing
+        // ("cannot advance", agreed 12-10): T meeting dL' in two arcs would glue a handle, or
+        // touching it at a vertex alone a ball along a disk and a point.
+        const size_t k = size_t(std::count(p.taken.begin(), p.taken.end(), char(1)));
+        if (k > 0 && k < n) {
+            std::vector<std::array<size_t, 3>> U = p.k.D;
+            for (size_t i = 0; i < n; ++i) {
+                if (p.taken[i]) U.push_back(L[i]);
+            }
+            if (!is_disk(U)) p.s_why = kNotDisk;
+        }
+        for (size_t i = 0; i < n; ++i) p.c.row_s += !p.weld[i] && all_kept(i) && !p.taken[i];
+        for (size_t j = 0; j < m; ++j) {
+            if (p.why[j] != kKept) ++p.c.n[p.why[j]];
+        }
+        return p;
+    };
+    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10, Uday away; to be agreed), as 2D's (which
+    // says what measured it): the length collapses and the swaps, the front flips included, keep
+    // every front vertex that cannot advance next to a region so; not the length splits. Next to a
+    // region (region_at()): s on the domain wall, or on T where T does not cross the front there;
+    // a far end on the wall, on T with s off it, at a weld region, or a far end of sigma reached
+    // from one side; a cell in a weld region.
+    const bool keep_cannot_advance =
+        m_offset_params.t_ops_vertex_take && m_offset_params.t_ops_keep_cannot_advance;
+    const auto front_inside = [&](const size_t x) {
+        bool in = false, out = false;
+        for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+            (m_tet_attribute[tid].label != 0 ? in : out) = true;
+        }
+        return in && out && delta - dist(x) > tol;
+    };
+    const auto advances = [&](const TakePlan& p) {
+        return p.s_why == kKept && std::count(p.taken.begin(), p.taken.end(), char(1)) > 0;
+    };
+    const auto region_at = [&](const TakePlan& p) {
+        if (p.s_why == kWallAtS || p.s_why == kSigmaAtS) return true;
+        for (const int w : p.why) {
+            if (w == kWall || w == kOnSigma || w == kXWeld || w == kXOnT || w == kSigmaOneSide ||
+                w == kPastLayer)
+                return true;
+        }
+        return std::count(p.weld.begin(), p.weld.end(), char(1)) > 0;
+    };
+    // The hooks read beyond the pass lock, as 2D's (which says why and what measured it): while
+    // a vertex is marked the step runs serially.
+    const int threads = NUM_THREADS;
+    const auto mark_cannot_advance = [&]() {
+        m_t_ops_cannot_advance_refused = 0;
+        if (!keep_cannot_advance) return;
+        m_t_ops_cannot_advance.assign(vert_capacity(), 0);
+        for (const Tuple& t : get_vertices()) {
+            const size_t x = t.vid(*this);
+            if (!front_inside(x)) continue;
+            const TakePlan p = take_plan(x);
+            if (!advances(p) && region_at(p)) m_t_ops_cannot_advance[x] = 1;
+        }
+        // none marked: the hooks return at once, and the step keeps its threads
+        if (std::count(m_t_ops_cannot_advance.begin(), m_t_ops_cannot_advance.end(), char(1)) == 0)
+            m_t_ops_cannot_advance.clear();
+        else
+            NUM_THREADS = 0;
+    };
+    const auto unmark_cannot_advance = [&]() {
+        m_t_ops_cannot_advance.clear();
+        NUM_THREADS = threads;
+    };
+    const auto kept_note = [&]() {
+        return keep_cannot_advance
+                   ? fmt::format(
+                         ", {} refused for letting a front vertex next to a region advance",
+                         m_t_ops_cannot_advance_refused.load())
+                   : std::string();
+    };
+    if (keep_cannot_advance) {
+        m_t_ops_can_advance = [&](const size_t x) {
+            return front_inside(x) && advances(take_plan(x));
+        };
+    }
+    // EXPERIMENTAL_t_ops_sigma_layer (12-10), as 2D's, which says why: Σ, the cells of the tags
+    // the band has no contact entry with and the tracked sets the band may not touch
+    // (rest_tags(), on_T(), strict; a vertex with a tagged edge as on_T() reads it, so the
+    // tagged edges with it), made simplicially embedded (the shared embedding), f set to 1 on Σ
+    // and 0 on the vertices the embedding made (VertexExtra::m_sigma_f), then every edge with
+    // f > 1/2 at one end and f < 1/2 at the other split where f = 1/2. The cut skips an edge
+    // whose f > 1/2 end is in S, where S already crosses Σ (Rule B). The cells with no vertex on
+    // Σ are then f <= 1/2. Returns the vertices added.
+    const auto sigma_layer = [&]() {
+        const auto sigma_cell = [&](const size_t tid) { return !rest_tags(tid, true).empty(); };
+        const auto sigma_vertex = [&](const size_t v) {
+            for (const size_t t : get_one_ring_tids_for_vertex(v)) {
+                if (sigma_cell(t)) return true;
+            }
+            return on_T({v});
+        };
+        const auto sigma_edge = [&](const Tuple& e) {
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            for (const size_t t : get_incident_tids_for_edge(a, b)) {
+                if (sigma_cell(t)) return true;
+            }
+            if (m_track_feature_edges && m_feature_edge_attribute[e.eid(*this)].is_tagged()) {
+                return true;
+            }
+            return on_T({a, b});
+        };
+        const auto sigma_face = [&](const Tuple& f) {
+            if (sigma_cell(f.tid(*this))) return true;
+            const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+            if (o && sigma_cell(o->tid(*this))) return true;
+            const auto vs = get_face_vids(f);
+            return on_T({vs[0], vs[1], vs[2]});
+        };
+        const wmtk::utils::TetComplex K{sigma_vertex, sigma_edge, sigma_face, [&](const Tuple& t) {
+                                            return sigma_cell(t.tid(*this));
+                                        }};
+        const size_t before = get_vertices().size();
+        std::vector<char> alive(vert_capacity(), 0);
+        for (const Tuple& v : get_vertices()) alive[v.vid(*this)] = 1;
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        const wmtk::utils::SimplicialEmbeddingStats st =
+            wmtk::utils::simplicial_embedding(*this, K);
+        if (st.refused > 0) log_and_throw_error("sigma_layer: {} splits failed", st.refused);
+        // The vertices the embedding made are off Σ (f = 0), whatever the split hook carried
+        // from the two vertices of Σ they lie between; Σ's own vertices are f = 1.
+        for (const Tuple& v : get_vertices()) {
+            const size_t x = v.vid(*this);
+            if (x >= alive.size() || !alive[x]) m_vertex_extra[x].m_sigma_f = 0.;
+            if (sigma_vertex(x)) m_vertex_extra[x].m_sigma_f = 1.;
+        }
+        const auto f = [&](const size_t x) { return m_vertex_extra[x].m_sigma_f; };
+        std::vector<std::array<size_t, 2>> cut; // (f < 1/2, f > 1/2)
+        for (const Tuple& e : get_edges()) {
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            if (!((f(a) < 0.5 && f(b) > 0.5) || (f(a) > 0.5 && f(b) < 0.5))) continue;
+            const size_t x = f(a) < 0.5 ? a : b, y = x == a ? b : a;
+            if (m_vertex_extra[y].label != 0) continue; // no cut at a vertex of S, as 2D's
+            cut.push_back({{x, y}});
+        }
+        m_edge_split_mode = EdgeSplitMode::TSplit;
+        for (const auto& [x, y] : cut) {
+            const Tuple e = edge_from(x, y);
+            reserve_free_slots(cell_slot_bound(e), 1);
+            m_t_split.local().from = x;
+            m_t_split.local().fraction = Rational((0.5 - f(x)) / (f(y) - f(x)));
+            m_t_split.local().new_vertex = size_t(-1);
+            std::vector<Tuple> made;
+            if (!split_edge(e, made) || m_t_split.local().new_vertex == size_t(-1)) {
+                log_and_throw_error("sigma_layer: the split of edge ({}, {}) failed", x, y);
+            }
+            m_vertex_extra[m_t_split.local().new_vertex].m_sigma_f = 0.5;
+        }
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        if (st.tets_split + st.faces_split + st.edges_split + cut.size() > 0) {
+            logger().info(
+                "\t[t_ops] sigma layer: the embedding of Σ split {} cells, {} faces and {} edges; "
+                "{} edges cut where f = 1/2",
+                st.tets_split,
+                st.faces_split,
+                st.edges_split,
+                cut.size());
+        }
+        return get_vertices().size() - before;
+    };
     for (int round = 1; round <= max_rounds; ++round) {
         compute_vertex_partition_morton(); // ids change at consolidate_mesh(); as 2D's
         // ---- smoothing, as 2D's: one pass of the engine's (smooth_all_vertices()) under
@@ -683,16 +1806,23 @@ void TopoOffsetTetMesh::t_ops_loop()
                     off_before,
                     front_off()));
         }
-        // ---- t_split, repair S: the simplicial embedding of S, as 2D's.
-        relabel();
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        size_t repaired = 0;
-        if (!is_simplicially_embedded()) {
-            const size_t before = get_vertices().size();
-            simplicial_embedding();
-            repaired = get_vertices().size() - before;
-        }
-        relabel();
+        // ---- t_split, repair S: the simplicial embedding of S, as 2D's. Also at the end of step
+        // 3's growth step under EXPERIMENTAL_t_ops_vertex_take (12-10), as 2D's. Returns the
+        // vertices added.
+        const auto repair_s = [&]() {
+            relabel();
+            m_edge_split_mode = EdgeSplitMode::Midpoint;
+            size_t added = 0;
+            if (!is_simplicially_embedded()) {
+                const size_t before = get_vertices().size();
+                simplicial_embedding();
+                added = get_vertices().size() - before;
+            }
+            if (m_offset_params.t_ops_sigma_layer) added += sigma_layer();
+            relabel();
+            return added;
+        };
+        const size_t repaired = repair_s();
         report(fmt::format("tops_r{}_1_repair", round), fmt::format("{} vertices added", repaired));
 
         // ---- t_split, length splits: the engine's pass (split_all_edges()) at the midpoint, as
@@ -746,19 +1876,9 @@ void TopoOffsetTetMesh::t_ops_loop()
         // Its second part, the 0 < t < 1 splits (split_take_direct()): the same four counts.
         std::atomic<size_t> ds_decided{0}, ds_entered{0}, ds_not_full{0}, ds_link{0};
         size_t join_passes = 0;
+        TakeCounts take_total; // EXPERIMENTAL_t_ops_vertex_take, this round's
+        size_t take_repaired = 0; // and its repair's vertices, at the end of the growth step
         {
-            // Whether the face of cell tid opposite its corner v is on the front: the cell across
-            // it is in S.
-            const auto front_opposite = [&](const size_t tid, const size_t v) {
-                for (int j = 0; j < 4; ++j) {
-                    const Tuple f = tuple_from_face(tid, j);
-                    const auto vs = get_face_vids(f);
-                    if (vs[0] == v || vs[1] == v || vs[2] == v) continue;
-                    const std::optional<Tuple> o = f.switch_tetrahedron(*this);
-                    return o.has_value() && m_tet_attribute[o->tid(*this)].label != 0;
-                }
-                return false;
-            };
             const auto collapse = [&](const size_t a, const size_t b) {
                 std::vector<Tuple> made;
                 if (!collapse_edge(edge_from(a, b), made)) {
@@ -833,32 +1953,6 @@ void TopoOffsetTetMesh::t_ops_loop()
                 std::array<size_t, 4> k = oriented_tet_vids(tid);
                 std::sort(k.begin(), k.end());
                 return k;
-            };
-            // Whether faces form a disk: connected through their edges, V - E + F = 1. In x's
-            // link, a sphere, a connected proper subcomplex with chi 1 is contractible.
-            const auto is_disk = [](const std::vector<std::array<size_t, 3>>& U) {
-                if (U.empty()) return true;
-                std::set<size_t> V;
-                std::map<std::array<size_t, 2>, size_t> E; // edge -> a face of U at it
-                std::vector<size_t> root(U.size());
-                for (size_t i = 0; i < U.size(); ++i) root[i] = i;
-                const std::function<size_t(size_t)> find = [&](const size_t i) {
-                    return root[i] == i ? i : (root[i] = find(root[i]));
-                };
-                for (size_t i = 0; i < U.size(); ++i) {
-                    const auto& f = U[i];
-                    V.insert(f.begin(), f.end());
-                    for (const auto& e :
-                         {std::array<size_t, 2>{{f[0], f[1]}},
-                          std::array<size_t, 2>{{f[0], f[2]}},
-                          std::array<size_t, 2>{{f[1], f[2]}}}) {
-                        const auto [it, fresh] = E.emplace(e, i);
-                        if (!fresh) root[find(i)] = find(it->second);
-                    }
-                }
-                size_t pieces = 0;
-                for (size_t i = 0; i < U.size(); ++i) pieces += find(i) == i;
-                return pieces == 1 && long(V.size()) - long(E.size()) + long(U.size()) == 1;
             };
             // x joins whole one corner at a time, all or nothing, as 2D's join_chain(), which says
             // why each part is there. For each neighbour s of x on S, in id order, while a cell
@@ -992,12 +2086,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                 std::vector<size_t> loose_v;
                 std::vector<std::string> loose_e;
             };
-            // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch.
-            CellTag contact_tags;
-            for (const auto& pr : allowed_contact) {
-                if (out_ids.count(pr[0])) contact_tags.insert(pr[1]);
-                if (out_ids.count(pr[1])) contact_tags.insert(pr[0]);
-            }
+            // strict (LOG-ONLY, 12-09): T only the tracked sets the band may not touch
+            // (contact_tags, at the round's scope).
             const auto flip_direct = [&](const size_t x, const bool strict) {
                 FlipCheck c;
                 if (onS(x) || frozen(x) || (m_track_feature_edges && vertex_has_tagged_edge(x)))
@@ -1081,32 +2171,15 @@ void TopoOffsetTetMesh::t_ops_loop()
                 // it, the flip keeps every T n S, but takes such a simplex off T n R and T n front.
                 // A face is on such a set if its two cells' tags differ in more than the band's
                 // output tags and ambient, or it carries tags of its own; a vertex or an edge if a
-                // face through it is (a vertex also if it has a tagged edge).
-                const auto rest_tags = [&](const size_t t) {
-                    CellTag g = m_tet_attribute[t].tag;
-                    for (const int64_t id : out_ids) g.erase(id);
-                    if (strict) {
-                        for (const int64_t id : contact_tags) g.erase(id);
-                    }
-                    g.erase(0);
-                    return g;
-                };
-                const auto face_on_T = [&](const size_t tid, const int j) {
-                    const Tuple f = tuple_from_face(tid, j);
-                    const std::optional<Tuple> o = f.switch_tetrahedron(*this);
-                    if (!o) return false; // the domain wall
-                    CellTag own = face_own_tags_held(f.fid(*this));
-                    if (strict) {
-                        for (const int64_t id : contact_tags) own.erase(id);
-                    }
-                    return rest_tags(tid) != rest_tags(o->tid(*this)) || !own.empty();
-                };
+                // face through it is (a vertex also if it has a tagged edge): face_on_T(), at the
+                // round's scope.
                 if (strict) {
                     x_on_T = false;
                     for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
                         for (int j = 0; j < 4; ++j) {
                             const auto vs = get_face_vids(tuple_from_face(tid, j));
-                            if ((vs[0] == x || vs[1] == x || vs[2] == x) && face_on_T(tid, j))
+                            if ((vs[0] == x || vs[1] == x || vs[2] == x) &&
+                                face_on_T(tid, j, strict))
                                 x_on_T = true;
                         }
                     }
@@ -1119,7 +2192,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                                 const auto vs = get_face_vids(tuple_from_face(t, j));
                                 const bool ha = vs[0] == a || vs[1] == a || vs[2] == a;
                                 const bool hb = vs[0] == b || vs[1] == b || vs[2] == b;
-                                if (ha && hb && face_on_T(t, j)) return true;
+                                if (ha && hb && face_on_T(t, j, strict)) return true;
                             }
                         }
                         return false;
@@ -1129,7 +2202,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                     if (!front_opposite(tid, x)) continue;
                     for (int j = 0; j < 4; ++j) {
                         const auto vs = get_face_vids(tuple_from_face(tid, j));
-                        if (vs[0] != x && vs[1] != x && vs[2] != x && face_on_T(tid, j))
+                        if (vs[0] != x && vs[1] != x && vs[2] != x && face_on_T(tid, j, strict))
                             c.t = false;
                     }
                 }
@@ -1148,53 +2221,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                     if (frozen(v)) c.w = false;
                 }
                 if (!x_on_T) return c;
-                // lk_T(v): the edges (p, q) of v's link whose face (v, p, q) is on T; a cycle
-                // iff T is a surface with v inside it.
-                const auto lkT = [&](const size_t v) {
-                    std::set<std::array<size_t, 2>> E;
-                    for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
-                        for (int j = 0; j < 4; ++j) {
-                            auto vs = get_face_vids(tuple_from_face(tid, j));
-                            if (vs[0] != v && vs[1] != v && vs[2] != v) continue;
-                            if (!face_on_T(tid, j)) continue;
-                            std::array<size_t, 2> e{};
-                            size_t k = 0;
-                            for (const size_t u : vs) {
-                                if (u != v) e[k++] = u;
-                            }
-                            std::sort(e.begin(), e.end());
-                            E.insert(e);
-                        }
-                    }
-                    return E;
-                };
-                // Whether edges form one path (cycle = false) or one cycle (cycle = true).
-                const auto one_piece = [](const std::set<std::array<size_t, 2>>& E,
-                                          const bool cycle) {
-                    if (E.empty()) return false;
-                    std::map<size_t, std::vector<size_t>> adj;
-                    for (const auto& e : E) {
-                        adj[e[0]].push_back(e[1]);
-                        adj[e[1]].push_back(e[0]);
-                    }
-                    size_t ends = 0;
-                    for (const auto& [v, n] : adj) {
-                        if (n.size() > 2) return false;
-                        ends += n.size() == 1;
-                    }
-                    if (cycle ? ends != 0 : ends != 2) return false;
-                    std::set<size_t> seen{adj.begin()->first};
-                    std::vector<size_t> todo{adj.begin()->first};
-                    while (!todo.empty()) {
-                        const size_t v = todo.back();
-                        todo.pop_back();
-                        for (const size_t u : adj[v]) {
-                            if (seen.insert(u).second) todo.push_back(u);
-                        }
-                    }
-                    return seen.size() == adj.size();
-                };
-                const std::set<std::array<size_t, 2>> cyc = lkT(x);
+                // lk_T (lkT()) and one_piece(), at the round's scope.
+                const std::set<std::array<size_t, 2>> cyc = lkT(x, strict);
                 if (!one_piece(cyc, true) || cyc.size() < 3) return c; // out of scope
                 c.on_t = true;
                 std::set<std::array<size_t, 2>> aE;
@@ -1216,7 +2244,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                     if (!front_opposite(tid, x)) continue;
                     for (int j = 0; j < 4; ++j) {
                         const auto vs = get_face_vids(tuple_from_face(tid, j));
-                        if (vs[0] != x && vs[1] != x && vs[2] != x && face_on_T(tid, j)) ok = false;
+                        if (vs[0] != x && vs[1] != x && vs[2] != x && face_on_T(tid, j, strict))
+                            ok = false;
                     }
                 }
                 std::set<std::array<size_t, 2>> LT_E;
@@ -1243,7 +2272,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                 }
                 // Every vertex of a inside T (its own lk_T one cycle).
                 for (const size_t v : aV) {
-                    if (!one_piece(lkT(v), true)) ok = false;
+                    if (!one_piece(lkT(v, strict), true)) ok = false;
                 }
                 c.rb = ok;
                 return c;
@@ -1251,22 +2280,13 @@ void TopoOffsetTetMesh::t_ops_loop()
 
             // The split point of (u, x), as 2D's: where main's sphere trace from u stops, as a
             // fraction of the edge from u; 0 if it has none.
+            // trace_root(): the trace alone, from u towards x, at any d(x), as 2D's; trace_t()
+            // asks it only for u more than tol inside and x more than tol beyond. The vertex take
+            // reads trace_root() on every edge from s (12-10, DESIGN.md "Roots, not
+            // inside/outside").
             const auto trace_t = [&](const size_t u, const size_t x) {
                 if (!(delta - dist(u) > tol) || !(dist(x) - delta > tol)) return 0.;
-                Vector3d p;
-                size_t steps = 0;
-                Rational fraction;
-                if (!sphere_trace_on_edge(
-                        [&](const Vector3d& q) { return bx->distance(q); },
-                        delta,
-                        P(u),
-                        P(x),
-                        p,
-                        steps,
-                        fraction))
-                    return 0.;
-                const double t = (p - P(u)).norm() / (P(x) - P(u)).norm();
-                return t > 0. && t < 1. ? t : 0.;
+                return trace_root(u, x);
             };
             // Whether the band can take a cell at (u, x): a cell at the edge whose face opposite x
             // is on the front.
@@ -1585,12 +2605,275 @@ void TopoOffsetTetMesh::t_ops_loop()
                     });
                 return joined.load();
             };
+
+            // The take, as 2D's take_commit() (no edge split for a cell not taken): each edge
+            // from s to a far end of a triangle taken with its root on the edge split there
+            // (split_at(), labels and tags carried), then the cells (s, T) into the band
+            // (add_band(): each keeps its tags and gains the band's output tags), each found by
+            // its corners with each split far end replaced by its split point; then the front
+            // fans of the far ends that joined unsplit, in the order take_plan() accepted them,
+            // each cell added where its face opposite its far end is in S as it stands then
+            // (front_opposite(); always, argued: a fan cell has no edge from s, so no split
+            // touches it); then the region faces it covers untracked (untrack_covered() at s and
+            // at each joined far end; their cells hold every cell taken). No check after it: the
+            // rules decide before any split. LOG-ONLY, the rules' claims on the S the take
+            // leaves, counted where not: s's link meets S in one disk and nothing else
+            // (s_link(), as the rule at s reads it) or s is inside S; each joined far end's link,
+            // and each split point's (3D's own rule, 3.), meets S in one disk and nothing else
+            // (link_on()), and S is full there (t_ops_full_at()). took_by: per vertex the take
+            // (its s) that put it on S this round, for the repair's log. Serially at any
+            // num_threads: split_at() reserves storage at num_threads 0 alone, so here it is
+            // reserved before each split at any other, as 2D's.
+            std::vector<size_t> took_by;
+            const auto take_commit = [&](const size_t s, const TakePlan& p, TakeCounts& c) {
+                const std::vector<std::array<size_t, 3>>& L = p.k.L;
+                std::set<size_t> TV; // the vertices of the triangles taken
+                for (size_t i = 0; i < L.size(); ++i) {
+                    if (p.taken[i]) TV.insert(L[i].begin(), L[i].end());
+                }
+                std::map<size_t, size_t> r; // a split far end -> its split point
+                for (size_t j = 0; j < p.far.size(); ++j) {
+                    const size_t y = p.far[j];
+                    if (p.kind[j] != 1 || !TV.count(y)) continue;
+                    if (NUM_THREADS != 0) reserve_free_slots(cell_slot_bound(edge_from(s, y)), 1);
+                    r[y] = split_at(s, y, p.t[j]);
+                    ++c.splits;
+                    c.root_differs += dist(y) < delta; // y inside, which HEAD's rule joins
+                }
+                const auto R = [&](const size_t v) {
+                    const auto it = r.find(v);
+                    return it == r.end() ? v : it->second;
+                };
+                for (size_t i = 0; i < L.size(); ++i) {
+                    if (!p.taken[i]) continue;
+                    add_band(tuple_from_vids(s, R(L[i][0]), R(L[i][1]), R(L[i][2])).tid(*this));
+                    ++c.cells;
+                }
+                for (const auto& [x, vs] : p.fan) {
+                    const size_t tid =
+                        tuple_from_vids(R(vs[0]), R(vs[1]), R(vs[2]), R(vs[3])).tid(*this);
+                    if (m_tet_attribute[tid].label != 0) continue;
+                    if (!front_opposite(tid, x)) {
+                        ++c.fan_skipped;
+                        continue;
+                    }
+                    add_band(tid);
+                    ++c.fan_cells;
+                }
+                std::vector<size_t> joined;
+                for (size_t j = 0; j < p.far.size(); ++j) {
+                    if (p.kind[j] == 0 && TV.count(p.far[j])) joined.push_back(p.far[j]);
+                }
+                untrack_covered(s);
+                for (const size_t x : joined) untrack_covered(x);
+                if (took_by.size() < vert_capacity()) took_by.resize(vert_capacity(), size_t(-1));
+                took_by[s] = s;
+                for (const size_t y : TV) {
+                    if (p.at.count(y)) took_by[R(y)] = s;
+                }
+                const auto inS = [&](const size_t tid) { return m_tet_attribute[tid].label != 0; };
+                const std::function<bool(size_t)> none = [](const size_t) { return false; };
+                bool off = false;
+                for (const size_t tid : get_one_ring_tids_for_vertex(s)) {
+                    off = off || m_tet_attribute[tid].label == 0;
+                }
+                if (off) {
+                    const SLink k = s_link(s);
+                    if (!k.one_disk || k.off[0] + k.off[1] + k.off[2] > 0) ++c.after_not_one_disk;
+                }
+                // A far end inside S after the take (later fans closed its link) is valid: its
+                // link is all on S, a sphere, not a disk (as 2D's, 12-10: counted apart).
+                for (const size_t x : joined) {
+                    bool inside = true;
+                    for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+                        inside = inside && inS(tid);
+                    }
+                    if (inside) {
+                        ++c.after_x_inside;
+                        continue;
+                    }
+                    if (!link_on(x, inS, s, none).one_disk || !t_ops_full_at(x)) {
+                        ++c.after_x_not_full;
+                    }
+                }
+                for (const auto& yw : r) {
+                    if (!link_on(yw.second, inS, s, none).one_disk || !t_ops_full_at(yw.second)) {
+                        ++c.after_w_not_full;
+                    }
+                }
+            };
+            // A vertex with a cell of S and one off it, the front's (as the exit test reads it).
+            const auto front_vertex = [&](const size_t x) {
+                bool in = false, out = false;
+                for (const size_t tid : get_one_ring_tids_for_vertex(x)) {
+                    (m_tet_attribute[tid].label != 0 ? in : out) = true;
+                }
+                return in && out;
+            };
+            // One pass of takes, as 2D's take_pass() ("The growth step", 2.): every front vertex
+            // more than tol inside the level set at the pass's start, in id order, each at its
+            // turn on the mesh as the ones before left it, and asked again then. Serially at any
+            // num_threads (Uday 12-10; in parallel the lock would have to cover each far end's
+            // star, DESIGN.md "Open"). take_why: how the take at each vertex ended in the pass,
+            // for the count at the exit; kKept at a vertex the pass did not try. Each take that
+            // takes nothing is logged with what refused it (DESIGN.md "Partial takes (3D)": log
+            // every failure with the clause), capped.
+            std::vector<int> take_why;
+            const auto take_pass = [&]() {
+                TakeCounts c;
+                const auto inside = [&](const size_t x) {
+                    return front_vertex(x) && delta - dist(x) > tol;
+                };
+                std::vector<size_t> cand;
+                for (const Tuple& t : get_vertices()) {
+                    if (inside(t.vid(*this))) cand.push_back(t.vid(*this));
+                }
+                take_why.assign(vert_capacity(), kKept);
+                for (const size_t s : cand) {
+                    if (!inside(s)) continue;
+                    const TakePlan p = take_plan(s);
+                    c.add(p.c);
+                    int why = p.s_why;
+                    if (why == kKept) {
+                        const size_t k =
+                            size_t(std::count(p.taken.begin(), p.taken.end(), char(1)));
+                        if (k == 0) {
+                            why = kBlocked;
+                        } else {
+                            take_commit(s, p, c);
+                            why = k == p.taken.size() ? kWhole : kPartial;
+                        }
+                    }
+                    ++c.n[why];
+                    take_why[s] = why;
+                    if (std::find(can_at_test.begin(), can_at_test.end(), P(s)) !=
+                        can_at_test.end()) {
+                        logger().info(
+                            "\t[t_ops] round {} pass {} LOG-ONLY: s {} ({:.6g}, {:.6g}, {:.6g}), "
+                            "which could "
+                            "advance at the last test: {}",
+                            round,
+                            join_passes + 1,
+                            s,
+                            P(s)[0],
+                            P(s)[1],
+                            P(s)[2],
+                            take_why_name[why]);
+                    }
+                    if (why < kWallAtS || take_logged++ >= 50) continue;
+                    std::string ends;
+                    for (size_t j = 0; j < p.why.size(); ++j) {
+                        if (p.why[j] == kKept) continue;
+                        ends += fmt::format(" {} ({})", p.far[j], take_why_name[p.why[j]]);
+                    }
+                    logger().info(
+                        "\t[t_ops] vertex take at s {} ({:.6g}, {:.6g}, {:.6g}), (d - delta) / "
+                        "delta {:.3g}, round {}, pass {}: nothing taken, {}{}; far ends refused:{}",
+                        s,
+                        P(s)[0],
+                        P(s)[1],
+                        P(s)[2],
+                        (dist(s) - delta) / delta,
+                        round,
+                        join_passes + 1,
+                        take_why_name[why],
+                        why == kOffD ? fmt::format(
+                                           " ({} far ends on S, {} edges and {} triangles of L' "
+                                           "in S)",
+                                           p.c.off_d_vertices,
+                                           p.c.off_d_edges,
+                                           p.c.off_d_triangles)
+                                     : std::string(),
+                        ends.empty() ? " none" : ends);
+                }
+                return c;
+            };
+            const auto take_text = [&](const TakeCounts& c) {
+                return fmt::format(
+                    "vertex takes: {} whole, {} partial, {} nothing (s on the domain wall {}, s's "
+                    "cells off S not one disk {}, S meets s's link off D_s {} ({} far ends on S, "
+                    "{} edges and {} triangles of L' in S), s on a tracked set the band may not "
+                    "touch which does not cross the front there {}, D_s with the cells taken not "
+                    "one disk {}, every cell blocked {}); far ends refused: no root on the edge "
+                    "{}, on the domain wall {}, on a tracked set the band may not touch with s off "
+                    "it {}, x's link meets S' off one disk {}, a cell x would join in a weld "
+                    "region {}, a tracked set the band may not touch on x's disk {}, sigma with "
+                    "some of its cells taken and some not {}, the split point's link meets S' off "
+                    "one disk {}, past the layer of Σ, s off Σ {}; cells left out by row s {}; "
+                    "walks made again with the take made "
+                    "{}; {} splits, {} cells taken at s and {} in the front fans of far ends that "
+                    "joined; {} of the splits at a far end inside the level set, which HEAD's "
+                    "rule (d at the far end alone) joins unsplit; LOG-ONLY, takes after which s's "
+                    "link does not meet S in one disk, s not inside S: {}; far ends joined whose "
+                    "link does not meet S in one disk, or where S is not full: {} (and {} inside "
+                    "S, valid); split points whose link does not meet S in one disk, or where S is "
+                    "not full: {}; fan cells whose face opposite their far end is off S at the "
+                    "commit: {}",
+                    c.n[kWhole],
+                    c.n[kPartial],
+                    c.n[kWallAtS] + c.n[kNotOneDisk] + c.n[kOffD] + c.n[kSigmaAtS] + c.n[kNotDisk] +
+                        c.n[kBlocked],
+                    c.n[kWallAtS],
+                    c.n[kNotOneDisk],
+                    c.n[kOffD],
+                    c.off_d_vertices,
+                    c.off_d_edges,
+                    c.off_d_triangles,
+                    c.n[kSigmaAtS],
+                    c.n[kNotDisk],
+                    c.n[kBlocked],
+                    c.n[kNoRoot],
+                    c.n[kWall],
+                    c.n[kOnSigma],
+                    c.n[kXNotOneDisk],
+                    c.n[kXWeld],
+                    c.n[kXOnT],
+                    c.n[kSigmaOneSide],
+                    c.n[kWNotOneDisk],
+                    c.n[kPastLayer],
+                    c.row_s,
+                    c.resettled,
+                    c.splits,
+                    c.cells,
+                    c.fan_cells,
+                    c.root_differs,
+                    c.after_not_one_disk,
+                    c.after_x_not_full,
+                    c.after_x_inside,
+                    c.after_w_not_full,
+                    c.fan_skipped);
+            };
             // Step 3, as 2D's: releases, then one pass, again until a pass keeps none.
             m_edge_split_mode = EdgeSplitMode::TSplit;
             refused_s = refused_split = refused_into_x = refused_full = 0; // over every pass
             refused_not_full = join_step_not_full = hint_fail = hint_fail_pc_yes = 0;
             for (size_t kept = 1; kept > 0;) {
+                // EXPERIMENTAL_t_ops_repair_each_pass (12-10): a repair before the first pass and
+                // after every pass that advanced, as 2D's.
+                if (m_offset_params.t_ops_repair_each_pass) {
+                    const size_t added = repair_s();
+                    m_edge_split_mode = EdgeSplitMode::TSplit;
+                    if (added > 0) {
+                        report(
+                            fmt::format("tops_r{}_3_take_repair{}", round, join_passes + 1),
+                            fmt::format("{} vertices added", added));
+                    }
+                }
                 const size_t r = release_pass(); // the inverse case first, its edges split next
+                // EXPERIMENTAL_t_ops_vertex_take: the takes in place of pass(), again until a pass
+                // makes no release and no take ("The growth step"), as 2D's.
+                if (m_offset_params.t_ops_vertex_take) {
+                    const TakeCounts c = take_pass();
+                    take_total.add(c);
+                    ++join_passes;
+                    kept = r + c.n[kWhole] + c.n[kPartial];
+                    if (kept > 0) {
+                        report(
+                            fmt::format("tops_r{}_3_take_pass{}", round, join_passes),
+                            fmt::format("{} releases; {}", r, take_text(c)));
+                    }
+                    continue;
+                }
                 const size_t before = splits.load();
                 std::array<size_t, 5> cmp_before;
                 for (size_t i = 0; i < 5; ++i) cmp_before[i] = flip_cmp[i].load();
@@ -1616,6 +2899,78 @@ void TopoOffsetTetMesh::t_ops_loop()
                 }
             }
             m_edge_split_mode = EdgeSplitMode::Midpoint;
+            // EXPERIMENTAL_t_ops_vertex_take, at the exit ("The growth step", 3.), as 2D's: each
+            // front vertex off the level set, by how its take in the last pass ended, which holds
+            // for the mesh as it is (that pass changed nothing): cannot advance, by why; more than
+            // tol past the level set (no take; its release refused); other (inside, not tried: a
+            // defect). The round's converged test reads the takes again, on the mesh the round
+            // leaves. Then step 1's repair (repair_s()), with S's fullness (not_full()) before it
+            // and, in report(), after it. The takes keep S full (the front fans, the split points'
+            // rule), so it should add nothing: each simplex it would split is logged with its
+            // vertices (the first 20), a case the rules miss.
+            if (m_offset_params.t_ops_vertex_take) {
+                std::array<size_t, kTakeWhyCount> stuck{};
+                size_t past = 0, other = 0;
+                for (const Tuple& t : get_vertices()) {
+                    const size_t x = t.vid(*this);
+                    if (!front_vertex(x) || on_level_set(x)) continue;
+                    if (dist(x) > delta) {
+                        ++past;
+                        continue;
+                    }
+                    const int why = x < take_why.size() ? take_why[x] : int(kKept);
+                    if (why >= kWallAtS) {
+                        ++stuck[why];
+                    } else {
+                        ++other;
+                    }
+                }
+                logger().info(
+                    "\t[t_ops] round {} vertex take: {}; at the exit, front vertices off the level "
+                    "set: {} cannot advance (s on the domain wall {}, s's cells off S not one disk "
+                    "{}, S meets s's link off D_s {}, s on a tracked set the band may not touch "
+                    "which does not cross the front there {}, D_s with the cells taken not one "
+                    "disk {}, every cell blocked {}), {} more than tol past it, {} other",
+                    round,
+                    take_text(take_total),
+                    stuck[kWallAtS] + stuck[kNotOneDisk] + stuck[kOffD] + stuck[kSigmaAtS] +
+                        stuck[kNotDisk] + stuck[kBlocked],
+                    stuck[kWallAtS],
+                    stuck[kNotOneDisk],
+                    stuck[kOffD],
+                    stuck[kSigmaAtS],
+                    stuck[kNotDisk],
+                    stuck[kBlocked],
+                    past,
+                    other);
+                std::vector<std::vector<size_t>> gaps;
+                const std::string before = not_full(&gaps);
+                const auto end_text = [&](const size_t y) {
+                    const size_t t = y < took_by.size() ? took_by[y] : size_t(-1);
+                    return fmt::format(
+                        "{} ((d - delta) / delta {:.3g}, {})",
+                        y,
+                        (dist(y) - delta) / delta,
+                        t == size_t(-1) ? std::string("on S before this round's takes")
+                                        : fmt::format("put on S by the take at {}", t));
+                };
+                for (size_t i = 0; i < gaps.size() && i < 20; ++i) {
+                    std::vector<std::string> ends;
+                    for (const size_t y : gaps[i]) ends.push_back(end_text(y));
+                    logger().info(
+                        "\t[t_ops] round {} vertex take, before the repair: {} {} has all its "
+                        "vertices on S and is not in S",
+                        round,
+                        gaps[i].size() == 2   ? "edge"
+                        : gaps[i].size() == 3 ? "face"
+                                              : "cell",
+                        fmt::join(ends, " - "));
+                }
+                take_repaired = repair_s();
+                report(
+                    fmt::format("tops_r{}_3_take_repair", round),
+                    fmt::format("before it, {}; {} vertices added", before, take_repaired));
+            }
         }
         report(
             fmt::format("tops_r{}_3_split", round),
@@ -1709,8 +3064,9 @@ void TopoOffsetTetMesh::t_ops_loop()
         // the link condition, every tracked face it leaves inside its envelope (m_t_ops_hold) and
         // no inversion (invariants()).
         std::atomic<size_t> length_collapses{0}, refused_keep_full{0}, refused_quality{0},
-            refused_engine{0};
+            refused_engine{0}, refused_front{0};
         {
+            mark_cannot_advance();
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
             for (const Tuple& e : get_edges()) {
                 const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -1754,6 +3110,50 @@ void TopoOffsetTetMesh::t_ops_loop()
                                    front_after = in_after && out_after;
                         if (front_after && !front_before && !on_level_set(b)) continue;
                     }
+                    // EXPERIMENTAL_t_ops_vertex_take (12-10), as 2D's (which says what measured
+                    // it): with b off the level set, the collapse moves no front vertex away from
+                    // the level set: no front vertex nearer it than b (on it, or less far off it,
+                    // on either side) leaves the front for b. Only a, b and the vertices c of the
+                    // cells at (a, b) change their place on the front: a goes, b gains a's cells,
+                    // c loses the cells with (a, b). The rule above is b newly on the front; this
+                    // adds a on the front (b takes its place) and such a c whose last cells in S
+                    // are those at (a, b) (the front leaves c for b). A vertex the collapse takes
+                    // into S is free, and every vertex when b is on the level set.
+                    if (m_offset_params.t_ops_vertex_take && !on_level_set(b)) {
+                        const double gap_b = std::abs(dist(b) - delta);
+                        const auto nearer = [&](const size_t v) {
+                            return on_level_set(v) || std::abs(dist(v) - delta) < gap_b;
+                        };
+                        bool in_a = false, out_a = false;
+                        for (const size_t tid : get_one_ring_tids_for_vertex(a)) {
+                            (m_tet_attribute[tid].label != 0 ? in_a : out_a) = true;
+                        }
+                        bool sinks = in_a && out_a && nearer(a);
+                        std::set<size_t> cs;
+                        for (const size_t tid : get_incident_tids_for_edge(a, b)) {
+                            for (const size_t u : oriented_tet_vids(tid)) {
+                                if (u != a && u != b) cs.insert(u);
+                            }
+                        }
+                        for (const size_t c : cs) {
+                            if (sinks) break;
+                            if (!nearer(c)) continue;
+                            bool in = false, out = false, kept = false;
+                            for (const size_t tid : get_one_ring_tids_for_vertex(c)) {
+                                const bool s_cell = m_tet_attribute[tid].label != 0;
+                                (s_cell ? in : out) = true;
+                                const auto vs = oriented_tet_vids(tid);
+                                const bool gone = std::find(vs.begin(), vs.end(), a) != vs.end() &&
+                                                  std::find(vs.begin(), vs.end(), b) != vs.end();
+                                kept = kept || (s_cell && !gone);
+                            }
+                            sinks = in && out && !kept;
+                        }
+                        if (sinks) {
+                            ++refused_front;
+                            continue;
+                        }
+                    }
                     // The max-AMIPS rule, as 2D's.
                     double worst_before = 0., worst_after = 0.;
                     for (const size_t tid : get_one_ring_tids_for_vertex(a)) {
@@ -1780,6 +3180,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                     const std::vector<size_t> ring =
                         keep_orders ? get_one_ring_vids_for_vertex(a) : std::vector<size_t>{};
                     m_t_ops_hold.local() = 1;
+                    const size_t kept_before = m_t_ops_cannot_advance_refused.load();
                     const bool done = collapse_edge(e, made);
                     m_t_ops_hold.local() = 0;
                     if (done) {
@@ -1789,23 +3190,32 @@ void TopoOffsetTetMesh::t_ops_loop()
                         ++length_collapses;
                         return true;
                     }
-                    ++refused_engine;
+                    // the rollback of EXPERIMENTAL_t_ops_keep_cannot_advance is counted apart
+                    if (m_t_ops_cannot_advance_refused.load() == kept_before) ++refused_engine;
                 }
                 return false;
             });
             m_t_ops_keep_orders.local() = 0;
             m_t_ops_order_cache.local().clear();
+            unmark_cannot_advance();
         }
         report(
             fmt::format("tops_r{}_4_length_collapse", round),
             fmt::format(
                 "{} collapses, {} refused for breaking S's fullness, {} for the worst AMIPS "
                 "rising, {} by the engine (a tracked face outside its envelope, or an inverted "
-                "cell)",
+                "cell){}",
                 length_collapses.load(),
                 refused_keep_full.load(),
                 refused_quality.load(),
-                refused_engine.load()));
+                refused_engine.load(),
+                (m_offset_params.t_ops_vertex_take
+                     ? fmt::format(
+                           ", {} for taking a front vertex off the front for a b farther from "
+                           "the level set",
+                           refused_front.load())
+                     : std::string()) +
+                    kept_note()));
 
         // ---- swaps, one pass, as main's single swap step: the engine's swap pass
         // (swap_all_edges_all() and swap_all_faces(), as its optimization runs them) under
@@ -1925,7 +3335,9 @@ void TopoOffsetTetMesh::t_ops_loop()
                     };
                 m_t_ops_flip = true;
             }
+            mark_cannot_advance();
             swaps = swap_all_edges_all() + swap_all_faces();
+            unmark_cannot_advance();
             m_t_ops_flip = false;
             m_t_ops_front_flip_ok = nullptr;
             if (flips) {
@@ -1944,13 +3356,14 @@ void TopoOffsetTetMesh::t_ops_loop()
             fmt::format(
                 "{} swaps ({} front flips), {} refused for leaving S not full ({} front flips); "
                 "LOG-ONLY stored surface flag vs live tracking before the pass: {} faces flagged "
-                "but not tracked, {} tracked but not flagged",
+                "but not tracked, {} tracked but not flagged{}",
                 swaps,
                 m_t_ops_front_flips_done.load(),
                 m_t_ops_swap_not_full.load() + m_t_ops_flip_not_full.load(),
                 m_t_ops_flip_not_full.load(),
                 flagged_untracked,
-                tracked_unflagged));
+                tracked_unflagged,
+                kept_note()));
 
         // ---- quality refinement, the engine's, as 2D's. The worst cell's AMIPS:
         // optimization_quality_stats() takes the cube root of the largest stored AMIPS^3, which
@@ -1963,6 +3376,15 @@ void TopoOffsetTetMesh::t_ops_loop()
             const double max_q = std::get<0>(optimization_quality_stats());
             size_t n_front = 0, n_off = 0;
             double worst = 0.;
+            // EXPERIMENTAL_t_ops_vertex_take (Uday 12-10, "The growth step", 3.), as 2D's: the
+            // design's exit. Each front vertex more than tol inside the level set either can
+            // advance (its take, take_plan() read on the mesh as it is, takes a cell) or cannot;
+            // the loop has converged when none can advance, none is more than tol past the level
+            // set (the releases' case, as without the take) and the max AMIPS is under
+            // stop_energy. The refinement is as without the take, at every worst cell (2D's says
+            // why the exclusion of the vertices that cannot advance was removed, 12-10).
+            size_t can = 0, cannot = 0, past = 0;
+            can_at_test.clear();
             for (const Tuple& v : get_vertices()) {
                 const size_t x = v.vid(*this);
                 bool in = false, out = false;
@@ -1974,9 +3396,36 @@ void TopoOffsetTetMesh::t_ops_loop()
                 const double e = std::abs(dist(x) - delta);
                 worst = std::max(worst, e / delta);
                 if (e > tol) ++n_off;
+                if (!m_offset_params.t_ops_vertex_take || !(e > tol)) continue;
+                if (dist(x) > delta) {
+                    ++past;
+                    continue;
+                }
+                const TakePlan p = take_plan(x);
+                if (p.s_why == kKept && std::count(p.taken.begin(), p.taken.end(), char(1)) > 0) {
+                    ++can;
+                    if (can_at_test.size() < 10) {
+                        can_at_test.push_back(P(x));
+                        logger().info(
+                            "\t[t_ops] round {} LOG-ONLY: front vertex {} ({:.6g}, {:.6g}, "
+                            "{:.6g}), (d - delta) / "
+                            "delta {:.3g}, can advance at the test",
+                            round,
+                            x,
+                            P(x)[0],
+                            P(x)[1],
+                            P(x)[2],
+                            (dist(x) - delta) / delta);
+                    }
+                    continue;
+                }
+                ++cannot;
             }
             const double stop = optimization_stop_metric();
             converged = n_off == 0 && max_q < stop;
+            if (m_offset_params.t_ops_vertex_take) {
+                converged = can == 0 && past == 0 && max_q < stop;
+            }
             size_t refined = 0;
             bool refine = false;
             if (!converged) {
@@ -1991,13 +3440,21 @@ void TopoOffsetTetMesh::t_ops_loop()
             }
             logger().info(
                 "\t[t_ops] round {} quality: max AMIPS {:.6g} (stop_energy {:.6g}); front vertices "
-                "{}, off the level set by more than tol {} (worst {:.3g} delta){}{}",
+                "{}, off the level set by more than tol {} (worst {:.3g} delta){}{}{}",
                 round,
                 max_q,
                 stop,
                 n_front,
                 n_off,
                 worst,
+                m_offset_params.t_ops_vertex_take
+                    ? fmt::format(
+                          "; vertex take: {} of them can advance, {} cannot, {} more than tol past "
+                          "the level set",
+                          can,
+                          cannot,
+                          past)
+                    : std::string(),
                 converged ? "; converged" : "",
                 refine ? fmt::format(
                              "; refined: {} vertices' sizing lowered, {} edges to "
@@ -2012,9 +3469,11 @@ void TopoOffsetTetMesh::t_ops_loop()
             break;
         }
 
-        // A round that changed nothing stops the loop, as 2D's.
+        // A round that changed nothing stops the loop, as 2D's: a vertex take and the repair
+        // after the takes change the mesh too (12-10).
         if (!refined_now && repaired == 0 && length_splits == 0 && splits == 0 && joins == 0 &&
-            released == 0 && release_splits == 0 && length_collapses == 0 && swaps == 0) {
+            released == 0 && release_splits == 0 && length_collapses == 0 && swaps == 0 &&
+            take_total.n[kWhole] + take_total.n[kPartial] == 0 && take_repaired == 0) {
             logger().info("\t[t_ops] round {} changed nothing: stop", round);
             break;
         }
@@ -2022,6 +3481,8 @@ void TopoOffsetTetMesh::t_ops_loop()
     }
     relabel();
     consolidate_mesh();
+    m_t_ops_cannot_advance.clear();
+    m_t_ops_can_advance = nullptr;
     m_t_ops = false;
 }
 
