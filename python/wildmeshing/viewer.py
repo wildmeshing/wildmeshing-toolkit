@@ -28,8 +28,11 @@ is seen from above, as image-simulation's scene_setup shows one: orthographic, p
 in its plane, y up.
 
 A simulation (polyfem_sim: vertex attributes displacement_<step>, the report's "time") has its
-frames: a slider moves the stage's layers to a frame's positions, "play" steps through them, one
-per frame drawn. While it runs, add_frame() adds each frame as it is solved.
+frames: a slider moves the stage's layers to a frame's positions; "play" plays them by the clock,
+back to the first after the last, at the speed in the box beside it, a factor of the
+simulation's own time (1x: real time, 2x: twice as fast; "<<" halves it, ">>" doubles it, or type
+one in; one speed for every stage; frames without times play 30 a second at 1x),
+"pause" stops on the frame shown. While it runs, add_frame() adds each frame as it is solved.
 
 Attributes are shown on demand: per stage, its mesh's numeric attributes but the tags, one entry
 per column with its range, and one "colour by" choice among them, registered on the stage's layers
@@ -41,9 +44,11 @@ wildmeshing.Tracking, and back).
 
 Needs polyscope (pip install -e ".[viewer]"); the rest of the package does not.
 """
+import bisect
 import os
 import re
 import sys
+import time
 
 import numpy as np
 
@@ -56,6 +61,9 @@ GROUPS_2D = [("volume tags", ["triangle"]), ("curve tags", ["edge"]), ("vertex t
 GROUP_NAMES = [group for group, _ in GROUPS_3D]
 UNTAGGED = "(untagged)"
 FRAME = re.compile(r"displacement_(\d+)")  # a simulation's frame (polyfem_sim): its step
+SPEED = 1.0  # playback speed at start: a factor of the simulation's time, 1 real time
+SPEEDS = (0.01, 1000.0)  # the speeds playback keeps to
+FRAME_RATE = 30.0  # frames a second at 1x for frames without times
 
 # Each cell kind's faces, as local vertex indices: triangles and quads.
 CELL_FACES = {
@@ -177,7 +185,27 @@ def _frames(mesh, report):
     time = (report or {}).get("time")
     return {"steps": [step for step, _ in found], "U": [u for _, u in found],
             "time": time if time is not None and len(time) == len(found) else None,
-            "frame": 0, "playing": False}
+            "frame": 0, "playing": False, "anchor": None}
+
+
+def _times(frames):
+    """A simulation's frame times: its own, else FRAME_RATE frames a second."""
+    if frames["time"]:
+        return frames["time"]
+    return [k / FRAME_RATE for k in range(len(frames["steps"]))]
+
+
+def _frame_at(times, t):
+    """The frame shown at simulation time `t` of a playback that goes back to the first frame
+    after the last: the last frame at or before t, wrapped into one loop of the frames, the last
+    shown for one mean frame interval."""
+    n = len(times)
+    span = times[-1] - times[0] if n else 0.0
+    if n < 2 or not span > 0:
+        return 0
+    period = span + span / (n - 1)
+    t = times[0] + (t - times[0]) % period
+    return min(max(bisect.bisect_right(times, t) - 1, 0), n - 1)
 
 
 def _move(structure, P):
@@ -581,6 +609,9 @@ class Viewer:
         self.plane.set_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))
         self.plane.set_draw_plane(False)
         self.colour = _ColourMap()  # each label's colour, the same in every stage
+        # Playback: its speed, a factor of the simulation's time, and the clock it plays by
+        # (seconds).
+        self.speed, self.clock = SPEED, time.perf_counter
 
     def _sort(self):
         """The stages in the pipeline's order (`number`), the unnumbered ones (the GUI's inputs)
@@ -638,13 +669,66 @@ class Viewer:
         frames = stage["frames"]
         if frames is None:
             frames = stage["frames"] = {"steps": [], "U": [], "time": [], "frame": 0,
-                                        "playing": False}
+                                        "playing": False, "anchor": None}
         follow = not frames["steps"] or frames["frame"] == len(frames["steps"]) - 1
         frames["steps"].append(step)
         frames["U"].append(np.asarray(displacement, float))
         frames["time"].append(time)
         if follow and not frames["playing"]:
             self._frame(stage, len(frames["steps"]) - 1)
+
+    def play(self, stage, playing=True, at=None):
+        """Play the stage's frames from simulation time `at` (by default the frame shown's), at
+        `speed` times the simulation's time by `clock`, back to the first after the last; or
+        pause on the frame shown."""
+        frames = stage["frames"]
+        frames["playing"] = playing
+        frames["anchor"] = (self.clock(), _times(frames)[frames["frame"]] if at is None else at)
+
+    def _played_to(self, frames, now):
+        """The simulation time a playing stage has reached at `now`, unwrapped (_frame_at
+        wraps it)."""
+        start, at = frames["anchor"]
+        return at + (now - start) * self.speed
+
+    def set_speed(self, speed):
+        """The playback speed, a factor of the simulation's time, kept within SPEEDS; every
+        playing stage goes on from the time it has reached."""
+        now = self.clock()
+        reached = [(stage, self._played_to(stage["frames"], now)) for stage in self.stages
+                   if stage["frames"] and stage["frames"]["playing"]
+                   and stage["frames"]["anchor"] is not None]
+        self.speed = min(max(float(speed), SPEEDS[0]), SPEEDS[1])
+        for stage, at in reached:
+            self.play(stage, at=at)
+
+    def _playback(self, stage):
+        """A stage's playback line: "play" or "pause", then the speed -- "<<" halving it, its box
+        (a factor of the simulation's time, typed in), ">>" doubling it."""
+        psim, name, frames = self.psim, stage["name"], stage["frames"]
+        if psim.Button(f"{'pause' if frames['playing'] else 'play'}##play{name}"):
+            self.play(stage, not frames["playing"])
+        psim.SameLine()
+        if psim.Button(f"<<##slower{name}"):
+            self.set_speed(self.speed / 2)
+        if psim.IsItemHovered():
+            psim.SetTooltip("Half the playback speed.")
+        psim.SameLine()
+        width = psim.CalcTextSize("0000.0")[0] + 2 * psim.GetStyle().FramePadding[0]
+        psim.PushItemWidth(width)
+        c, speed = psim.InputDouble(f"##speed{name}", self.speed, format="%.4gx")
+        psim.PopItemWidth()
+        if c:
+            self.set_speed(speed)
+        if psim.IsItemHovered():
+            psim.SetTooltip("Playback speed, a factor of the simulation's own time: 1x plays it\n"
+                            "in real time, 2x twice as fast; type one in. One speed for every\n"
+                            f"stage. Frames without times play {FRAME_RATE:g} a second at 1x.")
+        psim.SameLine()
+        if psim.Button(f">>##faster{name}"):
+            self.set_speed(self.speed * 2)
+        if psim.IsItemHovered():
+            psim.SetTooltip("Twice the playback speed.")
 
     def remove_stage(self, name):
         """Remove the stage `name` and its layers; its index, None if there was none."""
@@ -764,10 +848,15 @@ class Viewer:
         changed = False
         drawn = set()
         self._sort()  # a stage added, removed or moved in the pipeline renumbers the others
-        for stage in self.stages:  # a playing simulation: its next frame, each time drawn
+        now = self.clock()
+        for stage in self.stages:  # a playing simulation: the frame its clock has reached
             frames = stage["frames"]
             if frames and frames["playing"] and stage["shown"]:
-                self._frame(stage, (frames["frame"] + 1) % len(frames["steps"]))
+                if frames["anchor"] is None:
+                    frames["anchor"] = (now, _times(frames)[frames["frame"]])
+                k = _frame_at(_times(frames), self._played_to(frames, now))
+                if k != frames["frame"]:
+                    self._frame(stage, k)
         for i, stage in enumerate(self.stages):
             folder = stage["folder"]
             if folder is None:
@@ -859,8 +948,9 @@ class Viewer:
             c, k = psim.SliderInt(f"frame##{name}", frames["frame"], 0, len(frames["steps"]) - 1)
             if c:
                 self._frame(stage, k)
-            psim.SameLine()
-            _, frames["playing"] = psim.Checkbox(f"play##{name}", frames["playing"])
+                if frames["playing"]:
+                    self.play(stage)  # on from the frame moved to
+            self._playback(stage)
             k = frames["frame"]
             psim.TextDisabled(f"step {frames['steps'][k]}" + (
                 f", t = {frames['time'][k]:.4g}" if frames["time"] else ""))
