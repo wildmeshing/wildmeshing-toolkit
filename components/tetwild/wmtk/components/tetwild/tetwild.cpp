@@ -1334,6 +1334,16 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         }
     };
     log_orientation_check(tagged ? "as received" : "after insertion");
+    // Where coincident sheets cancel (count 0), face as the faces around do: the surface
+    // history's corner order and the fold checks read it (orient_tied_faces()).
+    if (mesh_new.m_tracks_orientation) {
+        const size_t n_turned = mesh_new.orient_tied_faces();
+        if (n_turned > 0) {
+            logger().info(
+                "tracked faces of orientation count 0 turned to face as their neighbours: {}",
+                n_turned);
+        }
+    }
 
     mesh_new.consolidate_mesh();
 

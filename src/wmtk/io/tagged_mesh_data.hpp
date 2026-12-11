@@ -472,7 +472,12 @@ void collect_input_set_tags(
         const LabelIds set = named(attr.labels());
         if (set.none()) return;
         std::sort(vids.begin(), vids.end());
-        if (attr.orientation_along(vids) < 0) std::swap(vids[N - 2], vids[N - 1]);
+        int along = attr.orientation_along(vids);
+        if constexpr (type == CellType::Triangle) {
+            // Where the count is 0, the tie-break: as orient_tracked_face() reads it.
+            if (mesh.m_orients_tied_faces) along = attr.direction_along(vids);
+        }
+        if (along < 0) std::swap(vids[N - 2], vids[N - 1]);
 #ifdef WMTK_PER_INPUT_ORIENTATION
         for (size_t j = 0; j < names.size(); ++j)
             counts.push_back(

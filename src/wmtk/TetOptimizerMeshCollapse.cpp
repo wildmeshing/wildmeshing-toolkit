@@ -258,13 +258,22 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         }
         auto [_1, global_fid1] = tuple_from_face(f_vids);
         auto [_2, global_fid2] = tuple_from_face({{v2_id, f_vids[1], f_vids[2]}});
-        auto f_attr = m_face_attribute.at(global_fid1);
-        f_attr.merge(m_face_attribute.at(global_fid2));
+        const FaceAttributes& a1 = m_face_attribute.at(global_fid1);
+        const FaceAttributes& a2 = m_face_attribute.at(global_fid2);
+        auto f_attr = a1;
+        f_attr.merge(a2);
         // (v1,l1,l2) and (v2,l1,l2) become one face (v2,l1,l2): renaming v1 to v2 keeps the
-        // first one's orientation along that order, and the two sheets add up.
+        // first one's orientation along that order, and the two sheets add up. Where they cancel
+        // the face keeps the direction of the first added (add_orientation_from()): a tracked
+        // one's, not that of a face off the surface, whose tie-break was never set.
         const std::array<size_t, 3> merged{{v2_id, f_vids[1], f_vids[2]}};
-        f_attr.set_orientation_from(m_face_attribute.at(global_fid1), f_vids, merged);
-        f_attr.add_orientation_from(m_face_attribute.at(global_fid2), merged, merged);
+        if (a1.m_is_surface_fs || !a2.m_is_surface_fs) {
+            f_attr.set_orientation_from(a1, f_vids, merged);
+            f_attr.add_orientation_from(a2, merged, merged);
+        } else {
+            f_attr.set_orientation_from(a2, merged, merged);
+            f_attr.add_orientation_from(a1, f_vids, merged);
+        }
         cache.changed_faces.push_back(std::make_pair(f_attr, f_vids));
     }
 
@@ -335,7 +344,8 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
                         // check if this face is actually on the surface
                         continue;
                     }
-                    if (m_face_attribute.at(fid).oriented()) {
+                    // Or of count 0, where the tie-break is read (orient_tied_faces()).
+                    if (m_face_attribute.at(fid).oriented() || m_orients_tied_faces) {
                         const std::array<size_t, 3> renamed{{v2_id, va, vb}};
                         FaceAttributes o;
                         o.set_orientation_from(m_face_attribute.at(fid), f, renamed);
@@ -424,6 +434,11 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
                (m_track_feature_points &&
                 m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT);
     };
+    // A vertex of a curve moves along it only (collapse_leaves_curve()). Before the link
+    // condition, which walks more.
+    if (m_params.preserve_topology && collapse_leaves_curve(v1_id, v2_id, loc.eid(*this))) {
+        return collapse_reject(CollapseReject::off_curve);
+    }
     if (m_params.preserve_topology && on_substructure(v1_id) && on_substructure(v2_id)) {
         if (!substructure_link_condition(loc)) {
             return collapse_reject(CollapseReject::substructure_link);
@@ -623,6 +638,7 @@ const char* TetOptimizerMesh::collapse_reject_name(const CollapseReject r)
     case CollapseReject::quality: return "quality";
     case CollapseReject::edge_leaves_envelope: return "edge_leaves_envelope";
     case CollapseReject::substructure_link: return "substructure_link";
+    case CollapseReject::off_curve: return "off_curve";
     case CollapseReject::feature_leaves_tube: return "feature_leaves_tube";
     case CollapseReject::order2_leaves_tube: return "order2_leaves_tube";
     case CollapseReject::feature_point: return "feature_point";
