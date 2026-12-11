@@ -7,7 +7,6 @@
         ],
         "optional": [
             "selection",
-            "select_all",
             "output",
             "scale",
             "use_fitting",
@@ -34,13 +33,7 @@
         "type": "string",
         "labels": "expression",
         "default": "",
-        "doc": "The surface (2D: curve) to smooth: a tag expression, evaluated on each simplex on a region boundary (the cells around it carry different tags) or on a tracked surface, curve or point (a tagged face, edge or point of the mesh), on its labels: the tags of the cells around it and its own. The surface is the faces (2D: edges) it holds on; e.g. \"left & right\" is the interface between left and right. An edge or vertex it holds on that is not on the surface (two regions touching along an edge or at a vertex only) makes it no pure surface, and the operation refuses it: seal the interface first (tight_seal_topo, tight_seal_geom). Give exactly one of selection and select_all."
-    },
-    {
-        "pointer": "/select_all",
-        "type": "bool",
-        "default": false,
-        "doc": "Smooth every tracked surface instead of a selection: every face (2D: edge) between cells with different tags, and every tagged face (2D: edge). Refused with a selection."
+        "doc": "The surface (2D: curve) to smooth: a tag expression, evaluated on each simplex on a region boundary (the cells around it carry different tags) or on a tracked surface, curve or point (a tagged face, edge or point of the mesh), on its labels: the tags of the cells around it and its own. The surface is the faces (2D: edges) it holds on; e.g. \"left & right\" is the interface between left and right. An edge or vertex it holds on that is not on the surface (two regions touching along an edge or at a vertex only) makes it no pure surface, and the operation refuses it: seal the interface first (tight_seal_topo, tight_seal_geom). Empty (the default): every interface, i.e. every face (2D: edge) between cells with different tags and every tagged face (2D: edge)."
     },
     {
         "pointer": "/output",
@@ -57,8 +50,8 @@
     {
         "pointer": "/use_fitting",
         "type": "bool",
-        "default": false,
-        "doc": "Add the fitting penalty, which holds the surface's nodes near their rest positions; needs weight_fitting."
+        "default": true,
+        "doc": "Add the fitting penalty (weight_fitting), which holds the surface's nodes near their rest positions."
     },
     {
         "pointer": "/use_laplacian",
@@ -81,8 +74,8 @@
     {
         "pointer": "/weight_fitting",
         "type": "float",
-        "default": -1.0,
-        "doc": "Soft-constraint weight on fitting; -1, unset, by default: with use_fitting, give one above 0."
+        "default": 1.0,
+        "doc": "Soft-constraint weight on fitting; above 0 with use_fitting."
     },
     {
         "pointer": "/weight_laplacian",

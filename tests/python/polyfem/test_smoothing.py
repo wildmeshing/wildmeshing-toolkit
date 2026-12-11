@@ -188,16 +188,26 @@ def test_where_another_boundary_crosses_the_surface_it_stays_free():
     assert d[surface["frozen"]].max() == 0 and d[crossing].max() > 0
 
 
-def test_select_all_smooths_every_tracked_surface_and_holds_its_junctions():
-    """select_all: every edge between cells of different tags; where three or more meet (the
-    seam's ends on the bar's edges, the band's corners on the seam) the curve is no disk:
+def test_an_empty_selection_smooths_every_interface_and_holds_its_junctions():
+    """An empty selection: every edge between cells of different tags; where three or more meet
+    (the seam's ends on the bar's edges, the band's corners on the seam) the curve is no disk:
     held."""
     mesh = grid_2d(14, 8, lambda x, y: bar(x, y, crossing=True))
-    surface = select_surface(mesh, "", select_all=True)
+    surface = select_surface(mesh, "")
     degree = np.bincount(surface["faces"].reshape(-1), minlength=len(mesh["V"]))
     assert set(surface["free"].tolist()) == set(np.flatnonzero(degree == 2).tolist()) - set(
         surface["outer"].tolist())
     assert set(np.flatnonzero(degree >= 3).tolist()) <= set(surface["frozen"].tolist())
+
+
+@needs_in_process
+def test_no_selection_given_smooths_every_interface():
+    mesh = grid_2d(14, 8, lambda x, y: bar(x, y, crossing=True))
+    surface = select_surface(mesh, "")
+    out, report = smooth({"input": "m", "weight_laplacian": 1e3}, {"m": mesh})
+    assert report["selected"] == len(surface["faces"]) and report["free"] == len(surface["free"])
+    d = moved(mesh, out)
+    assert d[surface["frozen"]].max() == 0 and d[surface["free"]].max() > 0
 
 
 def test_a_selection_must_be_a_pure_surface():
@@ -229,9 +239,8 @@ def test_a_selection_must_be_a_pure_surface():
 def test_the_options_are_checked_together():
     mesh = grid_2d(14, 8, bar)
     for options, message in [
-            ({"selection": "left & right", "select_all": True}, "no selection with it"),
-            ({}, "give a selection"),
-            ({"selection": "left & right", "use_fitting": True}, "weight_fitting above 0"),
+            ({"selection": "left & right", "weight_fitting": 0.0}, "weight_fitting above 0"),
+            ({"select_all": True}, "unknown parameter"),
             ({"interfaces": ["left"]}, "unknown parameter")]:
         with pytest.raises(ValueError, match=message):
             smooth(dict(options, input="m"), {"m": mesh})

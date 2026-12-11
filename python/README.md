@@ -140,8 +140,8 @@ satisfies `filter`_, both region expressions; a bare string is a region's whole 
 - `minimum_separation`: deform regions apart until their distance reaches `sep`. `sep` is a hard
   floor; `rtol` bounds the overshoot.
 - `laplacian_smoothing`: smooth one surface (2D: curve) with one PolyFEM solve (AMIPS, a
-  Laplacian on the surface's free vertices, optional fitting; no contact). `selection` is a tag
-  expression (e.g. `"left & right"`), or `select_all` smooths every tracked surface; every other
+  Laplacian on the surface's free vertices, fitting on by default; no contact). `selection` is a tag
+  expression (e.g. `"left & right"`); empty (the default) smooths every interface; every other
   region boundary and tracked surface, the surface's boundary and its non-manifold vertices are
   held fixed. The report gives polyfem's `stop_reason` and `iterations`.
 - `polyfem_sim`: a PolyFEM simulation on an extracted simulation mesh, materials and boundary

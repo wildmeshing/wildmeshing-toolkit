@@ -1,6 +1,6 @@
 """laplacian_smoothing -- smooth one surface (3D; a curve in 2D) with a single polyfem solve:
-AMIPS on every cell, a Laplacian penalty on the surface's free vertices and, optionally, a
-fitting penalty. Every other region boundary and tracked surface, the surface's own boundary and
+AMIPS on every cell, a Laplacian penalty on the surface's free vertices and a fitting penalty
+(on by default). Every other region boundary and tracked surface, the surface's own boundary and
 its non-manifold vertices are held where they are by hard constraints (surface_selection: which
 vertices); the mesh boundary by a Dirichlet condition, as before.
 
@@ -57,19 +57,13 @@ def _engine_cfg(p: dict) -> dict:
 
 
 def _validated(options: dict) -> dict:
-    """The options validated against spec.json, and against each other: exactly one of a
-    selection and select_all; a weight above 0 with use_fitting."""
+    """The options validated against spec.json, and against each other: a weight above 0 with
+    use_fitting."""
     p = _spec.validate(_spec.load_spec("laplacian_smoothing"), options)
     p["selection"] = p["selection"].strip()
-    if p["select_all"] and p["selection"]:
-        raise ValueError("laplacian_smoothing: select_all smooths every tracked surface; give no "
-                         f"selection with it (got {p['selection']!r})")
-    if not p["select_all"] and not p["selection"]:
-        raise ValueError("laplacian_smoothing: give a selection (a tag expression, e.g. "
-                         "\"left & right\") or select_all")
     if p["use_fitting"] and not p["weight_fitting"] > 0:
         raise ValueError("laplacian_smoothing: use_fitting needs a weight_fitting above 0 "
-                         f"(unset, -1, by default; got {p['weight_fitting']})")
+                         f"(got {p['weight_fitting']}); use_fitting false drops fitting")
     return p
 
 
@@ -103,7 +97,7 @@ def problem(p: dict, mesh: dict) -> tuple:
     select_surface()'s result: the Laplacian's rows are its free vertices, in that order."""
     cfg = _prepare(_engine_cfg(p))
     scale = cfg.get("scale", OPT_DEFAULTS["scale"])
-    surface = select_surface(mesh, p["selection"], p["select_all"])
+    surface = select_surface(mesh, p["selection"])
     tagged = TaggedMesh.from_mesh(mesh)
     dim = tagged.mesh_dim
     faces = surface["faces"]

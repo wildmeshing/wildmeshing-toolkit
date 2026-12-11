@@ -7,11 +7,11 @@ on one (rows labelled EnvelopeSurface are the stored envelope, not tracked). Its
 tags of the cells around it and the tags of the tracked simplices it lies on.
 
 The surface S: the facets (faces in 3D, edges in 2D) between two cells that are on a region
-boundary or tracked, whose labels satisfy the selection, a tag expression; with select_all, every
-such facet. A facet on the mesh boundary is never in S: the mesh boundary is held fixed anyway.
-With a selection, every edge and vertex on a region boundary or tracked whose labels satisfy it
-must be on S: one that is not (two regions touching along an edge or at a vertex only) makes the
-selection no pure surface, refused.
+boundary or tracked, whose labels satisfy the selection, a tag expression; an empty selection
+takes every such facet (every interface). A facet on the mesh boundary is never in S: the mesh
+boundary is held fixed anyway. With a non-empty selection, every edge and vertex on a region
+boundary or tracked whose labels satisfy it must be on S: one that is not (two regions touching
+along an edge or at a vertex only) makes the selection no pure surface, refused.
 
 Free: the vertices of S where S is a disk (a cycle of S triangles around the vertex in 3D, two S
 edges in 2D), off the mesh boundary, and every vertex on no region boundary and nothing tracked.
@@ -49,9 +49,9 @@ def _simplices(cells, k):
     return simplices, index.reshape(-1), np.repeat(np.arange(len(cells)), len(local))
 
 
-def select_surface(mesh, selection="", select_all=False):
-    """The surface S of `selection` (a tag expression) or of select_all, on the mesh dictionary
-    `mesh`, and the vertices held fixed (see the module docstring). Returns {"dim", "faces": S's
+def select_surface(mesh, selection=""):
+    """The surface S of `selection` (a tag expression; empty: every interface) on the mesh
+    dictionary `mesh`, and the vertices held fixed (see the module docstring). Returns {"dim", "faces": S's
     facets (rows of vertex ids), "vertices": S's vertices, "free": its free vertices, "frozen":
     the vertices held fixed off the mesh boundary, "outer": the mesh boundary's vertices}, each a
     sorted int64 array but faces. ValueError when S is empty or no pure surface."""
@@ -112,7 +112,9 @@ def select_surface(mesh, selection="", select_all=False):
     outer = np.unique(outer_facets) if len(outer_facets) else np.zeros(0, dtype=np.int64)
 
     pred = None
-    if not select_all:
+    selection = selection.strip()
+    every = not selection
+    if not every:
         atoms = _expr_atoms(selection)
         if "_" in atoms:
             raise ValueError(f"selection {selection!r}: '_' has no meaning here, write 'ambient'")
@@ -147,7 +149,7 @@ def select_surface(mesh, selection="", select_all=False):
         if holds(labels_of(f_around.get(i, []), own_tags)):
             chosen.append(i)
     faces = facets[chosen]
-    what = "select_all" if select_all else f"selection {selection!r}"
+    what = "the empty selection (every interface)" if every else f"selection {selection!r}"
     on_surface = np.unique(faces) if len(faces) else np.zeros(0, dtype=np.int64)
 
     # every vertex on a region boundary or tracked: with a selection, those it holds on must be
@@ -158,7 +160,7 @@ def select_surface(mesh, selection="", select_all=False):
     on_boundary = np.zeros(n, dtype=bool)
     on_boundary[verts[:, 0][v_distinct >= 2]] = True
     on_boundary |= v_tracked
-    if not select_all:
+    if not every:
         in_s = np.zeros(n, dtype=bool)
         in_s[on_surface] = True
         floating_vertices = []
