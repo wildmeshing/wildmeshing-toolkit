@@ -107,10 +107,9 @@ def test_minimum_separation_spec():
 
 def test_laplacian_smoothing_spec():
     R = spec.load_spec("laplacian_smoothing")
-    p = spec.validate(R, {"input": "m.msh",
-                          "interfaces": ["tag_2",
-                                         {"region": "tag_0", "filter": "tag_1"}]})
-    assert p["smooth_positions"] is True
-    with pytest.raises(ValueError):   # id not allowed on smoothing interfaces
-        spec.validate(R, {"input": "m.msh",
-                          "interfaces": [{"region": "tag_0", "id": 1}]})
+    p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1"})
+    assert p["smooth_positions"] is True and p["select_all"] is False
+    assert p["use_fitting"] is False and p["weight_fitting"] == -1  # fitting off, its weight unset
+    assert p["throw_on_nonconvergence"] is False
+    with pytest.raises(ValueError):   # interfaces gave way to selection
+        spec.validate(R, {"input": "m.msh", "interfaces": ["tag_0"]})
