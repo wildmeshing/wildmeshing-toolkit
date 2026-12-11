@@ -400,6 +400,32 @@ public:
      */
     size_t refine_sizing_around_worst(double max_energy) override;
 
+    /// Tracked surface vertices with no unit extrusion direction meeting the bound.
+    std::vector<size_t> extrusion_direction_failures() const;
+
+    /// Consistently oriented surface and the section 3.3 field in exported mesh numbering.
+    /// An empty result means the surface is empty or has an infeasible vertex.
+    MeshData extrusion_direction_mesh() const;
+
+protected:
+    bool optimization_update_constraints(bool refine) override;
+
+private:
+    struct ExtrusionResult
+    {
+        std::vector<std::array<size_t, 3>> faces;
+        std::map<size_t, Vector3d> directions;
+        std::vector<size_t> failures;
+    };
+
+    std::vector<std::array<size_t, 3>> extrusion_faces() const;
+    ExtrusionResult solve_extrusion_directions(bool maximize_margin) const;
+
+    std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int rings,
+        double factor);
+
 public:
     // substructure functions
 

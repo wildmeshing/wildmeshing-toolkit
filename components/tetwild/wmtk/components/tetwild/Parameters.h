@@ -29,6 +29,9 @@ struct Parameters : public wmtk::OptimizerParameters
     // across each swap pass. Off by default (used by tests / debugging).
     bool check_surface_topology = false;
 
+    bool check_extrusion_directions = false;
+    double extrusion_direction_epsilon = 1e-3;
+
     void init(const Vector3d& min_, const Vector3d& max_)
     {
         min = min_;

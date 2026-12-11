@@ -31,8 +31,10 @@
 //#include <paraviewo/HDF5VTUWriter.hpp>
 #include <bitset>
 #include <limits>
+#include <optional>
 #include <paraviewo/VTUWriter.hpp>
 #include <queue>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "orig/Args.h"
@@ -40,6 +42,55 @@
 #include "orig/State.h"
 
 namespace wmtk::components::tetwild {
+
+namespace {
+
+std::optional<Vector3d> solve_extrusion_direction(
+    const std::vector<Vector3d>& normals,
+    double bound,
+    bool maximize_margin)
+{
+    std::optional<Vector3d> best;
+    double best_margin = 0;
+    const auto consider = [&](const Vector3d& candidate) {
+        const double length = candidate.stableNorm();
+        if (!(length > 0)) return false;
+        const Vector3d direction = candidate / length;
+        double margin = 1;
+        for (const auto& normal : normals) {
+            margin = std::min(margin, normal.dot(direction));
+            if (margin < bound || margin <= best_margin) return false;
+        }
+        best_margin = margin;
+        best = direction;
+        return !maximize_margin;
+    };
+
+    // A passing average is a cheap certificate on ordinary one-rings.
+    Vector3d sum = Vector3d::Zero();
+    for (const auto& normal : normals) sum += normal;
+    if (consider(sum) || best_margin == 1) return best;
+
+    // With a positive optimum, the closest point of the normals' convex hull
+    // to the origin lies on a supporting plane spanned by at most three
+    // normals. Its direction is a normal, a bisector, or a plane normal. The
+    // best margin gives the paper's minimum-norm QP solution x = d / margin.
+    for (size_t i = 0; i < normals.size(); ++i) {
+        const auto& a = normals[i];
+        if (consider(a)) return best;
+        for (size_t j = i + 1; j < normals.size(); ++j) {
+            const auto& b = normals[j];
+            if (consider(a + b)) return best;
+            for (size_t k = j + 1; k < normals.size(); ++k) {
+                const Vector3d axis = (b - a).cross(normals[k] - a);
+                if (consider(axis) || consider(-axis)) return best;
+            }
+        }
+    }
+    return best;
+}
+
+} // namespace
 
 void TetWildMesh::optimization_sanity_checks_extra()
 {
@@ -313,7 +364,6 @@ void TetWildMesh::mesh_improvement_legacy(int max_its)
 
 size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
 {
-    const int n_rings = std::max(0, m_params.stuck_refine_rings);
     // Clamped above, as the original TetWild's updateScalarField target does by ratcheting
     // down from 1e6. Without the clamp a single
     // degenerate tet (quality MAX_ENERGY, reported as 4.6e16) sets filter_energy to 4.6e14,
@@ -354,33 +404,202 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
             seeds.push_back(v);
         }
     }
-    const auto one_ring = [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); };
-    const auto region = utils::grow_vertex_region(seeds, n_rings, one_ring);
+    const auto [refined, region_size] = refine_sizing_near_vertices(
+        seeds,
+        std::max(0, m_params.stuck_refine_rings),
+        m_params.stuck_refine_factor);
 
-    const auto sizing = [this](size_t v) -> double& {
-        return m_vertex_attribute[v].m_sizing_scalar;
-    };
-
-    // Apply the multiplicative refinement, clamped at the floor.
-    const auto refined = utils::apply_sizing_refinement(
-        region,
-        m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
-        sizing);
-
-    // Grade the refined region into its surroundings (monotone, only lowers).
-    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
-
-    // m_quality stores AMIPS^3; report its cube root to match the "max energy".
     logger().info(
         "[stuck-refine] worst {} tets (maxE {:.4}), refined {} of {} region vertices, "
         "filter_energy {:.4}",
         worst.size(),
         worst.back().first,
-        refined.size(),
-        region.size(),
+        refined,
+        region_size,
         filter_energy);
-    return refined.size();
+    return refined;
+}
+
+std::pair<size_t, size_t> TetWildMesh::refine_sizing_near_vertices(
+    const std::vector<size_t>& seeds,
+    int rings,
+    double factor)
+{
+    const auto one_ring = [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); };
+    const auto region = utils::grow_vertex_region(seeds, rings, one_ring);
+    const auto sizing = [this](size_t v) -> double& {
+        return m_vertex_attribute[v].m_sizing_scalar;
+    };
+    const auto refined = utils::apply_sizing_refinement(
+        region,
+        factor,
+        m_params.stuck_refine_min_scalar,
+        sizing);
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
+    return {refined.size(), region.size()};
+}
+
+std::vector<std::array<size_t, 3>> TetWildMesh::extrusion_faces() const
+{
+    auto faces = oriented_tracked_faces();
+    // The oriented chain may emit a coincident face more than once.
+    faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    struct EdgeUse
+    {
+        size_t face;
+        bool ascending;
+        bool paired = false;
+    };
+    std::map<std::array<size_t, 2>, EdgeUse> edges;
+    std::vector<std::vector<std::pair<size_t, bool>>> neighbors(faces.size());
+    for (size_t i = 0; i < faces.size(); ++i) {
+        for (int j = 0; j < 3; ++j) {
+            const size_t a = faces[i][j], b = faces[i][(j + 1) % 3];
+            const auto key = std::array<size_t, 2>{std::min(a, b), std::max(a, b)};
+            auto [it, inserted] = edges.try_emplace(key, EdgeUse{i, a < b});
+            if (inserted) continue;
+            auto& edge = it->second;
+            if (edge.paired) {
+                log_and_throw_error("Extrusion directions require manifold surface edges.");
+            }
+            const bool opposite_flip = edge.ascending == (a < b);
+            neighbors[i].emplace_back(edge.face, opposite_flip);
+            neighbors[edge.face].emplace_back(i, opposite_flip);
+            edge.paired = true;
+        }
+    }
+
+    std::vector<int> flip(faces.size(), -1);
+    for (size_t first = 0; first < faces.size(); ++first) {
+        if (flip[first] >= 0) continue;
+        flip[first] = 0;
+        std::vector<size_t> component{first};
+        bool closed = true;
+        long double six_volume = 0;
+        long double signed_area = 0;
+        const Vector3d origin = m_vertex_attribute[faces[first][0]].m_posf;
+        for (size_t j = 0; j < component.size(); ++j) {
+            const size_t i = component[j];
+            closed &= neighbors[i].size() == 3;
+            const auto& [a, b, c] = faces[i];
+            const Vector3d p = (m_vertex_attribute[a].m_posf - origin) / m_params.diag_l;
+            const Vector3d q = (m_vertex_attribute[b].m_posf - origin) / m_params.diag_l;
+            const Vector3d r = (m_vertex_attribute[c].m_posf - origin) / m_params.diag_l;
+            const Vector3d normal = (q - p).cross(r - p);
+            const int sign = flip[i] ? -1 : 1;
+            six_volume += sign * p.dot(normal);
+            signed_area += sign * normal.stableNorm();
+            for (const auto& [neighbor, opposite_flip] : neighbors[i]) {
+                const int required_flip = flip[i] ^ opposite_flip;
+                if (flip[neighbor] < 0) {
+                    flip[neighbor] = required_flip;
+                    component.push_back(neighbor);
+                } else if (flip[neighbor] != required_flip) {
+                    log_and_throw_error("The tracked surface is non-orientable.");
+                }
+            }
+        }
+        if (closed && six_volume == 0) {
+            log_and_throw_error("Cannot determine outward orientation of a zero-volume surface.");
+        }
+        // An open patch keeps its prevailing input orientation. A closed
+        // component has an unambiguous outward sign from its signed volume.
+        const bool reverse_component = (closed ? six_volume : signed_area) < 0;
+        for (const size_t i : component) {
+            if (bool(flip[i]) != reverse_component) std::swap(faces[i][1], faces[i][2]);
+        }
+    }
+    return faces;
+}
+
+TetWildMesh::ExtrusionResult TetWildMesh::solve_extrusion_directions(bool maximize_margin) const
+{
+    ExtrusionResult result;
+    // Use the repaired winding for both the feasibility check and the final
+    // directions. The export also uses these exact triangles.
+    result.faces = extrusion_faces();
+    std::unordered_map<size_t, std::vector<Vector3d>> incident_normals;
+    for (const auto& [a, b, c] : result.faces) {
+        const Vector3d& p = m_vertex_attribute[a].m_posf;
+        const Vector3d u = (m_vertex_attribute[b].m_posf - p) / m_params.diag_l;
+        const Vector3d v = (m_vertex_attribute[c].m_posf - p) / m_params.diag_l;
+        const Vector3d normal = u.cross(v);
+        const double length = normal.stableNorm();
+        Vector3d unit = Vector3d::Zero();
+        if (length > 0 && std::isfinite(length)) {
+            unit = normal / length;
+        }
+        for (const size_t vid : {a, b, c}) incident_normals[vid].push_back(unit);
+    }
+    const double bound =
+        m_tet_params.extrusion_direction_epsilon * (1 - 8 * std::numeric_limits<double>::epsilon());
+    for (const auto& [vid, normals] : incident_normals) {
+        const auto direction = solve_extrusion_direction(normals, bound, maximize_margin);
+        if (!direction) {
+            result.failures.push_back(vid);
+        } else if (maximize_margin) {
+            result.directions.emplace(vid, *direction);
+        }
+    }
+    std::sort(result.failures.begin(), result.failures.end());
+    return result;
+}
+
+std::vector<size_t> TetWildMesh::extrusion_direction_failures() const
+{
+    return solve_extrusion_directions(false).failures;
+}
+
+MeshData TetWildMesh::extrusion_direction_mesh() const
+{
+    const auto [faces, directions, failures] = solve_extrusion_directions(true);
+    if (directions.empty() || !failures.empty()) return {};
+
+    std::vector<int64_t> tet_ids(vert_capacity());
+    int64_t tet_index = 0;
+    // Same numbering as io::compact_slot_outputs.
+    for (const auto& v : get_vertices()) tet_ids[v.vid(*this)] = tet_index++;
+
+    MeshData mesh;
+    mesh.V.resize(directions.size(), 3);
+    DataMatrix<double> vectors(directions.size(), 3);
+    DataMatrix<int64_t> vertex_ids(directions.size(), 1);
+    std::unordered_map<size_t, int64_t> surface_ids;
+    int64_t row = 0;
+    for (const auto& [vid, direction] : directions) {
+        surface_ids.emplace(vid, row);
+        mesh.V.row(row) = m_vertex_attribute[vid].m_posf;
+        vectors.row(row) = direction;
+        vertex_ids(row, 0) = tet_ids[vid];
+        ++row;
+    }
+    auto& triangles = mesh.cells[CellType::Triangle].connectivity;
+    triangles.resize(faces.size(), 3);
+    for (size_t i = 0; i < faces.size(); ++i) {
+        for (int j = 0; j < 3; ++j) triangles(i, j) = surface_ids.at(faces[i][j]);
+    }
+    mesh.vertex_attributes["extrusion_direction"].values = std::move(vectors);
+    mesh.vertex_attributes["tet_vertex_id"].values = std::move(vertex_ids);
+    return mesh;
+}
+
+bool TetWildMesh::optimization_update_constraints(bool refine)
+{
+    if (!m_tet_params.check_extrusion_directions) return true;
+    const auto failures = extrusion_direction_failures();
+    if (failures.empty()) return true;
+    if (!refine) {
+        logger().info("[extrusion-refine] {} failing surface vertices", failures.size());
+        return false;
+    }
+    const auto [refined, region_size] =
+        refine_sizing_near_vertices(failures, std::max(1, m_params.stuck_refine_rings), 0.5);
+    logger().info(
+        "[extrusion-refine] {} failing surface vertices, refined {} of {} region vertices",
+        failures.size(),
+        refined,
+        region_size);
+    return false;
 }
 
 void bfs_orient(const Eigen::MatrixXi& F, Eigen::MatrixXi& FF, Eigen::VectorXi& C)

@@ -30,6 +30,9 @@
       "eps_rel",
       "length_rel",
       "stop_energy",
+      "check_extrusion_directions",
+      "extrusion_direction_epsilon",
+      "extrusion_directions_output",
       "split_high_valence_threshold",
       "w_amips",
       "smoothing_mode",
@@ -270,6 +273,24 @@
     "type": "float",
     "default": 100,
     "doc": "Target energy. If all tets have an energy below this, tetwild will stop."
+  },
+  {
+    "pointer": "/check_extrusion_directions",
+    "type": "bool",
+    "default": false,
+    "doc": "Require a feasible unit extrusion direction at every vertex of the oriented tracked surface, as in section 3.3 of Bijective Projection in a Shell, in addition to the usual stopping criteria. On a failed check, halve the target edge length around failing vertices over at least one vertex ring, using stuck_refine_rings, stuck_refine_min_scalar and stuck_refine_gradation. The iteration cap still applies. Requires the native optimizer."
+  },
+  {
+    "pointer": "/extrusion_direction_epsilon",
+    "type": "float",
+    "default": 0.001,
+    "doc": "Minimum dot product that a feasible unit extrusion direction must have with every incident oriented unit face normal. Must be in (0, 1]."
+  },
+  {
+    "pointer": "/extrusion_directions_output",
+    "type": "string",
+    "default": "",
+    "doc": "Path of the VTU surface with maximum-margin extrusion_direction vectors and zero-based tet_vertex_id point data. TetWild also writes a TXT file with the same stem and columns tet_vertex_id dx dy dz. A nonempty path enables the extrusion check. After convergence, the file route defaults to <output>_extrusion_directions.vtu and the memory route returns the surface as extrusion_directions and writes the files if a path was specified."
   },
   {
     "pointer": "/split_high_valence_threshold",

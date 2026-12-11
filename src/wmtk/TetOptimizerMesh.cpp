@@ -37,7 +37,7 @@ std::tuple<double, double> TetOptimizerMesh::optimization_quality_stats()
     return get_max_avg_energy();
 }
 
-void TetOptimizerMesh::mesh_improvement(int max_its)
+void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postprocessing)
 {
     m_iterations_used = 0;
     if (optimization_stop_at_float() && round_and_check_all_rounded()) {
@@ -55,6 +55,14 @@ void TetOptimizerMesh::mesh_improvement(int max_its)
     double pre_max_metric = std::get<0>(optimization_quality_stats());
     logger().info("max energy {:.6} | stop {:.6}", pre_max_metric, optimization_stop_metric());
     int refine_cooldown = m_params.stuck_refine_cooldown;
+    const auto postprocess = [&] {
+        if (optimization_bare_coarsen_passes()) {
+            logger().info("========it post========");
+            local_operations({{0, 1, 1, 0}});
+        }
+        coarsen_mesh();
+    };
+    bool postprocessed = false;
 
     for (int it = 0; it < max_its; ++it) {
         m_iterations_used = it + 1;
@@ -94,8 +102,26 @@ void TetOptimizerMesh::mesh_improvement(int max_its)
             logger().info("All rounded!");
         }
 
-        if (max_metric < optimization_stop_metric()) {
-            if (cnt_round == cnt_verts) break;
+        const bool another_iteration = it + 1 < max_its;
+        const bool constraints_met = optimization_update_constraints(another_iteration);
+        if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts &&
+            constraints_met) {
+            if (!recheck_after_postprocessing || postprocessed) break;
+
+            postprocess();
+            postprocessed = true;
+            pre_max_metric = std::get<0>(optimization_quality_stats());
+            const bool post_constraints_met = optimization_update_constraints(another_iteration);
+            const auto vertices = get_vertices();
+            const bool all_rounded = std::all_of(vertices.begin(), vertices.end(), [&](const auto& v) {
+                return m_vertex_attribute[v.vid(*this)].m_is_rounded;
+            });
+            if (pre_max_metric < optimization_stop_metric() && all_rounded && post_constraints_met) {
+                break;
+            }
+            continue;
+        }
+        if (max_metric < optimization_stop_metric() && cnt_round != cnt_verts) {
             logger().info(
                 "energy target reached, but {} of {} vertices are still un-rounded; continuing",
                 cnt_verts - cnt_round,
@@ -123,20 +149,7 @@ void TetOptimizerMesh::mesh_improvement(int max_its)
         pre_max_metric = max_metric;
     }
 
-    if (optimization_bare_coarsen_passes()) {
-        logger().info("========it post========");
-        local_operations({{0, 1, 1, 0}});
-    }
-
-    // Removing what the mesh does not need is the last thing to do, not something to
-    // interleave: it trades cells for nothing but the guarantee that the max energy does not
-    // rise, which is only worth taking once the energy is where it is going to end up.
-    //
-    // NOT gated with the bare passes above. Those are unguarded collapse sweeps; this one runs
-    // in m_coarsen_mode, which an application can use to demand more of an operation than the
-    // main loop does -- topological_offset requires BOTH criteria to be inside tolerance
-    // afterwards, so coarsening can only ever trade elements for a result that is still good.
-    coarsen_mesh();
+    if (!postprocessed) postprocess();
     if (m_params.check_surface_folds) {
         logger().info(
             "refused {} operations that would fold the tracked surface",
