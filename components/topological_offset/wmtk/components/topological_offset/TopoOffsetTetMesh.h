@@ -585,7 +585,9 @@ public:
      * before anything moves -- after the simplicial embedding, before the repulsion and the march
      * -- and never rebuilt: what they hold is held where it was then, in the loop and in a TetWild
      * pass alike. The offset surface is held by nothing in the loop; only a TetWild pass holds it,
-     * to m_offset_envelope (build_final_envelopes()).
+     * to m_offset_envelope (build_final_envelopes()). A region face the front lies along (BOTH
+     * HELD AND FRONT, label_offset_boundary()) is held as a region face, by its class, in the loop
+     * and in a TetWild pass, as 2D holds a region edge (surface_envelope_for_edge()).
      *
      * Which faces are held, asked live of the mesh (the operations carry the cell labels it
      * reads), never stored: every tracked face but the offset surface, in the loop as in a TetWild
@@ -1990,6 +1992,11 @@ public:
     /// untrack_covered_boundaries() re-derive the flag from it for the corners whose faces they
     /// untrack, and check_offset_membership() compares the two.
     bool vertex_has_tracked_face(size_t vid) const;
+    /// Whether ANY region face (face_is_region(): tracked, not of the offset surface's class) is
+    /// incident to vid: what m_is_on_region says, exactly. The collapse re-derives the flag from
+    /// it for the survivor and the dead edge's link (collapse_after_vertex()), and
+    /// check_offset_membership() compares the two.
+    bool vertex_has_region_face(size_t vid) const;
     /// Every live offset face through vid, from vid's own tet list alone (see
     /// vertex_has_live_offset_face()): fn(sorted vertex triple, its band cell) for each, until fn
     /// returns true; returns whether one did. A band face on the domain boundary counts.
@@ -2735,13 +2742,35 @@ public:
      * after the fact). The offset surface: nothing in the loop, m_offset_envelope in a TetWild
      * pass. A held face (face_is_held()): the base's rule, the envelopes of its labels. Any other
      * tracked face: nothing.
+     *
+     * A face of the offset surface that is a region face by its class (BOTH HELD AND FRONT) is
+     * held as a region face, by the attributes the caller passes -- those the face carries or,
+     * for one an operation is making, those it will -- as 2D's surface_envelope_for_edge() reads
+     * its segment's. Not by the new face's slot: it can hold a recycled face's attributes
+     * (MEASURED 2026-12-02: read there, a turn-0 swap threw "a tracked simplex has no labels").
+     * Until this change every face of the offset surface was held by nothing in the loop, its
+     * class unread, so a region face the front lies along moved with the front, unchecked
+     * (audit_surface_containment() counts only faces with an envelope). MEASURED (t100033_out
+     * 0.5, two held spheres, one thread): 75 of 145 such sphere faces more than envelope_size
+     * from the sphere as loaded at turn 12; and with the loop's clean-up free at crossing
+     * vertices (label_cleanup(), ELIGIBILITY), a flip made one such face held again, already
+     * outside, and the next split of its edge threw (#1217's "containment was broken before this
+     * split", turn 7).
      */
     std::shared_ptr<Envelope> surface_envelope_for_face(
         const std::array<size_t, 3>& vids,
         const FaceAttributes& attr) const override
     {
+        // A region face by the caller's attributes, before the lookup, as 2D's
+        // surface_envelope_for_edge() reads them: the split's verdict asks about its parent face,
+        // gone by then (TetOptimizerMeshSplit.cpp), and the lookup's fallback, m_envelope, is the
+        // union of every held face, which can call a parent inside that is outside its own labels'
+        // envelope. Every other caller asks about an existing face, which this answers as before.
+        if (attr.m_is_surface_fs && attr.m_surface_class != OFFSET_SURFACE_CLASS) {
+            return TetOptimizerMesh::surface_envelope_for_face(vids, attr);
+        }
         const auto found = try_tuple_from_face(vids);
-        if (!found) return m_envelope; // not reached: every caller asks about an existing face
+        if (!found) return m_envelope; // the split's verdict on a parent face of another class
         const Tuple& f = std::get<0>(*found);
         if (f.switch_tetrahedron(*this) && face_is_offset_surface_live(f)) {
             return m_tetwild_pass ? m_offset_envelope : nullptr;

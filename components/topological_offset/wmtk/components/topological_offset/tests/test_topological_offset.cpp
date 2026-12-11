@@ -280,6 +280,62 @@ TEST_CASE("held_faces_and_their_envelopes", "[3d][envelope]")
 }
 
 
+TEST_CASE("held_and_front_face_keeps_its_envelope", "[3d][envelope]")
+{
+    // A HELD face that is also FRONT: held_faces_and_their_envelopes' two tets, tet 0 the band and
+    // tet 1 not, so their shared face -- the a/b boundary -- is a face of the offset surface too,
+    // as where the front lies along a held sphere. It keeps its region class
+    // (label_offset_boundary(), with label growth and without) and stays held, to the envelopes of
+    // its labels, as 2D holds a region edge the front lies along (surface_envelope_for_edge()).
+    // Until this change 3D held such a face by nothing, its class unread, and a corner pushed off
+    // went unrefused. MEASURED then (t100033_out 0.5, two held spheres, one thread): 75 of 145 such
+    // sphere faces more than envelope_size from the sphere as loaded at turn 12.
+    const bool growth = GENERATE(true, false);
+    INFO((growth ? "label growth" : "no label growth"));
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(5, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1;
+    Eigen::MatrixXi T(2, 4);
+    T << 0, 1, 2, 3, 4, 1, 2, 3;
+    MatrixSi Tags(2, 2);
+    Tags.coeffRef(0, 0) = 1; // tet 0 -> a
+    Tags.coeffRef(1, 1) = 1; // tet 1 -> b
+    std::vector<std::string> tag_names = {"a", "b"};
+    Parameters param;
+    param.envelope_size = 1e-3; // tests skip Parameters::init(); give the build a real eps
+    param.label_growth = growth;
+    TopoOffsetTetMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi F_env_dummy;
+    mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, tag_names);
+    mesh.build_envelopes();
+    const auto f = std::get<0>(mesh.tuple_from_face({{1, 2, 3}}));
+    const size_t fid = f.fid(mesh);
+    const auto envelope_of = [&]() {
+        return mesh.surface_envelope_for_face({{1, 2, 3}}, mesh.m_face_attribute[fid]);
+    };
+    const auto held_env = envelope_of();
+    REQUIRE(held_env != nullptr);
+
+    // What the construction leaves where the band ends on the a/b boundary.
+    mesh.m_tet_attribute[0].label = 2;
+    mesh.m_face_extra[fid].label = 2;
+    mesh.label_offset_boundary();
+    REQUIRE(mesh.face_is_offset_surface_live(f));
+    CHECK(mesh.face_is_region(fid));
+    CHECK(mesh.face_is_held(f));
+    CHECK(envelope_of() == held_env);
+    for (size_t v = 1; v < 4; ++v) CHECK(mesh.vertex_is_held(v));
+    const auto& attr = mesh.m_face_attribute[fid];
+    CHECK(!mesh.surface_triangle_is_outside(1, 2, 3, attr));
+    // A corner pushed 10 eps off the face's plane takes it out of its envelope: the loop's
+    // operations and smoother refuse the move.
+    const Eigen::Vector3d p1 = V.row(1).transpose();
+    mesh.set_vertex_position(1, p1 + 1e-2 * Eigen::Vector3d(1., 1., 1.).normalized());
+    CHECK(mesh.surface_triangle_is_outside(1, 2, 3, attr));
+    mesh.set_vertex_position(1, p1);
+}
+
+
 TEST_CASE("held_edges_and_their_envelopes_2d", "[2d][envelope]")
 {
     // The 2D twin of held_faces_and_their_envelopes. A 2 x 2 grid of squares on [0, 2]^2, the
@@ -11784,6 +11840,48 @@ TEST_CASE("label-growth-held-crossing-2d", "[offset][2d]")
     CHECK(on_line > 0); // the front still crosses the line
 }
 
+TEST_CASE("crossed-held-boundary-is-not-out-of-reach-2d", "[offset][2d]")
+{
+    // The reachability check (check_level_set_reachable()) on a boundary the band crosses as
+    // constructed: label-growth-held-crossing-2d's input, B protected, offset to 0.3 through the
+    // loop with label growth off, so the label-change test holds the line x = 0 and refuses every
+    // triangle at a crossing vertex. Such a refusal is no sign the level set is out of reach: the
+    // crossing moves along the line, and the loop converges. The check leaves a held corner the
+    // front passes through out of its count (label_cleanup(), held_depth). MEASURED (2026-12-02)
+    // with it counted: the run threw at turn 2; with the throw off, it converged, every front
+    // vertex within 0.79 front_conv of the level set.
+    const double delta = 0.3;
+    MeshData input = grid_2d({{"p", {{4, 4}}}});
+    auto& tris = input.cells.at(CellType::Triangle);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tris.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tris.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 3; ++c) x += input.V(tris.connectivity(r, c), 0) / 3.;
+        tags(r, x > 0. ? 1 : 0) = 1;
+    }
+    tris.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", delta}}})},
+        {"label_growth", false},
+        {"protected_tags", "B"},
+        {"max_rounds", 10},
+        {"num_threads", 1}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(res = components::topological_offset::topological_offset(j, {{"m", input}}));
+    const auto front = result_front_2d(res.first.at("mesh"));
+    REQUIRE(!front.empty());
+    const Vector2d p = grid_point_2d({{4, 4}});
+    size_t on_line = 0;
+    for (const auto& e : front) {
+        for (const Vector2d& x : e) {
+            CHECK(std::abs((x - p).norm() - delta) <= 0.1 * delta);
+            on_line += std::abs(x[0]) < 1e-12 ? 1 : 0;
+        }
+    }
+    CHECK(on_line > 0); // the front still crosses the line
+}
+
 TEST_CASE("label-growth-split-edge-labels-2d", "[offset][2d]")
 {
     // label-growth-held-crossing-2d's input, target 0.15, label growth alone: the run completes,
@@ -12129,6 +12227,78 @@ TEST_CASE("label-growth-held-crossing-3d", "[offset][3d]")
         on_plane += std::abs(x[0]) < 1e-12 ? 1 : 0;
     }
     CHECK(on_plane > 0); // the front still crosses the plane
+}
+
+TEST_CASE("crossed-held-boundary-is-not-out-of-reach-3d", "[offset][3d]" + release_only)
+{
+    // crossed-held-boundary-is-not-out-of-reach-2d's 3D twin, on label-growth-held-crossing-3d's
+    // input: B protected, offset to 0.3 through the loop with label growth off. MEASURED
+    // (2026-12-02): with the loop's clean-up free at crossing vertices (ELIGIBILITY) and a held
+    // corner on the front counted, the run threw at turn 3 (one cell, its crossing vertex 0.094
+    // inside the level set against front_conv 0.03); with the throw off, it converged, every front
+    // vertex within 0.54 front_conv. Before, the clean-up skipped those cells and none was counted.
+    const double delta = 0.3;
+    MeshData input = point_grid({{"p", {{4, 4, 4}}}});
+    auto& tets = input.cells.at(CellType::Tetrahedron);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tets.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tets.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 4; ++c) x += input.V(tets.connectivity(r, c), 0) / 4.;
+        tags(r, x > 0. ? 1 : 0) = 1;
+    }
+    tets.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", delta}}})},
+        {"label_growth", false},
+        {"protected_tags", "B"},
+        {"max_rounds", 10},
+        {"num_threads", 1}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(res = components::topological_offset::topological_offset(j, {{"m", input}}));
+    const auto front = result_front_vertices_3d(res.first.at("mesh"));
+    REQUIRE(!front.empty());
+    const Vector3d p = grid_point({{4, 4, 4}});
+    size_t on_plane = 0;
+    for (const Vector3d& x : front) {
+        CHECK(std::abs((x - p).norm() - delta) <= 0.1 * delta);
+        on_plane += std::abs(x[0]) < 1e-12 ? 1 : 0;
+    }
+    CHECK(on_plane > 0); // the front still crosses the plane
+}
+
+TEST_CASE("collapse-keeps-the-region-flag-exact", "[offset][3d]" + release_only)
+{
+    // m_is_on_region is exactly vertex_has_region_face() through the loop: a collapse re-derives
+    // it for the survivor and the dead edge's link (collapse_after_vertex()), so a vertex whose
+    // last region face dies with the edge loses it. vertex_is_on_surface() reads the flag, and
+    // compute_vertex_order() throws for a vertex it admits without a tracked face.
+    // perform_sanity_checks compares the two and throws on a difference. Here p is offset to 0.6
+    // by label growth across the held plane x = 0.25 between A and B
+    // (crossed-held-boundary-is-not-out-of-reach-3d's input, the plane moved). MEASURED
+    // (2026-12-09), with the survivor's flag the OR of the two ends and the link's left as it
+    // was: two region faces that were also front, each the last region face of its third corner
+    // ((0, 0.5, 0) and (0, 0, 0.5)), died in collapses of the remesh pass after growth, and the
+    // check after that pass threw (2 vertices flagged with no region face) -- as on
+    // image-simulation's aeropress `separate`, where the loop's clean-up then threw at turn 1.
+    MeshData input = point_grid({{"p", {{4, 4, 4}}}});
+    auto& tets = input.cells.at(CellType::Tetrahedron);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tets.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tets.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 4; ++c) x += input.V(tets.connectivity(r, c), 0) / 4.;
+        tags(r, x > 0.15 ? 1 : 0) = 1;
+    }
+    tets.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.6}}})},
+        {"max_rounds", 1},
+        {"perform_sanity_checks", true},
+        {"throw_on_unreachable_level_set", false},
+        {"throw_on_nonconvergence", false},
+        {"num_threads", 1}};
+    REQUIRE_NOTHROW(components::topological_offset::topological_offset(j, {{"m", input}}));
 }
 
 TEST_CASE("label-growth-two-bands-3d", "[offset][3d]")

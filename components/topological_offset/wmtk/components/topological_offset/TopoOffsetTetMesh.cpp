@@ -537,8 +537,10 @@ bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
 {
     // See the declaration. The caller has a tracked face (m_is_surface_fs); the offset surface
     // is surface_envelope_for_face()'s to answer, and is excluded here for vertex_is_held().
-    // Every region boundary, the input complex's included, in the loop as in a TetWild pass.
-    return !face_is_offset_surface_live(f);
+    // Every region boundary, the input complex's included, in the loop as in a TetWild pass --
+    // a region face the front lies along too (BOTH HELD AND FRONT), by its class, as
+    // surface_envelope_for_face() holds it.
+    return !face_is_offset_surface_live(f) || face_is_region(f.fid(*this));
 }
 
 bool TopoOffsetTetMesh::vertex_is_held(const size_t vid) const

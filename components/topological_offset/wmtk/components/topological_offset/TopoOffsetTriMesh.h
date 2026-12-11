@@ -2182,6 +2182,11 @@ public:
     /// clean-up re-derives the flag from it for the corners of a triangle it flips, and
     /// check_offset_membership() compares the two.
     bool vertex_has_tracked_edge(size_t vid) const;
+    /// Whether ANY region edge (edge_is_region(), not on the mesh boundary, as
+    /// untrack_unbounding() reads it) is incident to vid: what m_is_on_region says, exactly. The
+    /// collapse re-derives the flag from it for the survivor and the dead edge's link
+    /// (collapse_after_vertex()), and check_offset_membership() compares the two.
+    bool vertex_has_region_edge(size_t vid) const;
     /**
      * @brief Re-derive m_is_on_offset for one vertex from the face labels, exactly: a vertex is
      * on the offset boundary iff some incident edge has the band on one side and a non-complex
