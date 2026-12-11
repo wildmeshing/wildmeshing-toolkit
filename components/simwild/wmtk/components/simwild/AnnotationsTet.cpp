@@ -2,6 +2,8 @@
 #include "SimWildMesh.h"
 #include "TightSealGeom.hpp"
 
+#include <wmtk/utils/SimplicialEmbedding.hpp>
+
 #include <array>
 #include <map>
 #include <numeric>
@@ -677,6 +679,70 @@ void SimWildMesh::tight_seal_geom(
         if (in_R(t.tid(*this))) {
             can_seal = true;
             break;
+        }
+    }
+
+    // 0. R is made simplicially embedded (wmtk/utils/SimplicialEmbedding.hpp): each tet outside R
+    // whose four faces lie on R is split at its centroid, then each face outside R whose three
+    // edges do, then each edge outside R joining two vertices of R at a third of it, from its
+    // lower-id end. Then no tet, face or edge outside R has all its vertices on R: a gap one cell
+    // wide between R's vertices gets a vertex inside it, whose label (step 2) decides whether the
+    // gap is in J; without it, the labels of R's own vertices alone would decide.
+    // It comes before S is traced (step 1) because it changes S. With a small distance, a single
+    // edge may join two parts of R across a thin gap: both its ends are on R, so S does not cross
+    // it; once it is split, each half can, and S then runs through the gap. Tracing S changes no
+    // cell, so R is still embedded for the march back (step 2), and that step's splits keep it
+    // so: each child outside R keeps its parent's corner off R.
+    // A third, not the midpoint: the midpoint of an edge joining two bodies lies exactly on their
+    // bisector wherever its ends are their nearest points, and the fill then splits the edges
+    // around it within rounding of it, leaving cells of ulp size. Such cells are tolerated rather
+    // than prevented: a vertex the op leaves exact keeps its rational coordinates (the Python
+    // route hands them on), and a later remeshing step cleans those cells up. The third only
+    // makes them rarer, by not creating such vertices; vertices the mesh already has can still
+    // tie (on a mirror plane, say).
+    if (can_seal) {
+        const wmtk::utils::TetComplex R_complex{
+            [&](const size_t vid) {
+                for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
+                    if (in_R(tid)) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            [&](const Tuple& e) {
+                for (const Tuple& t :
+                     get_incident_tets_for_edge(e.vid(*this), switch_vertex(e).vid(*this))) {
+                    if (in_R(t.tid(*this))) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            [&](const Tuple& f) {
+                if (in_R(f.tid(*this))) {
+                    return true;
+                }
+                const auto opp = f.switch_tetrahedron(*this);
+                return opp.has_value() && in_R(opp->tid(*this));
+            },
+            [&](const Tuple& t) { return in_R(t.tid(*this)); }};
+        m_edge_split_fraction = Rational(1.) / Rational(3.);
+        tight_seal::ClearOnExit<std::optional<Rational>> clear_split_fraction{
+            m_edge_split_fraction};
+        const wmtk::utils::SimplicialEmbeddingStats emb =
+            wmtk::utils::simplicial_embedding(*this, R_complex);
+        logger().info(
+            "tight_seal_geom: simplicial embedding of the regions: split {} tets, {} faces and {} "
+            "edges",
+            emb.tets_split,
+            emb.faces_split,
+            emb.edges_split);
+        if (emb.refused > 0) {
+            logger().warn(
+                "tight_seal_geom: {} splits of the simplicial embedding were refused; a tet "
+                "outside the regions may still have all its corners on them",
+                emb.refused);
         }
     }
 

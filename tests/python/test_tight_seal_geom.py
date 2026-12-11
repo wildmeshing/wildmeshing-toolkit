@@ -407,3 +407,30 @@ def test_fill_takes_each_cell_to_its_nearest_color():
         for other in TAGS:
             if other != tag:
                 assert np.all(d[tag] <= d[other] + 1e-9)
+
+
+def _two_bodies_one_cell_apart(dim):
+    """Bodies a (2 < x < 4) and b (5 < x < 7), a gap one cell wide between them: every vertex of
+    the gap lies on a or b."""
+    if dim == 2:
+        return _grid_mesh(9, 10, lambda x, y: (
+            None if not 2 < y < 8 else "a" if 2 < x < 4 else "b" if 5 < x < 7 else None))
+    return _grid_mesh_3d(9, 6, 6, lambda x, y, z: (
+        None if not (2 < y < 4 and 2 < z < 4) else "a" if 2 < x < 4 else "b" if 5 < x < 7
+        else None))
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_a_gap_the_ball_passes_through_stays_open_though_every_vertex_lies_on_the_regions(dim):
+    # The gap is 1 wide and the ball 0.5: the closing leaves it open. Each cell of the gap has all
+    # its corners on a or b, so their labels alone would mark the gap; the simplicial embedding
+    # puts vertices inside it first, a third of the way across from an edge's lower-id end, and
+    # the dilation surface then runs through it.
+    mesh = _two_bodies_one_cell_apart(dim)
+    out = _seal(mesh, distance=0.5, **_colors(["a", "b"]))
+    for tag in ("a", "b"):
+        assert _measure(out, tag) == pytest.approx(_measure(mesh, tag), abs=1e-9)
+    x = np.asarray(out["V"])[:, 0]
+    in_gap = x[(x > 4 + 1e-9) & (x < 5 - 1e-9)]
+    assert len(in_gap) > 0
+    assert np.all(np.isclose(in_gap, 4 + 1 / 3) | np.isclose(in_gap, 5 - 1 / 3))
