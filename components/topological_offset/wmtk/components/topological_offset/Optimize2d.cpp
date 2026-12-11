@@ -599,8 +599,15 @@ void TopoOffsetTriMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         if (w == v1_id || w == v2_id) continue;
         refresh_offset_membership(w);
     }
-    m_vertex_extra[v2_id].m_is_on_region =
-        m_vertex_extra.at(v1_id).m_is_on_region || m_vertex_extra.at(v2_id).m_is_on_region;
+    // The region half is not an OR either: re-derived from the region edges, which the base has
+    // written back by now (vertex_has_region_edge()), for v2 and for the link -- the dead edge
+    // may have been the last region edge at its ends. As 3D, which measured it
+    // (TopoOffsetTetMesh::collapse_after_vertex()).
+    m_vertex_extra[v2_id].m_is_on_region = vertex_has_region_edge(v2_id);
+    for (const size_t w : m_collapse_edge_link.local()) {
+        if (w == v1_id || w == v2_id) continue;
+        m_vertex_extra[w].m_is_on_region = vertex_has_region_edge(w);
+    }
     // The survivor now carries both vertices' geometry, so it lies on the union of their
     // boundaries. See VertexExtra2d::m_boundary_labels.
     m_vertex_extra[v2_id].m_boundary_labels.merge(m_vertex_extra.at(v1_id).m_boundary_labels);
@@ -4015,6 +4022,43 @@ void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
     m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_edge(vid);
 }
 
+bool TopoOffsetTriMesh::vertex_has_region_edge(const size_t vid) const
+{
+    // Reads vid's own face list and the faces in it, nothing else, as
+    // vertex_has_live_offset_edge(): eid() and switch_face() read the other end's list, outside
+    // the collapse's lock for a vertex of the dead edge's link. An edge's slot is its lower face's
+    // fid * 3 + local index (Tuple::eid()); both its faces hold vid and vid's list is sorted, so
+    // the first face in the list holding the edge is the lower one, and a second one means it is
+    // not on the domain boundary. As 3D (TopoOffsetTetMesh::vertex_has_region_face()).
+    struct Side
+    {
+        size_t other; ///< the edge's other end
+        size_t slot;
+        bool shared;
+    };
+    std::vector<Side> sides;
+    for (const size_t fid : get_one_ring_fids_for_vertex(vid)) {
+        for (size_t k = 0; k < 3; ++k) {
+            const Tuple e = tuple_from_edge(fid, k);
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            if (a != vid && b != vid) continue;
+            const size_t u = a == vid ? b : a;
+            const auto it = std::find_if(sides.begin(), sides.end(), [&](const Side& s) {
+                return s.other == u;
+            });
+            if (it == sides.end()) {
+                sides.push_back({u, 3 * fid + k, false});
+            } else {
+                it->shared = true;
+            }
+        }
+    }
+    for (const Side& s : sides) {
+        if (s.shared && edge_is_region(s.slot)) return true;
+    }
+    return false;
+}
+
 bool TopoOffsetTriMesh::vertex_has_tracked_edge(const size_t vid) const
 {
     for (const Tuple& e : get_one_ring_edges_for_vertex(vid)) {
@@ -4071,6 +4115,30 @@ void TopoOffsetTriMesh::check_offset_membership(const char* when) const
             when,
             flag_no_tracked,
             tracked_no_flag);
+    }
+    // m_is_on_region, exactly vertex_has_region_edge(). As 3D.
+    size_t region_no_edge = 0, edge_no_region = 0;
+    for (const Tuple& v : get_vertices()) {
+        const size_t vid = v.vid(*this);
+        const bool edge = vertex_has_region_edge(vid);
+        const bool flag = m_vertex_extra[vid].m_is_on_region;
+        if (flag && !edge) ++region_no_edge;
+        if (edge && !flag) ++edge_no_region;
+    }
+    logger().info(
+        "\t[sanity] m_is_on_region @ {}: flagged without a region edge {}, a region edge without "
+        "the flag {}",
+        when,
+        region_no_edge,
+        edge_no_region);
+    if (region_no_edge != 0 || edge_no_region != 0) {
+        log_and_throw_error(
+            "m_is_on_region is out of step @ {}: {} vertices carry it with no region edge, {} "
+            "have a region edge without it. An operation changed a region edge without "
+            "re-deriving its corners' flag.",
+            when,
+            region_no_edge,
+            edge_no_region);
     }
     if (flagged_not_live != 0 || live_not_flagged != 0) {
         log_and_throw_error(
@@ -5623,37 +5691,22 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     };
 
     // ELIGIBILITY: two labels only, so that the topology test sees everything t touches. Every
-    // triangle sharing a vertex with t is band or non-band (no input-complex triangle). And no
-    // corner of t is where a held boundary
-    // -- a tag boundary, the curve group or the box (vertex_is_on_region()) -- and the front
-    // meet along a front edge whose other end is on a held boundary too: the construction makes
-    // edges between band and non-band that are both held and front and carry the offset class,
-    // which the held objects' test cannot see, and an edge on a held boundary has both ends on
-    // it (so this refuses every such edge, and also any front chord between two held vertices).
-    // A corner where the front only crosses a held boundary -- its front edges leave it -- the
-    // held objects' test decides, as every other corner on the input complex, a held point, a
-    // held boundary or the box. MEASURED (2026-11-12, two overlapping disks, tag_0 offset to 0.2
-    // with tag_1 held, 2D): refusing every corner where a held boundary and the front meet, as
-    // 3D does (2026-11-10), froze the labels around each crossing; smoothing alone slid the
-    // crossing along tag_1 at 0.0005 of d per turn, its two folds still there at turn 200, with
-    // 0 front edges on tag_1 at the construction.
-    // Since 2026-11-17 a held edge the front lies along keeps its region class (BOTH HELD AND
-    // FRONT, label_offset_boundary(), flip()), so the held objects' test sees it, and the corner
-    // it ends at is that test's to decide: only a front chord between two held vertices, which no
-    // held object carries, is still refused here.
-    const auto front_edge_to_region = [&](const size_t v) {
-        for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
-            if (!edge_is_offset_surface_live(e)) continue;
-            if (held_object_edge(e)) continue;
-            const std::array<size_t, 2> ev = get_edge_vids(e);
-            if (vertex_is_on_region(ev[0] == v ? ev[1] : ev[0])) return true;
-        }
-        return false;
-    };
-    // Label growth (corners) decides region contact by THE REGION TEST below, which sees every
-    // tag's triangles, the input complex's too, so it reads neither the front-to-region clause
-    // nor the input-complex neighbours; an input point is no region boundary and the region test
-    // cannot see it, so a triangle at one is left. As 3D.
+    // triangle sharing a vertex with t is band or non-band (no input-complex triangle). A corner
+    // where a held boundary -- a tag boundary, the curve group or the box (vertex_is_on_region())
+    // -- and the front meet is the label-change test's to decide, in the loop as in growth, as
+    // 3D: an edge a flip makes both held and front keeps its region class (flip()) and stays
+    // held (surface_envelope_for_edge()). MEASURED (2026-11-12, two overlapping disks, tag_0
+    // offset to 0.2 with tag_1 held, 2D): refusing every corner where a held boundary and the
+    // front meet, as 3D did (from 2026-11-10 until this change), froze the labels around each
+    // crossing; smoothing alone slid the crossing along tag_1 at 0.0005 of d per turn, its two
+    // folds still there at turn 200, with 0 front edges on tag_1 at the construction. From then
+    // until this change the loop still refused a corner with a front edge to another held vertex
+    // that no held object carries (a front chord between two held vertices, and before 2026-11-17
+    // every held edge the front lies along, which took the offset class then), for the held
+    // objects' test, which could not see it; the label-change test replaced that test on
+    // 2026-11-26. Label growth (corners) does not read the input-complex neighbours: its test sees
+    // every tag's triangles, the input complex's too. An input point is no region boundary and that
+    // test cannot see it, so a triangle at one is left. As 3D.
     const auto input_point = [&](const size_t v) {
         if (!m_points_held) return !m_vertex_extra[v].point_inputs.none();
         if (!m_track_feature_points) return false;
@@ -5663,10 +5716,6 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     const auto eligible = [&](const size_t fid) {
         for (const size_t v : oriented_tri_vids(fid)) {
             if (corners && input_point(v)) return false;
-            if (!corners && vertex_is_on_region(v) && m_vertex_extra[v].m_is_on_offset &&
-                front_edge_to_region(v)) {
-                return false;
-            }
             for (const size_t s : get_one_ring_fids_for_vertex(v)) {
                 const int l = label_of(s);
                 if (!corners && l != 0 && l != 2) return false;
@@ -5762,7 +5811,9 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // passing outside the held object is already within the bar, so only a held object deeper
     // than that makes the level set out of reach. As in 3D (MEASURED there: double_sphere with
     // tag_1 held, a refused cell's held corner 0.001 inside against front_conv 0.005 threw at
-    // turn 5 before the depth rule; the held point, 0.05 inside against 0.03, throws).
+    // turn 5 before the depth rule; the held point, 0.05 inside against 0.03, throws). A held
+    // corner the front already passes through (m_is_on_offset, a crossing vertex) is left out, as
+    // 3D (which says why, and the measurement).
     const auto held_depth = [&](const size_t fid) {
         const std::array<size_t, 3> vs = oriented_tri_vids(fid);
         const int piece = place_piece(vs.data(), 3);
@@ -5770,7 +5821,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         double depth = -std::numeric_limits<double>::infinity();
         size_t deepest = vs[0];
         for (const size_t v : vs) {
-            if (!be || !held_object_vertex(v)) continue;
+            if (!be || !held_object_vertex(v) || m_vertex_extra[v].m_is_on_offset) continue;
             const double dv = region_delta(piece) - be->distance(m_vertex_attribute[v].m_posf);
             if (dv > depth) {
                 depth = dv;
