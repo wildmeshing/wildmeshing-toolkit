@@ -373,7 +373,9 @@ change. So the tracked surface gets ids of its own, in
 fills these in:
 - **`is_tracked_face`:** `m_is_surface_fs`.
 - **`orient_tracked_face`:** the input orientation `m_orientation` on the face (its id from
-  its lowest tet), ascending vertex order where it is 0.
+  its lowest tet), ascending vertex order where it is 0. It is 0 where coincident inputs face
+  opposite ways and cancel, so a sheet there is not oriented consistently. The map orients each
+  patch itself (see *The map*), so this decides only the corner order stored.
 - **`tracked_feature_edges`:** tagged feature edges (`m_feature_edge_attribute`) that are edges
   of tracked faces. tetwild's operations keep them by the history's rules: a split halves one,
   a collapse remaps, swaps refuse them.
@@ -611,8 +613,23 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
         rational coordinates, and was 100 times slower.
     - Feature curves split a patch into sides, each flattened on its own.
     - Curves that end inside a patch are cut into wedges.
+    - A patch is oriented before it is flattened. A face facing against its neighbours, across
+      an edge the patch keeps whole, is laid out turned over, its corners 0 and 1 swapped in
+      `Face::sub`. tetwild leaves such faces where coincident inputs face opposite ways (see
+      `orient_tracked_face` above). Until 2026-12 those patches were not disks: they were
+      relabelled, counted in `not_a_disk`, and their points jumped by up to an edge. That gave
+      593 warnings on the offsetting pyramid (a tetwild run, relative eps 1e-3,
+      `preserve_topology`).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
+      a moved vertex does. The survivor takes its place on every side of the curve, and each
+      side gets a virtual vertex at the two places, measured from the same end. The curve's
+      points keep their place along it, the same on every side.
+      - Until 2026-12, the sides without the survivor kept their layouts, so their points rode
+        with the vertex, up to an edge.
+      - On the offsetting pyramid (a vertex where two sheets cross, collapsed into one of them)
+        that left 41 output points more than three edge lengths from their preimages.
   - **Vertex moves** (smoothing), by `Smoothing`:
     - `flatten`, the default: the vertex's star before and after, flattened jointly per side,
       so points stay where they were on the surface. A curve vertex slides along the curve by
@@ -631,7 +648,11 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     - A tangent-plane projection with a flatten fallback kept flatten's quality at half its
       cost, but saved only 1–8% of a whole tetwild run, and was not worth its complexity.
   - **`relabel`:** a renumbering.
-  - **`embed`:** location in space among the sources.
+  - **`embed`:** location in space among the sources. Between steps a point's coordinates are
+    homogeneous: a split leaves their sum at t0 or t1, and they are scaled to 1 only at the end.
+    The embed scales them before placing the point in space. Until 2026-12 it did not, so a
+    point landed at that sum times its place, measured from the origin, clamped onto the
+    nearest face: 0.4 m off on the offsetting pyramid.
   - **`replace_faces`:** faces with nowhere to go.
 - **Warnings.** `build_warnings()`, and the `MapWarnings` a `to_input` / `to_output` call fills
   when given one, say where the map is not a bijection. A call's warnings are its own: mapping
@@ -1269,6 +1290,10 @@ What is left under `preserve_topology` (101168: 298 warnings, no welds):
   the joint flattening refuses, and each such face is mapped onto itself by barycentric
   coordinates. That is a bijection on the face, though possibly not consistent with its
   neighbours along the curves; not looked into.
+
+Not counted: a curve junction collapsed along one of its curves. The sheets off that curve
+keep their layouts, because the junction is a corner of their outline between two curves and
+has to map to the junction. Their points ride with it.
 
 ## Extending the mapping component
 

@@ -184,6 +184,14 @@ bool positive(const Eigen::Vector2d& a, const Eigen::Vector2d& b, const Eigen::V
     return utils::predicates::orient2d(a, b, c) == utils::predicates::Orientation::POSITIVE;
 }
 
+/// Whether a cell's face is laid out whole with its corners in the face's order, so that a point's
+/// coordinates in it are its coordinates in the face: not cut into pieces, not turned over.
+bool whole(const SurfaceMap::Face& f)
+{
+    return f.sub[0] == Eigen::Vector3d::UnitX() && f.sub[1] == Eigen::Vector3d::UnitY() &&
+           f.sub[2] == Eigen::Vector3d::UnitZ();
+}
+
 /// The piece of a face holding a point, among those from `first` to `last`, and the point in it.
 std::pair<size_t, Eigen::Vector3d> piece_of(
     const Eigen::Vector3d& bary,
@@ -193,7 +201,7 @@ std::pair<size_t, Eigen::Vector3d> piece_of(
 {
     size_t piece = first;
     Eigen::Vector3d l = bary;
-    if (last - first > 1) {
+    if (last - first > 1 || !whole(pieces[first])) {
         double best = -std::numeric_limits<double>::infinity();
         for (size_t k = first; k < last; ++k) {
             const Eigen::Vector3d lk = local_coordinates(pieces[k].sub, bary);
@@ -244,6 +252,35 @@ Landing land(const Eigen::Vector2d& q, const std::vector<SurfaceMap::Face>& to)
 /// A face's own corners, in its barycentric coordinates.
 const TriangleH kFaceCorners = {
     {Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ()}};
+/// A face turned over in a layout: its corners 0 and 1 swapped, each where it is in the face. Also
+/// kFaceCorners mirrored, coordinates 0 and 1 swapped (pieces_in_face()).
+const TriangleH kTurned = {
+    {Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitZ()}};
+
+/// The corners of the pieces first..last of a face, in the face's coordinates, positively
+/// oriented as locate() and walk() take them: the pieces of a face turned over in its layout are
+/// negatively oriented in the face, so they are mirrored -- coordinates 0 and 1 swapped -- and
+/// `corners`, the face's own corners, with them. A point's coordinates in a piece are the same
+/// either way.
+std::vector<TriangleH> pieces_in_face(
+    const std::vector<SurfaceMap::Face>& from,
+    const size_t first,
+    const size_t last,
+    TriangleH& corners)
+{
+    std::vector<TriangleH> out;
+    for (size_t k = first; k < last; ++k) out.push_back(from[k].sub);
+    Eigen::Matrix3d S;
+    for (int k = 0; k < 3; ++k) S.col(k) = out.front()[k];
+    const bool mirrored = S.determinant() < 0;
+    corners = mirrored ? kTurned : kFaceCorners;
+    if (mirrored) {
+        for (TriangleH& t : out) {
+            for (Eigen::Vector3d& c : t) std::swap(c[0], c[1]);
+        }
+    }
+    return out;
+}
 
 using exact::Hom;
 using exact::Value;
@@ -336,13 +373,20 @@ TriangleDD triangle_dd(
     return t;
 }
 
-/// The point with coordinates bary + lo (double-double) on triangle t, in space.
+/// The point with coordinates bary + lo (double-double) on triangle t, in space. Between steps the
+/// coordinates are homogeneous (their sum is not 1; map_raw scales them once, at the end), so they
+/// are scaled to sum 1 here, in double-double, as seg_point_dd does for curves.
 Vector3dd point_dd(const TriangleDD& t, const Eigen::Vector3d& bary, const Eigen::Vector3d& lo)
 {
+    Vector3dd b;
+    for (int k = 0; k < 3; ++k) b[k] = dd::sum(bary[k], lo[k]);
+    const dd sum = b[0] + b[1] + b[2];
+    if (sum.hi > 0) {
+        for (int k = 0; k < 3; ++k) b[k] /= sum;
+    }
     Vector3dd p = Vector3dd::Constant(dd(0.));
     for (int k = 0; k < 3; ++k) {
-        const dd b = dd::sum(bary[k], lo[k]);
-        for (int d = 0; d < 3; ++d) p[d] += b * t[k][d];
+        for (int d = 0; d < 3; ++d) p[d] += b[k] * t[k][d];
     }
     return p;
 }
@@ -988,9 +1032,7 @@ std::optional<std::pair<Eigen::Vector3d, BaryTail>> terms_of(const Hom& h, const
 /// leaves alone, has them.
 Hom in_face(const SurfaceMap::Face& g, const Hom& l)
 {
-    if (g.sub[0] == kFaceCorners[0] && g.sub[1] == kFaceCorners[1] && g.sub[2] == kFaceCorners[2]) {
-        return l;
-    }
+    if (whole(g)) return l;
     // sum_k l_k sub_k, at the current precision; a coordinate with a single term by 1 is l's own.
     std::array<Value, 3> out;
     bool copied = true;
@@ -1063,7 +1105,7 @@ struct CellGeometry
     /// corner or an edge a piece shares with the face keeps its coordinates as they are.
     std::pair<size_t, Hom> piece_of(const Hom& b, const size_t first, const size_t last) const
     {
-        if (last - first == 1) return {first, b};
+        if (last - first == 1 && whole(from[first])) return {first, b};
         for (size_t k = first; k < last; ++k) {
             if (const auto l = carry(kFaceCorners, b, from[k].sub)) return {k, *l};
         }
@@ -1098,9 +1140,9 @@ struct CellGeometry
                 }
             }
         }
-        std::vector<TriangleH> pieces;
-        for (size_t k = first; k < last; ++k) pieces.push_back(from[k].sub);
-        if (const auto at = locate(pieces, exact::Point{&kFaceCorners, b})) {
+        TriangleH corners;
+        const std::vector<TriangleH> pieces = pieces_in_face(from, first, last, corners);
+        if (const auto at = locate(pieces, exact::Point{&corners, b})) {
             return {first + at->tri, at->bary};
         }
         const auto [k, l] = tracking::piece_of(b.v, from, first, last);
@@ -1220,7 +1262,7 @@ struct CellGeometry
     /// The real corners of the face whose pieces are first..last, as laid out (lifted).
     TriangleH face_corners(const size_t first, const size_t last) const
     {
-        if (last - first == 1) return from_uv[first];
+        if (last - first == 1 && whole(from[first])) return from_uv[first];
         TriangleH out = from_uv[first];
         for (size_t k = first; k < last; ++k) {
             for (int j = 0; j < 3; ++j) {
@@ -1292,16 +1334,87 @@ struct Piece
         {Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ()}};
 };
 
+/// Which faces of a patch to turn over so that the patch is oriented: a face reached from one
+/// across an edge of two faces, not in `cuts`, is turned over if the edge runs the same way in
+/// both. The first face of each part keeps its orientation, so an oriented patch turns none.
+/// Nothing if a part cannot be oriented. Coincident inputs facing opposite ways leave patches
+/// that are not oriented: tetwild orients a face of the tracked surface by the inputs on it, and
+/// those cancel there.
+std::optional<std::vector<char>> turned_over(
+    const std::vector<Tri>& ts,
+    const std::set<std::array<uint64_t, 2>>& cuts)
+{
+    std::map<std::array<uint64_t, 2>, std::vector<size_t>> edge_faces;
+    for (size_t i = 0; i < ts.size(); ++i) {
+        for (int k = 0; k < 3; ++k) {
+            uint64_t a = ts[i][k], b = ts[i][(k + 1) % 3];
+            if (a > b) std::swap(a, b);
+            edge_faces[{{a, b}}].push_back(i);
+        }
+    }
+    // Whether the edge (a, b), a < b, runs from a to b in face f.
+    const auto runs_up = [&ts](const size_t f, const std::array<uint64_t, 2>& e) {
+        for (int k = 0; k < 3; ++k) {
+            if (ts[f][k] == e[0]) return ts[f][(k + 1) % 3] == e[1];
+        }
+        return false;
+    };
+    std::vector<char> turn(ts.size(), 0), seen(ts.size(), 0);
+    for (size_t s = 0; s < ts.size(); ++s) {
+        if (seen[s]) continue;
+        seen[s] = 1;
+        std::vector<size_t> stack = {s};
+        while (!stack.empty()) {
+            const size_t f = stack.back();
+            stack.pop_back();
+            for (int k = 0; k < 3; ++k) {
+                uint64_t a = ts[f][k], b = ts[f][(k + 1) % 3];
+                if (a > b) std::swap(a, b);
+                const std::array<uint64_t, 2> e = {{a, b}};
+                const std::vector<size_t>& fs = edge_faces[e];
+                if (fs.size() != 2 || cuts.count(e)) continue;
+                const size_t g = fs[0] == f ? fs[1] : fs[0];
+                const char want = char(turn[f] ^ char(runs_up(f, e) == runs_up(g, e)));
+                if (seen[g]) {
+                    if (turn[g] != want) return std::nullopt;
+                    continue;
+                }
+                seen[g] = 1;
+                turn[g] = want;
+                stack.push_back(g);
+            }
+        }
+    }
+    return turn;
+}
+
+/// `ts` with the faces `turn` marks turned over.
+std::vector<Tri> turn_over(std::vector<Tri> ts, const std::vector<char>& turn)
+{
+    for (size_t i = 0; i < ts.size(); ++i) {
+        if (turn[i]) std::swap(ts[i][0], ts[i][1]);
+    }
+    return ts;
+}
+
 /// The faces of a patch before or after an edit, and the 3D positions of their corners.
 struct Patch
 {
     std::vector<Piece> pieces;
     Positions P;
 
-    Patch(const std::vector<uint64_t>& fs, const std::vector<Tri>& ts, Positions positions)
+    /// The faces `fs` with corners `ts`, the ones `turned` marks (if any) turned over in `ts`.
+    Patch(
+        const std::vector<uint64_t>& fs,
+        const std::vector<Tri>& ts,
+        Positions positions,
+        const std::vector<char>& turned = {})
         : P(std::move(positions))
     {
-        for (size_t i = 0; i < fs.size(); ++i) pieces.push_back({fs[i], ts[i]});
+        for (size_t i = 0; i < fs.size(); ++i) {
+            pieces.push_back({fs[i], ts[i]});
+            if (!turned.empty() && turned[i]) pieces.back().sub = kTurned;
+        }
     }
 
     std::vector<Tri> tris() const
@@ -1667,6 +1780,62 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         return cut_ts;
     };
 
+    // Slides the corner of the outline at slots[i] -- `vb` before, `va` after, between `prev` and
+    // `next` on both -- along the outline, from `from_first_old` to `from_first_new` of the way
+    // along it, measured from `first`, the end with the smaller vertex id: prev if `prev_first`,
+    // next otherwise. Each patch gets a virtual vertex `w` where the other has the corner, so a
+    // point of the outline keeps its place along it, whichever side of a curve it is on: every
+    // side measures from the same end. False if a place is not inside (0, 1).
+    const auto slide = [](Patch& before,
+                          Patch& after,
+                          Slots& slots,
+                          const size_t i,
+                          const uint64_t prev,
+                          const uint64_t vb,
+                          const uint64_t va,
+                          const uint64_t next,
+                          const bool prev_first,
+                          const double from_first_old,
+                          const double from_first_new,
+                          const uint64_t w) {
+        if (!(from_first_old > 0 && from_first_old < 1 && from_first_new > 0 &&
+              from_first_new < 1)) {
+            return false;
+        }
+        const bool towards_first = from_first_new < from_first_old;
+        const bool moved = from_first_new != from_first_old;
+        const bool towards_prev = prev_first ? towards_first : !towards_first;
+        const double f_old = prev_first ? from_first_old : 1 - from_first_old;
+        const double f_new = prev_first ? from_first_new : 1 - from_first_new;
+        // Measured from the other end, 1 - from_first rounds to 1 once from_first is below
+        // 2^-54: the splits below would divide 0 by 0 (a NaN, which the clamp keeps). Such a move
+        // is not mapped this way, as one that leaves (0, 1).
+        if (!(f_old > 0 && f_old < 1 && f_new > 0 && f_new < 1)) return false;
+        // Kept off the edge's ends, as a collapse's: a split there would be a piece flat in the
+        // face but not in the domain, which the map could not invert. The bounds are symmetric,
+        // so the other side of the curve, measuring from its other end, splits the edge at the
+        // same point.
+        const auto clamped = [](double tau) { return std::clamp(tau, 0.01, 0.99); };
+        if (moved && towards_prev) {
+            if (!before.split(prev, vb, clamped(f_new / f_old), w) ||
+                !after.split(va, next, clamped((f_old - f_new) / (1 - f_new)), w)) {
+                return false;
+            }
+            slots[i] = {w, va};
+            slots.insert(slots.begin() + long(i) + 1, {vb, w});
+        } else if (moved) {
+            if (!before.split(vb, next, clamped((f_new - f_old) / (1 - f_old)), w) ||
+                !after.split(prev, va, clamped(f_old / f_new), w)) {
+                return false;
+            }
+            slots[i] = {vb, w};
+            slots.insert(slots.begin() + long(i) + 1, {w, va});
+        } else {
+            slots[i] = {vb, va};
+        }
+        return true;
+    };
+
     // The cell of a collapse or swap: the patch before and after it, cut along the curves inside
     // them, on the outline of the patch before. A `removed` vertex on that outline -- on the
     // boundary or a curve, maybe more than once -- stays on it, and the triangle after the edit
@@ -1681,18 +1850,35 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                              const uint64_t removed,
                              const uint64_t kept,
                              const uint64_t slide_other,
+                             const std::vector<uint64_t>& off_curve,
                              const Positions& P_uncut,
                              const Positions& Pa_uncut,
                              Cell& cell) -> bool {
         LocalIds ids;
         Positions P = P_uncut, Pa = Pa_uncut;
-        const auto before_t = cut(before_t_uncut, before_features, P, ids, removed, kept);
-        const auto after_t = cut(after_t_uncut, features_in(after_t_uncut), Pa, ids, kNone, kNone);
+        // Oriented first, across the edges the cut keeps. A face after keeps its turn: an edit
+        // renames corners in place, so the faces it keeps face the way they did.
+        const auto turn = turned_over(before_t_uncut, before_features);
+        if (!turn) return false;
+        std::vector<char> turn_after(after_f.size(), 0);
+        for (size_t i = 0; i < after_f.size(); ++i) {
+            const auto it = std::find(before_f.begin(), before_f.end(), after_f[i]);
+            if (it != before_f.end()) turn_after[i] = (*turn)[size_t(it - before_f.begin())];
+        }
+        const auto before_t =
+            cut(turn_over(before_t_uncut, *turn), before_features, P, ids, removed, kept);
+        const auto after_t =
+            cut(turn_over(after_t_uncut, turn_after),
+                features_in(after_t_uncut),
+                Pa,
+                ids,
+                kNone,
+                kNone);
         if (!before_t || !after_t) return false;
         const auto loop = disk_boundary(*before_t);
         if (!loop) return false;
-        const Patch before(before_f, *before_t, P);
-        Patch after(after_f, *after_t, Pa);
+        Patch before(before_f, *before_t, P, *turn);
+        Patch after(after_f, *after_t, Pa, turn_after);
         Slots slots;
         for (const uint64_t v : *loop) slots.emplace_back(v, v);
         std::vector<size_t> on_outline;
@@ -1719,6 +1905,43 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         const bool kept_inside = std::none_of(loop->begin(), loop->end(), [&](uint64_t v) {
             return ids.vertex_of(v) == kept;
         });
+        // A vertex of one curve collapsed into a vertex off every curve (`off_curve`: the removed
+        // vertex's two neighbours along it): the survivor takes its place on the curve on every
+        // side of it, those without the survivor too -- whose layouts the outline above leaves
+        // as they were, so the points there ride with the vertex, up to an edge. Instead it slides
+        // along the curve, as a moved vertex does (move_cells()), so that the curve's points keep
+        // their places along it, alike on every side.
+        if (off_curve.size() == 2 && kept_inside && on_outline.size() == 1) {
+            const size_t i = on_outline.front();
+            const auto [prev, next] = neighbours(i);
+            const uint64_t vp = ids.vertex_of(prev), vn = ids.vertex_of(next);
+            if (std::minmax(vp, vn) == std::minmax(off_curve[0], off_curve[1]) &&
+                after.P.count(prev) && after.P.count(next)) {
+                const uint64_t first = vp < vn ? prev : next, second = first == prev ? next : prev;
+                const auto fraction = [&](const Positions& Q, const uint64_t v) {
+                    const double a = (Q.at(first) - Q.at(v)).norm(),
+                                 b = (Q.at(v) - Q.at(second)).norm();
+                    return a + b > 0 ? a / (a + b) : -1.;
+                };
+                Patch slid_before = before, slid_after = after;
+                Slots slid = slots;
+                if (slide(
+                        slid_before,
+                        slid_after,
+                        slid,
+                        i,
+                        prev,
+                        (*loop)[i],
+                        kept,
+                        next,
+                        first == prev,
+                        fraction(P, (*loop)[i]),
+                        fraction(after.P, kept),
+                        ids.fresh(removed))) {
+                    return joint(slid_before, slid_after, slid, cell);
+                }
+            }
+        }
         bool split_all = true, kept_placed = false;
         const size_t n_loop = loop->size();
         for (const size_t i : on_outline) {
@@ -1800,8 +2023,10 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         const UV uv_before = tutte(before_tris, fixed_before);
         const UV uv_after = tutte(after_tris, fixed);
         bool ok = true;
+        const auto sub = [](const char turned) { return turned ? kTurned : kFaceCorners; };
         for (size_t i = 0; i < before_f.size(); ++i) {
-            cell.before.push_back({before_f[i], layout(before_tris[i], uv_before)});
+            cell.before.push_back(
+                {before_f[i], layout(before_tris[i], uv_before), sub((*turn)[i])});
             ok = positive(
                      cell.before.back().uv[0],
                      cell.before.back().uv[1],
@@ -1809,7 +2034,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                  ok;
         }
         for (size_t i = 0; i < after_f.size(); ++i) {
-            cell.after.push_back({after_f[i], layout(after_tris[i], uv_after)});
+            cell.after.push_back({after_f[i], layout(after_tris[i], uv_after), sub(turn_after[i])});
             ok = positive(
                      cell.after.back().uv[0],
                      cell.after.back().uv[1],
@@ -1873,9 +2098,12 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     fs.push_back(star[i]);
                     ts.push_back(star_t[i]);
                 }
+                const auto turn = turned_over(ts, {});
+                if (!turn) return false;
+                ts = turn_over(std::move(ts), *turn);
                 const auto loop = disk_boundary(ts);
                 if (!loop) return false;
-                Patch before(fs, ts, P), after(fs, ts, Pa);
+                Patch before(fs, ts, P, *turn), after(fs, ts, Pa, *turn);
                 Slots slots;
                 for (const uint64_t u : *loop) slots.emplace_back(u, u);
                 const auto it = std::find(loop->begin(), loop->end(), v);
@@ -1893,35 +2121,20 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                                      b = (Q.at(v) - Q.at(second)).norm();
                         return a + b > 0 ? a / (a + b) : -1.;
                     };
-                    const double from_first_old = fraction(P), from_first_new = fraction(Pa);
-                    if (!(from_first_old > 0 && from_first_old < 1 && from_first_new > 0 &&
-                          from_first_new < 1)) {
+                    if (!slide(
+                            before,
+                            after,
+                            slots,
+                            i,
+                            prev,
+                            v,
+                            v,
+                            next,
+                            prev == first,
+                            fraction(P),
+                            fraction(Pa),
+                            kVirtual)) {
                         return false;
-                    }
-                    const bool towards_first = from_first_new < from_first_old;
-                    const bool moved = from_first_new != from_first_old;
-                    const bool towards_prev = prev == first ? towards_first : !towards_first;
-                    const double f_old = prev == first ? from_first_old : 1 - from_first_old;
-                    const double f_new = prev == first ? from_first_new : 1 - from_first_new;
-                    // Measured from the other end, 1 - from_first rounds to 1 once from_first is
-                    // below 2^-54: the splits below would divide 0 by 0 (a NaN, which the clamp
-                    // keeps). Such a move is not mapped this way, as one that leaves (0, 1).
-                    if (!(f_old > 0 && f_old < 1 && f_new > 0 && f_new < 1)) return false;
-                    // Kept off the edge's ends, as a collapse's: a split there would be a piece
-                    // flat in the face but not in the domain, which the map could not invert. The
-                    // bounds are symmetric, so the other side of the curve, measuring from its
-                    // other end, splits the edge at the same point.
-                    const auto clamped = [](double tau) { return std::clamp(tau, 0.01, 0.99); };
-                    if (moved && towards_prev) {
-                        before.split(prev, v, clamped(f_new / f_old), kVirtual);
-                        after.split(v, next, clamped((f_old - f_new) / (1 - f_new)), kVirtual);
-                        slots[i] = {kVirtual, v};
-                        slots.insert(slots.begin() + long(i) + 1, {v, kVirtual});
-                    } else if (moved) {
-                        before.split(v, next, clamped((f_new - f_old) / (1 - f_old)), kVirtual);
-                        after.split(prev, v, clamped(f_old / f_new), kVirtual);
-                        slots[i] = {v, kVirtual};
-                        slots.insert(slots.begin() + long(i) + 1, {kVirtual, v});
                     }
                 }
                 Cell cell;
@@ -2069,6 +2282,10 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             const std::vector<uint64_t> rm_cn = curve_neighbors(removed);
             const std::vector<uint64_t> kp_cn = curve_neighbors(kept);
             const bool curve_into_sheet = star && !rm_cn.empty() && kp_cn.empty();
+            // A vertex of one curve collapsed into one off every curve slides along the curve
+            // (flatten()).
+            const std::vector<uint64_t> off_curve =
+                rm_cn.size() == 2 && kp_cn.empty() ? rm_cn : std::vector<uint64_t>{};
             uint64_t slide_other = kNone;
             if (rm_cn.size() >= 3 && kp_cn.size() == 2 &&
                 std::find(kp_cn.begin(), kp_cn.end(), removed) != kp_cn.end()) {
@@ -2119,6 +2336,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                             removed,
                             kept,
                             slide_other,
+                            off_curve,
                             b.P,
                             positions_of(side_after_t),
                             cell)) {
@@ -2164,6 +2382,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     kNone,
                     kNone,
                     kNone,
+                    {},
                     P,
                     P,
                     cell)) {
@@ -3220,9 +3439,10 @@ std::vector<std::vector<SurfaceCurve>> SurfaceMap::map_curves_once(
                 // A face in pieces bends along their edges: cut the segment there first, in the
                 // face, exactly.
                 std::vector<HWalkPiece> parts = {{0, {b0, b1}}};
-                if (last - first > 1) {
-                    std::vector<TriangleH> sub_tris;
-                    for (size_t k = first; k < last; ++k) sub_tris.push_back(from[k].sub);
+                if (last - first > 1 || !whole(from[first])) {
+                    TriangleH unused;
+                    const std::vector<TriangleH> sub_tris =
+                        pieces_in_face(from, first, last, unused);
                     const auto [a, la] = g->piece_of(b0, first, last);
                     const auto [b, lb] = g->piece_of(b1, first, last);
                     const auto cut =

@@ -1220,3 +1220,223 @@ TEST_CASE("surface-map-triple-junction-collapse-continuity", "[tracking][surface
         CHECK(warnings == 0);
     }
 }
+
+TEST_CASE("surface-map-embed-after-a-split", "[tracking][surfaces]")
+{
+    // A split, then an embed. A point the split maps keeps coordinates that sum to t0 or t1, not
+    // 1, until the end of the map: the embed has to place it by them scaled to 1. Unscaled, it
+    // was placed at that sum times where it is, from the origin, then clamped onto the nearest
+    // face -- 0.4 m off on the offsetting pyramid (2026-12).
+    history::SurfaceHistory h;
+    h.vertices = {{1, 1, 1}, {3, 1, 1}, {1, 3, 1}};
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{{0, 1, 2}}};
+    h.face_alive = {1};
+    h.edits.push_back(
+        {history::EditKind::split_edge, {0, 1, 3}, {0, 1}, {{3, Eigen::Vector3d(2, 1, 1)}}});
+    // One face again, on both halves.
+    history::Edit e{history::EditKind::embed, {0, 1, 2}, {2, 0, 1}, {}};
+    for (uint64_t v = 0; v < 3; ++v) e.moves.push_back({v, h.vertices[v]});
+    h.edits.push_back(e);
+
+    const SurfaceMap map(h);
+    CHECK(map.build_warnings().total() == 0);
+    for (const Eigen::Vector3d b :
+         {Eigen::Vector3d(0.3, 0.7, 0),
+          Eigen::Vector3d(0.8, 0.2, 0),
+          Eigen::Vector3d(0.2, 0.3, 0.5),
+          Eigen::Vector3d(0.1, 0.6, 0.3)}) {
+        tracking::MapWarnings w;
+        const SurfacePoint p{0, b};
+        const auto there = map.to_output({p}, &w);
+        CHECK(w.total() == 0);
+        REQUIRE(there[0].face == 0);
+        const Eigen::Vector3d x = position(p, map.input_vertices(), map.input_faces());
+        const Eigen::Vector3d y = position(there[0], map.output_vertices(), map.output_faces());
+        INFO("bary " << b.transpose() << " -> " << there[0].bary.transpose());
+        CHECK((x - y).norm() < 1e-12);
+    }
+}
+
+TEST_CASE("surface-map-misoriented-patch", "[tracking][surfaces]")
+{
+    // A bumpy grid, smoothed, swapped and collapsed inside: once with its faces oriented, once
+    // with some of them turned over, as tetwild leaves its tracked surface where coincident
+    // inputs face opposite ways (the offsetting pyramid, 2026-12). Each patch is oriented before
+    // it is flattened, so the two map alike; the second's patches were not disks, relabelled
+    // (not_a_disk), and their points jumped by up to an edge.
+    const auto grid = [](const std::set<size_t>& turned) {
+        history::SurfaceHistory h;
+        for (int j = 0; j < 4; ++j) {
+            for (int i = 0; i < 4; ++i) {
+                h.vertices.push_back({double(i), double(j), 0.1 * std::sin(1.3 * i + 0.7 * j)});
+            }
+        }
+        h.vertex_alive.assign(h.vertices.size(), 1);
+        for (int j = 0; j < 3; ++j) {
+            for (int i = 0; i < 3; ++i) {
+                const uint64_t a = uint64_t(i + 4 * j), b = a + 1, c = a + 5, d = a + 4;
+                h.faces.push_back({{a, b, c}});
+                h.faces.push_back({{a, c, d}});
+            }
+        }
+        for (const size_t f : turned) std::swap(h.faces[f][0], h.faces[f][1]);
+        h.face_alive.assign(h.faces.size(), 1);
+        // Vertex 5 moves; the edge (5, 10) between faces 8 (5, 6, 10) and 9 (5, 10, 9) becomes
+        // (6, 9); 10 collapses into 9. All inside.
+        h.edits.push_back(
+            {history::EditKind::move_vertices, {}, {}, {{5, Eigen::Vector3d(1.2, 1.1, 0.05)}}});
+        h.edits.push_back({history::EditKind::swap_edge, {5, 10, 9, 6}, {8, 9}, {}});
+        h.edits.push_back({history::EditKind::collapse_edge, {10, 9}, {}, {}});
+        return h;
+    };
+    const std::set<size_t> turned = {3, 8, 15};
+    const SurfaceMap oriented(grid({})), misoriented(grid(turned));
+    CHECK(oriented.build_warnings().total() == 0);
+    CHECK(misoriented.build_warnings().total() == 0);
+
+    // The same points, in each map's own corner order, land at the same place.
+    const auto pts = sample(oriented.input_face_alive(), 10, 21);
+    std::vector<SurfacePoint> pts_turned = pts;
+    for (auto& p : pts_turned) {
+        if (turned.count(p.face)) std::swap(p.bary[0], p.bary[1]);
+    }
+    tracking::MapWarnings w;
+    const auto a = oriented.to_output(pts, &w);
+    CHECK(w.total() == 0);
+    const auto b = misoriented.to_output(pts_turned, &w);
+    CHECK(w.total() == 0);
+    double err = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        const Eigen::Vector3d x =
+            position(a[i], oriented.output_vertices(), oriented.output_faces());
+        const Eigen::Vector3d y =
+            position(b[i], misoriented.output_vertices(), misoriented.output_faces());
+        err = std::max(err, (x - y).norm());
+    }
+    CHECK(err < 1e-9);
+
+    size_t warnings = 0;
+    CHECK(
+        round_trip(misoriented, sample(misoriented.input_face_alive(), 10, 22), true, warnings) <
+        kRoundTrip);
+    CHECK(warnings == 0);
+    CHECK(
+        round_trip(misoriented, sample(misoriented.output_face_alive(), 10, 23), false, warnings) <
+        kRoundTrip);
+    CHECK(warnings == 0);
+}
+
+TEST_CASE("surface-map-curve-vertex-collapsed-off-the-curve", "[tracking][surfaces]")
+{
+    // Four half-sheets meet along the curve 0 - 1 - 2 (on the x axis). Vertex 1 collapses into
+    // 4, inside the sheet y > 0: 4 takes its place on the curve, on every sheet. The sheets
+    // without 4 used to keep their layouts, so their points rode along with the vertex, by up to
+    // the 0.4 from 1 to 4 (the offsetting pyramid, 2026-12); the curve now slides instead, its
+    // points keeping their places along it, alike on all four sheets.
+    history::SurfaceHistory h;
+    h.vertices = {
+        {0, 0, 0}, // 0: curve
+        {1, 0, 0}, // 1: curve, removed
+        {2, 0, 0}, // 2: curve
+        // y > 0, z = 0: 4 inside
+        {0, 0.5, 0},
+        {1.3, 0.25, 0}, // 4: kept
+        {2, 0.5, 0},
+        {0, 1, 0},
+        {1, 1, 0},
+        {2, 1, 0},
+        // y < 0, z = 0
+        {0, -1, 0},
+        {1, -1, 0},
+        {2, -1, 0},
+        // z > 0, y = 0
+        {0, 0, 1},
+        {1, 0, 1},
+        {2, 0, 1},
+        // z < 0, y = 0
+        {0, 0, -1},
+        {1, 0, -1},
+        {2, 0, -1},
+    };
+    h.vertex_alive.assign(h.vertices.size(), 1);
+    h.faces = {
+        // y > 0
+        {{0, 1, 4}}, // 0
+        {{0, 4, 3}},
+        {{1, 2, 5}}, // 2
+        {{1, 5, 4}},
+        {{3, 4, 7}},
+        {{3, 7, 6}},
+        {{4, 5, 8}},
+        {{4, 8, 7}},
+        // y < 0
+        {{1, 0, 9}}, // 8
+        {{1, 9, 10}},
+        {{2, 1, 10}}, // 10
+        {{2, 10, 11}},
+        // z > 0
+        {{0, 1, 13}}, // 12
+        {{0, 13, 12}},
+        {{1, 2, 14}}, // 14
+        {{1, 14, 13}},
+        // z < 0
+        {{1, 0, 15}}, // 16
+        {{1, 15, 16}},
+        {{2, 1, 16}}, // 18
+        {{2, 16, 17}},
+    };
+    h.face_alive.assign(h.faces.size(), 1);
+    h.edits.push_back({history::EditKind::collapse_edge, {1, 4}, {}, {}});
+
+    const SurfaceMap map(h);
+    CHECK(map.build_warnings().total() == 0);
+    const auto& V = map.output_vertices();
+    const auto& F = map.output_faces();
+    const auto at = [&](const SurfacePoint& p) {
+        tracking::MapWarnings w;
+        const auto there = map.to_output({p}, &w);
+        CHECK(w.total() == 0);
+        return position(there[0], V, F);
+    };
+    // The faces of each sheet on the edges (0, 1) and (1, 2), and the coordinates of a point s of
+    // the way along the edge in each.
+    const std::array<std::pair<uint64_t, bool>, 4> on_01 = {
+        {{0, true}, {8, false}, {12, true}, {16, false}}};
+    const std::array<std::pair<uint64_t, bool>, 4> on_12 = {
+        {{2, true}, {10, false}, {14, true}, {18, false}}};
+    const auto along = [](const double s, const bool forward) {
+        return forward ? Eigen::Vector3d(1 - s, s, 0) : Eigen::Vector3d(s, 1 - s, 0);
+    };
+    // Every sheet takes a point of the curve to the same place.
+    for (const double s : {0.0, 0.2, 0.5, 0.8, 1.0}) {
+        for (const auto* faces : {&on_01, &on_12}) {
+            const Eigen::Vector3d x = at({(*faces)[0].first, along(s, (*faces)[0].second)});
+            for (const auto& [f, forward] : *faces) {
+                CHECK((at({f, along(s, forward)}) - x).norm() < 1e-12);
+            }
+        }
+    }
+    // Vertex 1, half way along the curve, goes half way along it after: on (0, 4), at its share
+    // of the curve's length -- not to 4.
+    const Eigen::Vector3d k = h.vertices[4], c0 = h.vertices[0], c2 = h.vertices[2];
+    const double l0 = (k - c0).norm(), l1 = (c2 - k).norm();
+    const Eigen::Vector3d half = c0 + (0.5 * (l0 + l1) / l0) * (k - c0);
+    for (const auto& [f, forward] : on_01) {
+        CHECK((at({f, along(1, forward)}) - half).norm() < 1e-12);
+    }
+    // The sheets without 4 move by about as much as the curve does near 1 (0.2), not as 1 does.
+    double moved = 0;
+    for (const SurfacePoint& p : sample(map.input_face_alive(), 10, 31)) {
+        if (p.face < 8) continue;
+        moved =
+            std::max(moved, (at(p) - position(p, map.input_vertices(), map.input_faces())).norm());
+    }
+    CHECK(moved < 0.25);
+
+    size_t warnings = 0;
+    CHECK(round_trip(map, sample(map.input_face_alive(), 10, 32), true, warnings) < kRoundTrip);
+    CHECK(warnings == 0);
+    CHECK(round_trip(map, sample(map.output_face_alive(), 10, 33), false, warnings) < kRoundTrip);
+    CHECK(warnings == 0);
+}
