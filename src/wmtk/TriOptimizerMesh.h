@@ -356,6 +356,10 @@ public:
     /// Collapses refused because they would drop or displace a feature point, in the current
     /// collapse pass. Diagnostic; reported at the end of the pass when nonzero.
     std::atomic<size_t> m_feature_rejects = 0;
+    /// Collapses refused under preserve_topology because they would move a vertex of a tracked
+    /// curve off it (collapse_edge_before()), in the current collapse pass. Diagnostic, as
+    /// m_feature_rejects.
+    std::atomic<size_t> m_off_curve_rejects = 0;
 
     /**
      * @brief True while a pass of the shared operations runs.

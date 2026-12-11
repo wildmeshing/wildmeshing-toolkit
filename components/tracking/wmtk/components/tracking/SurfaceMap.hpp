@@ -231,7 +231,9 @@ public:
     const std::vector<size_t>& warned_edits() const { return m_warned_edits; }
     /// A face of a patch with the domain position of each of its corners -- or a piece of one:
     /// a face the map splits virtually appears as several, each with its corners given as
-    /// barycentric coordinates in the face.
+    /// barycentric coordinates in the face. A face facing against the rest of its patch is laid
+    /// out turned over, its corners 0 and 1 swapped in `sub` (and in any pieces of it), so that
+    /// the layout stays positively oriented.
     struct Face
     {
         uint64_t fid;
