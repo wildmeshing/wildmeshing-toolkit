@@ -593,6 +593,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>record_flatness</b> (
 <tr class="separator:a7f806e41ce515b39ee2c6a207eb38555"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ab343272cef11190b4ca7505a66409c5d" id="r_ab343272cef11190b4ca7505a66409c5d"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ab343272cef11190b4ca7505a66409c5d">vertex_has_tracked_edge</a> (size_t vid) const</td></tr>
 <tr class="separator:ab343272cef11190b4ca7505a66409c5d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4413492dba885a9f2f328c65e769c6b7" id="r_a4413492dba885a9f2f328c65e769c6b7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a4413492dba885a9f2f328c65e769c6b7">vertex_has_region_edge</a> (size_t vid) const</td></tr>
+<tr class="separator:a4413492dba885a9f2f328c65e769c6b7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a03b80a331a4379bf23336e2c7210bd8b" id="r_a03b80a331a4379bf23336e2c7210bd8b"><td class="memItemLeft" align="right" valign="top"><a id="a03b80a331a4379bf23336e2c7210bd8b" name="a03b80a331a4379bf23336e2c7210bd8b"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>refresh_offset_membership</b> (size_t vid)</td></tr>
 <tr class="memdesc:a03b80a331a4379bf23336e2c7210bd8b"><td class="mdescLeft">&#160;</td><td class="mdescRight">Re-derive m_is_on_offset for one vertex from the face labels, exactly: a vertex is on the offset boundary iff some incident edge has the band on one side and a non-complex face on the other. Called from the hooks where an operation can change the answer &ndash; the collapse (v2 and the edge's link) and the split (the new vertex). Reads labels, never the flag it is writing. Leaves m_vertex_attribute[vid].m_is_on_surface alone (the base's union over every tracked surface). As in 3D. <br /></td></tr>
@@ -7127,6 +7129,26 @@ the stored AMIPS^3") is constant there and no barrier; p = 3 grows like A^2 (3D'
       </table>
 </div><div class="memdoc">
 <p>Whether vertex <code>vid</code> is an input point of label <code>bit</code>: by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html#ab918153e2174de32f4be36e9703c8ce0">VertexExtra2d::point_inputs</a> until <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#ad1c06307c51fb843f030019f5dfaf04d">hold_curves_and_points()</a> anchors the points, by its anchor's labels after. As <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8121fe2f6b24c6dc38df54f5e0bdf733">TopoOffsetTetMesh::vertex_has_point()</a>. </p>
+
+</div>
+</div>
+<a id="a4413492dba885a9f2f328c65e769c6b7" name="a4413492dba885a9f2f328c65e769c6b7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4413492dba885a9f2f328c65e769c6b7">&#9670;&#160;</a></span>vertex_has_region_edge()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::TopoOffsetTriMesh::vertex_has_region_edge </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>vid</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Whether ANY region edge (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#abe47e2b128889168f24392f2c4ea15cc">edge_is_region()</a>, not on the mesh boundary, as <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a8144991dab78d3a67f035edbf3291123">untrack_unbounding()</a> reads it) is incident to vid: what m_is_on_region says, exactly. The collapse re-derives the flag from it for the survivor and the dead edge's link (collapse_after_vertex()), and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a7073b273c608c93610f1e2eb5534876a">check_offset_membership()</a> compares the two. </p>
+<p>&lt; the edge's other end</p>
 
 </div>
 </div>
