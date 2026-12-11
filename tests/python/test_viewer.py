@@ -109,6 +109,44 @@ def test_labels_take_the_palette_in_order_and_an_input_matches_its_tag():
     assert np.allclose(input_layer.get_color(), v.colour("box"))
 
 
+def test_invert_turns_the_slice_plane_around_where_it_is(monkeypatch):
+    """"invert" beside "slice" turns the plane's normal around and keeps its centre; twice, it is
+    as it was. Off, the plane is turned around all the same, though polyscope reports no pose for
+    a disabled plane."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    v = viewer.Viewer(polyscope, imgui)
+    v.set_stage("mesh", stage())
+    v.gizmos["slice"] = True
+    v.apply()
+    v.plane.set_pose((0.25, 0.5, 0.0), (0.0, 1.0, 0.0))
+    button, clicks = imgui.SmallButton, []
+
+    def click(label):  # "invert", once
+        if label == "invert##slice" and not clicks:
+            clicks.append(label)
+            return True
+        return button(label)
+    monkeypatch.setattr(imgui, "SmallButton", click)
+    polyscope.set_user_callback(v.panel)
+    polyscope.show(1)
+    assert clicks == ["invert##slice"]
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, -1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    v.invert_slice()
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, 1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    v.gizmos["slice"] = False
+    v.apply()
+    v.invert_slice()
+    assert not v.plane.get_enabled()
+    v.gizmos["slice"] = True
+    v.apply()
+    np.testing.assert_allclose(v.plane.get_normal(), (0.0, -1.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(v.plane.get_center(), (0.25, 0.5, 0.0), atol=1e-12)
+    polyscope.clear_user_callback()
+
+
 def test_the_stages_are_listed_in_the_pipeline_order():
     """A stage added between two others is set after them, and listed between them, as its
     number says; the unnumbered ones (the GUI's inputs) come first."""
@@ -219,8 +257,9 @@ def test_a_2d_chain_is_seen_from_above_and_a_3d_one_from_the_side():
 
 def test_a_simulation_plays_its_frames():
     """A mesh with vertex attributes displacement_<step> has frames, not attributes to colour by:
-    a frame moves every layer to the rest positions plus that frame's displacements, "play" steps
-    on once per frame drawn."""
+    a frame moves every layer to the rest positions plus that frame's displacements; playing, each
+    frame drawn shows the frame the clock has reached at the speed set, back to the first after
+    the last."""
     imgui = pytest.importorskip("polyscope.imgui")
     polyscope.init("openGL_mock")
     mesh = stage()["mesh"]
@@ -254,10 +293,96 @@ def test_a_simulation_plays_its_frames():
     assert len(moved) == len(rest) >= 6  # tets, prism faces, sheet, curve and its ends
     for layer, P in moved:
         np.testing.assert_allclose(P - rest[id(layer)], np.tile([0, 0, 0.5 * k], (len(P), 1)))
-    s["frames"]["playing"] = True
+    t = [0.0]
+    v.clock = lambda: t[0]
+    assert v.speed == 1  # real time
+    v.play(s)  # from frame 1, at time 0.02
     polyscope.set_user_callback(v.panel)
+    t[0] = 0.025  # time 0.045: frame 2 (0.04)
     polyscope.show(1)
     assert s["frames"]["frame"] == 2
+    t[0] = 0.045  # time 0.065: past the last frame's interval, back to the first
+    polyscope.show(1)
+    assert s["frames"]["frame"] == 0
+    polyscope.clear_user_callback()
+
+
+def test_the_playback_line_plays_pauses_and_sets_the_speed(monkeypatch):
+    """"play" turns into "pause"; the speed is a factor of the simulation's time, "<<" and ">>"
+    halve and double it, and one typed in its box is kept within SPEEDS; at each change a playing
+    stage goes on from the time it has reached."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    mesh = stage()["mesh"]
+    mesh["vertex_attributes"] = {f"displacement_{k}": np.zeros((14, 3)) for k in range(5)}
+    v = viewer.Viewer(polyscope, imgui)
+    v.set_stage("sim", {"mesh": mesh}, {"time": [0.0, 0.1, 0.2, 0.3, 0.4]})
+    frames = v.stages[0]["frames"]
+    t = [0.0]
+    v.clock = lambda: t[0]
+    press, typed, drawn = [], {}, []
+    button, field = imgui.Button, imgui.InputDouble
+
+    def click(label, *args):
+        drawn.append(label)
+        if label in press:
+            press.remove(label)
+            return True
+        return button(label, *args)
+
+    def type_in(label, value, *args, **kwargs):
+        if label in typed:
+            return True, typed.pop(label)
+        return field(label, value, *args, **kwargs)
+    monkeypatch.setattr(imgui, "Button", click)
+    monkeypatch.setattr(imgui, "InputDouble", type_in)
+    polyscope.set_user_callback(v.panel)
+
+    press.append("play##playsim")
+    polyscope.show(1)
+    assert frames["playing"] and v.speed == viewer.SPEED == 1
+    t[0] = 0.25  # at 1x, time 0.25: frame 2
+    drawn.clear()
+    polyscope.show(1)
+    assert frames["frame"] == 2 and "pause##playsim" in drawn
+    press.append(">>##fastersim")
+    polyscope.show(1)
+    assert v.speed == 2
+    t[0] += 0.04  # at 2x from time 0.25: time 0.33, frame 3
+    polyscope.show(1)
+    assert frames["frame"] == 3
+    press.append("<<##slowersim")
+    polyscope.show(1)
+    assert v.speed == 1
+    for value, kept in [(5000.0, viewer.SPEEDS[1]), (0.0, viewer.SPEEDS[0]), (12.0, 12.0)]:
+        typed["##speedsim"] = value
+        polyscope.show(1)
+        assert v.speed == kept
+    press.append("pause##playsim")
+    polyscope.show(1)
+    shown = frames["frame"]
+    t[0] += 10.0
+    polyscope.show(1)
+    assert not frames["playing"] and frames["frame"] == shown
+    polyscope.clear_user_callback()
+
+
+def test_frames_without_times_play_at_the_frame_rate():
+    imgui = pytest.importorskip("polyscope.imgui")
+    polyscope.init("openGL_mock")
+    mesh = stage()["mesh"]
+    mesh["vertex_attributes"] = {f"displacement_{k}": np.zeros((14, 3)) for k in range(5)}
+    v = viewer.Viewer(polyscope, imgui)
+    v.set_stage("sim", {"mesh": mesh})  # no report: no times
+    frames = v.stages[0]["frames"]
+    t = [0.0]
+    v.clock = lambda: t[0]
+    v.play(v.stages[0])
+    polyscope.set_user_callback(v.panel)
+    t[0] = 2.5 / viewer.FRAME_RATE  # 2.5 frames at 1x
+    polyscope.show(1)
+    assert frames["frame"] == 2
     polyscope.clear_user_callback()
 
 
