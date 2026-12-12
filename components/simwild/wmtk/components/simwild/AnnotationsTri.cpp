@@ -714,6 +714,14 @@ void SimWildMeshTri::tight_seal_geom(
                 return opp.has_value() && in_R(opp->fid(*this));
             },
             [&](const Tuple& f) { return in_R(f.fid(*this)); }};
+        // the vertices before the embedding, so that the debug frame marks the ones it makes
+        std::vector<char> existed;
+        if (m_params.debug_output) {
+            existed.assign(vert_capacity(), 0);
+            for (const Tuple& t : get_vertices()) {
+                existed[t.vid(*this)] = 1;
+            }
+        }
         m_edge_split_fraction = Rational(1.) / Rational(3.);
         tight_seal::ClearOnExit<std::optional<Rational>> clear_split_fraction{
             m_edge_split_fraction};
@@ -728,6 +736,20 @@ void SimWildMeshTri::tight_seal_geom(
                 "tight_seal_geom: {} splits of the simplicial embedding were refused; a face "
                 "outside the regions may still have all its corners on them",
                 emb.refused);
+        }
+        // DEBUG_output: the mesh once R is embedded, before S is traced. Vertex field
+        // embedding_vertex: 1 at the vertices the embedding made, 0 elsewhere.
+        if (m_params.debug_output) {
+            std::vector<double> made(vert_capacity(), 0.);
+            for (const Tuple& t : get_vertices()) {
+                const size_t vid = t.vid(*this);
+                made[vid] = vid >= existed.size() || !existed[vid] ? 1. : 0.;
+            }
+            write_vtu(
+                fmt::format("debug_{}_embedded", m_debug_print_counter++),
+                nullptr,
+                {},
+                {{"embedding_vertex", made}});
         }
     }
 
