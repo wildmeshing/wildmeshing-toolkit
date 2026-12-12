@@ -134,13 +134,16 @@ export POLYFEM_BIN=/path/to/polyfem/build/PolyFEM_bin
 (If the PolyFEM link fails with `access beyond end of merged section`, add
 `-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"`: a binutils bug with debug-info merging.)
 
-Selections are _the boundary of `region`, kept where the outside cell satisfies `filter`_, both
-region expressions; a bare string is a region's whole boundary.
+`minimum_separation`'s selections are _the boundary of `region`, kept where the outside cell
+satisfies `filter`_, both region expressions; a bare string is a region's whole boundary.
 
 - `minimum_separation`: deform regions apart until their distance reaches `sep`. `sep` is a hard
   floor; `rtol` bounds the overshoot.
-- `laplacian_smoothing`: fair material interfaces with one PolyFEM solve (AMIPS, fitting,
-  Laplacian; no contact).
+- `laplacian_smoothing`: smooth one surface (2D: curve) with one PolyFEM solve (AMIPS, a
+  Laplacian on the surface's free vertices, fitting on by default; no contact). `selection` is a tag
+  expression (e.g. `"left & right"`); empty (the default) smooths every interface; every other
+  region boundary and tracked surface, the surface's boundary and its non-manifold vertices are
+  held fixed. The report gives polyfem's `stop_reason` and `iterations`.
 - `polyfem_sim`: a PolyFEM simulation on an extracted simulation mesh, materials and boundary
   conditions selected by region name; see `polyfem_sim.msh_boundary_extractor`.
 

@@ -6,7 +6,7 @@
             "input"
         ],
         "optional": [
-            "interfaces",
+            "selection",
             "output",
             "scale",
             "use_fitting",
@@ -17,10 +17,11 @@
             "weight_laplacian",
             "max_iterations",
             "smooth_positions",
+            "throw_on_nonconvergence",
             "save_vtu",
             "ambient_like_tags"
         ],
-        "doc": "Fair material interfaces with one polyfem solve (AMIPS + fitting + Laplacian; no contact)."
+        "doc": "Smooth one surface (3D; a curve in 2D) with one polyfem solve: AMIPS on every cell plus a Laplacian penalty on the surface's free vertices (and an optional fitting penalty); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are (hard constraints), and the mesh boundary too; everything else is free."
     },
     {
         "pointer": "/input",
@@ -28,43 +29,17 @@
         "doc": "Input multi-tag .msh path."
     },
     {
+        "pointer": "/selection",
+        "type": "string",
+        "labels": "expression",
+        "default": "",
+        "doc": "The surface (2D: curve) to smooth: a tag expression, evaluated on each simplex on a region boundary (the cells around it carry different tags) or on a tracked surface, curve or point (a tagged face, edge or point of the mesh), on its labels: the tags of the cells around it and its own. The surface is the faces (2D: edges) it holds on; e.g. \"left & right\" is the interface between left and right. An edge or vertex it holds on that is not on the surface (two regions touching along an edge or at a vertex only) makes it no pure surface, and the operation refuses it: seal the interface first (tight_seal_topo, tight_seal_geom). Empty (the default): every interface, i.e. every face (2D: edge) between cells with different tags and every tagged face (2D: edge)."
+    },
+    {
         "pointer": "/output",
         "type": "string",
         "default": "out",
         "doc": "Output path stem; the smoothed mesh is written to <output>.msh and working artifacts next to it."
-    },
-    {
-        "pointer": "/interfaces",
-        "type": "list",
-        "default": [],
-        "doc": "Interfaces to smooth; empty = every material interface."
-    },
-    {
-        "pointer": "/interfaces/*",
-        "labels": "expression",
-        "type": [
-            "string",
-            "object"
-        ],
-        "required": [
-            "region"
-        ],
-        "optional": [
-            "filter"
-        ],
-        "doc": "One selection: the boundary of `region`, kept where the outside cell satisfies `filter` (a bare string is a region), e.g. \"tag_2\" for tag_2's whole boundary or {\"region\": \"tag_0\", \"filter\": \"tag_1\"} for one interface."
-    },
-    {
-        "pointer": "/interfaces/*/region",
-        "labels": "expression",
-        "type": "string",
-        "doc": "Boolean expression for the region whose boundary is smoothed."
-    },
-    {
-        "pointer": "/interfaces/*/filter",
-        "labels": "expression",
-        "type": "string",
-        "doc": "Boolean expression the outside cell must satisfy (optional)."
     },
     {
         "pointer": "/scale",
@@ -76,13 +51,13 @@
         "pointer": "/use_fitting",
         "type": "bool",
         "default": true,
-        "doc": "Anchor interface nodes near rest pose."
+        "doc": "Add the fitting penalty (weight_fitting), which holds the surface's nodes near their rest positions."
     },
     {
         "pointer": "/use_laplacian",
         "type": "bool",
         "default": true,
-        "doc": "Add the Laplacian smoothness penalty."
+        "doc": "Add the Laplacian smoothness penalty: the rows of the surface's free vertices of L = M^-1 S over the surface (cotangent weights in 3D, 1/length in 2D); its fixed vertices enter only as fixed values."
     },
     {
         "pointer": "/use_graph_laplacian",
@@ -100,7 +75,7 @@
         "pointer": "/weight_fitting",
         "type": "float",
         "default": 1.0,
-        "doc": "Soft-constraint weight on fitting."
+        "doc": "Soft-constraint weight on fitting; above 0 with use_fitting."
     },
     {
         "pointer": "/weight_laplacian",
@@ -112,13 +87,19 @@
         "pointer": "/max_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap."
+        "doc": "Polyfem nonlinear solver iteration cap; reaching it is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/smooth_positions",
         "type": "bool",
         "default": true,
         "doc": "Smooth absolute positions (L*x=0) instead of displacements; positions mode is what actually moves the surface."
+    },
+    {
+        "pointer": "/throw_on_nonconvergence",
+        "type": "bool",
+        "default": false,
+        "doc": "Throw if polyfem stopped at max_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many iterations."
     },
     {
         "pointer": "/save_vtu",
