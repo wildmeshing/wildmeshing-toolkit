@@ -152,7 +152,10 @@ still to cover to `stop_energy`. When it did, the loop refines around the worst 
   [`stuck_refine_min_scalar`](../reference/tetwild.md#stuck_refine_min_scalar), and grades the
   change into the surroundings so that neighbouring sizings differ by at most
   [`stuck_refine_gradation`](../reference/tetwild.md#stuck_refine_gradation). The smaller target
-  length lets the next split pass refine there.
+  length lets the next split pass refine there. By default the floor lets the target length come
+  down to eps, and never stops it above 1e-3 of the global length. If every vertex around the
+  worst elements is already at the floor, the run logs a warning: it cannot refine there any
+  further, and will likely end above `stop_energy`.
 - With [`stuck_refine_force_split`](../reference/tetwild.md#stuck_refine_force_split) (on), it
   also splits the longest edge of each worst element once, whatever its length.
 

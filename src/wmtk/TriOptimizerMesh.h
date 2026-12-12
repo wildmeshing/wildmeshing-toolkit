@@ -356,6 +356,10 @@ public:
     /// Collapses refused because they would drop or displace a feature point, in the current
     /// collapse pass. Diagnostic; reported at the end of the pass when nonzero.
     std::atomic<size_t> m_feature_rejects = 0;
+    /// Collapses refused under preserve_topology because they would move a vertex of a tracked
+    /// curve off it (collapse_edge_before()), in the current collapse pass. Diagnostic, as
+    /// m_feature_rejects.
+    std::atomic<size_t> m_off_curve_rejects = 0;
 
     /**
      * @brief True while a pass of the shared operations runs.
@@ -594,6 +598,9 @@ public:
 
     /// Shared TriWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     void mesh_improvement(int max_its = 80);
     std::tuple<double, double> local_operations(
         const std::array<int, 4>& ops,

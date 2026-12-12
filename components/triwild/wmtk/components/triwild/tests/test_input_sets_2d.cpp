@@ -407,3 +407,27 @@ TEST_CASE("curve-history-finishes-on-a-consolidated-mesh", "[triwild][tracking]"
     }
     CHECK(segments == 1);
 }
+
+TEST_CASE("preserve-topology-2d-curve-vertex-stays-on-its-curve", "[triwild][preserve_topology]")
+{
+    // The fan with (x, v1) alone tracked, and v1 not yet rounded: a rounded curve vertex never
+    // collapses into a vertex off every curve, an unrounded one could. Collapsing v1 into v2
+    // reroutes the curve through v2, which the loose envelope allows, and the link condition is
+    // not asked (v2 is on no curve): done without preserve_topology, refused with it
+    // (TriOptimizerMesh::collapse_edge_before()). Onto another curve, or across a shortcut of its
+    // own, the link condition refuses it already.
+    for (const bool preserve : {false, true}) {
+        Parameters params = make_params();
+        params.preserve_topology = preserve;
+        TriWildMesh mesh(params, 1e-2, 0);
+        build_fan(mesh, LabelIds{0}, LabelIds{0});
+        edge(mesh, X, V2).m_is_surface_fs = false;
+        edge(mesh, X, V2).labels_mut().clear();
+        mesh.m_vertex_attribute[V2].m_is_on_surface = false;
+        mesh.m_vertex_attribute[V1].m_is_rounded = false;
+        mesh.m_input_envelopes.set({loose_fan_envelope()});
+        INFO("preserve_topology " << preserve);
+        CHECK(collapse_v1_into_v2(mesh) == !preserve);
+        CHECK(mesh.m_off_curve_rejects.load() == (preserve ? 1u : 0u));
+    }
+}

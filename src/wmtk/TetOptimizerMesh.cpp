@@ -59,6 +59,14 @@ void TetOptimizerMesh::mesh_improvement(int max_its)
     double pre_max_metric = std::get<0>(optimization_quality_stats());
     logger().info("max energy {:.6} | stop {:.6}", pre_max_metric, optimization_stop_metric());
     int refine_cooldown = m_params.stuck_refine_cooldown;
+    if (m_params.stuck_refine_min_scalar <= 0 && m_params.stuck_refine_floor() < 1e-3) {
+        logger().info(
+            "stuck refinement may lower the sizing scalar to {:.3g}, following l_min: target "
+            "lengths down to {:.3g} (the fixed floor 1e-3 stops at {:.3g})",
+            m_params.stuck_refine_floor(),
+            m_params.stuck_refine_floor() * m_params.l,
+            1e-3 * m_params.l);
+    }
 
     // The first check of the sizing mesh's stop rule never stops on its progress test.
     m_prev_long_edge_fraction = std::numeric_limits<double>::infinity();
@@ -749,6 +757,104 @@ std::vector<std::array<size_t, 3>> TetOptimizerMesh::oriented_tracked_faces() co
     return res;
 }
 
+size_t TetOptimizerMesh::orient_tied_faces()
+{
+    // The tracked faces, each with its slots (one per tet), sorted by vertex triple.
+    using Triple = std::array<size_t, 3>;
+    std::vector<std::pair<Triple, size_t>> slots;
+    for (const auto& t : get_faces()) {
+        if (!m_face_attribute.at(t.fid(*this)).m_is_surface_fs) continue;
+        Triple f = get_face_vids(t);
+        std::sort(f.begin(), f.end());
+        for (const size_t tid : tets_of_face(f)) slots.emplace_back(f, face_id_in(f, tid));
+    }
+    std::sort(slots.begin(), slots.end());
+    std::vector<Triple> faces;
+    std::vector<size_t> first; // faces[i]'s slots are slots[first[i], first[i + 1])
+    for (size_t k = 0; k < slots.size(); ++k) {
+        if (k == 0 || slots[k].first != slots[k - 1].first) {
+            faces.push_back(slots[k].first);
+            first.push_back(k);
+        }
+    }
+    first.push_back(slots.size());
+    const size_t n = faces.size();
+    std::vector<int> count(n);
+    for (size_t i = 0; i < n; ++i)
+        count[i] = m_face_attribute.at(slots[first[i]].second).orientation();
+
+    // Each face's edges (sorted pair) with the face, sorted: a run is an edge's tracked faces.
+    std::vector<std::pair<std::array<size_t, 2>, size_t>> edges;
+    edges.reserve(3 * n);
+    for (size_t i = 0; i < n; ++i) {
+        const Triple& f = faces[i];
+        edges.push_back({{{f[0], f[1]}}, i});
+        edges.push_back({{{f[1], f[2]}}, i});
+        edges.push_back({{{f[0], f[2]}}, i});
+    }
+    std::sort(edges.begin(), edges.end());
+    // +1 if face f, read as `dir` (+1 ascending, -1 reversed), runs a -> b along its edge (a,b).
+    const auto runs = [&](const size_t i, const int dir, const size_t a, const size_t b) {
+        const Triple& f = faces[i];
+        const int ia = int(std::find(f.begin(), f.end(), a) - f.begin());
+        const int ib = int(std::find(f.begin(), f.end(), b) - f.begin());
+        const int ascending = (ib - ia + 3) % 3 == 1 ? 1 : -1;
+        return ascending * dir;
+    };
+
+    // The patches of count-0 faces, each grown from its least face (faces are sorted, so the
+    // first one reached), oriented consistently across the edges of two faces of count 0.
+    std::vector<int> dir(n, 0);
+    std::vector<std::vector<std::pair<size_t, size_t>>> runs_of(n); // a face's edge runs
+    for (size_t k = 0; k < edges.size();) {
+        size_t e = k;
+        while (e < edges.size() && edges[e].first == edges[k].first) ++e;
+        for (size_t m = k; m < e; ++m) runs_of[edges[m].second].push_back({k, e});
+        k = e;
+    }
+    size_t n_turned = 0;
+    std::vector<size_t> patch;
+    for (size_t seed = 0; seed < n; ++seed) {
+        if (count[seed] != 0 || dir[seed] != 0) continue;
+        patch.assign(1, seed);
+        dir[seed] = 1;
+        for (size_t q = 0; q < patch.size(); ++q) {
+            const size_t i = patch[q];
+            for (const auto& [k, e] : runs_of[i]) {
+                if (e - k != 2) continue;
+                const size_t o = edges[k].second == i ? edges[k + 1].second : edges[k].second;
+                if (count[o] != 0 || dir[o] != 0) continue;
+                const auto [a, b] = edges[k].first;
+                // Consistent: the two run the shared edge opposite ways.
+                dir[o] = runs(i, dir[i], a, b) == runs(o, 1, a, b) ? -1 : 1;
+                patch.push_back(o);
+            }
+        }
+        // The vote of the oriented faces at the patch's edges.
+        long vote = 0;
+        for (const size_t i : patch) {
+            for (const auto& [k, e] : runs_of[i]) {
+                const auto [a, b] = edges[k].first;
+                for (size_t m = k; m < e; ++m) {
+                    const size_t o = edges[m].second;
+                    if (count[o] == 0) continue;
+                    vote += runs(i, dir[i], a, b) != runs(o, count[o] > 0 ? 1 : -1, a, b) ? 1 : -1;
+                }
+            }
+        }
+        const int turn = vote < 0 ? -1 : 1;
+        for (const size_t i : patch) {
+            const int d = turn * dir[i];
+            if (d > 0) continue;
+            ++n_turned;
+            for (size_t k = first[i]; k < first[i + 1]; ++k)
+                m_face_attribute[slots[k].second].set_tie(-1);
+        }
+    }
+    m_orients_tied_faces = true;
+    return n_turned;
+}
+
 std::vector<std::pair<std::array<size_t, 2>, int>> TetOptimizerMesh::tracked_surface_boundary()
     const
 {
@@ -1199,7 +1305,8 @@ std::array<size_t, 3> TetOptimizerMesh::orient_tracked_face(
     std::sort(a.begin(), a.end());
     if (tets.empty()) return a;
     // The face's id from its lowest tet, with nothing read of its corners' tets.
-    if (m_face_attribute.at(face_id_in(a, tets.front())).orientation_along(a) < 0) {
+    const auto& attr = m_face_attribute.at(face_id_in(a, tets.front()));
+    if ((m_orients_tied_faces ? attr.direction_along(a) : attr.orientation_along(a)) < 0) {
         std::swap(a[1], a[2]);
     }
     return a;
@@ -1329,6 +1436,34 @@ bool TetOptimizerMesh::vertex_has_tagged_edge(const size_t vid) const
 {
     const auto& FE = m_feature_edge_attribute;
     return for_each_incident_edge_eid(vid, [&](size_t eid) { return FE[eid].is_tagged(); });
+}
+
+bool TetOptimizerMesh::collapse_leaves_curve(const size_t v1, const size_t v2, const size_t eid)
+    const
+{
+    const bool tagged = m_track_feature_edges && vertex_has_tagged_edge(v1);
+    if (tagged && m_feature_edge_attribute[eid].is_tagged()) return false;
+    if (!m_vertex_attribute[v1].m_is_on_surface) return tagged;
+    // The tracked faces at v1, per edge (v1,x): an edge of a count other than 0 and 2 is
+    // order-2. From v1's tets alone (faces_at_vertex()), as the collapse holds v1's ring.
+    std::vector<size_t> ends;
+    for (const auto& vf : faces_at_vertex(v1)) {
+        if (!m_face_attribute.at(vf.fid).m_is_surface_fs) continue;
+        for (const size_t x : vf.face)
+            if (x != v1) ends.push_back(x);
+    }
+    std::sort(ends.begin(), ends.end());
+    bool order2 = false, along = false;
+    for (size_t i = 0; i < ends.size();) {
+        size_t j = i;
+        while (j < ends.size() && ends[j] == ends[i]) ++j;
+        if (j - i != 2) {
+            order2 = true;
+            if (ends[i] == v2) along = true;
+        }
+        i = j;
+    }
+    return (tagged || order2) && !along;
 }
 
 bool TetOptimizerMesh::vertex_has_edge_of_kind(
