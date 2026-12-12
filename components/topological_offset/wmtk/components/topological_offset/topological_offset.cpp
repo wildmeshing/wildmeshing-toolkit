@@ -314,7 +314,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // through the exact band integral, which init_offset_potential() builds.
         if (t_ops) {
             mesh.init_offset_potential();
-            mesh.t_ops_loop();
+            // EXPERIMENTAL_t_ops_grow (12-11): the growth loop in place of the loop's rounds.
+            if (mesh.m_offset_params.t_ops_grow) {
+                mesh.t_ops_grow();
+            } else {
+                mesh.t_ops_loop();
+            }
         }
 
         // label_growth (json, default true; see the spec): the band grown toward the level set

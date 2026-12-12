@@ -27,6 +27,13 @@
       "EXPERIMENTAL_t_ops_repair_each_pass",
       "EXPERIMENTAL_t_ops_gap_no_split",
       "EXPERIMENTAL_t_ops_keep_cannot_advance",
+      "EXPERIMENTAL_t_ops_grow",
+      "EXPERIMENTAL_t_ops_grow_farthest",
+      "EXPERIMENTAL_t_ops_grow_no_band_splits",
+      "EXPERIMENTAL_t_ops_grow_apex_splits",
+      "EXPERIMENTAL_t_ops_grow_claim_joinable",
+      "EXPERIMENTAL_t_ops_grow_ids_descending",
+      "EXPERIMENTAL_t_ops_grow_queue",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -255,6 +262,48 @@
     "type": "bool",
     "default": false,
     "doc": "With EXPERIMENTAL_t_ops_no_march, 2D and 3D (3D not run yet; Uday 12-10; offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, revisions 17:41 and 18:55, flevel_schematic.png): Sigma is the cells of the tags the band has no contact entry with, and the tracked edges of those tags. Each vertex carries a number f, linear on each edge. The loop's repair also makes Sigma simplicially embedded, sets f to 1 on the vertices of Sigma and to 0 on the vertices that embedding made, then splits every edge with f > 1/2 at one end and f < 1/2 at the other where f = 1/2 (at the first repair: each edge from Sigma at its midpoint), except an edge whose end with f > 1/2 is in S: there S already crosses Sigma, and that crossing moves with the front. An edge split's new vertex takes f at its point of the edge; a collapse's surviving vertex keeps its own. The cells with f <= 1/2 reach wherever there is room between parts of Sigma (a gap one edge wide included), so the band can pass. The take keeps O in f <= 1/2 (a new refusal, to be agreed): with s off Sigma, a far end that would add a point with f > 1/2 to S is refused (x joining unsplit with 1/2 < f(x) < 1, or a split point with f > 1/2); x on Sigma (f = 1) is judged as under EXPERIMENTAL_t_ops_vertex_take. MEASURED (2D, 12-10, FINDINGS_12-10.md): the refusal is the part that acts (without it, scene 1.2 and the gap of width 0.05 fail as without f); its cost is that the band can stop up to about half an input edge short of the level set next to Sigma, less on a finer input. false: Sigma is not split."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_loop and EXPERIMENTAL_t_ops_no_march, 2D only (12-11; offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, \"THE DESIGN, 12-11 evening\"; argued, not proven): the growth loop in place of the loop's rounds; no remeshing. Each simplex is allowed or forbidden for the band: it takes the permission of the lowest-dimensional tagged object containing it (an input point, then a tagged curve, then a region; untagged = allowed); a tag is allowed if EXPERIMENTAL_t_ops_allow_contact pairs it with an output tag of the band (through or weld; the selection is paired by EXPERIMENTAL_t_ops_no_march), else forbidden; among tags of one dimension, forbidden wins. The band O holds simplices one by one (it may hold an allowed simplex without that simplex's forbidden faces) and starts as the input complex I. Rounds: every front vertex of O at the round's start (a vertex of O with a simplex of its star not in O) takes once, lowest distance first, then vertex id, in batches of consecutive takes whose closed stars are pairwise disjoint (a batch ends at the first take whose closed star meets it, so every take keeps that order; packing every free take into a batch instead made gaps that halve with nothing forbidden, 12-11). The take at s: each allowed edge from s not in O whose far end is more than tol past the level set is split where the distance crosses delta (the exact sphere trace); the candidates are the allowed simplices of s's star not in O with every vertex within delta + tol; each joins, edges first, if the faces of it already in O (or claimed before it in this take) have a contractible order complex (a triangle: one edge, or two edges sharing an allowed vertex; an edge: one end), and then brings its allowed faces not in O with it; all or nothing. Before the first take and after every batch the shared simplicial embedding makes the allowed set, the forbidden set and O full (every simplex whose vertices are all in the set is in it), midpoint splits, a new simplex keeping the permission and the membership in O of the simplex it splits. It stops after a round that claims nothing (converged) or at max_rounds (not converged: where a band meets itself the gap halves every round, the known open problem). Several entries of offsets (PROVISIONAL, 12-11 night; needs EXPERIMENTAL_t_ops_grow_no_band_splits and EXPERIMENTAL_t_ops_grow_claim_joinable): one band per entry, grown from its own selection to its own target_distance on the distance to its own selection alone, with its permission from its own output tags; a simplex is in at most one band (a take claims only simplices in no band, and a face in another band is left out of the join test and of the claim, as a forbidden face is, so bands touch but share no simplex); each take's join test reads its own band; one order over all bands, (distance / target_distance, entry, distance, vertex id). With one entry the loop is unchanged. DEBUG_output: a frame of O per round (<output>_grow_rNNN.vtu) and of the forbidden set and the mesh at the start and end (cell data band_id, the entry + 1; with several entries point data f1, f2, ..., the distance to each selection). false: the loop's rounds."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_farthest",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow (12-11, EXPERIMENT, DESIGN.md rule 9 'later'): the embedding of the band splits an edge whose two ends are in the band and which is not in the band at the point of the edge farthest from the input complex, instead of its midpoint. Where the distance has no peak inside the edge more than tol above both ends (always, away from the input complex's medial axis: the distance to one simplex is convex along an edge), the edge is not split and stays out of the band, so the band is not full there (a deviation from DESIGN.md rules 3 and 4, on purpose). Measured 12-11 (vertex_take/FINDINGS_12-11.md): 12 of 12 test cases converge; where the band meets itself (a forbidden point, two segments) the edge is left whole, the band is not full there, and the takes at the edge's ends are refused every round (all or nothing). false: midpoints."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_no_band_splits",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow (12-11 follow-up V1, EXPERIMENT; excludes _farthest and _apex_splits): the embedding of the band is never run, at the start or after a batch (the allowed and forbidden sets are still embedded). A notch (an edge whose two ends are in the band but which is not) stays; a take claims it whole as a free face of a triangle on it when that triangle passes the join test. The band being full is then not a precondition of a take; the not-full counts are logged only. Why: where topology forces two parts of the band to stay apart (around a forbidden point, between two separate inputs), the band can never be full in finitely many splits: each split moves the gap (vertex_take/FINDINGS_12-11.md, failure 2). false: the band is embedded (DESIGN.md rule 4)."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_apex_splits",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow (12-11 follow-up V2, EXPERIMENT; excludes _farthest and _no_band_splits): the embedding of the band splits a notch (x, z) only if a triangle (x, z, y) on it has y, (x, y) and (z, y) in the band (an apex), at its midpoint. A notch with no apex (no take can claim it without changing the band's topology) is never split, nor is a triangle outside the band whose three edges are in it. false: every notch is split (DESIGN.md rule 4)."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_claim_joinable",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow (12-11 follow-up, EXPERIMENT; replaces DESIGN.md rule 5c): a take claims every candidate that can join: passes over the take's candidates in a fixed order (edges, then triangles), each pass claiming each candidate that passes the join test (with its allowed faces not in the band), until a pass claims nothing; the candidates left over stay unclaimed and are counted in the log. false: all or nothing (rule 5c)."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_ids_descending",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow (12-11 follow-up, an order check): fronts of equal distance take in descending vertex id instead of ascending. false: ascending (DESIGN.md rule 7)."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_queue",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow, _no_band_splits and _claim_joinable (12-11 night, an EXPERIMENT): one queue of takes in place of rounds and batches. The queue holds front vertices of every band by the key (distance / target_distance, entry, distance, vertex id); the least is popped and skipped if it is no longer a front of its band, else it takes exactly as with rounds; after a take that claims, every vertex of the closed stars of the claimed simplices' vertices that is a front of some band is pushed; growth stops when the queue is empty, or at 100 x the vertex count at the start in takes (logged, not converged). After a take that splits (a metric cut) every set is re-embedded. Measured with rounds (12-11, two segments as two bands at 0.5 and 1.5): each band advanced one ring of edges per round, so the order decided only contests inside a round. DEBUG_output: a frame each time the popped distance / target_distance first reaches 0.1, 0.2, ..., 1.0, and one at the end. false: rounds."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_repair_each_pass",

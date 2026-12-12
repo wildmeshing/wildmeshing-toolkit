@@ -160,6 +160,30 @@ struct Parameters : public wmtk::OptimizerParameters
     /// agreed): with t_ops_vertex_take, the take splits no edge from S to a vertex of a tracked
     /// set the band may not touch.
     bool t_ops_gap_no_split = false;
+    /// EXPERIMENTAL_t_ops_grow (see the spec, 12-11): the growth loop of
+    /// vertex_take/DESIGN.md "THE DESIGN, 12-11 evening" in place of t_ops_loop()'s rounds
+    /// (TopoOffsetTriMesh::t_ops_grow(); 2D only; needs t_ops_no_march; one band per entry).
+    bool t_ops_grow = false;
+    /// EXPERIMENTAL_t_ops_grow_farthest (see the spec, 12-11): t_ops_grow()'s embedding of the
+    /// band splits an edge whose two ends are in the band where the distance to the input
+    /// complex peaks along it, not at its midpoint; with no peak inside, the edge stays whole
+    /// and out of the band (the band is then not full there).
+    bool t_ops_grow_farthest = false;
+    /// EXPERIMENTAL_t_ops_grow_no_band_splits (see the spec, 12-11 follow-up V1): t_ops_grow()
+    /// never runs the embedding of the band; a notch is claimed whole by a take at its apex.
+    bool t_ops_grow_no_band_splits = false;
+    /// EXPERIMENTAL_t_ops_grow_apex_splits (see the spec, 12-11 follow-up V2): the embedding of
+    /// the band splits only the notches that have an apex in the band.
+    bool t_ops_grow_apex_splits = false;
+    /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec, 12-11 follow-up): a take claims
+    /// every candidate that can join, in repeated passes, instead of all or nothing.
+    bool t_ops_grow_claim_joinable = false;
+    /// EXPERIMENTAL_t_ops_grow_ids_descending (see the spec, 12-11 follow-up; an order check):
+    /// fronts of equal distance take in descending vertex id.
+    bool t_ops_grow_ids_descending = false;
+    /// EXPERIMENTAL_t_ops_grow_queue (see the spec, 12-11 night; an EXPERIMENT): one queue of
+    /// takes over every band's fronts in place of rounds and batches.
+    bool t_ops_grow_queue = false;
     /// EXPERIMENTAL_t_ops_keep_cannot_advance (see the spec, 12-10, Uday away; a refusal of
     /// collapses and swaps, to be agreed): the loop's length collapses and swaps keep every front
     /// vertex that cannot advance next to a region so.
@@ -507,6 +531,36 @@ struct Parameters : public wmtk::OptimizerParameters
         }
         t_ops_gap_no_split = json_params["EXPERIMENTAL_t_ops_gap_no_split"];
         t_ops_keep_cannot_advance = json_params["EXPERIMENTAL_t_ops_keep_cannot_advance"];
+        t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
+        if (t_ops_grow && !t_ops_no_march) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
+        }
+        t_ops_grow_farthest = json_params["EXPERIMENTAL_t_ops_grow_farthest"];
+        if (t_ops_grow_farthest && !t_ops_grow) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow_farthest needs EXPERIMENTAL_t_ops_grow");
+        }
+        t_ops_grow_no_band_splits = json_params["EXPERIMENTAL_t_ops_grow_no_band_splits"];
+        t_ops_grow_apex_splits = json_params["EXPERIMENTAL_t_ops_grow_apex_splits"];
+        t_ops_grow_claim_joinable = json_params["EXPERIMENTAL_t_ops_grow_claim_joinable"];
+        t_ops_grow_ids_descending = json_params["EXPERIMENTAL_t_ops_grow_ids_descending"];
+        t_ops_grow_queue = json_params["EXPERIMENTAL_t_ops_grow_queue"];
+        if ((t_ops_grow_no_band_splits || t_ops_grow_apex_splits || t_ops_grow_claim_joinable ||
+             t_ops_grow_ids_descending || t_ops_grow_queue) &&
+            !t_ops_grow) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow_* needs EXPERIMENTAL_t_ops_grow");
+        }
+        if (t_ops_grow_queue && !(t_ops_grow_no_band_splits && t_ops_grow_claim_joinable)) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow_queue needs EXPERIMENTAL_t_ops_grow_no_band_splits and "
+                "EXPERIMENTAL_t_ops_grow_claim_joinable");
+        }
+        if (int(t_ops_grow_farthest) + int(t_ops_grow_no_band_splits) +
+                int(t_ops_grow_apex_splits) >
+            1) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow_farthest, _no_band_splits and _apex_splits exclude each "
+                "other");
+        }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

@@ -3357,6 +3357,17 @@ public:
      * one Out entry.
      */
     void t_ops_loop();
+    /**
+     * EXPERIMENTAL_t_ops_grow (12-11, TOpsGrow2d.cpp): the growth loop of
+     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, "THE DESIGN, 12-11 evening".
+     * Each simplex is allowed or forbidden; the band O grows from the input complex I by takes
+     * at its front vertices, each reading the vertex's closed star; the allowed set, the
+     * forbidden set and O are kept full by the shared simplicial embedding. No remeshing.
+     * Membership in O is per simplex: the vertex, edge and face labels (1 on I, 2 on the rest
+     * of O, 0 off O), which every split carries to the pieces of the simplex it splits. 2D,
+     * one Out entry, after construct_offset() without the march.
+     */
+    void t_ops_grow();
     /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
     /// (the loop decides before it calls them; the engine's invariants() refuses inversions).
     bool m_t_ops = false;
