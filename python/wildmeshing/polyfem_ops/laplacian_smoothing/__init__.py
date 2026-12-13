@@ -95,13 +95,15 @@ def problem(p: dict, mesh: dict) -> tuple:
     (sim_json, resources, attributes, scale, info, surface), the mesh and the constraints under
     the names sim_json gives them, info the sizes of what is smoothed ("selected": its simplices,
     faces or edges; "free": its free vertices; "frozen": the vertices held off the mesh boundary;
-    "ignored_edges", "ignored_vertices"), surface select_surface()'s result: the Laplacian's rows
-    are its free vertices, in that order. Curves (codimension 2, or a 2D mesh's facets) get the
+    "freed": the held vertices free_selection lets move, "ignored_edges", "ignored_vertices"),
+    surface select_surface()'s result: the Laplacian's rows are its free vertices, in that order;
+    a freed vertex gets no row, keeps its fitting term if it lies on what is smoothed, and else
+    moves under AMIPS alone. Curves (codimension 2, or a 2D mesh's facets) get the
     1D Laplacian: 1/length weights, half the incident edges' lengths as mass."""
     cfg = _prepare(_engine_cfg(p))
     scale = cfg.get("scale", OPT_DEFAULTS["scale"])
     codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
-    surface = select_surface(mesh, p["selection"], codimension)
+    surface = select_surface(mesh, p["selection"], codimension, p["free_selection"])
     tagged = TaggedMesh.from_mesh(mesh)
     dim = tagged.mesh_dim
     simplices = surface["simplices"]
@@ -149,6 +151,7 @@ def problem(p: dict, mesh: dict) -> tuple:
     resources.update({f"{name}/{field}": values
                       for name, data in constraints.items() for field, values in data.items()})
     info = {"selected": int(len(simplices)), "free": len(rows), "frozen": int(len(frozen)),
+            "freed": int(len(surface["freed"])),
             "ignored_edges": surface["ignored_edges"],
             "ignored_vertices": surface["ignored_vertices"]}
     return sim_json, resources, attributes, scale, info, surface

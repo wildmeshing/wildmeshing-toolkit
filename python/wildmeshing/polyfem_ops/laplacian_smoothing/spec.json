@@ -8,6 +8,7 @@
         "optional": [
             "selection",
             "smooth_dimension",
+            "free_selection",
             "output",
             "scale",
             "use_fitting",
@@ -42,6 +43,13 @@
         "default": "codimension_1",
         "options": ["codimension_1", "codimension_2"],
         "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, moves under a Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, moves under a 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass), normalized like the surface one (the fitting by the curves' total length, the Laplacian by its Frobenius norm); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
+    },
+    {
+        "pointer": "/free_selection",
+        "type": "string",
+        "labels": "expression",
+        "default": "",
+        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own, keeps its fitting term if it lies on what is smoothed, and otherwise moves under AMIPS alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex only warns."
     },
     {
         "pointer": "/output",

@@ -21,6 +21,9 @@ boundary, is free. The points are ignored, with a warning.
 Free besides: every vertex on no region boundary and nothing tracked. Held fixed: every other
 vertex on a region boundary or tracked simplex; the mesh boundary's vertices are reported apart
 (outer), as the mesh's own Dirichlet boundary holds them. ValueError if no vertex is free.
+
+free_selection, a second tag expression (empty: none), frees the held vertices whose labels
+satisfy it, the mesh boundary's excepted; it frees nothing else.
 """
 import warnings
 from collections import Counter
@@ -54,15 +57,17 @@ def _simplices(cells, k):
     return simplices, index.reshape(-1), np.repeat(np.arange(len(cells)), len(local))
 
 
-def select_surface(mesh, selection="", codimension=1):
+def select_surface(mesh, selection="", codimension=1, free_selection=""):
     """The part of `selection` (a tag expression; empty: every interface) that codimension 1 or 2
     smooths on the mesh dictionary `mesh`, and the vertices held fixed (see the module
-    docstring). Returns {"dim", "codimension", "simplices": the smoothed simplices (rows of
-    vertex ids: S's facets, or C's edges), "vertices": their vertices, "free": the free ones,
-    "frozen": the vertices held fixed off the mesh boundary, "outer": the mesh boundary's
-    vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored}, each array
-    a sorted int64 array but simplices. ValueError when no vertex is free, for codimension 2 on
-    a 2D mesh, or for a selection naming an unknown tag."""
+    docstring), but for those `free_selection` (a tag expression; empty: none) frees: each held
+    vertex whose labels satisfy it, the mesh boundary's excepted. Returns {"dim",
+    "codimension", "simplices": the smoothed simplices (rows of vertex ids: S's facets, or C's
+    edges), "vertices": their vertices, "free": the free ones, "frozen": the vertices held fixed
+    off the mesh boundary, "freed": the ones free_selection freed from it, "outer": the mesh
+    boundary's vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored},
+    each array a sorted int64 array but simplices. ValueError when no vertex is free, for
+    codimension 2 on a 2D mesh, or for an expression naming an unknown tag."""
     if codimension not in (1, 2):
         raise ValueError(f"laplacian_smoothing: codimension {codimension!r}: 1 or 2")
     cells_by_kind = mesh["cells"]
@@ -124,27 +129,31 @@ def select_surface(mesh, selection="", codimension=1):
     outer_facets = facets[f_incident == 1]
     outer = np.unique(outer_facets) if len(outer_facets) else np.zeros(0, dtype=np.int64)
 
-    pred = None
-    selection = selection.strip()
-    every = not selection
-    if not every:
-        atoms = _expr_atoms(selection)
-        if "_" in atoms:
-            raise ValueError(f"selection {selection!r}: '_' has no meaning here, write 'ambient'")
-        pred, names = parse_expression(selection)
-        known = set().union(*sets, *tracked.values())
+    known = set().union(*sets, *tracked.values())
+
+    def compiled(expression, name):
+        """The test of a tag expression on a set of labels, cached; ValueError if it names a tag
+        the mesh does not have."""
+        if "_" in _expr_atoms(expression):
+            raise ValueError(f"{name} {expression!r}: '_' has no meaning here, write 'ambient'")
+        pred, names = parse_expression(expression)
         unknown = names - known
         if unknown:
-            raise ValueError(f"selection {selection!r} names unknown tag(s) {sorted(unknown)}; "
+            raise ValueError(f"{name} {expression!r} names unknown tag(s) {sorted(unknown)}; "
                              f"the mesh has {sorted(known)}")
-    cache = {}
+        cache = {}
 
-    def holds(labels):
-        if pred is None:
-            return True
-        if labels not in cache:
-            cache[labels] = bool(pred(labels))
-        return cache[labels]
+        def test(labels):
+            if labels not in cache:
+                cache[labels] = bool(pred(labels))
+            return cache[labels]
+        return test
+
+    selection = selection.strip()
+    every = not selection
+    holds = (lambda labels: True) if every else compiled(selection, "selection")
+    free_selection = free_selection.strip()
+    frees = compiled(free_selection, "free_selection") if free_selection else None
 
     def labels_of(around_ids, extra):
         out = extra
@@ -271,7 +280,28 @@ def select_surface(mesh, selection="", codimension=1):
     held = on_boundary.copy()
     held[free] = False
     held[is_outer] = False
+
+    # free_selection: each held vertex whose labels satisfy it is freed; it frees nothing else,
+    # and the mesh boundary stays fixed (its picks there are counted in a warning)
+    freed = np.zeros(0, dtype=np.int64)
+    if frees is not None:
+        picked = np.zeros(n, dtype=bool)
+        for i, v in enumerate(verts[:, 0]):
+            if (held[v] or is_outer[v]) and frees(
+                    labels_of(v_around.get(i, []), v_own.get(int(v), frozenset()))):
+                picked[v] = True
+        on_mesh_boundary = int((picked & is_outer).sum())
+        if on_mesh_boundary:
+            warnings.warn(f"laplacian_smoothing: free_selection {free_selection!r} picks "
+                          f"{on_mesh_boundary} vertices on the mesh boundary: they stay fixed",
+                          stacklevel=2)
+        freed = np.flatnonzero(picked & held).astype(np.int64)
+        if not len(freed):
+            warnings.warn(f"laplacian_smoothing: free_selection {free_selection!r} frees no "
+                          f"vertex: it picks none of the {int(held.sum())} vertices {what} "
+                          "holds fixed", stacklevel=2)
+        held[freed] = False
     return {"dim": d, "codimension": codimension, "simplices": smoothed, "vertices": on_part,
-            "free": free, "frozen": np.flatnonzero(held).astype(np.int64),
+            "free": free, "frozen": np.flatnonzero(held).astype(np.int64), "freed": freed,
             "outer": outer.astype(np.int64), "ignored_edges": ignored_edges,
             "ignored_vertices": ignored_vertices}

@@ -145,8 +145,10 @@ satisfies `filter`_, both region expressions; a bare string is a region's whole 
   `codimension_1` (default) smooths its surfaces (2D: curves); `codimension_2` (3D only) its
   curves and the boundaries of its surfaces, with a 1D Laplacian. Every other region boundary and
   tracked simplex, the boundary of what is smoothed and its non-manifold vertices are held fixed;
-  what the selection holds on off what is smoothed is ignored, with a warning. The report gives
-  polyfem's `stop_reason` and `iterations`.
+  what the selection holds on off what is smoothed is ignored, with a warning. `free_selection`,
+  a second expression (empty: none), lets the held vertices it picks move: no Laplacian row of
+  their own, AMIPS alone off what is smoothed. The report gives polyfem's `stop_reason` and
+  `iterations`.
 - `polyfem_sim`: a PolyFEM simulation on an extracted simulation mesh, materials and boundary
   conditions selected by region name; see `polyfem_sim.msh_boundary_extractor`.
 

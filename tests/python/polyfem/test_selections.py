@@ -111,6 +111,7 @@ def test_laplacian_smoothing_spec():
     assert p["smooth_positions"] is True
     assert spec.validate(R, {"input": "m.msh"})["selection"] == ""  # empty: every interface
     assert p["smooth_dimension"] == "codimension_1"
+    assert p["free_selection"] == ""  # frees nothing
     assert p["use_fitting"] is True and p["weight_fitting"] == 1.0  # fitting on, weight 1
     assert p["throw_on_nonconvergence"] is False
     with pytest.raises(ValueError):   # interfaces gave way to selection

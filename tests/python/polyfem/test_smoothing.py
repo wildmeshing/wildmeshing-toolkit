@@ -320,6 +320,49 @@ def test_codimension_2_refuses_a_closed_surface_with_no_curve():
         select_surface(grid_3d(6, 4, 4, two_boxes), "a | b", codimension=2)
 
 
+def test_free_selection_frees_only_what_the_selection_holds():
+    """free_selection frees the held vertices whose labels satisfy it and nothing else: the
+    seam's free vertices stay as they were, the mesh boundary stays fixed (warned about), and a
+    free_selection that frees nothing only warns; one naming an unknown tag is refused."""
+    mesh = grid_2d(14, 8, bar)
+    before = select_surface(mesh, "left & right")
+    assert before["freed"].size == 0
+    with pytest.warns(UserWarning, match="on the mesh boundary: they stay fixed"):
+        surface = select_surface(mesh, "left & right", free_selection="ambient")
+    held, freed = set(before["frozen"].tolist()), set(surface["freed"].tolist())
+    ends = set(before["vertices"].tolist()) - set(before["free"].tolist())
+    assert ends <= freed <= held  # the seam's ends, on the bar's edges, among them
+    assert set(surface["frozen"].tolist()) == held - freed
+    assert surface["free"].tolist() == before["free"].tolist()
+    with pytest.warns(UserWarning, match="frees no vertex"):
+        select_surface(mesh, "left & right", free_selection="left & !right & !ambient")
+    with pytest.raises(ValueError, match="free_selection 'nope' names unknown tag"):
+        select_surface(mesh, "left & right", free_selection="nope")
+
+
+def test_free_selection_frees_a_surface_codimension_2_holds():
+    mesh = grid_3d(6, 4, 4, two_boxes)
+    surface = select_surface(mesh, "a & b", codimension=2, free_selection="a & b")
+    assert at_points(mesh, [(3, 2, 2)]) <= set(surface["freed"].tolist())  # the wall's middle
+    assert not set(surface["freed"].tolist()) & set(surface["free"].tolist())
+
+
+@needs_in_process
+def test_freed_vertices_move_with_no_laplacian_row_of_their_own():
+    """free_selection "left & right" frees the seam's two ends (on the bar's edges, held by the
+    selection): they move, though the Laplacian has no row for them; the bar's outline stays."""
+    mesh = grid_2d(14, 8, bar)
+    surface = select_surface(mesh, "left & right", free_selection="left & right")
+    ends = sorted(set(surface["vertices"].tolist()) - set(surface["free"].tolist()))
+    assert surface["freed"].tolist() == ends
+    out, report = smooth({"input": "m", "selection": "left & right",
+                          "free_selection": "left & right", "weight_laplacian": 1e3}, {"m": mesh})
+    d = moved(mesh, out)
+    assert d[ends].min() > 1e-3
+    assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
+    assert report["freed"] == 2 and report["free"] == len(surface["free"])
+
+
 def test_the_curve_energy_is_normalized_like_the_surface_one():
     """The fitting's weights are the mass over the curves' length (here the wall's rim: eight
     unit edges, each vertex on two), summing to 1; the Laplacian's Frobenius norm is 1."""
