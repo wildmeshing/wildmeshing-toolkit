@@ -689,7 +689,64 @@ void TopoOffsetTriMesh::label_input_complex()
         for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = 0;
         for (const Tuple& e : edges) m_edge_extra[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
-        label_offset(k);
+        if (offsets[k].feature_selection) {
+            // EXPERIMENTAL_t_ops_grow (12-13): I is the tracked feature the selection names and
+            // its faces; which side the band grows into is the permission's alone.
+            if (m_offset_params.direction(k) != Direction::Out) {
+                log_and_throw_error(
+                    "offsets[{}]: a tracked feature as the selection takes direction 'out' (the "
+                    "forbidden features decide the side)",
+                    k);
+            }
+            // Several features: names joined by " ; " (no feature name holds it).
+            std::set<std::string> want;
+            for (size_t i = 0, j; i <= offsets[k].selection.size(); i = j + 3) {
+                j = offsets[k].selection.find(" ; ", i);
+                if (j == std::string::npos) j = offsets[k].selection.size();
+                want.insert(offsets[k].selection.substr(i, j - i));
+            }
+            std::set<std::string> met;
+            TrackedFeatures tf;
+            size_t n = 0;
+            for (const Tuple& f : faces) {
+                const size_t fid = f.fid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_f(tf, fid))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_f(tf, fid))]);
+                m_face_extra[fid].label = 1;
+                m_edge_extra[f.eid(*this)].label = 1;
+                m_edge_extra[f.switch_edge(*this).eid(*this)].label = 1;
+                m_edge_extra[f.switch_vertex(*this).switch_edge(*this).eid(*this)].label = 1;
+                for (const size_t v : oriented_tri_vids(fid)) m_vertex_extra[v].label = 1;
+                ++n;
+            }
+            for (const Tuple& e : edges) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_e(tf, a, b))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_e(tf, a, b))]);
+                m_edge_extra[e.eid(*this)].label = 1;
+                m_vertex_extra[a].label = 1;
+                m_vertex_extra[b].label = 1;
+                ++n;
+            }
+            for (const Tuple& v : verts) {
+                const size_t vid = v.vid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_v(tf, vid))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_v(tf, vid))]);
+                m_vertex_extra[vid].label = 1;
+                ++n;
+            }
+            for (const std::string& w : want) {
+                if (!met.count(w)) {
+                    log_and_throw_error(
+                        "offsets[{}]: no tracked feature is named '{}'; the features: {}",
+                        k,
+                        w,
+                        fmt::join(tf.names, " ; "));
+                }
+            }
+        } else {
+            label_offset(k);
+        }
         for (const Tuple& f : faces) {
             if (m_face_extra[f.fid(*this)].label != 0) m_offset_has_faces[k] = true;
         }

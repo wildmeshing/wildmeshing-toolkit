@@ -1022,6 +1022,23 @@ public:
     /// (edge_has_tag()), as edge_bounds_regions() reads them. The loop (t_ops_loop()) tracks an
     /// edge that carries one; it never releases them where the band covers the edge.
     CellTag edge_own_tags_held(const Tuple& e) const;
+    /// The tracked features (EXPERIMENTAL_t_ops_grow, 12-13; TOpsGrow2d.cpp): the ones simwild
+    /// tracks. A region = the faces of one tag set; an edge is tracked if it carries an edge tag or
+    /// its two sides differ (faces of unlike tag sets, or a face and the outside of the mesh), and
+    /// a curve = the tracked edges with the same sides and edge tags; a point = a vertex with a
+    /// point tag, with 1 or 3+ tracked edges, or with two tracked edges of different curves. Each
+    /// simplex lies in exactly one feature. Read from the tags with `skip` (the bands' output
+    /// tags) left out; numbered in the order met, named as the grow log prints them.
+    struct TrackedFeatures
+    {
+        CellTag skip;
+        std::map<std::vector<int64_t>, int> ids;
+        std::vector<std::string> names;
+        std::vector<int> dims;
+    };
+    int tracked_feature_f(TrackedFeatures& tf, size_t fid);
+    int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
+    int tracked_feature_v(TrackedFeatures& tf, size_t v);
     /// Point labels, the input points' (a tagged mesh's point block): bit j is the base's
     /// m_point_names[j], each name a tag id a selection (offsets) can name (m_point_tag_bit: id ->
     /// bit), past every other tag and with no boundary label (m_tag_label), an edge tag's id where the two

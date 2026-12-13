@@ -31,6 +31,10 @@ struct Parameters : public wmtk::OptimizerParameters
         /// the mesh's tags (topological_offset.cpp), which exist only once the mesh is read.
         std::string selection;
         ExpressionPtr expression;
+        /// EXPERIMENTAL_t_ops_grow, 2D (12-13): the selection names a tracked feature
+        /// ("region ...", "curve ...", "point ...", as the grow log names them), not a tag
+        /// expression; I is that feature and its faces (TopoOffsetTriMesh::label_input_complex()).
+        bool feature_selection = false;
         /// The side of the selection's boundary the band grows on (the spec's `direction`): away
         /// from its cells, into them, or both.
         enum class Direction { Out, In, Both };
@@ -488,10 +492,12 @@ struct Parameters : public wmtk::OptimizerParameters
                     "optionally, a contact type");
             }
             const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "through";
-            if (type != "through" && type != "weld") {
+            // "forbid" (12-13, EXPERIMENTAL_t_ops_grow): [output tag, tracked feature name,
+            // "forbid"]; TOpsGrow2d.cpp reads it.
+            if (type != "through" && type != "weld" && type != "forbid") {
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is neither 'through' "
-                    "nor 'weld'",
+                    "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is not 'through', "
+                    "'weld' or 'forbid'",
                     type);
             }
             t_ops_allow_contact.push_back(

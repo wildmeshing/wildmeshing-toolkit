@@ -19,6 +19,148 @@
 
 namespace wmtk::components::topological_offset {
 
+// The tracked features (TopoOffsetTriMesh.h, TrackedFeatures), by a key of tag ids (a set of tag
+// ids is written as its size, then the ids; the outside of the mesh is the set {-1}).
+namespace {
+using FKey = std::vector<int64_t>;
+void put_set(FKey& key, const std::vector<int64_t>& s)
+{
+    key.push_back(int64_t(s.size()));
+    key.insert(key.end(), s.begin(), s.end());
+}
+} // namespace
+
+static std::string tf_set_name(
+    const std::map<int64_t, std::string>& id_to_name,
+    const std::vector<int64_t>& s)
+{
+    if (s.size() == 1 && s[0] == -1) return "outside";
+    if (s.empty()) return "untagged";
+    std::vector<std::string> ns;
+    for (const int64_t id : s) {
+        const auto it = id_to_name.find(id);
+        ns.push_back(it == id_to_name.end() ? std::to_string(id) : it->second);
+    }
+    std::sort(ns.begin(), ns.end());
+    return fmt::format("{}", fmt::join(ns, "+"));
+}
+
+static std::string tf_names_of(
+    const std::map<int64_t, std::string>& id_to_name,
+    const std::set<std::vector<int64_t>>& sets,
+    const char* sep)
+{
+    std::vector<std::string> ns;
+    for (const auto& s : sets) ns.push_back(tf_set_name(id_to_name, s));
+    std::sort(ns.begin(), ns.end());
+    return fmt::format("{}", fmt::join(ns, sep));
+}
+
+static int tf_id(
+    TopoOffsetTriMesh::TrackedFeatures& tf,
+    const FKey& key,
+    const int dim,
+    const std::function<std::string()>& name)
+{
+    const auto it = tf.ids.find(key);
+    if (it != tf.ids.end()) return it->second;
+    const int id = int(tf.names.size());
+    tf.ids.emplace(key, id);
+    tf.names.push_back(name());
+    tf.dims.push_back(dim);
+    return id;
+}
+
+static std::vector<int64_t> tf_face_set(
+    const TopoOffsetTriMesh::TrackedFeatures& tf,
+    const CellTag& tags)
+{
+    std::vector<int64_t> s;
+    for (const int64_t id : tags) {
+        if (!tf.skip.count(id)) s.push_back(id);
+    }
+    return s; // sorted: CellTag is a std::set
+}
+
+int TopoOffsetTriMesh::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
+{
+    const auto s = tf_face_set(tf, m_face_attribute[fid].tags);
+    FKey key{0};
+    put_set(key, s);
+    return tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+}
+
+int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
+{
+    std::set<std::vector<int64_t>> sides;
+    const auto fids = get_incident_fids_for_edge(a, b);
+    for (const size_t fid : fids) sides.insert(tf_face_set(tf, m_face_attribute[fid].tags));
+    if (fids.size() < 2) sides.insert({-1});
+    std::vector<int64_t> tags;
+    for (const int64_t id : edge_own_tags_held(get_tuple_from_edge(simplex::Edge(a, b)))) {
+        if (!tf.skip.count(id)) tags.push_back(id);
+    }
+    if (tags.empty() && sides.size() == 1) {
+        FKey key{0};
+        put_set(key, *sides.begin());
+        const auto s = *sides.begin();
+        return tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+    }
+    FKey key{1};
+    put_set(key, tags);
+    key.push_back(int64_t(sides.size()));
+    for (const auto& s : sides) put_set(key, s);
+    return tf_id(tf, key, 1, [&] {
+        return "curve " +
+               (tags.empty() ? std::string() : tf_set_name(m_tag_id_to_name, tags) + " in ") +
+               tf_names_of(m_tag_id_to_name, sides, " | ");
+    });
+}
+
+int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
+{
+    std::vector<int64_t> pts;
+    for (const auto& [id, bit] : m_point_tag_bit) {
+        if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
+    }
+    std::sort(pts.begin(), pts.end());
+    std::set<std::vector<int64_t>> around;
+    std::set<int64_t> etags;
+    std::set<int> curves;
+    int n = 0, region = -1;
+    for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
+        const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+        const int fe = tracked_feature_e(tf, a, b);
+        const auto fids = get_incident_fids_for_edge(a, b);
+        for (const size_t fid : fids) around.insert(tf_face_set(tf, m_face_attribute[fid].tags));
+        if (fids.size() < 2) around.insert({-1});
+        if (tf.dims[size_t(fe)] == 1) {
+            ++n;
+            curves.insert(fe);
+            for (const int64_t id : edge_own_tags_held(e)) {
+                if (!tf.skip.count(id)) etags.insert(id);
+            }
+        } else {
+            region = fe;
+        }
+    }
+    if (pts.empty() && n == 0 && region >= 0) return region;
+    if (pts.empty() && n == 2 && curves.size() == 1) return *curves.begin();
+    const std::vector<int64_t> et(etags.begin(), etags.end());
+    FKey key{2};
+    put_set(key, pts);
+    key.push_back(int64_t(around.size()));
+    for (const auto& s : around) put_set(key, s);
+    put_set(key, et);
+    key.push_back(n == 1 ? 1 : 0);
+    return tf_id(tf, key, 0, [&] {
+        return "point " + (pts.empty() ? std::string() : tf_set_name(m_tag_id_to_name, pts) + " ") +
+               "at " + tf_names_of(m_tag_id_to_name, around, ", ") +
+               (et.empty() ? std::string() : "; curves " + tf_set_name(m_tag_id_to_name, et)) +
+               (n == 1 ? " (end)" : "");
+    });
+}
+
 // EXPERIMENTAL_t_ops_grow: the growth loop of offset-runs/loop_v01_cpp_2026-12-06/vertex_take/
 // DESIGN.md (D relative to the take at s, agreed with Uday 12-12; precondition (C), agreed 12-13,
 // PRECONDITION_C.md; termination open). Remeshing is out of this loop. Each rule below is
@@ -40,11 +182,17 @@ namespace wmtk::components::topological_offset {
 // simplex takes the membership in O and the permission of the simplex it splits.
 void TopoOffsetTriMesh::t_ops_grow()
 {
+    // No direction (Uday 12-13: "inward, outward don't mean much too, it should all be decided by
+    // contact conditions"): I is what the selection names, a tag expression or tracked features
+    // (label_input_complex()), and the side the band grows into is the forbidden features' alone.
+    // A region's boundary as I: select its curves, e.g. "curve ambient | tag_0".
     using Direction = Parameters::Offset::Direction;
     const size_t nb = m_offset_params.offsets.size();
     for (size_t k = 0; k < nb; ++k) {
         if (m_offset_params.direction(k) != Direction::Out) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow: entries with direction 'out' only");
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary curves as "
+                "tracked features and forbid the side not to grow into");
         }
     }
     // Keys of the earlier designs that only 3D still reads (TOpsGrow3d.cpp).
@@ -127,129 +275,104 @@ void TopoOffsetTriMesh::t_ops_grow()
                 k + 1);
         }
     }
-    // Framework, the initial contact table, per pair (band k, tag x): an entry [t, x] or
-    // [t, x, type] of EXPERIMENTAL_t_ops_allow_contact with t an output tag of the band gives the
-    // type, through or weld (weld = touch for now; "through" where the entry names none,
-    // Parameters.h); a tag the table does not pair with the band is no contact. The band's own
-    // output tags and the entries' selections are no permission tag: I_k is in O_k from the start
-    // (the selection's weld pair that EXPERIMENTAL_t_ops_no_march adds would forbid I's interior to
-    // the band that starts on it), and two parts of O are told apart by the self-contact rule.
-    enum class Contact { None, Weld, Through };
-    CellTag own_ids = out_ids;
-    for (size_t k = 0; k < nb; ++k) {
-        const auto it = m_tag_name_to_id.find(m_offset_params.offsets[k].selection);
-        if (it != m_tag_name_to_id.end()) own_ids.insert(it->second);
-    }
-    std::vector<std::map<int64_t, Contact>> contact(nb);
-    for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
-        const auto i1 = m_tag_name_to_id.find(n1), i2 = m_tag_name_to_id.find(n2);
-        if (i1 == m_tag_name_to_id.end() || i2 == m_tag_name_to_id.end()) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_allow_contact: unknown tag in ({}, {})",
-                n1,
-                n2);
-        }
-        const Contact c = type == "weld" ? Contact::Weld : Contact::Through;
-        for (size_t k = 0; k < nb; ++k) {
-            if (out_ids_k[k].count(i1->second)) contact[k][i2->second] = c;
-            if (out_ids_k[k].count(i2->second)) contact[k][i1->second] = c;
-        }
-    }
-    const auto contact_k = [&](const int k, const int64_t id) {
-        if (id == 0 || own_ids.count(id)) return Contact::Through;
-        const auto it = contact[size_t(k)].find(id);
-        return it == contact[size_t(k)].end() ? Contact::None : it->second;
-    };
-    // Band k may touch itself iff the table pairs an output tag of the band with itself, as the
-    // loop reads a pair (x, x) (TOpsLoop2d.cpp, link_ok(): x's boundary may touch itself); through
-    // and weld alike: two parts of the band then merge.
+    // Framework, the permission (Uday 12-13: "the contact rules should just be a way to set allows
+    // and forbidden ... per tracked feature ... an opt-out way, where everything is allowed, and
+    // the user specifies the forbidden ones"). The tracked features are the ones simwild tracks
+    // (SimWildMeshTri.cpp, TriOptimizerMesh.cpp): a region = the faces of one tag set; an edge is
+    // tracked if it carries an edge tag or its two sides differ (faces of unlike tag sets, or one
+    // face and the outside of the mesh), and a curve = the tracked edges with the same sides and
+    // edge tags; a point = a vertex with a point tag, or with 1 or 3+ tracked edges (simwild's
+    // anchors), or with two tracked edges of different curves. Every simplex lies in exactly one
+    // feature: a face in its region; an edge in its curve if tracked, else in its faces' region; a
+    // vertex in its point, else in the curve of its two tracked edges, else in its faces' region.
+    // A simplex's permission is its feature's, with no union of objects: a tagged curve inside a
+    // forbidden region stays allowed (the hair, 12-11), and a region's interior, its boundary
+    // curves and their points are set apart (the double disk, 12-13: ∂B forbidden with B's
+    // interior allowed, the points where A, B and the ambient meet allowed). Features are read from
+    // the tags, which the loop never changes (O is kept in labels; split pieces keep their face's
+    // tags), with the bands' output tags left out. An entry [t, name, "forbid"] of
+    // EXPERIMENTAL_t_ops_allow_contact, t an output tag of the band, forbids the feature with that
+    // name; the start log lists every feature by name. Two parts of O are told apart by the
+    // self-contact rule, which is not a feature of the input.
     std::vector<char> self_touch(nb, 0);
-    for (size_t k = 0; k < nb; ++k) {
-        for (const int64_t id : out_ids_k[k]) self_touch[k] |= contact[k].count(id) > 0;
-    }
-    for (size_t k = 0; k < nb; ++k) {
-        std::array<std::string, 3> by; // through, weld, no contact
-        std::string own;
-        for (const auto& [id, name] : m_tag_id_to_name) {
-            if (id == 0) continue;
-            if (own_ids.count(id)) {
-                own += " " + name;
-                continue;
-            }
-            const Contact c = contact_k(int(k), id);
-            by[c == Contact::Through ? 0 : c == Contact::Weld ? 1 : 2] += " " + name;
+    std::vector<std::set<std::string>> forbid_names(nb);
+    std::string unread;
+    for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
+        const auto i1 = m_tag_name_to_id.find(n1);
+        if (i1 == m_tag_name_to_id.end()) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_allow_contact: unknown tag {}", n1);
         }
-        logger().info(
-            "\t[grow] {}contact types: through:{}; touch (weld):{}; no contact:{}; no permission "
-            "tag (the band's output tags and selections):{}",
-            nb == 1 ? "" : fmt::format("band {}: ", k + 1),
-            by[0],
-            by[1],
-            by[2],
-            own);
+        if (type == "forbid") {
+            for (size_t k = 0; k < nb; ++k) {
+                if (out_ids_k[k].count(i1->second)) forbid_names[k].insert(n2);
+            }
+            continue;
+        }
+        // Band k may touch itself iff an entry pairs its output tags (the loop reads a pair (x, x),
+        // TOpsLoop2d.cpp, link_ok(): x's boundary may touch itself): two parts of the band merge.
+        const auto i2 = m_tag_name_to_id.find(n2);
+        bool read = false;
+        for (size_t k = 0; i2 != m_tag_name_to_id.end() && k < nb; ++k) {
+            if (out_ids_k[k].count(i1->second) && out_ids_k[k].count(i2->second)) {
+                self_touch[k] = 1;
+                read = true;
+            }
+            // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds itself
+            // (Parameters.h): I is in O from the start, nothing to read.
+            read = read ||
+                   (out_ids_k[k].count(i1->second) && n2 == m_offset_params.offsets[k].selection);
+        }
+        if (!read) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
     }
-    // Framework, the tag part of the permission (DESIGN.md, terms): each tagged object x forbids,
-    // by its contact type with the band: through, nothing; touch, x's interior (every simplex of x
-    // not on x's boundary); no contact, all of x, boundary included. A simplex is forbidden if any
-    // object forbids it; untagged = allowed. The objects: a region = its tagged faces, its boundary
-    // the edges with exactly one incident face in it (an edge of the mesh boundary included) and
-    // their vertices; a curve = its tagged edges, its boundary its end vertices (exactly one
-    // incident edge of the curve); a point = its vertex, its boundary empty (touch forbids the
-    // point).
-    const auto forbids = [&](const int k, const int64_t id, const bool on_boundary) {
-        const Contact c = contact_k(k, id);
-        return c == Contact::None || (c == Contact::Weld && !on_boundary);
-    };
+    if (!unread.empty()) {
+        logger().warn(
+            "\t[grow] entries not read (everything is allowed unless an entry [band, feature, "
+            "\"forbid\"] forbids it; [band, band] lets the band touch itself):{}",
+            unread);
+    }
     const auto edge_tuple = [&](const size_t a, const size_t b) {
         return get_tuple_from_edge(simplex::Edge(a, b));
     };
-    // The faces at edge (a, b) in region id: 1 = (a, b) is on the region's boundary.
-    const auto faces_in_region = [&](const size_t a, const size_t b, const int64_t id) {
-        size_t n = 0;
-        for (const size_t fid : get_incident_fids_for_edge(a, b))
-            n += m_face_attribute[fid].tags.count(id);
-        return n;
+    // The features (TopoOffsetTriMesh::tracked_feature_*), with the bands' output tags left out,
+    // and per band and feature whether it is forbidden, kept in step as features are met.
+    TrackedFeatures tfs;
+    tfs.skip = out_ids;
+    const std::vector<std::string>& feature_names = tfs.names;
+    const std::vector<int>& feature_dim = tfs.dims;
+    std::vector<std::vector<char>> forbidden_k(nb); // per band, per feature
+    const auto sync = [&]() {
+        for (size_t k = 0; k < nb; ++k) {
+            while (forbidden_k[k].size() < tfs.names.size())
+                forbidden_k[k].push_back(
+                    forbid_names[k].count(tfs.names[forbidden_k[k].size()]) ? 1 : 0);
+        }
+    };
+    const auto feature_f = [&](const size_t fid) {
+        const int id = tracked_feature_f(tfs, fid);
+        sync();
+        return id;
+    };
+    const auto feature_e = [&](const size_t a, const size_t b) {
+        const int id = tracked_feature_e(tfs, a, b);
+        sync();
+        return id;
+    };
+    const auto feature_v = [&](const size_t v) {
+        const int id = tracked_feature_v(tfs, v);
+        sync();
+        return id;
     };
     const auto allowed_face_k = [&](const int k, const size_t fid) {
-        for (const int64_t id : m_face_attribute[fid].tags) {
-            if (forbids(k, id, false)) return false;
-        }
-        return true;
+        const int id = feature_f(fid);
+        return forbidden_k[size_t(k)][size_t(id)] == 0;
     };
     const auto allowed_edge_k = [&](const int k, const size_t a, const size_t b) {
-        for (const int64_t id : edge_own_tags_held(edge_tuple(a, b))) {
-            if (forbids(k, id, false)) return false;
-        }
-        for (const size_t fid : get_incident_fids_for_edge(a, b)) {
-            for (const int64_t id : m_face_attribute[fid].tags) {
-                if (forbids(k, id, faces_in_region(a, b, id) == 1)) return false;
-            }
-        }
-        return true;
+        const int id = feature_e(a, b);
+        return forbidden_k[size_t(k)][size_t(id)] == 0;
     };
     const auto allowed_vertex_k = [&](const int k, const size_t v) {
-        for (const auto& [id, bit] : m_point_tag_bit) {
-            if (vertex_has_point(v, bit) && forbids(k, id, false)) return false;
-        }
-        std::map<int64_t, size_t> curve; // a curve's edges at v
-        CellTag region, region_boundary; // the regions at v, and those with v on their boundary
-        for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
-            for (const int64_t id : edge_own_tags_held(e)) ++curve[id];
-            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
-            for (const size_t fid : get_incident_fids_for_edge(a, b)) {
-                for (const int64_t id : m_face_attribute[fid].tags) {
-                    region.insert(id);
-                    if (faces_in_region(a, b, id) == 1) region_boundary.insert(id);
-                }
-            }
-        }
-        for (const auto& [id, n] : curve) {
-            if (forbids(k, id, n == 1)) return false;
-        }
-        for (const int64_t id : region) {
-            if (forbids(k, id, region_boundary.count(id) > 0)) return false;
-        }
-        return true;
+        const int id = feature_v(v);
+        return forbidden_k[size_t(k)][size_t(id)] == 0;
     };
 
     // Membership in O (labels, see the top).
@@ -657,6 +780,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const auto& [vs, d] : cells) o << d[k] << "\n";
             o << "</DataArray>\n";
         }
+        o << "<DataArray type=\"Int32\" Name=\"feature\" format=\"ascii\">\n";
+        for (const auto& [vs, d] : cells) {
+            o << (vs.size() == 1   ? feature_v(vs[0])
+                  : vs.size() == 2 ? feature_e(vs[0], vs[1])
+                                   : feature_f(fid_of(vs[0], vs[1], vs[2])))
+              << "\n";
+        }
+        o << "</DataArray>\n";
         if (tf_at_s) {
             o << "<DataArray type=\"Int32\" Name=\"at_s\" format=\"ascii\">\n";
             for (const auto& [vs, d] : cells) o << tf_at_s(vs) << "\n";
@@ -982,6 +1113,72 @@ void TopoOffsetTriMesh::t_ops_grow()
             k + 1,
             deltas[k],
             pieces[k].size());
+    }
+    // The tracked features of the input, each with its simplex counts and permission per band (the
+    // number is the "feature" cell value of the frames); a forbidden name that names no feature is
+    // an error, so a misspelt name cannot leave everything allowed.
+    const auto feature_counts = [&]() {
+        std::vector<std::array<size_t, 3>> c;
+        const auto add = [&](const int id, const int d) {
+            if (c.size() <= size_t(id)) c.resize(size_t(id) + 1, {{0, 0, 0}});
+            ++c[size_t(id)][size_t(d)];
+        };
+        for (const size_t fid : all_fids()) add(feature_f(fid), 2);
+        for (const auto& [a, b] : all_edges()) add(feature_e(a, b), 1);
+        for (const Tuple& t : get_vertices()) add(feature_v(t.vid(*this)), 0);
+        c.resize(feature_names.size(), {{0, 0, 0}});
+        return c;
+    };
+    const auto features_json = [&](const std::vector<std::array<size_t, 3>>& c) {
+        std::string s;
+        for (size_t i = 0; i < feature_names.size(); ++i) {
+            std::vector<int> fb;
+            for (size_t k = 0; k < nb; ++k) fb.push_back(forbidden_k[k][i]);
+            s += fmt::format(
+                "{}{{\"id\": {}, \"name\": \"{}\", \"dim\": {}, \"vertices\": {}, \"edges\": {}, "
+                "\"faces\": {}, \"forbidden\": [{}]}}",
+                i == 0 ? "" : ",\n",
+                i,
+                feature_names[i],
+                feature_dim[i],
+                c[i][0],
+                c[i][1],
+                c[i][2],
+                fmt::join(fb, ", "));
+        }
+        return "[\n" + s + "\n]\n";
+    };
+    {
+        const auto c = feature_counts();
+        for (size_t k = 0; k < nb; ++k) {
+            for (const std::string& name : forbid_names[k]) {
+                if (std::find(feature_names.begin(), feature_names.end(), name) ==
+                    feature_names.end()) {
+                    log_and_throw_error(
+                        "EXPERIMENTAL_t_ops_allow_contact: no tracked feature is named '{}'; the "
+                        "features: {}",
+                        name,
+                        fmt::join(feature_names, "; "));
+                }
+            }
+        }
+        for (size_t i = 0; i < feature_names.size(); ++i) {
+            std::string by;
+            for (size_t k = 0; k < nb; ++k)
+                by += fmt::format(
+                    "{}{}",
+                    nb == 1 ? "" : fmt::format(" band {}:", k + 1),
+                    forbidden_k[k][i] ? " forbidden" : " allowed");
+            logger().info(
+                "\t[grow] feature {}: {} ({} vertices, {} edges, {} faces):{}",
+                i,
+                feature_names[i],
+                c[i][0],
+                c[i][1],
+                c[i][2],
+                by);
+        }
+        if (frames) std::ofstream(out + "_grow_features.json") << features_json(c);
     }
     const size_t forbidden_start = forbidden_in_O();
     size_t forbidden_max = 0; // the most forbidden simplices in O after a round
@@ -1517,10 +1714,20 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!in_OC(f) && allowed_s(f) && !in_any(f)) C.insert(f);
             }
         };
+        // Contract, which simplices of D(s) the star claims (Uday 12-13, "for volume tags, it
+        // selects faces, for edge tags ... edge simplices, and for points, points"): a simplex is
+        // claimed on its own only where its tracked feature has its dimension, a triangle (always
+        // in a region), an edge of a curve; every other simplex joins only as a face of a claimed
+        // one. A vertex is never claimed alone (a point joins with the edge or triangle reaching
+        // it, so each claim stays a cone from s). MEASURED before (runs_12-13/page, l_k = 0.1
+        // delta): edges inside region ambient claimed alone beside small triangles left out of
+        // D(s) by the l_k guard or the self clause, 1 in point, 1 in two_points, 2 in two_segments;
+        // the hair's and the wall's edges (curves) are claimed alone as before.
         if (within(s)) {
             std::vector<std::vector<size_t>> cand;
             for (const size_t x : link(s)) {
-                if (!inO_e(s, x) && ds_e(s, x) && within(x))
+                if (!inO_e(s, x) && ds_e(s, x) && within(x) &&
+                    feature_dim[size_t(feature_e(s, x))] == 1)
                     cand.push_back({std::min(s, x), std::max(s, x)});
             }
             std::vector<std::vector<size_t>> tris;
