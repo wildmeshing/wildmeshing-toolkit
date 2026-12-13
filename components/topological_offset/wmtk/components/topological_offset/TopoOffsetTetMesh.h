@@ -3490,6 +3490,15 @@ public:
      * them to its own, and a cell leaving it drops them alone.
      */
     void t_ops_loop();
+    /**
+     * EXPERIMENTAL_t_ops_grow with EXPERIMENTAL_t_ops_grow_subcomplex (12-12, TOpsGrow3d.cpp): the
+     * 3D twin of TopoOffsetTriMesh::t_ops_grow() under its 12-12 switch, the growth loop of
+     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, "THE DESIGN, 12-12". Membership in
+     * O is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
+     * O), which every split carries to the pieces of the simplex it splits. 3D, one Out entry,
+     * after construct_offset() without the march; the 12-12 rules only.
+     */
+    void t_ops_grow();
     /// Set by t_ops_loop(), as 2D's: face_is_on_surface(), vertex_is_on_surface() and
     /// get_order_of_vertex() read the cells' tags, the collapse hooks keep the bookkeeping alone.
     bool m_t_ops = false;

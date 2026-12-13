@@ -125,8 +125,9 @@ struct Parameters : public wmtk::OptimizerParameters
     bool t_ops_loop = false;
     /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
     /// touch under t_ops_loop (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()), each with its
-    /// contact type (12-10), "through" or "weld", which only the vertex take reads
-    /// (EXPERIMENTAL_t_ops_vertex_take); "through" where the entry names none.
+    /// contact type (12-10), "through" or "weld", which the vertex take
+    /// (EXPERIMENTAL_t_ops_vertex_take) and the 2D growth loop (EXPERIMENTAL_t_ops_grow) read;
+    /// "through" where the entry names none.
     std::vector<std::array<std::string, 3>> t_ops_allow_contact;
     /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
     /// "free" or "off" (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
@@ -160,30 +161,31 @@ struct Parameters : public wmtk::OptimizerParameters
     /// agreed): with t_ops_vertex_take, the take splits no edge from S to a vertex of a tracked
     /// set the band may not touch.
     bool t_ops_gap_no_split = false;
-    /// EXPERIMENTAL_t_ops_grow (see the spec, 12-11): the growth loop of
-    /// vertex_take/DESIGN.md "THE DESIGN, 12-11 evening" in place of t_ops_loop()'s rounds
-    /// (TopoOffsetTriMesh::t_ops_grow(); 2D only; needs t_ops_no_march; one band per entry).
+    /// EXPERIMENTAL_t_ops_grow (see the spec): the growth loop of vertex_take/DESIGN.md (D and D'
+    /// relative to the take at s, 12-12) in place of t_ops_loop()'s rounds
+    /// (TopoOffsetTriMesh::t_ops_grow(); needs t_ops_no_march; entries with the same output tags
+    /// are one band, other output tags not read yet). 3D
+    /// (TopoOffsetTetMesh::t_ops_grow()) still runs the earlier 12-12 rules and needs
+    /// t_ops_grow_subcomplex.
     bool t_ops_grow = false;
-    /// EXPERIMENTAL_t_ops_grow_farthest (see the spec, 12-11): t_ops_grow()'s embedding of the
-    /// band splits an edge whose two ends are in the band where the distance to the input
-    /// complex peaks along it, not at its midpoint; with no peak inside, the edge stays whole
-    /// and out of the band (the band is then not full there).
-    bool t_ops_grow_farthest = false;
-    /// EXPERIMENTAL_t_ops_grow_no_band_splits (see the spec, 12-11 follow-up V1): t_ops_grow()
-    /// never runs the embedding of the band; a notch is claimed whole by a take at its apex.
-    bool t_ops_grow_no_band_splits = false;
-    /// EXPERIMENTAL_t_ops_grow_apex_splits (see the spec, 12-11 follow-up V2): the embedding of
-    /// the band splits only the notches that have an apex in the band.
-    bool t_ops_grow_apex_splits = false;
-    /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec, 12-11 follow-up): a take claims
-    /// every candidate that can join, in repeated passes, instead of all or nothing.
+    /// The keys below are read by the 3D loop only (TOpsGrow3d.cpp, the earlier 12-12 rules); the
+    /// 2D loop refuses them.
+    /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
+    /// passes the join test, in repeated passes.
     bool t_ops_grow_claim_joinable = false;
-    /// EXPERIMENTAL_t_ops_grow_ids_descending (see the spec, 12-11 follow-up; an order check):
-    /// fronts of equal distance take in descending vertex id.
+    /// EXPERIMENTAL_t_ops_grow_ids_descending (see the spec; an order check): fronts of equal
+    /// distance take in descending vertex id.
     bool t_ops_grow_ids_descending = false;
-    /// EXPERIMENTAL_t_ops_grow_queue (see the spec, 12-11 night; an EXPERIMENT): one queue of
-    /// takes over every band's fronts in place of rounds and batches.
-    bool t_ops_grow_queue = false;
+    /// EXPERIMENTAL_t_ops_grow_subcomplex (see the spec): D and D' the full subcomplexes on the
+    /// allowed and the forbidden vertices, repaired after every take; one offsets entry.
+    bool t_ops_grow_subcomplex = false;
+    /// EXPERIMENTAL_t_ops_grow_split_unjoinable_notches (see the spec): with
+    /// t_ops_grow_subcomplex and t_ops_grow_claim_joinable, a notch edge is split only if no
+    /// triangle on it, in D and in no band, passes the join test.
+    bool t_ops_grow_split_unjoinable_notches = false;
+    /// EXPERIMENTAL_t_ops_grow_no_refusals (see the spec): with t_ops_grow_subcomplex, no split is
+    /// refused (no l / 2 spacing rule).
+    bool t_ops_grow_no_refusals = false;
     /// EXPERIMENTAL_t_ops_keep_cannot_advance (see the spec, 12-10, Uday away; a refusal of
     /// collapses and swaps, to be agreed): the loop's length collapses and swaps keep every front
     /// vertex that cannot advance next to a region so.
@@ -535,31 +537,31 @@ struct Parameters : public wmtk::OptimizerParameters
         if (t_ops_grow && !t_ops_no_march) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }
-        t_ops_grow_farthest = json_params["EXPERIMENTAL_t_ops_grow_farthest"];
-        if (t_ops_grow_farthest && !t_ops_grow) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow_farthest needs EXPERIMENTAL_t_ops_grow");
-        }
-        t_ops_grow_no_band_splits = json_params["EXPERIMENTAL_t_ops_grow_no_band_splits"];
-        t_ops_grow_apex_splits = json_params["EXPERIMENTAL_t_ops_grow_apex_splits"];
         t_ops_grow_claim_joinable = json_params["EXPERIMENTAL_t_ops_grow_claim_joinable"];
         t_ops_grow_ids_descending = json_params["EXPERIMENTAL_t_ops_grow_ids_descending"];
-        t_ops_grow_queue = json_params["EXPERIMENTAL_t_ops_grow_queue"];
-        if ((t_ops_grow_no_band_splits || t_ops_grow_apex_splits || t_ops_grow_claim_joinable ||
-             t_ops_grow_ids_descending || t_ops_grow_queue) &&
+        t_ops_grow_subcomplex = json_params["EXPERIMENTAL_t_ops_grow_subcomplex"];
+        t_ops_grow_split_unjoinable_notches =
+            json_params["EXPERIMENTAL_t_ops_grow_split_unjoinable_notches"];
+        t_ops_grow_no_refusals = json_params["EXPERIMENTAL_t_ops_grow_no_refusals"];
+        if (t_ops_grow_no_refusals && !t_ops_grow_subcomplex) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow_no_refusals needs EXPERIMENTAL_t_ops_grow_subcomplex");
+        }
+        if (t_ops_grow_split_unjoinable_notches &&
+            !(t_ops_grow_subcomplex && t_ops_grow_claim_joinable)) {
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow_split_unjoinable_notches needs "
+                "EXPERIMENTAL_t_ops_grow_subcomplex and EXPERIMENTAL_t_ops_grow_claim_joinable");
+        }
+        if ((t_ops_grow_claim_joinable || t_ops_grow_ids_descending || t_ops_grow_subcomplex) &&
             !t_ops_grow) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow_* needs EXPERIMENTAL_t_ops_grow");
         }
-        if (t_ops_grow_queue && !(t_ops_grow_no_band_splits && t_ops_grow_claim_joinable)) {
+        if (t_ops_grow_subcomplex && offsets.size() != 1) {
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow_queue needs EXPERIMENTAL_t_ops_grow_no_band_splits and "
-                "EXPERIMENTAL_t_ops_grow_claim_joinable");
-        }
-        if (int(t_ops_grow_farthest) + int(t_ops_grow_no_band_splits) +
-                int(t_ops_grow_apex_splits) >
-            1) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow_farthest, _no_band_splits and _apex_splits exclude each "
-                "other");
+                "EXPERIMENTAL_t_ops_grow_subcomplex: one offsets entry only ({} given); several "
+                "bands wait for the contact rules",
+                offsets.size());
         }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];

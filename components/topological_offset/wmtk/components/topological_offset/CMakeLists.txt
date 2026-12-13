@@ -16,6 +16,7 @@ set(SRC_FILES
 	TOpsLoop2d.cpp
 	TOpsGrow2d.cpp
 	TOpsLoop3d.cpp
+	TOpsGrow3d.cpp
 
 	TopoOffsetTriMesh.h
 	TopoOffsetTriMesh.cpp
