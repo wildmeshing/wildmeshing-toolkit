@@ -84,6 +84,38 @@ TEST_CASE("triwild-stuck-refine-region-and-factor", "[triwild_operation][stuck_r
     CHECK_FALSE(mesh.is_force_split_edge(0, 1));
 }
 
+TEST_CASE("triwild-stuck-refine-floor-follows-eps", "[triwild_operation][stuck_refine]")
+{
+    // A negative stuck_refine_min_scalar (the JSON default) follows l_min = eps: at eps_rel 1e-7
+    // that is 2e-6 of the target length, far below the fixed 1e-3.
+    Parameters params;
+    params.epsr = 1e-7;
+    params.init(Vector2d(-1, -1), Vector2d(12, 2));
+    params.stuck_refine_min_scalar = -1;
+    const double floor = params.stuck_refine_floor();
+    CHECK(floor == params.l_min / params.l);
+    CHECK(floor < 1e-5);
+    params.stuck_refine_num_worst = 1;
+    params.stuck_refine_rings = 0;
+    params.stuck_refine_factor = 0.5;
+    params.stuck_refine_gradation = 1.0;
+
+    TriWildMesh mesh(params, params.eps, 0);
+    build_two_tris(mesh);
+    mesh.m_face_attribute[0].m_quality = 1e40;
+    mesh.m_face_attribute[1].m_quality = 3.0;
+
+    int fires = 0;
+    while (mesh.refine_sizing_around_worst(0) > 0) {
+        ++fires;
+        CHECK_FALSE(mesh.m_warned_sizing_floor);
+        REQUIRE(fires < 40);
+    }
+    CHECK(fires == 19);
+    for (size_t v : {0, 1, 2}) CHECK(sz(mesh, v) == floor);
+    CHECK(mesh.m_warned_sizing_floor); // the refinement that lowered nothing warned
+}
+
 TEST_CASE("triwild-stuck-refine-floor-clamp", "[triwild_operation][stuck_refine]")
 {
     Parameters params = make_params();

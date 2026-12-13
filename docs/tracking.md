@@ -372,8 +372,19 @@ change. So the tracked surface gets ids of its own, in
 `TetOptimizerMesh` (`src/wmtk/TetOptimizerMesh.{h,cpp}`), the base of tetwild and simwild,
 fills these in:
 - **`is_tracked_face`:** `m_is_surface_fs`.
-- **`orient_tracked_face`:** the input orientation `m_orientation` on the face (its id from
-  its lowest tet), ascending vertex order where it is 0.
+- **`orient_tracked_face`:** the input orientation on the face (its id from its lowest tet):
+  the sign of the count `m_orientation`, and where the count is 0 -- coincident inputs facing
+  opposite ways cancel there -- a tie-break stored with it (`SurfaceTagAttributes::direction()`).
+  tetwild sets the tie-break once, after the insertion (`orient_tied_faces()`): a patch of
+  count 0 is oriented consistently, then faces as most of the oriented faces at its edges do;
+  where two sheets each claim it (the rim of a solid resting on another) it keeps its least
+  face's ascending order. The operations carry it as they carry the count, and winding numbers
+  do not see it: it is the value -16 of the 5-bit count, which no count reaches, so it takes no
+  room. Until 2026-12 a count of 0 meant ascending vertex order, so the faces of such a patch
+  faced every which way and flipped again whenever a collapse renamed a corner. That reached the
+  history and the fold checks (`tracked_surface_before()`), which counted folds that were not
+  there. A mesh that never ran `orient_tied_faces()` (simwild, which orients by its regions)
+  still reads ascending order.
 - **`tracked_feature_edges`:** tagged feature edges (`m_feature_edge_attribute`) that are edges
   of tracked faces. tetwild's operations keep them by the history's rules: a split halves one,
   a collapse remaps, swaps refuse them.
@@ -506,6 +517,22 @@ in its ball (`input-points-stay-apart-under-preserve-topology`: 4 anchors left 3
 `triwild_free_points.json` under `preserve_topology` the condition refused 0 collapses before
 and after, and the outputs are byte-identical.
 
+**preserve_topology and curve vertices.** A vertex of a curve moves along it only. In 3D
+(`TetOptimizerMesh::collapse_leaves_curve()`) the curves are the tagged edges and the order-2
+edges of the tracked surface: its boundary, and where three or more of its faces meet, which no
+tag need mark. A collapse of a vertex on one goes into a neighbour across a curve edge, or is
+refused (`CollapseReject::off_curve`). In 2D (`TriOptimizerMesh::collapse_edge_before()`) the
+curves are the tracked edges themselves, and the refusals are counted in `m_off_curve_rejects`.
+There the link condition already refused a collapse onto another curve or across a shortcut of
+the vertex's own, and a rounded curve vertex never collapsed off every curve: what is new is an
+unrounded one doing so.
+Into any other vertex the curve would be rerouted through it. The envelope allows that, and so
+do the tubes, which only ask that the rerouted edges stay within eps of the curve. But the
+history then cannot say where the curve's points went: every sheet at the curve has its own
+idea. Until 2026-12 such collapses were made, and the map's sides of the curve disagreed (see
+the slide under *The map*). A junction may still collapse along one of its curves. Without
+`preserve_topology` nothing changes.
+
 ## From the input files: the chain
 
 The tet histories, and isotropic's, start at the input files as read, so that a user's
@@ -611,8 +638,26 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
         rational coordinates, and was 100 times slower.
     - Feature curves split a patch into sides, each flattened on its own.
     - Curves that end inside a patch are cut into wedges.
+    - A patch is oriented before it is flattened. A face facing against its neighbours, across
+      an edge the patch keeps whole, is laid out turned over, its corners 0 and 1 swapped in
+      `Face::sub`. tetwild left such faces where coincident inputs face opposite ways, until its
+      tie-break (see `orient_tracked_face` above); the turn stays for any history that has
+      them. Until 2026-12 those patches were not disks: they were
+      relabelled, counted in `not_a_disk`, and their points jumped by up to an edge. That gave
+      593 warnings on the offsetting pyramid (a tetwild run, relative eps 1e-3,
+      `preserve_topology`).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
+      a moved vertex does. The survivor takes its place on every side of the curve, and each
+      side gets a virtual vertex at the two places, measured from the same end. The curve's
+      points keep their place along it, the same on every side.
+      - Until 2026-12, the sides without the survivor kept their layouts, so their points rode
+        with the vertex, up to an edge.
+      - On the offsetting pyramid (a vertex where two sheets cross, collapsed into one of them)
+        that left 41 output points more than three edge lengths from their preimages.
+      - Under `preserve_topology` the applications no longer make such a collapse (see
+        *preserve_topology and curve vertices*); the slide is for histories without it.
   - **Vertex moves** (smoothing), by `Smoothing`:
     - `flatten`, the default: the vertex's star before and after, flattened jointly per side,
       so points stay where they were on the surface. A curve vertex slides along the curve by
@@ -631,7 +676,11 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     - A tangent-plane projection with a flatten fallback kept flatten's quality at half its
       cost, but saved only 1–8% of a whole tetwild run, and was not worth its complexity.
   - **`relabel`:** a renumbering.
-  - **`embed`:** location in space among the sources.
+  - **`embed`:** location in space among the sources. Between steps a point's coordinates are
+    homogeneous: a split leaves their sum at t0 or t1, and they are scaled to 1 only at the end.
+    The embed scales them before placing the point in space. Until 2026-12 it did not, so a
+    point landed at that sum times its place, measured from the origin, clamped onto the
+    nearest face: 0.4 m off on the offsetting pyramid.
   - **`replace_faces`:** faces with nowhere to go.
 - **Warnings.** `build_warnings()`, and the `MapWarnings` a `to_input` / `to_output` call fills
   when given one, say where the map is not a bijection. A call's warnings are its own: mapping
@@ -1269,6 +1318,10 @@ What is left under `preserve_topology` (101168: 298 warnings, no welds):
   the joint flattening refuses, and each such face is mapped onto itself by barycentric
   coordinates. That is a bijection on the face, though possibly not consistent with its
   neighbours along the curves; not looked into.
+
+Not counted: a curve junction collapsed along one of its curves. The sheets off that curve
+keep their layouts, because the junction is a corner of their outline between two curves and
+has to map to the junction. Their points ride with it.
 
 ## Extending the mapping component
 

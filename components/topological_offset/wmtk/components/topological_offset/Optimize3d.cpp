@@ -2857,7 +2857,7 @@ void TopoOffsetTetMesh::log_stuck_refine_census(const double max_metric, const d
         bool at_floor = true;
         for (const size_t v : vs)
             at_floor &= m_vertex_attribute[v].m_sizing_scalar <=
-                        m_params.stuck_refine_min_scalar * (1. + 1e-9);
+                        m_params.stuck_refine_floor() * (1. + 1e-9);
         if (at_floor) ++n_at_floor;
 
         const Vector3d ctr = (p[0] + p[1] + p[2] + p[3]) / 4.;
@@ -2968,7 +2968,7 @@ void TopoOffsetTetMesh::log_stuck_refine_census(const double max_metric, const d
         n_max,
         pct(n_below_gate),
         n_at_floor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         pct(n_at_floor));
 
     const size_t split_created = m_deg_split_created.load();
@@ -4245,7 +4245,7 @@ size_t TopoOffsetTetMesh::refine_sizing_around_worst(const double max_metric)
     const auto refined = wmtk::utils::apply_sizing_refinement(
         region,
         m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
     gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 

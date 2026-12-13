@@ -97,6 +97,51 @@ TEST_CASE("stuck-refine-floor-clamp", "[tetwild_operation][stuck_refine]")
     for (size_t v : {4, 5, 6, 7}) CHECK(sz(mesh, v) == 1.0);
 }
 
+TEST_CASE("stuck-refine-floor-follows-eps", "[tetwild_operation][stuck_refine]")
+{
+    // At the default eps_rel 1e-3, l_min / l is 0.02: the floor that follows eps is the fixed 1e-3.
+    Parameters coarse;
+    coarse.init(Vector3d(-1, -1, -1), Vector3d(12, 2, 2));
+    CHECK(coarse.stuck_refine_floor() == 1e-3); // C++ default: the fixed floor
+    coarse.stuck_refine_min_scalar = -1; // the JSON default
+    CHECK(coarse.stuck_refine_floor() == 1e-3);
+
+    // At eps_rel 1e-7 it follows l_min = eps, 2e-6 of the target length.
+    Parameters params;
+    params.epsr = 1e-7;
+    params.init(Vector3d(-1, -1, -1), Vector3d(12, 2, 2));
+    REQUIRE(params.l_min == params.eps);
+    CHECK(params.stuck_refine_floor() == 1e-3);
+    params.stuck_refine_min_scalar = 0.25;
+    CHECK(params.stuck_refine_floor() == 0.25); // a positive floor is kept as given
+    params.stuck_refine_min_scalar = -1;
+    const double floor = params.stuck_refine_floor();
+    CHECK(floor == params.l_min / params.l);
+    CHECK(floor < 1e-5);
+
+    params.stuck_refine_num_worst = 1;
+    params.stuck_refine_rings = 0;
+    params.stuck_refine_factor = 0.5;
+    params.stuck_refine_gradation = 1.0;
+    auto env = std::make_shared<Envelope>();
+    TetWildMesh mesh(params, env, 1);
+    build_two_tets(mesh);
+    mesh.m_tet_attribute[0].m_quality = 1e40;
+    mesh.m_tet_attribute[1].m_quality = 30.0;
+
+    // Halving from 1 passes the old 1e-3 after 10 refinements and reaches eps / l after 19; the
+    // next one lowers nothing, and only that one warns.
+    int fires = 0;
+    while (mesh.refine_sizing_around_worst(0) > 0) {
+        ++fires;
+        CHECK_FALSE(mesh.m_warned_sizing_floor);
+        REQUIRE(fires < 40);
+    }
+    CHECK(fires == 19);
+    for (size_t v : {0, 1, 2, 3}) CHECK(sz(mesh, v) == floor);
+    CHECK(mesh.m_warned_sizing_floor);
+}
+
 TEST_CASE("stuck-refine-num-worst", "[tetwild_operation][stuck_refine]")
 {
     Parameters params;

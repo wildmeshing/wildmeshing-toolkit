@@ -144,6 +144,31 @@ public:
     std::vector<std::array<size_t, 3>> oriented_tracked_faces() const;
 
     /**
+     * @brief Turn the tracked faces whose orientation count is 0 to face as the faces around
+     * them do (SurfaceTagAttributes::direction()): once, after the insertion, before anything
+     * records the surface. Returns how many it turned.
+     *
+     * A count of 0 is where coincident sheets face opposite ways -- a solid resting on
+     * another, two offsets that touch -- and cancel. Until 2026-12 their direction was the
+     * ascending vertex order, so it flipped from one face of such a patch to the next, and
+     * again whenever an operation renamed a corner: the surface history recorded a patch
+     * folded on itself, and the fold checks (tracked_surface_before()) counted folds that
+     * were not there. The faces of count 0 joined across edges of two tracked faces are a
+     * patch; the patch is oriented consistently from its least face, then turned as a whole
+     * if more of the oriented faces at its edges disagree with it than agree. Where the two
+     * sheets around a patch each claim it -- the rim of a solid resting on another -- they
+     * cancel and the patch keeps its least face's ascending order. Every slot of a face is
+     * written (insertion's convention), and the operations carry the tie-break from there.
+     * Winding numbers do not see it.
+     */
+    size_t orient_tied_faces();
+    /// orient_tied_faces() ran: the tracked faces' corner order (orient_tracked_face(), the
+    /// tagged output) reads the tie-break where the count is 0. Elsewhere -- simwild, which
+    /// orients by its regions, and a mesh that never tracked orientation -- the ascending order,
+    /// as before 2026-12; the operations carry the tie-break regardless, unread.
+    bool m_orients_tied_faces = false;
+
+    /**
      * @brief Mesh edges where the oriented tracked surface has a boundary.
      *
      * The tracked surface is an integer 2-chain, and every operation preserves its boundary --
@@ -407,6 +432,24 @@ public:
     bool vertex_has_feature_edge(size_t vid) const;
     /// Does any edge incident to `vid` carry a tag, of any kind? Derived like the above.
     bool vertex_has_tagged_edge(size_t vid) const;
+
+    /**
+     * @brief Would collapsing v1 into v2, across edge `eid`, move a vertex of a curve off it?
+     * Asked under preserve_topology.
+     *
+     * The curves: the edges tagged in m_feature_edge_attribute (with m_track_feature_edges),
+     * and the order-2 edges of the tracked surface -- its boundary, and where three or more of
+     * its faces meet, which no tag need mark. A vertex on one moves along a curve only: into a
+     * neighbour across a curve edge. Into any other -- a vertex of the surface beside the curve,
+     * of another curve, or off the surface -- the curve would be rerouted through v2: the
+     * envelope and the tubes allow it (a tube only asks that the rerouted edges stay within eps
+     * of the curve), but the surface history then cannot say where the points of the curve
+     * went -- every sheet at the curve has its own idea -- and the map rode them along with v1.
+     * On a model of offset pyramids (eps 1e-3 relative), one of the three causes of the
+     * map's error before 2026-12 (docs/tracking.md). Feature points are held by their own rule
+     * (collapse_breaks_feature_point()).
+     */
+    bool collapse_leaves_curve(size_t v1, size_t v2, size_t eid) const;
     /**
      * @brief The tube a vertex on a tagged curve is pulled toward while smoothing: the feature
      * tube for a vertex with a `feature` edge, else the order-2 tube for one with an `order2`
@@ -1151,8 +1194,9 @@ public:
 
     /// The faces with m_is_surface_fs, for a surface history (TetMesh::start_surface_history).
     bool is_tracked_face(size_t tid, int j) const override;
-    /// The input's orientation on the face (m_orientation), where insertion recorded one;
-    /// ascending vertex order where it did not.
+    /// The input's orientation on the face (SurfaceTagAttributes::direction()): the count's
+    /// sign, and where the count is 0 its tie-break (orient_tied_faces()); ascending vertex order
+    /// on a mesh that recorded none.
     using TetMesh::orient_tracked_face;
     std::array<size_t, 3> orient_tracked_face(
         const std::array<size_t, 3>& f,
@@ -1213,6 +1257,9 @@ public:
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     std::shared_ptr<history::TrackedSurfaceRecorder> m_recorded_surface;
     /// What the tracked faces around an operation were before it, for check_surface_folds: their
     /// area vectors summed, how many do not face along that, and the folds in the stars of their
@@ -1839,6 +1886,7 @@ protected:
         quality, // collapse_quality_allowed() said no
         edge_leaves_envelope, // both ends on the surface, the edge on none and outside the envelope
         substructure_link, // preserve_topology, both ends on the surface or a tagged curve
+        off_curve, // preserve_topology: v1 on a curve, the edge not (collapse_leaves_curve())
         feature_leaves_tube, // an edge tagged `feature` the collapse moves would leave its tube
         order2_leaves_tube, // an edge tagged `order2` the collapse moves would leave its tube
         feature_point, // v1 stands for a feature point and v2 is outside its ball
