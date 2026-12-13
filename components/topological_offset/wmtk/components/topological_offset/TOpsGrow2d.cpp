@@ -171,9 +171,9 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 // simplices of O containing s, and their faces. Forbidden / allowed: per simplex, for the take at
 // s. D(s), D'(s) = the largest subcomplexes of allowed and of forbidden simplices in Cl St(s).
 // Breaks (C) = an allowed simplex of St(s) with a forbidden face, so not in D(s). Gray = a simplex
-// with allowed and forbidden vertices. f_k, delta_k, l_k = the contract's metric, its target, and
-// the guard of (C): a simplex smaller than l_k (diameter, its longest edge, < l_k) need not
-// satisfy (C).
+// with allowed and forbidden vertices. f_k, delta_k = the contract's metric and its target; l_k =
+// the guard of (C), EXPERIMENTAL_t_ops_growth_termination_len (one absolute length for every band):
+// a simplex smaller than l_k (diameter, its longest edge, < l_k) need not satisfy (C).
 //
 // Membership in O is per simplex: the vertex, edge and face labels, 1 on I, 2 on the rest of O,
 // 0 off O. Every split carries a simplex's label to its pieces (the marching split hooks,
@@ -219,7 +219,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     const double tol = sphere_trace_tol(delta);
     const auto P = [&](const size_t v) -> const Vector2d& { return m_vertex_attribute[v].m_posf; };
     const auto dist = [&](const size_t v) { return bx->distance(P(v)); };
-    // Per band: delta_k, its tolerance (also l_k: sphere_trace_target_rel_tol x delta_k), and f_k,
+    // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
+    // tolerance (Uday 12-13; before, l_k was the tolerance: at sphere_trace_target_rel_tol 0.1
+    // every front vertex facing allowed space ended in [0.90, 1.10] delta, 64/64 page cases).
+    const double l_term = m_offset_params.t_ops_growth_termination_len;
+    if (!(l_term > 0.))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
+    // Per band: delta_k, its tolerance (sphere_trace_target_rel_tol x delta_k), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
     // distances. One entry: f_0 is f.
     std::vector<double> deltas(nb), tols(nb);
@@ -565,15 +572,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return n;
     };
-    // The shortest edge in units of l_k (l_k of the band of an end in O): of O, and of the edges
+    // The shortest edge in units of l_k: of O, and of the edges
     // with an end in O (O and the gaps at it).
     const auto shortest_edges = [&]() {
         double of_o = std::numeric_limits<double>::infinity(), at_o = of_o;
         for (const auto& [a, b] : all_edges()) {
-            const int ka = band_v(a), kb = band_v(b);
-            if (ka == -1 && kb == -1) continue;
-            const int kk = ka >= 0 ? ka : kb >= 0 ? kb : 0;
-            const double r = (P(a) - P(b)).norm() / tols[size_t(kk)];
+            if (band_v(a) == -1 && band_v(b) == -1) continue;
+            const double r = (P(a) - P(b)).norm() / l_term;
             at_o = std::min(at_o, r);
             if (inO_e(a, b)) of_o = std::min(of_o, r);
         }
@@ -1072,7 +1077,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             s,
             dist_k(k, P(s)),
             deltas[size_t(k)],
-            tols[size_t(k)],
+            l_term,
             self_touch[size_t(k)] ? 1 : 0,
             fmt::join(view, ", "),
             vstr,
@@ -1183,10 +1188,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     const size_t forbidden_start = forbidden_in_O();
     size_t forbidden_max = 0; // the most forbidden simplices in O after a round
     logger().info(
-        "\t[grow] start: delta {:.6g}, tol (also l) {:.3g}{}, max_rounds {}, the band may touch "
+        "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}{}, max_rounds {}, the band may touch "
         "itself: {}; {}; topology {}; forbidden simplices in O {} (must be 0)",
         delta,
         tol,
+        l_term,
         bands_str,
         m_offset_params.max_rounds,
         self_touch[0] ? "yes" : "no",
@@ -1478,7 +1484,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // there no subdivision puts a simplex at s in D(s). "Smaller": diameter (the longest edge)
         // below l_k, the double length against l_k as the 12-12 refusal compared an edge; the
         // measure is postponed. Returns the breaking simplices with diameter >= l_k.
-        const double l = tols[size_t(k)];
+        const double l = l_term;
         const auto len = [&](const size_t a, const size_t b) { return (P(a) - P(b)).norm(); };
         struct Breaking
         {

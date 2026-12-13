@@ -172,6 +172,11 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (TopoOffsetTetMesh::t_ops_grow()) still runs the earlier 12-12 rules and needs
     /// t_ops_grow_subcomplex.
     bool t_ops_grow = false;
+    /// EXPERIMENTAL_t_ops_growth_termination_len (2D, with t_ops_grow; Uday 12-13: "separate the
+    /// termination l_k from that [the trace tolerance] ... keep explicit"): l_k, an absolute
+    /// length, the same for every band; a simplex breaking (C) with diameter below it is left.
+    /// Required (> 0) with t_ops_grow; before 12-13 l_k was sphere_trace_target_rel_tol x delta_k.
+    double t_ops_growth_termination_len = 0;
     /// The keys below are read by the 3D loop only (TOpsGrow3d.cpp, the earlier 12-12 rules); the
     /// 2D loop refuses them.
     /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
@@ -540,6 +545,7 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_gap_no_split = json_params["EXPERIMENTAL_t_ops_gap_no_split"];
         t_ops_keep_cannot_advance = json_params["EXPERIMENTAL_t_ops_keep_cannot_advance"];
         t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
+        t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
         if (t_ops_grow && !t_ops_no_march) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }
