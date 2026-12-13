@@ -1,7 +1,6 @@
 #include "TopoOffsetTriMesh.h"
 
 #include <wmtk/utils/Logger.hpp>
-#include <wmtk/utils/SimplicialEmbedding.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,23 +14,24 @@
 #include <map>
 #include <numeric>
 #include <set>
+#include <tuple>
 #include <vector>
 
 namespace wmtk::components::topological_offset {
 
 // EXPERIMENTAL_t_ops_grow: the growth loop of offset-runs/loop_v01_cpp_2026-12-06/vertex_take/
-// DESIGN.md (D and D' relative to the take at s; agreed with Uday 12-12; termination open).
-// Remeshing is out of this loop. Each rule below is labelled framework (topology, fullness,
-// tags) or contract (f, delta, distances).
+// DESIGN.md (D relative to the take at s, agreed with Uday 12-12; precondition (C), agreed 12-13,
+// PRECONDITION_C.md; termination open). Remeshing is out of this loop. Each rule below is
+// labelled framework (topology, fullness, tags) or contract (f, delta, distances).
 //
 // Terms (DESIGN.md's table): O = the band's simplices, I = where it starts (the input complex).
-// Cl St(s) = the closed star of s in the mesh; Cl St_O(s) = the simplices of O containing s, and
-// their faces. Forbidden / allowed: per simplex, for the take at s. D(s), D'(s) = the largest
-// subcomplexes of allowed and of forbidden simplices in Cl St(s). Full = every simplex whose
-// vertices are all in the set is in it; a simplex that breaks fullness = a simplex outside the set
-// whose vertices are all in it. Gray = a simplex with allowed and forbidden vertices, which never
-// breaks fullness. f_k, delta_k, l_k = the contract's metric, target, and the shortest edge from s
-// that simplicial_embedding_dd' splits.
+// St(s) = the simplices that contain s; Cl St(s) = St(s) and their faces; Cl St_O(s) = the
+// simplices of O containing s, and their faces. Forbidden / allowed: per simplex, for the take at
+// s. D(s), D'(s) = the largest subcomplexes of allowed and of forbidden simplices in Cl St(s).
+// Breaks (C) = an allowed simplex of St(s) with a forbidden face, so not in D(s). Gray = a simplex
+// with allowed and forbidden vertices. f_k, delta_k, l_k = the contract's metric, its target, and
+// the guard of (C): a simplex smaller than l_k (diameter, its longest edge, < l_k) need not
+// satisfy (C).
 //
 // Membership in O is per simplex: the vertex, edge and face labels, 1 on I, 2 on the rest of O,
 // 0 off O. Every split carries a simplex's label to its pieces (the marching split hooks,
@@ -266,8 +266,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto inO_f = [&](const size_t fid) { return m_face_extra[fid].label != 0; };
     // The band of a simplex of O, kept here by vertex ids (the labels say "in a band", these say
     // which): set from the entries at the start, by each claim and for the pieces of O that
-    // simplicial_embedding_dd' makes. -1 off O; -2 in O with no band recorded (counted each round,
-    // must stay 0).
+    // restoring (C) makes. -1 off O; -2 in O with no band recorded (counted each round, must stay
+    // 0).
     std::vector<int> vband;
     std::map<std::array<size_t, 2>, int> eband;
     std::map<std::array<size_t, 3>, int> fband;
@@ -321,33 +321,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         return false;
     };
 
-    // A set of simplices by membership tests (D(s), D'(s)).
+    // A set of simplices by membership tests (D(s)).
     struct SetDef
     {
         std::string name;
         std::function<bool(size_t)> v;
         std::function<bool(size_t, size_t)> e;
         std::function<bool(size_t)> f; // by face id
-    };
-    // Fullness by the definition: the edges and faces of the given ones whose vertices are all in
-    // S but which are not in S (the simplices that break fullness).
-    struct NotFull
-    {
-        size_t edges = 0, faces = 0;
-        size_t total() const { return edges + faces; }
-    };
-    const auto not_full_in = [&](const SetDef& S,
-                                 const std::vector<std::array<size_t, 2>>& edges,
-                                 const std::vector<size_t>& fids) {
-        NotFull n;
-        for (const auto& [a, b] : edges) {
-            if (S.v(a) && S.v(b) && !S.e(a, b)) ++n.edges;
-        }
-        for (const size_t fid : fids) {
-            const auto vs = oriented_tri_vids(fid);
-            if (S.v(vs[0]) && S.v(vs[1]) && S.v(vs[2]) && !S.f(fid)) ++n.faces;
-        }
-        return n;
     };
     const auto all_edges = [&]() {
         std::vector<std::array<size_t, 2>> es;
@@ -359,18 +339,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<size_t> fs;
         for (const Tuple& f : get_faces()) fs.push_back(f.fid(*this));
         return fs;
-    };
-    // Cl St(s): its edges and faces.
-    const auto closed_star = [&](const size_t s) {
-        const std::vector<size_t> fids = get_one_ring_fids_for_vertex(s);
-        std::set<std::array<size_t, 2>> es;
-        for (const size_t fid : fids) {
-            const auto vs = oriented_tri_vids(fid);
-            for (int j = 0; j < 3; ++j) {
-                es.insert({{std::min(vs[j], vs[(j + 1) % 3]), std::max(vs[j], vs[(j + 1) % 3])}});
-            }
-        }
-        return std::make_pair(std::vector<std::array<size_t, 2>>(es.begin(), es.end()), fids);
     };
     const auto link = [&](const size_t s) {
         std::set<size_t> ring;
@@ -399,25 +367,64 @@ void TopoOffsetTriMesh::t_ops_grow()
         return m_t_split.local().new_vertex;
     };
 
-    // Framework, a pass of simplicial_embedding_dd' for one set S: the shared
-    // simplicial_embedding() splits the faces outside S whose edges are all in S at their
-    // centroids, then the edges outside S whose vertices are all in S at their midpoints. Never
-    // refused. Returns its counts.
-    const auto embed = [&](const SetDef& S) {
-        const wmtk::utils::TriComplex K{
-            [&](const size_t v) { return S.v(v); },
-            [&](const Tuple& e) { return S.e(e.vid(*this), e.switch_vertex(*this).vid(*this)); },
-            [&](const Tuple& f) { return S.f(f.fid(*this)); }};
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        const wmtk::utils::SimplicialEmbeddingStats st =
-            wmtk::utils::simplicial_embedding(*this, K);
-        if (st.refused > 0) {
+    // Framework, restoring (C)'s splits, with the operations of the shared simplicial_embedding()
+    // (split_face, split_edge at EdgeSplitMode::Midpoint): a triangle at its centroid, an edge at
+    // its midpoint, at the exact point (the hooks place it), never refused. The split hooks carry
+    // labels and tags (see the top), so each new simplex takes the membership in O and the
+    // permission of the old open simplex it lies in: the new vertex is in no band unless that
+    // simplex is, and the pieces of a simplex of O stay in O. Here each such piece also takes that
+    // simplex's band.
+    const auto set_vband = [&](const size_t v, const int b) {
+        if (v >= vband.size()) vband.resize(vert_capacity(), -1);
+        vband[v] = b;
+    };
+    const auto split_centroid = [&](const std::array<size_t, 3>& t3) {
+        const Tuple t = tuple_from_simplex(simplex::Face(t3[0], t3[1], t3[2]));
+        const int bf = band_f(t.fid(*this));
+        const size_t m = vert_capacity();
+        reserve_free_slots(cell_slot_bound(t), 1);
+        std::vector<Tuple> made;
+        if (!split_face(t, made) || vert_capacity() != m + 1) {
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: {} splits refused embedding {}",
-                st.refused,
-                S.name);
+                "EXPERIMENTAL_t_ops_grow: the split of triangle ({}, {}, {}) failed",
+                t3[0],
+                t3[1],
+                t3[2]);
         }
-        return st;
+        if (bf < 0) return;
+        set_vband(m, bf);
+        for (int j = 0; j < 3; ++j) {
+            eband[ekey(t3[j], m)] = bf;
+            fband[fkey(fid_of(t3[j], t3[(j + 1) % 3], m))] = bf;
+        }
+    };
+    const auto split_mid = [&](const size_t a, const size_t b) {
+        const int be = band_e(a, b);
+        std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
+        for (const size_t f : get_incident_fids_for_edge(a, b)) {
+            for (const size_t c : oriented_tri_vids(f)) {
+                if (c != a && c != b) beyond.push_back({c, band_f(f)});
+            }
+        }
+        const Tuple t = edge_tuple(a, b);
+        const size_t m = vert_capacity();
+        reserve_free_slots(cell_slot_bound(t), 1);
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        std::vector<Tuple> made;
+        if (!split_edge(t, made) || vert_capacity() != m + 1) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
+        }
+        if (be >= 0) {
+            set_vband(m, be);
+            eband[ekey(a, m)] = be;
+            eband[ekey(m, b)] = be;
+        }
+        for (const auto& [c, bc] : beyond) {
+            if (bc < 0) continue;
+            eband[ekey(m, c)] = bc;
+            fband[fkey(fid_of(a, m, c))] = bc;
+            fband[fkey(fid_of(m, b, c))] = bc;
+        }
     };
 
     // Check: the band never holds a simplex its tags forbid (O's simplices that are forbidden to
@@ -590,6 +597,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // and end the whole mesh with each simplex's membership in O and its tag permission. Point
     // data: f.
     std::vector<std::string> band_frames;
+    // Debug only (WMTK_GROW_TAKE_FRAMES, below): the take frame's label and its CellData at_s;
+    // empty for every other frame, which stays as it was.
+    std::string tf_label;
+    std::function<int(const std::vector<size_t>&)> tf_at_s;
     const auto write_cells = [&](const std::string& path,
                                  const std::vector<
                                      std::pair<std::vector<size_t>, std::array<int, 4>>>& cells) {
@@ -602,6 +613,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::ofstream o(path);
         o << "<?xml version=\"1.0\"?>\n<VTKFile type=\"UnstructuredGrid\" version=\"0.1\" "
              "byte_order=\"LittleEndian\">\n<UnstructuredGrid>\n";
+        if (!tf_label.empty()) {
+            // VTK's string encoding, as inject_frame_label() in Optimize2d.cpp writes it: the
+            // character codes, space separated, null terminated.
+            o << "<FieldData><Array type=\"String\" Name=\"frame_label\" NumberOfTuples=\"1\" "
+                 "format=\"ascii\">\n";
+            for (const char c : tf_label) o << unsigned(static_cast<unsigned char>(c)) << " ";
+            o << "0\n</Array></FieldData>\n";
+        }
         o << fmt::format(
             "<Piece NumberOfPoints=\"{}\" NumberOfCells=\"{}\">\n",
             vids.size(),
@@ -636,6 +655,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (int k = 0; k < 4; ++k) {
             o << fmt::format("<DataArray type=\"Int32\" Name=\"{}\" format=\"ascii\">\n", names[k]);
             for (const auto& [vs, d] : cells) o << d[k] << "\n";
+            o << "</DataArray>\n";
+        }
+        if (tf_at_s) {
+            o << "<DataArray type=\"Int32\" Name=\"at_s\" format=\"ascii\">\n";
+            for (const auto& [vs, d] : cells) o << tf_at_s(vs) << "\n";
             o << "</DataArray>\n";
         }
         o << "</CellData>\n</Piece>\n</UnstructuredGrid>\n</VTKFile>\n";
@@ -684,8 +708,8 @@ void TopoOffsetTriMesh::t_ops_grow()
 
     // Log only, for figures (Uday 12-12: the per-round band frames are unreadable): with
     // WMTK_GROW_STEP_DUMP=<dir>, each take that changes something writes one JSON per step that
-    // did something, start (the classes before anything), simplicial_embedding_dd, metric_cut and
-    // claim, as r<RR>_t<TTTT>_<SS>_<step>.json (SS: the step's place in the take). Each holds the
+    // did something, start (the classes before anything), restoring_C, metric_cut and claim, as
+    // r<RR>_t<TTTT>_<SS>_<step>.json (SS: the step's place in the take). Each holds the
     // triangles within 3 rings of s and those meeting the zoom box (Cl St(s)'s box times 3), every
     // simplex's class relative to s, and the step's split edges, new vertices and claimed
     // simplices. Once per round, r<RR>_overview.json holds the whole mesh's O and I.
@@ -708,6 +732,32 @@ void TopoOffsetTriMesh::t_ops_grow()
     }
     if (!sd_dir.empty()) std::filesystem::create_directories(sd_dir);
     const auto sd_round = [&](const int r) { return !sd_dir.empty() && r >= sd_r0 && r <= sd_r1; };
+    // Debug only (Uday 12-13: step through the takes in ParaView): with
+    // WMTK_GROW_TAKE_FRAMES=a-b, each take of rounds a..b whose s lies in WMTK_GROW_STEP_BOX (if
+    // set) writes the whole mesh after restoring (C), if it split something, and after the take,
+    // if it cut or claimed something, as <out>_grow_takes/r<RR>_t<TTTT>_<step>.vtu, listed in
+    // order in <out>_grow_takes.pvd; a take that restores (C) also writes the mesh just before
+    // (the pass removes the forbidden faces from Cl St(s), so only that frame shows why). Each
+    // frame holds frame_label (FieldData: round, take, s, what the step did) and CellData at_s:
+    // 1 in Cl St(s), 2 in Cl St(s) and forbidden for the take (the self clause included), 3
+    // breaking (C) (frame before restoring only), 0 elsewhere. Once per such round it
+    // logs how many triangles breaking (C) at restoring (C) lie in D(v) for another vertex v of O
+    // of the triangle: the per-simplex reading of (C) Uday raised 12-13 would leave those to the
+    // take at v (first order: the count is taken on the mesh this run refines). It only reads
+    // the mesh: the output is the same with it on or off.
+    int tf_r0 = 0, tf_r1 = -1;
+    if (const char* e = std::getenv("WMTK_GROW_TAKE_FRAMES")) {
+        if (std::sscanf(e, "%d-%d", &tf_r0, &tf_r1) == 1) tf_r1 = tf_r0;
+    }
+    const std::string tf_dir = m_offset_params.output_path + "_grow_takes";
+    const std::string tf_sub = tf_dir.substr(tf_dir.find_last_of("/\\") + 1);
+    if (tf_r0 <= tf_r1) std::filesystem::create_directories(tf_dir);
+    const auto tf_round = [&](const int r) { return r >= tf_r0 && r <= tf_r1; };
+    // EXPERIMENTAL 12-13 (env WMTK_GROW_GUARD_INBALL=1): the l_k guard of restoring (C) reads a
+    // triangle's size as the diameter of its largest inside disk (see breaking()).
+    const bool guard_inball = std::getenv("WMTK_GROW_GUARD_INBALL") != nullptr;
+    std::vector<std::string> tf_frames;
+    size_t tf_breaking = 0, tf_other = 0; // the round's counts, logged
     size_t sd_take = 0; // the take's index in its round
     // o: the band + 1; 0 in O with no band; -1 off O.
     const auto sd_o = [](const int band) { return band >= 0 ? band + 1 : band == -2 ? 0 : -1; };
@@ -783,8 +833,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         return std::array<double, 4>{{cx - h, cx + h, cy - h, cy + h}};
     };
     // The step's JSON for the take at s of band k, with its classes relative to s: forb
-    // (vertex), ecls / fcls (0 D(s), 1 D'(s), 2 gray, 3 breaks the fullness of D(s), 4 breaks
-    // condition (2), the fullness of D'(s) with s counted as forbidden).
+    // (vertex), ecls / fcls (0 D(s), 1 D'(s), 2 the rest, 3 outside D(s) with every vertex
+    // allowed, 4 breaks (C): an allowed simplex of St(s) with a forbidden face other than s).
     const auto sd_json = [&](const int r,
                              const char* step,
                              const int k,
@@ -964,6 +1014,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // since the last check are the ones to check (every triangle at the first). Checked after
     // every batch; a failure stops the run (logged with an example).
     bool stopped = false;
+    bool cycled = false; // WMTK_GROW_CLAIM_FIRST only: queue1's safety count fired
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
         std::set<size_t> fids;
@@ -1000,45 +1051,57 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     int round = 0;
     size_t in_two_bands = 0; // claims of a simplex already in a band (must stay 0)
-    size_t pre_lines = 0;
     // A take's counts, summed over a round's takes, and over the run.
     struct TakeStats
     {
         size_t n_claimed = 0, n_nothing = 0, simplices = 0;
-        // simplicial_embedding_dd''s splits: for (1); for the fullness of D'(s) (edges between
-        // two forbidden vertices); for (2) on edges from s; of triangles (s, x, y) with x, y
-        // forbidden and every edge in D'(s) with s counted (argued not to occur in 2D).
-        size_t split_d = 0, split_dp = 0, split_from_s = 0, split_tri_s = 0;
-        // Splits refused: allowed edges from s to a forbidden vertex shorter than l_k, left gray,
-        // counted at each take's contract call.
-        size_t refused = 0;
-        // The most simplices breaking [(1), (2)] in one take's Cl St(s) when the contract is
-        // called, the refused edges not counted (must be 0).
-        std::array<size_t, 2> pre_max{{0, 0}};
+        // Restoring (C): derived passes, and their splits of triangles (at the centroid) and of
+        // edges (at the midpoint).
+        size_t passes = 0, split_f = 0, split_e = 0;
+        // Simplices breaking (C) with diameter >= l_k left when the take runs (after the pass),
+        // summed over the takes, and the largest diameter among them in units of l_k.
+        size_t left = 0;
+        double left_diam = 0;
         // Metric cuts, claimed simplices outside D(s) (must be 0).
         size_t cuts = 0, outside_D = 0;
+        // WMTK_GROW_CLAIM_FIRST only: takes not run because a simplex still broke (C) with
+        // diameter >= l_k after the restoring pass.
+        size_t no_take = 0;
+        size_t splits() const { return split_f + split_e + cuts; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
             n_nothing += o.n_nothing;
             simplices += o.simplices;
-            split_d += o.split_d;
-            split_dp += o.split_dp;
-            split_from_s += o.split_from_s;
-            split_tri_s += o.split_tri_s;
-            refused += o.refused;
-            for (size_t j = 0; j < 2; ++j) pre_max[j] = std::max(pre_max[j], o.pre_max[j]);
+            passes += o.passes;
+            split_f += o.split_f;
+            split_e += o.split_e;
+            left += o.left;
+            left_diam = std::max(left_diam, o.left_diam);
             cuts += o.cuts;
             outside_D += o.outside_D;
+            no_take += o.no_take;
         }
     };
     TakeStats run_st;
-    // The take at front vertex s of band k. It reads and changes only Cl St(s).
-    const auto take = [&](const size_t s, TakeStats& st) {
+    size_t left_last = 0; // simplices breaking (C) with diameter >= l_k in the last round
+    // The take at front vertex s of band k. It reads and changes only Cl St(s). mode: TAKE_ALL as
+    // the rounds without WMTK_GROW_CLAIM_FIRST run it; TAKE_NO_SPLIT (claim-first, takes without
+    // restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens and it
+    // returns false; TAKE_RESTORED (claim-first, after them): restoring (C), then no take if a
+    // simplex still breaks (C) with diameter >= l_k. claimed_vs gets the vertices of the claimed
+    // simplices.
+    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED };
+    const auto take = [&](const size_t s,
+                          TakeStats& st,
+                          const TakeMode mode,
+                          std::vector<size_t>& claimed_vs) -> bool {
         const int k = band_v(s);
         const size_t take_i = sd_take++;
-        const bool sd_on = sd_round(round) && P(s)[0] >= sd_box[0] && P(s)[1] >= sd_box[1] &&
-                           P(s)[0] <= sd_box[2] && P(s)[1] <= sd_box[3];
+        const bool in_box = P(s)[0] >= sd_box[0] && P(s)[1] >= sd_box[1] && P(s)[0] <= sd_box[2] &&
+                            P(s)[1] <= sd_box[3];
+        const bool sd_on = sd_round(round) && in_box;
+        const bool tf_on = tf_round(round) && in_box;
         const auto within = [&](const size_t v) { return within_k(k, v); };
         const auto ok_edge = [&](const size_t a, const size_t b) {
             return allowed_edge_k(k, a, b);
@@ -1096,20 +1159,23 @@ void TopoOffsetTriMesh::t_ops_grow()
             const bool fa = sd_forb_v(a), fb = sd_forb_v(b), fe = forb_e(a, b);
             if (!fe && !fa && !fb) return 0;
             if (fe && fa && fb) return 1;
-            if (!fa && !fb) return 3;
-            if (fa && fb) return 4;
-            // An allowed edge from s to a forbidden vertex, at least l_k long, breaks (2).
-            const bool from_s = a == s ? fb : b == s && fa;
-            return from_s && !fe && (P(a) - P(b)).norm() >= tols[size_t(k)] ? 4 : 2;
+            if (!fe && (a == s ? fb : b == s && fa)) return 4;
+            return !fa && !fb ? 3 : 2;
         };
         const auto sd_fcls = [&](const size_t f) {
             const auto vs = oriented_tri_vids(f);
-            const int nf = int(sd_forb_v(vs[0])) + int(sd_forb_v(vs[1])) + int(sd_forb_v(vs[2]));
             const int e0 = sd_ecls(vs[0], vs[1]), e1 = sd_ecls(vs[1], vs[2]),
                       e2 = sd_ecls(vs[0], vs[2]);
             if (!forb_f(f) && e0 == 0 && e1 == 0 && e2 == 0) return 0;
             if (forb_f(f) && e0 == 1 && e1 == 1 && e2 == 1) return 1;
-            return nf == 0 ? 3 : nf == 3 ? 4 : 2;
+            bool forb_face = false, all_allowed = true; // a forbidden face other than s
+            for (int j = 0; j < 3; ++j) {
+                all_allowed = all_allowed && !sd_forb_v(vs[j]);
+                forb_face =
+                    forb_face || (vs[j] != s && sd_forb_v(vs[j])) || forb_e(vs[j], vs[(j + 1) % 3]);
+            }
+            if (has_s(f) && !forb_f(f) && forb_face) return 4;
+            return all_allowed ? 3 : 2;
         };
         const std::array<double, 4> sd_view = sd_on ? sd_view_of(s) : std::array<double, 4>{};
         std::string sd_start =
@@ -1129,162 +1195,249 @@ void TopoOffsetTriMesh::t_ops_grow()
                 step,
                 sd_json(round, step, k, s, take_i, sd_forb_v, sd_ecls, sd_fcls, sd_view, mk));
         };
-        // Framework, the precondition whenever the contract is called, in Cl St(s) (the take
-        // changes nothing outside it, and D(s), D'(s) change with s): (1) D(s) is full, so a
-        // contract that reads only vertices claims nothing forbidden; (2) D'(s) is full with s
-        // counted as forbidden, to resolution l_k: every simplex whose vertices are all forbidden,
-        // or all forbidden except s, is forbidden or has an edge from s shorter than l_k. Without
-        // (2) a cone s * tau with tau's vertices forbidden and s * tau allowed is claimable by no
-        // take: not by the take at s (tau has no allowed vertex), and by no other (s is its only
-        // allowed band vertex).
-        const double l = tols[size_t(k)];
-        const auto short_from_s = [&](const size_t a, const size_t b) {
-            return (a == s || b == s) && (P(a) - P(b)).norm() < l;
-        };
-        const auto k2_v = [&](const size_t v) { return v == s || forb_v(v); };
-        const auto k2_e = [&](const size_t a, const size_t b) {
-            return forb_e(a, b) && k2_v(a) && k2_v(b);
-        };
-        const SetDef Dps_s{
-            "D'(s) with s counted as forbidden",
-            k2_v,
-            [&](const size_t a, const size_t b) { return k2_e(a, b) || short_from_s(a, b); },
-            [&](const size_t f) {
+        // Debug only (WMTK_GROW_TAKE_FRAMES): the whole mesh after a step, with at_s and the label;
+        // brk: simplices breaking (C) (at_s 3), given for the frame before restoring (C).
+        const auto tf_frame = [&](const char* step,
+                                  const std::string& what,
+                                  const std::set<std::vector<size_t>>& brk) {
+            if (!tf_on) return;
+            std::set<std::vector<size_t>> cl; // Cl St(s), each simplex's vertices sorted
+            for (const size_t f : get_one_ring_fids_for_vertex(s)) {
                 const auto vs = oriented_tri_vids(f);
-                return (forb_f(f) && k2_e(vs[0], vs[1]) && k2_e(vs[1], vs[2]) &&
-                        k2_e(vs[0], vs[2])) ||
-                       short_from_s(vs[0], vs[1]) || short_from_s(vs[1], vs[2]) ||
-                       short_from_s(vs[0], vs[2]);
-            }};
-        // The two sets as simplicial_embedding_dd''s passes read them: every simplex outside
-        // Cl St(s) counted as in the set.
-        const auto in_clst_e = [&](const size_t a, const size_t b) {
-            if (a == s || b == s) return true;
-            for (const size_t f : get_incident_fids_for_edge(a, b)) {
-                if (has_s(f)) return true;
+                std::vector<size_t> t{vs[0], vs[1], vs[2]};
+                std::sort(t.begin(), t.end());
+                cl.insert(t);
+                for (int j = 0; j < 3; ++j) {
+                    cl.insert({t[j]});
+                    cl.insert({std::min(t[j], t[(j + 1) % 3]), std::max(t[j], t[(j + 1) % 3])});
+                }
             }
-            return false;
+            tf_at_s = [&](const std::vector<size_t>& vs) {
+                std::vector<size_t> t = vs;
+                std::sort(t.begin(), t.end());
+                if (brk.count(t)) return 3;
+                if (!cl.count(t)) return 0;
+                const bool forb = t.size() == 1   ? forb_v(t[0])
+                                  : t.size() == 2 ? forb_e(t[0], t[1])
+                                                  : forb_f(fid_of(t[0], t[1], t[2]));
+                return forb ? 2 : 1;
+            };
+            tf_label = fmt::format(
+                "round {}, take {} (s = {} at ({:.6g}, {:.6g})): {}",
+                round,
+                take_i,
+                s,
+                P(s)[0],
+                P(s)[1],
+                what);
+            const std::string name = fmt::format("r{:02d}_t{:04d}_{}.vtu", round, take_i, step);
+            frame(tf_dir + "/" + name, true);
+            tf_label.clear();
+            tf_at_s = nullptr;
+            tf_frames.push_back(tf_sub + "/" + name);
+            std::ofstream p(tf_dir + ".pvd");
+            p << "<?xml version=\"1.0\"?>\n<VTKFile type=\"Collection\" version=\"0.1\" "
+                 "byte_order=\"LittleEndian\">\n  <Collection>\n";
+            for (size_t i = 0; i < tf_frames.size(); ++i) {
+                p << fmt::format(
+                    "    <DataSet timestep=\"{}\" group=\"\" part=\"0\" file=\"{}\"/>\n",
+                    i,
+                    tf_frames[i]);
+            }
+            p << "  </Collection>\n</VTKFile>\n";
         };
-        std::vector<SetDef> rsets;
-        for (const SetDef* S : {&Ds, &Dps_s}) {
-            rsets.push_back(
-                {S->name + " in s's closed star",
-                 S->v,
-                 [S, &in_clst_e](const size_t a, const size_t b) {
-                     return !in_clst_e(a, b) || S->e(a, b);
-                 },
-                 [S, &has_s](const size_t f) { return !has_s(f) || S->f(f); }});
-        }
-        // The simplices of Cl St(s) that break (1) and (2), the refused edges from s not counted.
+        // Debug only (WMTK_GROW_TAKE_FRAMES): t3 in D(v) for the take at v, a vertex of O of t3:
+        // every face of t3 allowed for v's band, the self clause read at v (forbidden: in O, not
+        // in Cl St_O(v)).
+        const auto tf_in_D_at = [&](const size_t v, const std::array<size_t, 3>& t3) {
+            const int kv = band_v(v);
+            const bool self_v = self_touch[size_t(kv)] != 0;
+            const auto fv = [&](const size_t x) {
+                return !allowed_vertex_k(kv, x) || (!self_v && inO_v(x) && x != v && !inO_e(v, x));
+            };
+            const auto fe = [&](const size_t a, const size_t b) {
+                if (!allowed_edge_k(kv, a, b)) return true;
+                if (self_v || !inO_e(a, b) || a == v || b == v) return false;
+                for (const size_t f : get_incident_fids_for_edge(a, b)) {
+                    const auto ws = oriented_tri_vids(f);
+                    if ((ws[0] == v || ws[1] == v || ws[2] == v) && inO_f(f)) return false;
+                }
+                return true;
+            };
+            if (!allowed_face_k(kv, fid_of(t3[0], t3[1], t3[2]))) return false;
+            for (int j = 0; j < 3; ++j) {
+                if (fv(t3[j]) || fe(t3[j], t3[(j + 1) % 3])) return false;
+            }
+            return true;
+        };
+        // Framework, precondition (C) whenever the contract is called (PRECONDITION_C.md): every
+        // allowed simplex of St(s) is in D(s), except simplices smaller than l_k. Necessary and
+        // sufficient for every contract to reach all allowed space of St(s) up to l_k; safety and
+        // topology need no precondition. By Lemma 0 the simplices that break it are the allowed
+        // simplices of St(s) with a forbidden face: an allowed edge (s, x) with x forbidden, and
+        // an allowed triangle (s, x, y) with x, y, (s, x), (s, y) or (x, y) forbidden. s itself is
+        // not read as a forbidden face: a band vertex is forbidden only where O holds a forbidden
+        // simplex (an input inside a touch region's interior, which DESIGN.md does not cover), and
+        // there no subdivision puts a simplex at s in D(s). "Smaller": diameter (the longest edge)
+        // below l_k, the double length against l_k as the 12-12 refusal compared an edge; the
+        // measure is postponed. Returns the breaking simplices with diameter >= l_k.
+        const double l = tols[size_t(k)];
+        const auto len = [&](const size_t a, const size_t b) { return (P(a) - P(b)).norm(); };
+        struct Breaking
+        {
+            std::vector<std::array<size_t, 2>> edges; // (s, x)
+            std::vector<std::array<size_t, 3>> tris;
+            double diam = 0; // the largest diameter among them
+            size_t size() const { return edges.size() + tris.size(); }
+        };
         const auto breaking = [&]() {
-            const auto [es, fs] = closed_star(s);
-            return std::array<size_t, 2>{
-                {not_full_in(Ds, es, fs).total(), not_full_in(Dps_s, es, fs).total()}};
-        };
-        // The allowed edges from s to a forbidden vertex, which (2) asks split: at least l_k long
-        // (refused = false) or shorter (refused = true).
-        const auto from_s_breaking = [&](const bool refused) {
-            size_t n = 0;
-            for (const size_t x : link(s))
-                n += forb_v(x) && !forb_e(s, x) && short_from_s(s, x) == refused;
-            return n;
-        };
-        // Framework, simplicial_embedding_dd': makes (1) and (2) true by splits, in passes, (1)'s
-        // then (2)'s, until two passes in a row split nothing: one pass of each is not enough, a
-        // split for (2) of an edge from s to a forbidden vertex can break (1)
-        // (gray_split_defect_2d.png). A pass splits every simplex of Cl St(s) that breaks its
-        // condition at the pass's start (embed(): an edge at its midpoint, a triangle at its
-        // centroid). The new vertex takes the permission of the simplex it splits, and is in O
-        // iff that simplex is (the split hooks carry labels; taking the pieces of a simplex of O
-        // out of O would cut a hole in it); the pieces of O are in band k. Never refused, except
-        // a split for (2) of an edge from s shorter than l_k (Dps_s counts it as in the set): that
-        // edge stays gray and the take still runs (refusing the take would stop growth at s in
-        // every direction, tolerance_skip_vs_run_2d.png).
-        const auto sedd = [&]() {
-            const size_t v0 = vert_capacity();
-            std::vector<StepSplit> sd_es; // log only: Cl St(s)'s edges, to find the split ones
-            if (sd_on) {
-                for (const auto& [a, b] : closed_star(s).first) {
-                    const int c = sd_ecls(a, b);
-                    sd_es.push_back(
-                        {a,
-                         b,
-                         P(a),
-                         P(b),
-                         c == 3   ? "simplicial_embedding_dd' of an edge that breaks (1)"
-                         : c == 4 ? "simplicial_embedding_dd' of an edge that breaks (2)"
-                                  : "simplicial_embedding_dd'",
-                         (P(a) - P(b)).norm() / l,
-                         0.5});
+            Breaking br;
+            // EXPERIMENTAL 12-13, with WMTK_GROW_GUARD_INBALL: size is read on triangles only, and
+            // an edge (s, x) is smaller than l_k when every triangle that holds it is. An edge
+            // carries no area; a triangle at it with a large inside disk holds the forbidden x
+            // too, so it breaks (C) itself and its pass splits (s, x). Why: with the edge's own
+            // length as its size, the edges from a band vertex just above a forbidden segment to
+            // the segment's ends stay longer than l_k while the vertex's height halves each pass
+            // (MEASURED 12-13, runs_12-13/claim_first3 first try: 7 of 14 configs stopped in
+            // round 1 on a flat triangle; in gap2d_squares_none 175 of 208 passes split edges
+            // only). So under this switch no edge gets a pass on its own.
+            if (!guard_inball)
+                for (const size_t x : link(s)) {
+                    if (forb_e(s, x) || !forb_v(x) || len(s, x) < l) continue;
+                    br.edges.push_back({{s, x}});
+                    br.diam = std::max(br.diam, len(s, x));
                 }
-            }
-            size_t n_all = 0;
-            for (int pass = 1, quiet = 0; quiet < 2; ++pass) {
-                size_t n = 0;
-                if (pass % 2 == 1) {
-                    const wmtk::utils::SimplicialEmbeddingStats e = embed(rsets[0]);
-                    n = e.faces_split + e.edges_split;
-                    st.split_d += n;
-                } else {
-                    // The pass splits every edge from s counted here; its other edge splits are
-                    // between two forbidden vertices (its triangle splits, done first, make only
-                    // allowed vertices, so no new edge from s to a forbidden vertex).
-                    const size_t from_s = from_s_breaking(false);
-                    const wmtk::utils::SimplicialEmbeddingStats e = embed(rsets[1]);
-                    n = e.faces_split + e.edges_split;
-                    st.split_from_s += from_s;
-                    st.split_dp += e.edges_split - from_s;
-                    st.split_tri_s += e.faces_split;
+            for (const size_t f : get_one_ring_fids_for_vertex(s)) {
+                if (forb_f(f)) continue;
+                const auto vs = oriented_tri_vids(f);
+                bool forb_face = false;
+                double d = 0, perim = 0;
+                for (int j = 0; j < 3; ++j) {
+                    forb_face = forb_face || (vs[j] != s && forb_v(vs[j])) ||
+                                forb_e(vs[j], vs[(j + 1) % 3]);
+                    d = std::max(d, len(vs[j], vs[(j + 1) % 3]));
+                    perim += len(vs[j], vs[(j + 1) % 3]);
                 }
-                n_all += n;
-                quiet = n > 0 ? 0 : quiet + 1;
+                // EXPERIMENTAL 12-13 (env WMTK_GROW_GUARD_INBALL=1; Uday: "we can try"): "smaller
+                // than l_k" read as the diameter of the largest disk inside the triangle,
+                // 4 area / perimeter, instead of its longest edge (an edge's is its length, as
+                // above). Why: the longest edge stays >= l_k on a triangle that is long along a
+                // forbidden segment while its height goes to 0, so the diameter guard never stops
+                // the band's approach (TERMINATION_CHECK_12-13 T1a, termination_cycle_dstates.png:
+                // the gap shrinks by 4 every two rounds, forever). A triangle whose largest disk
+                // has diameter >= l_k has area >= pi l_k^2 / 16, and every split (centroid,
+                // midpoint, the triangle beyond a split edge, a metric cut) at least halves the
+                // area of each piece, so a passed triangle has a bounded number of splits in its
+                // ancestry: finitely many passes (argument, not yet checked).
+                if (guard_inball) {
+                    const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
+                    d = perim > 0 ? 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim : 0.0;
+                }
+                if (!forb_face || d < l) continue;
+                br.tris.push_back({{vs[0], vs[1], vs[2]}});
+                br.diam = std::max(br.diam, d);
             }
-            for (size_t v = v0; v < vert_capacity(); ++v) {
-                if (!tuple_from_vertex(v).is_valid(*this) || !inO_v(v)) continue;
-                if (v >= vband.size()) vband.resize(vert_capacity(), -1);
-                vband[v] = k;
-                for (const size_t f : get_one_ring_fids_for_vertex(v)) {
-                    if (inO_f(f)) fband[fkey(f)] = k;
-                    const auto vs = oriented_tri_vids(f);
-                    for (int j = 0; j < 3; ++j) {
-                        const size_t a = vs[j], b = vs[(j + 1) % 3];
-                        if (inO_e(a, b)) eband[ekey(a, b)] = k;
+            return br;
+        };
+        // Framework, restoring (C) (DESIGN.md, decisions; one pass per take and l_k as a guard:
+        // Uday 12-13): if a simplex breaks (C) with diameter >= l_k, those simplices get ONE
+        // derived pass: each triangle split at its centroid, then every edge of those triangles
+        // and every such edge (s, x) at its midpoint, each edge once. Not repeated: s stays on the
+        // front while breaking simplices remain, and later takes refine again. One pass makes (C)
+        // exact unless a forbidden face goes through s (PROOF_CHECK_C C8a; only at an end of a
+        // touch curve), where each pass halves the diameter at s (C8b). A split of a link edge
+        // also splits the triangle beyond it, which is why a batch's closed stars are disjoint.
+        // MEASURED 12-13 (runs_12-13/C, FINDINGS.md): one pass always left no simplex breaking (C)
+        // with diameter >= l_k. With self contact = no contact the passes cascade where O meets
+        // itself: in the scene at delta 1.0, 95 of the 98 passes of rounds 1-3 came from the self
+        // clause alone, and the claimed simplices grew from 802 (12-12) to 63742 in 30 rounds.
+        {
+            const Breaking br = breaking();
+            if (br.size() > 0 && mode == TAKE_NO_SPLIT) {
+                --sd_take; // no take: the frames number the takes that ran
+                return false;
+            }
+            if (br.size() > 0) {
+                if (tf_on) {
+                    std::set<std::vector<size_t>> brk;
+                    for (const auto& e : br.edges)
+                        brk.insert({ekey(e[0], e[1])[0], ekey(e[0], e[1])[1]});
+                    for (const auto& t3 : br.tris) {
+                        std::vector<size_t> t(t3.begin(), t3.end());
+                        std::sort(t.begin(), t.end());
+                        brk.insert(t);
+                    }
+                    tf_frame(
+                        "0_before",
+                        fmt::format(
+                            "before restoring (C): {} triangles and {} edges (s, x) break (C) "
+                            "(orange: allowed, with a forbidden face; dark grey: forbidden for "
+                            "the take at s)",
+                            br.tris.size(),
+                            br.edges.size()),
+                        brk);
+                }
+                if (tf_round(round)) {
+                    for (const auto& t3 : br.tris) {
+                        bool other = false;
+                        for (const size_t v : t3) {
+                            other = other || (v != s && band_v(v) >= 0 && tf_in_D_at(v, t3));
+                        }
+                        ++tf_breaking;
+                        tf_other += other;
                     }
                 }
-            }
-            if (sd_on && n_all > 0) {
-                StepMarks mk;
-                for (const StepSplit& x : sd_es) {
-                    const std::vector<size_t> L = link(x.a);
-                    if (std::find(L.begin(), L.end(), x.b) == L.end()) mk.split.push_back(x);
+                const size_t v0 = vert_capacity();
+                std::set<std::array<size_t, 2>> es;
+                for (const auto& t3 : br.tris) {
+                    for (int j = 0; j < 3; ++j) es.insert(ekey(t3[j], t3[(j + 1) % 3]));
                 }
-                for (size_t v = v0; v < vert_capacity(); ++v) {
-                    if (tuple_from_vertex(v).is_valid(*this)) mk.fresh.push_back(v);
+                for (const auto& e : br.edges) es.insert(ekey(e[0], e[1]));
+                StepMarks mk; // log only
+                for (const auto& [a, b] : es) {
+                    if (sd_on)
+                        mk.split.push_back(
+                            {a, b, P(a), P(b), "restoring (C), an edge", len(a, b) / l, 0.5});
                 }
-                sd_step("simplicial_embedding_dd", mk);
+                for (const auto& t3 : br.tris) split_centroid(t3);
+                for (const auto& [a, b] : es) split_mid(a, b);
+                ++st.passes;
+                st.split_f += br.tris.size();
+                st.split_e += es.size();
+                if (sd_on) {
+                    for (size_t v = v0; v < vert_capacity(); ++v) mk.fresh.push_back(v);
+                    sd_step("restoring_C", mk);
+                }
+                tf_frame(
+                    "1_restoring",
+                    fmt::format(
+                        "restoring (C), a derived pass on {} triangles and {} edges (s, x) "
+                        "breaking (C): {} centroid splits, {} edge midpoint splits",
+                        br.tris.size(),
+                        br.edges.size(),
+                        br.tris.size(),
+                        es.size()),
+                    {});
             }
-        };
-        sedd();
-        const std::array<size_t, 2> pre = breaking();
-        st.refused += from_s_breaking(true);
-        for (size_t j = 0; j < 2; ++j) st.pre_max[j] = std::max(st.pre_max[j], pre[j]);
-        if (pre[0] + pre[1] > 0 && pre_lines < 20) {
-            ++pre_lines;
-            logger().warn(
-                "\t[grow] precondition fails at the take at {} after simplicial_embedding_dd': "
-                "simplices breaking (1) {}, (2) {} in its closed star (must be 0; at most 20 "
-                "lines)",
-                s,
-                pre[0],
-                pre[1]);
+        }
+        const Breaking left = breaking();
+        st.left += left.size();
+        st.left_diam = std::max(st.left_diam, left.diam / l);
+        // Claim-first (Uday 12-13): a take never runs where (C) does not hold up to l_k. After the
+        // one pass that happens only where a forbidden face goes through s (PROOF_CHECK_C C8);
+        // s stays on the front, and a later round refines again.
+        if (mode == TAKE_RESTORED && left.size() > 0) {
+            ++st.no_take;
+            return true;
         }
         // Contract, the metric cut: each edge of D(s) from s, not in O, whose far end is past the
         // level set, is split where f_k crosses delta_k (the exact sphere trace from s, the
-        // march's; strictly inside the edge, none if s is on the level set). Once (1) and (2)
-        // hold, every edge from s is in D(s), forbidden, or a refused edge to a forbidden vertex,
-        // so the contract sees only allowed space. Framework, after each cut: a split of a simplex
-        // of D(s) keeps (1) and (2) (DESIGN.md, PROVEN: the new vertex is allowed, so every new
-        // simplex has an allowed vertex other than s), so a simplex that breaks either throws.
+        // march's; strictly inside the edge, none if s is on the level set). It cuts only edges of
+        // D(s), so it sees only allowed space. Framework, after each cut: the cut keeps (C)
+        // (PROOF_CHECK_C C6, PROVEN: a new simplex at s lies in an old one at s; in D(s) gives in
+        // D(s), small gives small, forbidden gives forbidden), so where (C) held at s up to l_k
+        // before the cuts, a simplex breaking it with diameter >= l_k after a cut throws.
+        size_t cuts_here = 0; // log only (WMTK_GROW_TAKE_FRAMES)
         if (within(s)) {
             for (const size_t x : link(s)) {
                 if (inO_e(s, x) || !ds_e(s, x) || within(x)) continue;
@@ -1312,16 +1465,19 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const size_t sd_m = split_from(s, x, fraction);
                 sd_step("metric_cut", {{sd_x}, {sd_m}, {}});
                 ++st.cuts;
-                const std::array<size_t, 2> left = breaking();
-                if (left[0] + left[1] > 0) {
+                ++cuts_here;
+                if (left.size() > 0) continue;
+                const Breaking after = breaking();
+                if (after.size() > 0) {
                     log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: the contract broke the precondition: the "
-                        "metric cut of edge ({}, {}) of D(s) left {} simplices breaking (1), {} "
-                        "breaking (2) in the closed star of {}",
+                        "EXPERIMENTAL_t_ops_grow: the contract broke (C): the metric cut of edge "
+                        "({}, {}) of D(s) left {} simplices breaking (C) with diameter >= l_k "
+                        "(the largest {:.4g} l_k) in the star of {}, where (C) held up to l_k "
+                        "before the cut",
                         s,
                         x,
-                        left[0],
-                        left[1],
+                        after.size(),
+                        after.diam / l,
                         s);
                 }
             }
@@ -1388,7 +1544,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         if (C.empty()) {
             ++st.n_nothing;
-            return;
+            if (cuts_here > 0)
+                tf_frame(
+                    "2_take",
+                    fmt::format("take, {} metric cuts, nothing claimed", cuts_here),
+                    {});
+            return true;
         }
         for (const auto& t : C) {
             if (t.size() == 1) {
@@ -1410,7 +1571,46 @@ void TopoOffsetTriMesh::t_ops_grow()
         ++st.n_claimed;
         st.simplices += C.size();
         sd_step("claim", {{}, {}, std::vector<std::vector<size_t>>(C.begin(), C.end())});
+        tf_frame(
+            "2_take",
+            fmt::format("take, {} metric cuts, {} simplices claimed", cuts_here, C.size()),
+            {});
+        for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
+        return true;
     };
+    // A front vertex: a vertex of O whose star holds a simplex in no band.
+    const auto on_front = [&](const size_t v) {
+        if (band_v(v) < 0) return false;
+        for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+            if (band_f(fid) < 0) return true;
+        }
+        for (const size_t u : link(v)) {
+            if (band_e(v, u) < 0) return true;
+        }
+        return false;
+    };
+    // EXPERIMENTAL (Uday 12-13, "we can try this"), WMTK_GROW_CLAIM_FIRST=1, the claim-first round
+    // order: every take that can run without restoring (C) runs before any restoring. queue1 holds
+    // takes without restoring, queue2 vertices that need restoring, each lowest (f_k / delta_k, k,
+    // f_k, id) first. A round starts with queue1 = its front. Pop v from queue1: off the front,
+    // drop it; a simplex of St(v) breaks (C) with diameter >= l_k, push v to queue2 (once per
+    // round); else its take (metric cut and claim, unchanged). After every take that changed the
+    // mesh, the vertices of O in Cl St(s) go to queue1 (and leave queue2). Only when queue1 is
+    // empty, the first vertex of queue2, re-checked: its take without restoring if (C) now holds,
+    // else restoring (C) and the take (none if (C) still breaks after the pass); then queue1 is
+    // drained again. The round ends when both queues are empty; the takes run one at a time. Why:
+    // in the scene at delta 1.0, round 1, take 6 (runs_12-13/C_frames/takes5_6_red_green.png),
+    // (x, s, w) broke (C) at s = 90 but lay in D(w) for w = 256, which had joined O at take 3 of
+    // the same round and so waited for round 2; the restoring pass at s left pieces no take could
+    // claim, and the slit grew from them. Claimed first by w, (x, s, w) puts x in Cl St_O(s), and
+    // s claims (x, s, y) with no split. Draining queue1 ends: a take queues vertices only after a
+    // claim or a split, framework splits come only from queue2 (each vertex once per round), and
+    // the metric cut (the contract) is assumed to split finitely; a safety count stops the run if
+    // queue1 pops exceed 100 x the vertices in a round.
+    const bool claim_first = [] {
+        const char* e = std::getenv("WMTK_GROW_CLAIM_FIRST");
+        return e != nullptr && std::string(e) == "1";
+    }();
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
@@ -1425,13 +1625,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<FrontV> F;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
+            if (!on_front(v)) continue;
             const int k = band_v(v);
-            if (k < 0) continue;
-            bool front = false;
-            for (const size_t fid : get_one_ring_fids_for_vertex(v))
-                front = front || band_f(fid) < 0;
-            for (const size_t u : link(v)) front = front || band_e(v, u) < 0;
-            if (!front) continue;
             const double f = dist_k(k, P(v));
             F.push_back({f / deltas[size_t(k)], f, k, v});
         }
@@ -1444,9 +1639,107 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t batches = 0;
         TakeStats st;
         sd_take = 0;
+        tf_breaking = tf_other = 0;
+        const size_t tf_frames0 = tf_frames.size();
         if (sd_round(round)) sd_overview(round);
         std::vector<size_t> remaining;
-        for (const FrontV& x : F) remaining.push_back(x.v);
+        if (!claim_first)
+            for (const FrontV& x : F) remaining.push_back(x.v);
+        std::vector<size_t> claimed_vs;
+        // Claim-first counts: takes from queue1; of them after the round's first take from
+        // queue2; vertices pushed to queue2; of them, vertices that later took without restoring
+        // (from queue1, or at their turn in queue2); restoring takes; vertices breaking (C) again
+        // after their own restoring take (they wait for the next round).
+        size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0, cf_again = 0;
+        std::set<size_t> q2_pushed, q2_no_restore;
+        if (claim_first) {
+            using Key = std::tuple<double, int, double, size_t>;
+            const auto key = [&](const size_t v) {
+                const int k = band_v(v);
+                const double f = dist_k(k, P(v));
+                return Key{f / deltas[size_t(k)], k, f, v};
+            };
+            std::set<Key> queue1, queue2; // each vertex at most once while queued
+            std::set<size_t> restored;
+            for (const FrontV& x : F) queue1.insert(key(x.v));
+            // After a take at s that changed the mesh (a claim or a split), every vertex of O in
+            // Cl St(s) but s is queued in queue1 and leaves queue2: the claimed vertices and those
+            // the pass made included. s itself: its take claimed every simplex of D(s) with its
+            // vertices at f_k <= delta_k, so a second take finds nothing. Only after a change:
+            // otherwise two neighbours that claim nothing would queue each other forever.
+            const auto after_take = [&](const size_t s, const size_t splits0) {
+                ++batches;
+                stopped = !positively_oriented(round, batches);
+                if (claimed_vs.empty() && st.splits() == splits0) return;
+                for (const size_t v : link(s)) {
+                    if (band_v(v) < 0) continue;
+                    queue2.erase(key(v));
+                    queue1.insert(key(v));
+                }
+            };
+            // A take without restoring at s; false (nothing happens) if a simplex of St(s) breaks
+            // (C) with diameter >= l_k.
+            const auto take_no_split = [&](const size_t s) {
+                claimed_vs.clear();
+                const size_t splits0 = st.splits();
+                if (!take(s, st, TAKE_NO_SPLIT, claimed_vs)) return false;
+                if (q2_pushed.count(s)) q2_no_restore.insert(s);
+                after_take(s, splits0);
+                return true;
+            };
+            // queue1, until it is empty: a vertex where (C) breaks goes to queue2, at most once per
+            // round (one pass per take; a later round refines again).
+            size_t q1_pops = 0;
+            const auto drain = [&]() {
+                while (!queue1.empty() && !stopped) {
+                    if (++q1_pops > 100 * vert_capacity()) {
+                        logger().error(
+                            "\t[grow] round {} (WMTK_GROW_CLAIM_FIRST): queue1 popped {} times, "
+                            "more "
+                            "than 100 x the {} vertices: stopping the run (queue1 cycles)",
+                            round,
+                            q1_pops,
+                            vert_capacity());
+                        stopped = cycled = true;
+                        break;
+                    }
+                    const size_t s = std::get<3>(*queue1.begin());
+                    queue1.erase(queue1.begin());
+                    if (!on_front(s)) continue;
+                    if (take_no_split(s)) {
+                        ++q1_takes;
+                        q1_after_q2 += q2_takes > 0;
+                        continue;
+                    }
+                    if (restored.count(s)) {
+                        ++cf_again;
+                        continue;
+                    }
+                    queue2.insert(key(s));
+                    q2_pushed.insert(s);
+                }
+            };
+            // Only when queue1 is empty, the first vertex of queue2, re-checked: without restoring
+            // if (C) now holds, else restoring (C) and the take (none if (C) still breaks after
+            // the pass); then queue1 is drained before the next one (Uday 12-13: every take that
+            // can be done goes before any restoring; measured: round 1, takes 137 and 138 left
+            // vertices that could take without restoring while the restoring takes went on).
+            drain();
+            while (!queue2.empty() && !stopped) {
+                const size_t s = std::get<3>(*queue2.begin());
+                queue2.erase(queue2.begin());
+                if (!on_front(s)) continue;
+                if (!take_no_split(s)) {
+                    claimed_vs.clear();
+                    const size_t splits0 = st.splits();
+                    take(s, st, TAKE_RESTORED, claimed_vs);
+                    restored.insert(s);
+                    ++q2_takes;
+                    after_take(s, splits0);
+                }
+                drain();
+            }
+        }
         while (!remaining.empty()) {
             // A batch: the takes in order while each one's closed star (its vertices: s and s's
             // link) meets no closed star already in the batch; the first take whose closed star
@@ -1473,7 +1766,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 batch.push_back(s);
             }
             ++batches;
-            for (const size_t s : batch) take(s, st);
+            for (const size_t s : batch) {
+                claimed_vs.clear();
+                take(s, st, TAKE_ALL, claimed_vs);
+            }
             remaining = next;
             if (!positively_oriented(round, batches)) {
                 stopped = true;
@@ -1481,30 +1777,28 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
         }
         run_st.add(st);
+        left_last = st.left;
         const size_t forbidden_now = forbidden_in_O();
         forbidden_max = std::max(forbidden_max, forbidden_now);
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
-            "{} nothing to take; simplicial_embedding_dd''s splits: for (1) {}, for the fullness "
-            "of D'(s) {}, for (2) on edges from s {}, of triangles (s, x, y) {}; splits refused "
-            "(edges from s shorter than l_k, left gray, counted per take) {}; the most simplices "
-            "breaking [(1), (2)] in one take when the contract is called [{}, {}] (must be 0); "
-            "metric cuts {}; claimed simplices outside D(s) {} (must be 0); forbidden simplices "
-            "in O {} (must be 0); topology (components, Euler characteristic) {}; {}; triangles "
-            "not positively oriented after the batches: {}; round {:.3f} s, total {:.3f} s",
+            "{} nothing to take; restoring (C): {} derived passes, splits of triangles {}, of "
+            "edges {}; simplices breaking (C) with diameter >= l_k left when the take runs {} "
+            "(summed over the takes; the largest diameter {:.4g} l_k); metric cuts {}; claimed "
+            "simplices outside D(s) {} (must be 0); forbidden simplices in O {} (must be 0); "
+            "topology (components, Euler characteristic) {}; {}; triangles not positively "
+            "oriented after the batches: {}; round {:.3f} s, total {:.3f} s",
             round,
             F.size(),
             batches,
             st.n_claimed,
             st.simplices,
             st.n_nothing,
-            st.split_d,
-            st.split_dp,
-            st.split_from_s,
-            st.split_tri_s,
-            st.refused,
-            st.pre_max[0],
-            st.pre_max[1],
+            st.passes,
+            st.split_f,
+            st.split_e,
+            st.left,
+            st.left_diam,
             st.cuts,
             st.outside_D,
             forbidden_now,
@@ -1513,6 +1807,33 @@ void TopoOffsetTriMesh::t_ops_grow()
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
+        if (claim_first) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_CLAIM_FIRST): takes from queue1 {}, of them after a "
+                "take from queue2 {}; vertices pushed to queue2 {}, of them later took without "
+                "restoring {}; restoring takes {}, restoring passes {}, takes not run because a "
+                "simplex still broke (C) with diameter >= l_k after the pass {}; vertices breaking "
+                "(C) again after their own restoring take (wait for the next round) {}",
+                round,
+                q1_takes,
+                q1_after_q2,
+                q2_pushed.size(),
+                q2_no_restore.size(),
+                q2_takes,
+                st.passes,
+                st.no_take,
+                cf_again);
+        }
+        if (tf_round(round)) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_TAKE_FRAMES, log only): triangles breaking (C) "
+                "with diameter >= l_k at restoring (C) {}, of them in D(v) for another vertex v "
+                "of O of the triangle {}; take frames written {}",
+                round,
+                tf_breaking,
+                tf_other,
+                tf_frames.size() - tf_frames0);
+        }
         {
             const size_t nob = no_band();
             if (nb > 1 || nob > 0 || in_two_bands > 0) {
@@ -1550,8 +1871,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         band_frame(round);
         if (stopped) break;
-        // Stop when a round claims nothing. Termination is open; max_rounds is the safety net.
-        if (st.n_claimed == 0) {
+        // Stop at a round with no claim and no split (restoring (C)'s or the metric cut's):
+        // stopping at "no claim" alone can end right after a pass that left a simplex breaking (C)
+        // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
+        // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
+        // open; max_rounds is the safety net.
+        if (st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }
@@ -1559,32 +1884,29 @@ void TopoOffsetTriMesh::t_ops_grow()
     logger().info(
         "\t[grow] {} after {} rounds; total {:.3f} s",
         converged ? "converged"
+        : cycled  ? "STOPPED (claim-first: queue1 cycles)"
         : stopped ? "STOPPED (a triangle not positively oriented)"
                   : "NOT CONVERGED (round cap max_rounds)",
         converged || stopped ? round : max_rounds,
         elapsed());
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
-        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; "
-        "simplicial_embedding_dd''s splits: for (1) {}, for the fullness of D'(s) {}, for (2) on "
-        "edges from s {}, of triangles (s, x, y) {}; splits refused (edges from s shorter than "
-        "l_k, left gray, counted per take) {}; the most simplices breaking [(1), (2)] in one take "
-        "when the contract is called [{}, {}] (must be 0); metric cuts {}; claimed simplices "
-        "outside D(s) {} (must be 0); forbidden simplices in O at the start {}, the most after a "
-        "round {} (must be 0); shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total "
-        "{:.3f} s",
+        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
+        "derived passes, splits of triangles {}, of edges {}; simplices breaking (C) with "
+        "diameter >= l_k left when the take runs: in the last round {}, the largest diameter "
+        "over the run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); "
+        "forbidden simplices in O at the start {}, the most after a round {} (must be 0); "
+        "shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
         converged ? "converged"
         : stopped ? "stopped"
                   : "round cap",
         converged || stopped ? round : max_rounds,
         run_st.simplices,
-        run_st.split_d,
-        run_st.split_dp,
-        run_st.split_from_s,
-        run_st.split_tri_s,
-        run_st.refused,
-        run_st.pre_max[0],
-        run_st.pre_max[1],
+        run_st.passes,
+        run_st.split_f,
+        run_st.split_e,
+        left_last,
+        run_st.left_diam,
         run_st.cuts,
         run_st.outside_D,
         forbidden_start,
