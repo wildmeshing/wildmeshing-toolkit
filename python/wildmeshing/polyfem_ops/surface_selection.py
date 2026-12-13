@@ -1,4 +1,4 @@
-"""The surface laplacian_smoothing smooths, and the vertices it holds fixed.
+"""The part of a selection laplacian_smoothing smooths, and the vertices it holds fixed.
 
 On a tagged mesh dictionary (wildmeshing.read_mesh, a pipeline stage's mesh) of dimension d: a
 simplex of dimension below d is on a region boundary when the cells around it carry different
@@ -6,19 +6,24 @@ tag sets, and tracked when it is a tagged face, edge or point of the mesh's lowe
 on one (rows labelled EnvelopeSurface are the stored envelope, not tracked). Its labels are the
 tags of the cells around it and the tags of the tracked simplices it lies on.
 
-The surface S: the facets (faces in 3D, edges in 2D) between two cells that are on a region
-boundary or tracked, whose labels satisfy the selection, a tag expression; an empty selection
-takes every such facet (every interface). A facet on the mesh boundary is never in S: the mesh
-boundary is held fixed anyway. With a non-empty selection, every edge and vertex on a region
-boundary or tracked whose labels satisfy it must be on S: one that is not (two regions touching
-along an edge or at a vertex only) makes the selection no pure surface, refused.
-
-Free: the vertices of S where S is a disk (a cycle of S triangles around the vertex in 3D, two S
-edges in 2D), off the mesh boundary, and every vertex on no region boundary and nothing tracked.
-Held fixed: every other vertex -- on another region boundary or tracked simplex, on S's boundary
-or where S is not a disk; the mesh boundary's vertices are reported apart (outer), as the
-mesh's own Dirichlet boundary holds them.
+The selection, a tag expression, holds on the simplices on a region boundary or tracked whose
+labels satisfy it; an empty one holds on all of them. A facet (face in 3D, edge in 2D) on the
+mesh boundary is never selected: the mesh boundary is held fixed anyway. Of what it holds on:
+  - its surface S: the facets between two cells;
+  - its curves D (3D): the edges on no facet of S;
+  - its points: the vertices on neither S nor D.
+codimension 1 smooths S: a vertex of S where S is a disk (a cycle of S triangles around it in 3D,
+two S edges in 2D), off the mesh boundary, is free. D and the points are ignored, with a
+warning (regions touching along an edge or at a vertex only, tracked curves and points).
+codimension 2 (3D only) smooths the curve network C: D and the boundary of S (the edges of S
+with exactly one S face). A vertex where C is a line (exactly two C edges), off the mesh
+boundary, is free. The points are ignored, with a warning.
+Free besides: every vertex on no region boundary and nothing tracked. Held fixed: every other
+vertex on a region boundary or tracked simplex; the mesh boundary's vertices are reported apart
+(outer), as the mesh's own Dirichlet boundary holds them. ValueError if no vertex is free.
 """
+import warnings
+from collections import Counter
 from itertools import combinations
 
 import numpy as np
@@ -49,15 +54,23 @@ def _simplices(cells, k):
     return simplices, index.reshape(-1), np.repeat(np.arange(len(cells)), len(local))
 
 
-def select_surface(mesh, selection=""):
-    """The surface S of `selection` (a tag expression; empty: every interface) on the mesh
-    dictionary `mesh`, and the vertices held fixed (see the module docstring). Returns {"dim", "faces": S's
-    facets (rows of vertex ids), "vertices": S's vertices, "free": its free vertices, "frozen":
-    the vertices held fixed off the mesh boundary, "outer": the mesh boundary's vertices}, each a
-    sorted int64 array but faces. ValueError when S is empty or no pure surface."""
+def select_surface(mesh, selection="", codimension=1):
+    """The part of `selection` (a tag expression; empty: every interface) that codimension 1 or 2
+    smooths on the mesh dictionary `mesh`, and the vertices held fixed (see the module
+    docstring). Returns {"dim", "codimension", "simplices": the smoothed simplices (rows of
+    vertex ids: S's facets, or C's edges), "vertices": their vertices, "free": the free ones,
+    "frozen": the vertices held fixed off the mesh boundary, "outer": the mesh boundary's
+    vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored}, each array
+    a sorted int64 array but simplices. ValueError when no vertex is free, for codimension 2 on
+    a 2D mesh, or for a selection naming an unknown tag."""
+    if codimension not in (1, 2):
+        raise ValueError(f"laplacian_smoothing: codimension {codimension!r}: 1 or 2")
     cells_by_kind = mesh["cells"]
     top = "tetrahedron" if "tetrahedron" in cells_by_kind else "triangle"
     d = 3 if top == "tetrahedron" else 2
+    if codimension == 2 and d == 2:
+        raise ValueError("laplacian_smoothing: smooth_dimension codimension_2 smooths curves of a "
+                         "3D mesh; in a 2D mesh its simplices would be points")
     block = cells_by_kind[top]
     C = np.asarray(block["connectivity"], dtype=np.int64)
     n = len(mesh["V"])
@@ -150,57 +163,84 @@ def select_surface(mesh, selection=""):
             chosen.append(i)
     faces = facets[chosen]
     what = "the empty selection (every interface)" if every else f"selection {selection!r}"
-    on_surface = np.unique(faces) if len(faces) else np.zeros(0, dtype=np.int64)
+    facet_name = "face" if d == 3 else "edge"
 
-    # every vertex on a region boundary or tracked: with a selection, those it holds on must be
-    # on S (and in 3D the edges likewise)
+    # the vertices on a region boundary or tracked
     verts, v_distinct, v_around, _ = boundary_simplices(0)
     v_tracked = np.zeros(n, dtype=bool)
     v_tracked[list(v_own)] = True
     on_boundary = np.zeros(n, dtype=bool)
     on_boundary[verts[:, 0][v_distinct >= 2]] = True
     on_boundary |= v_tracked
-    if not every:
-        in_s = np.zeros(n, dtype=bool)
-        in_s[on_surface] = True
-        floating_vertices = []
-        for i, v in enumerate(verts[:, 0]):
-            if (on_boundary[v] and not in_s[v]
-                    and holds(labels_of(v_around.get(i, []), v_own.get(int(v), frozenset())))):
-                floating_vertices.append(int(v))
-        floating_edges = []
-        if d == 3:
-            edges, e_distinct, e_around, _ = boundary_simplices(1)
-            s_edges = {tuple(e) for f in faces.tolist() for e in combinations(sorted(f), 2)}
-            for i, e in enumerate(edges.tolist()):
-                key = tuple(e)
-                if key in s_edges:
-                    continue
-                extra = e_own.get(key, frozenset())
-                if (e_distinct[i] >= 2 or extra) and holds(labels_of(e_around.get(i, []), extra)):
-                    floating_edges.append(key)
-        if floating_vertices or floating_edges:
-            V = np.asarray(mesh["V"], dtype=float)
-            at = V[floating_edges[0][0] if floating_edges else floating_vertices[0]]
-            raise ValueError(
-                f"laplacian_smoothing: {what} is no pure surface: "
-                + (f"{len(floating_edges)} edges and " if d == 3 else "")
-                + f"{len(floating_vertices)} vertices it holds on are not on its "
-                f"{'faces' if d == 3 else 'edges'} (two regions touch there along an edge or at a "
-                f"vertex only), e.g. at ({', '.join(f'{c:.6g}' for c in at)}). Seal the interface "
-                "first (tight_seal_topo or tight_seal_geom)")
-    if not len(faces):
-        raise ValueError(f"laplacian_smoothing: {what} holds on no {'face' if d == 3 else 'edge'} "
-                         "between two cells on a region boundary or tracked surface")
 
-    # free vertices of S: where S is a disk, off the mesh boundary
-    disk = np.zeros(n, dtype=bool)
-    if d == 2:
-        degree = np.bincount(faces.reshape(-1), minlength=n)
-        disk[degree == 2] = True
+    # 3D: the edges of S, by the number of S faces on each, and the curves D: the edges on a
+    # region boundary or tracked the selection holds on, on no S face
+    s_edges = Counter()
+    dangling = []
+    if d == 3:
+        for f in faces.tolist():
+            for e in combinations(sorted(f), 2):
+                s_edges[e] += 1
+        edges, e_distinct, e_around, _ = boundary_simplices(1)
+        for i, e in enumerate(edges.tolist()):
+            key = tuple(e)
+            if key in s_edges:
+                continue
+            extra = e_own.get(key, frozenset())
+            if (e_distinct[i] >= 2 or extra) and holds(labels_of(e_around.get(i, []), extra)):
+                dangling.append(key)
+    covered = np.zeros(n, dtype=bool)
+    covered[faces.reshape(-1)] = True
+    covered[np.asarray(dangling, dtype=np.int64).reshape(-1)] = True
+    # the points: the vertices the selection holds on, on neither S nor D
+    points = [int(v) for i, v in enumerate(verts[:, 0])
+              if on_boundary[v] and not covered[v]
+              and holds(labels_of(v_around.get(i, []), v_own.get(int(v), frozenset())))]
+
+    V = np.asarray(mesh["V"], dtype=float)
+
+    def at(v):
+        return ", ".join(f"{c:.6g}" for c in V[v])
+    if codimension == 1:
+        ignored_edges, ignored_vertices = len(dangling), len(points)
+        smoothed = faces
+    else:
+        ignored_edges, ignored_vertices = 0, len(points)
+        boundary = [e for e, count in s_edges.items() if count == 1]
+        smoothed = np.array(sorted(set(dangling) | set(boundary)), dtype=np.int64).reshape(-1, 2)
+    if ignored_edges or ignored_vertices:
+        first = dangling[0][0] if ignored_edges else points[0]
+        warnings.warn(
+            f"laplacian_smoothing: {what} also holds on "
+            + (f"{ignored_edges} edges and " if ignored_edges else "")
+            + f"{ignored_vertices} vertices off what codimension {codimension} smooths (regions "
+            f"touching along an edge or at a vertex only, tracked curves or points), e.g. at "
+            f"({at(first)}): ignored, held fixed", stacklevel=2)
+
+    if not len(smoothed):
+        if not (len(faces) or dangling or points):
+            kinds = "face, edge or vertex" if d == 3 else "edge or vertex"
+            raise ValueError(f"laplacian_smoothing: {what} holds on no {kinds} on a region "
+                             "boundary or tracked")
+        if codimension == 1:
+            raise ValueError(
+                f"laplacian_smoothing: {what} holds on no {facet_name} between two cells, which "
+                "codimension_1 smooths"
+                + (f"; it holds on {len(dangling)} edges off any face: codimension_2 smooths "
+                   "those" if dangling else ""))
+        raise ValueError(f"laplacian_smoothing: {what} has no curve for codimension_2 to smooth: "
+                         "it holds on no edge off its faces, and its surface has no boundary")
+
+    # the free vertices: where the smoothed part is a disk (codimension 1 in 3D) or a line,
+    # off the mesh boundary
+    on_part = np.unique(smoothed)
+    manifold = np.zeros(n, dtype=bool)
+    if smoothed.shape[1] == 2:
+        degree = np.bincount(smoothed.reshape(-1), minlength=n)
+        manifold[degree == 2] = True
     else:
         link = {}
-        for a, b, c in faces.tolist():
+        for a, b, c in smoothed.tolist():
             link.setdefault(a, []).append((b, c))
             link.setdefault(b, []).append((c, a))
             link.setdefault(c, []).append((a, b))
@@ -218,12 +258,20 @@ def select_surface(mesh, selection=""):
                     if w not in seen:
                         seen.add(w)
                         stack.append(w)
-            disk[v] = len(seen) == len(neighbours)
+            manifold[v] = len(seen) == len(neighbours)
     is_outer = np.zeros(n, dtype=bool)
     is_outer[outer] = True
-    free = on_surface[disk[on_surface] & ~is_outer[on_surface]]
+    free = on_part[manifold[on_part] & ~is_outer[on_part]]
+    if not len(free):
+        shape = ("a disk of its faces" if smoothed.shape[1] == 3 else
+                 "a line of its curves" if codimension == 2 else "a line of its edges")
+        raise ValueError(f"laplacian_smoothing: {what} leaves no vertex to smooth at codimension "
+                         f"{codimension}: none of the {len(on_part)} vertices of what it smooths "
+                         f"is at {shape}, off the mesh boundary")
     held = on_boundary.copy()
     held[free] = False
     held[is_outer] = False
-    return {"dim": d, "faces": faces, "vertices": on_surface, "free": free,
-            "frozen": np.flatnonzero(held).astype(np.int64), "outer": outer.astype(np.int64)}
+    return {"dim": d, "codimension": codimension, "simplices": smoothed, "vertices": on_part,
+            "free": free, "frozen": np.flatnonzero(held).astype(np.int64),
+            "outer": outer.astype(np.int64), "ignored_edges": ignored_edges,
+            "ignored_vertices": ignored_vertices}

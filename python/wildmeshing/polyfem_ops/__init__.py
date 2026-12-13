@@ -4,8 +4,9 @@ Shared:
     mesh_core       : TaggedMesh, tag expressions (via the wildmeshing
                       bindings' Expression), region/filter face selection
     constraints     : interface selection -> polyfem constraint artifacts
-    surface_selection: laplacian_smoothing's surface (one tag expression, or
-                      every tracked surface) and the vertices it holds fixed
+    surface_selection: what laplacian_smoothing smooths (one tag expression's
+                      surfaces, or its curves at codimension 2) and the
+                      vertices it holds fixed
     polyfem_utils   : process runner + convergence check, mesh queries,
                       optimization-JSON builder, 2-body mesh reduction,
                       solve steps, deformed-mesh write-back, deep merge

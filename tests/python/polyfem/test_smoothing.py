@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 import wildmeshing as wm
-from wildmeshing.polyfem_ops.laplacian_smoothing import laplacian_smoothing, smooth
+from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, laplacian_smoothing,
+                                                       problem, smooth)
 from wildmeshing.polyfem_ops.surface_selection import select_surface
 
 from conftest import needs_in_process, needs_polyfem
@@ -164,7 +165,7 @@ def test_the_surface_moves_and_everything_held_stays():
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
     assert d[surface["free"]].max() > 1e-3
-    assert report["selected"] == len(surface["faces"]) and report["free"] == len(surface["free"])
+    assert report["selected"] == len(surface["simplices"]) and report["free"] == len(surface["free"])
     assert report["frozen"] == len(surface["frozen"])
     assert report["stop_reason"] != "unknown" and report["iterations"] > 0
 
@@ -194,7 +195,7 @@ def test_an_empty_selection_smooths_every_interface_and_holds_its_junctions():
     held."""
     mesh = grid_2d(14, 8, lambda x, y: bar(x, y, crossing=True))
     surface = select_surface(mesh, "")
-    degree = np.bincount(surface["faces"].reshape(-1), minlength=len(mesh["V"]))
+    degree = np.bincount(surface["simplices"].reshape(-1), minlength=len(mesh["V"]))
     assert set(surface["free"].tolist()) == set(np.flatnonzero(degree == 2).tolist()) - set(
         surface["outer"].tolist())
     assert set(np.flatnonzero(degree >= 3).tolist()) <= set(surface["frozen"].tolist())
@@ -205,20 +206,33 @@ def test_no_selection_given_smooths_every_interface():
     mesh = grid_2d(14, 8, lambda x, y: bar(x, y, crossing=True))
     surface = select_surface(mesh, "")
     out, report = smooth({"input": "m", "weight_laplacian": 1e3}, {"m": mesh})
-    assert report["selected"] == len(surface["faces"]) and report["free"] == len(surface["free"])
+    assert report["selected"] == len(surface["simplices"]) and report["free"] == len(surface["free"])
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[surface["free"]].max() > 0
 
 
-def test_a_selection_must_be_a_pure_surface():
-    """Two regions touching at a vertex only (2D), along an edge only (3D): refused, pointing to
-    the tight seals; a selection naming no tag of the mesh, or holding on nothing: refused."""
+def test_what_codimension_1_cannot_smooth_is_ignored_with_a_warning():
+    """What the selection holds on off its surface (regions touching at a vertex or along an
+    edge only) is ignored, counted, warned about and held; a selection naming no tag of the
+    mesh, holding on nothing, or leaving nothing to smooth: refused."""
+    def pinch_beside_interface(x, y):
+        # a and b share the edges on x = 3 (1 < y < 3); a second part of a touches b at (5, 3)
+        if 1 < x < 3 and 1 < y < 3 or 5 < x < 6 and 3 < y < 4:
+            return ("a",)
+        return ("b",) if 3 < x < 5 and 1 < y < 3 else ()
+    with pytest.warns(UserWarning, match="1 vertices off what codimension 1 smooths"):
+        surface = select_surface(grid_2d(7, 5, pinch_beside_interface), "a & b")
+    assert surface["ignored_vertices"] == 1 and surface["ignored_edges"] == 0
+    assert 3 * 8 + 5 in set(surface["frozen"].tolist())  # the pinch, (5, 3): held
+    assert surface["free"].tolist() == [2 * 8 + 3]  # (3, 2): the shared edges' middle
+
     def pinch(x, y):
         if 2 < x < 4 and 2 < y < 4:
             return ("a",)
         return ("b",) if 4 < x < 6 and 4 < y < 6 else ()
-    with pytest.raises(ValueError, match="no pure surface.*tight_seal"):
-        select_surface(grid_2d(8, 8, pinch), "a & b")
+    with pytest.warns(UserWarning):
+        with pytest.raises(ValueError, match="holds on no edge between two cells"):
+            select_surface(grid_2d(8, 8, pinch), "a & b")
 
     def edge_only(x, y, z):
         if not 1 < z < 2:
@@ -226,13 +240,95 @@ def test_a_selection_must_be_a_pure_surface():
         if 1 < x < 2 and 1 < y < 2:
             return "a"
         return "b" if 2 < x < 3 and 2 < y < 3 else None
-    with pytest.raises(ValueError, match="1 edges and 2 vertices.*tight_seal"):
-        select_surface(grid_3d(4, 4, 3, edge_only), "a & b")
+    with pytest.warns(UserWarning, match="1 edges and 0 vertices"):
+        with pytest.raises(ValueError, match="codimension_2 smooths those"):
+            select_surface(grid_3d(4, 4, 3, edge_only), "a & b")
+    with pytest.raises(ValueError, match="leaves no vertex to smooth"):  # a single edge
+        select_surface(grid_3d(4, 4, 3, edge_only), "a & b", codimension=2)
     mesh = grid_2d(14, 8, bar)
     with pytest.raises(ValueError, match="unknown tag"):
         select_surface(mesh, "left & nope")
-    with pytest.raises(ValueError, match="holds on no edge"):
+    with pytest.raises(ValueError, match="holds on no edge or vertex"):
         select_surface(mesh, "left & !left")
+
+
+def test_codimension_2_needs_a_3d_mesh():
+    with pytest.raises(ValueError, match="3D mesh"):
+        select_surface(grid_2d(14, 8, bar), "left & right", codimension=2)
+
+
+def two_boxes(x, y, z):
+    """a (1 < x < 3) and b (3 < x < 5), both 1 < y, z < 3, in ambient: a square wall between
+    them, on x = 3."""
+    if not (1 < y < 3 and 1 < z < 3):
+        return None
+    return "a" if 1 < x < 3 else "b" if 3 < x < 5 else None
+
+
+def stepped_junction(x, y, z):
+    """a (x < 2) and b (x > 2) under c, between z = 1 and z = 3, c stepping up from y > 2 to
+    y > 3 at z = 2: the curve where all three meet runs (2,2,1) (2,2,2) (2,3,2) (2,3,3)."""
+    if not 1 < z < 3:
+        return None
+    if y > (2 if z < 2 else 3):
+        return "c"
+    return "a" if x < 2 else "b"
+
+
+def at_points(mesh, points):
+    V = np.asarray(mesh["V"])
+    index = {tuple(int(c) for c in v): i for i, v in enumerate(V)}
+    return {index[p] for p in points}
+
+
+@needs_in_process
+def test_codimension_2_smooths_the_boundary_of_an_open_surface_and_holds_the_rest():
+    mesh = grid_3d(6, 4, 4, two_boxes)
+    surface = select_surface(mesh, "a & b", codimension=2)
+    rim = {(3, y, z) for y in (1, 2, 3) for z in (1, 2, 3)} - {(3, 2, 2)}
+    assert surface["simplices"].shape == (8, 2)
+    assert set(surface["free"].tolist()) == at_points(mesh, rim)
+    assert at_points(mesh, [(3, 2, 2)]) <= set(surface["frozen"].tolist())  # the wall's middle
+    options = {"input": "m", "selection": "a & b", "smooth_dimension": "codimension_2",
+               "weight_laplacian": 1e3}
+    out, report = smooth(options, {"m": mesh})
+    d = moved(mesh, out)
+    assert d[surface["free"]].max() > 1e-3 and d[surface["frozen"]].max() == 0
+    assert report["selected"] == 8 and report["free"] == 8
+
+
+@needs_in_process
+def test_codimension_2_smooths_a_curve_on_no_face():
+    mesh = grid_3d(4, 4, 4, stepped_junction)
+    with pytest.warns(UserWarning, match="3 edges and 0 vertices"):
+        with pytest.raises(ValueError, match="codimension_2 smooths those"):
+            select_surface(mesh, "a & b & c")
+    surface = select_surface(mesh, "a & b & c", codimension=2)
+    assert surface["simplices"].shape == (3, 2)
+    assert set(surface["free"].tolist()) == at_points(mesh, [(2, 2, 2), (2, 3, 2)])
+    assert at_points(mesh, [(2, 2, 1), (2, 3, 3)]) <= set(surface["frozen"].tolist())  # its ends
+    out, _ = smooth({"input": "m", "selection": "a & b & c", "smooth_dimension": "codimension_2",
+                     "weight_laplacian": 1e3}, {"m": mesh})
+    d = moved(mesh, out)
+    assert d[surface["free"]].min() > 1e-3 and d[surface["frozen"]].max() == 0
+
+
+def test_codimension_2_refuses_a_closed_surface_with_no_curve():
+    # the two boxes' skins and their wall: three faces on every edge of the wall's rim, no
+    # boundary, no curve off them
+    with pytest.raises(ValueError, match="no curve for codimension_2"):
+        select_surface(grid_3d(6, 4, 4, two_boxes), "a | b", codimension=2)
+
+
+def test_the_curve_energy_is_normalized_like_the_surface_one():
+    """The fitting's weights are the mass over the curves' length (here the wall's rim: eight
+    unit edges, each vertex on two), summing to 1; the Laplacian's Frobenius norm is 1."""
+    p = _validated({"input": "m", "selection": "a & b", "smooth_dimension": "codimension_2"})
+    _, resources, _, _, info, _ = problem(p, grid_3d(6, 4, 4, two_boxes))
+    fit = resources["interface_constraint.hdf5/A_triplets/values"]
+    lap = resources["interface_constraint_laplacian.hdf5/A_triplets/values"]
+    assert np.allclose(fit ** 2, 1 / 8) and np.isclose((lap ** 2).sum(), 1)
+    assert info["selected"] == 8 and info["ignored_edges"] == 0 and info["ignored_vertices"] == 0
 
 
 @needs_in_process
@@ -241,7 +337,8 @@ def test_the_options_are_checked_together():
     for options, message in [
             ({"selection": "left & right", "weight_fitting": 0.0}, "weight_fitting above 0"),
             ({"select_all": True}, "unknown parameter"),
-            ({"interfaces": ["left"]}, "unknown parameter")]:
+            ({"interfaces": ["left"]}, "unknown parameter"),
+            ({"selection": "left & right", "smooth_dimension": "curve"}, "not in")]:
         with pytest.raises(ValueError, match=message):
             smooth(dict(options, input="m"), {"m": mesh})
 
