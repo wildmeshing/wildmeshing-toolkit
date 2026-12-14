@@ -943,11 +943,33 @@ void TopoOffsetTetMesh::t_ops_loop()
         }
         return o;
     };
+    // Whether the edge (a, b) is a tagged edge on T. EXPERIMENTAL_t_ops_no_march (12-10, Uday
+    // "ok"): a tagged edge with a cell of A at it is A's own; the band is welded to A, so to it
+    // too, and it is no T (as a face between cells that differ in a contact tag, face_on_T()).
+    // With the march A's boundary lies inside S and the take never meets it. MEASURED without it
+    // (r2_sphere_convex, no march): the front starts on A's boundary, which carries the input's
+    // feature edges; in round 1, 276 front vertices took nothing ("s on a tracked set ... does
+    // not cross the front there") and 689 far ends were refused ("a tracked set ... on x's
+    // disk"); the band grew with holes (chi -12), and 7 of the 8 r2/r10 cases did not converge.
+    const auto tagged_edge_on_T = [&](const size_t a, const size_t b) {
+        if (!m_track_feature_edges ||
+            !m_feature_edge_attribute[edge_from(a, b).eid(*this)].is_tagged())
+            return false;
+        if (!m_offset_params.t_ops_no_march) return true;
+        for (const size_t t : get_incident_tids_for_edge(a, b)) {
+            if (m_tet_attribute[t].label == 1) return false;
+        }
+        return true;
+    };
     // Whether the simplex q (one to three vertices) lies on T, strict (face_on_T()): a face of
-    // T has every vertex of q, or, q a vertex, it has a tagged edge (as flip_direct()'s Rule B
-    // reads a vertex of L).
+    // T has every vertex of q, or, q a vertex, it has a tagged edge on T (as flip_direct()'s
+    // Rule B reads a vertex of L; tagged_edge_on_T()).
     const auto on_T = [&](const std::vector<size_t>& q) {
-        if (q.size() == 1 && m_track_feature_edges && vertex_has_tagged_edge(q[0])) return true;
+        if (q.size() == 1 && m_track_feature_edges) {
+            for (const size_t u : get_one_ring_vids_for_vertex(q[0])) {
+                if (tagged_edge_on_T(q[0], u)) return true;
+            }
+        }
         const std::vector<size_t> tids = q.size() == 1 ? get_one_ring_tids_for_vertex(q[0])
                                                        : get_incident_tids_for_edge(q[0], q[1]);
         for (const size_t t : tids) {
@@ -1690,9 +1712,7 @@ void TopoOffsetTetMesh::t_ops_loop()
             for (const size_t t : get_incident_tids_for_edge(a, b)) {
                 if (sigma_cell(t)) return true;
             }
-            if (m_track_feature_edges && m_feature_edge_attribute[e.eid(*this)].is_tagged()) {
-                return true;
-            }
+            if (tagged_edge_on_T(a, b)) return true;
             return on_T({a, b});
         };
         const auto sigma_face = [&](const Tuple& f) {
