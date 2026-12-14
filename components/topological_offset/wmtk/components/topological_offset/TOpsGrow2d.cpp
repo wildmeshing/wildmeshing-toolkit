@@ -530,7 +530,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             fband[fkey(fid_of(t3[j], t3[(j + 1) % 3], m))] = bf;
         }
     };
-    const auto split_mid = [&](const size_t a, const size_t b) {
+    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
+    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
         for (const size_t f : get_incident_fids_for_edge(a, b)) {
@@ -542,10 +543,18 @@ void TopoOffsetTriMesh::t_ops_grow()
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        if (from_a != nullptr) {
+            m_edge_split_mode = EdgeSplitMode::TSplit;
+            m_t_split.local().from = a;
+            m_t_split.local().fraction = *from_a;
+            m_t_split.local().new_vertex = size_t(-1);
+        }
         std::vector<Tuple> made;
-        if (!split_edge(t, made) || vert_capacity() != m + 1) {
+        if (!split_edge(t, made) || vert_capacity() != m + 1 ||
+            (from_a != nullptr && m_t_split.local().new_vertex != m)) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1287,6 +1296,15 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     TakeStats run_st;
     size_t left_last = 0; // simplices breaking (C) with diameter >= l_k in the last round
+    // EXPERIMENTAL 12-14 (Uday 12-14, the 2D form of 3D's), env WMTK_GROW_GAP_CUT=1: restoring
+    // (C) by the gap cut in place of the derived pass (the take, below, says what it does and
+    // why). Log only: the breaking triangles it restored, and of them those with a forbidden edge
+    // at s.
+    const bool gap_cut = [] {
+        const char* e = std::getenv("WMTK_GROW_GAP_CUT");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    size_t gap_tris = 0, gap_at_s = 0;
     // The take at front vertex s of band k. It reads and changes only Cl St(s). mode: TAKE_ALL as
     // the rounds without WMTK_GROW_CLAIM_FIRST run it; TAKE_NO_SPLIT (claim-first, takes without
     // restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens and it
@@ -1587,35 +1605,87 @@ void TopoOffsetTriMesh::t_ops_grow()
                         tf_other += other;
                     }
                 }
-                const size_t v0 = vert_capacity();
-                std::set<std::array<size_t, 2>> es;
-                for (const auto& t3 : br.tris) {
-                    for (int j = 0; j < 3; ++j) es.insert(ekey(t3[j], t3[(j + 1) % 3]));
+                if (gap_cut) {
+                    // The gap cut (WMTK_GROW_GAP_CUT; 3D's, which gives the measurements, and
+                    // PRECONDITION_C.md, G1 and G2): each edge (s, w) of the breaking triangles
+                    // split once, at distance min(l_k / 2, |s w| / 2) from w. A breaking triangle
+                    // (s, x, y) whose forbidden faces lie in (x, y) leaves the piece (s, m_x, m_y):
+                    // its faces off s lie in (s, x), (s, y) or inside the triangle, so it breaks
+                    // (C) no more. The rest of the triangle has its vertices within l_k / 2 of the
+                    // line of (x, y), so its triangles' inside disks, inside that strip, are
+                    // smaller than l_k and no take splits them again. A breaking triangle with a
+                    // forbidden edge at s keeps it in every piece at s, wherever its edges are
+                    // cut, so no piece of it at s is ever in D(s); its edges at s are cut at
+                    // min(l_k / 2, |s w| / 2) from s instead: its piece at s then lies in the disk
+                    // of radius l_k / 2 about s, so its inside disk is smaller than l_k and (C)
+                    // holds after one take. An edge of both kinds of triangle takes the cut at s;
+                    // the first kind's piece at s still has no forbidden face. Each edge is cut at
+                    // a point of its own, so the triangles sharing it agree. MEASURED
+                    // (runs_12-13/gap2d_64_lk0.02, the 64 at l_k 0.02 delta with remeshing): all
+                    // 64 converge (the derived pass stops 3 at the round cap), but the end
+                    // states' worst AMIPS rises from 19-40 to 145-2367 in the double-disk cases,
+                    // and 25 triangles end above AMIPS 100 (0 with the derived pass). The piece
+                    // (m, w, x) next to w of a triangle (s, w, x) cut at l_k / 2 from w has
+                    // AMIPS of order |w x| / (l_k sin(angle at w)); remeshing leaves it.
+                    std::set<size_t> ws, near_s;
+                    for (const auto& t3 : br.tris) {
+                        bool at_s = false;
+                        for (const size_t w : t3) at_s = at_s || (w != s && forb_e(s, w));
+                        ++gap_tris;
+                        gap_at_s += at_s;
+                        for (const size_t w : t3) {
+                            if (w == s) continue;
+                            ws.insert(w);
+                            if (at_s) near_s.insert(w);
+                        }
+                    }
+                    for (const size_t w : ws) {
+                        const double lw = len(s, w);
+                        const double d = std::min(0.5 * l, 0.5 * lw) / lw;
+                        const Rational from_s(near_s.count(w) ? d : 1.0 - d);
+                        split_mid(s, w, &from_s);
+                    }
+                    ++st.passes;
+                    st.split_e += ws.size();
+                    tf_frame(
+                        "1_restoring",
+                        fmt::format(
+                            "restoring (C), the gap cut on {} triangles breaking (C): {} edge "
+                            "splits",
+                            br.tris.size(),
+                            ws.size()),
+                        {});
+                } else {
+                    const size_t v0 = vert_capacity();
+                    std::set<std::array<size_t, 2>> es;
+                    for (const auto& t3 : br.tris) {
+                        for (int j = 0; j < 3; ++j) es.insert(ekey(t3[j], t3[(j + 1) % 3]));
+                    }
+                    StepMarks mk; // log only
+                    for (const auto& [a, b] : es) {
+                        if (sd_on)
+                            mk.split.push_back(
+                                {a, b, P(a), P(b), "restoring (C), an edge", len(a, b) / l, 0.5});
+                    }
+                    for (const auto& t3 : br.tris) split_centroid(t3);
+                    for (const auto& [a, b] : es) split_mid(a, b);
+                    ++st.passes;
+                    st.split_f += br.tris.size();
+                    st.split_e += es.size();
+                    if (sd_on) {
+                        for (size_t v = v0; v < vert_capacity(); ++v) mk.fresh.push_back(v);
+                        sd_step("restoring_C", mk);
+                    }
+                    tf_frame(
+                        "1_restoring",
+                        fmt::format(
+                            "restoring (C), a derived pass on {} triangles breaking (C): {} "
+                            "centroid splits, {} edge midpoint splits",
+                            br.tris.size(),
+                            br.tris.size(),
+                            es.size()),
+                        {});
                 }
-                StepMarks mk; // log only
-                for (const auto& [a, b] : es) {
-                    if (sd_on)
-                        mk.split.push_back(
-                            {a, b, P(a), P(b), "restoring (C), an edge", len(a, b) / l, 0.5});
-                }
-                for (const auto& t3 : br.tris) split_centroid(t3);
-                for (const auto& [a, b] : es) split_mid(a, b);
-                ++st.passes;
-                st.split_f += br.tris.size();
-                st.split_e += es.size();
-                if (sd_on) {
-                    for (size_t v = v0; v < vert_capacity(); ++v) mk.fresh.push_back(v);
-                    sd_step("restoring_C", mk);
-                }
-                tf_frame(
-                    "1_restoring",
-                    fmt::format(
-                        "restoring (C), a derived pass on {} triangles breaking (C): {} "
-                        "centroid splits, {} edge midpoint splits",
-                        br.tris.size(),
-                        br.tris.size(),
-                        es.size()),
-                    {});
             }
         }
         const Breaking left = breaking();
@@ -1847,6 +1917,34 @@ void TopoOffsetTriMesh::t_ops_grow()
     // at delta 1.0, 2.99 -> 1.63 s at delta 1.5; the worst AMIPS up to 43 where it was 11
     // (delta 1.0), edges up to 1.9 l s left outside the region where R3a first left 1.33.
     const bool remesh_local = remesh && env_on("WMTK_GROW_REMESH_LOCAL");
+    // EXPERIMENTAL 12-14 (env WMTK_GROW_SMOOTH=chart, with WMTK_GROW_REMESH; the rule Uday agreed
+    // 12-14, vertex_take/SMOOTHING_PROPOSAL_12-14.md): R3d moves every vertex inside its slide
+    // domain by one rule (smooth_vertex_in_slide_domain()) in place of its roles. Unset, R3d is
+    // as before; one binary runs both for the A/B.
+    const bool smooth_chart = remesh && [] {
+        const char* e = std::getenv("WMTK_GROW_SMOOTH");
+        return e != nullptr && std::string(e) == "chart";
+    }();
+    // What holds a vertex under WMTK_GROW_SMOOTH=chart, from this one function so that simwild's
+    // tracked set can replace it after the junction PR (Uday 12-14, decision 5: until then the
+    // loop's own tracked features, a placeholder): the tracked feature F(v) (feature_v()), its
+    // dimension d_F, and for a curve its input geometry G(F), F's edges where round 1 starts at
+    // their positions then (curve_input, filled before round 1): the input's segments, which the
+    // construction's midpoint splits subdivide; and v's star restricted to F, the other ends of
+    // its two edges of F (exactly two: tracked_feature_v() names a vertex a curve's only then).
+    std::vector<ChartSource> curve_input; // per feature id; segments for a curve alone
+    const auto tracked_hold = [&](const size_t v) {
+        SlideHold h;
+        const int id = feature_v(v);
+        h.feature_dim = feature_dim[size_t(id)];
+        if (h.feature_dim == 1) {
+            if (size_t(id) < curve_input.size()) h.input = &curve_input[size_t(id)];
+            size_t n = 0;
+            for (const size_t u : link(v))
+                if (n < 2 && feature_e(v, u) == id) h.curve_nbr[n++] = u;
+        }
+        return h;
+    };
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
     // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
@@ -1999,6 +2097,15 @@ void TopoOffsetTriMesh::t_ops_grow()
                d_point = 0, d_front_curve = 0, d_front_off = 0, d_side = 0, d_C = 0, d_band = 0,
                d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
                d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
+        // WMTK_GROW_SMOOTH=chart: per kind the old roles told apart (the domain wall, tracked
+        // points, front vertices on a curve, front vertices off the level set by more than tol,
+        // front vertices on it, the rest), and per dimension of the slide domain where the pass
+        // starts (0, 1, 2), the vertices and those of them that moved; wall vertices moved;
+        // smooth_vertex_in_slide_domain()'s counts.
+        std::array<size_t, 6> d_kind{}, d_kind_moved{};
+        std::array<size_t, 3> d_dim{}, d_dim_moved{};
+        size_t d_moved_wall = 0, d_band_v_on = 0; // of d_band_v, front vertices on the level set
+        SlideStats d_slide;
         double t_smooth = 0;
         void take_refusals(const RemeshStats& o)
         {
@@ -2629,6 +2736,17 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    vertex whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check, as for
     //    the splits, collapses and swaps).
     // Its moves are not changes for convergence (a round with R1 quiet ends the run).
+    // WMTK_GROW_SMOOTH=chart (Uday 12-14, SMOOTHING_PROPOSAL_12-14.md section 10): no roles. Every
+    // vertex moves inside its slide domain by smooth_vertex_in_slide_domain(), whose comment
+    // states the rule, from what holds it where the pass starts (m_t_ops_grow_hold:
+    // tracked_hold(), and the level set for a front vertex within tol of it). The accept tests run
+    // for every vertex: the side rule (both sides, by membership in O), G' and (C) too. Decision 1:
+    // a front vertex more than tol off the level set slides inside its feature; G' keeps each front
+    // edge at it from going further outside the band, so no freeze is needed. Decision 2: a wall
+    // vertex slides in its box planes, the coordinates exact (smooth_before() lets it pass). So G'
+    // reads only the front edges that border a triangle of no band (the proposal's 3.5): with
+    // sliding wall vertices it would otherwise hold O's wall edges (one triangle, in O) to the
+    // band, which has nothing to do with them. Decision 6: no held-segment split.
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
         const auto front_off = [&]() {
@@ -2647,12 +2765,21 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<char> role(nv, 0), side(nv, 0);
         std::vector<double> f0(nv, 0.);
         std::vector<Vector2d> was(nv);
+        // The front edges G' reads: o_edge_e(); under WMTK_GROW_SMOOTH=chart those of them that
+        // border a triangle of no band (above).
+        const auto front_edge = [&](const size_t v, const size_t u) {
+            if (!o_edge_e(v, u)) return false;
+            if (!smooth_chart) return true;
+            for (const size_t f : get_incident_fids_for_edge(v, u))
+                if (!inO_f(f)) return true;
+            return false;
+        };
         // Whether each front edge at v, v at position q, lies inside delta +- tol on all of it.
         // pre_out: a sliding vertex with a front edge outside it where the pass starts (a take's
-        // front edge).
+        // front edge); under WMTK_GROW_SMOOTH=chart every vertex is a sliding one.
         const auto front_in_band = [&](const size_t v, const Vector2d& q) {
             for (const size_t u : link(v)) {
-                if (!o_edge_e(v, u)) continue;
+                if (!front_edge(v, u)) continue;
                 if (!(bx->min_distance({{q, P(u)}}) >= fdelta - ftol &&
                       bx->max_distance({{q, P(u)}}) <= fdelta + ftol))
                     return false;
@@ -2660,6 +2787,11 @@ void TopoOffsetTriMesh::t_ops_grow()
             return true;
         };
         std::vector<char> pre_out(nv, 0);
+        // WMTK_GROW_SMOOTH=chart: per vertex what holds it, and for the log its kind (d_kind's
+        // order), the dimension of its slide domain, whether it is a front vertex.
+        std::vector<SlideHold> hold(smooth_chart ? nv : 0);
+        std::vector<char> kind(smooth_chart ? nv : 0), dim(smooth_chart ? nv : 0),
+            front0(smooth_chart ? nv : 0);
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             was[v] = P(v);
@@ -2668,6 +2800,28 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t y : link(v))
                 wall = wall || get_incident_fids_for_edge(v, y).size() == 1;
             const int fd = feature_dim[size_t(feature_v(v))];
+            if (smooth_chart) {
+                hold[v] = tracked_hold(v);
+                front0[v] = on_front(v) ? 1 : 0;
+                hold[v].on_level_set = front0[v] && on_level_set(v);
+                side[v] = inO_v(v) ? 1 : 2;
+                kind[v] = wall               ? 0
+                          : fd == 0          ? 1
+                          : !front0[v]       ? 5
+                          : fd == 1          ? 2
+                          : !on_level_set(v) ? 3
+                                             : 4;
+                const size_t np = m_vertex_attribute[v].on_bbox_faces.size();
+                const int dE = fd == 0 || np >= 2 ? 0 : fd == 1 || np == 1 ? 1 : 2;
+                dim[v] = char(dE > 0 && hold[v].on_level_set ? dE - 1 : dE);
+                ++rs.d_kind[size_t(kind[v])];
+                ++rs.d_dim[size_t(dim[v])];
+                if (!front_in_band(v, P(v))) {
+                    pre_out[v] = 1;
+                    ++rs.d_band_pre;
+                }
+                continue;
+            }
             if (wall) {
                 ++rs.d_wall;
             } else if (fd == 0) {
@@ -2689,7 +2843,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                 side[v] = inO_v(v) ? 1 : 2;
             }
         }
-        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        if (smooth_chart) {
+            m_slide_stats = {};
+            m_t_ops_grow_hold = [&](const size_t v) { return v < nv ? hold[v] : SlideHold{}; };
+        } else {
+            m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        }
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
             if (v >= nv || side[v] == 0) return true;
             const double f = bx->distance(p);
@@ -2701,7 +2860,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<char> band_refused(nv, 0);
         m_t_ops_grow_front_ok = [&](const size_t v, const Vector2d& x, const Vector2d& q) {
             for (const size_t u : link(v)) {
-                if (!o_edge_e(v, u)) continue;
+                if (!front_edge(v, u)) continue;
                 const double lo = std::min(fdelta - ftol, bx->min_distance({{x, P(u)}}));
                 const double hi = std::max(fdelta + ftol, bx->max_distance({{x, P(u)}}));
                 if (bx->min_distance({{q, P(u)}}) >= lo && bx->max_distance({{q, P(u)}}) <= hi)
@@ -2726,8 +2885,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops = t_ops_was;
         m_op_rules = saved_rules;
         m_t_ops_grow_smooth_role = nullptr;
+        m_t_ops_grow_hold = nullptr;
         m_t_ops_grow_side_ok = nullptr;
         m_t_ops_grow_front_ok = nullptr;
+        rs.d_slide = m_slide_stats;
         rs.d_accepted = m_smooth_rejects.accepted.load();
         rs.d_pre_inverted = m_smooth_rejects.already_inverted.load();
         rs.d_envelope = m_smooth_rejects.envelope.load();
@@ -2738,16 +2899,106 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (v < nv && band_refused[v] && P(v) == was[v]) {
                 ++rs.d_band_v;
                 rs.d_band_v_pre += pre_out[v];
+                if (smooth_chart) rs.d_band_v_on += kind[v] == 4;
             }
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
-            rs.d_moved_front += role[v] == 2;
+            rs.d_moved_front += smooth_chart ? front0[v] : role[v] == 2;
             const int fd = feature_dim[size_t(feature_v(v))];
             rs.d_moved_curve += fd == 1;
             rs.d_moved_point += fd == 0;
+            if (smooth_chart) {
+                ++rs.d_kind_moved[size_t(kind[v])];
+                ++rs.d_dim_moved[size_t(dim[v])];
+                rs.d_moved_wall += !m_vertex_attribute[v].on_bbox_faces.empty();
+            }
         }
         rs.d_off_after = front_off();
         rs.t_smooth = elapsed() - t0;
+        if (smooth_chart) {
+            const SlideStats& sl = rs.d_slide;
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_REMESH, R3d, WMTK_GROW_SMOOTH=chart): one smoothing "
+                "pass, every vertex in its slide domain, vertices moved {}, of them on the front "
+                "{}, "
+                "on a tracked curve {}, tracked points {} (must be 0), on a box plane {}; by the "
+                "slide domain's dimension where the pass starts, vertices (moved): 0 {} ({}), 1 {} "
+                "({}), 2 {} ({}); by the old roles, vertices (moved): the domain wall {} ({}), "
+                "tracked points {} ({}), front vertices on a curve {} ({}), front vertices off the "
+                "level set by more than tol {} ({}), front vertices on the level set {} ({}), the "
+                "rest {} ({}); no chart, left in place: on a curve no piece of the input "
+                "between the feet of the vertex's two neighbours along it, as a walk met an end "
+                "or a branch of the input first {}, came back to the vertex's foot {}, or both "
+                "walks met the same neighbour's foot first {} (each must be 0); a box line's "
+                "patch not a simple path {}, "
+                "no segment of the domain under the vertex {}, a degenerate segment {}; the level "
+                "set dropped at an exact tangential meet {}; vertices with no try off the start "
+                "{}, "
+                "with a ring inverted in doubles {}; tries refused, by the first test: inverted "
+                "{}, "
+                "the worst AMIPS not strictly lower {}, a tracked edge out of its tube {}, off a "
+                "box "
+                "plane {} (must be 0), off the level set by more than tol {}, "
+                "smoothing_position_is_allowed() {} (the side of the level set {}), a front edge "
+                "further outside delta +- tol than before the slide (change G') {} positions, the "
+                "sliding vertices it left in place {} (of them with a front edge outside delta +- "
+                "tol where the pass started {}; such sliding vertices {}; front vertices on the "
+                "level set among those left in place {}), a front vertex newly breaking (C) {}; "
+                "vertices left in place "
+                "with a try refused for a tracked edge out of its tube {}; front vertices off the "
+                "level set by more than tol {} -> {}; R3d {:.3f} s",
+                round,
+                rs.d_moved,
+                rs.d_moved_front,
+                rs.d_moved_curve,
+                rs.d_moved_point,
+                rs.d_moved_wall,
+                rs.d_dim[0],
+                rs.d_dim_moved[0],
+                rs.d_dim[1],
+                rs.d_dim_moved[1],
+                rs.d_dim[2],
+                rs.d_dim_moved[2],
+                rs.d_kind[0],
+                rs.d_kind_moved[0],
+                rs.d_kind[1],
+                rs.d_kind_moved[1],
+                rs.d_kind[2],
+                rs.d_kind_moved[2],
+                rs.d_kind[3],
+                rs.d_kind_moved[3],
+                rs.d_kind[4],
+                rs.d_kind_moved[4],
+                rs.d_kind[5],
+                rs.d_kind_moved[5],
+                sl.piece_end,
+                sl.piece_back,
+                sl.piece_same,
+                sl.not_path,
+                sl.no_segment,
+                sl.degenerate,
+                sl.tangential,
+                sl.no_try,
+                sl.pre_inverted,
+                sl.inverted,
+                sl.quality,
+                sl.tube,
+                sl.box,
+                sl.off_level_set,
+                sl.not_allowed,
+                rs.d_side,
+                rs.d_band,
+                rs.d_band_v,
+                rs.d_band_v_pre,
+                rs.d_band_pre,
+                rs.d_band_v_on,
+                rs.d_C,
+                sl.tube_left,
+                rs.d_off_before,
+                rs.d_off_after,
+                rs.t_smooth);
+            return;
+        }
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
             "them on the front {}, on a tracked curve {}, tracked points {} (must be 0); frozen: "
@@ -2892,6 +3143,31 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::sqrt(m_params.splitting_l2) / m_params.l,
             std::sqrt(m_params.collapsing_l2) / m_params.l,
             split_first ? "; R3a first in the round (WMTK_GROW_SPLIT_FIRST)" : "");
+    }
+    // G(F) for WMTK_GROW_SMOOTH=chart (tracked_hold()): each tracked curve's edges as round 1
+    // starts, the corners at their positions then.
+    if (smooth_chart) {
+        std::vector<std::map<size_t, int>> corner;
+        size_t n_segs = 0;
+        for (const auto& [a, b] : all_edges()) {
+            const size_t id = size_t(feature_e(a, b));
+            if (feature_dim[id] != 1) continue;
+            if (curve_input.size() <= id) curve_input.resize(id + 1);
+            if (corner.size() <= id) corner.resize(id + 1);
+            Eigen::Vector2i seg;
+            for (int k = 0; k < 2; ++k) {
+                const size_t x = k == 0 ? a : b;
+                const auto [it, fresh] = corner[id].emplace(x, int(curve_input[id].V.size()));
+                if (fresh) curve_input[id].V.push_back(P(x));
+                seg[k] = it->second;
+            }
+            curve_input[id].E.push_back(seg);
+            ++n_segs;
+        }
+        logger().info(
+            "\t[grow] WMTK_GROW_SMOOTH=chart: R3d moves every vertex inside its slide domain "
+            "(smooth_vertex_in_slide_domain()); the tracked curves' input geometry: {} segments",
+            n_segs);
     }
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
@@ -3353,6 +3629,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         short_o,
         short_at_o,
         elapsed());
+    if (gap_cut) {
+        logger().info(
+            "\t[grow] restoring (C) over the run (EXPERIMENTAL 12-14, the gap cut, "
+            "WMTK_GROW_GAP_CUT=1): breaking triangles restored {}, with a forbidden edge at s {}",
+            gap_tris,
+            gap_at_s);
+    }
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges

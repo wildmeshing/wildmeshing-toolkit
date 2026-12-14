@@ -4,6 +4,7 @@
 #include "LabelChangeTest.hpp"
 #include "TopoOffsetTriMesh.h"
 
+#include <wmtk/optimization/AMIPSEnergy.hpp>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/SizingField.hpp>
 #include <wmtk/utils/predicates.hpp>
@@ -102,10 +103,356 @@ public:
         if (!map(u0, x0) || !map(u1, x1)) return false;
         return m_inner->is_step_valid(x0, x1);
     }
+    const Segment& segment(const int s) const { return m_segs[size_t(s)]; }
 
 private:
     std::shared_ptr<polysolve::nonlinear::Problem> m_inner;
     std::vector<Segment> m_segs;
+};
+
+/// The crossing step's patch (smooth_after(), whose comment states the rule), and R3d's on a box
+/// line (smooth_vertex_in_slide_domain(); a tracked curve has curve_piece()): the segments (V, E)
+/// meeting the box [lo, hi] and joined through shared corners to the one under the foot (the one
+/// nearest it), laid out by arc length from one end if they form a simple path. Returns 0 and the
+/// layout (segs, the foot's arc length u_foot), or why there is none: 1 no segment under the foot,
+/// 2 a patch that is not a simple path, 3 a degenerate segment (m_crossing_chart_why's indices).
+int curve_chart_patch(
+    const std::vector<Eigen::Vector2d>& V,
+    const std::vector<Eigen::Vector2i>& E,
+    const Eigen::Vector2d& foot,
+    const Eigen::Vector2d& lo,
+    const Eigen::Vector2d& hi,
+    std::vector<ChartProblem1D::Segment>& segs,
+    double& u_foot)
+{
+    using Vector2d = Eigen::Vector2d;
+    const auto corner = [&](const size_t i, const int k) -> const Vector2d& {
+        return V[size_t(E[i][k])];
+    };
+    // the segments meeting the one-ring's box, and among them the one nearest the foot
+    std::vector<size_t> near_segs; // not `near`: <windows.h> defines it empty
+    size_t under = 0;
+    double under_d = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < E.size(); ++i) {
+        const Vector2d &a = corner(i, 0), &b = corner(i, 1);
+        if (!((a.cwiseMin(b).array() <= hi.array()).all() &&
+              (a.cwiseMax(b).array() >= lo.array()).all()))
+            continue;
+        near_segs.push_back(i);
+        const Vector2d ab = b - a;
+        const double L2 = ab.squaredNorm();
+        if (!(L2 > 0.)) continue;
+        const double s = std::clamp((foot - a).dot(ab) / L2, 0., 1.);
+        const double dd = (a + s * ab - foot).norm();
+        if (dd < under_d) {
+            under_d = dd;
+            under = i;
+        }
+    }
+    if (!std::isfinite(under_d)) return 1;
+    // the patch: the segments of `near_segs` joined to the one under the vertex
+    std::map<int, std::vector<size_t>> at;
+    for (const size_t i : near_segs)
+        for (int k = 0; k < 2; ++k) at[E[i][k]].push_back(i);
+    std::vector<size_t> patch{under};
+    std::set<size_t> in_patch{under};
+    for (size_t h = 0; h < patch.size(); ++h)
+        for (int k = 0; k < 2; ++k)
+            for (const size_t g : at[E[patch[h]][k]])
+                if (in_patch.insert(g).second) patch.push_back(g);
+    // a simple path: every corner on at most two of its segments, one corner more
+    // than segments (a loop has as many)
+    std::map<int, std::vector<size_t>> deg;
+    for (const size_t i : patch)
+        for (int k = 0; k < 2; ++k) deg[E[i][k]].push_back(i);
+    int start = -1;
+    for (const auto& [c, ss] : deg) {
+        if (ss.size() > 2) return 2;
+        if (ss.size() == 1 && start < 0) start = c;
+    }
+    if (deg.size() != patch.size() + 1 || start < 0) return 2;
+    // laid out by arc length from one end
+    int cur = start;
+    size_t prev = std::numeric_limits<size_t>::max();
+    double u = 0.;
+    for (size_t n = 0; n < patch.size(); ++n) {
+        const std::vector<size_t>& ss = deg[cur];
+        const size_t sid = (ss.size() == 1 || ss[0] != prev) ? ss[0] : ss[1];
+        const int nxt = E[sid][0] == cur ? E[sid][1] : E[sid][0];
+        const Vector2d& a = V[size_t(cur)];
+        const Vector2d& b = V[size_t(nxt)];
+        const double L = (b - a).norm();
+        if (!(L > 0.)) return 3;
+        segs.push_back({u, u + L, a, (b - a) / L});
+        if (sid == under) u_foot = u + std::clamp((foot - a).dot(b - a) / (L * L), 0., 1.) * L;
+        u += L;
+        prev = sid;
+        cur = nxt;
+    }
+    return 0;
+}
+
+/// R3d's chart domain on a tracked curve F (smooth_vertex_in_slide_domain(); Uday 12-14): v's star
+/// restricted to F is its two edges of F, v-a and v-b, so the domain is the piece of F's input
+/// geometry G(F) (segments E, ends V) between the feet of a and b that holds v's foot. No box.
+/// It replaced curve_chart_patch() here, which refused a closed input curve lying inside the
+/// one-ring's box ("a patch not a simple path", once in each of 12 of the 64 runs at l_k 0.02
+/// delta: runs_12-13/smooth1_64_lk0.02/FINDINGS_smooth1.md).
+///  - A foot: a point's nearest point on G(F), on the first nearest segment. It is named by the
+///    segment end when it is one, so a walk meets it whichever segment there held it first; else
+///    by its segment and parameter.
+///  - The walk: from v's foot along G(F), once in each direction, segment by segment through
+///    segment ends shared by exactly two segments of E, until the first point of the walk that is
+///    the foot of a or of b: a point of the segment beyond where the walk entered it, or the end
+///    the walk arrives at (a before b on a tie). It is well defined: each step has exactly one next
+///    segment. It ends at a foot; at a segment end on one segment or on three or more (an end or
+///    a branch of G(F)); or back at v's foot (a closed curve).
+///  - The piece: the second walk reversed, then the first, laid out by arc length from its first
+///    point (segs; v's foot at u_foot). On a closed curve the two walks meet the two feet, and the
+///    piece they cover is the one holding v's foot: closed curves need no special case.
+/// Returns 0, or why there is no piece: 1 a walk met an end or a branch of G(F) first, 2 a walk
+/// came back to v's foot, 3 a segment of length 0, 4 both walks met the same neighbour's foot
+/// first. 1, 2 and 4 mean that the feet do not lie in the mesh's order a, v, b along G(F): a foot
+/// on another component of G(F) or beyond a branch (another part of G(F) nearer to a or b than its
+/// own), both feet on one side of v's foot on an open curve, or a foot at v's foot. If G(F) folds
+/// back so that a later part of v's own branch passes nearer to a than a's own part does, the walk
+/// ends at that foot and the piece holds the fold: no nearest-point rule tells the two apart, and
+/// the accept tests still decide every try.
+int curve_piece(
+    const std::vector<Eigen::Vector2d>& V,
+    const std::vector<Eigen::Vector2i>& E,
+    const Eigen::Vector2d& xv,
+    const Eigen::Vector2d& xa,
+    const Eigen::Vector2d& xb,
+    std::vector<ChartProblem1D::Segment>& segs,
+    double& u_foot)
+{
+    using Vector2d = Eigen::Vector2d;
+    struct Foot
+    {
+        int c = -1; // a segment end (into V), or -1
+        size_t s = 0; // else segment s at parameter t in (0, 1), counted from E[s][0]
+        double t = 0.;
+    };
+    const auto point = [&](const size_t s, const double t) -> Vector2d {
+        const Vector2d& A = V[size_t(E[s][0])];
+        const Vector2d& B = V[size_t(E[s][1])];
+        return t == 0. ? A : t == 1. ? B : Vector2d(A + t * (B - A));
+    };
+    const auto foot_of = [&](const Vector2d& p) {
+        Foot f;
+        double best = std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < E.size(); ++i) {
+            const Vector2d& A = V[size_t(E[i][0])];
+            const Vector2d AB = V[size_t(E[i][1])] - A;
+            const double L2 = AB.squaredNorm();
+            const double t = L2 > 0. ? std::clamp((p - A).dot(AB) / L2, 0., 1.) : 0.;
+            const double d2 = (point(i, t) - p).squaredNorm();
+            if (d2 < best) {
+                best = d2;
+                f = t == 0. ? Foot{E[i][0]} : t == 1. ? Foot{E[i][1]} : Foot{-1, i, t};
+            }
+        }
+        return f;
+    };
+    const Foot fv = foot_of(xv);
+    const std::array<Foot, 2> fn{{foot_of(xa), foot_of(xb)}};
+    std::map<int, std::vector<size_t>> on; // the segments at each segment end
+    for (size_t i = 0; i < E.size(); ++i)
+        for (int k = 0; k < 2; ++k) on[E[i][k]].push_back(i);
+    // A walk's step: segment s from parameter t0 to t1, toward E[s][1] iff fwd.
+    struct Step
+    {
+        size_t s;
+        bool fwd;
+        double t0, t1;
+    };
+    // One walk, entering segment s at parameter t toward E[s][1] iff fwd: the neighbour whose foot
+    // it meets (0 a, 1 b), or minus the reason it ends without one.
+    const auto walk = [&](size_t s, bool fwd, double t, std::vector<Step>& steps) -> int {
+        for (bool first = true;; first = false) {
+            if (!((point(s, 1.) - point(s, 0.)).squaredNorm() > 0.)) return -3;
+            const auto after = [&](const double x, const double y) { return fwd ? x > y : x < y; };
+            // back on v's own segment (a closed curve): the walk ends at v's foot
+            const bool back = !first && fv.c < 0 && s == fv.s;
+            int k = -1;
+            for (int j = 0; j < 2; ++j) {
+                const Foot& f = fn[size_t(j)];
+                if (f.c >= 0 || f.s != s || !after(f.t, t) || (back && !after(fv.t, f.t))) continue;
+                if (k < 0 || after(fn[size_t(k)].t, f.t)) k = j;
+            }
+            if (k >= 0) {
+                steps.push_back({s, fwd, t, fn[size_t(k)].t});
+                return k;
+            }
+            if (back) return -2;
+            steps.push_back({s, fwd, t, fwd ? 1. : 0.});
+            const int c = E[s][fwd ? 1 : 0];
+            for (int j = 0; j < 2; ++j)
+                if (fn[size_t(j)].c == c) return j;
+            if (fv.c == c) return -2;
+            const std::vector<size_t>& ss = on[c];
+            if (ss.size() != 2) return -1;
+            s = ss[0] == s ? ss[1] : ss[0];
+            fwd = E[s][0] == c;
+            t = fwd ? 0. : 1.;
+        }
+    };
+    std::array<std::vector<Step>, 2> W;
+    std::array<int, 2> met{};
+    if (fv.c < 0) {
+        met[0] = walk(fv.s, false, fv.t, W[0]);
+        met[1] = walk(fv.s, true, fv.t, W[1]);
+    } else {
+        const std::vector<size_t>& ss = on[fv.c];
+        if (ss.size() != 2) return 1;
+        for (size_t w = 0; w < 2; ++w) {
+            const bool fwd = E[ss[w]][0] == fv.c;
+            met[w] = walk(ss[w], fwd, fwd ? 0. : 1., W[w]);
+        }
+    }
+    for (const int m : met)
+        if (m < 0) return -m;
+    if (met[0] == met[1]) return 4;
+    double u = 0.;
+    const auto lay = [&](const size_t s, const bool fwd, const double t0, const double t1) {
+        const Vector2d d = point(s, 1.) - point(s, 0.);
+        const double L = d.norm();
+        const double len = std::abs(t1 - t0) * L;
+        segs.push_back({u, u + len, point(s, t0), (fwd ? d : Vector2d(-d)) / L});
+        u += len;
+    };
+    for (auto it = W[0].rbegin(); it != W[0].rend(); ++it) lay(it->s, !it->fwd, it->t1, it->t0);
+    u_foot = u;
+    for (const Step& p : W[1]) lay(p.s, p.fwd, p.t0, p.t1);
+    return 0;
+}
+
+/// The level-set map Pi of R3d's slide (SMOOTHING_PROPOSAL_12-14.md, 3.3), a part of the contract:
+/// in a chart u -> x(u) with Jacobian J (map(u, x, J) false where the chart has no point), h(u) =
+/// f(x(u)) and grad h = J^T grad f; u <- u + (delta - h) grad h / |grad h|^2, repeated while
+/// |h - delta| strictly decreases (a strictly decreasing sequence of doubles ends: no count of
+/// steps to set). In the identity chart one step is today's (smooth_front_on_level_set()),
+/// exact while the foot on A stays. A step off the chart, or with grad h exactly 0, ends it at
+/// the last point; whether that point is within tol is an accept test's to say.
+template <class Map>
+void level_set_map(
+    const ExactBandIntegral2D& bx,
+    const double delta,
+    Eigen::VectorXd& u,
+    const Map& map)
+{
+    Eigen::Vector2d x, g;
+    Eigen::MatrixXd J;
+    if (!map(u, x, J)) return;
+    double h = bx.distance(x, g);
+    for (;;) {
+        const Eigen::VectorXd gh = J.transpose() * g;
+        const double n2 = gh.squaredNorm();
+        if (!(n2 > 0.)) return;
+        const Eigen::VectorXd u1 = u + ((delta - h) / n2) * gh;
+        Eigen::Vector2d x1, g1;
+        Eigen::MatrixXd J1;
+        if (!map(u1, x1, J1)) return;
+        const double h1 = bx.distance(x1, g1);
+        if (!(std::abs(h1 - delta) < std::abs(h - delta))) return;
+        u = u1;
+        h = h1;
+        g = g1;
+        J = J1;
+    }
+}
+
+/// R3d's chart of the level set L inside the identity chart (a region vertex the level set holds,
+/// SMOOTHING_PROPOSAL_12-14.md 3.3, Uday 12-14 decision 3): w -> x(w) = Pi(u0 + Z w), u0 the foot
+/// on L, Z the unit direction perpendicular to grad f at u0. Only points Pi puts on L are
+/// evaluated, never the tangent line. The energy's gradient and Hessian go through J = (I - n n^T)
+/// Z, n = grad f at x(w), the derivative of Pi along Z: exact where x's foot on A is a segment (L
+/// is straight there and Pi(u0 + Z w) = u0 + Z w), to a factor delta / r = 1 - O(w^2 / delta^2)
+/// where it is a point of A (L a circle of radius delta). With Z alone, J^T g = 0 would be a
+/// stationary point along u0's tangent, not along L at x(w). map() is false where x(w) is more
+/// than tol off L: no point of the chart there.
+class LevelSetChartProblem : public polysolve::nonlinear::Problem
+{
+public:
+    LevelSetChartProblem(
+        std::shared_ptr<polysolve::nonlinear::Problem> inner,
+        const ExactBandIntegral2D& bx,
+        const double delta,
+        const double tol,
+        const Eigen::Vector2d& u0,
+        const Eigen::Vector2d& Z)
+        : m_inner(std::move(inner))
+        , m_bx(bx)
+        , m_delta(delta)
+        , m_tol(tol)
+        , m_u0(u0)
+        , m_Z(Z)
+    {}
+    bool map(const TVector& w, Eigen::Vector2d& x, Eigen::Vector2d& n) const
+    {
+        Eigen::VectorXd u = m_u0 + m_Z * w[0];
+        level_set_map(
+            m_bx,
+            m_delta,
+            u,
+            [](const Eigen::VectorXd& q, Eigen::Vector2d& y, Eigen::MatrixXd& J) {
+                y = q;
+                J = Eigen::MatrixXd::Identity(2, 2);
+                return true;
+            });
+        x = u;
+        return std::abs(m_bx.distance(x, n) - m_delta) <= m_tol;
+    }
+    double value(const TVector& w) override
+    {
+        Eigen::Vector2d x, n;
+        if (!map(w, x, n)) return std::numeric_limits<double>::infinity();
+        return m_inner->value(x);
+    }
+    void gradient(const TVector& w, TVector& g) override
+    {
+        Eigen::Vector2d x, n;
+        g = TVector::Zero(1);
+        if (!map(w, x, n)) return;
+        TVector gx;
+        m_inner->gradient(x, gx);
+        g[0] = J(n).dot(Eigen::Vector2d(gx[0], gx[1]));
+    }
+    void hessian(const TVector& w, TMatrix& h) override
+    {
+        Eigen::Vector2d x, n;
+        h = TMatrix::Identity(1, 1);
+        if (!map(w, x, n)) return;
+        TMatrix hx;
+        m_inner->hessian(x, hx);
+        const Eigen::Vector2d j = J(n);
+        h(0, 0) = j.dot(Eigen::Matrix2d(hx.topLeftCorner(2, 2)) * j);
+    }
+    void hessian(const TVector& w, THessian& h) override
+    {
+        TMatrix d;
+        hessian(w, d);
+        h = d.sparseView();
+    }
+    void solution_changed(const TVector& w) override
+    {
+        Eigen::Vector2d x, n;
+        if (map(w, x, n)) m_inner->solution_changed(x);
+    }
+    bool is_step_valid(const TVector& w0, const TVector& w1) override
+    {
+        Eigen::Vector2d x0, x1, n;
+        if (!map(w0, x0, n) || !map(w1, x1, n)) return false;
+        return m_inner->is_step_valid(x0, x1);
+    }
+
+private:
+    Eigen::Vector2d J(const Eigen::Vector2d& n) const { return m_Z - n.dot(m_Z) * n; }
+    std::shared_ptr<polysolve::nonlinear::Problem> m_inner;
+    const ExactBandIntegral2D& m_bx;
+    double m_delta, m_tol;
+    Eigen::Vector2d m_u0, m_Z;
 };
 
 } // namespace
@@ -935,13 +1282,16 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // ambient's tag envelope and its vertices were smoothed inside it, which left them up to an
     // ulp off the box: simwild, which takes a mesh that fills its box, then refused the output.
     // Wall edges still split (the base's split_edge_after() keeps the new vertex on the walls
-    // both ends share).
+    // both ends share). The grow loop's smoothing pass under WMTK_GROW_SMOOTH=chart
+    // (m_t_ops_grow_hold; Uday 12-14, decision 2) moves a wall vertex inside its box planes in a
+    // chart that selects the free coordinate exactly, so the fixed one stays the box's value bit
+    // for bit; it passes here, and smooth_vertex_in_slide_domain() tests the box planes again.
     const bool rounded_now = round(t);
     if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }
-    if (!m_vertex_attribute[vid].on_bbox_faces.empty()) {
+    if (!m_vertex_attribute[vid].on_bbox_faces.empty() && !m_t_ops_grow_hold) {
         ++m_smooth_trace.before_bbox;
         return false;
     }
@@ -950,7 +1300,9 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // of the level set where the move starts (smoothing_position_is_allowed()). With "level_set" a
     // front vertex on a region boundary is not moved: the level set and the boundary leave it no
     // line to slide on.
-    // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles.
+    // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles; under
+    // WMTK_GROW_SMOOTH=chart (m_t_ops_grow_hold) every vertex, its slide domain deciding.
+    if (m_t_ops_grow_hold) return true;
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
@@ -1009,6 +1361,13 @@ bool TopoOffsetTriMesh::smooth_vertex_2d_counted(
 std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::amips3_energy(
     const size_t vid) const
 {
+    // See the declaration. (w / s^3) sum area AMIPS^3, the energy's AMIPS term -- an area, as the
+    // band term is.
+    return std::make_shared<CubedAMIPSEnergy2D>(ring_cells(vid), band_amips_weight());
+}
+
+std::vector<std::array<double, 6>> TopoOffsetTriMesh::ring_cells(const size_t vid) const
+{
     // See the declaration. The faces exactly as the shared smoother assembles them for its own
     // AMIPS term (smooth_vertex_2d()): the moving vertex first, winding preserved.
     std::vector<std::array<double, 6>> cells;
@@ -1025,8 +1384,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::amips3_energy(
         }
         cells.push_back(c);
     }
-    // (w / s^3) sum area AMIPS^3, the energy's AMIPS term -- an area, as the band term is.
-    return std::make_shared<CubedAMIPSEnergy2D>(std::move(cells), band_amips_weight());
+    return cells;
 }
 
 bool TopoOffsetTriMesh::smooth_vertex_under_energy(const Tuple& t, const bool front)
@@ -1181,6 +1539,8 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
     if (triwild_rules()) {
+        // The grow loop's smoothing pass under WMTK_GROW_SMOOTH=chart: one rule for every vertex.
+        if (m_t_ops_grow_hold) return smooth_vertex_in_slide_domain(t);
         // The grow loop's smoothing pass: a front vertex on the level set slides on it.
         if (m_t_ops_grow_smooth_role)
             return m_t_ops_grow_smooth_role(vid) == 2 ? smooth_front_on_level_set(t)
@@ -1266,82 +1626,11 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                         lo = lo.cwiseMin(m_vertex_attribute[u].m_posf);
                         hi = hi.cwiseMax(m_vertex_attribute[u].m_posf);
                     }
-                const auto corner = [&](const size_t i, const int k) -> const Vector2d& {
-                    return side->V[size_t(side->E[i][k])];
-                };
-                // the segments meeting the one-ring's box, and among them the one nearest the foot
-                std::vector<size_t> near_segs; // not `near`: <windows.h> defines it empty
-                size_t under = 0;
-                double under_d = std::numeric_limits<double>::infinity();
-                for (size_t i = 0; i < side->E.size(); ++i) {
-                    const Vector2d &a = corner(i, 0), &b = corner(i, 1);
-                    if (!((a.cwiseMin(b).array() <= hi.array()).all() &&
-                          (a.cwiseMax(b).array() >= lo.array()).all()))
-                        continue;
-                    near_segs.push_back(i);
-                    const Vector2d ab = b - a;
-                    const double L2 = ab.squaredNorm();
-                    if (!(L2 > 0.)) continue;
-                    const double s = std::clamp((foot - a).dot(ab) / L2, 0., 1.);
-                    const double dd = (a + s * ab - foot).norm();
-                    if (dd < under_d) {
-                        under_d = dd;
-                        under = i;
-                    }
-                }
-                if (!std::isfinite(under_d)) {
-                    ++m_crossing_chart_why[1];
-                    return;
-                }
-                // the patch: the segments of `near_segs` joined to the one under the vertex
-                std::map<int, std::vector<size_t>> at;
-                for (const size_t i : near_segs)
-                    for (int k = 0; k < 2; ++k) at[side->E[i][k]].push_back(i);
-                std::vector<size_t> patch{under};
-                std::set<size_t> in_patch{under};
-                for (size_t h = 0; h < patch.size(); ++h)
-                    for (int k = 0; k < 2; ++k)
-                        for (const size_t g : at[side->E[patch[h]][k]])
-                            if (in_patch.insert(g).second) patch.push_back(g);
-                // a simple path: every corner on at most two of its segments, one corner more
-                // than segments (a loop has as many)
-                std::map<int, std::vector<size_t>> deg;
-                for (const size_t i : patch)
-                    for (int k = 0; k < 2; ++k) deg[side->E[i][k]].push_back(i);
-                int start = -1;
-                for (const auto& [c, ss] : deg) {
-                    if (ss.size() > 2) {
-                        ++m_crossing_chart_why[2];
-                        return;
-                    }
-                    if (ss.size() == 1 && start < 0) start = c;
-                }
-                if (deg.size() != patch.size() + 1 || start < 0) {
-                    ++m_crossing_chart_why[2];
-                    return;
-                }
-                // laid out by arc length from one end
                 std::vector<ChartProblem1D::Segment> segs;
-                int cur = start;
-                size_t prev = std::numeric_limits<size_t>::max();
-                double u = 0.;
-                for (size_t n = 0; n < patch.size(); ++n) {
-                    const std::vector<size_t>& ss = deg[cur];
-                    const size_t sid = (ss.size() == 1 || ss[0] != prev) ? ss[0] : ss[1];
-                    const int nxt = side->E[sid][0] == cur ? side->E[sid][1] : side->E[sid][0];
-                    const Vector2d& a = side->V[size_t(cur)];
-                    const Vector2d& b = side->V[size_t(nxt)];
-                    const double L = (b - a).norm();
-                    if (!(L > 0.)) {
-                        ++m_crossing_chart_why[3];
-                        return;
-                    }
-                    segs.push_back({u, u + L, a, (b - a) / L});
-                    if (sid == under)
-                        uv0[0] = u + std::clamp((foot - a).dot(b - a) / (L * L), 0., 1.) * L;
-                    u += L;
-                    prev = sid;
-                    cur = nxt;
+                const int why = curve_chart_patch(side->V, side->E, foot, lo, hi, segs, uv0[0]);
+                if (why != 0) {
+                    ++m_crossing_chart_why[size_t(why)];
+                    return;
                 }
                 uv = uv0;
                 chart =
@@ -1455,6 +1744,276 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
         return ok;
     }
     return smooth_vertex_under_energy(t, false);
+}
+
+bool TopoOffsetTriMesh::smooth_vertex_in_slide_domain(const Tuple& t)
+{
+    // R3d's one smoothing rule under WMTK_GROW_SMOOTH=chart (vertex_take/
+    // SMOOTHING_PROPOSAL_12-14.md, sections 3-5, agreed by Uday 12-14 with its section 10's
+    // decisions). Framework, but where it says contract.
+    //  - The slide domain M(v): E(v) = G(F) ∩ B(v), G(F) the input geometry of the tracked feature
+    //    holding v (m_t_ops_grow_hold: a point; a curve's segments at the loop's start; all of the
+    //    plane for a region), B(v) the box planes v lies on (on_bbox_faces); M(v) = E(v) ∩ L if
+    //    the level set L (f = delta) holds v (contract: a front vertex within tol of it where the
+    //    pass starts), else E(v). Its dimension is the actual intersection's: the domain wall's
+    //    curve lies in its box plane, so a vertex of it on one plane keeps dimension 1.
+    //  - The move: the ring's AMIPS (the engine's objective under TriWild's rules, its weight and
+    //    ring_cells()) minimised by Newton in a chart of M(v), gradient J^T g and Hessian J^T H J:
+    //    the identity on the plane; arc length (ChartProblem1D) on a curve's piece between the
+    //    feet of v's two neighbours along it (curve_piece()), or on a box line as one segment
+    //    whose direction has the fixed coordinate exactly 0, so every chart
+    //    point keeps the box's value bit for bit; on L, inside E's chart, the foot carried onto L
+    //    by the level-set map Pi (level_set_map(), contract) and, in the plane, the coordinate
+    //    along L's tangent there (LevelSetChartProblem). A domain of dimension 0 (a tracked point,
+    //    a box vertex, a curve or a box line meeting L) has one try, the point itself; a tracked
+    //    point's and a box vertex's is where the vertex is, so it does not move.
+    //  - The tries: the chart's points at u0 + 2^-k (u* - u0), k < project_line_search_steps (the
+    //    crossing step's tries), u0 the foot (v's nearest point on E(v), carried onto L by Pi if L
+    //    holds v), u* the solved point; a try equal to the start is skipped; the first that passes
+    //    every test is taken, none and v stays. Every test runs on every try of every vertex: no
+    //    ring triangle inverted (exact); the ring's worst AMIPS strictly lower; each tracked edge
+    //    at v inside its own tube; every box plane of v held exactly; within tol of L if L holds v
+    //    (contract); smoothing_position_is_allowed() (the anchors' balls; the side rule, for every
+    //    vertex, m_t_ops_grow_side_ok, contract); G' on the front edges at v
+    //    (m_t_ops_grow_front_ok, contract); (C) (m_t_ops_grow_check, last: it records the state of
+    //    a try that passes).
+    //  - No chart, v stays, counted (m_slide_stats): no piece of a curve between its neighbours'
+    //    feet (curve_piece()'s reasons; Uday 12-14, decision 4: must be 0), no segment of E(v)
+    //    under the foot, a degenerate segment. L is dropped from M(v) where the gradient of h =
+    //    f(chart) is exactly 0 at the foot (a tangential meet: L removes no direction to first
+    //    order); the tol test stays.
+    const size_t vid = t.vid(*this);
+    SlideStats& st = m_slide_stats;
+    const SlideHold hold = m_t_ops_grow_hold(vid);
+    const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);
+    // As the engine's smoother (smooth_vertex_2d()): a ring inverted in doubles has no energy to
+    // start from.
+    for (const size_t f : ring) {
+        if (is_inverted_f(f)) {
+            ++st.pre_inverted;
+            return false;
+        }
+    }
+    const Vector2d x0 = m_vertex_attribute[vid].m_posf;
+    const std::vector<int> planes = m_vertex_attribute[vid].on_bbox_faces;
+    const auto plane_at = [&](const int p) {
+        return p % 2 == 0 ? m_offset_params.box_min[p / 2] : m_offset_params.box_max[p / 2];
+    };
+    // E(v): 0 a point (a tracked point; two box planes), 1 a curve or a box line, 2 the plane.
+    const int dE = hold.feature_dim == 0 || planes.size() >= 2   ? 0
+                   : hold.feature_dim == 1 || planes.size() == 1 ? 1
+                                                                 : 2;
+    if (dE == 0) return false; // the one try is the start
+    const double w_amips = m_params.w_amips > 0 ? m_s_amips * m_params.w_amips : 1.;
+    const std::shared_ptr<polysolve::nonlinear::Problem> amips =
+        std::make_shared<optimization::AMIPSEnergy2D>(ring_cells(vid), w_amips);
+    const double delta = region_delta(-1);
+    const double tol = sphere_trace_tol(delta);
+    const ExactBandIntegral2D& bx = *band_exact_for(-1);
+
+    // A curve: the piece of G(F) ∩ B(v) between the feet of v's two neighbours along F
+    // (curve_piece(), no box). A box line: its patch near v (curve_chart_patch(), the crossing
+    // step's rule) in the one-ring's box, which holds every position that keeps the ring's
+    // triangles positive where v's link closes (the crossing step's argument); where it does not
+    // (the wall), v's box plane bounds it (the proposal's section 5, INFERRED).
+    std::shared_ptr<ChartProblem1D> curve;
+    Eigen::VectorXd u0 = Eigen::VectorXd::Zero(1);
+    if (dE == 1) {
+        std::vector<ChartProblem1D::Segment> segs;
+        if (hold.feature_dim == 1) {
+            // G(F)'s segments lying in every box plane of v: G(F) ∩ B(v)
+            std::vector<Eigen::Vector2i> E;
+            if (hold.input) {
+                const std::vector<Vector2d>& V = hold.input->V;
+                for (const Eigen::Vector2i& e : hold.input->E) {
+                    bool in = true;
+                    for (const int p : planes)
+                        in = in && V[size_t(e[0])][p / 2] == plane_at(p) &&
+                             V[size_t(e[1])][p / 2] == plane_at(p);
+                    if (in) E.push_back(e);
+                }
+            }
+            const int why = E.empty() ? -1
+                                      : curve_piece(
+                                            hold.input->V,
+                                            E,
+                                            x0,
+                                            m_vertex_attribute[hold.curve_nbr[0]].m_posf,
+                                            m_vertex_attribute[hold.curve_nbr[1]].m_posf,
+                                            segs,
+                                            u0[0]);
+            if (why != 0) {
+                ++(why == -1  ? st.no_segment
+                   : why == 1 ? st.piece_end
+                   : why == 2 ? st.piece_back
+                   : why == 3 ? st.degenerate
+                              : st.piece_same);
+                return false;
+            }
+        } else {
+            // a region on one box plane: the box line across the one-ring's box (not met with
+            // the loop's own features, which track every wall edge; met with simwild's, which
+            // do not track the wall)
+            Vector2d lo = x0, hi = x0;
+            for (const size_t f : ring)
+                for (const size_t u : oriented_tri_vids(f)) {
+                    lo = lo.cwiseMin(m_vertex_attribute[u].m_posf);
+                    hi = hi.cwiseMax(m_vertex_attribute[u].m_posf);
+                }
+            Vector2d a = lo, b = hi;
+            a[planes[0] / 2] = b[planes[0] / 2] = plane_at(planes[0]);
+            const std::vector<Vector2d> line = {a, b};
+            const std::vector<Eigen::Vector2i> E = {Eigen::Vector2i(0, 1)};
+            // the foot: v's nearest point on the line
+            const Vector2d ab = b - a;
+            const double L2 = ab.squaredNorm();
+            const Vector2d foot =
+                a + (L2 > 0. ? std::clamp((x0 - a).dot(ab) / L2, 0., 1.) : 0.) * ab;
+            const int why = curve_chart_patch(line, E, foot, lo, hi, segs, u0[0]);
+            if (why != 0) {
+                ++(why == 1 ? st.no_segment : why == 2 ? st.not_path : st.degenerate);
+                return false;
+            }
+        }
+        curve = std::make_shared<ChartProblem1D>(amips, std::move(segs));
+    }
+    const auto map1 = [&](const Eigen::VectorXd& u, Vector2d& x, Eigen::MatrixXd& J) {
+        Eigen::VectorXd xs;
+        int s = 0;
+        if (!curve->map(u, xs, &s)) return false;
+        x = Vector2d(xs[0], xs[1]);
+        J = curve->segment(s).t;
+        return true;
+    };
+    const auto map2 = [](const Eigen::VectorXd& u, Vector2d& x, Eigen::MatrixXd& J) {
+        x = u;
+        J = Eigen::MatrixXd::Identity(2, 2);
+        return true;
+    };
+    // L: dropped at an exact tangential meet at E's foot.
+    bool on_L = hold.on_level_set;
+    if (on_L) {
+        Vector2d x, g;
+        Eigen::MatrixXd J;
+        if (dE == 1)
+            map1(u0, x, J);
+        else
+            map2(x0, x, J);
+        bx.distance(x, g);
+        if (!((J.transpose() * g).squaredNorm() > 0.)) {
+            ++st.tangential;
+            on_L = false;
+        }
+    }
+
+    // The solve and the tries, per chart.
+    int n_tries = std::max(1, m_params.project_line_search_steps);
+    std::function<bool(int, Vector2d&)> try_at;
+    std::shared_ptr<LevelSetChartProblem> level;
+    Eigen::VectorXd u = u0;
+    if (dE == 1 && on_L) {
+        // dimension 0: the one try, the foot carried onto L along the curve or the line
+        level_set_map(bx, delta, u, map1);
+        n_tries = 1;
+        try_at = [&](int, Vector2d& y) {
+            Eigen::MatrixXd J;
+            return map1(u, y, J);
+        };
+    } else if (dE == 1) {
+        try {
+            smoothing_solver().minimize(*curve, u);
+        } catch (const std::exception&) {
+            // a failed line search: the position reached is still the best found
+        }
+        try_at = [&](const int k, Vector2d& y) {
+            Eigen::MatrixXd J;
+            return map1(u0 + std::ldexp(1., -k) * (u - u0), y, J);
+        };
+    } else if (on_L) {
+        Eigen::VectorXd q = x0;
+        level_set_map(bx, delta, q, map2);
+        Vector2d n;
+        bx.distance(Vector2d(q), n);
+        level = std::make_shared<LevelSetChartProblem>(
+            amips,
+            bx,
+            delta,
+            tol,
+            Vector2d(q),
+            Vector2d(-n[1], n[0]));
+        u = Eigen::VectorXd::Zero(1);
+        try {
+            smoothing_solver().minimize(*level, u);
+        } catch (const std::exception&) {
+        }
+        try_at = [&](const int k, Vector2d& y) {
+            Vector2d nk;
+            level->map(std::ldexp(1., -k) * u, y, nk);
+            return true; // the tol test decides
+        };
+    } else {
+        u = x0;
+        try {
+            smoothing_solver().minimize(*amips, u);
+        } catch (const std::exception&) {
+        }
+        try_at = [&](const int k, Vector2d& y) {
+            y = x0 + std::ldexp(1., -k) * (Vector2d(u) - x0);
+            return true;
+        };
+    }
+
+    // The accept tests, on the mesh with v at y; the first that refuses is counted.
+    const std::vector<Tuple> tris = get_one_ring_tris_for_vertex(t);
+    const double before = smoothing_ring_energy(ring, true);
+    const simplex::SimplexCollection es = get_surface_edges_for_vertex(vid);
+    const auto& EA = std::as_const(m_edge_attribute);
+    const auto refuse = [](size_t& n) {
+        ++n;
+        return false;
+    };
+    bool out_of_tube = false; // a try refused for a tracked edge out of its tube
+    const auto passes = [&](const Vector2d& y) {
+        set_smoothing_position(vid, y);
+        for (const size_t f : ring) {
+            if (is_inverted(f)) return refuse(st.inverted);
+        }
+        if (!(smoothing_ring_energy(ring, false) < before)) return refuse(st.quality);
+        for (const simplex::Edge& e : es.edges()) {
+            const std::array<size_t, 2>& ev = e.vertices();
+            const std::shared_ptr<Envelope> env =
+                smoothing_containment_envelope(vid, ev, EA[std::get<1>(tuple_from_edge(ev))]);
+            if (!env) continue;
+            const Vector2d q = m_vertex_attribute[ev[0] != vid ? ev[0] : ev[1]].m_posf;
+            if (env->is_outside(std::array<Eigen::Vector2d, 2>{{y, q}})) {
+                out_of_tube = true;
+                return refuse(st.tube);
+            }
+        }
+        for (const int p : planes) {
+            if (y[p / 2] != plane_at(p)) return refuse(st.box);
+        }
+        if (hold.on_level_set && !(std::abs(bx.distance(y) - delta) <= tol))
+            return refuse(st.off_level_set);
+        if (!smoothing_position_is_allowed(vid, y)) return refuse(st.not_allowed);
+        if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x0, y)) return refuse(st.front);
+        if (m_t_ops_grow_check && !m_t_ops_grow_check(tris)) return refuse(st.C);
+        return true;
+    };
+    bool tried = false;
+    for (int k = 0; k < n_tries; ++k) {
+        Vector2d y;
+        if (!try_at(k, y) || !((y - x0).norm() > 0.)) continue;
+        tried = true;
+        if (passes(y)) {
+            for (const size_t f : ring) m_face_attribute[f].m_quality = get_quality(f);
+            return true;
+        }
+    }
+    st.no_try += tried ? 0 : 1;
+    st.tube_left += out_of_tube ? 1 : 0;
+    set_smoothing_position(vid, x0);
+    return false;
 }
 
 double TopoOffsetTriMesh::front_vertex_normal_gradient(const size_t vid) const
