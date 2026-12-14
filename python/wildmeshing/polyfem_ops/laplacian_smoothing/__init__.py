@@ -1,6 +1,7 @@
-"""laplacian_smoothing -- smooth one surface (3D; a curve in 2D) with a single polyfem solve:
-AMIPS on every cell, a Laplacian penalty on the surface's free vertices and a fitting penalty
-(on by default). Every other region boundary and tracked surface, the surface's own boundary and
+"""laplacian_smoothing -- smooth a selection's surfaces (3D; curves in 2D) or, with
+smooth_dimension codimension_2, its curves in 3D, with a single polyfem solve: AMIPS on every
+cell, a Laplacian penalty on the free vertices of what is smoothed and a fitting penalty (on by
+default). Every other region boundary and tracked simplex, the boundary of what is smoothed and
 its non-manifold vertices are held where they are by hard constraints (surface_selection: which
 vertices); the mesh boundary by a Dirichlet condition, as before.
 
@@ -92,23 +93,28 @@ def _prepare(cfg: dict) -> dict:
 def problem(p: dict, mesh: dict) -> tuple:
     """What polyfem is handed for the validated options `p` on the mesh dictionary `mesh`:
     (sim_json, resources, attributes, scale, info, surface), the mesh and the constraints under
-    the names sim_json gives them, info the surface's sizes ("selected": its faces (2D: edges),
-    "free": its free vertices, "frozen": the vertices held off the mesh boundary), surface
-    select_surface()'s result: the Laplacian's rows are its free vertices, in that order."""
+    the names sim_json gives them, info the sizes of what is smoothed ("selected": its simplices,
+    faces or edges; "free": its free vertices; "frozen": the vertices held off the mesh boundary;
+    "freed": the held vertices free_selection lets move, "ignored_edges", "ignored_vertices"),
+    surface select_surface()'s result: the Laplacian's rows are its free vertices, in that order;
+    a freed vertex gets no row, keeps its fitting term if it lies on what is smoothed, and else
+    moves under AMIPS alone. Curves (codimension 2, or a 2D mesh's facets) get the
+    1D Laplacian: 1/length weights, half the incident edges' lengths as mass."""
     cfg = _prepare(_engine_cfg(p))
     scale = cfg.get("scale", OPT_DEFAULTS["scale"])
-    surface = select_surface(mesh, p["selection"])
+    codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
+    surface = select_surface(mesh, p["selection"], codimension, p["free_selection"])
     tagged = TaggedMesh.from_mesh(mesh)
     dim = tagged.mesh_dim
-    faces = surface["faces"]
+    simplices = surface["simplices"]
     nodes = surface["vertices"].astype(np.int32)  # polyfem reads local2global as int32
-    if dim == 3:
-        triangles = [tuple(int(v) for v in f) for f in faces]
+    if simplices.shape[1] == 3:  # faces, in 3D
+        triangles = [tuple(int(v) for v in f) for f in simplices]
         edges = sorted({tuple(sorted(e))
                         for a, b, c in triangles for e in ((a, b), (b, c), (a, c))})
-    else:
+    else:  # edges: a 2D mesh's facets, or the curves of codimension 2
         triangles = None
-        edges = [tuple(int(v) for v in f) for f in faces]
+        edges = [tuple(int(v) for v in e) for e in simplices]
     graph = cfg["useGraphLaplacian"]
     normalize = cfg["normalizePenalties"]
     local = {int(v): i for i, v in enumerate(nodes)}
@@ -119,12 +125,12 @@ def problem(p: dict, mesh: dict) -> tuple:
         constraints[_FITTING] = fitting_constraint(
             nodes, dim=dim, coords=tagged.coords, interface_edges=edges, graph=graph,
             normalize=normalize, interface_faces=triangles)
-    if (cfg["useLaplacian"] or graph) and rows:
+    if cfg["useLaplacian"] or graph:
         constraints[_LAPLACIAN] = laplacian_constraint(
             nodes, tagged.coords, edges, graph=graph, scale=scale, normalize=normalize,
             interface_faces=triangles,
             smooth_positions=cfg["smoothDisplacementsOrPositions"] == 1, rows=rows)
-    else:  # no free vertex: nothing for the Laplacian to act on
+    else:  # the Laplacian is off
         cfg["useLaplacian"] = cfg["useGraphLaplacian"] = False
 
     group, material_tags, name_to_tag, tag_to_count, tag_to_volume = reduced_mesh(
@@ -144,7 +150,10 @@ def problem(p: dict, mesh: dict) -> tuple:
     resources, attributes = mesh_group_resources(_MESH, group)
     resources.update({f"{name}/{field}": values
                       for name, data in constraints.items() for field, values in data.items()})
-    info = {"selected": int(len(faces)), "free": len(rows), "frozen": int(len(frozen))}
+    info = {"selected": int(len(simplices)), "free": len(rows), "frozen": int(len(frozen)),
+            "freed": int(len(surface["freed"])),
+            "ignored_edges": surface["ignored_edges"],
+            "ignored_vertices": surface["ignored_vertices"]}
     return sim_json, resources, attributes, scale, info, surface
 
 
