@@ -1,5 +1,6 @@
 #include "TopoOffsetTriMesh.h"
 
+#include <wmtk/utils/AMIPS2D.h>
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <queue>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -889,9 +891,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     const std::string tf_sub = tf_dir.substr(tf_dir.find_last_of("/\\") + 1);
     if (tf_r0 <= tf_r1) std::filesystem::create_directories(tf_dir);
     const auto tf_round = [&](const int r) { return r >= tf_r0 && r <= tf_r1; };
-    // EXPERIMENTAL 12-13 (env WMTK_GROW_GUARD_INBALL=1): the l_k guard of restoring (C) reads a
-    // triangle's size as the diameter of its largest inside disk (see breaking()).
-    const bool guard_inball = std::getenv("WMTK_GROW_GUARD_INBALL") != nullptr;
     std::vector<std::string> tf_frames;
     size_t tf_breaking = 0, tf_other = 0; // the round's counts, logged
     size_t sd_take = 0; // the take's index in its round
@@ -1293,8 +1292,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens and it
     // returns false; TAKE_RESTORED (claim-first, after them): restoring (C), then no take if a
     // simplex still breaks (C) with diameter >= l_k. claimed_vs gets the vertices of the claimed
-    // simplices.
-    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED };
+    // simplices. TAKE_CHECK (WMTK_GROW_REMESH's log, below): nothing happens; it returns whether
+    // a simplex of St(s) breaks (C) with diameter >= l_k.
+    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     const auto take = [&](const size_t s,
                           TakeStats& st,
                           const TakeMode mode,
@@ -1481,61 +1481,58 @@ void TopoOffsetTriMesh::t_ops_grow()
         // an allowed triangle (s, x, y) with x, y, (s, x), (s, y) or (x, y) forbidden. s itself is
         // not read as a forbidden face: a band vertex is forbidden only where O holds a forbidden
         // simplex (an input inside a touch region's interior, which DESIGN.md does not cover), and
-        // there no subdivision puts a simplex at s in D(s). "Smaller": diameter (the longest edge)
-        // below l_k, the double length against l_k as the 12-12 refusal compared an edge; the
-        // measure is postponed. Returns the breaking simplices with diameter >= l_k.
+        // there no subdivision puts a simplex at s in D(s). "Smaller": the size, the diameter of
+        // the largest disk inside a triangle, below l_k (see breaking()). Returns the breaking
+        // triangles with size >= l_k.
         const double l = l_term;
         const auto len = [&](const size_t a, const size_t b) { return (P(a) - P(b)).norm(); };
         struct Breaking
         {
-            std::vector<std::array<size_t, 2>> edges; // (s, x)
             std::vector<std::array<size_t, 3>> tris;
-            double diam = 0; // the largest diameter among them
-            size_t size() const { return edges.size() + tris.size(); }
+            double diam = 0; // the largest size among them
+            size_t size() const { return tris.size(); }
         };
         const auto breaking = [&]() {
             Breaking br;
-            // EXPERIMENTAL 12-13, with WMTK_GROW_GUARD_INBALL: size is read on triangles only, and
-            // an edge (s, x) is smaller than l_k when every triangle that holds it is. An edge
-            // carries no area; a triangle at it with a large inside disk holds the forbidden x
-            // too, so it breaks (C) itself and its pass splits (s, x). Why: with the edge's own
-            // length as its size, the edges from a band vertex just above a forbidden segment to
-            // the segment's ends stay longer than l_k while the vertex's height halves each pass
-            // (MEASURED 12-13, runs_12-13/claim_first3 first try: 7 of 14 configs stopped in
-            // round 1 on a flat triangle; in gap2d_squares_none 175 of 208 passes split edges
-            // only). So under this switch no edge gets a pass on its own.
-            if (!guard_inball)
-                for (const size_t x : link(s)) {
-                    if (forb_e(s, x) || !forb_v(x) || len(s, x) < l) continue;
-                    br.edges.push_back({{s, x}});
-                    br.diam = std::max(br.diam, len(s, x));
-                }
+            // Size is read on triangles only, and an edge (s, x) is smaller than l_k when every
+            // triangle that holds it is. An edge carries no area; a triangle at it with a large
+            // inside disk holds the forbidden x too, so it breaks (C) itself and its pass splits
+            // (s, x). Why: with the edge's own length as its size, the edges from a band vertex
+            // just above a forbidden segment to the segment's ends stay longer than l_k while the
+            // vertex's height halves each pass (MEASURED 12-13, runs_12-13/claim_first3 first
+            // try: 7 of 14 configs stopped in round 1 on a flat triangle; in gap2d_squares_none
+            // 175 of 208 passes split edges only). So no edge gets a pass on its own.
             for (const size_t f : get_one_ring_fids_for_vertex(s)) {
                 if (forb_f(f)) continue;
                 const auto vs = oriented_tri_vids(f);
                 bool forb_face = false;
-                double d = 0, perim = 0;
+                double perim = 0;
                 for (int j = 0; j < 3; ++j) {
                     forb_face = forb_face || (vs[j] != s && forb_v(vs[j])) ||
                                 forb_e(vs[j], vs[(j + 1) % 3]);
-                    d = std::max(d, len(vs[j], vs[(j + 1) % 3]));
                     perim += len(vs[j], vs[(j + 1) % 3]);
                 }
-                // EXPERIMENTAL 12-13 (env WMTK_GROW_GUARD_INBALL=1; Uday: "we can try"): "smaller
-                // than l_k" read as the diameter of the largest disk inside the triangle,
-                // 4 area / perimeter, instead of its longest edge (an edge's is its length, as
-                // above). Why: the longest edge stays >= l_k on a triangle that is long along a
+                // The size (Uday 12-13: "we can try"; the only measure since 12-13): "smaller than
+                // l_k" read as the diameter of the largest disk inside the triangle,
+                // 4 area / perimeter, instead of its longest edge. Why: the longest edge stays
+                // >= l_k on a triangle that is long along a
                 // forbidden segment while its height goes to 0, so the diameter guard never stops
                 // the band's approach (TERMINATION_CHECK_12-13 T1a, termination_cycle_dstates.png:
                 // the gap shrinks by 4 every two rounds, forever). A triangle whose largest disk
                 // has diameter >= l_k has area >= pi l_k^2 / 16, and every split (centroid,
                 // midpoint, the triangle beyond a split edge, a metric cut) at least halves the
                 // area of each piece, so a passed triangle has a bounded number of splits in its
-                // ancestry: finitely many passes (argument, not yet checked).
-                if (guard_inball) {
-                    const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
-                    d = perim > 0 ? 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim : 0.0;
-                }
+                // ancestry: finitely many passes (argument, not yet checked). MEASURED 12-13
+                // (runs_12-13/page_inball against page_tol, WMTK_GROW_CLAIM_FIRST=1, the 64 cases,
+                // no remeshing, the longest edge -> the inside disk): 64/64 converge both; O's
+                // topology (components, Euler characteristic) the same in all 64; the same rounds
+                // but dd_regions 5 -> 2, scene_d0.6_in 3 -> 2; the smallest gap from O to a
+                // forbidden simplex 1.6e-5 delta -> >= 3.8e-2 delta (worst before: scene_d1.2
+                // 1.6e-5, dd_c_in 4.8e-5, region 1.1e-4); vertices 96362 -> 77784; total time
+                // 40.4 s -> 14.8 s; the front facing allowed space at most 1.0428 delta -> 1.0097.
+                const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
+                const double d =
+                    perim > 0 ? 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim : 0.0;
                 if (!forb_face || d < l) continue;
                 br.tris.push_back({{vs[0], vs[1], vs[2]}});
                 br.diam = std::max(br.diam, d);
@@ -1543,19 +1540,23 @@ void TopoOffsetTriMesh::t_ops_grow()
             return br;
         };
         // Framework, restoring (C) (DESIGN.md, decisions; one pass per take and l_k as a guard:
-        // Uday 12-13): if a simplex breaks (C) with diameter >= l_k, those simplices get ONE
-        // derived pass: each triangle split at its centroid, then every edge of those triangles
-        // and every such edge (s, x) at its midpoint, each edge once. Not repeated: s stays on the
-        // front while breaking simplices remain, and later takes refine again. One pass makes (C)
-        // exact unless a forbidden face goes through s (PROOF_CHECK_C C8a; only at an end of a
-        // touch curve), where each pass halves the diameter at s (C8b). A split of a link edge
-        // also splits the triangle beyond it, which is why a batch's closed stars are disjoint.
+        // Uday 12-13): if a triangle breaks (C) with size >= l_k (breaking()), those triangles get
+        // ONE derived pass: each split at its centroid, then every edge of them at its midpoint,
+        // each edge once. Not repeated: s stays on the front while breaking simplices remain, and
+        // later takes refine again. One pass makes (C) exact unless a forbidden face goes through
+        // s (PROOF_CHECK_C C8a; only at an end of a touch curve), where each pass halves the
+        // diameter at s (C8b). A split of a link edge also splits the triangle beyond it, which
+        // is why a batch's closed stars are disjoint.
         // MEASURED 12-13 (runs_12-13/C, FINDINGS.md): one pass always left no simplex breaking (C)
         // with diameter >= l_k. With self contact = no contact the passes cascade where O meets
         // itself: in the scene at delta 1.0, 95 of the 98 passes of rounds 1-3 came from the self
         // clause alone, and the claimed simplices grew from 802 (12-12) to 63742 in 30 rounds.
         {
             const Breaking br = breaking();
+            if (mode == TAKE_CHECK) {
+                --sd_take;
+                return br.size() > 0;
+            }
             if (br.size() > 0 && mode == TAKE_NO_SPLIT) {
                 --sd_take; // no take: the frames number the takes that ran
                 return false;
@@ -1563,8 +1564,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (br.size() > 0) {
                 if (tf_on) {
                     std::set<std::vector<size_t>> brk;
-                    for (const auto& e : br.edges)
-                        brk.insert({ekey(e[0], e[1])[0], ekey(e[0], e[1])[1]});
                     for (const auto& t3 : br.tris) {
                         std::vector<size_t> t(t3.begin(), t3.end());
                         std::sort(t.begin(), t.end());
@@ -1573,11 +1572,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                     tf_frame(
                         "0_before",
                         fmt::format(
-                            "before restoring (C): {} triangles and {} edges (s, x) break (C) "
-                            "(orange: allowed, with a forbidden face; dark grey: forbidden for "
-                            "the take at s)",
-                            br.tris.size(),
-                            br.edges.size()),
+                            "before restoring (C): {} triangles break (C) (orange: allowed, "
+                            "with a forbidden face; dark grey: forbidden for the take at s)",
+                            br.tris.size()),
                         brk);
                 }
                 if (tf_round(round)) {
@@ -1595,7 +1592,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (const auto& t3 : br.tris) {
                     for (int j = 0; j < 3; ++j) es.insert(ekey(t3[j], t3[(j + 1) % 3]));
                 }
-                for (const auto& e : br.edges) es.insert(ekey(e[0], e[1]));
                 StepMarks mk; // log only
                 for (const auto& [a, b] : es) {
                     if (sd_on)
@@ -1614,10 +1610,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 tf_frame(
                     "1_restoring",
                     fmt::format(
-                        "restoring (C), a derived pass on {} triangles and {} edges (s, x) "
-                        "breaking (C): {} centroid splits, {} edge midpoint splits",
+                        "restoring (C), a derived pass on {} triangles breaking (C): {} "
+                        "centroid splits, {} edge midpoint splits",
                         br.tris.size(),
-                        br.edges.size(),
                         br.tris.size(),
                         es.size()),
                     {});
@@ -1824,8 +1819,1103 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_CLAIM_FIRST");
         return e != nullptr && std::string(e) == "1";
     }();
+    // EXPERIMENTAL 12-13 (env WMTK_GROW_REMESH=1; the loop Uday agreed 12-13), a round of R0, R1,
+    // the exit check, R2 and R3. R0: queue1 = the front, queue2 empty. R1: queue1 drained as the
+    // claim-first order drains it (above), a vertex past the level set (f_k > delta_k + tol_k)
+    // skipped. Exit: R1 claimed nothing and cut nothing and queue2 is empty, so the mesh is the
+    // previous round's R3 output, unchanged since. R2: each vertex of queue2 once, as claim-first
+    // takes it from queue2 (re-checked; restoring (C) if it still breaks; the take), its pushes
+    // dropped (R0 refills queue1 next round). R3: remeshing of the whole mesh at the old loop's
+    // target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length collapses
+    // (R3b), swaps (R3c) and one smoothing pass (R3d), below. Every R3 operation keeps (C) at the
+    // front vertices it touches (brk_c, below); the round logs how many front vertices break (C)
+    // with a simplex not smaller than l_k after R3. WMTK_GROW_SPLIT_FIRST=1
+    // runs R3a first in the round instead, before R0 reads the front, so queue1 holds the front
+    // as the splits leave it (read before them, a front vertex a split makes would wait for a
+    // take next to it to queue it). One entry only: R3 changes O's simplices through the
+    // engine's operations, which carry the labels (membership in O) but not the band maps.
+    const auto env_on = [](const char* name) {
+        const char* e = std::getenv(name);
+        return e != nullptr && std::string(e) == "1";
+    };
+    const bool remesh = env_on("WMTK_GROW_REMESH");
+    const bool split_first = remesh && env_on("WMTK_GROW_SPLIT_FIRST");
+    // WMTK_GROW_REMESH_LOCAL=1 (Uday 12-13, an option, off by default): from round 2 on, R3a,
+    // R3b and R3c act only on the edges with an end in the round's region (r3_region, below);
+    // round 1 remeshes the whole mesh. MEASURED (runs_12-13/remesh3_local against remesh3, the
+    // 16 scene runs): the same status, rounds and claims in every run; R3's time 1.03 -> 0.52 s
+    // at delta 1.0, 2.99 -> 1.63 s at delta 1.5; the worst AMIPS up to 43 where it was 11
+    // (delta 1.0), edges up to 1.9 l s left outside the region where R3a first left 1.33.
+    const bool remesh_local = remesh && env_on("WMTK_GROW_REMESH_LOCAL");
+    if (remesh && nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
+    // old loop reads it (t_ops_loop(), amips_q()).
+    const auto amips_q = [&](const std::array<size_t, 3>& vs) {
+        const std::array<double, 6> T = {
+            {P(vs[0]).x(), P(vs[0]).y(), P(vs[1]).x(), P(vs[1]).y(), P(vs[2]).x(), P(vs[2]).y()}};
+        const double q = wmtk::AMIPS2D_energy(T);
+        if (std::isinf(q) || std::isnan(q) || q < 2 - 1e-3) return MAX_ENERGY;
+        return q;
+    };
+    // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
+    const auto sizing = [&](const size_t a, const size_t b) {
+        return 0.5 *
+               (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
+    };
+    const double fdelta = deltas[0], ftol = tols[0]; // the one entry's
+    const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= ftol; };
+    // R3's substructures: the edges of the tracked curves, and O's edges in at most one triangle
+    // of O (its boundary, the domain wall included, and its one-dimensional parts).
+    const auto curve_e = [&](const size_t a, const size_t b) {
+        return feature_dim[size_t(feature_e(a, b))] == 1;
+    };
+    const auto o_edge_e = [&](const size_t a, const size_t b) {
+        if (!inO_e(a, b)) return false;
+        size_t n = 0;
+        for (const size_t f : get_incident_fids_for_edge(a, b)) n += inO_f(f);
+        return n <= 1;
+    };
+    // The engine's substructure link condition (TriMesh::substructure_link_condition(), after
+    // Vivodtzev et al.) with the substructure given by in_sub(x, y) on edges. The engine's own
+    // reads its tracked edges (edge_is_on_surface(): outside t_ops_loop() the stored tracking of
+    // the input partition), which are neither the tracked curves (the domain wall, an edge with
+    // one triangle, is a curve here and is untracked there) nor O. For the collapse of (u, v):
+    // refused if the edge is in the substructure less than both ends are (order: 0 on no edge of
+    // it, 1 on two, 2 otherwise); else it needs Lk(u) ∩ Lk(v) = Lk(u, v) in the mesh coned at a
+    // dummy vertex w over the substructure, and Lk(u) ∩ Lk(v) empty in the substructure.
+    const auto sub_link_ok = [&](const size_t u, const size_t v, const auto& in_sub) {
+        const auto sub_of = [&](const size_t x) {
+            std::vector<size_t> n;
+            for (const size_t y : link(x)) {
+                if (in_sub(x, y)) n.push_back(y);
+            }
+            return n; // sorted, as link() is
+        };
+        const auto order = [](const size_t n) { return n == 0 ? 0 : n == 2 ? 1 : 2; };
+        const std::vector<size_t> nu = sub_of(u), nv = sub_of(v);
+        const int eo = in_sub(u, v) ? 1 : 0;
+        if (eo < order(nu.size()) && eo < order(nv.size())) return false;
+        // The substructure's links, also the coned mesh's edges (w, x).
+        for (const size_t x : nu) {
+            if (std::binary_search(nv.begin(), nv.end(), x)) return false;
+        }
+        // The mesh's link edges.
+        const auto opposite = [&](const size_t f, const size_t x) {
+            std::array<size_t, 2> e{{0, 0}};
+            int j = 0;
+            for (const size_t y : oriented_tri_vids(f)) {
+                if (y != x) e[size_t(j++)] = y;
+            }
+            return ekey(e[0], e[1]);
+        };
+        std::set<std::array<size_t, 2>> lk_u;
+        for (const size_t f : get_one_ring_fids_for_vertex(u)) lk_u.insert(opposite(f, u));
+        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+            if (lk_u.count(opposite(f, v))) return false;
+        }
+        // The link vertices: w is in both links iff both ends are on the substructure, and in
+        // Lk(u, v) iff the edge is in it.
+        if (!nu.empty() && !nv.empty() && eo == 0) return false;
+        const std::vector<size_t> lu = link(u), lv = link(v);
+        std::vector<size_t> common, lk_e;
+        std::set_intersection(
+            lu.begin(),
+            lu.end(),
+            lv.begin(),
+            lv.end(),
+            std::back_inserter(common));
+        for (const size_t f : get_incident_fids_for_edge(u, v)) {
+            for (const size_t x : oriented_tri_vids(f)) {
+                if (x != u && x != v) lk_e.push_back(x);
+            }
+        }
+        std::sort(lk_e.begin(), lk_e.end());
+        return common == lk_e;
+    };
+    // Membership in O by the labels alone (R3 changes simplices; the band maps are read again
+    // after it, assign_bands()): a vertex of O whose star holds a simplex off O, as on_front().
+    const auto front_lbl = [&](const size_t v) {
+        if (!inO_v(v)) return false;
+        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+            if (!inO_f(f)) return true;
+        }
+        for (const size_t u : link(v)) {
+            if (!inO_e(v, u)) return true;
+        }
+        return false;
+    };
+    // A simplex made of two (a collapse's merged vertex or edge) is in I if either was, else in O
+    // if either was: the collapse's image of I and of O, each a complex again.
+    const auto merge_label = [](const int x, const int y) {
+        return x == 1 || y == 1 ? 1 : x != 0 || y != 0 ? 2 : 0;
+    };
+    struct RemeshStats
+    {
+        size_t splits = 0, collapses = 0, passes = 0, short_left = 0, swaps = 0;
+        // R3b's refusals in its last pass (the edges still shorter than 4/5 l s, and why), per
+        // direction tried, by the first guard that refuses: tracked features (a tracked point; a
+        // curve vertex off its curve; the curves' link condition), O (a vertex of O on no edge of
+        // O; a vertex of O's boundary or one-dimensional part off them; their link condition),
+        // the level set (b newly on the front off the level set; Rule V), geometry (a triangle
+        // flat or inverted; the worst AMIPS rising), and the engine's collapse itself.
+        size_t c_point = 0, c_off_curve = 0, c_curve_link = 0, c_o_alone = 0, c_off_o = 0,
+               c_o_link = 0, c_join = 0, c_rule_v = 0, c_flat = 0, c_amips = 0, c_engine = 0;
+        // R3c's refusals: an edge of a tracked curve; of O's boundary or one-dimensional part;
+        // two triangles of different tracked features; of different labels; the new edge already
+        // an edge; a new triangle flat or inverted; the worst AMIPS not dropping; the engine.
+        size_t s_curve = 0, s_o = 0, s_feature = 0, s_label = 0, s_exists = 0, s_flat = 0,
+               s_amips = 0, s_engine = 0;
+        size_t c_after = 0; // front vertices breaking (C) with diameter >= l_k after R3
+        // The tracked features and O's boundary held (R3b, last pass): a wall vertex whose two
+        // wall edges are not exactly collinear; a vertex of O's boundary or one-dimensional part
+        // with other than two of their edges; with two not exactly collinear and not both on O's
+        // boundary; on O's boundary with the new front edge off the tolerance band. (C) kept:
+        // operations refused because a front vertex whose star they changed broke (C) after them
+        // and not before: R3a split attempts (the engine's pass tries a refused split again where
+        // the mesh changed since), R3b collapses (last pass; c_C_all over every pass), R3c swaps.
+        // c_stale: vertices whose (C) state as R3 kept it (brk_c) disagrees with a fresh reading
+        // after R3 (must be 0).
+        size_t c_bend = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_C = 0, c_C_all = 0, s_C = 0,
+               a_C = 0, c_stale = 0;
+        // Tracked curve edges, the wall left out, after R3: all of them, and those the held
+        // collapse's after-check does not test (no stored tracking, an end off the stored surface,
+        // or no tube), per curve.
+        size_t env_edges = 0;
+        std::map<int, size_t> env_untested;
+        // Seconds: R3a, R3b and R3c alone (the (C) readings, the orientation check and the
+        // counts after them left out), R3a included where WMTK_GROW_SPLIT_FIRST runs it first;
+        // that R3a with its (C) readings.
+        double t_passes = 0, t_split_first = 0;
+        // R3d, the smoothing pass: vertices moved, of them on the front, on a tracked curve, a
+        // tracked point; frozen (the domain wall, tracked points, front vertices on a curve,
+        // front vertices off the level set by more than tol); refused by the side rule and by
+        // (C); slide positions refused by the front edges' band (change G'), the sliding
+        // vertices it left in place, the sliding vertices with a front edge outside the band
+        // where the pass starts and those of them it left in place; the engine's counts
+        // (smooth_vertex_2d()); front vertices off the level set by more than tol before and after;
+        // seconds.
+        size_t d_moved = 0, d_moved_front = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0,
+               d_point = 0, d_front_curve = 0, d_front_off = 0, d_side = 0, d_C = 0, d_band = 0,
+               d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
+               d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
+        double t_smooth = 0;
+        void take_refusals(const RemeshStats& o)
+        {
+            c_point = o.c_point;
+            c_bend = o.c_bend;
+            c_o_branch = o.c_o_branch;
+            c_o_bend = o.c_o_bend;
+            c_band = o.c_band;
+            c_C = o.c_C;
+            c_off_curve = o.c_off_curve;
+            c_curve_link = o.c_curve_link;
+            c_o_alone = o.c_o_alone;
+            c_off_o = o.c_off_o;
+            c_o_link = o.c_o_link;
+            c_join = o.c_join;
+            c_rule_v = o.c_rule_v;
+            c_flat = o.c_flat;
+            c_amips = o.c_amips;
+            c_engine = o.c_engine;
+        }
+    };
+    // (C) kept by every R3 operation (Uday 12-13): a front vertex whose star a split, a collapse
+    // or a swap changes may break (C) with diameter >= l_k after it only if it did before (a
+    // vertex the operation makes did not). Read by the take's own test (TAKE_CHECK, the
+    // self-contact clause included) on the mesh as the operation left it, in the engine's
+    // after-check (m_t_ops_grow_check, from invariants()), which rolls a refusal back. brk_c holds
+    // each vertex's state as R3 has left it so far: an operation changes the closed stars of the
+    // vertices of the triangles it made alone (labels included: a collapse merges b's and its
+    // edges', the vertices of Lk(a, b) keep theirs), so only those are read again; the end of R3
+    // checks every vertex against it. Why: R3 broke (C) where R2 had just restored it, a fixed
+    // cycle (runs_12-13/remesh, scene_d0.6_r3, rounds 4-10: R2 restores one vertex, R3b
+    // collapses the pieces, the same O every round).
+    std::vector<char> brk_c;
+    std::function<void()> r3_fixup; // the operation's label writes, before (C) is read
+    size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
+    const auto breaks_c = [&](const size_t v) {
+        TakeStats none;
+        std::vector<size_t> none_vs;
+        return on_front(v) && take(v, none, TAKE_CHECK, none_vs);
+    };
+    const auto r3_begin = [&]() {
+        assign_bands();
+        brk_c.assign(vert_capacity(), 0);
+        for (const Tuple& t : get_vertices()) brk_c[t.vid(*this)] = breaks_c(t.vid(*this)) ? 1 : 0;
+        // The band maps after the operation, written on the triangles it made alone. R3 takes
+        // one entry (nb == 1, checked at the start), so a simplex of O is in band 0 wherever it
+        // lies; an operation changes the labels or the existence of the simplices of the
+        // triangles it made alone (above), so after it every simplex of O has an entry: from
+        // r3_begin()'s assign_bands(), or from the operation that made it or put it in O. A
+        // refused operation's entries stay for the simplices its rollback removes; no one reads
+        // them (band_v(), band_e() and band_f() read the labels first, and a simplex of O made
+        // again with the same vertices is in band 0 again). So every read between r3_begin()
+        // and r3_end() gives what assign_bands() would: (C) here, and R3d's roles, which read
+        // on_front() between operations. MEASURED (runs_12-13/remesh4, 16 scene runs, and
+        // remesh4_64, the 64 cases in both placements: out_grow_mesh_end.vtu byte for byte the
+        // same in all 144): with assign_bands() over the whole mesh here, each attempted
+        // operation read every simplex; R3 summed over remesh4_64's 128 runs 3284 -> 206 s,
+        // c_shape 548 -> 24 s (R3d, each move of which comes here, 457 -> 0.8 s), disks 366 ->
+        // 25 s, the scene at delta 1.0 0.65 -> 0.27 s.
+        m_t_ops_grow_check = [&](const std::vector<Tuple>& tris) {
+            if (r3_fixup) r3_fixup();
+            for (const Tuple& t : tris) {
+                const auto t3 = oriented_tri_vids(t);
+                for (size_t j = 0; j < 3; ++j) {
+                    if (inO_v(t3[j])) set_vband(t3[j], 0);
+                    if (inO_e(t3[j], t3[(j + 1) % 3])) eband[ekey(t3[j], t3[(j + 1) % 3])] = 0;
+                }
+                if (inO_f(t.fid(*this))) fband[fkey(t.fid(*this))] = 0;
+            }
+            std::set<size_t> vs;
+            for (const Tuple& t : tris) {
+                for (const size_t v : oriented_tri_vids(t)) vs.insert(v);
+            }
+            std::vector<std::pair<size_t, char>> now;
+            for (const size_t v : vs) {
+                const char b = breaks_c(v) ? 1 : 0;
+                if (b && (v >= brk_c.size() || !brk_c[v])) {
+                    ++*r3_c_refused;
+                    return false;
+                }
+                now.push_back({v, b});
+            }
+            for (const auto& [v, b] : now) {
+                if (v >= brk_c.size()) brk_c.resize(v + 1, 0);
+                brk_c[v] = b;
+            }
+            return true;
+        };
+    };
+    // The end of R3: the hook off; the band maps from the labels (the hook's entries for the
+    // simplices a refused operation's rollback removed go); brk_c against a fresh reading at
+    // every vertex.
+    const auto r3_end = [&](RemeshStats& rs) {
+        m_t_ops_grow_check = nullptr;
+        assign_bands();
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            rs.c_stale += (breaks_c(v) ? 1 : 0) != (v < brk_c.size() ? brk_c[v] : 0);
+        }
+    };
+    // The region of WMTK_GROW_REMESH_LOCAL: the closed star of the vertices the round's takes,
+    // metric cuts and restores made or whose star they changed (a triangle, an edge or the
+    // vertex made, removed or relabelled; a take only relabels), read against r3_snap(), taken
+    // when R1 starts; with the vertices R3a makes in it. Under WMTK_GROW_SPLIT_FIRST the round's
+    // R3a runs before its takes, and acts on the previous round's region. r3_local off: the
+    // whole mesh.
+    struct MeshSnap
+    {
+        std::vector<std::array<size_t, 4>> f; // sorted vertices and label + 1; all 0 if removed
+        std::map<size_t, int> v; // vertex labels
+        std::map<std::array<size_t, 2>, int> e; // edge labels
+    };
+    bool r3_local = false;
+    std::vector<char> r3_region;
+    const auto in_region = [&](const size_t v) { return v < r3_region.size() && r3_region[v]; };
+    const auto r3_edge_on = [&](const size_t a, const size_t b) {
+        return !r3_local || in_region(a) || in_region(b);
+    };
+    const auto r3_snap = [&]() {
+        MeshSnap m;
+        for (const Tuple& t : get_faces()) {
+            const size_t fid = t.fid(*this);
+            std::array<size_t, 3> vs = oriented_tri_vids(fid);
+            std::sort(vs.begin(), vs.end());
+            if (fid >= m.f.size()) m.f.resize(fid + 1, {{0, 0, 0, 0}});
+            m.f[fid] = {{vs[0], vs[1], vs[2], size_t(m_face_extra[fid].label + 1)}};
+        }
+        for (const Tuple& t : get_vertices())
+            m.v[t.vid(*this)] = m_vertex_extra[t.vid(*this)].label;
+        for (const auto& [a, b] : all_edges())
+            m.e[{{std::min(a, b), std::max(a, b)}}] = m_edge_extra[eid_of(a, b)].label;
+        return m;
+    };
+    // Sets r3_region from the snapshot; returns how many vertices changed.
+    const auto set_region = [&](const MeshSnap& s0) {
+        const MeshSnap s1 = r3_snap();
+        std::vector<char> changed(vert_capacity(), 0);
+        const auto mark = [&](const size_t v) {
+            if (s1.v.count(v)) changed[v] = 1;
+        };
+        for (const auto& [v, l] : s1.v) {
+            const auto it = s0.v.find(v);
+            if (it == s0.v.end() || it->second != l) mark(v);
+        }
+        const std::array<size_t, 4> none{{0, 0, 0, 0}};
+        for (size_t fid = 0; fid < std::max(s0.f.size(), s1.f.size()); ++fid) {
+            const auto& f0 = fid < s0.f.size() ? s0.f[fid] : none;
+            const auto& f1 = fid < s1.f.size() ? s1.f[fid] : none;
+            if (f0 == f1) continue;
+            for (const auto& g : {f0, f1}) {
+                if (g == none) continue;
+                for (int j = 0; j < 3; ++j) mark(g[size_t(j)]);
+            }
+        }
+        for (const auto& [e, l] : s1.e) {
+            const auto it = s0.e.find(e);
+            if (it != s0.e.end() && it->second == l) continue;
+            mark(e[0]);
+            mark(e[1]);
+        }
+        r3_region = changed;
+        size_t n = 0;
+        for (size_t v = 0; v < changed.size(); ++v) {
+            if (!changed[v]) continue;
+            ++n;
+            for (const size_t y : link(v)) r3_region[y] = 1;
+        }
+        return n;
+    };
+    // R3a, length splits, the old loop's (t_ops_loop(), _2_length_split): the engine's pass
+    // (split_all_edges()), longest first until no edge has length >= 4/3 l s (split_edge_is_due()),
+    // at the exact midpoint (EdgeSplitMode::Midpoint: the split hooks carry labels and tags, see
+    // the top). Returns the splits.
+    // In the region (r3_local), the same pass edge by edge: longest first, a split's new
+    // triangles' edges queued again, the vertex it makes joined to the region, until a sweep
+    // splits none.
+    const auto r3a_split = [&](RemeshStats& rs) {
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        r3_c_refused = &rs.a_C;
+        const size_t before = get_vertices().size();
+        if (!r3_local) {
+            split_all_edges();
+            return get_vertices().size() - before;
+        }
+        using Item = std::pair<double, std::array<size_t, 2>>;
+        const auto due = [&](const size_t a, const size_t b) {
+            return try_tuple_from_edge({{a, b}}).has_value() && r3_edge_on(a, b) &&
+                   split_edge_is_due(edge_tuple(a, b));
+        };
+        for (bool any = true; any;) {
+            any = false;
+            std::priority_queue<Item> q;
+            for (const auto& [a, b] : all_edges()) {
+                if (due(a, b)) q.push({(P(a) - P(b)).squaredNorm(), {{a, b}}});
+            }
+            while (!q.empty()) {
+                const auto [l2, ab] = q.top();
+                q.pop();
+                const size_t a = ab[0], b = ab[1];
+                if (!due(a, b) || (P(a) - P(b)).squaredNorm() != l2) continue;
+                const std::vector<size_t> la = link(a);
+                std::vector<Tuple> made;
+                if (!split_edge(edge_tuple(a, b), made)) continue;
+                any = true;
+                for (const size_t m : link(a)) {
+                    if (std::binary_search(la.begin(), la.end(), m)) continue;
+                    if (m >= r3_region.size()) r3_region.resize(m + 1, 0);
+                    r3_region[m] = 1;
+                }
+                for (const Tuple& t : made) {
+                    const auto vs = oriented_tri_vids(t);
+                    for (int j = 0; j < 3; ++j) {
+                        const size_t x = vs[size_t(j)], y = vs[size_t((j + 1) % 3)];
+                        if (due(x, y)) q.push({(P(x) - P(y)).squaredNorm(), {{x, y}}});
+                    }
+                }
+            }
+        }
+        return get_vertices().size() - before;
+    };
+    // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
+    // The collapse runs through the engine's collapse_edge() with the old loop's hooks
+    // (m_t_ops: the engine's bookkeeping of the stored state, none of its rules; invariants()
+    // refuses an inverted triangle, exactly). Face labels and tags keep their slots; the edge
+    // labels (EdgeExtra2d, with on_curve, which edge_own_tags_held() reads) and the vertex labels
+    // the hooks do not carry or rewrite from the faces (collapse_after_vertex()) are written in
+    // its after-check (r3_fixup) from merge_label(), read before it, and (C) is read after them.
+    const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // 1. Tracked features held (Uday 12-13: "that region cannot shrink, it has to be held"):
+        // a tracked point is never removed; a vertex of a curve only by a collapse onto its
+        // neighbour on that curve; the link condition with the curves as the substructure. Each
+        // curve held to its envelope, the old loop's (TOpsLoop2d.cpp, _4_length_collapse): the
+        // engine's after-check under m_t_ops_hold holds every tracked edge the collapse leaves
+        // at b inside the tubes of the boundaries it lies on (collapse_edge_after(); the per-tag
+        // tubes of build_boundary_envelopes() at load, eps = envelope_size_rel x the bbox
+        // diagonal). The domain wall is in no tube: a vertex of it only where its two wall edges
+        // are exactly collinear (orient2d 0 at the exact positions: is_inverted() both ways
+        // round), the wall being straight. MEASURED (runs_12-13/remesh, a curve vertex
+        // collapsing along its curve at any angle): the forbidden region R3, a closed curve with
+        // no point, lost 4.8% to 61% of its area, and O grew over part of where it had been; with
+        // every curve held exactly (runs_12-13/remesh2) the curve vertices that could not go
+        // left worse triangles.
+        const int fa = feature_v(a);
+        if (feature_dim[size_t(fa)] == 0) {
+            ++rs.c_point;
+            return false;
+        }
+        if (feature_dim[size_t(fa)] == 1) {
+            if (feature_e(a, b) != fa) {
+                ++rs.c_off_curve;
+                return false;
+            }
+            size_t c = a; // the other end of a's other edge of its curve
+            for (const size_t y : link(a)) {
+                if (y != b && feature_e(a, y) == fa) c = y;
+            }
+            if (get_incident_fids_for_edge(a, b).size() == 1 &&
+                (c == a || !is_inverted(std::array<size_t, 3>{{c, a, b}}) ||
+                 !is_inverted(std::array<size_t, 3>{{b, a, c}}))) {
+                ++rs.c_bend;
+                return false;
+            }
+        }
+        if (!sub_link_ok(a, b, curve_e)) {
+            ++rs.c_curve_link;
+            return false;
+        }
+        // 2. O: a vertex of O's boundary or one-dimensional part collapses only along them, and
+        // a vertex of O on no edge of O (O's zero-dimensional part) has nothing to collapse
+        // along; the link condition with them as the substructure. With the curves' rules these
+        // keep O, and I (a union of tracked features), as complexes of the same topology. Held
+        // (Uday 12-13): a vertex of them is removed only if it has two of their edges, exactly
+        // collinear (a length split's midpoint is, and can go again), or, on O's boundary (edges
+        // in one triangle of O), if the new front edge (b, c) stays in the trace's tolerance
+        // band, its envelope: delta - tol <= f <= delta + tol on all of it (min_distance() and
+        // max_distance(), f as the contract reads it, 0 where it meets I). A front vertex facing
+        // forbidden space alone lies below delta - tol and stays. MEASURED (runs_12-13/remesh3,
+        // the upper bound read at b and c only): where the front is concave seen from O, (b, c)
+        // bowed outward, a later R3a split put its midpoint on the front at up to 1.429 delta
+        // (scene_d0.2_sf; 10 front vertices facing allowed space above 1.01 delta in 7 of the 16
+        // scene runs, none in remesh2), and no take removes it; with the bound on all of (b, c),
+        // none above 1.0096 delta in the 16, with the same status, rounds, claims and worst
+        // AMIPS in each. Why the band at all: a two-round cycle
+        // (runs_12-13/remesh, scene_d0.8_r3's front vertex at 0.939 delta and scene_d1.2_r3's at
+        // 0.965 delta: in the frames after the even rounds, gone after the odd ones; inferred,
+        // not traced: R3a splits a long front edge inside the level set, the next take cuts the
+        // outward edge at delta, R3b collapses the cut vertex along O's boundary onto a front
+        // neighbour, and the front edge is long again).
+        if (inO_v(a)) {
+            bool on_edge = false;
+            std::vector<size_t> sub; // a's neighbours along O's boundary and one-dimensional part
+            for (const size_t y : link(a)) {
+                if (!inO_e(a, y)) continue;
+                on_edge = true;
+                if (o_edge_e(a, y)) sub.push_back(y);
+            }
+            if (!on_edge) {
+                ++rs.c_o_alone;
+                return false;
+            }
+            if (!sub.empty() && !o_edge_e(a, b)) {
+                ++rs.c_off_o;
+                return false;
+            }
+            if (!sub.empty() && sub.size() != 2) {
+                ++rs.c_o_branch;
+                return false;
+            }
+            if (sub.size() == 2) {
+                const size_t c = sub[0] == b ? sub[1] : sub[0];
+                if (!is_inverted(std::array<size_t, 3>{{c, a, b}}) ||
+                    !is_inverted(std::array<size_t, 3>{{b, a, c}})) {
+                    const auto o_faces = [&](const size_t x, const size_t y) {
+                        size_t n = 0;
+                        for (const size_t f : get_incident_fids_for_edge(x, y)) n += inO_f(f);
+                        return n;
+                    };
+                    if (o_faces(a, b) != 1 || o_faces(a, c) != 1) {
+                        ++rs.c_o_bend;
+                        return false;
+                    }
+                    if (!(bx->min_distance({{P(b), P(c)}}) >= fdelta - ftol &&
+                          bx->max_distance({{P(b), P(c)}}) <= fdelta + ftol)) {
+                        ++rs.c_band;
+                        return false;
+                    }
+                }
+            }
+        }
+        if (!sub_link_ok(a, b, o_edge_e)) {
+            ++rs.c_o_link;
+            return false;
+        }
+        // 3. The level set, the old loop's two rules (t_ops_loop(), _4_length_collapse) read on
+        // O's labels and on_front()'s front: a collapse that puts b on the front needs b on the
+        // level set; with b off it, no front vertex nearer the level set than b (on it, or less
+        // far off it) leaves the front for b (Rule V): a, or a vertex c of Lk(a, b) whose star
+        // loses its last simplex off O. The front after the collapse is read from the labels
+        // merge_label() gives.
+        const std::vector<size_t> la = link(a), lb = link(b);
+        const auto in_link = [](const std::vector<size_t>& L, const size_t y) {
+            return std::binary_search(L.begin(), L.end(), y);
+        };
+        const auto at_ab = [&](const size_t f) {
+            const auto vs = oriented_tri_vids(f);
+            return std::find(vs.begin(), vs.end(), a) != vs.end() &&
+                   std::find(vs.begin(), vs.end(), b) != vs.end();
+        };
+        std::vector<size_t> opp; // Lk(a, b)
+        for (const size_t f : get_incident_fids_for_edge(a, b)) {
+            for (const size_t u : oriented_tri_vids(f)) {
+                if (u != a && u != b) opp.push_back(u);
+            }
+        }
+        bool b_front_after = false;
+        if (inO_v(a) || inO_v(b)) {
+            std::set<size_t> fs;
+            for (const size_t f : get_one_ring_fids_for_vertex(a)) fs.insert(f);
+            for (const size_t f : get_one_ring_fids_for_vertex(b)) fs.insert(f);
+            for (const size_t f : fs) b_front_after = b_front_after || (!at_ab(f) && !inO_f(f));
+            std::set<size_t> ys(la.begin(), la.end());
+            ys.insert(lb.begin(), lb.end());
+            for (const size_t y : ys) {
+                if (y == a || y == b) continue;
+                const bool in = (in_link(la, y) && inO_e(a, y)) || (in_link(lb, y) && inO_e(b, y));
+                b_front_after = b_front_after || !in;
+            }
+        }
+        if (b_front_after && !front_lbl(b) && !on_level_set(b)) {
+            ++rs.c_join;
+            return false;
+        }
+        if (!on_level_set(b)) {
+            const auto front_after_c = [&](const size_t c) {
+                if (!inO_v(c)) return false;
+                for (const size_t f : get_one_ring_fids_for_vertex(c)) {
+                    if (!at_ab(f) && !inO_f(f)) return true;
+                }
+                for (const size_t y : link(c)) {
+                    if (y != a && y != b && !inO_e(c, y)) return true;
+                }
+                return !(inO_e(a, c) || inO_e(b, c));
+            };
+            const double gap_b = std::abs(dist(b) - fdelta);
+            const auto nearer = [&](const size_t v) {
+                return on_level_set(v) || std::abs(dist(v) - fdelta) < gap_b;
+            };
+            bool sinks = front_lbl(a) && nearer(a);
+            for (const size_t c : opp) {
+                sinks = sinks || (front_lbl(c) && nearer(c) && !front_after_c(c));
+            }
+            if (sinks) {
+                ++rs.c_rule_v;
+                return false;
+            }
+        }
+        // 4. Geometry, the old loop's: no triangle the collapse makes inverted or flat (exact
+        // orientation, is_inverted(); and in doubles, amips_q()), and their worst AMIPS no
+        // higher than the worst of the triangles at a it replaces or removes.
+        double worst_before = 0., worst_after = 0.;
+        bool flat = false;
+        for (const size_t f : get_one_ring_fids_for_vertex(a)) {
+            const auto vs = oriented_tri_vids(f);
+            worst_before = std::max(worst_before, amips_q(vs));
+            if (at_ab(f)) continue;
+            std::array<size_t, 3> ws = vs;
+            for (size_t& w : ws) {
+                if (w == a) w = b;
+            }
+            flat = flat || is_inverted(ws);
+            worst_after = std::max(worst_after, amips_q(ws));
+        }
+        if (flat || worst_after >= MAX_ENERGY) {
+            ++rs.c_flat;
+            return false;
+        }
+        if (worst_after > worst_before) {
+            ++rs.c_amips;
+            return false;
+        }
+        // The labels after the collapse: b's, and the edges (b, y), merged; the vertices of
+        // Lk(a, b) keep theirs.
+        std::map<size_t, EdgeExtra2d> ex;
+        for (const size_t y : la) {
+            if (y != b) ex[y] = m_edge_extra[eid_of(a, y)];
+        }
+        for (const size_t y : lb) {
+            if (y == a) continue;
+            const EdgeExtra2d& e = m_edge_extra[eid_of(b, y)];
+            const auto it = ex.find(y);
+            if (it == ex.end()) {
+                ex[y] = e;
+            } else {
+                it->second.label = merge_label(it->second.label, e.label);
+                it->second.on_curve = it->second.on_curve || e.on_curve;
+            }
+        }
+        const int label_b = merge_label(m_vertex_extra[a].label, m_vertex_extra[b].label);
+        std::vector<std::pair<size_t, int>> label_opp;
+        for (const size_t c : opp) label_opp.push_back({c, m_vertex_extra[c].label});
+        Tuple e = edge_tuple(a, b);
+        if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's vertex
+        r3_fixup = [&]() {
+            m_vertex_extra[b].label = label_b;
+            for (const auto& [c, l] : label_opp) m_vertex_extra[c].label = l;
+            for (const auto& [y, x] : ex) m_edge_extra[eid_of(b, y)] = x;
+        };
+        r3_c_refused = &rs.c_C;
+        const size_t c_C0 = rs.c_C;
+        const bool t_ops_was = m_t_ops;
+        m_t_ops = true;
+        m_t_ops_hold.local() = 1;
+        std::vector<Tuple> made;
+        const bool done = collapse_edge(e, made);
+        m_t_ops_hold.local() = 0;
+        m_t_ops = t_ops_was;
+        r3_fixup = nullptr;
+        if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        return done;
+    };
+    // R3b, length collapses, the old loop's gate and order (t_ops_loop(), _4_length_collapse):
+    // the edges shorter than 4/5 l s (collapsing_l2), shortest first, each tried a -> b, then
+    // b -> a; passes until a pass collapses none (each collapse removes a vertex, so it ends).
+    const auto r3b_collapse = [&](RemeshStats& rs) {
+        while (true) {
+            RemeshStats pass;
+            std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
+            for (const auto& [a, b] : all_edges()) {
+                if (!r3_edge_on(a, b)) continue;
+                const double sr = sizing(a, b), l2 = (P(a) - P(b)).squaredNorm();
+                if (l2 < m_params.collapsing_l2 * sr * sr) short_edges.push_back({l2, {{a, b}}});
+            }
+            std::sort(short_edges.begin(), short_edges.end());
+            size_t done = 0;
+            for (const auto& [l2, ab] : short_edges) {
+                for (int dir = 0; dir < 2; ++dir) {
+                    const size_t a = ab[size_t(dir)], b = ab[size_t(1 - dir)];
+                    if (!tuple_from_vertex(a).is_valid(*this) ||
+                        !tuple_from_vertex(b).is_valid(*this) ||
+                        !try_tuple_from_edge({{a, b}}).has_value())
+                        break;
+                    if (try_collapse(a, b, pass)) {
+                        ++done;
+                        break;
+                    }
+                }
+            }
+            ++rs.passes;
+            rs.collapses += done;
+            rs.c_C_all += pass.c_C;
+            if (done == 0) {
+                rs.take_refusals(pass);
+                rs.short_left = short_edges.size();
+                return;
+            }
+        }
+    };
+    // R3c's swap of edge (a, b), if every guard passes: never an edge of a tracked curve (the
+    // domain wall included), of O's boundary or of a one-dimensional part of O; both triangles in
+    // one tracked feature and with one label (so one membership in O, and the new triangles,
+    // which take the old ones' slots, keep I); no new triangle inverted or flat; the worst AMIPS
+    // of the two strictly lower. Through the engine's swap_edge() (the base's swap hooks, under
+    // TriWild's rules: its AMIPS rule, no energy rule); edge labels written in its after-check,
+    // as above.
+    const auto try_swap = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        if (curve_e(a, b)) {
+            ++rs.s_curve;
+            return false;
+        }
+        const Tuple t = edge_tuple(a, b);
+        const auto opps = t.switch_faces(*this);
+        if (opps.size() != 1) return false;
+        if (o_edge_e(a, b)) {
+            ++rs.s_o;
+            return false;
+        }
+        const size_t g1 = t.fid(*this), g2 = opps[0].fid(*this);
+        if (feature_f(g1) != feature_f(g2)) {
+            ++rs.s_feature;
+            return false;
+        }
+        if (m_face_extra[g1].label != m_face_extra[g2].label) {
+            ++rs.s_label;
+            return false;
+        }
+        // The engine's swap (TriMesh::swap_edge()): face g1 swaps v2 for v3, g2 swaps v1 for v4.
+        const size_t v1 = t.vid(*this), v2 = t.switch_vertex(*this).vid(*this);
+        const size_t v3 = opps[0].switch_edge(*this).switch_vertex(*this).vid(*this);
+        const size_t v4 = t.switch_edge(*this).switch_vertex(*this).vid(*this);
+        const std::vector<size_t> l3 = link(v3);
+        if (std::binary_search(l3.begin(), l3.end(), v4)) {
+            ++rs.s_exists;
+            return false;
+        }
+        std::array<size_t, 3> n1 = oriented_tri_vids(g1), n2 = oriented_tri_vids(g2);
+        const double worst_before = std::max(amips_q(n1), amips_q(n2));
+        for (size_t& w : n1) {
+            if (w == v2) w = v3;
+        }
+        for (size_t& w : n2) {
+            if (w == v1) w = v4;
+        }
+        const double worst_after = std::max(amips_q(n1), amips_q(n2));
+        if (is_inverted(n1) || is_inverted(n2) || worst_after >= MAX_ENERGY) {
+            ++rs.s_flat;
+            return false;
+        }
+        if (!(worst_after < worst_before)) {
+            ++rs.s_amips;
+            return false;
+        }
+        std::vector<std::pair<std::array<size_t, 2>, EdgeExtra2d>> rim;
+        for (const auto& [x, y] :
+             std::array<std::array<size_t, 2>, 4>{{{{v1, v3}}, {{v2, v3}}, {{v1, v4}}, {{v2, v4}}}})
+            rim.push_back({{{x, y}}, m_edge_extra[eid_of(x, y)]});
+        EdgeExtra2d made_e;
+        made_e.label = m_face_extra[g1].label;
+        // The engine's AMIPS rule reads the stored quality, which the loop does not keep.
+        m_face_attribute[g1].m_quality = get_quality(g1);
+        m_face_attribute[g2].m_quality = get_quality(g2);
+        r3_fixup = [&]() {
+            for (const auto& [xy, x] : rim) m_edge_extra[eid_of(xy[0], xy[1])] = x;
+            m_edge_extra[eid_of(v3, v4)] = made_e;
+        };
+        r3_c_refused = &rs.s_C;
+        const size_t s_C0 = rs.s_C;
+        const OpRules saved_rules = m_op_rules;
+        m_op_rules = OpRules::TriWild;
+        std::vector<Tuple> made;
+        const bool done = swap_edge(t, made);
+        m_op_rules = saved_rules;
+        r3_fixup = nullptr;
+        if (!done && rs.s_C == s_C0) ++rs.s_engine;
+        return done;
+    };
+    // R3c, swaps: one pass over the edges, longest first.
+    const auto r3c_swap = [&](RemeshStats& rs) {
+        std::vector<std::pair<double, std::array<size_t, 2>>> es;
+        for (const auto& [a, b] : all_edges()) {
+            if (r3_edge_on(a, b)) es.push_back({(P(a) - P(b)).squaredNorm(), {{a, b}}});
+        }
+        std::sort(es.begin(), es.end(), [](const auto& x, const auto& y) {
+            return x.first != y.first ? x.first > y.first : x.second < y.second;
+        });
+        for (const auto& [l2, ab] : es) {
+            if (!try_tuple_from_edge({{ab[0], ab[1]}}).has_value()) continue;
+            rs.swaps += try_swap(ab[0], ab[1], rs) ? 1 : 0;
+        }
+    };
+    // R3d, one smoothing pass, the old loop's (TOpsLoop2d.cpp, t_ops_loop(), smoothing; Uday
+    // 12-13): the engine's pass (smooth_all_vertices(1)) under TriWild's rules, AMIPS, the stored
+    // quality refreshed first (its veto reads it), the frames off, m_t_ops on as around the
+    // collapses (the tubes read the tags as stored). The vertex rules read the grow loop's O
+    // (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not
+    // the loop's face-label sides, which miss O's one- and zero-dimensional parts:
+    //  - the domain wall and the tracked points frozen; a vertex of a tracked curve moves by the
+    //    engine's held move, inside its tube (the per-tag tubes, eps), as in the old loop;
+    //  - a front vertex frozen on a curve, or off the level set by more than tol (stopped by a
+    //    forbidden region or by l_k: a jump to delta is a take's job); else it slides on the
+    //    level set (smooth_front_on_level_set()). Invariant (change G', Uday 12-13): a slide
+    //    takes no front edge at the vertex further outside the trace's tolerance band
+    //    [delta - tol, delta + tol] than it was before the slide, on either side. For each
+    //    front edge at the vertex (O's edges at it in at most one triangle of O, o_edge_e()),
+    //    g_min and g_max the least and greatest f on all of the edge (min_distance() and
+    //    max_distance(), the test R3b reads for the front edge a collapse makes), a position
+    //    is accepted iff after the move g_min >= min(delta - tol, g_min before) and g_max <=
+    //    max(delta + tol, g_max before) (m_t_ops_grow_front_ok). A front edge inside the band
+    //    stays inside; one outside it (a take's) gets no further out. The side rule's form
+    //    below, no new constant. Smoothing changes no topology, so the front edges at the
+    //    vertex are the same before and after the move. MEASURED (runs_12-13/remesh4_64, with
+    //    no rule): square_small_in's front vertex v268 slid 35 delta along the level set, past
+    //    where the level set turns, and its front edge (v268, v278) became a chord whose
+    //    middle lay at 23 delta; the largest f / delta along a front edge rose from at most
+    //    1.06 to 4.6-23 in the small shapes (square_small_in, plus_small, triangle_small_in,
+    //    circle_small_in). With the band test alone, every front edge at the vertex inside
+    //    the band after the move (change G, runs_12-13/remesh5_64): square_small_in 1.010, but
+    //    a sliding vertex with a front edge a take had left outside the band could not move
+    //    (1256 of the 1324 sliding vertices it left in place), and the scene's worst AMIPS,
+    //    median over its 16 runs, rose 6.52 -> 11.7 (runs_12-13/remesh5). With G'
+    //    (runs_12-13/remesh6): that median is 6.52 again, 173 sliding vertices left in place
+    //    (G 499); on the 64 at l_k 0.02 delta (runs_12-13/remesh6_64_lk0.02) the median is 7.66
+    //    (G 9.51), cases above 10 26 (G 31), the largest f / delta along a front edge 1.370 (G
+    //    1.388), 729 sliding vertices left in place (G 1767);
+    //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
+    //    started), a vertex off O not below min(delta - tol, f where it started) (the old loop's
+    //    t_ops_side_excess() rule);
+    //  - every move refused if a triangle inverts, by the engine's quality veto, or if a front
+    //    vertex whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check, as for
+    //    the splits, collapses and swaps).
+    // Its moves are not changes for convergence (a round with R1 quiet ends the run).
+    const auto r3d_smooth = [&](RemeshStats& rs) {
+        const double t0 = elapsed();
+        const auto front_off = [&]() {
+            size_t n = 0;
+            for (const Tuple& t : get_vertices()) {
+                const size_t v = t.vid(*this);
+                n += on_front(v) && std::abs(dist(v) - fdelta) > ftol;
+            }
+            return n;
+        };
+        rs.d_off_before = front_off();
+        // Per vertex at the pass's start (labels and connectivity do not change in it, and a
+        // vertex's own f only by its own move): its role, its side (1 O off the front, 2 off O),
+        // f and position.
+        const size_t nv = vert_capacity();
+        std::vector<char> role(nv, 0), side(nv, 0);
+        std::vector<double> f0(nv, 0.);
+        std::vector<Vector2d> was(nv);
+        // Whether each front edge at v, v at position q, lies inside delta +- tol on all of it.
+        // pre_out: a sliding vertex with a front edge outside it where the pass starts (a take's
+        // front edge).
+        const auto front_in_band = [&](const size_t v, const Vector2d& q) {
+            for (const size_t u : link(v)) {
+                if (!o_edge_e(v, u)) continue;
+                if (!(bx->min_distance({{q, P(u)}}) >= fdelta - ftol &&
+                      bx->max_distance({{q, P(u)}}) <= fdelta + ftol))
+                    return false;
+            }
+            return true;
+        };
+        std::vector<char> pre_out(nv, 0);
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            was[v] = P(v);
+            f0[v] = dist(v);
+            bool wall = false;
+            for (const size_t y : link(v))
+                wall = wall || get_incident_fids_for_edge(v, y).size() == 1;
+            const int fd = feature_dim[size_t(feature_v(v))];
+            if (wall) {
+                ++rs.d_wall;
+            } else if (fd == 0) {
+                ++rs.d_point;
+            } else if (on_front(v)) {
+                if (fd == 1) {
+                    ++rs.d_front_curve;
+                } else if (!on_level_set(v)) {
+                    ++rs.d_front_off;
+                } else {
+                    role[v] = 2;
+                    if (!front_in_band(v, P(v))) {
+                        pre_out[v] = 1;
+                        ++rs.d_band_pre;
+                    }
+                }
+            } else {
+                role[v] = 1;
+                side[v] = inO_v(v) ? 1 : 2;
+            }
+        }
+        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
+            if (v >= nv || side[v] == 0) return true;
+            const double f = bx->distance(p);
+            const bool ok = side[v] == 1 ? f <= std::max(fdelta + ftol, f0[v])
+                                         : f >= std::min(fdelta - ftol, f0[v]);
+            rs.d_side += ok ? 0 : 1;
+            return ok;
+        };
+        std::vector<char> band_refused(nv, 0);
+        m_t_ops_grow_front_ok = [&](const size_t v, const Vector2d& x, const Vector2d& q) {
+            for (const size_t u : link(v)) {
+                if (!o_edge_e(v, u)) continue;
+                const double lo = std::min(fdelta - ftol, bx->min_distance({{x, P(u)}}));
+                const double hi = std::max(fdelta + ftol, bx->max_distance({{x, P(u)}}));
+                if (bx->min_distance({{q, P(u)}}) >= lo && bx->max_distance({{q, P(u)}}) <= hi)
+                    continue;
+                ++rs.d_band;
+                if (v < nv) band_refused[v] = 1;
+                return false;
+            }
+            return true;
+        };
+        r3_c_refused = &rs.d_C;
+        for (const Tuple& f : get_faces()) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
+        const OpRules saved_rules = m_op_rules;
+        const bool t_ops_was = m_t_ops, frames = m_params.debug_output;
+        m_op_rules = OpRules::TriWild;
+        m_t_ops = true;
+        m_params.debug_output = false;
+        smooth_all_vertices(1);
+        m_params.debug_output = frames;
+        m_t_ops = t_ops_was;
+        m_op_rules = saved_rules;
+        m_t_ops_grow_smooth_role = nullptr;
+        m_t_ops_grow_side_ok = nullptr;
+        m_t_ops_grow_front_ok = nullptr;
+        rs.d_accepted = m_smooth_rejects.accepted.load();
+        rs.d_pre_inverted = m_smooth_rejects.already_inverted.load();
+        rs.d_envelope = m_smooth_rejects.envelope.load();
+        rs.d_inverted = m_smooth_rejects.inverted.load();
+        rs.d_quality = m_smooth_rejects.quality.load();
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (v < nv && band_refused[v] && P(v) == was[v]) {
+                ++rs.d_band_v;
+                rs.d_band_v_pre += pre_out[v];
+            }
+            if (v >= nv || P(v) == was[v]) continue;
+            ++rs.d_moved;
+            rs.d_moved_front += role[v] == 2;
+            const int fd = feature_dim[size_t(feature_v(v))];
+            rs.d_moved_curve += fd == 1;
+            rs.d_moved_point += fd == 0;
+        }
+        rs.d_off_after = front_off();
+        rs.t_smooth = elapsed() - t0;
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
+            "them on the front {}, on a tracked curve {}, tracked points {} (must be 0); frozen: "
+            "the domain wall {}, tracked points {}, front vertices on a curve {}, front vertices "
+            "off the level set by more than tol {}; refused: the side of the level set {}, a "
+            "front vertex newly breaking (C) {}, a front edge further outside delta +- tol than "
+            "before the slide (change G') {} positions, the sliding vertices it left in place {} "
+            "(of them with a front edge "
+            "outside delta +- tol where the pass started {}; such sliding vertices {}); the engine "
+            "(its counts include "
+            "the level-set "
+            "slide's inner solves): accepted {}, pre-inverted {}, envelope {}, inverted {}, "
+            "quality {}; front vertices off the level set by more than tol {} -> {}; R3d {:.3f} s",
+            round,
+            rs.d_moved,
+            rs.d_moved_front,
+            rs.d_moved_curve,
+            rs.d_moved_point,
+            rs.d_wall,
+            rs.d_point,
+            rs.d_front_curve,
+            rs.d_front_off,
+            rs.d_side,
+            rs.d_C,
+            rs.d_band,
+            rs.d_band_v,
+            rs.d_band_v_pre,
+            rs.d_band_pre,
+            rs.d_accepted,
+            rs.d_pre_inverted,
+            rs.d_envelope,
+            rs.d_inverted,
+            rs.d_quality,
+            rs.d_off_before,
+            rs.d_off_after,
+            rs.t_smooth);
+    };
+    // Front vertices breaking (C) with diameter >= l_k (the take's own test, TAKE_CHECK).
+    const auto front_breaking_C = [&]() {
+        size_t n = 0;
+        TakeStats none;
+        std::vector<size_t> none_vs;
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (on_front(v) && take(v, none, TAKE_CHECK, none_vs)) ++n;
+        }
+        return n;
+    };
+    // R3: R3a (unless WMTK_GROW_SPLIT_FIRST ran it first in the round), R3b, R3c, R3d, each
+    // operation keeping (C) (r3_begin(), r3_end(): the band maps from the labels after); then
+    // every triangle's orientation (a collapse, a swap or a move changes triangles without a new
+    // vertex, which the per-batch check reads), and the (C) count.
+    // The envelope's reach after R3: each tracked curve edge, the wall left out, and whether the
+    // held collapse's after-check would test it (TriOptimizerMesh::collapse_cache_edges() collects
+    // an edge at the removed vertex with stored tracking and both ends on the stored surface;
+    // surface_envelope_for_edge() must give it a tube). The stored tracking is the engine's, set
+    // at load from the tags and carried by the operations, not the tracked curves read here.
+    const auto envelope_reach = [&](RemeshStats& rs) {
+        for (const auto& [a, b] : all_edges()) {
+            if (!curve_e(a, b) || get_incident_fids_for_edge(a, b).size() < 2) continue;
+            ++rs.env_edges;
+            const EdgeAttributes& at = m_edge_attribute[eid_of(a, b)];
+            if (!at.m_is_surface_fs || !m_vertex_attribute[a].m_is_on_surface ||
+                !m_vertex_attribute[b].m_is_on_surface || !surface_envelope_for_edge({{a, b}}, at))
+                ++rs.env_untested[feature_e(a, b)];
+        }
+    };
+    const auto remesh_r3 = [&](RemeshStats& rs) {
+        r3_begin();
+        const double t0 = elapsed();
+        if (!split_first) rs.splits = r3a_split(rs);
+        r3b_collapse(rs);
+        r3c_swap(rs);
+        rs.t_passes += elapsed() - t0;
+        r3d_smooth(rs);
+        r3_end(rs);
+        envelope_reach(rs);
+        oriented_from = 0;
+        if (!positively_oriented(round, 0)) stopped = true;
+        rs.c_after = front_breaking_C();
+    };
+    // The round's log after R3: the front's f_k / delta_k, edge length / (l s), the worst AMIPS,
+    // and the simplices of O (of I) with a face outside O (outside I), which must be none.
+    const auto remesh_state = [&]() {
+        double fmin = std::numeric_limits<double>::infinity(), fmax = -fmin, lmin = fmin,
+               lmax = -fmin, qmax = 0.;
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (!on_front(v)) continue;
+            const double r = dist_k(band_v(v), P(v)) / deltas[size_t(band_v(v))];
+            fmin = std::min(fmin, r);
+            fmax = std::max(fmax, r);
+        }
+        size_t open = 0;
+        const auto lab_v = [&](const size_t v) { return m_vertex_extra[v].label; };
+        const auto lab_e = [&](const size_t a, const size_t b) {
+            return m_edge_extra[eid_of(a, b)].label;
+        };
+        // a face of a simplex with label l: in O if l != 0, in I if l == 1
+        const auto under = [](const int l, const int lf) {
+            return l == 0 || (lf != 0 && (l != 1 || lf == 1));
+        };
+        for (const auto& [a, b] : all_edges()) {
+            const double r = (P(a) - P(b)).norm() / (m_params.l * sizing(a, b));
+            lmin = std::min(lmin, r);
+            lmax = std::max(lmax, r);
+            const int l = lab_e(a, b);
+            open += !under(l, lab_v(a)) || !under(l, lab_v(b));
+        }
+        for (const size_t fid : all_fids()) {
+            const auto vs = oriented_tri_vids(fid);
+            qmax = std::max(qmax, amips_q(vs));
+            const int l = m_face_extra[fid].label;
+            for (int j = 0; j < 3; ++j) {
+                open += !under(l, lab_v(vs[j])) || !under(l, lab_e(vs[j], vs[(j + 1) % 3]));
+            }
+        }
+        return fmt::format(
+            "front f/delta {:.4f} to {:.4f}, edge length / (l s) {:.4g} to {:.4g}, worst AMIPS "
+            "{:.4g}, simplices of O or of I with a face outside it {} (must be 0)",
+            fmin,
+            fmax,
+            lmin,
+            lmax,
+            qmax,
+            open);
+    };
+    if (remesh) {
+        double smin = std::numeric_limits<double>::infinity(), smax = 0;
+        for (const Tuple& t : get_vertices()) {
+            smin = std::min(smin, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
+            smax = std::max(smax, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
+        }
+        logger().info(
+            "\t[grow] WMTK_GROW_REMESH: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
+            "scalars s {:.4g} to {:.4g}; split at >= {:.4g} l s, collapse below {:.4g} l s{}",
+            m_params.l,
+            m_params.l / fdelta,
+            m_params.l / l_term,
+            smin,
+            smax,
+            std::sqrt(m_params.splitting_l2) / m_params.l,
+            std::sqrt(m_params.collapsing_l2) / m_params.l,
+            split_first ? "; R3a first in the round (WMTK_GROW_SPLIT_FIRST)" : "");
+    }
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
+        // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
+        RemeshStats rs;
+        bool r1_quiet = false;
+        double t_r3 = 0;
+        if (split_first) {
+            const double t0 = elapsed();
+            r3_local = remesh_local && round >= 2;
+            r3_begin();
+            const double t1 = elapsed();
+            rs.splits = r3a_split(rs);
+            rs.t_passes += elapsed() - t1;
+            r3_end(rs);
+            rs.t_split_first = elapsed() - t0;
+        }
+        MeshSnap snap0;
+        double t_local = 0; // the snapshot and the region, WMTK_GROW_REMESH_LOCAL
+        if (remesh_local) {
+            const double t0 = elapsed();
+            snap0 = r3_snap();
+            t_local += elapsed() - t0;
+        }
         // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
         // entry's band), in the order (f_k / delta_k, k, f_k, vertex id). A vertex that joins a
         // front during the round waits for the next round.
@@ -1856,7 +2946,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         const size_t tf_frames0 = tf_frames.size();
         if (sd_round(round)) sd_overview(round);
         std::vector<size_t> remaining;
-        if (!claim_first)
+        if (!claim_first && !remesh)
             for (const FrontV& x : F) remaining.push_back(x.v);
         std::vector<size_t> claimed_vs;
         // Claim-first counts: takes from queue1; of them after the round's first take from
@@ -1865,7 +2955,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // after their own restoring take (they wait for the next round).
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0, cf_again = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
-        if (claim_first) {
+        if (claim_first || remesh) {
             using Key = std::tuple<double, int, double, size_t>;
             const auto key = [&](const size_t v) {
                 const int k = band_v(v);
@@ -1919,6 +3009,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
+                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
                     if (take_no_split(s)) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
@@ -1938,7 +3029,57 @@ void TopoOffsetTriMesh::t_ops_grow()
             // can be done goes before any restoring; measured: round 1, takes 137 and 138 left
             // vertices that could take without restoring while the restoring takes went on).
             drain();
-            while (!queue2.empty() && !stopped) {
+            // WMTK_GROW_REMESH: the exit check, then R2 (each vertex of queue2 once, as below,
+            // without draining queue1 between them; its pushes dropped) and R3.
+            if (remesh) {
+                r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty();
+                if (!r1_quiet && !stopped) {
+                    const std::vector<Key> q2(queue2.begin(), queue2.end());
+                    for (const Key& q : q2) {
+                        if (stopped) break;
+                        const size_t s = std::get<3>(q);
+                        if (!on_front(s)) continue;
+                        if (!take_no_split(s)) {
+                            claimed_vs.clear();
+                            const size_t splits0 = st.splits();
+                            take(s, st, TAKE_RESTORED, claimed_vs);
+                            restored.insert(s);
+                            ++q2_takes;
+                            after_take(s, splits0);
+                        }
+                    }
+                    queue1.clear();
+                    queue2.clear();
+                }
+                if (!r1_quiet && !stopped) {
+                    if (remesh_local) {
+                        const double t0 = elapsed();
+                        const size_t n_changed = set_region(snap0);
+                        r3_local = round >= 2;
+                        t_local += elapsed() - t0;
+                        size_t n_region = 0, n_all = 0;
+                        for (const Tuple& t : get_vertices()) {
+                            ++n_all;
+                            n_region += in_region(t.vid(*this));
+                        }
+                        logger().info(
+                            "\t[grow] round {} (WMTK_GROW_REMESH_LOCAL): {}; vertices the takes, "
+                            "metric cuts and restores made or changed the star of {}, their "
+                            "closed star {} of {}; snapshot and region {:.3f} s",
+                            round,
+                            r3_local ? "R3 on the edges with an end in the region"
+                                     : "round 1, R3 on the whole mesh",
+                            n_changed,
+                            n_region,
+                            n_all,
+                            t_local);
+                    }
+                    const double t0 = elapsed();
+                    remesh_r3(rs);
+                    t_r3 = elapsed() - t0;
+                }
+            }
+            while (!remesh && !queue2.empty() && !stopped) {
                 const size_t s = std::get<3>(*queue2.begin());
                 queue2.erase(queue2.begin());
                 if (!on_front(s)) continue;
@@ -2020,14 +3161,15 @@ void TopoOffsetTriMesh::t_ops_grow()
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
-        if (claim_first) {
+        if (claim_first || remesh) {
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_CLAIM_FIRST): takes from queue1 {}, of them after a "
+                "\t[grow] round {} ({}): takes from queue1 {}, of them after a "
                 "take from queue2 {}; vertices pushed to queue2 {}, of them later took without "
                 "restoring {}; restoring takes {}, restoring passes {}, takes not run because a "
                 "simplex still broke (C) with diameter >= l_k after the pass {}; vertices breaking "
                 "(C) again after their own restoring take (wait for the next round) {}",
                 round,
+                remesh ? "WMTK_GROW_REMESH, R1 and R2" : "WMTK_GROW_CLAIM_FIRST",
                 q1_takes,
                 q1_after_q2,
                 q2_pushed.size(),
@@ -2036,6 +3178,90 @@ void TopoOffsetTriMesh::t_ops_grow()
                 st.passes,
                 st.no_take,
                 cf_again);
+        }
+        if (remesh) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_REMESH, R3): {}R3a length splits {}{}, split "
+                "attempts refused for a front vertex newly breaking (C) {}; R3b length "
+                "collapses {} in {} passes, edges still shorter than 4/5 l s {}, refused in the "
+                "last pass (per direction): tracked point {}, curve vertex off its curve {}, "
+                "wall vertex where the wall is not straight {}, link "
+                "condition of the curves {}, vertex of O on no edge of O {}, vertex of O's "
+                "boundary or one-dimensional part off them {}, vertex of them with other than two "
+                "of "
+                "their edges {}, vertex of them where they are not straight {}, vertex of O's "
+                "boundary whose new front edge leaves the tolerance band {}, link condition of "
+                "O {}, b newly on "
+                "the front off the level set {}, Rule V {}, a triangle flat or inverted {}, the "
+                "worst AMIPS rising {}, a front vertex newly breaking (C) {} (over all passes "
+                "{}), the engine (a tracked edge outside its envelope) {}; R3c swaps {}, refused: "
+                "tracked curve {}, "
+                "O's boundary or one-dimensional part {}, two tracked features {}, two labels {}, "
+                "the new edge an edge {}, a triangle flat or inverted {}, the worst AMIPS not "
+                "dropping {}, a front vertex newly breaking (C) {}, the engine {}; front vertices "
+                "breaking (C) with diameter >= l_k after R3 {}; vertices whose (C) state as R3 "
+                "kept it disagrees with a fresh reading {} (must be 0); tracked curve edges, the "
+                "wall left out, {}, not tested by the envelope {}{}; {}; R3 {:.3f} s, R3a first in "
+                "the round {:.3f} s, R3a, R3b and R3c alone {:.3f} s",
+                round,
+                r1_quiet ? "R1 claimed and cut nothing, queue2 empty: converged, R2 and R3 not "
+                           "run; "
+                         : "",
+                rs.splits,
+                split_first ? " (first in the round, WMTK_GROW_SPLIT_FIRST)" : "",
+                rs.a_C,
+                rs.collapses,
+                rs.passes,
+                rs.short_left,
+                rs.c_point,
+                rs.c_off_curve,
+                rs.c_bend,
+                rs.c_curve_link,
+                rs.c_o_alone,
+                rs.c_off_o,
+                rs.c_o_branch,
+                rs.c_o_bend,
+                rs.c_band,
+                rs.c_o_link,
+                rs.c_join,
+                rs.c_rule_v,
+                rs.c_flat,
+                rs.c_amips,
+                rs.c_C,
+                rs.c_C_all,
+                rs.c_engine,
+                rs.swaps,
+                rs.s_curve,
+                rs.s_o,
+                rs.s_feature,
+                rs.s_label,
+                rs.s_exists,
+                rs.s_flat,
+                rs.s_amips,
+                rs.s_C,
+                rs.s_engine,
+                rs.c_after,
+                rs.c_stale,
+                rs.env_edges,
+                [&] {
+                    size_t n = 0;
+                    for (const auto& [f, k] : rs.env_untested) n += k;
+                    return n;
+                }(),
+                [&] {
+                    std::string t;
+                    for (const auto& [f, k] : rs.env_untested)
+                        t += fmt::format(
+                            "{} {}: {}",
+                            t.empty() ? " (" : ",",
+                            feature_names[size_t(f)],
+                            k);
+                    return t.empty() ? t : t + ")";
+                }(),
+                remesh_state(),
+                t_r3,
+                rs.t_split_first,
+                rs.t_passes);
         }
         if (tf_round(round)) {
             logger().info(
@@ -2088,8 +3314,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         // stopping at "no claim" alone can end right after a pass that left a simplex breaking (C)
         // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
         // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
-        // open; max_rounds is the safety net.
-        if (st.n_claimed == 0 && st.splits() == 0) {
+        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, after R1.
+        if (remesh ? r1_quiet : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }

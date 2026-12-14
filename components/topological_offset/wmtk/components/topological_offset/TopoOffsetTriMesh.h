@@ -3428,6 +3428,23 @@ public:
     /// Whether no marked vertex within two edges of a vertex of the faces fids (an operation's new
     /// faces) can advance; false, and counted, refuses the operation, which the engine rolls back.
     bool t_ops_cannot_advance_kept(const std::vector<size_t>& fids);
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow2d.cpp): set around its remeshing
+    /// operations, null elsewhere. invariants() asks it last, with the triangles the operation
+    /// made, on the mesh as the operation left it; false refuses the operation, which the engine
+    /// rolls back (connectivity and the attribute groups, labels included).
+    std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow2d.cpp):
+    /// set around the pass, null elsewhere. In place of the loop's face-label sides (t_ops_side()),
+    /// which do not see O's one- and zero-dimensional parts: how vertex vid moves (0 frozen,
+    /// 1 the engine's move, 2 along the level set, smooth_front_on_level_set()), read by
+    /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
+    /// level set, read by smoothing_position_is_allowed().
+    std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
+    /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
+    /// front edge at vid further outside delta +- tol than it was at x, read by
+    /// smooth_front_on_level_set().
+    std::function<bool(size_t, const Vector2d&, const Vector2d&)> m_t_ops_grow_front_ok;
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move

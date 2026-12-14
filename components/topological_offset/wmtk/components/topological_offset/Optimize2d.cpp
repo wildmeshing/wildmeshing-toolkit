@@ -950,6 +950,8 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // of the level set where the move starts (smoothing_position_is_allowed()). With "level_set" a
     // front vertex on a region boundary is not moved: the level set and the boundary leave it no
     // line to slide on.
+    // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles.
+    if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
             t_ops_side(vid) == TOpsSide::Front) {
@@ -1179,6 +1181,10 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
     if (triwild_rules()) {
+        // The grow loop's smoothing pass: a front vertex on the level set slides on it.
+        if (m_t_ops_grow_smooth_role)
+            return m_t_ops_grow_smooth_role(vid) == 2 ? smooth_front_on_level_set(t)
+                                                      : TriOptimizerMesh::smooth_after(t);
         // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
         // on the level set (smooth_front_on_level_set()).
         if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&

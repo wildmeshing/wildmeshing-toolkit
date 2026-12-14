@@ -273,7 +273,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_growth_termination_len",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow (2D; Uday 12-13): l_k, the guard of precondition (C), an absolute length, the same for every band: a simplex breaking (C) with diameter below it is left. Required (> 0) with EXPERIMENTAL_t_ops_grow. Separate from sphere_trace_target_rel_tol, which sets the trace's tolerance and the claim margin (f <= delta + tol)."
+    "doc": "With EXPERIMENTAL_t_ops_grow (2D; Uday 12-13): l_k, the guard of precondition (C), an absolute length, the same for every band: a triangle breaking (C) whose size, the diameter of the largest disk inside it (4 area / perimeter), is below it is left; an edge is below it when every triangle holding it is. Required (> 0) with EXPERIMENTAL_t_ops_grow. Separate from sphere_trace_target_rel_tol, which sets the trace's tolerance and the claim margin (f <= delta + tol)."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_claim_joinable",
