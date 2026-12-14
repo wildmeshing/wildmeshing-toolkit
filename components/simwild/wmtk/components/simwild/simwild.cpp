@@ -835,9 +835,12 @@ void run_2D(
     // anchors are centred on them (TriOptimizerMesh::m_input_curve_points), as in 3D. With a
     // reference, its own.
     if (!params.envelope_around_simplified && input_data.simplified_before_insertion) {
-        mesh.set_input_curve_points(input_data.V_envelope, input_data.F_envelope);
+        mesh.set_input_curve_points(
+            input_data.V_envelope,
+            input_data.F_envelope,
+            input_data.F_envelope_labels);
     } else if (reference) {
-        mesh.set_input_curve_points(held->V, held->F);
+        mesh.set_input_curve_points(held->V, held->F, held->labels);
     }
     mesh.m_input_point_vids = input_data.input_point_vids;
     mesh.m_point_names = input_data.point_names; // as in 3D
