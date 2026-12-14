@@ -53,6 +53,7 @@ Example:
   polyfem_sim.run(cfg, out_dir=Path("output/sim"))
 """
 
+import copy
 import json
 import math
 import re
@@ -502,7 +503,7 @@ def polyfem_mesh(mesh: dict) -> tuple:
 
 
 def simulate(cfg: dict, mesh: dict, out_dir=None, step_callback=None,
-             out_dirname: str = "sim_output") -> np.ndarray:
+             out_dirname: str = "sim_output", obstacles: dict | None = None) -> np.ndarray:
     """Run cfg's simulation, as run() does, in this process, on a simulation
     mesh dictionary (simulation_mesh) instead of a mesh file. cfg is run()'s,
     without input_msh, input_selection and id_map. Needs a wildmeshing built
@@ -515,7 +516,11 @@ def simulate(cfg: dict, mesh: dict, out_dir=None, step_callback=None,
     Files: without out_dir, none. save_vtu and save_restart are off, and PolyFEM's
     per-step output (output.advanced.save_time_sequence) too unless cfg's output
     sets it. With out_dir, PolyFEM writes into out_dir/out_dirname what run()
-    has it write. There is no resume in process."""
+    has it write. There is no resume in process.
+
+    obstacles: {name: PolyFEM surface mesh group} (msh_boundary_extractor.obstacle_surfaces),
+    each a fixed obstacle in mesh units, transformed as the mesh is; they need contact enabled.
+    The displacement is still only at the rows of mesh["V"]."""
     from ... import _core
     if not hasattr(_core, "polyfem_simulate"):
         raise RuntimeError(
@@ -551,6 +556,24 @@ def simulate(cfg: dict, mesh: dict, out_dir=None, step_callback=None,
             f"{sid} ← {_selection_desc(region, filt)}"
             for (region, filt), sid in selections.items()))
     resources, attributes = mesh_group_resources(MESH_RESOURCE, group)
+    if obstacles:
+        if not sim_json["contact"].get("enabled", False):
+            raise ValueError("polyfem_sim.simulate: obstacles need contact enabled")
+        transformation = sim_json["geometry"][0]["transformation"]
+        if "dimensions" in transformation:  # relative to each mesh's own size
+            raise ValueError("polyfem_sim.simulate: with obstacles, give the transformation's "
+                             "scale, not its dimensions")
+        for i, (name, surface) in enumerate(obstacles.items()):
+            resource = f"obstacle_{i}"
+            r, a = mesh_group_resources(resource, surface, mesh_type="surface")
+            resources.update(r)
+            attributes.update(a)
+            sim_json["geometry"].append({"mesh": resource, "is_obstacle": True,
+                                         "transformation": copy.deepcopy(transformation)})
+        print("  obstacles: " + ", ".join(
+            f"{name} ({len(surface.get('faces', surface.get('edges', [])))} "
+            f"{'faces' if 'faces' in surface else 'edges'})"
+            for name, surface in obstacles.items()))
     return _core.polyfem_simulate(sim_json, resources, attributes, step_callback)["displacement"]
 
 
@@ -578,23 +601,43 @@ def time_steps(options: dict):
     return math.ceil((tend - t0) / dt)
 
 
+def _cell_vertices(mesh: dict, tags: list) -> np.ndarray:
+    """The vertices of the cells of `tags` in a tagged mesh dictionary, sorted: the rows of
+    mesh["V"] that simulation_mesh(mesh, tags, ...) keeps, in its order."""
+    block = mesh["cells"]["tetrahedron" if "tetrahedron" in mesh["cells"] else "triangle"]
+    labels = list(block["attributes"]["tags"]["labels"])
+    M = np.asarray(block["attributes"]["tags"]["values"]) != 0
+    C = np.asarray(block["connectivity"], dtype=np.int64)
+    return np.unique(C[M[:, [labels.index(t) for t in tags]].any(axis=1)])
+
+
+def _selection_key(selection) -> tuple:
+    """A selection as assign_selection_ids tells selections apart: (region, filter|None)."""
+    from ..mesh_core import normalize_selection
+    region, filt, _ = normalize_selection(selection)
+    return region.strip(), (filt.strip() if filt is not None else None)
+
+
 def simulation(options: dict, meshes: dict, on_frame=None) -> tuple:
     """Simulate the cells of options["bodies"] of the tagged mesh dictionary
     meshes[options["input"]] in this process (a wildmeshing built with
-    WMTK_WITH_POLYFEM), as a component's memory interface. Options: spec.json; the
+    WMTK_WITH_POLYFEM), as a component's memory interface, against the fixed
+    obstacles options["obstacles"] (msh_boundary_extractor.obstacle_surfaces), whose
+    faces glued to a body hold that body's faces fixed. Options: spec.json; the
     sections run() passes to PolyFEM are PolyFEM's to check. The mesh is cut to its
     simulation mesh (simulation_mesh) on the selections the boundary conditions name.
 
-    Returns ({"mesh": the simulation mesh at rest, a vertex attribute
-    "displacement_<step>" for each step kept}, {"steps", "time", "max_displacement"}):
-    the steps PolyFEM's own output keeps (output.paraview.skip_frame), each step's
-    time, and the displacements in mesh units (the transformation's scale undone).
+    Returns ({"mesh": the simulation mesh at rest, with the obstacles' cells, a vertex
+    attribute "displacement_<step>" for each step kept}, {"steps", "time",
+    "max_displacement"}): the steps PolyFEM's own output keeps
+    (output.paraview.skip_frame), each step's time, and the displacements in mesh units
+    (the transformation's scale undone), zero at the obstacles' own vertices.
     on_frame(mesh, step, time, displacement), when given, is called with each step
-    kept as soon as it is solved -- the simulation mesh at rest (the same dictionary
+    kept as soon as it is solved -- the result's mesh at rest (the same dictionary
     each call), the step, its time and its displacements as the result holds them --
     so that a window can show the frames so far. Writes no files."""
     from .. import spec as _spec
-    from .msh_boundary_extractor import simulation_mesh
+    from .msh_boundary_extractor import obstacle_surfaces, simulation_mesh
     p = _spec.validate(_spec.load_spec("polyfem_sim"),
                        {k: v for k, v in options.items() if k not in _SECTIONS})
     cfg = {k: options[k] for k in _SECTIONS if k in options}
@@ -610,14 +653,45 @@ def simulation(options: dict, meshes: dict, on_frame=None) -> tuple:
         raise ValueError(f"polyfem_sim: output.paraview.skip_frame must be >= 1, got {skip!r}")
     if p["input"] not in meshes:
         raise KeyError(f"polyfem_sim: no mesh '{p['input']}' in meshes")
+    if "obstacle_displacements" in cfg.get("boundary_conditions", {}):
+        raise ValueError("polyfem_sim: boundary_conditions.obstacle_displacements: obstacles "
+                         "are fixed; moving obstacles are not supported")
+    mesh, bodies, obstacles = meshes[p["input"]], list(p["bodies"]), list(p["obstacles"])
+    dim = 3 if "tetrahedron" in mesh["cells"] else 2
+
+    surfaces = {}
+    if obstacles:
+        with_material = sorted(set(cfg.get("materials", {})) & set(obstacles))
+        if with_material:
+            raise ValueError(f"polyfem_sim: materials {with_material} are obstacles, which "
+                             "take no material")
+        surfaces, glued = obstacle_surfaces(mesh, bodies, obstacles)
+        # A body glued to an obstacle is held there, after the conditions given: a face
+        # one of those names keeps its value (simulation_mesh gives a face its first selection).
+        bc = dict(cfg.get("boundary_conditions", {}))
+        dirichlet = list(bc.get("dirichlet_boundary", []))
+        given = {_selection_key(item["selection"]) for item in dirichlet
+                 if isinstance(item, dict) and "selection" in item}
+        for body, obstacle, n in glued:
+            selection = {"region": body, "filter": obstacle}
+            print(f"  {body} is glued to obstacle {obstacle} by {n} "
+                  f"{'faces' if dim == 3 else 'edges'}: held fixed there")
+            if _selection_key(selection) not in given:
+                dirichlet.append({"selection": selection, "value": [0] * dim})
+        if glued:
+            cfg["boundary_conditions"] = dict(bc, dirichlet_boundary=dirichlet)
 
     selections = []
     for key in _BC_LISTS:
         for item in cfg.get("boundary_conditions", {}).get(key, []):
             if isinstance(item, dict) and "selection" in item and item["selection"] not in selections:
                 selections.append(item["selection"])
-    sim = simulation_mesh(meshes[p["input"]], p["bodies"], selections)
-    dim = 3 if "tetrahedron" in sim["cells"] else 2
+    sim = simulation_mesh(mesh, bodies, selections)
+    # The result's mesh: the bodies and the obstacles; the bodies' vertices are its rows `rows`.
+    result, rows = sim, None
+    if obstacles:
+        result = simulation_mesh(mesh, bodies + obstacles, selections, verbose=False)
+        rows = np.searchsorted(_cell_vertices(mesh, bodies + obstacles), _cell_vertices(mesh, bodies))
     scale = np.broadcast_to(np.asarray(cfg.get("transformation", {}).get("scale", p["scale"]),
                                        dtype=float), (dim,))
     time = deep_merge(SIM_SECTION_DEFAULTS["time"], cfg.get("time", {}))
@@ -625,15 +699,20 @@ def simulation(options: dict, meshes: dict, on_frame=None) -> tuple:
 
     def keep(step, displacement):
         if step % skip == 0:
-            frames[step] = np.array(displacement, dtype=float) / scale  # -> mesh units
+            u = np.array(displacement, dtype=float) / scale  # -> mesh units
+            if rows is not None:
+                full = np.zeros((len(result["V"]), u.shape[1]))
+                full[rows] = u
+                u = full
+            frames[step] = u
             if on_frame is not None:
-                on_frame(sim, step, time.get("t0", 0.0) + step * time["dt"], frames[step])
+                on_frame(result, step, time.get("t0", 0.0) + step * time["dt"], frames[step])
 
-    simulate(dict(cfg, scale=p["scale"]), sim, step_callback=keep)
+    simulate(dict(cfg, scale=p["scale"]), sim, step_callback=keep, obstacles=surfaces)
     steps = sorted(frames)
-    attributes = dict(sim.get("vertex_attributes") or {})
+    attributes = dict(result.get("vertex_attributes") or {})
     attributes.update({f"displacement_{step}": frames[step] for step in steps})
-    return {"mesh": dict(sim, vertex_attributes=attributes)}, {
+    return {"mesh": dict(result, vertex_attributes=attributes)}, {
         "steps": steps,
         "time": [time.get("t0", 0.0) + step * time["dt"] for step in steps],
         "max_displacement": max((float(np.abs(u).max()) for u in frames.values()), default=0.0)}
