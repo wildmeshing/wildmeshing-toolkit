@@ -742,7 +742,12 @@ bool TopoOffsetTetMesh::smoothing_position_is_allowed(const size_t vid, const Ve
     if (!TetOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
     // The loop's sides of the level set (t_ops_side_excess()), the excess where the move started
     // recorded by smooth_before(). As 2D's.
-    if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) return false;
+    // The grow loop's smoothing pass reads its own sides (m_t_ops_grow_side_ok). As 2D's.
+    if (m_t_ops_grow_side_ok) {
+        if (!m_t_ops_grow_side_ok(vid, p)) return false;
+    } else if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) {
+        return false;
+    }
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -1223,7 +1228,78 @@ void TopoOffsetTetMesh::label_input_complex()
         for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = 0;
         for (const Tuple& e : edges) m_edge_attribute[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
-        label_offset(k);
+        if (offsets[k].feature_selection) {
+            // EXPERIMENTAL_t_ops_grow: I is the tracked feature the selection names and its faces,
+            // as in 2D (TopoOffsetTriMesh::label_input_complex()); several features: names joined
+            // by " ; ".
+            if (m_offset_params.direction(k) != Direction::Out) {
+                log_and_throw_error(
+                    "offsets[{}]: a tracked feature as the selection takes direction 'out' (the "
+                    "forbidden features decide the side)",
+                    k);
+            }
+            std::set<std::string> want;
+            for (size_t i = 0, j; i <= offsets[k].selection.size(); i = j + 3) {
+                j = offsets[k].selection.find(" ; ", i);
+                if (j == std::string::npos) j = offsets[k].selection.size();
+                want.insert(offsets[k].selection.substr(i, j - i));
+            }
+            std::set<std::string> met;
+            TrackedFeatures tf;
+            const auto take = [&](const int id) {
+                if (!want.count(tf.names[size_t(id)])) return false;
+                met.insert(tf.names[size_t(id)]);
+                return true;
+            };
+            const auto label_face = [&](const std::array<size_t, 3>& f) {
+                m_face_extra[std::get<1>(tuple_from_face(f))].label = 1;
+                for (int i = 0; i < 3; ++i) {
+                    m_edge_attribute[tuple_from_edge({{f[size_t(i)], f[size_t((i + 1) % 3)]}})
+                                         .eid(*this)]
+                        .label = 1;
+                    m_vertex_extra[f[size_t(i)]].label = 1;
+                }
+            };
+            for (const Tuple& t : tets) {
+                const size_t tid = t.tid(*this);
+                if (!take(tracked_feature_t(tf, tid))) continue;
+                m_tet_attribute[tid].label = 1;
+                const auto vs = oriented_tet_vids(tid);
+                for (int i = 0; i < 4; ++i) {
+                    std::array<size_t, 3> f;
+                    for (int j = 0, n = 0; j < 4; ++j) {
+                        if (j != i) f[size_t(n++)] = vs[size_t(j)];
+                    }
+                    label_face(f);
+                }
+            }
+            for (const Tuple& f : faces) {
+                const auto fv = get_face_vids(f);
+                if (take(tracked_feature_f(tf, fv))) label_face(fv);
+            }
+            for (const Tuple& e : edges) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!take(tracked_feature_e(tf, a, b))) continue;
+                m_edge_attribute[e.eid(*this)].label = 1;
+                m_vertex_extra[a].label = 1;
+                m_vertex_extra[b].label = 1;
+            }
+            for (const Tuple& v : verts) {
+                const size_t vid = v.vid(*this);
+                if (take(tracked_feature_v(tf, vid))) m_vertex_extra[vid].label = 1;
+            }
+            for (const std::string& w : want) {
+                if (!met.count(w)) {
+                    log_and_throw_error(
+                        "offsets[{}]: no tracked feature is named '{}'; the features: {}",
+                        k,
+                        w,
+                        fmt::join(tf.names, " ; "));
+                }
+            }
+        } else {
+            label_offset(k);
+        }
         for (const Tuple& t : tets) {
             if (m_tet_attribute[t.tid(*this)].label != 0) m_offset_has_cells[k] = true;
         }
@@ -3549,6 +3625,7 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }
+    if (m_t_ops_grow_check && !m_t_ops_grow_check(tets)) return false;
     return true;
 }
 

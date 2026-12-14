@@ -530,9 +530,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 input_data.reference_point_labels);
         }
 
-        // label input complex
-        for (Parameters::Offset& o : mesh.m_offset_params.offsets)
-            o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        // label input complex. EXPERIMENTAL_t_ops_grow: a selection may name a tracked feature
+        // instead of a tag expression, as in 2D; label_input_complex() reads it.
+        for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
+            o.feature_selection =
+                mesh.m_offset_params.t_ops_grow &&
+                (o.selection.rfind("region ", 0) == 0 || o.selection.rfind("surface ", 0) == 0 ||
+                 o.selection.rfind("curve ", 0) == 0 || o.selection.rfind("point ", 0) == 0);
+            if (!o.feature_selection)
+                o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        }
         mesh.m_offset_params.parse_protected_tags(mesh.m_tag_name_to_id);
         mesh.label_input_complex();
 

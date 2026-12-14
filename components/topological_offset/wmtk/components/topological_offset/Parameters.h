@@ -168,17 +168,16 @@ struct Parameters : public wmtk::OptimizerParameters
     /// EXPERIMENTAL_t_ops_grow (see the spec): the growth loop of vertex_take/DESIGN.md (D and D'
     /// relative to the take at s, 12-12) in place of t_ops_loop()'s rounds
     /// (TopoOffsetTriMesh::t_ops_grow(); needs t_ops_no_march; entries with the same output tags
-    /// are one band, other output tags not read yet). 3D
-    /// (TopoOffsetTetMesh::t_ops_grow()) still runs the earlier 12-12 rules and needs
-    /// t_ops_grow_subcomplex.
+    /// are one band, other output tags not read yet). 3D (TopoOffsetTetMesh::t_ops_grow()) runs
+    /// the same loop one dimension up.
     bool t_ops_grow = false;
-    /// EXPERIMENTAL_t_ops_growth_termination_len (2D, with t_ops_grow; Uday 12-13: "separate the
+    /// EXPERIMENTAL_t_ops_growth_termination_len (with t_ops_grow; Uday 12-13: "separate the
     /// termination l_k from that [the trace tolerance] ... keep explicit"): l_k, an absolute
     /// length, the same for every band; a simplex breaking (C) with diameter below it is left.
     /// Required (> 0) with t_ops_grow; before 12-13 l_k was sphere_trace_target_rel_tol x delta_k.
     double t_ops_growth_termination_len = 0;
-    /// The keys below are read by the 3D loop only (TOpsGrow3d.cpp, the earlier 12-12 rules); the
-    /// 2D loop refuses them.
+    /// The keys below belong to the earlier 12-12 rules, which no loop runs now; the 2D and 3D
+    /// loops refuse them.
     /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
     /// passes the join test, in repeated passes.
     bool t_ops_grow_claim_joinable = false;

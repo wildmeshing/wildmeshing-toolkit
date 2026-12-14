@@ -30,6 +30,7 @@
 #include "ExactBandIntegral.hpp"
 #include "OffsetPotential.hpp"
 #include "Parameters.h"
+#include "TrackedFeatures.hpp"
 
 // clang-format off
 #include <wmtk/utils/DisableWarnings.hpp>
@@ -227,6 +228,22 @@ public:
     /// Set by hold_curves_and_points(): the engine's feature tags hold the edge tags, and its
     /// anchors the input points.
     bool m_edge_tags_held = false;
+    /// The tracked features (EXPERIMENTAL_t_ops_grow; TOpsGrow3d.cpp), 2D's
+    /// (TopoOffsetTriMesh::TrackedFeatures) one dimension up. A region = the tets of one tag set;
+    /// a face is tracked if it carries a face tag or its two sides differ (tets of unlike tag sets,
+    /// or a tet and the outside of the mesh), and a surface = the tracked faces with the same sides
+    /// and face tags; an edge is a curve edge if it carries an edge tag or has 1, 3+ or two tracked
+    /// faces of different surfaces at it, and a curve = the curve edges with the same tag sets
+    /// around, edge tags and face tags; a point = a vertex with a point tag, with 1 or 3+ curve
+    /// edges, with two curve edges of different curves, or with no curve edge and tracked faces of
+    /// two or more surfaces. Each simplex lies in exactly one feature. Read from the tags with
+    /// `skip` (the bands' output tags) left out; numbered in the order met, named as the grow log
+    /// prints them (TrackedFeatures.hpp, shared with 2D).
+    using TrackedFeatures = topological_offset::TrackedFeatures;
+    int tracked_feature_t(TrackedFeatures& tf, size_t tid);
+    int tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f);
+    int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
+    int tracked_feature_v(TrackedFeatures& tf, size_t v);
     /// The surface group as loaded, kept because the classification below is redone on demand.
     MatrixXd m_sheet_V;
     MatrixXi m_sheet_F;
@@ -3491,12 +3508,15 @@ public:
      */
     void t_ops_loop();
     /**
-     * EXPERIMENTAL_t_ops_grow with EXPERIMENTAL_t_ops_grow_subcomplex (12-12, TOpsGrow3d.cpp): the
-     * 3D twin of TopoOffsetTriMesh::t_ops_grow() under its 12-12 switch, the growth loop of
-     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, "THE DESIGN, 12-12". Membership in
-     * O is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
-     * O), which every split carries to the pieces of the simplex it splits. 3D, one Out entry,
-     * after construct_offset() without the march; the 12-12 rules only.
+     * EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the 3D twin of TopoOffsetTriMesh::t_ops_grow()
+     * (TOpsGrow2d.cpp at 135b33f27b), the growth loop of
+     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md one dimension up. Membership in O
+     * is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
+     * O), which every split carries to the pieces of the simplex it splits. As 2D's: takes at the
+     * front vertices in the two-queue order, precondition (C) restored by derived passes before
+     * each take; permission and input per tracked feature; the termination length l_k from
+     * EXPERIMENTAL_t_ops_growth_termination_len; with WMTK_GROW_REMESH=1, a remesh of the whole
+     * mesh between rounds (R3). 3D, one Out entry, after construct_offset() without the march.
      */
     void t_ops_grow();
     /// Set by t_ops_loop(), as 2D's: face_is_on_surface(), vertex_is_on_surface() and
@@ -3571,6 +3591,41 @@ public:
     /// Whether no marked vertex within two edges of a vertex of the cells tids (an operation's new
     /// cells) can advance; false, and counted, refuses the operation, which the engine rolls back.
     bool t_ops_cannot_advance_kept(const std::vector<size_t>& tids);
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): set around its remeshing
+    /// operations, null elsewhere. invariants() asks it last, with the tets the operation made, on
+    /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
+    /// (connectivity and the attribute groups, labels included). As 2D's.
+    std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow3d.cpp): set
+    /// around the pass, null elsewhere. In place of the loop's cell-label sides (t_ops_side()),
+    /// which do not see O's two-, one- and zero-dimensional parts: how vertex vid moves (0
+    /// frozen, 1 the engine's move, 2 along the level set, smooth_front_on_level_set()), read by
+    /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
+    /// level set, read by smoothing_position_is_allowed(). As 2D's.
+    std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
+    /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
+    /// front face at vid further outside delta +- tol than it was at x, read by
+    /// smooth_front_on_level_set(). As 2D's, with front faces for front edges.
+    std::function<bool(size_t, const Vector3d&, const Vector3d&)> m_t_ops_grow_front_ok;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its length collapses (R3b, TOpsGrow3d.cpp):
+    /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
+    /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
+    /// (sorted vertices) is in it, else 0; m_t_ops_grow_sub(1, {a, b, -}) the order of edge (a, b)
+    /// and m_t_ops_grow_sub(0, {v, -, -}) the order of vertex v (TetMesh's orders: 0 off the
+    /// substructure, 1 on a surface of it, 2 on a curve of it, 3 a point of it). Read by
+    /// face_is_on_surface(), substructure_order_of_edge(), substructure_order_of_vertex() and
+    /// substructure_feature_neighbors() (the edges of order 2). 3D only: 2D's grow loop runs its
+    /// own link condition on edges (TOpsGrow2d.cpp, sub_link_ok()), and the 3D condition with its
+    /// dummy-vertex cones is the engine's (TetMesh::substructure_link_condition()), called, not
+    /// copied.
+    std::function<size_t(int, const std::array<size_t, 3>&)> m_t_ops_grow_sub;
+    /// Set and cleared with m_t_ops_grow_sub: whether vertex vid lies on a face of that
+    /// substructure, read by vertex_is_on_surface(). Its own hook, so that the grow loop keeps
+    /// each vertex's answer: TetMesh::compute_vertex_order() asks it of every neighbour of the
+    /// vertex and of the two other vertices of each face at it, and each answer walks every face at
+    /// that vertex.
+    std::function<bool(size_t)> m_t_ops_grow_sub_on;
     /// Set by t_ops_loop() around its swap pass when it flips the front
     /// (EXPERIMENTAL_t_ops_front_flips, 12-09): swap_before_surface() takes a flip of a front edge
     /// (a, b) that m_t_ops_front_flip_ok(a, b, c, d) passes, judged as every other swap of the pass,
@@ -3927,6 +3982,10 @@ public:
     bool face_is_on_surface(const size_t fid) const override;
 
     size_t get_order_of_vertex(const size_t vid) const override;
+    /// The base's (TetOptimizerMesh), or, with m_t_ops_grow_sub set, its substructure.
+    size_t substructure_order_of_edge(const std::array<size_t, 2>& vids) const override;
+    size_t substructure_order_of_vertex(size_t vid) const override;
+    void substructure_feature_neighbors(size_t vid, std::vector<size_t>& out) const override;
     /// Compute the vertex order for every vertex.
     void init_vertex_order();
 

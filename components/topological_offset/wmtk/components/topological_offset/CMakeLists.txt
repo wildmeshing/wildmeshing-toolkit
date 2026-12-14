@@ -17,6 +17,7 @@ set(SRC_FILES
 	TOpsGrow2d.cpp
 	TOpsLoop3d.cpp
 	TOpsGrow3d.cpp
+	TrackedFeatures.hpp
 
 	TopoOffsetTriMesh.h
 	TopoOffsetTriMesh.cpp

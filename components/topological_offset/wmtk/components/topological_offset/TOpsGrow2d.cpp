@@ -21,72 +21,10 @@
 
 namespace wmtk::components::topological_offset {
 
-// The tracked features (TopoOffsetTriMesh.h, TrackedFeatures), by a key of tag ids (a set of tag
-// ids is written as its size, then the ids; the outside of the mesh is the set {-1}).
-namespace {
-using FKey = std::vector<int64_t>;
-void put_set(FKey& key, const std::vector<int64_t>& s)
-{
-    key.push_back(int64_t(s.size()));
-    key.insert(key.end(), s.begin(), s.end());
-}
-} // namespace
-
-static std::string tf_set_name(
-    const std::map<int64_t, std::string>& id_to_name,
-    const std::vector<int64_t>& s)
-{
-    if (s.size() == 1 && s[0] == -1) return "outside";
-    if (s.empty()) return "untagged";
-    std::vector<std::string> ns;
-    for (const int64_t id : s) {
-        const auto it = id_to_name.find(id);
-        ns.push_back(it == id_to_name.end() ? std::to_string(id) : it->second);
-    }
-    std::sort(ns.begin(), ns.end());
-    return fmt::format("{}", fmt::join(ns, "+"));
-}
-
-static std::string tf_names_of(
-    const std::map<int64_t, std::string>& id_to_name,
-    const std::set<std::vector<int64_t>>& sets,
-    const char* sep)
-{
-    std::vector<std::string> ns;
-    for (const auto& s : sets) ns.push_back(tf_set_name(id_to_name, s));
-    std::sort(ns.begin(), ns.end());
-    return fmt::format("{}", fmt::join(ns, sep));
-}
-
-static int tf_id(
-    TopoOffsetTriMesh::TrackedFeatures& tf,
-    const FKey& key,
-    const int dim,
-    const std::function<std::string()>& name)
-{
-    const auto it = tf.ids.find(key);
-    if (it != tf.ids.end()) return it->second;
-    const int id = int(tf.names.size());
-    tf.ids.emplace(key, id);
-    tf.names.push_back(name());
-    tf.dims.push_back(dim);
-    return id;
-}
-
-static std::vector<int64_t> tf_face_set(
-    const TopoOffsetTriMesh::TrackedFeatures& tf,
-    const CellTag& tags)
-{
-    std::vector<int64_t> s;
-    for (const int64_t id : tags) {
-        if (!tf.skip.count(id)) s.push_back(id);
-    }
-    return s; // sorted: CellTag is a std::set
-}
-
+// The tracked features: TrackedFeatures.hpp (the key and name helpers, shared with 3D).
 int TopoOffsetTriMesh::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
 {
-    const auto s = tf_face_set(tf, m_face_attribute[fid].tags);
+    const auto s = tf_cell_set(tf, m_face_attribute[fid].tags);
     FKey key{0};
     put_set(key, s);
     return tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
@@ -96,7 +34,7 @@ int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
 {
     std::set<std::vector<int64_t>> sides;
     const auto fids = get_incident_fids_for_edge(a, b);
-    for (const size_t fid : fids) sides.insert(tf_face_set(tf, m_face_attribute[fid].tags));
+    for (const size_t fid : fids) sides.insert(tf_cell_set(tf, m_face_attribute[fid].tags));
     if (fids.size() < 2) sides.insert({-1});
     std::vector<int64_t> tags;
     for (const int64_t id : edge_own_tags_held(get_tuple_from_edge(simplex::Edge(a, b)))) {
@@ -134,7 +72,7 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
         const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
         const int fe = tracked_feature_e(tf, a, b);
         const auto fids = get_incident_fids_for_edge(a, b);
-        for (const size_t fid : fids) around.insert(tf_face_set(tf, m_face_attribute[fid].tags));
+        for (const size_t fid : fids) around.insert(tf_cell_set(tf, m_face_attribute[fid].tags));
         if (fids.size() < 2) around.insert({-1});
         if (tf.dims[size_t(fe)] == 1) {
             ++n;
@@ -197,7 +135,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "tracked features and forbid the side not to grow into");
         }
     }
-    // Keys of the earlier designs that only 3D still reads (TOpsGrow3d.cpp).
+    // Keys of the 12-12 rules, which no loop runs now; 3D refuses them too (TOpsGrow3d.cpp).
     if (m_offset_params.t_ops_grow_subcomplex || m_offset_params.t_ops_grow_no_refusals ||
         m_offset_params.t_ops_grow_claim_joinable || m_offset_params.t_ops_grow_ids_descending ||
         m_offset_params.t_ops_grow_split_unjoinable_notches) {

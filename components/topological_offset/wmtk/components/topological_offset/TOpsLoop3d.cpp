@@ -3598,6 +3598,8 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
             !smoothing_position_is_allowed(vid, q)) {
             continue;
         }
+        // The grow loop's band rule on the front faces at the vertex (m_t_ops_grow_front_ok).
+        if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
         for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);
         return true;
     }

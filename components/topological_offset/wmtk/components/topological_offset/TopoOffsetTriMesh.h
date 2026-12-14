@@ -20,6 +20,7 @@
 #include "OffsetPotential.hpp"
 #include "Parameters.h"
 #include "SimplicialComplexBVH.hpp"
+#include "TrackedFeatures.hpp"
 
 using CellTag = std::set<int64_t>;
 
@@ -1028,14 +1029,9 @@ public:
     /// a curve = the tracked edges with the same sides and edge tags; a point = a vertex with a
     /// point tag, with 1 or 3+ tracked edges, or with two tracked edges of different curves. Each
     /// simplex lies in exactly one feature. Read from the tags with `skip` (the bands' output
-    /// tags) left out; numbered in the order met, named as the grow log prints them.
-    struct TrackedFeatures
-    {
-        CellTag skip;
-        std::map<std::vector<int64_t>, int> ids;
-        std::vector<std::string> names;
-        std::vector<int> dims;
-    };
+    /// tags) left out; numbered in the order met, named as the grow log prints them
+    /// (TrackedFeatures.hpp, shared with 3D).
+    using TrackedFeatures = topological_offset::TrackedFeatures;
     int tracked_feature_f(TrackedFeatures& tf, size_t fid);
     int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
     int tracked_feature_v(TrackedFeatures& tf, size_t v);
@@ -3376,10 +3372,11 @@ public:
     void t_ops_loop();
     /**
      * EXPERIMENTAL_t_ops_grow (12-11, TOpsGrow2d.cpp): the growth loop of
-     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md, "THE DESIGN, 12-11 evening".
-     * Each simplex is allowed or forbidden; the band O grows from the input complex I by takes
-     * at its front vertices, each reading the vertex's closed star; the allowed set, the
-     * forbidden set and O are kept full by the shared simplicial embedding. No remeshing.
+     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md (the current design; precondition
+     * (C), PRECONDITION_C.md). Each simplex is allowed or forbidden, by permission per tracked
+     * feature; the band O grows from the input complex I by takes at its front vertices, each
+     * reading the vertex's closed star. With env WMTK_GROW_REMESH=1 (12-13), a remesh of the
+     * whole mesh runs between rounds (R3, in t_ops_grow()).
      * Membership in O is per simplex: the vertex, edge and face labels (1 on I, 2 on the rest
      * of O, 0 off O), which every split carries to the pieces of the simplex it splits. 2D,
      * one Out entry, after construct_offset() without the march.

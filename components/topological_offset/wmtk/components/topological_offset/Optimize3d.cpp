@@ -235,6 +235,8 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
     // same reason. 2D's reads each edge through both its corners (Optimize2d.cpp): its link
     // condition (TriMesh::substructure_link_condition()) asks no order of the link's vertices,
     // so it reads one step from the edge.
+    // The grow loop's length collapses: on a face of its substructure (m_t_ops_grow_sub_on).
+    if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
     if (m_t_ops) {
         return for_each_face_pair_at(
             vid,
@@ -264,7 +266,13 @@ bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
     // cells' tags (Uday, 12-08); a face of the domain wall, with one cell, is not tracked. For one
     // tag (m_t_ops_entity): its boundary, or a face carrying it. As 2D's edge_is_on_surface().
     // A face's id is its lowest cell's id times 4 plus its local index there
-    // (TetMesh::Tuple::fid()).
+    // (TetMesh::Tuple::fid()). The grow loop's length collapses (m_t_ops_grow_sub): its
+    // substructure.
+    if (m_t_ops_grow_sub) {
+        std::array<size_t, 3> f = get_face_vids(tuple_from_face(fid / 4, int(fid % 4)));
+        std::sort(f.begin(), f.end());
+        return m_t_ops_grow_sub(2, f) != 0;
+    }
     if (m_t_ops) {
         const Tuple f = tuple_from_face(fid / 4, int(fid % 4));
         const std::optional<Tuple> other = f.switch_tetrahedron(*this);
@@ -272,6 +280,34 @@ bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
         return face_tracked_live(fid, f.tid(*this), other->tid(*this));
     }
     return m_face_attribute.at(fid).m_is_surface_fs;
+}
+
+size_t TopoOffsetTetMesh::substructure_order_of_edge(const std::array<size_t, 2>& vids) const
+{
+    // See the declaration (m_t_ops_grow_sub).
+    if (m_t_ops_grow_sub) return m_t_ops_grow_sub(1, {{vids[0], vids[1], size_t(-1)}});
+    return TetOptimizerMesh::substructure_order_of_edge(vids);
+}
+
+size_t TopoOffsetTetMesh::substructure_order_of_vertex(const size_t vid) const
+{
+    // See the declaration (m_t_ops_grow_sub).
+    if (m_t_ops_grow_sub) return m_t_ops_grow_sub(0, {{vid, size_t(-1), size_t(-1)}});
+    return TetOptimizerMesh::substructure_order_of_vertex(vid);
+}
+
+void TopoOffsetTetMesh::substructure_feature_neighbors(const size_t vid, std::vector<size_t>& out)
+    const
+{
+    // See the declaration (m_t_ops_grow_sub): every edge of order 2 at vid, the ones the link
+    // condition's walk over the substructure's faces finds again included (it removes repeats).
+    if (m_t_ops_grow_sub) {
+        for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
+            if (m_t_ops_grow_sub(1, {{vid, u, size_t(-1)}}) >= 2) out.push_back(u);
+        }
+        return;
+    }
+    TetOptimizerMesh::substructure_feature_neighbors(vid, out);
 }
 
 bool TopoOffsetTetMesh::face_tracked_live(const size_t fid, const size_t t1, const size_t t2) const
@@ -2067,6 +2103,8 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
     // level set where the move starts (smoothing_position_is_allowed()). With "level_set" a front
     // vertex on a region boundary is not moved: the level set and the boundary leave it no surface
     // to slide on, only a curve. As 2D's.
+    // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles. As 2D's.
+    if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
             t_ops_side(vid) == TOpsSide::Front) {
@@ -2150,6 +2188,10 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // envelope by smoothing_energy_envelope() like any held vertex.
     if (tetwild_rules()) {
+        // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
+        if (m_t_ops_grow_smooth_role)
+            return m_t_ops_grow_smooth_role(vid) == 2 ? smooth_front_on_level_set(t)
+                                                      : TetOptimizerMesh::smooth_after(t);
         // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
         // on the level set (smooth_front_on_level_set()). As 2D's.
         if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&
