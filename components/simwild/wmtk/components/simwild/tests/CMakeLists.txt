@@ -16,6 +16,7 @@ set(SRC_FILES
     test_simplify_boundary.cpp
     test_late_feature_tracking.cpp
     test_order2_tube.cpp
+    test_junction_features.cpp
     test_feature_inputs.cpp
     test_level_crossing.cpp
     test_tight_seal_pair_fill.cpp

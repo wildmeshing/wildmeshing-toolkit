@@ -844,7 +844,13 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // Around the input after a simplification, the input's own curve ends and junctions: the
         // anchors are centred on them, and an end the simplification made is anchored where it is
         // (TriOptimizerMesh::m_input_curve_points).
-        if (!env_around_simplified && simplify) mesh.set_input_curve_points(V_in, E_in);
+        if (!env_around_simplified && simplify) {
+            std::vector<LabelIds> E_in_sets(E_in_input.size());
+            for (size_t i = 0; i < E_in_input.size(); ++i) {
+                E_in_sets[i] = LabelIds{LabelId(E_in_input[i])};
+            }
+            mesh.set_input_curve_points(V_in, E_in, E_in_sets);
+        }
         mesh.init_mesh(
             V,
             V_rational,
@@ -863,6 +869,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 read,
                 V_in,
                 E_in,
+                E_in_input,
                 collapses,
                 V_simp,
                 E_simp,
@@ -985,7 +992,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // (TriOptimizerMesh::ReferencePoints), set before init_mesh() anchors.
         if (held) {
             mesh.m_has_reference = true;
-            mesh.set_input_curve_points(V_in, E_in);
+            mesh.set_input_curve_points(V_in, E_in, E_in_sets);
             mesh.set_reference_points(reference_points, reference_point_labels);
         }
         mesh.init_mesh(

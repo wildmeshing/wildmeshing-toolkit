@@ -286,14 +286,13 @@ public:
      * for the link condition. Only the tube it is held to, and vertex_has_feature_edge(), read
      * the kind.
      *
-     * Within a kind the tag is a union: which curve an edge belongs to is not carried through
-     * the optimization, and the kind's edges are held by one tube around all its curves.
-     * Tracked faces are different: each carries its labels (SurfaceTagAttributes::labels())
-     * through every operation and is held to its own inputs' envelopes, because one envelope
-     * around every input let a solid's boundary ride a sheet crossing it -- measured, 12 faces up
-     * to 3.61 eps off the solid -- and an audit at the end can find that but not prevent it.
-     * Curves are expected to follow the faces once two of them close together can be measured
-     * drifting the same way.
+     * Within a kind each edge carries the inputs it lies on (m_feature_inputs, m_order2_inputs)
+     * through every operation, as a tracked face carries its labels
+     * (SurfaceTagAttributes::labels()), and is held to those inputs' tubes: one envelope around
+     * every input let a solid's boundary ride a sheet crossing it -- measured on the faces, 12
+     * faces up to 3.61 eps off the solid -- and an audit at the end can find that but not prevent
+     * it. The inputs are carried, not the curve: no edge records which connected curve it is
+     * part of.
      */
     struct FeatureEdgeAttributes
     {
@@ -483,11 +482,39 @@ public:
      * (1 face) and the non-manifold edges (3 and more); simwild keeps it, its non-manifold edges
      * being where the pieces it was given meet. tetwild holds its open boundaries only, and its
      * override says why.
+     *
+     * The count alone. Every application also holds an edge where one input ends, whatever the
+     * count: see holds_order2_edge_at(), which asks both.
      */
     virtual bool holds_order2_edge(const size_t n_faces) const
     {
         return n_faces == 1 || n_faces >= 3;
     }
+
+    /**
+     * @brief Does the application hold the edge `vids` as order-2, as it lies now?
+     *
+     * Its count rule (holds_order2_edge(), the application's), or the junction rule every
+     * application holds: some label is on exactly one of the tracked faces at the edge
+     * (some_label_on_one()), an input ending there. With 1 face that is the count rule's open
+     * boundary; with 2, where two surfaces meet, their labels differ -- a face-tagged patch
+     * lying in a region interface ends on an edge with two tracked faces, as every edge inside
+     * the interface has, and until 2026-12 its rim was free; with 3 or more, an input's rim lying
+     * on another's surface, which tetwild's count rule leaves free.
+     */
+    bool holds_order2_edge_at(const std::array<size_t, 2>& vids) const;
+
+    /**
+     * @brief Does the application anchor a vertex where sheets of tracked faces touch, with no
+     * tagged edge there: its tracked faces not edge-connected (TetMesh::compute_vertex_order()
+     * says order 3), as two solids touching at a point?
+     *
+     * The point twin of a non-manifold edge, and decided by the same choice: the default
+     * anchors it, as it holds those edges -- unanchored, the link condition keeps the touch but
+     * nothing keeps it in place. tetwild holds open boundaries only, and its override leaves
+     * these free too.
+     */
+    virtual bool holds_touching_sheets() const { return true; }
 
     /**
      * @brief The input's own curves, when the envelopes are built around the input
@@ -527,14 +554,16 @@ public:
         std::vector<Eigen::Vector2i> order2;
         std::vector<LabelIds> order2_inputs;
         /// Where the input's curves -- those segments and the feature curves -- end or three or
-        /// more meet, coincident vertices merged.
+        /// more meet, or one input's curve ends (anchor_feature_points()'s rules), coincident
+        /// vertices merged.
         std::vector<Eigen::Vector3d> points;
     };
     std::optional<InputCurves> m_input_curves;
     /**
      * @brief Set m_input_curves from the input surface `V`, `F`, each face with its input set
      * (`F_inputs`), and the feature curves (`features`, may be null): per input, the edges
-     * holds_order2_edge() holds by their count of that input's faces.
+     * holds_order2_edge() holds by their count of that input's faces, and those with one face of
+     * it, where it ends (holds_order2_edge_at()).
      */
     void set_input_curves(
         const std::vector<Eigen::Vector3d>& V,
@@ -543,19 +572,20 @@ public:
         const utils::FeatureInputs* features);
 
     /**
-     * @brief Tag the input's order-2 edges the application holds (holds_order2_edge()) with the
-     * order2 kind and build their tube, m_order2_edge_envelope, of half-width `eps`. Returns the
-     * number of edges tagged.
+     * @brief Tag the input's order-2 edges the application holds (holds_order2_edge_at()) with
+     * the order2 kind and build their tube, m_order2_edge_envelope, of half-width `eps`. Returns
+     * the number of edges tagged.
      *
-     * An order-2 edge has 1 tracked face (an open boundary) or 3 and more (a non-manifold
-     * edge): it is where a sheet ends. The one-sided surface envelope cannot see a sheet
-     * shortening there -- a rim sliding inward keeps every face on its sheet -- so these edges
-     * need a tube of their own, and they need it whether or not topology is preserved: keeping
-     * them in place is a geometric guarantee, separate from the topological one. Measured on
-     * simwild, whose smoothing had no boundary check: an open square inside a cube lost 3 of its
-     * 4 corners, its rim 7.4 tube radii off at the default eps and 14.8 at eps_rel 1e-3, the
-     * same 0.038 at every eps. Tagged, the edges get every check the feature kind has: the
-     * collapse guard, the smoothing containment, the swap refusal, the link condition's orders.
+     * An order-2 edge has 1 tracked face (an open boundary), 3 and more (a non-manifold edge),
+     * or faces where some input ends (holds_order2_edge_at()): it is where a sheet ends. The
+     * one-sided surface envelope cannot see a sheet shortening there -- a rim sliding inward keeps
+     * every face on its sheet -- so these edges need a tube of their own, and they need it whether
+     * or not topology is preserved: keeping them in place is a geometric guarantee, separate from
+     * the topological one. Measured on simwild, whose smoothing had no boundary check: an open
+     * square inside a cube lost 3 of its 4 corners, its rim 7.4 tube radii off at the default eps
+     * and 14.8 at eps_rel 1e-3, the same 0.038 at every eps. Tagged, the edges get every check the
+     * feature kind has: the collapse guard, the smoothing containment, the swap refusal, the link
+     * condition's orders.
      *
      * Call once after init, with the tracked faces final. Membership is decided here, from the
      * tracked-face counts, and then carried: an edge the operations make order-2 is not the
@@ -591,7 +621,7 @@ public:
         bool exact);
     /**
      * @brief After a collapse: drop the order2 kind from each edge of `cache` (v_old renamed to
-     * v_new) whose tracked-face count holds_order2_edge() no longer holds.
+     * v_new) that holds_order2_edge_at() no longer holds.
      *
      * The tag holds an edge while it is still order-2. Without preserve_topology a collapse may
      * close a slit, glue a sheet's rim onto another sheet or remove a lone triangle, and the
@@ -722,9 +752,12 @@ public:
     /**
      * @brief Anchor the 0-dimensional features, after the edge tags are final: every vertex
      * with 1 or 3+ tagged edges (where a tagged curve ends, or three or more meet -- the vertices
-     * the link condition counts as order 3), and every vertex of `input_point_vids`. Turns
-     * feature-point tracking on when there is something to anchor, so a run without any pays no
-     * per-operation cost. Returns the number of anchors made.
+     * the link condition counts as order 3), every vertex where one input curve ends (some
+     * label of a kind on exactly one of its tagged edges, some_label_on_one(): two input curves
+     * meeting end to end, until 2026-12 free), every vertex where sheets touch with no tagged
+     * edge if the application holds those (holds_touching_sheets()), and every vertex of
+     * `input_point_vids`. Turns feature-point tracking on when there is something to anchor, so
+     * a run without any pays no per-operation cost. Returns the number of anchors made.
      *
      * Each anchor's radius is the smallest of the radii of the kinds it is on: `order2_radius`
      * if it has an order2 edge, `feature_radius` if it has a feature edge or is an input point.

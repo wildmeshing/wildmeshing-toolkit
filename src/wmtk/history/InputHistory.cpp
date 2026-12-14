@@ -1,6 +1,7 @@
 #include "InputHistory.hpp"
 #include "Replay.hpp"
 
+#include <wmtk/LabelIds.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
@@ -59,6 +60,7 @@ CurveHistory curves_from_input(
     const io::ReadProvenance& read,
     const MatrixXd& V_in,
     const MatrixXi& E_in,
+    const std::vector<int>& E_in_input,
     const std::vector<Edit>& collapses,
     const MatrixXd& V_out,
     const MatrixXi& E_out,
@@ -79,11 +81,22 @@ CurveHistory curves_from_input(
     h.face_alive.assign(h.faces.size(), 1);
 
     // The feature points, on the welded network, each on the first vertex of the files that
-    // became it.
+    // became it: other than two segments, or a curve input on exactly one of them.
+    if (!E_in_input.empty() && E_in_input.size() != size_t(E_in.rows())) {
+        log_and_throw_error(
+            "curve history: {} segments and {} segment inputs",
+            E_in.rows(),
+            E_in_input.size());
+    }
     std::vector<int> valence(V_in.rows(), 0);
+    std::vector<std::vector<LabelIds>> inputs_at(V_in.rows());
     for (Eigen::Index e = 0; e < E_in.rows(); ++e) {
         ++valence[E_in(e, 0)];
         ++valence[E_in(e, 1)];
+        if (E_in_input.empty()) continue;
+        const LabelIds in{LabelId(E_in_input[size_t(e)])};
+        inputs_at[E_in(e, 0)].push_back(in);
+        inputs_at[E_in(e, 1)].push_back(in);
     }
     std::vector<uint64_t> raw_of(V_in.rows(), kNoVertex);
     for (size_t r = 0; r < read.vertex_map.size(); ++r) {
@@ -91,7 +104,9 @@ CurveHistory curves_from_input(
         if (w >= 0 && w < int(raw_of.size()) && raw_of[w] == kNoVertex) raw_of[w] = r;
     }
     for (Eigen::Index w = 0; w < V_in.rows(); ++w) {
-        if (valence[w] != 2 && raw_of[w] != kNoVertex) h.features.push_back({{raw_of[w]}});
+        if ((valence[w] != 2 || some_label_on_one(inputs_at[w])) && raw_of[w] != kNoVertex) {
+            h.features.push_back({{raw_of[w]}});
+        }
     }
     std::sort(h.features.begin(), h.features.end());
 
@@ -165,7 +180,7 @@ CurveHistory curves_from_features(
         E(Eigen::Index(e), 0) = int(features.edges[e][0]);
         E(Eigen::Index(e), 1) = int(features.edges[e][1]);
     }
-    return curves_from_input(read, V, E, {}, V, E, {}, /*keep_z=*/true);
+    return curves_from_input(read, V, E, features.edge_input, {}, V, E, {}, /*keep_z=*/true);
 }
 
 } // namespace wmtk::history

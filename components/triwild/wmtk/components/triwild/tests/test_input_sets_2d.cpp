@@ -431,3 +431,26 @@ TEST_CASE("preserve-topology-2d-curve-vertex-stays-on-its-curve", "[triwild][pre
         CHECK(mesh.m_off_curve_rejects.load() == (preserve ? 1u : 0u));
     }
 }
+
+TEST_CASE("triwild-anchors-where-one-input-curve-ends", "[triwild][input_sets][junctions]")
+{
+    // The fan's two tracked segments meet at x. Of two inputs, each input's curve ends there, and
+    // x is anchored: every application anchors a vertex where one input's curve ends -- some
+    // label on exactly one of its segments (some_label_on_one()) -- whatever its count rule, and
+    // triwild's holds the ends alone (TriWildMesh::holds_order2_vertex()). Of one input, x lies
+    // inside its curve and stays free. v1 and v2, one segment each, are ends either way.
+    for (const bool two_inputs : {true, false}) {
+        CAPTURE(two_inputs);
+        Parameters params = make_params();
+        TriWildMesh mesh(params, 1.0, 0);
+        build_fan(mesh, LabelIds{0}, two_inputs ? LabelIds{1} : LabelIds{0});
+        mesh.anchor_feature_points({}, 0.1, 0.1);
+        const auto anchored = [&mesh](const size_t v) {
+            return mesh.m_feature_point_attribute[v].m_feature_point_id !=
+                   TriWildMesh::NO_FEATURE_POINT;
+        };
+        CHECK(anchored(V1));
+        CHECK(anchored(V2));
+        CHECK(anchored(X) == two_inputs);
+    }
+}

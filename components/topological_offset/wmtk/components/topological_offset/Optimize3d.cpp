@@ -5817,7 +5817,7 @@ void TopoOffsetTetMesh::held_topology_check(const std::string& pass)
             const FeatureEdgeAttributes& attr = m_feature_edge_attribute[e.eid(*this)];
             if (!attr.has(FeatureEdgeAttributes::order2)) continue;
             const std::array<size_t, 2> p{{e.vid(*this), e.switch_vertex(*this).vid(*this)}};
-            if (!holds_order2_edge(get_num_surface_faces_for_edge(p))) ++n_stale;
+            if (!holds_order2_edge_at(p)) ++n_stale;
         }
     }
     if (!m_held_topology) {

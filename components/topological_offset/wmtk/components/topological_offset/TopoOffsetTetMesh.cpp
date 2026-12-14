@@ -484,8 +484,8 @@ size_t TopoOffsetTetMesh::untrack_unbounding(
     }
     wmtk::vector_unique(corners);
     wmtk::vector_unique(edges);
-    // An order-2 tag on an edge of a face untracked here is stale once the edge no longer has an
-    // order-2 count of tracked faces: drop it now, as the construction's own change, rather than
+    // An order-2 tag on an edge of a face untracked here is stale once the edge is no longer
+    // order-2 (holds_order2_edge_at()): drop it now, as the construction's own change, rather than
     // at the first collapse next to it (drop_stale_order2_tags()), which made the held curves'
     // topology change in the loop. MEASURED (the rod where three blocks meet, DEBUG_held_topology,
     // 2026-11-10): 8 stale tags after the construction, dropped by the collapses of the
@@ -494,8 +494,7 @@ size_t TopoOffsetTetMesh::untrack_unbounding(
     if (m_track_feature_edges) {
         for (const std::array<size_t, 2>& e : edges) {
             FeatureEdgeAttributes& tags = m_feature_edge_attribute[tuple_from_edge(e).eid(*this)];
-            if (tags.has(FeatureEdgeAttributes::order2) &&
-                !holds_order2_edge(get_num_surface_faces_for_edge(e))) {
+            if (tags.has(FeatureEdgeAttributes::order2) && !holds_order2_edge_at(e)) {
                 tags.remove(FeatureEdgeAttributes::order2);
                 ++n_order2_local;
             }
