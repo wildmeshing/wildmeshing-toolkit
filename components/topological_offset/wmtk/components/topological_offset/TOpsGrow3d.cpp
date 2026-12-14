@@ -658,7 +658,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
     };
-    const auto split_mid = [&](const size_t a, const size_t b) {
+    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
+    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond_f; // each face at (a, b): its third vertex, band
         for (const F3& f : faces_at_edge(a, b)) {
@@ -678,10 +679,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        if (from_a != nullptr) {
+            m_edge_split_mode = EdgeSplitMode::TSplit;
+            m_t_split.local().from = a;
+            m_t_split.local().fraction = *from_a;
+            m_t_split.local().new_vertex = size_t(-1);
+        }
         std::vector<Tuple> made;
-        if (!split_edge(t, made) || vert_capacity() != m + 1) {
+        if (!split_edge(t, made) || vert_capacity() != m + 1 ||
+            (from_a != nullptr && m_t_split.local().new_vertex != m)) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1234,6 +1243,24 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     TakeStats run_st;
     size_t left_last = 0;
+    // EXPERIMENTAL 12-14 (log only, Uday 12-14): why the derived passes split. A tet breaks (C)
+    // when it has a forbidden face; the face is forbidden by the config (allowed_*_k() false), or
+    // only by the band's no-self-contact rule (in O, not in Cl St_O(s)). And the tets' sizes, in
+    // l_k: [1, 2), [2, 4), [4, 8), [8, 16), >= 16. MEASURED (contact runs without remeshing,
+    // r2_sphere_convex c_in and c): 93k-137k splits restoring (C), 0 in the runs with nothing
+    // forbidden or a region forbidden; O's edges within 0.25 delta of a forbidden simplex have a
+    // median length of 2.7-3.7 l_k, those beyond 0.5 delta 15-25 l_k.
+    struct PassWhy
+    {
+        size_t by_config = 0, self_only = 0, at_s = 0;
+        std::array<size_t, 5> by_size{};
+    } pass_why;
+    // EXPERIMENTAL 12-14 (Uday 12-14, "we can try"), env WMTK_GROW_GAP_CUT=1: restoring (C) by
+    // the gap cut in place of the derived pass (the take, below, says what it does and why).
+    const bool gap_cut = [] {
+        const char* e = std::getenv("WMTK_GROW_GAP_CUT");
+        return e != nullptr && std::string(e) == "1";
+    }();
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
     // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
     enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
@@ -1314,6 +1341,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         struct Breaking
         {
             std::vector<T4> tets;
+            std::vector<double> sizes; // each tet's, for pass_why
             double diam = 0; // the largest size among them
             size_t size() const { return tets.size(); }
         };
@@ -1337,6 +1365,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 const double d = area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
                 if (d < l) continue;
                 br.tets.push_back(vs);
+                br.sizes.push_back(d);
                 br.diam = std::max(br.diam, d);
             }
             return br;
@@ -1359,13 +1388,74 @@ void TopoOffsetTetMesh::t_ops_grow()
                     for (const F3& f : faces_of(t4)) fs.insert(f);
                     for (const E2& e : edges_of_tet(t4)) es.insert(e);
                 }
-                for (const T4& t4 : br.tets) split_tet_c(t4);
-                for (const F3& f : fs) split_face_c(f);
-                for (const auto& [a, b] : es) split_mid(a, b);
-                ++st.passes;
-                st.split_t += br.tets.size();
-                st.split_f += fs.size();
-                st.split_e += es.size();
+                std::vector<bool> at_s(br.tets.size(), false);
+                for (size_t i = 0; i < br.tets.size(); ++i) {
+                    const T4& vs = br.tets[i];
+                    bool cfg = false;
+                    for (const size_t v : vs) cfg = cfg || (v != s && !allowed_vertex_k(k, v));
+                    for (const auto& [a, b] : edges_of_tet(vs))
+                        cfg = cfg || !allowed_edge_k(k, a, b);
+                    for (const F3& f : faces_of(vs)) cfg = cfg || !allowed_face_k(k, f);
+                    ++(cfg ? pass_why.by_config : pass_why.self_only);
+                    for (const auto& [a, b] : edges_of_tet(vs))
+                        at_s[i] = at_s[i] || ((a == s || b == s) && forb_e(a, b));
+                    for (const F3& f : faces_of(vs)) at_s[i] = at_s[i] || (has_s(f) && forb_f(f));
+                    pass_why.at_s += at_s[i];
+                    const double r = br.sizes[i] / l;
+                    ++pass_why.by_size[r < 2 ? 0 : r < 4 ? 1 : r < 8 ? 2 : r < 16 ? 3 : 4];
+                }
+                if (gap_cut) {
+                    // The gap cut (WMTK_GROW_GAP_CUT): each edge (s, w) of the breaking tets split
+                    // at distance min(l_k / 2, |s w| / 2) from w. A breaking tet (s, x, y, z)
+                    // whose forbidden faces lie in (x, y, z) leaves the piece (s, m_x, m_y, m_z):
+                    // its faces off s lie in (s, w, w') or inside the tet, so it breaks (C) no
+                    // more. The rest of the tet has its vertices within l_k / 2 of the plane of
+                    // (x, y, z), so its tets' inside balls, inside that slab, are smaller than
+                    // l_k and no take splits them again. A breaking tet with a forbidden edge or
+                    // face at s keeps it in every piece at s, wherever its edges are cut, so no
+                    // piece of it at s is ever in D(s); its edges at s are cut at
+                    // min(l_k / 2, |s w| / 2) from s instead: its piece at s then lies in the
+                    // ball of radius l_k / 2 about s, so its inside ball is smaller than l_k and
+                    // (C) holds after one take. An edge of such a tet and of a tet whose forbidden
+                    // faces lie in (x, y, z) takes the cut at s; the second tet's piece at s still
+                    // has no forbidden face. Each edge is cut at a point of its own, so the tets
+                    // sharing it agree. MEASURED, the derived pass (r2_sphere_convex c_in, no
+                    // remeshing): 11234 tets split, 79% of them in their last halving (1-2 l_k),
+                    // each halving 4-5 times as many as the one before: the pass refines the
+                    // whole contact to l_k, where only the distance to it matters. MEASURED, the
+                    // cut from w alone (same run): 1854 tets, 17 s against 142 s, but the round
+                    // cap: 3 tets with a forbidden simplex at s lost 0.21 l_k a round (4.82 to
+                    // 3.75 l_k in rounds 5-10), one restoring take per vertex a round. MEASURED,
+                    // the 28 cases (runs3d_grow_12-14, s9all_off and s9all_on): all converge, but
+                    // with remeshing the worst AMIPS of the last remesh rises from 35-95 to
+                    // 5117-19350 in every case that restores (C): the cut at l_k / 2 from w
+                    // leaves pieces next to w as thin as l_k / 2 and as wide as the tet
+                    // (TOpsGrow2d.cpp traces the same in 2D).
+                    std::set<size_t> ws, near_s;
+                    for (size_t i = 0; i < br.tets.size(); ++i) {
+                        for (const size_t w : br.tets[i]) {
+                            if (w == s) continue;
+                            ws.insert(w);
+                            if (at_s[i]) near_s.insert(w);
+                        }
+                    }
+                    for (const size_t w : ws) {
+                        const double len = (P(w) - P(s)).norm();
+                        const double d = std::min(0.5 * l, 0.5 * len) / len;
+                        const Rational from_s(near_s.count(w) ? d : 1.0 - d);
+                        split_mid(s, w, &from_s);
+                    }
+                    ++st.passes;
+                    st.split_e += ws.size();
+                } else {
+                    for (const T4& t4 : br.tets) split_tet_c(t4);
+                    for (const F3& f : fs) split_face_c(f);
+                    for (const auto& [a, b] : es) split_mid(a, b);
+                    ++st.passes;
+                    st.split_t += br.tets.size();
+                    st.split_f += fs.size();
+                    st.split_e += es.size();
+                }
             }
         }
         const Breaking left = breaking();
@@ -3067,6 +3157,21 @@ void TopoOffsetTetMesh::t_ops_grow()
         short_o,
         short_at_o,
         elapsed());
+    logger().info(
+        "\t[grow] restoring (C) over the run (EXPERIMENTAL 12-14, log only; {}): breaking tets "
+        "restored {}, with a face the config forbids {}, with a face only the band's "
+        "no-self-contact rule forbids {}, with a forbidden edge or face at s {}; by size [1, 2) "
+        "l_k {}, [2, 4) {}, [4, 8) {}, [8, 16) {}, >= 16 l_k {}",
+        gap_cut ? "the gap cut, WMTK_GROW_GAP_CUT=1" : "the derived pass",
+        pass_why.by_config + pass_why.self_only,
+        pass_why.by_config,
+        pass_why.self_only,
+        pass_why.at_s,
+        pass_why.by_size[0],
+        pass_why.by_size[1],
+        pass_why.by_size[2],
+        pass_why.by_size[3],
+        pass_why.by_size[4]);
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's tets carry entry k's output tags (the loop's add_band()); O's faces,
