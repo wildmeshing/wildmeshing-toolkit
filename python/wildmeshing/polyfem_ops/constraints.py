@@ -487,14 +487,18 @@ def write_laplacian_constraint_hdf5(path: str, node_ids: np.ndarray, coords: np.
                                           normalize, interface_faces, smooth_positions))
 
 
-def laplacian_constraint(node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False) -> dict:
+def laplacian_constraint(node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False, rows=None) -> dict:
     """The Laplacian smoothness constraint with A = L, as fitting_constraint
     returns one. Default
     b = 0 enforces harmonic displacements (L·u = 0; zero energy and gradient
     at rest, preserving equilibrium); smooth_positions instead sets
     b = -L·(scale * rest_coords) so absolute positions are harmonic (scale =
     solver units per mesh unit). `normalize` divides A by ||L||_F for a
-    mesh-independent, O(1) energy on smooth u."""
+    mesh-independent, O(1) energy on smooth u. `rows`, if given: the local
+    indices (positions in node_ids) of the nodes whose rows of L are kept,
+    renumbered 0.. in that order; the other nodes enter only through the kept
+    rows' columns (laplacian_smoothing: the free nodes' rows, the fixed ones as
+    fixed values). The normalization is over the kept rows."""
     n = len(node_ids)
     dim = coords.shape[1]
     # Check zero-row-sum on the stiffness matrix S, where the property is
@@ -510,23 +514,31 @@ def laplacian_constraint(node_ids: np.ndarray, coords: np.ndarray, interface_edg
         f"S should have zero row sums (max |row_sum| = {np.abs(S_row_sums).max():.3e}, scale = {S_scale:.3e})"
 
     L_rows, L_cols, L_values = get_laplacian_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
+    n_rows = n
+    if rows is not None:
+        rows = np.asarray(rows, dtype=np.int64)
+        new_row = np.full(n, -1, dtype=np.int64)
+        new_row[rows] = np.arange(len(rows))
+        keep = new_row[L_rows] >= 0
+        L_rows, L_cols, L_values = new_row[L_rows[keep]].astype(np.int32), L_cols[keep], L_values[keep]
+        n_rows = len(rows)
     if normalize:
         L_frob = np.sqrt(np.sum(L_values ** 2))
         L_values = L_values / L_frob
         print(f"  lap norm   : ||L||_F = {L_frob:.6g} (mesh units)")
-    L = scipy.sparse.coo_matrix((L_values, (L_rows, L_cols)), shape=(n, n)).tocsr()
+    L = scipy.sparse.coo_matrix((L_values, (L_rows, L_cols)), shape=(n_rows, n)).tocsr()
 
     if smooth_positions:
         X = scale * coords[node_ids]
-        b = -L @ X  # (n, dim)
+        b = -L @ X  # (n_rows, dim)
     else:
-        b = np.zeros((n, dim), dtype=np.float64)
+        b = np.zeros((n_rows, dim), dtype=np.float64)
 
     return {"local2global": node_ids,
             "A_triplets/rows": L_rows,
             "A_triplets/cols": L_cols,
             "A_triplets/values": L_values,
-            "A_triplets/shape": np.array([n, n], dtype=np.int64),
+            "A_triplets/shape": np.array([n_rows, n], dtype=np.int64),
             "b": b}
 
 def write_collision_mesh_obj(path: str, coords: np.ndarray,

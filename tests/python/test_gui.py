@@ -290,8 +290,8 @@ def test_the_view_numbers_a_stage_as_the_pipeline_does(tmp_path, monkeypatch):
 
 def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_path, monkeypatch):
     """With PolyFEM built in, "new stage" lists the PolyFEM operations; a selection is a label
-    expression or a region and filter with their dropdowns, as its rule's types allow; a section
-    PolyFEM checks (an object of any keys) is one JSON box."""
+    expression (smoothing's) or a region and filter with their dropdowns (separation's), as its
+    rule's types allow; a section PolyFEM checks (an object of any keys) is one JSON box."""
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     monkeypatch.setattr(pipeline, "_in_process", lambda: True)
     box(tmp_path)
@@ -299,14 +299,17 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
     b.add_input("box", "box.obj")
     b.add_stage("mesh", "simwild")
     b.add_stage("smooth", "laplacian_smoothing")
+    b.add_stage("push", "minimum_separation")
     b.add_stage("sim", "polyfem_sim")
     assert b.stage("smooth")["options"]["input"] == {"from": "mesh", "output": "mesh"}
     assert b.stage("sim")["options"]["bodies"] == [""]  # min 1
-    rules = b.spec("laplacian_smoothing")[0]
-    assert gui._new(rules, "/interfaces/*") == ""  # the first type it lists
-    b.set_option("smooth", "interfaces", [{"region": "box", "filter": "ambient"}, "box"])
+    rules = b.spec("minimum_separation")[0]
+    assert gui._new(rules, "/collision_pairs/*/*") == ""  # the first type it lists
+    b.set_option("smooth", "selection", "box & ambient")
+    b.set_option("push", "collision_pairs", [[{"region": "box", "filter": "ambient"}, "box"]])
     b.set_option("sim", "materials", {"box": {"type": "NeoHookean", "E": 1e6}})
-    b.set_option("sim", "input", {"from": "mesh", "output": "mesh"})  # labels known: mesh ran
+    for name in ("push", "sim"):  # labels known: mesh ran
+        b.set_option(name, "input", {"from": "mesh", "output": "mesh"})
     b.pipeline.results["mesh"] = {"key": "k", "report": {}, "outputs": {"mesh": {"cells": {
         "tetrahedron": {"attributes": {"tags": {"values": [[1, 0]],
                                                 "labels": ["box", "ambient"]}}}}}}}
@@ -325,11 +328,12 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
     gui.run_window(b, "mock")
     assert {"laplacian_smoothing", "minimum_separation", "polyfem_sim"} <= set(
         dropdowns["new stage"])
-    assert drawn >= {("smooth", "/interfaces/*"), ("smooth", "/interfaces/*/region"),
-                     ("smooth", "/interfaces/*/filter"), ("sim", "/materials"),
-                     ("sim", "/bodies/*")}
+    assert drawn >= {("smooth", "/selection"), ("push", "/collision_pairs/*/*"),
+                     ("push", "/collision_pairs/*/*/region"), ("push", "/collision_pairs/*/*/filter"),
+                     ("sim", "/materials"), ("sim", "/bodies/*")}
     assert ("sim", "/materials/box") not in drawn and any(k.endswith("materials") for k in boxes)
-    for path in ["interfaces/0/region", "interfaces/0/filter", "interfaces/1", "bodies/0"]:
+    for path in ["smooth/selection", "collision_pairs/0/0/region", "collision_pairs/0/0/filter",
+                 "collision_pairs/0/1", "bodies/0"]:
         found = [k for k in dropdowns if k.startswith("##labels") and path in k]
         assert found and all(dropdowns[k] == ["box", "ambient"] for k in found), path
 
@@ -344,33 +348,31 @@ def test_a_selection_takes_a_filter_in_the_window(tmp_path, monkeypatch):
     b = gui.Gui(Pipeline([], str(tmp_path)))
     b.add_input("box", "box.obj")
     b.add_stage("mesh", "simwild")
-    b.add_stage("smooth", "laplacian_smoothing")
     b.add_stage("push", "minimum_separation")
     rules = b.spec("minimum_separation")[0]
     assert gui._widens(rules["/collision_pairs/*/*"]) == ["filter", "id"]
     assert gui._widens(rules["/protected_regions/*"]) == ["axes"]
     assert gui._widens(rules["/ambient_like_tags/*"]) == []  # a string alone
     assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
-    b.set_option("smooth", "interfaces", ["box", {"region": "box", "filter": "ambient"}])
+    b.set_option("push", "collision_pairs", [["box", {"region": "box", "filter": "ambient"}]])
 
     imgui = pytest.importorskip("polyscope.imgui")
     combo, dropdowns, picked = imgui.Combo, {}, []
 
-    def pick(label, i, items):  # "filter" in the first interface's "+", once
+    def pick(label, i, items):  # "filter" in the first side's "+", once
         dropdowns[label] = list(items)
-        if "interfaces" in label and label.endswith("/0/widen") and not picked:
+        if "collision_pairs" in label and label.endswith("/0/0/widen") and not picked:
             picked.append(label)
             return True, list(items).index("filter")
         return combo(label, i, items)
     monkeypatch.setattr(imgui, "Combo", pick)
     gui.run_window(b, "mock")
     assert len(picked) == 1
-    assert b.stage("smooth")["options"]["interfaces"] == [
-        {"region": "box", "filter": ""}, {"region": "box", "filter": "ambient"}]
+    assert b.stage("push")["options"]["collision_pairs"] == [
+        [{"region": "box", "filter": ""}, {"region": "box", "filter": "ambient"}]]
     widened = {k: v for k, v in dropdowns.items() if k.endswith("/widen")}
-    assert [v for k, v in widened.items() if "interfaces" in k] == [["filter"]]  # no "+" on 1
-    sides = [v for k, v in widened.items() if "collision_pairs" in k]
-    assert sides and all(v == ["filter", "id"] for v in sides)
+    # one "+": on the first side, a string; none on the second, already an object
+    assert [v for k, v in widened.items() if "collision_pairs" in k] == [["filter", "id"]]
     polyscope.clear_user_callback()
 
 
