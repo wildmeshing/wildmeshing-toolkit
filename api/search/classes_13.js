@@ -21,7 +21,7 @@ var searchData=
   ['tetpoint_18',['TetPoint',['../structwmtk_1_1components_1_1tracking_1_1_tet_point.html',1,'wmtk::components::tracking']]],
   ['tetrahedronconnectivity_19',['TetrahedronConnectivity',['../classwmtk_1_1_tet_mesh_1_1_tetrahedron_connectivity.html',1,'wmtk::TetMesh']]],
   ['tetside_20',['TetSide',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tet_side.html',1,'wmtk::components::prismatic_mesh::quality']]],
-  ['tetsplitcache_21',['TetSplitCache',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_tet_split_cache.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh']]],
+  ['tetsplitcache_21',['tetsplitcache',['../structwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh_1_1_tet_split_cache.html',1,'wmtk::components::simwild::SimWildMesh::TetSplitCache'],['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_tet_split_cache.html',1,'wmtk::components::topological_offset::TopoOffsetTetMesh::TetSplitCache']]],
   ['tetview_22',['TetView',['../structwmtk_1_1components_1_1topological__offset_1_1label__change_1_1_tet_view.html',1,'wmtk::components::topological_offset::label_change']]],
   ['tetvtuwriter_23',['TetVTUWriter',['../classwmtk_1_1io_1_1_tet_v_t_u_writer.html',1,'wmtk::io']]],
   ['tetwildmesh_24',['TetWildMesh',['../classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html',1,'wmtk::components::tetwild']]],
