@@ -92,6 +92,94 @@ TEST_CASE("dd-bounds", "[dd]")
     }
 }
 
+TEST_CASE("dd-affine", "[dd]")
+{
+    // Numbers with terms in a box's coordinates x in [-1, 1]^3: at every x the exact value is
+    // within e of v + g.x, through every operation; and an operation keeps what its operands
+    // share (the dependency problem) where bounding each value on its own would not.
+    std::mt19937_64 rng(11);
+    std::uniform_real_distribution<double> u(-1, 1);
+    std::uniform_int_distribution<int> ex(-50, -10);
+    // a number with terms in x (none for about one in four), and its exact value at x: v + g.x
+    // and a share t in [-1, 1] of its bound
+    struct Affine
+    {
+        bounded::Bounded b;
+        Rat t;
+        Rat at(const std::array<Rat, 3>& x) const
+        {
+            Rat r = bounded::exact(b.v) + t * Rat(b.e);
+            for (int k = 0; k < 3; ++k) r = r + Rat(b.g[size_t(k)]) * x[size_t(k)];
+            return r;
+        }
+    };
+    const auto random_affine = [&]() {
+        Affine a;
+        const Rat x = random_rational(rng);
+        a.b = bounded::of(x);
+        if (std::uniform_int_distribution<int>(0, 3)(rng) > 0) {
+            const double scale = std::ldexp(std::abs(a.b.v.hi) + 1e-30, ex(rng));
+            for (int k = 0; k < 3; ++k) a.b.g[size_t(k)] = scale * u(rng);
+        }
+        a.b.e = bounded::up(a.b.e + std::ldexp(std::abs(a.b.v.hi), -90) * std::abs(u(rng)));
+        a.t = Rat(u(rng));
+        return a;
+    };
+    // |exact - (v + g.x)| <= e, and the exact value within the whole box's bounds
+    const auto holds_at =
+        [](const Rat& exact, const bounded::Bounded& r, const std::array<Rat, 3>& x) {
+            Rat c = bounded::exact(r.v);
+            for (int k = 0; k < 3; ++k) c = c + Rat(r.g[size_t(k)]) * x[size_t(k)];
+            return abs_q(exact - c) <= Rat(r.e) && Rat(r.lower()) <= exact &&
+                   exact <= Rat(r.upper()) && (r.sign() == 0 || r.sign() == exact.get_sign());
+        };
+    for (int it = 0; it < 400; ++it) {
+        const Affine a = random_affine(), b = random_affine();
+        const bounded::Bounded sum = a.b + b.b, diff = a.b - b.b, prod = a.b * b.b, neg = -a.b,
+                               either = bounded::hull(a.b, b.b);
+        bounded::Bounded quot;
+        const bool divided = bounded::divide(a.b, b.b, quot);
+        for (int s = 0; s < 12; ++s) {
+            // the box's corners and points inside it
+            std::array<Rat, 3> x;
+            for (int k = 0; k < 3; ++k) {
+                x[size_t(k)] = s < 8 ? Rat((s >> k & 1) ? 1. : -1.) : Rat(u(rng));
+            }
+            const Rat va = a.at(x), vb = b.at(x);
+            CAPTURE(it, s);
+            REQUIRE(holds_at(va, a.b, x));
+            REQUIRE(holds_at(va + vb, sum, x));
+            REQUIRE(holds_at(va - vb, diff, x));
+            REQUIRE(holds_at(va * vb, prod, x));
+            REQUIRE(holds_at(Rat(0.) - va, neg, x));
+            if (divided) REQUIRE(holds_at(va / vb, quot, x));
+            REQUIRE(holds_at(va, either, x));
+            REQUIRE(holds_at(vb, either, x));
+        }
+    }
+    // without terms in x, the plain operations bit for bit
+    {
+        const bounded::Bounded a = bounded::of(random_rational(rng)),
+                               b = bounded::of(random_rational(rng));
+        REQUIRE_FALSE((a * b).boxed());
+        REQUIRE((a * b).rad() == (a * b).e);
+    }
+    // a box of reach 2^-20 about 3: (X + X) - 2 X is known to about the roundings, X X - X X
+    // and X / X to about the box's square, where the same values bounded on their own are known
+    // to about the box
+    bounded::Bounded X(3.);
+    X.g = {{std::ldexp(1., -20), 0, 0}};
+    bounded::Bounded Xq;
+    REQUIRE(bounded::divide(X, X, Xq));
+    const bounded::Bounded Xs = (X * X - X * X), Xd = (X + X) - bounded::Bounded(2.) * X;
+    CHECK(Xs.rad() < 1e-11);
+    CHECK(Xd.rad() < 1e-20);
+    CHECK(std::abs(Xq.v.hi - 1) < 1e-15);
+    CHECK(Xq.rad() < 1e-10);
+    const bounded::Bounded Xi(X.v, X.rad()); // the box as a plain bound
+    CHECK((Xi * Xi - Xi * Xi).rad() > 1e-6);
+}
+
 TEST_CASE("dd-orient", "[dd]")
 {
     // a nearly flat tet: its sign decided where the bound allows, and always right

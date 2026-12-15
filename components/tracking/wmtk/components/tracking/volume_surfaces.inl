@@ -232,10 +232,10 @@ void dominant_cross_axis(
     dom = 0;
     if (dn[1].mag() > dn[dom].mag()) dom = 1;
     if (dn[2].mag() > dn[dom].mag()) dom = 2;
-    const double lo_dom = (std::abs(dn[dom].v.hi) - std::abs(dn[dom].v.lo)) - dn[dom].e;
+    const double lo_dom = (std::abs(dn[dom].v.hi) - std::abs(dn[dom].v.lo)) - dn[dom].rad();
     double hi_other = 0.0;
     for (int d = 0; d < 3; ++d) {
-        if (d != dom) hi_other = std::max(hi_other, dn[d].mag() + dn[d].e);
+        if (d != dom) hi_other = std::max(hi_other, dn[d].mag() + dn[d].rad());
     }
     if (lo_dom > 0.0 && lo_dom > 0.5 * hi_other) {
         sn = dn[dom].v.hi > 0.0 ? 1 : -1;
@@ -663,10 +663,10 @@ std::vector<std::array<uint32_t, 3>> triangulate_convex(
         k = 0;
         if (ddN[1].mag() > ddN[k].mag()) k = 1;
         if (ddN[2].mag() > ddN[k].mag()) k = 2;
-        const double lo_k = (std::abs(ddN[k].v.hi) - std::abs(ddN[k].v.lo)) - ddN[k].e;
+        const double lo_k = (std::abs(ddN[k].v.hi) - std::abs(ddN[k].v.lo)) - ddN[k].rad();
         double hi_other = 0.0;
         for (int d = 0; d < 3; ++d) {
-            if (d != k) hi_other = std::max(hi_other, ddN[d].mag() + ddN[d].e);
+            if (d != k) hi_other = std::max(hi_other, ddN[d].mag() + ddN[d].rad());
         }
         if (lo_k > 0.0 && lo_k > 0.5 * hi_other) {
             s = ddN[k].v.hi > 0.0 ? 1 : -1;
@@ -5700,16 +5700,16 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                         for (int d = 0; d < 3; ++d) {
                                             const double lo_d =
                                                 (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) -
-                                                dn[d].e;
+                                                dn[d].rad();
                                             if (lo_d > lo_max) lo_max = lo_d;
                                         }
                                         if (lo_max > 0.0) {
                                             const double e1_up =
                                                 2.0 * (e1[0].mag() + e1[1].mag() + e1[2].mag() +
-                                                       e1[0].e + e1[1].e + e1[2].e);
+                                                       e1[0].rad() + e1[1].rad() + e1[2].rad());
                                             const double e2_up =
                                                 2.0 * (e2[0].mag() + e2[1].mag() + e2[2].mag() +
-                                                       e2[0].e + e2[1].e + e2[2].e);
+                                                       e2[0].rad() + e2[1].rad() + e2[2].rad());
                                             const double mb =
                                                 16.0 * rem_d * (e1_up + e2_up) + 1e-300;
                                             if (lo_max > mb) continue;
@@ -6905,14 +6905,14 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                      de1[0] * de2[1] - de1[1] * de2[0]}};
                 double lo_max = 0.0;
                 for (int d = 0; d < 3; ++d) {
-                    const double lo_d = (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) - dn[d].e;
+                    const double lo_d = (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) - dn[d].rad();
                     if (lo_d > lo_max) lo_max = lo_d;
                 }
                 if (lo_max > 0.0) {
                     const double e1_up = 2.0 * (de1[0].mag() + de1[1].mag() + de1[2].mag() +
-                                                de1[0].e + de1[1].e + de1[2].e);
+                                                de1[0].rad() + de1[1].rad() + de1[2].rad());
                     const double e2_up = 2.0 * (de2[0].mag() + de2[1].mag() + de2[2].mag() +
-                                                de2[0].e + de2[1].e + de2[2].e);
+                                                de2[0].rad() + de2[1].rad() + de2[2].rad());
                     const double rem_up = 1.01 * rem_max_d;
                     if (lo_max > 48.0 * rem_up * (e1_up + e2_up + 2.0 * rem_up) + 1e-300) {
                         continue;

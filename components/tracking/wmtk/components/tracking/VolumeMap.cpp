@@ -1019,7 +1019,7 @@ struct RadialPair : Pair
                 Tet td = t;
                 if (norm_ok && map_dd(td, db, forward)) {
                     double max_err = 0;
-                    for (int k = 0; k < 4; ++k) max_err = std::max(max_err, db[k].e);
+                    for (int k = 0; k < 4; ++k) max_err = std::max(max_err, db[k].rad());
                     if (max_err <= 0x1p-52) {
                         t = td;
                         for (int k = 0; k < 4; ++k) b[k] = std::max(0., db[k].v.hi);
@@ -4834,11 +4834,11 @@ std::vector<VolumePoint> VolumeMap::map_once(
                 double rest_hi = 0;
                 for (int c = 0; c < 4; ++c) {
                     if (!std::isfinite(b[c].v.hi) || !std::isfinite(b[c].v.lo) ||
-                        !std::isfinite(b[c].e)) {
+                        !std::isfinite(b[c].rad())) {
                         return 0;
                     }
                     bv[c] = b[c].v.hi <= 0 ? bounded::DD{0, 0} : b[c].v;
-                    moved_by += b[c].e;
+                    moved_by += b[c].rad();
                     if (c != m) rest_hi += bv[c].hi;
                 }
                 if (!(moved_by <= 0x1p-65) || !(rest_hi < 1. - 0x1p-50)) return 0;
