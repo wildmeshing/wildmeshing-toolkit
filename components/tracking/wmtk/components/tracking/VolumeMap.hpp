@@ -103,6 +103,9 @@ struct VolumeSurfaceStats
     ///   dropped in triangulate_convex;
     /// - triangulate_fan_fallback: polygons where ear-clipping fell back to a fan.
     size_t stage0_unresolved = 0;
+    /// With VolumeMapOptions::check_fast_bounds: vertices stage 0's double-double bounds passed
+    /// whose exact images are not where the bounds claim (0: the bounds hold).
+    size_t stage0_fast_wrong = 0;
     size_t emission_stage1_unresolved = 0, emission_stage2_unresolved = 0;
     size_t weld_dropped_triangles = 0;
     size_t triangulate_degenerate = 0, triangulate_fan_fallback = 0;
@@ -113,8 +116,8 @@ struct VolumeSurfaceStats
     size_t warnings() const
     {
         return ops_failed + skipped_flat_ops + inconsistent_vertices + stage0_unresolved +
-               emission_stage1_unresolved + emission_stage2_unresolved + weld_dropped_triangles +
-               triangulate_degenerate + triangulate_fan_fallback;
+               stage0_fast_wrong + emission_stage1_unresolved + emission_stage2_unresolved +
+               weld_dropped_triangles + triangulate_degenerate + triangulate_fan_fallback;
     }
 };
 
@@ -202,6 +205,11 @@ struct VolumeMapOptions
     /// What certify checks, as a fraction of the diagonal. An accuracy: it decides how
     /// precisely points are stored, never where a point goes.
     double source_accuracy = 0x1p-50;
+    /// For tests, slow: what certify's double-double bounds decide (map_surfaces' stage 0) is
+    /// also checked exactly -- each vertex they pass is mapped back exactly, and its exact point
+    /// and its emitted one must map to within the bounds' claims; one that does not is counted
+    /// (VolumeSurfaceStats::stage0_fast_wrong, a warning).
+    bool check_fast_bounds = false;
 };
 
 /**

@@ -696,6 +696,130 @@ history::VolumeHistory square_volume(const history::SurfaceHistory& h)
 
 } // namespace
 
+TEST_CASE("volume-dd-cone-boundaries", "[volume_map]")
+{
+    // A point the double-double bounds put on a boundary between cones from the centre (or on a
+    // face between tets): every cone (tet) that may hold it, each by its own formula, those
+    // formulas' exact values within their bounds; and a box straddling the boundary, its terms
+    // in x carried through: at each x, the exact exit within the bounds of its face's exit there.
+    using namespace volume;
+    const Positions P =
+        {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    Tets T;
+    for (const Vid a : {Vid(1), Vid(2)}) {
+        for (const Vid b : {Vid(3), Vid(4)}) {
+            for (const Vid c : {Vid(5), Vid(6)}) {
+                const bool flip = (a == 2) != (b == 4) != (c == 6);
+                T.push_back(flip ? Tet{{0, a, c, b}} : Tet{{0, a, b, c}});
+            }
+        }
+    }
+    auto S = StarPatch::make(T, P);
+    REQUIRE(S);
+    const Eigen::Vector3d s(1. / 16, 1. / 32, 1. / 64);
+    REQUIRE(S->set_centre(s));
+    using Rat = wmtk::Rational;
+    const auto point = [](const Eigen::Vector3d& x) {
+        return bounded::Point{
+            {bounded::Bounded(x[0]), bounded::Bounded(x[1]), bounded::Bounded(x[2])}};
+    };
+    const auto value_at = [](const bounded::Bounded& b, const std::array<Rat, 3>& x) {
+        Rat c = bounded::exact(b.v);
+        for (int k = 0; k < 3; ++k) c = c + Rat(b.g[size_t(k)]) * x[size_t(k)];
+        return c;
+    };
+    const auto within = [](const Rat& exact, const Rat& c, const double e) {
+        const Rat d = exact - c;
+        return d <= Rat(e) && Rat(0.) - d <= Rat(e);
+    };
+    // the exact exit of x (from the box's point at xs) within the bounds of the same face's exit
+    const auto exits_hold = [&](const std::vector<StarPatch::DDExit>& exits,
+                                const QPoint& x,
+                                const std::array<Rat, 3>& xs) {
+        const StarPatch::ExactExit ex = S->exit(x);
+        for (const auto& d : exits) {
+            if (d.face != ex.face) continue;
+            bool ok = within(ex.t, value_at(d.t, xs), d.t.e);
+            for (int k = 0; k < 3; ++k) {
+                ok = ok && within(ex.w[size_t(k)], value_at(d.w[size_t(k)], xs), d.w[size_t(k)].e);
+            }
+            return ok;
+        }
+        return false;
+    };
+    const std::array<Rat, 3> origin = {{Rat(0.), Rat(0.), Rat(0.)}};
+
+    // strictly inside the cone over (+x, +y, +z): that one, strict
+    {
+        const Eigen::Vector3d x(0.3, 0.25, 0.2);
+        const auto exits = S->exit_dd(point(x));
+        REQUIRE(exits.size() == 1);
+        CHECK(exits[0].strict);
+        CHECK(S->exit_dd(point(x), true).size() == 1);
+        CHECK(exits_hold(exits, to_q(x), origin));
+    }
+    // on the plane through the centre, +y and +z: between the cones over (+x, +y, +z) and
+    // (-x, +y, +z), both, neither strict; none strictly
+    const Eigen::Vector3d on = 0.5 * s + 0.25 * P[3] + 0.25 * P[5]; // exactly
+    {
+        const auto exits = S->exit_dd(point(on));
+        REQUIRE(exits.size() == 2);
+        CHECK_FALSE(exits[0].strict);
+        CHECK_FALSE(exits[1].strict);
+        CHECK(S->exit_dd(point(on), true).empty());
+        CHECK(exits_hold(exits, to_q(on), origin));
+    }
+    // a box across that plane: x[0] = on[0] + 2^-30 x0, x0 in [-1, 1]
+    {
+        bounded::Point X = point(on);
+        X[0].g = {{std::ldexp(1., -30), 0, 0}};
+        const auto exits = S->exit_dd(X);
+        REQUIRE(exits.size() == 2);
+        for (const double x0 : {-1., -0.5, 0., 0.25, 1.}) {
+            CAPTURE(x0);
+            QPoint q = to_q(on);
+            q[0] = q[0] + Rat(std::ldexp(x0, -30));
+            CHECK(exits_hold(exits, q, {{Rat(x0), Rat(0.), Rat(0.)}}));
+        }
+    }
+    // tets: on the face (0, +y, +z) between two, both; inside one, it; out of the patch, none
+    const auto located_hold =
+        [&](const std::vector<std::pair<size_t, std::array<bounded::Bounded, 4>>>& L,
+            const Eigen::Vector3d& y) {
+            for (const auto& [k, l] : L) {
+                bounded::Point c = S->dd_exact(T[k][0]);
+                for (int d = 0; d < 3; ++d) c[size_t(d)] = l[0] * c[size_t(d)];
+                for (int m = 1; m < 4; ++m) {
+                    const bounded::Point cm = S->dd_exact(T[k][size_t(m)]);
+                    for (int d = 0; d < 3; ++d)
+                        c[size_t(d)] = c[size_t(d)] + l[size_t(m)] * cm[size_t(d)];
+                }
+                for (int d = 0; d < 3; ++d) {
+                    if (!(c[size_t(d)].lower() <= y[d] && y[d] <= c[size_t(d)].upper()))
+                        return false;
+                }
+            }
+            return true;
+        };
+    {
+        const Eigen::Vector3d y(0, 0.25, 0.25);
+        CHECK_FALSE(S->locate_dd(point(y)));
+        const auto L = S->locate_dd_all(point(y));
+        CHECK(L.size() == 2);
+        CHECK(located_hold(L, y));
+    }
+    {
+        const Eigen::Vector3d y(0.1, 0.2, 0.3);
+        const auto one = S->locate_dd(point(y));
+        REQUIRE(one);
+        const auto L = S->locate_dd_all(point(y));
+        REQUIRE(L.size() == 1);
+        CHECK(L[0].first == one->first);
+        CHECK(located_hold(L, y));
+    }
+    CHECK(S->locate_dd_all(point(Eigen::Vector3d(2, 2, 2))).empty());
+}
+
 TEST_CASE("volume-map-pairing", "[volume_map]")
 {
     const history::SurfaceHistory h = square_history();

@@ -194,6 +194,16 @@ int dd_where(
     const bounded::Point& p,
     const std::array<bounded::Point, 4>& c,
     std::array<bounded::Bounded, 4>* l = nullptr);
+/// For p the bounds may put on the tet c's boundary: -1 if p is provably outside; 1 if it may be
+/// in the tet, with its coordinates there by the tet's formula in `l` -- within their bounds for
+/// every point p stands for, in the tet or not -- and in `undecided` bit k for each face (the one
+/// opposite c[k]) whose side the bounds cannot tell; 0 if the tet is flat to the bounds or a
+/// coordinate cannot be bounded.
+int dd_may_hold(
+    const bounded::Point& p,
+    const std::array<bounded::Point, 4>& c,
+    std::array<bounded::Bounded, 4>& l,
+    int& undecided);
 
 /**
  * @brief Tets embedded with every one the same way round, and a centre that sees every
@@ -308,10 +318,17 @@ public:
         /// whether the cone provably holds x strictly inside (then it is the only one)
         bool strict = false;
     };
-    std::vector<DDExit> exit_dd(const bounded::Point& x) const;
+    /// With strict_only, only a face whose cone provably holds x strictly inside (else none).
+    std::vector<DDExit> exit_dd(const bounded::Point& x, bool strict_only = false) const;
     /// locate_exact() for y known to within its bounds: the tet holding y strictly inside,
     /// provably, and y's coordinates there.
     std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> locate_dd(
+        const bounded::Point& y) const;
+    /// locate_dd() for y the bounds may put on a face between tets: the tet holding y strictly
+    /// inside, as locate_dd() finds it, if there is one; else every tet that may hold y, each
+    /// with y's coordinates by its own formula. Empty where one of their formulas cannot be
+    /// bounded (or no tet may hold y).
+    std::vector<std::pair<size_t, std::array<bounded::Bounded, 4>>> locate_dd_all(
         const bounded::Point& y) const;
     /// About the memory it holds, in bytes.
     size_t bytes() const;
@@ -323,6 +340,10 @@ public:
     const std::vector<Tri>& oriented_faces() const { return m_Fo; }
 
 private:
+    /// Whether tet k may hold a point in [lo, hi]: the box meets the tet's exact box, padded
+    /// outwards against rounding.
+    bool box_meets(size_t k, const Eigen::Vector3d& lo, const Eigen::Vector3d& hi) const;
+
     Tets m_T;
     Positions m_P;
     QPositions m_Q;

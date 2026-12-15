@@ -632,6 +632,31 @@ struct EditGeometry
     mutable std::vector<bounded::Point> dd_pos[2];
     mutable std::vector<char> dd_done[2];
 
+    /// Whether tet t (side) may hold a point in [plo, phi]: the exact tet's box is within the
+    /// largest offset of its corners from their doubles of the doubles' box, padded outwards
+    /// against rounding.
+    bool box_meets(
+        const int side,
+        const Tet& t,
+        const Eigen::Vector3d& plo,
+        const Eigen::Vector3d& phi) const
+    {
+        const Positions& P = X[side];
+        Eigen::Vector3d lo = P[t[0]], hi = lo;
+        double ev = 0;
+        for (int c = 0; c < 4; ++c) {
+            lo = lo.cwiseMin(P[t[c]]);
+            hi = hi.cwiseMax(P[t[c]]);
+            ev = std::max(ev, off_double[side][t[c]]);
+        }
+        const Eigen::Vector3d pad(
+            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[0]), std::abs(hi[0]))),
+            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[1]), std::abs(hi[1]))),
+            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[2]), std::abs(hi[2]))));
+        return !((phi.array() < lo.array() - pad.array()) ||
+                 (plo.array() > hi.array() + pad.array()))
+                    .any();
+    }
     /// locate_q() in double-doubles, for p known to within its bounds: 1 and the tet (an
     /// accepted one) holding p provably strictly inside, with p's coordinates there; -1 if p is
     /// provably strictly out of every tet of T; 0 if the bounds cannot tell, or p is inside a
@@ -644,7 +669,6 @@ struct EditGeometry
         const Accept& accept,
         std::pair<size_t, DBary>& out) const
     {
-        const Positions& P = X[side];
         Eigen::Vector3d plo, phi;
         for (int d = 0; d < 3; ++d) {
             plo[d] = p[d].lower();
@@ -652,23 +676,7 @@ struct EditGeometry
         }
         for (size_t k = 0; k < T.size(); ++k) {
             const Tet& t = T[k];
-            Eigen::Vector3d lo = P[t[0]], hi = lo;
-            double ev = 0;
-            for (int c = 0; c < 4; ++c) {
-                lo = lo.cwiseMin(P[t[c]]);
-                hi = hi.cwiseMax(P[t[c]]);
-                ev = std::max(ev, off_double[side][t[c]]);
-            }
-            // the exact tet's box is within ev of the doubles', padded outwards against rounding
-            const Eigen::Vector3d pad(
-                bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[0]), std::abs(hi[0]))),
-                bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[1]), std::abs(hi[1]))),
-                bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[2]), std::abs(hi[2]))));
-            if (((phi.array() < lo.array() - pad.array()) ||
-                 (plo.array() > hi.array() + pad.array()))
-                    .any()) {
-                continue;
-            }
+            if (!box_meets(side, t, plo, phi)) continue;
             const std::array<bounded::Point, 4> c = {
                 {dd_at(side, t[0]), dd_at(side, t[1]), dd_at(side, t[2]), dd_at(side, t[3])}};
             DBary l;
@@ -679,6 +687,68 @@ struct EditGeometry
             return 1;
         }
         return -1;
+    }
+    /// locate_dd() for p the bounds may put on a face between tets: 1 with every tet of T that
+    /// may hold p (one, where one holds it provably strictly inside), each with p's coordinates
+    /// by its own formula, and `outside` set where part of p may be out of every tet of T; -1 if
+    /// p is provably strictly out of every tet; 0 if a tet that may hold p is one `accept` does
+    /// not take (then locate_q() decides, with its slack), or a formula cannot be bounded.
+    ///
+    /// `outside` is clear only where the tets that may hold p cover it: each face of theirs
+    /// whose side p's bounds cannot tell is between two of them. (A point x of p out of them all:
+    /// the segment from inside one of them to x leaves the last at a face whose plane x is
+    /// beyond -- a face its bounds cannot tell, so between two of them, and past it the segment
+    /// is in the other. So no such x.) A face on T's boundary, or to a tet that provably does
+    /// not hold p (as at a reflex edge of T's boundary, p beyond it), sets it.
+    template <typename Accept>
+    int locate_dd_all(
+        const int side,
+        const Tets& T,
+        const bounded::Point& p,
+        const Accept& accept,
+        std::vector<std::pair<size_t, DBary>>& out,
+        bool& outside) const
+    {
+        out.clear();
+        outside = false;
+        std::pair<size_t, DBary> one;
+        const int w = locate_dd(side, T, p, accept, one);
+        if (w > 0) out.push_back(one);
+        if (w != 0) return w;
+        Eigen::Vector3d plo, phi;
+        for (int d = 0; d < 3; ++d) {
+            plo[d] = p[d].lower();
+            phi[d] = p[d].upper();
+        }
+        const auto face_opposite = [](const Tet& t, const int k) {
+            return sorted(Tri{{t[(k + 1) % 4], t[(k + 2) % 4], t[(k + 3) % 4]}});
+        };
+        std::vector<Tri> open; // the faces whose side p's bounds cannot tell
+        for (size_t k = 0; k < T.size(); ++k) {
+            const Tet& t = T[k];
+            if (!box_meets(side, t, plo, phi)) continue;
+            const std::array<bounded::Point, 4> c = {
+                {dd_at(side, t[0]), dd_at(side, t[1]), dd_at(side, t[2]), dd_at(side, t[3])}};
+            DBary l;
+            int undecided = 0;
+            const int m = volume::dd_may_hold(p, c, l, undecided);
+            if (m < 0) continue;
+            if (m == 0 || !accept(k)) return 0;
+            for (int f = 0; f < 4; ++f) {
+                if (undecided >> f & 1) open.push_back(face_opposite(t, f));
+            }
+            out.emplace_back(k, l);
+        }
+        if (out.empty()) return -1;
+        // each open face between two of the tets that may hold p, or p may be out of them all
+        std::map<Tri, int> held; // the faces of those tets, and how many of them have each
+        for (const auto& [k, l] : out) {
+            for (int f = 0; f < 4; ++f) ++held[face_opposite(T[k], f)];
+        }
+        for (const Tri& f : open) {
+            if (held[f] < 2) outside = true;
+        }
+        return 1;
     }
     ExactPoint place_q(const int side, const Tet& t, const QBary& b) const
     {
@@ -818,6 +888,23 @@ struct VolumeMap::OpMap
             (void)forward;
             return false;
         }
+        /// map_dd() for a point the bounds may put on a boundary between the pair's pieces (or its
+        /// image on a face between tets): each (tet, coordinates) the point may go to, by each
+        /// piece the bounds cannot rule out -- the map is continuous there, so they agree to
+        /// within their bounds; false where a formula cannot be bounded. By default map_dd()'s
+        /// one.
+        virtual bool map_dd_all(
+            const Tet& t,
+            const DBary& b,
+            const bool forward,
+            std::vector<std::pair<Tet, DBary>>& out) const
+        {
+            Tet tt = t;
+            DBary bb = b;
+            if (!map_dd(tt, bb, forward)) return false;
+            out.assign(1, {tt, bb});
+            return true;
+        }
         /// For surfaces: pieces in tets this pair has, cut into the pieces on which it is affine
         /// and mapped -- each a convex polygon in a tet of its other side, its vertices mapped by
         /// the exact point map (map_q), so the pieces and the points agree. A vertex keeps its id
@@ -909,6 +996,56 @@ struct VolumeMap::OpMap
             }
         }
         return mapped ? 1 : 0;
+    }
+    /// A point's image by apply_dd_all(): its tet and coordinates, and whether a pair mapped it.
+    struct DDImage
+    {
+        Tet t;
+        DBary b;
+        bool mapped = false;
+    };
+    /// apply_dd() for a point the bounds may put on a boundary between a pair's pieces: every
+    /// image it may have, through each pair as apply_dd() takes it, each pair's every image
+    /// (Pair::map_dd_all); false where a formula cannot be bounded.
+    bool apply_dd_all(const Tet& t, const DBary& b, const bool forward, std::vector<DDImage>& out)
+        const
+    {
+        out.assign(1, DDImage{t, b, false});
+        std::vector<DDImage> next;
+        std::vector<std::pair<Tet, DBary>> step;
+        const auto through = [&](const Pair& p, const bool f) {
+            next.clear();
+            for (const DDImage& im : out) {
+                if (!p.has(im.t, f)) {
+                    next.push_back(im);
+                    continue;
+                }
+                if (!p.map_dd_all(im.t, im.b, f, step)) return false;
+                for (const auto& [tt, bb] : step) next.push_back(DDImage{tt, bb, true});
+            }
+            out.swap(next);
+            return true;
+        };
+        if (!forward) {
+            for (Vid& v : out[0].t) {
+                if (const auto it = rename.find(v); it != rename.end()) v = it->second;
+            }
+            for (auto p = pairs.rbegin(); p != pairs.rend(); ++p) {
+                if (!through(**p, false)) return false;
+            }
+            return true;
+        }
+        for (const auto& p : pairs) {
+            if (!through(*p, true)) return false;
+        }
+        for (DDImage& im : out) {
+            for (Vid& v : im.t) {
+                for (const auto& [real, name] : rename) {
+                    if (v == name) v = real;
+                }
+            }
+        }
+        return true;
     }
     template <typename Step>
     bool apply_with(Tet& t, const bool forward, std::vector<const Pair*>* used, const Step& step)
@@ -1058,7 +1195,7 @@ struct RadialPair : Pair
             for (int k = 1; k < 4; ++k) {
                 X = X + bounded::of(b[index_in(t, tt[k])]) * (c[k] - c[0]);
             }
-            if (const auto exs = S1.exit_dd(X); exs.size() == 1 && exs[0].strict) {
+            if (const auto exs = S1.exit_dd(X, true); !exs.empty()) {
                 const Tri& f = S1.faces()[exs[0].face];
                 if (fixed.count(f) && S1.same_position(f[0], S2) && S1.same_position(f[1], S2) &&
                     S1.same_position(f[2], S2)) {
@@ -1070,7 +1207,14 @@ struct RadialPair : Pair
         exact_core(S1, S2, tt, t, b, forward);
         round_bary(b, terms);
     }
-    bool map_dd(Tet& t, DBary& b, const bool forward) const override
+    /// map_dd()'s image of the point, in S2's space: false where a formula cannot be bounded;
+    /// else `identity` where the point stays as it is (t and b with it), or its image Y.
+    bool image_dd(
+        const Tet& t,
+        const DBary& b,
+        const bool forward,
+        bool& identity,
+        bounded::Point& Y_out) const
     {
         const StarPatch& S1 = forward ? *Sb : *Sa;
         const StarPatch& S2 = forward ? *Sa : *Sb;
@@ -1090,7 +1234,7 @@ struct RadialPair : Pair
         const bounded::Point& s2 = S2.dd_centre();
         std::optional<bounded::Point> Y;
         const auto join = [&](const bounded::Point& y) { Y = Y ? bounded::hull(*Y, y) : y; };
-        bool identity = true;
+        identity = true;
         for (const auto& ex : exits) {
             const Tri& f = S1.faces()[ex.face];
             const bool is_fixed = fixed.count(f) > 0;
@@ -1120,11 +1264,42 @@ struct RadialPair : Pair
                 join(s2 + ex.t * (q - s2));
             }
         }
+        if (!identity) Y_out = *Y;
+        return true;
+    }
+    bool map_dd(Tet& t, DBary& b, const bool forward) const override
+    {
+        bool identity = true;
+        bounded::Point Y;
+        if (!image_dd(t, b, forward, identity, Y)) return false;
         if (identity) return true;
-        const auto loc = S2.locate_dd(*Y);
+        const StarPatch& S2 = forward ? *Sa : *Sb;
+        const auto loc = S2.locate_dd(Y);
         if (!loc) return false;
         t = S2.tets()[loc->first];
         b = loc->second;
+        return true;
+    }
+    bool map_dd_all(
+        const Tet& t,
+        const DBary& b,
+        const bool forward,
+        std::vector<std::pair<Tet, DBary>>& out) const override
+    {
+        bool identity = true;
+        bounded::Point Y;
+        if (!image_dd(t, b, forward, identity, Y)) return false;
+        if (identity) {
+            out.assign(1, {t, b});
+            return true;
+        }
+        // Y in the tet holding it strictly inside, or else in each tet that may hold it (on a
+        // face between them, where the map's image of a surface vertex can be)
+        const StarPatch& S2 = forward ? *Sa : *Sb;
+        const auto locs = S2.locate_dd_all(Y);
+        if (locs.empty()) return false;
+        out.clear();
+        for (const auto& [k, l] : locs) out.emplace_back(S2.tets()[k], l);
         return true;
     }
     /// X (in S1's space, in the patch) through the radial map, exactly: its image in S2's space.
@@ -1634,53 +1809,94 @@ struct SplitPair : Pair
         }
         pieces = std::move(out);
     }
+    /// map_dd() forward, into the piece of the common corner lo (the one whose coordinate is
+    /// least): its tet and coordinates by that piece's formula; false if it has no such piece.
+    bool forward_at(
+        const Tet& t,
+        std::map<Vid, bounded::Bounded>& lam,
+        const Vid lo,
+        Tet& t_out,
+        DBary& b_out) const
+    {
+        const auto in_common = [this](Vid v) {
+            return std::find(common.begin(), common.end(), v) != common.end();
+        };
+        std::map<Vid, bounded::Bounded> nb;
+        Tet nt = t;
+        std::replace(nt.begin(), nt.end(), lo, m);
+        for (const Vid v : t) {
+            if (v != lo) nb[v] = in_common(v) ? lam[v] - lam[lo] : lam[v];
+        }
+        nb[m] = bounded::Bounded(double(common.size())) * lam[lo];
+        const auto it = split.find(sorted(nt));
+        if (it == split.end()) return false;
+        nt = it->second;
+        for (int k = 0; k < 4; ++k) b_out[k] = nb[nt[k]];
+        t_out = nt;
+        return true;
+    }
+    bool map_dd_all(
+        const Tet& t,
+        const DBary& b,
+        const bool forward,
+        std::vector<std::pair<Tet, DBary>>& out) const override
+    {
+        if (!forward) return Pair::map_dd_all(t, b, forward, out);
+        // the piece of each common corner whose coordinate may be the least (none provably
+        // greater than another's): one where the bounds tell; more at a tie, on the face between
+        // the pieces, where the map is continuous
+        std::map<Vid, bounded::Bounded> lam;
+        for (int k = 0; k < 4; ++k) lam[t[k]] = b[k];
+        out.clear();
+        for (const Vid lo : common) {
+            bool above = false;
+            for (const Vid v : common) {
+                above = above || (v != lo && (lam[lo] - lam[v]).sign() > 0);
+            }
+            if (above) continue;
+            Tet nt;
+            DBary nb;
+            if (!forward_at(t, lam, lo, nt, nb)) return false;
+            out.emplace_back(nt, nb);
+        }
+        return !out.empty();
+    }
     bool map_dd(Tet& t, DBary& b, const bool forward) const override
     {
         // as map_q(), in double-doubles; the smallest of the common corners' coordinates only
         // where the bounds tell it
         std::map<Vid, bounded::Bounded> lam;
         for (int k = 0; k < 4; ++k) lam[t[k]] = b[k];
-        const auto in_common = [this](Vid v) {
-            return std::find(common.begin(), common.end(), v) != common.end();
-        };
-        std::map<Vid, bounded::Bounded> nb;
-        Tet nt;
-        const bounded::Bounded n_common(double(common.size()));
         if (forward) {
             Vid lo = common[0];
             for (const Vid v : common) {
                 if (v == lo) continue;
                 const int s = (lam[v] - lam[lo]).sign();
-                if (s == 0) return false; // a tie or too close to tell
+                if (s == 0) return false; // a tie or too close to tell (map_dd_all takes each)
                 if (s < 0) lo = v;
             }
-            nt = t;
-            std::replace(nt.begin(), nt.end(), lo, m);
-            for (const Vid v : t) {
-                if (v != lo) nb[v] = in_common(v) ? lam[v] - lam[lo] : lam[v];
-            }
-            nb[m] = n_common * lam[lo];
-            const auto it = split.find(sorted(nt));
-            if (it == split.end()) return false;
-            nt = it->second;
-        } else {
-            bounded::Bounded share;
-            if (!bounded::divide(lam[m], n_common, share)) return false;
-            std::set<Vid> want;
-            for (const Vid v : t) {
-                if (v != m) want.insert(v);
-            }
-            for (const Vid v : common) want.insert(v);
-            const auto it = std::find_if(removed.begin(), removed.end(), [&](const auto& kv) {
-                return std::set<Vid>(kv.first.begin(), kv.first.end()) == want;
-            });
-            if (it == removed.end()) return false;
-            nt = it->second;
-            for (const Vid v : nt) {
-                bounded::Bounded x = lam.count(v) ? lam[v] : bounded::Bounded(0.);
-                if (in_common(v)) x = x + share;
-                nb[v] = x;
-            }
+            return forward_at(t, lam, lo, t, b);
+        }
+        const auto in_common = [this](Vid v) {
+            return std::find(common.begin(), common.end(), v) != common.end();
+        };
+        bounded::Bounded share;
+        if (!bounded::divide(lam[m], bounded::Bounded(double(common.size())), share)) return false;
+        std::set<Vid> want;
+        for (const Vid v : t) {
+            if (v != m) want.insert(v);
+        }
+        for (const Vid v : common) want.insert(v);
+        const auto it = std::find_if(removed.begin(), removed.end(), [&](const auto& kv) {
+            return std::set<Vid>(kv.first.begin(), kv.first.end()) == want;
+        });
+        if (it == removed.end()) return false;
+        const Tet nt = it->second;
+        std::map<Vid, bounded::Bounded> nb;
+        for (const Vid v : nt) {
+            bounded::Bounded x = lam.count(v) ? lam[v] : bounded::Bounded(0.);
+            if (in_common(v)) x = x + share;
+            nb[v] = x;
         }
         for (int k = 0; k < 4; ++k) b[k] = nb[nt[k]];
         t = nt;
