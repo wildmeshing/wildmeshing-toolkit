@@ -2621,6 +2621,9 @@ public:
     /// (band_amips_weight(), area_amips3()), in the smoother's form (CubedAMIPSEnergy2D). As in
     /// 3D.
     std::shared_ptr<polysolve::nonlinear::Problem> amips3_energy(size_t vid) const;
+    /// vid's ring as the shared smoother assembles it (smooth_vertex_2d()): per face 6 doubles,
+    /// vid first, the winding kept. Read by amips3_energy() and smooth_vertex_in_slide_domain().
+    std::vector<std::array<double, 6>> ring_cells(size_t vid) const;
     /// ||grad F|| at front vertex vid along its move direction, F the objective
     /// smooth_vertex_under_energy() minimises at a front vertex. +inf if unmeasurable.
     double front_vertex_normal_gradient(size_t vid) const;
@@ -3430,6 +3433,49 @@ public:
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
     /// rolls back (connectivity and the attribute groups, labels included).
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
+    /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
+    /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex
+    /// would lie closer than h to a point where such a split was ever made is refused
+    /// (marching_split_edge_before()); a split that commits records its new vertex's position
+    /// (pending from marching_split_edge_after(), recorded when invariants(), the operation's last
+    /// check, passes). The recorded positions stay, whatever later collapses or moves the vertex:
+    /// they lie pairwise >= h apart in the bounded domain, so the remesh insertions are finitely
+    /// many. Kept in a uniform grid of cell size h: a point closer than h lies in one of the 3 x 3
+    /// cells around p's.
+    struct GrowSpacing
+    {
+        bool on = false;
+        double h = 0.;
+        std::map<std::array<int64_t, 2>, std::vector<Vector2d>> grid;
+        bool pending = false;
+        Vector2d at = Vector2d::Zero();
+        size_t refused = 0, recorded = 0;
+        std::array<int64_t, 2> cell(const Vector2d& p) const
+        {
+            return {{int64_t(std::floor(p[0] / h)), int64_t(std::floor(p[1] / h))}};
+        }
+        bool far_enough(const Vector2d& p) const
+        {
+            const std::array<int64_t, 2> c = cell(p);
+            for (int64_t i = c[0] - 1; i <= c[0] + 1; ++i) {
+                for (int64_t j = c[1] - 1; j <= c[1] + 1; ++j) {
+                    const auto it = grid.find({{i, j}});
+                    if (it == grid.end()) continue;
+                    for (const Vector2d& q : it->second) {
+                        if ((q - p).squaredNorm() < h * h) return false;
+                    }
+                }
+            }
+            return true;
+        }
+        void record(const Vector2d& p)
+        {
+            grid[cell(p)].push_back(p);
+            ++recorded;
+        }
+    };
+    GrowSpacing m_grow_spacing;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow2d.cpp):
     /// set around the pass, null elsewhere. In place of the loop's face-label sides (t_ops_side()),
     /// which do not see O's one- and zero-dimensional parts: how vertex vid moves (0 frozen,
@@ -3442,6 +3488,45 @@ public:
     /// front edge at vid further outside delta +- tol than it was at x, read by
     /// smooth_front_on_level_set().
     std::function<bool(size_t, const Vector2d&, const Vector2d&)> m_t_ops_grow_front_ok;
+    /// The same pass under WMTK_GROW_SMOOTH=chart (Uday 12-14, vertex_take/
+    /// SMOOTHING_PROPOSAL_12-14.md): what holds vertex vid, in place of the role. The tracked
+    /// feature F(v) that holds it (feature_dim, d_F: 0 a point, 1 a curve, 2 a region), for a
+    /// curve its input geometry G(F) (input: F's segments at the loop's start; null otherwise) and
+    /// the other ends of its two edges of F (curve_nbr: v's star restricted to F), and whether the
+    /// level set holds it (a front vertex within tol of delta where the pass starts). The box
+    /// planes come from on_bbox_faces, not from here. Read by smooth_before() and smooth_after(),
+    /// which then call smooth_vertex_in_slide_domain() for every vertex.
+    struct SlideHold
+    {
+        int feature_dim = 2;
+        const ChartSource* input = nullptr;
+        std::array<size_t, 2> curve_nbr{};
+        bool on_level_set = false;
+    };
+    std::function<SlideHold(size_t)> m_t_ops_grow_hold;
+    /// R3d's one rule under m_t_ops_grow_hold (see the definition, Optimize2d.cpp): vertex t moves
+    /// inside its slide domain M(v), the intersection of the sets that hold it, to the first try
+    /// of a Newton solve of its ring's AMIPS in a chart of M(v) that passes every accept test.
+    bool smooth_vertex_in_slide_domain(const Tuple& t);
+    /// What smooth_vertex_in_slide_domain() counts over one pass (R3d resets and logs it): vertices
+    /// with no chart, by why (no segment of the domain under the vertex; a box line's patch that is
+    /// not a simple path; a degenerate segment; on a curve no piece between the neighbours' feet,
+    /// by curve_piece()'s reasons: a walk met an end or a branch of the input first, a walk came
+    /// back to the vertex's foot, both walks met the same neighbour's foot first); the level set
+    /// dropped at an exact tangential meet; vertices with a ring inverted in doubles; vertices with
+    /// no try off the start; tries refused, by the first test that refused them (inverted, the
+    /// worst AMIPS not strictly lower, a tracked edge out of its tube, off a box plane, off the
+    /// level set by more than tol, smoothing_position_is_allowed(), G', (C)); vertices left in
+    /// place with a try refused for a tracked edge out of its tube (Uday 12-14, decision 6: the
+    /// count a held-segment split would be argued from).
+    struct SlideStats
+    {
+        size_t no_segment = 0, not_path = 0, degenerate = 0, piece_end = 0, piece_back = 0,
+               piece_same = 0, tangential = 0, pre_inverted = 0, no_try = 0, inverted = 0,
+               quality = 0, tube = 0, box = 0, off_level_set = 0, not_allowed = 0, front = 0, C = 0,
+               tube_left = 0;
+    };
+    SlideStats m_slide_stats;
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move

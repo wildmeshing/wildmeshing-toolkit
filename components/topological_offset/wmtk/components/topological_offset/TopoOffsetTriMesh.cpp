@@ -2699,11 +2699,15 @@ bool TopoOffsetTriMesh::invariants(const std::vector<Tuple>& tris)
     // its cells can be flat or inverted). A flat face is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TriOptimizerMesh::smooth_after()).
     // Inside a whole join of EXPERIMENTAL_t_ops_loop every face passes (see m_t_ops_join).
+    // The grow loop's remesh split waiting for this check (m_grow_spacing) is recorded if it
+    // passes; m_t_ops_join is never set in the grow loop, the only place m_grow_spacing.on is.
+    const bool spacing_pending = std::exchange(m_grow_spacing.pending, false);
     if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tris) {
         if (is_inverted(oriented_tri_vids(t))) return false;
     }
     if (m_t_ops_grow_check && !m_t_ops_grow_check(tris)) return false;
+    if (spacing_pending) m_grow_spacing.record(m_grow_spacing.at);
     return true;
 }
 
