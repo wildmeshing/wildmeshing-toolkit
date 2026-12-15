@@ -147,8 +147,9 @@ MARKERS = {"splitting": "Up", "collapsing": "Down", "swapping": "Square", "smoot
 # reads (_polyfem), each without its spdlog prefix -- PolyFEM's own, and the operation's.
 POLYFEM_OPS = ("laplacian_smoothing", "minimum_separation")
 SOLVE = re.compile(r"^Using variational formulation:")  # each PolyFEM call's
-NEWTON = re.compile(r"^\[\w+\]\[\w+\] iters=(\d+) .*?‖∇f‖=(\S+)")
-FINISHED = re.compile(r"^\[\w+\]\[\w+\] Finished: (.+?) took [^(]*\(iters=(\d+)"
+# The solver's name may hold spaces: "[SparseRegularizedNewton (reg_weight=1000)]".
+NEWTON = re.compile(r"^\[[^\]]+\]\[\w+\] iters=(\d+) .*?‖∇f‖=(\S+)")
+FINISHED = re.compile(r"^\[[^\]]+\]\[\w+\] Finished: (.+?) took [^(]*\(iters=(\d+)"
                       r"(?: .*?‖∇f‖=(\S+))?")
 DISTANCE = re.compile(r"^Minimum distance during solve: [^,]+, active distance: ([^,\s]+)"
                       r"(?:, dhat: (\S+))?")

@@ -1474,6 +1474,21 @@ def test_a_dhat_ramp_log_tells_its_probe_and_overshoot():
     assert p["ended"] == "already separated" and p["solves"][0]["gap"] == 2e-3
 
 
+def test_a_solve_through_regularized_newton_keeps_every_iteration():
+    """PolyFEM's regularized Newton names itself with its weight, "[SparseRegularizedNewton
+    (reg_weight=10)]": its iterations and its "Finished:" line count as plain Newton's do."""
+    regularized = "[SparseRegularizedNewton (reg_weight=10)][RobustArmijo] "
+    lines = [CALL, _newton(0, 471.0), _newton(1, 276.0),
+             DEBUG + regularized + "iters=2 Δf=1e-3 ‖∇f‖=2.5 ‖∇f‖_rel=0.005",
+             DEBUG + "[SparseRegularizedNewton (reg_weight=1e+07)][RobustArmijo] iters=3 "
+             "Δf=1e-4 ‖∇f‖=0.5 ‖∇f‖_rel=0.001",
+             INFO + regularized + "Finished: Iteration limit reached took 922.186s (iters=4 "
+             "Δf=1.68551e-06 ‖∇f‖=2.70491e+06 ‖∇f‖_rel=1)"]
+    solve, = gui._polyfem(lines)["solves"]
+    assert solve["newton"] == [(0, 471.0), (1, 276.0), (2, 2.5), (3, 0.5)]
+    assert solve["finished"] == ("Iteration limit reached", 4, 2.70491e+06)
+
+
 def test_a_smoothing_log_tells_its_newton_iterations():
     p = gui._polyfem(SMOOTHING)
     assert p["newton_cap"] == 1000 and len(p["solves"]) == 1 and p["ended"] is None
