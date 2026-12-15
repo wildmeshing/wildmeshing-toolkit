@@ -295,15 +295,20 @@ public:
     bool same_centre(const StarPatch& o) const;
     /// The exact centre as double-doubles.
     const bounded::Point& dd_centre() const { return m_sdd; }
-    /// exit(QPoint) for x known to within its bounds: the face whose cone from the centre holds
-    /// x strictly inside, provably; x's exit coordinates in its sorted corners and t.
+    /// exit(QPoint) for x known to within its bounds: every face whose cone from the centre may
+    /// hold x (no coordinate provably of the other sign), with x's exit coordinates in its
+    /// sorted corners and t, by that face's formula. One where the bounds tell the cone; more
+    /// where x may be on a boundary between cones, as the vertices map_pieces makes there are.
+    /// Empty where a face's formula cannot be bounded (then map x exactly).
     struct DDExit
     {
         size_t face;
         std::array<bounded::Bounded, 3> w;
         bounded::Bounded t;
+        /// whether the cone provably holds x strictly inside (then it is the only one)
+        bool strict = false;
     };
-    std::optional<DDExit> exit_dd(const bounded::Point& x) const;
+    std::vector<DDExit> exit_dd(const bounded::Point& x) const;
     /// locate_exact() for y known to within its bounds: the tet holding y strictly inside,
     /// provably, and y's coordinates there.
     std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> locate_dd(

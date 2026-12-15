@@ -1118,42 +1118,70 @@ int dd_where(
     return 1;
 }
 
-std::optional<StarPatch::DDExit> StarPatch::exit_dd(const bounded::Point& x) const
+std::vector<StarPatch::DDExit> StarPatch::exit_dd(const bounded::Point& x) const
 {
     const bounded::Point& s = m_sdd;
     Eigen::Vector3d xd;
     for (int d = 0; d < 3; ++d) xd[d] = x[d].v.hi;
     const size_t first = exit(xd).face;
-    const auto try_face = [&](const size_t k) -> std::optional<DDExit> {
+    // Face k: nothing if its cone provably does not hold x; false if its formula cannot be
+    // bounded; else x's exit there, and whether the cone provably holds x strictly inside.
+    const auto try_face = [&](const size_t k, DDExit& out, bool& strict) -> std::optional<bool> {
         const Tri& g = m_Fo[k];
         const bounded::Point A = dd_exact(g[0]), B = dd_exact(g[1]), C = dd_exact(g[2]);
         const bounded::Bounded V = bounded::orient(A, B, C, s);
-        if (V.sign() == 0) return std::nullopt;
-        std::array<bounded::Bounded, 3> l;
+        const int sv = V.sign();
+        if (sv == 0) return false;
         const std::array<bounded::Bounded, 3> num = {
             {bounded::orient(x, B, C, s),
              bounded::orient(A, x, C, s),
              bounded::orient(A, B, x, s)}};
+        strict = true;
         for (int i = 0; i < 3; ++i) {
-            if (num[i].sign() != V.sign()) return std::nullopt;
-            if (!bounded::divide(num[i], V, l[i])) return std::nullopt;
+            const int si = num[i].sign();
+            if (si == -sv) return std::nullopt;
+            strict = strict && si == sv;
         }
-        DDExit out;
+        std::array<bounded::Bounded, 3> l;
+        for (int i = 0; i < 3; ++i) {
+            if (!bounded::divide(num[i], V, l[i])) return false;
+        }
         out.face = k;
         out.t = l[0] + l[1] + l[2];
         const Tri& f = m_F[k];
         for (int i = 0; i < 3; ++i) {
             const int at = int(std::find(f.begin(), f.end(), g[i]) - f.begin());
-            if (!bounded::divide(l[i], out.t, out.w[at])) return std::nullopt;
+            if (!bounded::divide(l[i], out.t, out.w[at])) return false;
         }
-        return out;
+        return true;
     };
-    if (auto e = try_face(first)) return e;
+    // A face whose cone provably holds x strictly inside: the only one (the cones' interiors
+    // are disjoint). The face the doubles point to first.
+    const auto strict_at = [&](const size_t k) -> std::optional<DDExit> {
+        DDExit e;
+        bool strict = false;
+        const auto r = try_face(k, e, strict);
+        if (!(r && *r && strict)) return std::nullopt;
+        e.strict = true;
+        return e;
+    };
+    if (auto e = strict_at(first)) return {*e};
     for (size_t k = 0; k < m_Fo.size(); ++k) {
         if (k == first) continue;
-        if (auto e = try_face(k)) return e;
+        if (auto e = strict_at(k)) return {*e};
     }
-    return std::nullopt;
+    // Else every face whose cone may hold x, each by its own formula; none where one of them
+    // cannot be bounded.
+    std::vector<DDExit> out;
+    for (size_t k = 0; k < m_Fo.size(); ++k) {
+        DDExit e;
+        bool strict = false;
+        const auto r = try_face(k, e, strict);
+        if (!r) continue;
+        if (!*r) return {};
+        out.push_back(e);
+    }
+    return out;
 }
 
 std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::locate_dd(

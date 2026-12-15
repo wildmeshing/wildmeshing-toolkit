@@ -280,6 +280,23 @@ inline Point operator*(const Bounded& s, const Point& a)
 {
     return {{s * a[0], s * a[1], s * a[2]}};
 }
+/// The union of two bounds, in double-doubles: a's value, within its own bound and b's distance
+/// from it plus b's bound (the difference within its rounding, as operator- bounds it).
+inline Bounded hull(const Bounded& a, const Bounded& b)
+{
+    const DD d = sub(b.v, a.v);
+    const double reach = up(magnitude(d) + b.e + 4 * kU2 * (a.mag() + b.mag()));
+    // unbounded where either is (std::max would drop a NaN)
+    if (!std::isfinite(reach) || !std::isfinite(a.e) || !std::isfinite(a.v.hi) ||
+        !std::isfinite(a.v.lo)) {
+        return Bounded(a.v, INFINITY);
+    }
+    return Bounded(a.v, up(std::max(a.e, reach)));
+}
+inline Point hull(const Point& a, const Point& b)
+{
+    return {{hull(a[0], b[0]), hull(a[1], b[1]), hull(a[2], b[2])}};
+}
 /// det[a; b; c] of three vectors.
 inline Bounded det3(const Point& a, const Point& b, const Point& c)
 {
