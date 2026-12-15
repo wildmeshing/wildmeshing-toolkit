@@ -356,18 +356,18 @@ def read_msh_nodes(msh_path: str) -> tuple[list[int], np.ndarray, dict]:
 
 def step_make_interface_constraint(msh_path: str, out_dir: Path, use_graph: bool,
                                     normalize: bool, scale: float,
-                                    selections: list | None = None,
+                                    sides: list | None = None,
                                     smooth_positions: bool = False,
                                     skip_collision_artifacts: bool = False) -> None:
-    """Run make_interface_constraint on the ORIGINAL multi-tag .msh
-    (selections=None auto-detects all interfaces), writing
-    interface_constraint*.hdf5, interface_collision.obj and (unless skipped)
-    the linear-map/body-id artifacts into out_dir."""
+    """Run make_interface_constraint on the ORIGINAL multi-tag .msh (sides,
+    collision sides as load_mesh takes them; None auto-detects all
+    interfaces), writing interface_constraint*.hdf5, interface_collision.obj
+    and (unless skipped) the linear-map/body-id artifacts into out_dir."""
     print(f"\n[make_interface_constraint] {msh_path}")
     from . import constraints as mic
     mic.make_interface_constraint(
         mesh_path=msh_path,
-        selections=selections,
+        sides=sides,
         out_dir=str(out_dir),
         use_graph=use_graph,
         normalize=normalize,

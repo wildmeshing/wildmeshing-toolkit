@@ -18,7 +18,7 @@ from conftest import needs_in_process, needs_polyfem
 from geo import (interface_polyline_2d, polyline_length, roughness_2d,
                  signed_volumes)
 
-SEL = {"region": "tag_0", "filter": "ambient"}
+SEL = "tag_0 & ambient"
 OPTIONS = {
     "selection": "tag_0 & ambient",
     "use_fitting": True,

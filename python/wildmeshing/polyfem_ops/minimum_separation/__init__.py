@@ -11,7 +11,8 @@ as a component's memory interface does; minimum_separation(options) runs on a
 .msh. Both solve in this process (a wildmeshing built with WMTK_WITH_POLYFEM):
 each outer iteration starts from the last accepted solve, and PolyFEM has no
 JSON key for that start in a static solve, so there is no PolyFEM_bin route.
-Selections use the region/filter format from wildmeshing.polyfem_ops.mesh_core.
+A collision side is a tag expression, laplacian smoothing's grammar
+(constraints.load_mesh's sides).
 
 Usage: python -m wildmeshing.polyfem_ops.minimum_separation options.json
 """
@@ -26,7 +27,7 @@ import numpy as np
 
 from .. import spec as _spec
 from ..constraints import interface_resources, parse_axes, pin_constraint
-from ..mesh_core import TaggedMesh, assign_selection_ids, select_region_nodes
+from ..mesh_core import TaggedMesh, select_region_nodes
 from ..polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
                              check_polyfem_success, mesh_group_resources,
                              reduced_mesh)
@@ -232,24 +233,28 @@ def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
 
 
 def _normalize_collision_pairs(raw_pairs: list) -> tuple[list, list]:
-    """Turn cfg["collision_pairs"] ([[side_A, side_B], ...], sides per
-    mesh_core.normalize_selection) into (unique_selections, polyfem_pairs).
-    Identical selections are deduped to one collision body; duplicate id
-    pairs collapse."""
+    """cfg["collision_pairs"] ([[side_a, side_b], ...], each side a tag
+    expression) as (sides, polyfem_pairs): the distinct sides, stripped, side
+    i + 1 the i-th (its collision body id), and the pairs of their ids, each
+    pair once."""
+    sides, ids, polyfem_pairs, seen = [], {}, [], set()
     for pair in raw_pairs:
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
             raise ValueError(
-                f"collision_pairs entries must be [side_A, side_B], got {pair!r}")
-    flat = [side for pair in raw_pairs for side in pair]
-    unique, ids = assign_selection_ids(flat)
-    polyfem_pairs, seen = [], set()
-    for i in range(len(raw_pairs)):
-        pair = [ids[2 * i], ids[2 * i + 1]]
-        key = tuple(sorted(pair))
-        if key not in seen:
-            seen.add(key)
-            polyfem_pairs.append(pair)
-    return unique, polyfem_pairs
+                f"collision_pairs entries must be [side_a, side_b], got {pair!r}")
+        pair_ids = []
+        for side in pair:
+            if not isinstance(side, str) or not side.strip():
+                raise ValueError(
+                    f"collision_pairs: a side is a tag expression, not {side!r}")
+            if side.strip() not in ids:
+                ids[side.strip()] = len(sides) + 1
+                sides.append(side.strip())
+            pair_ids.append(ids[side.strip()])
+        if tuple(sorted(pair_ids)) not in seen:
+            seen.add(tuple(sorted(pair_ids)))
+            polyfem_pairs.append(pair_ids)
+    return sides, polyfem_pairs
 
 
 def _engine_cfg(p: dict) -> dict:
@@ -326,7 +331,7 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     resources and attributes for _core.polyfem_simulate, the mesh's
     TaggedMesh). The JSON writes nothing: no solution file, no paraview."""
     cfg = _engine_cfg(p)
-    sides_flat, cfg["collision_pairs"] = _normalize_collision_pairs(cfg["collision_pairs"])
+    sides, cfg["collision_pairs"] = _normalize_collision_pairs(cfg["collision_pairs"])
     if cfg["barrier_stiffness"] <= 0:
         # auto (<=0/unset): the dhat ramp never adjusts kappa, and too-soft
         # stalls at its fixed point, so it starts generous; the stiffness
@@ -338,11 +343,11 @@ def _inputs(p: dict, mesh: dict) -> tuple:
             1.0 if cfg["strategy"] == "stiffness" else OPT_DEFAULTS["barrier_stiffness"])
     scale = cfg["scale"]
 
-    # Interface extraction uses the ORIGINAL mesh — needs the multi-tag info
-    # to identify body-body manifolds for the collision proxy.
+    # The collision sides are faces of the mesh dictionary, picked as laplacian
+    # smoothing picks its surface (select_faces) and oriented out of their body.
     tagged = TaggedMesh.from_mesh(mesh)
     resources, attributes = interface_resources(
-        tagged, selections=sides_flat if sides_flat else None,
+        mesh, sides=sides,
         use_graph=cfg["useGraphLaplacian"], normalize=cfg["normalizePenalties"], scale=scale,
         smooth_positions=cfg.get("smoothDisplacementsOrPositions",
                                  OPT_DEFAULTS["smoothDisplacementsOrPositions"]) == 1,

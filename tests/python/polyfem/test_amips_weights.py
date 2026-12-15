@@ -151,8 +151,7 @@ def test_the_file_route_writes_one_group_per_material(tmp_path):
 
 
 SEPARATION = {"input": "m", "scale": 1.0, "sep": 0.5,
-              "collision_pairs": [[{"region": "b", "filter": "ambient"},
-                                   {"region": "a", "filter": "b"}]]}
+              "collision_pairs": [["b & ambient", "b & ambient"]]}
 
 
 @needs_in_process

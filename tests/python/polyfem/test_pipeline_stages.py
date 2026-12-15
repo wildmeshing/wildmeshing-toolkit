@@ -54,8 +54,8 @@ def test_a_smoothing_stage_smooths_its_input_in_a_process_of_its_own(jagged2d, t
 
 @needs_in_process
 def test_a_minimum_separation_stage_reaches_its_target(boxes3d, tmp_path):
-    sel_b = {"region": "tag_1", "filter": "ambient"}
-    options = {"collision_pairs": [[SKIN_0, sel_b]], "sep": 1.5e-3, "scale": 1e-3, "rtol": 1e-1}
+    options = {"collision_pairs": [["tag_0 & ambient", "tag_1 & ambient"]], "sep": 1.5e-3,
+               "scale": 1e-3, "rtol": 1e-1}
     r = Pipeline([stage("ms", "minimum_separation", options)], str(tmp_path),
                  inputs={"m": boxes3d.name}).run()["ms"]
     assert r["report"]["gap"] >= 1.5e-3 and r["report"]["solves"] >= 1

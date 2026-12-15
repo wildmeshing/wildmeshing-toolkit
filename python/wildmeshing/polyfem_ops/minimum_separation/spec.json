@@ -50,47 +50,20 @@
         "pointer": "/collision_pairs",
         "type": "list",
         "min": 1,
-        "doc": "Pairs of interfaces to push apart."
+        "doc": "Pairs of collision sides to push apart, [[side_a, side_b], ...]; a side may pair with itself, so that its own faces are pushed apart."
     },
     {
         "pointer": "/collision_pairs/*",
         "type": "list",
         "min": 2,
         "max": 2,
-        "doc": "One collision pair: [side_A, side_B]."
+        "doc": "One collision pair: [side_a, side_b]."
     },
     {
         "pointer": "/collision_pairs/*/*",
         "labels": "expression",
-        "type": [
-            "string",
-            "object"
-        ],
-        "required": [
-            "region"
-        ],
-        "optional": [
-            "filter",
-            "id"
-        ],
-        "doc": "One side: the boundary of `region`, kept where the outside cell satisfies `filter` (both wmtk Boolean expressions; a bare string is a region). Normals point out of the region. Identical selections dedupe to one collision body; reuse an explicit id to merge distinct selections into one body."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/region",
-        "labels": "expression",
         "type": "string",
-        "doc": "Boolean expression for the region whose boundary is selected."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/filter",
-        "labels": "expression",
-        "type": "string",
-        "doc": "Boolean expression the outside cell must satisfy (optional; omit to keep the whole boundary)."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/id",
-        "type": "int",
-        "doc": "Collision body id; auto-assigned when omitted."
+        "doc": "One side: a tag expression, as laplacian_smoothing's selection, tested on each face between two cells that is on a region boundary or tracked, on its labels: the tags of the two cells and of the tracked simplices it lies on. E.g. \"dragon & ambient\" holds on dragon's boundary with the background. Every face it holds on must lie between a body cell and a background cell (one carrying ambient, or only overlay tags), and is oriented out of its body; a side with any other face is refused, the error giving each side's count. Identical expressions are one side; join expressions with | to make one side of them."
     },
     {
         "pointer": "/sep",

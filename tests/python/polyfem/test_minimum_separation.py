@@ -23,8 +23,8 @@ from wildmeshing.polyfem_ops.polyfem_utils import (OPT_DEFAULTS, build_polyfem_j
 from conftest import needs_in_process, needs_polyfem
 from geo import min_separation_3d, signed_volumes
 
-SEL_A = {"region": "tag_0", "filter": "ambient"}
-SEL_B = {"region": "tag_1", "filter": "ambient"}
+SEL_A = "tag_0 & ambient"
+SEL_B = "tag_1 & ambient"
 SCALE = 1e-3            # mesh units -> solver units
 GAP0 = 1.0              # built into the fixture
 SEP = 1.5e-3            # solver units: target gap of 1.5 mesh units
@@ -141,7 +141,7 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, protected):
     sides, _ = ms._normalize_collision_pairs(p["collision_pairs"])
     step_make_interface_constraint(
         str(boxes3d), d, cfg["useGraphLaplacian"], cfg["normalizePenalties"], SCALE,
-        selections=sides,
+        sides=sides,
         smooth_positions=OPT_DEFAULTS["smoothDisplacementsOrPositions"] == 1)
     reduced = d / "reduced.msh"
     _write_polyfem_reduced_msh(str(boxes3d), str(reduced))
