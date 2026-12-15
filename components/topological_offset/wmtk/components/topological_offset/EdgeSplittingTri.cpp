@@ -155,6 +155,11 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
         p_new = (p1 + p2) / 2.0;
         cache.split_from = cache.v1_id;
         cache.split_fraction = Rational(0.5);
+        // The grow loop's remesh insertions (m_grow_spacing, see the declaration).
+        if (m_grow_spacing.on && !m_grow_spacing.far_enough(p_new)) {
+            ++m_grow_spacing.refused;
+            return false;
+        }
     } else if (m_edge_split_mode == EdgeSplitMode::SphereTrace) {
         const bool in1 = m_vertex_extra[cache.v1_id].label != 0;
         const bool in2 = m_vertex_extra[cache.v2_id].label != 0;
@@ -432,6 +437,11 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         m_edge_attribute[new_e_id].reset();
         m_edge_extra[new_e_id] = EdgeExtra2d();
         m_edge_extra[new_e_id].label = f_attr.extra.label;
+    }
+    // The grow loop's remesh insertions: recorded once invariants() passes (m_grow_spacing).
+    if (m_grow_spacing.on && m_edge_split_mode == EdgeSplitMode::Midpoint) {
+        m_grow_spacing.pending = true;
+        m_grow_spacing.at = m_vertex_attribute[v_id].m_posf;
     }
 
     return true;

@@ -228,6 +228,152 @@ void TopoOffsetTriMesh::t_ops_grow()
     if (!(l_term > 0.))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
+    // Log only (env WMTK_GROW_SEP_LOG=1, 12-14; vertex_take/TERMINATION_QUALITY_PROPOSAL_12-14.md,
+    // section 8): the proposal's three rules read on the loop as it runs; nothing changes. An
+    // inserted vertex is one a step adds after the round loop starts: its id is >= sep_n0 (the
+    // engine hands vertex slots out by a counter and reuses none before consolidate_mesh(),
+    // SlotPool.hpp). Per insertion, the distance to the nearest inserted vertex already there
+    // (R-ins asks >= h = l_k / 3 in 2D); per R3b collapse, whether it retires an inserted vertex
+    // (R-del forbids it); per R3d pass, each moved inserted vertex's distance to the nearest other
+    // one (R-move). Brute force over the inserted vertices (quadratic; log only). A live inserted
+    // vertex no hook saw is counted as unseen (must be 0, or the counts miss a step).
+    const bool sep_log = std::getenv("WMTK_GROW_SEP_LOG") != nullptr;
+    // EXPERIMENTAL 12-14 (env WMTK_GROW_SPACING=1, with WMTK_GROW_REMESH; Uday 12-14, vertex_take/
+    // TERMINATION_QUALITY_PROPOSAL_12-14.md, sections 3 and 4): rules under which the loop
+    // provably ends. A take vertex (inserted by a take: a metric cut, a gap cut, a derived pass's
+    // centroid or edge midpoint) is inserted only >= h from every alive take vertex, R3b never
+    // removes one, and R3d never moves one to < h from another: they stay pairwise >= h apart in
+    // the bounded domain (a packing bound), so there are finitely many. A remesh vertex (R3a, the
+    // quality step) is inserted only >= h from every point where a remesh insertion ever happened
+    // (m_grow_spacing): finitely many too. Collapses are bounded by the insertions plus the input
+    // vertices; between two changes of the vertex set the claims are bounded by the simplices
+    // (no step takes a simplex out of O). So the loop reaches an exit check with no insertion, no
+    // collapse and no claim since the previous one, and the exit check (below) holds there.
+    // h = c l_k, c = min(1/3, tol_k / l_k): a centroid of a triangle of size >= l_k lies >= l_k / 3
+    // from its boundary, so the derived pass's centroids always pass; h <= tol_k makes "no metric
+    // cut within h of s" leave s within tol of the level set. The bookkeeping below is shared with
+    // WMTK_GROW_SEP_LOG; off, the loop is as before.
+    const bool spacing = [] {
+        const char* e = std::getenv("WMTK_GROW_SPACING");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool sep_on = sep_log || spacing;
+    double sp_h = 0; // h, set with the bands' tolerances (below)
+    std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
+    // Log only, since the last exit check: live insertions (every kind, from the hooks;
+    // vert_capacity() also grows on a refused engine split), collapses, claims. At_check: the
+    // counts at the check. The exit check does not read them (see it).
+    std::array<size_t, 3> sp_since{}, sp_at_check{};
+    size_t sep_n0 = size_t(-1);
+    std::vector<signed char> sep_kind; // per id - sep_n0: its step; -1 retired, -2 unseen
+    constexpr int sep_nk = 6;
+    const std::array<const char*, sep_nk> sep_name{
+        {"metric cut", "centroid", "edge midpoint", "gap cut", "R3a split", "quality split"}};
+    // A take vertex: kinds 0-3.
+    const auto sp_is_take = [&](const size_t v) {
+        if (sep_n0 == size_t(-1) || v < sep_n0 || v - sep_n0 >= sep_kind.size()) return false;
+        return sep_kind[v - sep_n0] >= 0 && sep_kind[v - sep_n0] <= 3;
+    };
+    // p at least h from every alive take vertex but skip.
+    const auto sp_take_far = [&](const Vector2d& p, const size_t skip) {
+        for (const size_t u : sp_take) {
+            if (u != skip && sp_is_take(u) && (P(u) - p).squaredNorm() < sp_h * sp_h) return false;
+        }
+        return true;
+    };
+    // A round's counts (logged, then reset): take insertions refused, metric cuts not made with
+    // the crossing within h of s, derived-pass centroids closer than h to a take vertex (must be
+    // 0), the gap cut's fallback centroid splits (and of them those in takes with no cut refused),
+    // R3a split attempts refused, the quality step's triangles above stop_energy before and after
+    // it, its splits and refusals (the separation test, (C), the engine), R3d moves undone.
+    struct SpacingStats
+    {
+        size_t cut_refused = 0, mid_refused = 0, gap_refused = 0, cut_near_s = 0,
+               centroid_close = 0, fallback = 0, fallback_clean = 0, a_refused = 0,
+               q_bad_before = 0, q_bad_after = 0, q_split = 0, q_refused = 0, q_C = 0, q_engine = 0,
+               d_undone = 0;
+    };
+    SpacingStats sp;
+    size_t sp_q_last = 0; // the last quality step's splits (it runs in R3, after the exit check)
+    struct SepTally
+    {
+        size_t n = 0, lt3 = 0, lt4 = 0, retired = 0;
+        double dmin = std::numeric_limits<double>::infinity();
+    };
+    std::array<SepTally, sep_nk> sep_round, sep_total;
+    SepTally sep_moved_round, sep_moved_total; // n: moved; lt3, lt4, dmin: after the move
+    const auto sep_nearest = [&](const size_t v, const size_t upto) {
+        double d = std::numeric_limits<double>::infinity();
+        for (size_t u = sep_n0; u < upto; ++u) {
+            if (u != v && sep_kind[u - sep_n0] >= 0) d = std::min(d, (P(u) - P(v)).norm());
+        }
+        return d / l_term;
+    };
+    const auto sep_add = [](SepTally& t, const double d) {
+        ++t.n;
+        t.lt3 += d < 1. / 3.;
+        t.lt4 += d < 0.25;
+        t.dmin = std::min(t.dmin, d);
+    };
+    const auto sep_note = [&](const size_t v, const int kind) {
+        if (!sep_on || sep_n0 == size_t(-1) || v < sep_n0) return;
+        if (sep_kind.size() <= v - sep_n0) sep_kind.resize(v - sep_n0 + 1, -2);
+        const double d = sep_log ? sep_nearest(v, v) : 0.;
+        sep_kind[v - sep_n0] = static_cast<signed char>(kind);
+        ++sp_since[0];
+        if (kind <= 3) sp_take.push_back(v);
+        if (!sep_log) return;
+        sep_add(sep_round[size_t(kind)], d);
+        sep_add(sep_total[size_t(kind)], d);
+    };
+    const auto sep_retire = [&](const size_t v) {
+        if (!sep_on || sep_n0 == size_t(-1) || v < sep_n0 || v - sep_n0 >= sep_kind.size()) return;
+        const int kind = sep_kind[v - sep_n0];
+        if (kind < 0) return;
+        ++sep_round[size_t(kind)].retired;
+        ++sep_total[size_t(kind)].retired;
+        sep_kind[v - sep_n0] = -1;
+    };
+    const auto sep_report = [&](const int r, const bool total) {
+        const auto& T = total ? sep_total : sep_round;
+        const SepTally& M = total ? sep_moved_total : sep_moved_round;
+        std::string s;
+        for (int k = 0; k < sep_nk; ++k) {
+            const SepTally& t = T[size_t(k)];
+            if (t.n == 0 && t.retired == 0) continue;
+            s += fmt::format(
+                "; {}: inserted {}, nearest inserted < l_k/3 {}, < l_k/4 {}, smallest {:.3g} l_k, "
+                "retired by R3b {}",
+                sep_name[size_t(k)],
+                t.n,
+                t.lt3,
+                t.lt4,
+                t.dmin,
+                t.retired);
+        }
+        size_t unseen = 0;
+        for (size_t v = sep_n0; v < vert_capacity(); ++v) {
+            // a refused engine split (R3a) leaves its slot used and the vertex removed
+            if (!tuple_from_vertex(v).is_valid(*this)) continue;
+            unseen += v - sep_n0 >= sep_kind.size() || sep_kind[v - sep_n0] == -2;
+        }
+        logger().info(
+            "\t[grow] WMTK_GROW_SEP_LOG {}: inserted vertices alive {}, unseen {} (must be 0){}; "
+            "R3d moved inserted {}, then nearest inserted < l_k/3 {}, < l_k/4 {}, smallest {:.3g} "
+            "l_k",
+            total ? std::string("all rounds") : fmt::format("round {}", r),
+            std::count_if(sep_kind.begin(), sep_kind.end(), [](signed char c) { return c >= 0; }),
+            unseen,
+            s,
+            M.n,
+            M.lt3,
+            M.lt4,
+            M.dmin);
+        if (!total) {
+            sep_round = {};
+            sep_moved_round = {};
+        }
+    };
     // Per band: delta_k, its tolerance (sphere_trace_target_rel_tol x delta_k), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
     // distances. One entry: f_0 is f.
@@ -236,6 +382,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     for (size_t k = 0; k < nb; ++k) {
         deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
         tols[k] = sphere_trace_tol(deltas[k]);
+    }
+    if (spacing) {
+        double c = 1. / 3.;
+        for (size_t k = 0; k < nb; ++k) c = std::min(c, tols[k] / l_term);
+        sp_h = c * l_term;
+        m_grow_spacing = {};
+        m_grow_spacing.h = sp_h;
     }
     if (nb > 1) {
         for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
@@ -496,6 +649,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", s, x);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        sep_note(m_t_split.local().new_vertex, 0);
         return m_t_split.local().new_vertex;
     };
 
@@ -523,6 +677,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 t3[1],
                 t3[2]);
         }
+        // WMTK_GROW_SPACING: never closer than h (proven at the switch; counted, not refused).
+        if (spacing && !sp_take_far(P(m), m)) ++sp.centroid_close;
+        sep_note(m, 1);
         if (bf < 0) return;
         set_vband(m, bf);
         for (int j = 0; j < 3; ++j) {
@@ -555,6 +712,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        sep_note(m, from_a != nullptr ? 3 : 2);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1639,14 +1797,39 @@ void TopoOffsetTriMesh::t_ops_grow()
                             if (at_s) near_s.insert(w);
                         }
                     }
+                    // WMTK_GROW_SPACING (Uday 12-14): a cut closer than h to an alive take vertex
+                    // is not made (two cuts on edges at w with angle theta lie l_k sin(theta / 2)
+                    // apart). The triangles still breaking (C) after the cuts that were made get a
+                    // centroid split, the derived pass's first step, which always passes (see the
+                    // switch). Still one pass: s stays on the front while breaking simplices
+                    // remain, and a later take restores again. MEASURED (WMTK_GROW_SEP_LOG,
+                    // TERMINATION_QUALITY_PROPOSAL_12-14.md section 8): 3 of 37 to 53 gap cuts a
+                    // run closer than l_k / 3 to an inserted vertex in dd_c, dd_d, dd_regions.
+                    size_t cuts_made = 0, cuts_refused = 0, fallback = 0;
                     for (const size_t w : ws) {
                         const double lw = len(s, w);
                         const double d = std::min(0.5 * l, 0.5 * lw) / lw;
                         const Rational from_s(near_s.count(w) ? d : 1.0 - d);
+                        if (spacing &&
+                            !sp_take_far(P(s) + from_s.to_double() * (P(w) - P(s)), size_t(-1))) {
+                            ++cuts_refused;
+                            continue;
+                        }
                         split_mid(s, w, &from_s);
+                        ++cuts_made;
+                    }
+                    if (spacing) {
+                        for (const auto& t3 : breaking().tris) {
+                            split_centroid(t3);
+                            ++fallback;
+                        }
+                        sp.gap_refused += cuts_refused;
+                        sp.fallback += fallback;
+                        if (cuts_refused == 0) sp.fallback_clean += fallback;
                     }
                     ++st.passes;
-                    st.split_e += ws.size();
+                    st.split_e += cuts_made;
+                    st.split_f += fallback;
                     tf_frame(
                         "1_restoring",
                         fmt::format(
@@ -1668,10 +1851,22 @@ void TopoOffsetTriMesh::t_ops_grow()
                                 {a, b, P(a), P(b), "restoring (C), an edge", len(a, b) / l, 0.5});
                     }
                     for (const auto& t3 : br.tris) split_centroid(t3);
-                    for (const auto& [a, b] : es) split_mid(a, b);
+                    // WMTK_GROW_SPACING (Uday 12-14): a midpoint closer than h to an alive take
+                    // vertex is skipped. (C) is still restored by repeated passes: the centroids
+                    // alone cut each breaking triangle into three of a third of its area
+                    // (argued, not checked: TERMINATION_QUALITY_PROPOSAL_12-14.md, section 4).
+                    size_t mids_made = 0;
+                    for (const auto& [a, b] : es) {
+                        if (spacing && !sp_take_far((P(a) + P(b)) / 2.0, size_t(-1))) {
+                            ++sp.mid_refused;
+                            continue;
+                        }
+                        split_mid(a, b);
+                        ++mids_made;
+                    }
                     ++st.passes;
                     st.split_f += br.tris.size();
-                    st.split_e += es.size();
+                    st.split_e += mids_made;
                     if (sd_on) {
                         for (size_t v = v0; v < vert_capacity(); ++v) mk.fresh.push_back(v);
                         sd_step("restoring_C", mk);
@@ -1722,6 +1917,23 @@ void TopoOffsetTriMesh::t_ops_grow()
                         fraction))
                     continue;
                 if (!(fraction > Rational(0)) || !(fraction < Rational(1))) continue;
+                // WMTK_GROW_SPACING (Uday 12-14): no cut where the crossing q lies within h of s
+                // (f_k is 1-Lipschitz, so f_k(s) >= f_k(q) - h with h <= tol_k: s stands for the
+                // crossing), nor where q lies closer than h to an alive take vertex. MEASURED
+                // (WMTK_GROW_SEP_LOG, TERMINATION_QUALITY_PROPOSAL_12-14.md section 8): 0 to 4
+                // metric cuts a run closer than l_k / 3 to an inserted vertex, the nearest at
+                // 0.036 l_k, in dd_c, dd_d, dd_regions.
+                if (spacing) {
+                    const Vector2d q = P(s) + fraction.to_double() * (P(x) - P(s));
+                    if ((q - P(s)).squaredNorm() < sp_h * sp_h) {
+                        ++sp.cut_near_s;
+                        continue;
+                    }
+                    if (!sp_take_far(q, size_t(-1))) {
+                        ++sp.cut_refused;
+                        continue;
+                    }
+                }
                 const StepSplit sd_x{
                     s,
                     x,
@@ -1847,6 +2059,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
         }
         ++st.n_claimed;
+        ++sp_since[2];
         st.simplices += C.size();
         sd_step("claim", {{}, {}, std::vector<std::vector<size_t>>(C.begin(), C.end())});
         tf_frame(
@@ -1893,7 +2106,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the exit check, R2 and R3. R0: queue1 = the front, queue2 empty. R1: queue1 drained as the
     // claim-first order drains it (above), a vertex past the level set (f_k > delta_k + tol_k)
     // skipped. Exit: R1 claimed nothing and cut nothing and queue2 is empty, so the mesh is the
-    // previous round's R3 output, unchanged since. R2: each vertex of queue2 once, as claim-first
+    // previous round's R3 output, unchanged since (WMTK_GROW_SPACING: no insertion, collapse or
+    // claim since the previous exit check, and queue2 empty).
+    // R2: each vertex of queue2 once, as claim-first
     // takes it from queue2 (re-checked; restoring (C) if it still breaks; the take), its pushes
     // dropped (R0 refills queue1 next round). R3: remeshing of the whole mesh at the old loop's
     // target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length collapses
@@ -1909,6 +2124,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     };
     const bool remesh = env_on("WMTK_GROW_REMESH");
+    if (spacing && !remesh)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
     const bool split_first = remesh && env_on("WMTK_GROW_SPLIT_FIRST");
     // WMTK_GROW_REMESH_LOCAL=1 (Uday 12-13, an option, off by default): from round 2 on, R3a,
     // R3b and R3c act only on the edges with an end in the round's region (r3_region, below);
@@ -2059,6 +2277,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // flat or inverted; the worst AMIPS rising), and the engine's collapse itself.
         size_t c_point = 0, c_off_curve = 0, c_curve_link = 0, c_o_alone = 0, c_off_o = 0,
                c_o_link = 0, c_join = 0, c_rule_v = 0, c_flat = 0, c_amips = 0, c_engine = 0;
+        size_t c_take = 0; // WMTK_GROW_SPACING: a would be a take vertex removed
         // R3c's refusals: an edge of a tracked curve; of O's boundary or one-dimensional part;
         // two triangles of different tracked features; of different labels; the new edge already
         // an edge; a new triangle flat or inverted; the worst AMIPS not dropping; the engine.
@@ -2125,6 +2344,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             c_flat = o.c_flat;
             c_amips = o.c_amips;
             c_engine = o.c_engine;
+            c_take = o.c_take;
         }
     };
     // (C) kept by every R3 operation (Uday 12-13): a front vertex whose star a split, a collapse
@@ -2286,8 +2506,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         r3_c_refused = &rs.a_C;
         const size_t before = get_vertices().size();
+        // WMTK_GROW_SPACING: every split here passes m_grow_spacing's test (see its declaration).
+        m_grow_spacing.on = spacing;
+        const size_t sp_refused0 = m_grow_spacing.refused;
+        const auto sp_off = [&]() {
+            m_grow_spacing.on = false;
+            sp.a_refused += m_grow_spacing.refused - sp_refused0;
+        };
         if (!r3_local) {
+            const size_t sep_m0 = vert_capacity();
             split_all_edges();
+            for (size_t v = sep_m0; v < vert_capacity(); ++v) {
+                if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 4);
+            }
+            sp_off();
             return get_vertices().size() - before;
         }
         using Item = std::pair<double, std::array<size_t, 2>>;
@@ -2308,7 +2540,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!due(a, b) || (P(a) - P(b)).squaredNorm() != l2) continue;
                 const std::vector<size_t> la = link(a);
                 std::vector<Tuple> made;
+                const size_t sep_m0 = vert_capacity();
                 if (!split_edge(edge_tuple(a, b), made)) continue;
+                for (size_t v = sep_m0; v < vert_capacity(); ++v) sep_note(v, 4);
                 any = true;
                 for (const size_t m : link(a)) {
                     if (std::binary_search(la.begin(), la.end(), m)) continue;
@@ -2324,6 +2558,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
             }
         }
+        sp_off();
         return get_vertices().size() - before;
     };
     // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
@@ -2334,6 +2569,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the hooks do not carry or rewrite from the faces (collapse_after_vertex()) are written in
     // its after-check (r3_fixup) from merge_label(), read before it, and (C) is read after them.
     const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // 0. WMTK_GROW_SPACING (Uday 12-14, R-del): a take vertex is never removed (b -> a may
+        // still pass). MEASURED (WMTK_GROW_SEP_LOG, TERMINATION_QUALITY_PROPOSAL_12-14.md section
+        // 8): R3b removed 54% to 70% of the inserted vertices, the cycle this rule ends (the cut
+        // vertex collapsed onto a front neighbour, the front edge long again; see 2 below).
+        if (spacing && sp_is_take(a)) {
+            ++rs.c_take;
+            return false;
+        }
         // 1. Tracked features held (Uday 12-13: "that region cannot shrink, it has to be held"):
         // a tracked point is never removed; a vertex of a curve only by a collapse onto its
         // neighbour on that curve; the link condition with the curves as the substructure. Each
@@ -2564,6 +2807,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops = t_ops_was;
         r3_fixup = nullptr;
         if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        if (done) {
+            sep_retire(a); // log only
+            ++sp_since[1];
+        }
         return done;
     };
     // R3b, length collapses, the old loop's gate and order (t_ops_loop(), _4_length_collapse):
@@ -2602,6 +2849,66 @@ void TopoOffsetTriMesh::t_ops_grow()
                 return;
             }
         }
+    };
+    // WMTK_GROW_SPACING, the quality step (Uday 12-14; TERMINATION_QUALITY_PROPOSAL_12-14.md,
+    // section 5, option (a)), once per round after R3b: each triangle with AMIPS above
+    // stop_energy, worst first, if it still exists, gets its longest edge split at the midpoint
+    // through R3a's split path (EdgeSplitMode::Midpoint, the split hooks, the (C) after-check)
+    // and m_grow_spacing's test. A split is an insertion, so the loop goes on; when every one is
+    // refused nothing is counted and the loop can stop. No quality bound follows: a refused
+    // midpoint says nothing about the triangle's shape or size.
+    const auto r3q_quality = [&]() {
+        const auto bad_tris = [&]() {
+            std::vector<std::pair<double, std::array<size_t, 3>>> bad;
+            for (const size_t fid : all_fids()) {
+                const auto vs = oriented_tri_vids(fid);
+                const double q = amips_q(vs);
+                if (q > m_params.stop_energy) bad.push_back({q, vs});
+            }
+            return bad;
+        };
+        auto bad = bad_tris();
+        sp.q_bad_before += bad.size();
+        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
+            return x.first != y.first ? x.first > y.first : x.second < y.second;
+        });
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        r3_c_refused = &sp.q_C;
+        m_grow_spacing.on = true;
+        for (const auto& [q, t3] : bad) {
+            if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value()) continue;
+            bool exists = false;
+            for (const size_t f : get_incident_fids_for_edge(t3[0], t3[1])) {
+                const auto vs = oriented_tri_vids(f);
+                exists = exists || std::find(vs.begin(), vs.end(), t3[2]) != vs.end();
+            }
+            if (!exists) continue;
+            size_t a = t3[0], b = t3[1];
+            for (int j = 1; j < 3; ++j) {
+                const size_t x = t3[size_t(j)], y = t3[size_t((j + 1) % 3)];
+                if ((P(x) - P(y)).squaredNorm() > (P(a) - P(b)).squaredNorm()) {
+                    a = x;
+                    b = y;
+                }
+            }
+            const Tuple e = edge_tuple(a, b);
+            reserve_free_slots(cell_slot_bound(e), 1);
+            const size_t m0 = vert_capacity(), refused0 = m_grow_spacing.refused, c0 = sp.q_C;
+            std::vector<Tuple> made;
+            if (split_edge(e, made)) {
+                ++sp.q_split;
+                for (size_t v = m0; v < vert_capacity(); ++v) {
+                    if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 5);
+                }
+            } else if (m_grow_spacing.refused > refused0) {
+                ++sp.q_refused;
+            } else if (sp.q_C == c0) {
+                ++sp.q_engine;
+            }
+        }
+        m_grow_spacing.on = false;
+        sp.q_bad_after += bad_tris().size();
+        sp_q_last = sp.q_split;
     };
     // R3c's swap of edge (a, b), if every guard passes: never an edge of a tracked curve (the
     // domain wall included), of O's boundary or of a one-dimensional part of O; both triangles in
@@ -2749,6 +3056,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     // band, which has nothing to do with them. Decision 6: no held-segment split.
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
+        std::vector<Vector2d> sep_was; // log only: the inserted vertices' places before the pass
+        if (sep_log && sep_n0 != size_t(-1)) {
+            sep_was.resize(sep_kind.size());
+            for (size_t i = 0; i < sep_kind.size(); ++i) {
+                if (sep_kind[i] >= 0) sep_was[i] = P(sep_n0 + i);
+            }
+        }
         const auto front_off = [&]() {
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
@@ -2843,11 +3157,37 @@ void TopoOffsetTriMesh::t_ops_grow()
                 side[v] = inO_v(v) ? 1 : 2;
             }
         }
+        // WMTK_GROW_SPACING (Uday 12-14, R-move): a move that ends a take vertex closer than h to
+        // another alive take vertex is undone. The engine's pass is serial and each vertex's move
+        // ends in invariants(), whose last check is m_t_ops_grow_check: a refusal there rolls back
+        // that one move, nothing having moved since it began. The vertex is the one the role (under
+        // WMTK_GROW_SMOOTH=chart, the hold) was last read for: the engine reads it in every move
+        // before the move. Tested before (C), whose check records the state it reads. Under chart
+        // the accept tests also run the check per try, so there a refused try goes on to the next.
+        // MEASURED (WMTK_GROW_SEP_LOG, TERMINATION_QUALITY_PROPOSAL_12-14.md section 8): no move
+        // of an inserted vertex ended closer than l_k / 3 to another, in 6 runs.
+        size_t sp_cur = size_t(-1);
+        const auto check_was = m_t_ops_grow_check;
+        if (spacing) {
+            m_t_ops_grow_check = [&, check_was](const std::vector<Tuple>& tris) {
+                if (sp_is_take(sp_cur) && !sp_take_far(P(sp_cur), sp_cur)) {
+                    ++sp.d_undone;
+                    return false;
+                }
+                return check_was(tris);
+            };
+        }
         if (smooth_chart) {
             m_slide_stats = {};
-            m_t_ops_grow_hold = [&](const size_t v) { return v < nv ? hold[v] : SlideHold{}; };
+            m_t_ops_grow_hold = [&](const size_t v) {
+                sp_cur = v;
+                return v < nv ? hold[v] : SlideHold{};
+            };
         } else {
-            m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+            m_t_ops_grow_smooth_role = [&](const size_t v) {
+                sp_cur = v;
+                return v < nv ? int(role[v]) : 0;
+            };
         }
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
             if (v >= nv || side[v] == 0) return true;
@@ -2888,6 +3228,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_grow_hold = nullptr;
         m_t_ops_grow_side_ok = nullptr;
         m_t_ops_grow_front_ok = nullptr;
+        m_t_ops_grow_check = check_was;
         rs.d_slide = m_slide_stats;
         rs.d_accepted = m_smooth_rejects.accepted.load();
         rs.d_pre_inverted = m_smooth_rejects.already_inverted.load();
@@ -2914,6 +3255,12 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
         }
         rs.d_off_after = front_off();
+        for (size_t i = 0; i < sep_was.size(); ++i) { // log only
+            if (sep_kind[i] < 0 || P(sep_n0 + i) == sep_was[i]) continue;
+            const double d = sep_nearest(sep_n0 + i, sep_n0 + sep_kind.size());
+            sep_add(sep_moved_round, d);
+            sep_add(sep_moved_total, d);
+        }
         rs.t_smooth = elapsed() - t0;
         if (smooth_chart) {
             const SlideStats& sl = rs.d_slide;
@@ -3071,6 +3418,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         const double t0 = elapsed();
         if (!split_first) rs.splits = r3a_split(rs);
         r3b_collapse(rs);
+        if (spacing) r3q_quality();
         r3c_swap(rs);
         rs.t_passes += elapsed() - t0;
         r3d_smooth(rs);
@@ -3169,10 +3517,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             "(smooth_vertex_in_slide_domain()); the tracked curves' input geometry: {} segments",
             n_segs);
     }
+    int sep_r = 0; // log only: the round whose counts are not yet printed
     for (round = 1; round <= max_rounds; ++round) {
+        if (sep_on) {
+            if (sep_log && sep_r > 0) sep_report(sep_r, false);
+            if (round == 1) sep_n0 = vert_capacity();
+            sep_r = round;
+        }
         const double t_round = elapsed();
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
+        sp = {};
         bool r1_quiet = false;
         double t_r3 = 0;
         if (split_first) {
@@ -3307,8 +3662,28 @@ void TopoOffsetTriMesh::t_ops_grow()
             drain();
             // WMTK_GROW_REMESH: the exit check, then R2 (each vertex of queue2 once, as below,
             // without draining queue1 between them; its pushes dropped) and R3.
+            // WMTK_GROW_SPACING (Uday 12-14): quiet also needs the last quality step (R3 of the
+            // round before) to have split nothing, so the loop goes on while it can split a
+            // triangle above stop_energy. The loop provably reaches a quiet check: a check is not
+            // quiet only after a claim, a cut, a quality split, or with queue2 not empty, and
+            // each happens finitely often. Cuts are take insertions and quality splits remesh
+            // insertions, both finitely many under the switch; so are the R3a splits and the
+            // collapses, hence the vertex sets, hence the claims; and a vertex v that R1 pushes
+            // to queue2 at a check with no claim and no cut still breaks (C) at R2 (R1's takes
+            // only cut and claim), so its restoring pass inserts a take vertex (a derived pass
+            // always splits a centroid; a gap cut cuts, or its fallback splits the centroids of
+            // the triangles still breaking). R3a splits and R3b collapses do not keep the loop
+            // going. MEASURED (runs_12-13/spacing64, counting every insertion, collapse and claim
+            // since the previous check instead): 11 of the 64 gap-cut cases that converged hit
+            // the round cap, held by R3a splits and R3b collapses alone, about equal each round
+            // (square_small rounds 6 to 10: 12/12, 8/8, 8/8, 4/4, 4/4), after the claims ended.
             if (remesh) {
-                r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty();
+                r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty() &&
+                           (!spacing || sp_q_last == 0);
+                if (spacing) {
+                    sp_at_check = sp_since;
+                    sp_since = {};
+                }
                 if (!r1_quiet && !stopped) {
                     const std::vector<Key> q2(queue2.begin(), queue2.end());
                     for (const Key& q : q2) {
@@ -3539,6 +3914,44 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.t_split_first,
                 rs.t_passes);
         }
+        if (spacing) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_SPACING, h {:.4g} l_k): at the exit check, since the "
+                "previous one: insertions {}, collapses {}, claims {}; take insertions refused "
+                "(closer than h to an alive take vertex): metric cuts {}, derived-pass edge "
+                "midpoints {}, gap cuts {}; metric cuts not made, the crossing within h of s {}; "
+                "derived-pass centroids closer than h to a take vertex {} (must be 0); gap cut "
+                "fallback, triangles still breaking (C) split at the centroid {} (of them in takes "
+                "with no cut refused {}); R3b collapses refused, a take vertex removed {} (last "
+                "pass, per direction); R3a split attempts refused by the remesh separation test "
+                "{}; quality step: triangles with AMIPS > {} before {}, after {}, splits {}, "
+                "refused by the remesh separation test {}, for (C) {}, by the engine {}; R3d moves "
+                "undone {}; remesh positions recorded {}; take vertices {}",
+                round,
+                sp_h / l_term,
+                sp_at_check[0],
+                sp_at_check[1],
+                sp_at_check[2],
+                sp.cut_refused,
+                sp.mid_refused,
+                sp.gap_refused,
+                sp.cut_near_s,
+                sp.centroid_close,
+                sp.fallback,
+                sp.fallback_clean,
+                rs.c_take,
+                sp.a_refused,
+                m_params.stop_energy,
+                sp.q_bad_before,
+                sp.q_bad_after,
+                sp.q_split,
+                sp.q_refused,
+                sp.q_C,
+                sp.q_engine,
+                sp.d_undone,
+                m_grow_spacing.recorded,
+                sp_take.size());
+        }
         if (tf_round(round)) {
             logger().info(
                 "\t[grow] round {} (WMTK_GROW_TAKE_FRAMES, log only): triangles breaking (C) "
@@ -3591,10 +4004,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
         // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
         // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, after R1.
+        // WMTK_GROW_SPACING (Uday 12-14): that exit check also needs the last quality step to
+        // have split nothing; the loop provably reaches a quiet check (see it, and
+        // TERMINATION_QUALITY_PROPOSAL_12-14.md section 3). max_rounds stays.
         if (remesh ? r1_quiet : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }
+    }
+    if (sep_log && sep_r > 0) {
+        sep_report(sep_r, false);
+        sep_report(0, true);
     }
     logger().info(
         "\t[grow] {} after {} rounds; total {:.3f} s",
