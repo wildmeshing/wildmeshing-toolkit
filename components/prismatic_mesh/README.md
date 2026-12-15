@@ -1,5 +1,427 @@
 # Prismatic mesh input
 
+## Region quality improvement after hybrid construction
+
+Enable the mixed-cell remeshing pipeline with `quality_improvement: true`:
+
+```json
+{
+  "application": "prismatic_mesh",
+  "input": "construction.msh",
+  "output": "improved.vtu",
+  "iterations": 5,
+  "prism_dominant": true,
+  "keep_background_mesh": true,
+  "export_input_and_shell": true,
+  "quality_improvement": true,
+  "quality_improvement_options": {
+    "cycles": 4,
+    "time_limit": 900,
+    "initial_sizing_factor": 0.25,
+    "quality_target": 20,
+    "smoothing_target": 18,
+    "mixed_smoothing_sweeps": 120,
+    "thickness_weight": 100,
+    "thickness_smoothing_weight": 10,
+    "thickness_tolerance": 0.05,
+    "thickness_feature_angle": 30
+  }
+}
+```
+
+The option defaults to **false**. Enable it for region remeshing and native
+AMIPS-plus-thickness smoothing after the hybrid build. When enabled, its mixed
+smoothing replaces the separate Jacobian/background quality stages and transition
+and thickness smoothing. Disabling it does not select another quality pipeline.
+The original collapse/target construction iterations and hybrid build still run.
+In rod mode, shell construction and this quality stage run first with rod tets,
+vertices and attachment stars reserved. Rod geometry and native prism construction
+then run while completed shell cells stay fixed. Rods use their own frame/radius
+energy rather than shell height constraints. A finite positive nominal shell
+thickness is required when a shell quality stage is present.
+
+To run only the new native AMIPS/thickness smoothing, keep
+`quality_improvement: true` and set
+`quality_improvement_options.topology_enabled: false`. This skips post-build
+split/collapse/swap stages. The removed 20 + 20 relocation workflow and its
+configuration keys have been removed; delete them from older JSON files.
+This pipeline uses strict positivity of actual cells; nonzero `min_tet_volume`
+or `relative_tet_volume_floor` settings are rejected rather than silently ignored.
+
+Each outer cycle performs mixed gradient smoothing, compatible prism-column
+collapses/conforming splits/cap swaps, bulk tetrahedral split/collapse/swap/smoothing,
+and another mixed smoothing stage. All actual tetrahedra, including input-volume
+and background tets, enter the bulk optimizer. Its material and native interfaces
+are fixed during this stage; shared vertices can move in the mixed smoothing stages.
+Input faces between two shell tets are released. Other input patches preserve their
+planes and coverage; coplanar patch interiors can be retriangulated while geometric
+feature intersections constrain vertex motion. This exact patch policy can be
+more restrictive than an approximation envelope.
+
+The initial target edge length is `max(thickness, 0.25 * mean_offset_edge_length)`;
+the mean counts unique edges of the construction's tagged offset triangles.
+Before subsequent cycles, vertices of mixed cells above the quality target and
+their one-ring neighbors have their sizing halved, with a nominal-thickness floor
+and graded propagation to nearby vertices and paired columns.
+
+Mixed smoothing minimizes squared excess native AMIPS above `smoothing_target`,
+with a small log-AMIPS regularizer, plus `thickness_weight` times squared relative
+reference-height error. The default thickness weight is `100`; an explicit JSON
+value overrides it. Analytic gradients, projected input freedom and halving
+Armijo line searches require lower local combined energy and positive cells;
+individual cell qualities may worsen. Projection uses a slab whose relative width
+is `max(0.25, current_error)`. The height direction is the original optimal normal,
+or the initial column direction if unavailable. It is not nearest-surface distance
+or every incident input face's normal thickness.
+
+Thickness error also activates vertices whose incident cells already meet the
+AMIPS target. `thickness_tolerance` defaults to a relative error of `0.05` (5%).
+The neighbor term, weighted by `thickness_smoothing_weight` (default `10`), penalizes
+differences of relative height error along shell-interface edges. Degree-normalized
+pairs exclude opposite sheets, reference-normal changes above
+`thickness_feature_angle` (default 30 degrees), and target-height ratios above 1.5.
+It smooths the scalar height field rather than applying a position Laplacian across
+features. Input feature constraints remain in force. Interface points without a
+valid height reference remain eligible for AMIPS relocation under the existing
+geometry, exterior and rod-reservation constraints. Their missing references are
+counted in the report; no nearest-surface reference is invented for them.
+
+Smoothing stops when no move is accepted or both AMIPS and enabled height criteria
+are met. Zero weight disables its corresponding height criterion; setting both
+thickness weights to zero disables height energies and height-based activation.
+Topology operations have their
+own validity/acceptance rules and can temporarily increase the combined energy.
+Neighbor pairs are rebuilt after topology changes; split vertices retain interpolated
+reference directions and heights.
+
+Every completed stage checks positive actual cells, oriented conforming faces,
+region connectivity/adjacency and shell-background interface Euler signatures,
+input patch geometry, exterior preservation, and domain volume. Failed stages
+roll back. A non-box exterior keeps its exact initial triangulation and fixed
+vertices; this also fixes an exposed offset boundary if background was removed.
+The time limit is soft and checked between operations. Output selects the valid
+stage with the lowest global maximum native AMIPS. The combined AMIPS,
+point-height and neighbor-height energies remain available as diagnostics, with
+exact accumulation of floating-point contributions. This energy sum is not a
+refinement-invariant functional and does not select the output checkpoint.
+
+A final background-only cleanup targets native background tet/pyramid AMIPS above
+100. It first relocates individual vertices, then jointly relocates a bad cell's
+free vertices with a direction projected against the volume gradients of extreme
+neighboring tets. A final pass expands to one ring of movable background vertices
+(at most 48 per block). Every accepted step lowers incident AMIPS loss and preserves
+positive native cells. Shell/input/exterior vertices and rod reservations remain
+fixed, and connectivity is unchanged. The phase uses up to 80 vertex sweeps, 1000
+joint sweeps and 1000 expanded sweeps, with a separate 120-second soft cap for the
+whole cleanup. Its timing and residuals appear in `background_relocation`; it does
+not guarantee that every background cell reaches 100. The repaired candidate is
+compared with earlier valid stages using the same maximum-AMIPS checkpoint rule.
+With `cycles: 0`, the shell quality API remains an export-only operation.
+
+Rod runs retaining background perform this cleanup after rod construction even
+when shell `quality_improvement` is disabled. Rod/frame geometry stays fixed; a
+changed background is exported as native improved cells without stale construction
+reference-tet IDs. The original radius, frame, joint and local remeshing options
+continue to control the rod construction stages.
+
+Reports include baseline/final energies and thickness errors, and
+separate `quality_target_met` and `thickness_target_met` flags; `target_met` requires
+both. Finite budgets do not guarantee AMIPS below the target or height convergence,
+sizing convergence, or a global nonadjacent-cell intersection certificate.
+
+`quality_improvement.hpp` exposes `QualityImprovementOptions`,
+`improve_prismatic_mesh_quality`, and `write_improved_prismatic_mesh`. The returned
+`ImprovedHybridMesh` owns its new coordinates, native cells, material regions,
+source vertex IDs, geometric/discrete references, and quality report. The original
+`PrismaticMeshInput` and `PrismDominantMesh` remain construction/reference data.
+Remeshing changes cell ownership, so improved output omits construction-only
+`source_tet_ids` and `tet_decomposition` rather than reporting stale references.
+New vertices receive unique source IDs above the original range; existing IDs
+are retained. Geometric references without a discrete input vertex export
+`corr_input_vid = -1` and retain their `reference_base` field.
+
+VTU, MSH, filtered input-and-shell exports, and the in-memory component route all
+use the same final mesh. They include `AMIPS_native`, `cell_type` (10/13/14),
+`region` (1 input, 2 shell, 3 background), `tag_0`, `offset_tag`,
+`full_mesh_cell_id`, `vid`, `corr_input_vid`, `original_vertex_row`,
+`reference_base`, `reference_normal`, `target_normal_thickness`,
+`target_edge_length`, `projected_height`, and `reference_height_error_ratio`.
+`thickness_constrained` is 1 where the height constraint applies and 0 elsewhere;
+unconstrained points use zero target height, projection and error rather than NaN
+tokens, so the ASCII MSH reader can load the same fields reliably.
+Raw AMIPS has ideal value 3; prisms and pyramids use order-4 native integration,
+not a maximum over tetrahedral decompositions. Reports are stored under
+`quality_improvement` in `<output_stem>_hybrid.json` or the memory result's
+`hybrid` report. The original reference-mesh offset-face companion is not exported
+for this new row space.
+
+## Rod rings in mixed volume/shell/rod meshes
+
+`rod_mode` uses original vertex correspondence to construct rods. The same
+input may contain curves, sheets and fixed input volume. For example:
+
+```json
+{
+  "application": "prismatic_mesh",
+  "input": "construction.vtu",
+  "output": "result.vtu",
+  "rod_mode": true,
+  "rod_radius": 0.04,
+  "iterations": 5,
+  "prism_dominant": true,
+  "keep_background_mesh": true,
+  "thickness_smoothing_iterations": 60,
+  "export_input_and_shell": true
+}
+```
+
+The input supplies `labels`, `vid`, `corr_input_vid`, `tag_0` and `offset_tag`.
+Input coordinates and volume cells stay fixed. Rod edges are maximal input edges
+without input face/solid cofaces. Attachments and branch joints preserve their
+original band one-rings and offset points. At a free end, the correspondence
+boundary of its disk region supplies the terminal ring. A complete planar prism
+fan defines a flat end; its exterior offset cap is returned to background.
+Unsuccessful endpoint fans retain their supplied valid tet caps.
+
+The default rod pipeline uses this construction path:
+
+1. Group offset-front vertices by their original input correspondence. Collapse
+   legal same-region surface edges until each ordinary region is a single cycle.
+   Surface link, region topology and complete band/background volume checks apply.
+   Protected endpoints of candidate collapse edges are excluded. Regions that
+   remain triangular patches are reported and retain their tets.
+2. Use the maximum valid ring degree on each rod as its target. Split deficient
+   ring edges, including their background cofaces. No new centerline sections are
+   inserted. Original correspondence is preserved; inserted offset points inherit
+   their ring's input parent.
+3. Build directed centerline frame fields. Each vertex frame is the equal-weight
+   quaternion mean of its incident edge frames. Transport the circular reference
+   direction through the averaged vertex planes, snap the terminal phase to a
+   degree slot and distribute its residual by arc length. Failed transport paths
+   retain their initial poses and record the reason.
+4. Orient each ring and fit its cyclic origin to the transported frame. Adjacent
+   rings connect the same material slot `k -> k`; later fitting preserves these
+   labels. One rod layer contains every sector between a pair of rings.
+5. Insert missing exterior correspondence edges by local surface swaps. Both
+   incident volume stars are reconstructed together with positive tets, unchanged
+   vertices and an identical combined cavity boundary. A bounded search may try
+   pure-background 2-3 swaps first. Complete layer repairs commit together; failed
+   repairs roll back.
+6. Construct all sector prisms of a layer together. Old intra-layer tet faces do
+   not constrain construction. Native prism Jacobians, positive compatible new
+   reference splits, actual external caps and retained background interfaces are
+   checked. Background requires a valid pyramid cavity for every exterior quad;
+   a failed layer retains tets without propagating vertex marks to its neighbors.
+7. Reconstruct shell prisms and shell pyramid/tet transitions with the existing
+   shell converter. Native rod cells and their background pyramids are reserved;
+   the combined mixed mesh is validated for complete source ownership, positive
+   native cells and matching oriented interfaces.
+8. Check free terminal rings against every actual prism cap. Reclassify exterior
+   same-parent cap tets only when the full fan matches and the cap has no other
+   band interface. Input coordinates and reference connectivity stay fixed.
+
+`rod_radius` is an absolute radius; zero uses `thicknessratio` times the mean
+centerline edge length. Optional final `thickness_smoothing_iterations` fits rod
+radius/section planes and shell normal thickness while improving native prism
+AMIPS. Input/protected points, correspondence and connectivity stay fixed.
+Tet and pyramid shape quality is not optimized: positivity alone permits very
+poor shapes. The final smoothing stage is opt-in and defaults to zero.
+
+`rod_edge_based: true` selects the edge-link alternative for pure or mixed inputs
+with `rod_mode: true`. Every source edge must be internal to the supplied
+manifold tet mesh and have a complete offset-vertex link cycle. This topological
+cycle does not imply that a geometrically valid prism pairing exists.
+
+The preparation separates shared link vertices by stellar splits of complete
+radial edge stars, including background cofaces. Each split strictly reduces
+the excess frame ownership. It inserts an exact centerline midpoint for each
+source edge and uses its half-edge link as the section, independently of whether
+the corresponding offset-front region has already collapsed to a cycle.
+Additional splits create the original-vertex transition regions between ports.
+The rod domain is reselected as the remaining input-vertex stars; outer children
+stay in the background. `edge_based_preparation` reports both band volumes, the
+split operations and the removed frame overlap. All existing point coordinates
+and the original embedded centerline are preserved during preparation.
+
+The typical edge-section degree on each path supplies a coarsening preference.
+After checked collapses, the largest surviving ring sets the common degree;
+smaller rings are split until the valid section degrees agree. These full-star
+splits can refine a protected joint port without moving its existing points;
+the refined protection snapshot is refreshed before later operations.
+Oriented ring cycles are extracted before material mapping. After all topology
+and degree work, continuous rays are transported from the first actual section
+control to the last, through geometric section planes. Edge-midpoint normals
+follow their source edge; corner normals use the normalized sum of the incoming
+and outgoing directed tangents, independent of ring phases. Only the terminal
+section is rounded to its degree lattice. Its angular residual is wrapped to
+[-pi, pi] and distributed by centerline arc length. Once this continuous field
+is complete, intermediate rings choose their closest cyclic vertex origin
+against it. This only assigns material indices; it does not rotate or refit
+the transported poses. An arbitrary pre-transport vertex zero therefore cannot
+force the optimizer to twist the physical mesh by a whole ring sector. There
+is no cyclic-shift DP. An open path keeps its first origin fixed and applies
+the terminal rounding permutation at its last ring. A closed path records
+that terminal permutation on one seam without relabeling the shared first
+section. `material_mapping` reports
+the controls, terminal permutation and correction at each station.
+
+Before constructing native prisms, `rod_position_iterations` (default 20) sweeps
+optimize positions throughout the still-tetrahedral rod volume. Ring order and
+connectivity are fixed. The energy combines AMIPS of all coupled rod/background
+tets with transported circular-section and carrier-radius targets; `rod_position_weight`
+(default 100) weights the radius-normalized geometric error against mean AMIPS.
+Every valid prism-cap ring, including intermediate transition rings, receives
+full frame targets directly from the corrected transported pose. Radial edge
+`k` has angle `2*pi*k/n` for a ring with `n` edges (`k=0,...,n-1`). Their phase
+is not refitted to current vertex positions. Points outside those rings use `rod_laplace_weight`
+(default 10) penalizes Laplace residuals. Front vertices use surface neighbors
+and a carrier-radius penalty to avoid shrinkage; other intermediate rod points
+use their volume neighbors. One adjacent layer of pure-background interior
+vertices can relax, while the outer boundary stays fixed. Damped
+Newton directions with backtracking must decrease the combined energy and keep
+every affected tet strictly positive. Input vertices and protected joint points
+stay fixed. The `tet_position_optimization` report records energy history,
+mapping/connectivity preservation and candidate prism geometry before/after.
+Zero sweeps provides a comparison with degree alignment alone. Local interface
+swaps and atomic layer/background-pyramid construction then use the same native
+positivity and conformity checks as the default pipeline. Infeasible layers
+retain tets. Structural refinement precedes junction protection; subsequent
+operations preserve the refined junction stars. Rod edges are maximal input edges
+with no input-face or solid cofaces; sharing an attachment vertex with a sheet is
+allowed. Shell-owned link points are separated by radial splits before native
+construction, retaining their shell correspondence. Input faces and solid cells
+are retained. A particular prism percentage is not guaranteed.
+
+Mixed processing orders the stages as shell construction, shell quality improvement
+(when enabled), rod frame/radius geometry optimization, and atomic rod prism
+construction. Shell remeshing reserves rod tets and attachment stars. Its native
+result is handed back through compatible positive reference splits, preserving
+the original rod vertex rows and mapping. If no compatible handoff exists, the
+shell quality checkpoint is rejected and the valid shell construction is retained;
+the report records the reason. During rod geometry, swaps, local BG remeshing and
+pyramid reconstruction, completed shell cells and their BG pyramid bodies remain
+fixed. The final mesh is validated together. Mixed quality exports retain
+`construction_region`, `rod_region`, `joint_one_ring`, and native AMIPS fields.
+
+`rod_background_remeshing` (default false) optionally remeshes pure background
+after the rod position solve and before interface swaps/prism construction.
+`rod_background_remeshing_radius` is the outward Euclidean distance from the
+actual rod surface in mesh units; zero uses the rod radius. Background tets
+with a vertex in that neighborhood form the patch. Rod cells, rod points,
+the patch boundary faces, and existing points farther than the radius stay
+fixed during this stage. TetWild split, collapse, swap and AMIPS smoothing
+operate inside the patch; no CDT is used. The later interface swaps can then
+adjust the rod/background triangulation using the updated background stars.
+`rod_background_remeshing_target_length` defaults to the rod radius and grades
+to twice that length away from the rod. `rod_background_remeshing_passes`
+(default 2), `rod_background_remeshing_time_limit` (default 30 seconds), and
+a 2000-split budget bound the experiment. The rod report includes the selected
+neighborhood, operation counts, quality before/after and time-limit status.
+This stage preserves the interface during remeshing; it does not guarantee
+that the subsequent prism/pyramid construction will succeed on every layer.
+
+`rod_coupled_optimization_rounds` (default 0, maximum 3) adds alternating
+background-remeshing and simultaneous rod/joint/background geometry rounds.
+It requires edge-based rods, retained background and local background
+remeshing. A round first remeshes the background with the current rod fixed,
+then optimizes the whole rod surface together with free pure-background
+vertices throughout the surface-distance neighborhood. The neighborhood outer
+boundary and input centerline stay fixed. `rod_coupled_optimization_iterations`
+(default 20), `rod_coupled_geometry_weight` (default 100), and
+`rod_coupled_smoothing_weight` (default 10) control each geometry round. Shared
+surface Laplace rows include mapped ring points and tet/joint regions, without
+a split by the eventual native cell type. Every move decreases combined energy
+and retains positive incident tets. The joint displacement bound is measured
+from its initial geometry across all rounds. Native prism/pyramid reconstruction
+runs after the final round. `coupled_optimization` records each remeshing/geometry
+report and how many newly created background points actually moved. Zero rounds
+retains the prior single background-remeshing stage without this coupled solve.
+
+`rod_joint_smoothing_iterations` (default 0) enables a separate joint geometry
+pass between regular rod positions and background remeshing. Only branching
+joint offset stars and their neighboring pure-background interior points move;
+input positions, frame labels, and all tet connectivity remain fixed. The
+energy combines incident rod/background AMIPS, transported port-frame targets,
+joint-core radius fitting, and surface Laplace energy. `rod_joint_smoothing_weight`
+(default 20) weights Laplace energy and `rod_joint_geometry_weight` (default 100)
+weights geometry. The core reference is the union of incident capsules;
+`rod_joint_blend_radius_ratio` (default 0) optionally smooths that union, with
+a positive blend width in rod-radius units. Each accepted move decreases total energy
+and keeps all incident tets positive. Joint offsets have no cumulative radius-based
+displacement cap; frame/radius energy, descent and per-step backtracking control
+movement. This pass explicitly refreshes the protected coordinate
+snapshot after validation; joint collapse/swap protection remains in force.
+`joint_smoothing` reports the released/moved points and energy history, and
+`junction_protection` distinguishes initial coordinates from the accepted
+protected geometry snapshot. The default zero iterations retains frozen joints.
+
+`rod_position_smoothing_weight` enables optional surface fairing after the
+existing tet position pass. Its default is zero, preserving that pass alone.
+The extra pass uses `rod_position_smoothing_iterations` (default 20) and is
+warm-started from the original pass. One layer of neighboring pure-background
+interior vertices can relax with the surface; the outer boundary stays fixed.
+Its `rod_position_smoothing_geometry_weight` (default 1000) fits physical radius
+and section planes, with a weaker material-slot tether to discourage angular
+crowding. This weight is separate from the unchanged original position pass.
+It penalizes longitudinal second differences of the fixed mapped radial vectors
+after parallel transport between section planes, with weights for nonuniform
+centerline spacing. Circular stencils also regularize spacing around each ring.
+Parallel-transported circular sections have zero fairing residual even at real
+centerline bends; the centerline itself is not smoothed. Radius/plane fitting
+and tet AMIPS stay in the energy, and the same positive-volume line search applies. Joint offsets
+remain protected. Reports label the additional energy as
+`surface_fairing_squared_error` in the separate `tet_surface_smoothing` report.
+The original `tet_position_optimization` report is retained. Fairing operates
+before prism reconstruction; it is distinct from the optional final `thickness_smoothing_iterations` pass,
+whose non-prism tet objective is validity only.
+
+`ignore_background_mesh: true` explicitly removes exterior cells before
+preparation and all optimization/conversion checks, retaining input volume and
+band. It overrides `keep_background_mesh`. Otherwise the supplied background
+participates in geometric validity even if the output filters exterior cells.
+
+Reports include `vertex_regions`, `target_degrees`, `ring_edge_splits`,
+`frames`, `frame_mapping`, `frame_topology_rounds`, and per-layer acceptance
+reasons. Mixed conversion nests rod-layer and shell reconstruction reports.
+`construction_region` cell values distinguish fixed volume/background (0), shell
+band (1), rod band (2) and shared transitions (3). `rod_region` distinguishes
+prisms (1), other band tets (2), branch-joint tets (3) and other band cells (4).
+The input-and-shell export omits background cells while retaining the same native
+cells, coordinates and reference decompositions.
+
+Ring-edge splitting changes circumferential degree; centerline edges and input
+vertices stay fixed.
+
+Atomic rod-layer reconstruction first plans disjoint background pyramid cavities
+in a batch. Layers rejected specifically for `overlapping_cavity` then get a
+sequential retry on a private updated tet mesh: materialize the accepted batch,
+protect the two reference tets forming each pyramid body, and search again using
+the remaining/new background tets. Each successful quad updates the temporary
+face and edge-star indices before the next quad is planned. Any failed quad
+rolls back that retry's entire rod layer, including new points and connectivity.
+The successful retry sequence is replayed together with the original batch only
+when the final hybrid mesh is assembled and validated. Other failure categories
+are not retried by this stage. Existing coordinates, centerlines, input volumes,
+and already accepted pyramid bodies remain fixed; no CDT is used.
+
+`background_pyramid_reconstruction.initial_rejections` records the original
+batch failures. `sequential_overlap_retry` records attempted/recovered layers,
+per-layer retry failures and rollback progress; `sequential_applied` counts the
+additional pyramids. A retry can still fail when the remaining tet sector is
+disconnected, has no positive kernel, or needs an unsupported repartition. The
+report's reference-tet row lists describe the corresponding reconstruction step;
+later successful retries may reuse its supporting tet rows.
+
+Shell exterior quads use the same batch-plus-sequential overlap retry. After the
+shell marker solve selects the actual native cells, cavities are replanned for
+only their emitted quads, so a retry cannot depend on an inactive candidate.
+If the emitted set cannot be reconstructed, its affected offset corners become
+transition marks and shell reconstruction is retried. The original candidate
+diagnostics remain at the report root; `emitted_quad_planning` records the final
+active-quad plan.
+
+## Surface construction
+
 Run from the repository root:
 
 ```sh
@@ -219,11 +641,72 @@ including on two-sided sheets. Input-volume membership is checked before filteri
 Candidates are band tets in the union of the two input endpoint stars, so they include
 configurations with only one input vertex.
 
-T junctions take priority over removal: an input edge with at least three incident shell
-input triangles marks both endpoints as junction vertices. Their **complete tet one-rings**
-are preserved, including every candidate tet incident to either vertex, so open-boundary
-trimming does not remove the junction neighborhood. This also protects higher-valence
-shell junctions. It is a local preservation rule, not a proof that every target normal is valid.
+Protection uses curve endpoints, not an interior-fan classification. Count incident
+input surface triangles per edge: one identifies an input open-boundary edge; more than
+two identifies a shell-intersection edge. A shell-intersection graph vertex with degree
+one is an endpoint. Protect its one-ring only if it is not an input open-boundary vertex.
+Interior vertices along X or T intersection lines are not protected merely by their
+nonmanifold incidence. Rod ends attached to non-rod faces/solids and branching rod
+joints protect their connection stars, including attachments on shell open boundaries.
+Free rod ends and isolated loops have no protected one-ring. Path stops are classified
+separately from protection, so free ends still terminate graph traversal safely.
+The open-boundary exclusion applies only to shell-curve endpoints.
+
+`initialize_junction_protection()` captures each connection point's band-tet one-ring
+before rod preprocessing or open-boundary trimming. Collapse cannot remove an offset
+vertex belonging to those original cells; unlock and rod preprocessing cannot split or
+collapse a cell containing a protected center. A check after shared optimization verifies
+that every original protected tet's connectivity survives. This is a no-collapse rule,
+not a blanket freeze of all nonmanifold vertices or of all vertices with the same parent.
+During collapse and target smoothing, protected offset vertices retain their distinct original
+positions instead of following a shared component target that assumes they can collapse.
+Target smoothing and optional Jacobian smoothing skip these vertices; ordinary vertices
+continue to optimize. After hybrid reconstruction, the residual-edge AMIPS and surface
+AMIPS/thickness passes may relocate no-collapse junction offsets without changing connectivity
+or removing vertices. Their incident-cell validity and energy checks still apply. Existing
+rod-attachment/joint and fixed-background position constraints apply separately.
+The hybrid report's `junction_protection` records the two kinds of centers, original
+protected-cell count, no-collapse offset vertices and connectivity verification result.
+Output fields `connection_kind` (1 protected rod attachment/joint, 2 off-boundary shell-curve end, 3 both),
+`no_collapse` and `connection_one_ring` make the protected region inspectable.
+
+Set `"transition_smoothing_iterations": 8` for optional geometry relaxation after hybrid
+reconstruction (default 0, range 0--100; requires `prism_dominant`). The no-collapse mask
+still protects topology, while protected and marked outer offset vertices and one adjacent
+surface ring may move. Input points and completed rod-prism frames remain fixed. First,
+inward correspondence rays relax toward the convex envelope of the input vertex's active
+one-ring, computed from an immutable snapshot. Then a bounded local descent reduces squared
+positive signed heights across oriented surface hinges. This penalizes concave folds without
+flattening already convex parts. It is a local objective, not a guarantee of global convexity
+when the fixed input or interface requires concavity.
+
+Each move preserves exact-positive reference tets, the volume floor for modified band tets,
+both pyramid decompositions and analytic global prism Jacobians. Reference tet determinants
+and minimum native Jacobians retain at least 25% of their pre-smoothing values.
+Native tet/pyramid AMIPS cannot exceed the greater of 10
+and its initial value; prisms use a conservative native AMIPS bound from the maximum corner
+Frobenius norm and the global minimum determinant. Total motion is limited to half a local
+mean surface edge length; fairing retains at least half the initial column's projection along
+its original direction. Failed moves backtrack or leave the point unchanged.
+
+The `transition_smoothing` report records before/after coordinates, concavity energy and
+the safeguards. Reconstruction-only position/boundary checks are distinguished from final
+geometry, since this stage intentionally adjusts the offset boundary. The no-collapse and
+connection fields continue to describe topology protection even when those coordinates move.
+
+Stacked offset constructions may use the same vertex as one layer's offset and another
+layer's source. The readers retain the raw source/target links in
+`junction_protection.layered_correspondence`, compose chains to their original input root,
+and protect the shared vertices, affected descendants and source-volume offset vertices as
+junction stars. Cyclic or unresolved chains remain errors. Source curve/sheet simplices
+provided by the memory input are retained; a shared vertex keeps its original geometry
+without being relabeled as an ordinary input vertex. Existing volume vertices also remain
+fixed even when they carry offset correspondence. Protected junction cofaces with composed
+parents are counted separately from invalid ordinary rod cofaces.
+
+This is a conservative union-band policy, not a separate role/optimizer per offset layer.
+Large or extended overlaps can remain mostly tetrahedral. `connection_kind` uses bit 4 for
+these layered junction centers, alongside bits 1 (rod connection) and 2 (shell terminal).
 
 The type `tau^n_m` counts offset vertices (`n`) and their distinct input identifiers (`m`).
 The pass unmarks `tau^2_1` only when the edge between its two input vertices is on the open
@@ -276,8 +759,14 @@ or reference geometry, not during this fixed-target optimization.
 
 `optimize_prismatic_mesh` runs `iterations` rounds (default 5), each in the order
 **collapse → unlock → smoothing**. Set
-`iterations` to 0 to export the input volume, initial band and target fields without
-moving/collapsing them.
+`iterations` to 0 to compute targets without the original collapse/smoothing stage.
+For a hybrid export without region quality improvement, set
+`quality_improvement` to `false`.
+For a positive iteration count, a final exhaustive collapse pass runs after the
+last smoothing sweep. This consumes edges that became admissible at the final
+positions before hybrid marking; otherwise they would seed unnecessary
+pyramid/tet transitions. It uses the same correspondence, protection, link and
+volume checks, and its counts are included in the last optimization record.
 Each round attempts edges whose endpoints are both offset vertices in the same component
 and with the same correspondence. A successful collapse keeps one endpoint's position,
 source ID, correspondence and component. The endpoint nearer the fixed target is preferred;
@@ -385,15 +874,20 @@ exactly one of the six standard three-tet
 prism triangulations in the current mesh. Source tetrahedra cannot belong to two output cells.
 Unmatched or overlapping candidates remain tetrahedral.
 
-Vertices touching a repeated-correspondence boundary triangle seed the tet region. A candidate
-with one affected offset corner uses a pyramid plus a tet, with the **pyramid apex always on
-the input side**. Its quadrilateral base is the opposite prism side. Candidates with two or
-three affected corners become three tetrahedra. Tets outside matched candidates remain fixed
-except for accepted background transition cavities described below.
-A shell pyramid's lateral triangular interfaces within the band require a prism-derived
-transition region; a direct interface to an unmatched band tet core expands the retained
-region to create that buffer. Matching triangular interfaces to background tets are allowed.
-The input triangular caps and their adjacent input-volume tetrahedra stay unchanged.
+Offset vertices carry a binary transition mark. On a repeated-correspondence boundary face,
+only the two endpoints of each same-correspondence edge are marked; the other corner of an
+`(a,a,b)` triangle is not a collapse seed. Only the protected endpoints described above mark their complete one-ring columns
+as tet regions. A regular nonmanifold crossing is not automatically marked or locked.
+An unmatched/fixed triangular interface without an accepted background pyramid marks its
+offset edge endpoints at initialization.
+
+Each offset triangle determines its column's output shape: zero marked corners produces a
+prism; one produces an input-apex pyramid plus a tet; two or three produces a tet region.
+The unique marked corner fixes the pyramid direction: for marked `a'` on input/offset
+triangles `abc` / `a'b'c'`, the pyramid has base `bcc'b'`, apex `a`, and the remainder is
+`aa'b'c'`. A conforming direct triangular interface between a shell pyramid and an unmatched
+band tet is valid; no extra prism-derived tet buffer is required. The input triangular caps
+and their adjacent input-volume tetrahedra stay unchanged.
 
 When background is retained, each candidate lateral quad may instead receive a background
 pyramid. Its two reference triangles must each have one band and one background owner.
@@ -436,30 +930,40 @@ changes a split, each newly introduced tet must exceed `min_tet_volume`; origina
 tets only need positive volume. Both candidate pyramid decompositions still require all tets
 above `min_tet_volume`, using the same exact rational predicate as optimization. Templates
 are oriented on reference cells; negative signs are never repaired with absolute values.
-A failed prism Jacobian check adds its offset corners to the retained-region seeds and keeps
-its original tets. Existing small positive band tets may remain or be grouped into a
-Jacobian-valid prism without turning the operation floor into a program failure.
+A failed prism Jacobian check marks one previously unmarked offset corner on the column
+edge with the lowest Jacobian. A failed pyramid check marks the offset corner associated
+with its worst base-corner Jacobian; all four normalized pyramid corner determinants are
+checked by requiring both tetrahedral decompositions to be positive. Geometry failures,
+volume-floor failures and a missing positive pyramid/remainder split have distinct reasons.
+Marks are monotone and affected shapes are reconstructed until the prism and pyramid
+checks pass. Existing small positive band tets may remain or be grouped into a valid prism
+without turning the operation floor into a program failure.
 
-Prisms and prism-derived tet regions can select a new three-tet decomposition to satisfy the
-input-apex pyramids. Each shared quadrilateral carries a single diagonal constraint, used on
-both sides even when both output cells keep the quad. Interfaces to unmatched/fixed tetrahedra
-and exterior boundary triangles keep their original triangulations. The six choices per prism
-are filtered by their tet volumes, these constraints and the choices compatible with an
-input-apex pyramid. A Jacobian-valid prism can therefore offer fewer than six admissible splits.
-Constraint propagation followed by deterministic search selects a consistent assignment,
-preferentially preserving original splits. If it cannot find one, an affected transition region
-is frozen to its original tets, all three offset corners extend the tet-region seeds, and the
-frontier is reconstructed. Each failed attempt freezes a new region, so fallback terminates.
-Search uses at most 10,000 states per attempt; reaching that limit conservatively expands the
-retained region and is recorded separately, rather than claiming the constraints are infeasible.
+Prisms and matched tet regions can select any positive three-tet decomposition to satisfy
+pyramid side orientations. Tet regions participate in the same solve rather than retaining
+an incompatible old diagonal. Each shared quadrilateral carries one consistent reference
+diagonal, including quad/quad interfaces. Interfaces to fixed/unmatched cells retain their
+triangulations. An exterior quad can change diagonal only when exact predicates certify
+that it is planar and strictly convex. Validation checks its two-triangle coverage and
+oriented four-edge boundary, so this changes the triangulation without changing the domain
+geometry; nonplanar exterior patches remain fixed.
 
-Output shape changes only progress from prism to pyramid+tet to all tets. Flexible prism-derived
-tet regions can change their internal diagonals during reconstruction; frozen original regions
-cannot. A quad facing two triangles forces its neighbor to downgrade, and this propagates until
-all output interfaces agree. Feasible background pyramid reservations satisfy a lateral quad
-without forcing this downgrade. The final reference tetrahedral mesh is built privately and
-committed to `PrismaticMeshInput` only after validation. Existing vertex coordinates, IDs,
-correspondence, normals and targets, input cells and non-cavity background cells remain unchanged.
+Constraint propagation followed by deterministic search selects a positive joint assignment,
+preferentially retaining original splits. If these fixed interfaces admit no positive joint
+assignment, one additional offset corner of the affected one-mark transition is marked and
+reported as `no_compatible_positive_transition`, separately from a Jacobian failure. This
+is a remaining conservative fallback for fixed/nonplanar interfaces, not a proof of an
+invalid pyramid Jacobian. Search uses at most 10,000 states per attempt and records a search
+limit separately. No failed solve freezes a whole column or automatically marks all three
+corners. Every unsuccessful iteration adds a new mark, so the marking loop terminates.
+Unmatched tet cores themselves are not remeshed in this pass.
+
+The final reference tetrahedral mesh is built privately and committed only after validation.
+Existing vertex coordinates, IDs, correspondence, normals and targets, input cells and
+non-cavity background cells remain unchanged. The output point field `transition_mark` is
+0/1 on offset vertices and -1 on other vertices. The hybrid report includes
+`marker_iterations`, per-corner `marker_updates` with reasons, `marked_offset_source_vids`,
+`flexible_planar_exterior_quads`, and `interface_reconstruction_updates`.
 
 The hybrid JSON report records the Jacobian sample positions, minimum sampled determinant
 among output prisms, `invalid_prism_jacobian` rejections, and the histogram
@@ -503,6 +1007,41 @@ into scalar fields `tet_decomposition_0` through `tet_decomposition_11`: Gmsh vi
 supports 1, 3 or 9 components. The local corner indices remain zero-based and padded with -1.
 The `cell_type` attribute keeps its VTK values (10/13/14); the actual MSH element types are
 4/6/7. Elements are grouped by region and type, with their attributes reordered together.
+
+### Final thickness and prism smoothing
+
+`thickness_smoothing_iterations` enables a geometry pass **after** hybrid construction,
+flat terminal sections and optional transition smoothing. The default
+is `0`; use e.g. `60` to enable it (allowed range `0..200`). It requires `prism_dominant`.
+
+The physical targets reuse the construction parameters: shell distance along the component's
+unit optimal normal is `thicknessratio * input_average_edge_length`; a rod frame uses
+`rod_radius` (or the existing automatically derived radius) and its material-frame plane.
+Unassigned rod surface vertices use distance to their incident source centerline segment.
+Shell tangential coordinates and rod section angles remain available for shape improvement,
+with a weak tether to the existing material slots. Already attained shell thickness and rod
+radius/plane constraints are preserved, rather than traded for shape quality.
+
+The shape objective is squared **native prism AMIPS**, normalized to `3` for an equilateral
+unit prism. Its maximum is evaluated on the three triangle-corner paths, including roots of
+the cubic stationarity equation in height. No tetrahedral surrogate is used. The maximum
+over prisms cannot exceed its value on entry. This is a constrained local optimizer; it may
+stop with thickness residuals or uneven prism quality when no further feasible step is found.
+
+The pass solves for offset displacements together. Linearized cell inequalities are projected
+in a block Hessian metric; nonlinear volume/Jacobian corrections then release neighboring
+free offsets that would block a pointwise target move. Every accepted step rechecks exact
+reference-tet positivity, both pyramid decompositions, and the global native prism Jacobian.
+Tets and pyramids have **no shape-quality objective**. A positive `min_tet_volume` is respected
+by changed band tets and pyramid decompositions; an existing below-floor source cell is held
+unchanged. No relative tet-quality or relative-volume floor is introduced.
+
+Input vertices, protected offsets, non-offset background points, connectivity, source IDs and
+correspondence stay fixed. Protected positions are those on entry to this pass. The hybrid
+report's `thickness_smoothing` records physical errors and prism quality before/after, accepted
+step history, the stop reason and validation. Tet quality may worsen while remaining valid;
+improving it is a separate task. Existing pre-construction frame-fit diagnostics describe the
+earlier stage; use this final-stage report for the exported geometry's thickness errors.
 
 Supported **input** VTU: a single UnstructuredGrid piece with four-node tetrahedra, ASCII or
 uncompressed inline base64 arrays, UInt32/UInt64 binary headers and either byte order.

@@ -23,16 +23,21 @@ set(SRC_FILES
 	EdgeSplittingTet.cpp
 	EdgeSplittingTri.cpp
 	SimplicialComplexBVH.hpp
-	Circle.hpp
-	Sphere.hpp
 
 	OffsetPotential.hpp
 	OffsetPotential.cpp
 	ExactBandIntegral.hpp
 	ExactBandIntegral.cpp
+	ExactBandIntegral2D.hpp
+	ExactBandIntegral2D.cpp
 
 	topological_offset.hpp
 	topological_offset.cpp
+
+	LabelChangeTest.hpp
+	LabelChangeMeshes.hpp
+	LabelChangeSlides.hpp
+	LabelChangeBall.hpp
 )
 
 target_sources(wmtk_${COMPONENT_NAME} PRIVATE ${SRC_FILES})

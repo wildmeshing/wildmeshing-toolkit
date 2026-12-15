@@ -2,6 +2,7 @@
 #include "volume_geometry.hpp"
 
 #include <wmtk/io/mesh_io.hpp>
+#include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <Eigen/Dense>
@@ -49,6 +50,9 @@ TetMeshData tet_mesh_data(const MeshData& msh)
     DataMatrix<int64_t> member;
     std::vector<std::string> labels;
     if (tags != block->second.attributes.end()) {
+        // The contract a tagged mesh keeps (io::read_cell_tags()): every tet the background or
+        // a body's, never both. The groups themselves are read as they are.
+        io::read_cell_tags(block->second, "volume tracking");
         member = tags->second.integers();
         labels = tags->second.labels;
         if (member.rows() != T.rows() || member.cols() != Eigen::Index(labels.size())) {
@@ -163,13 +167,13 @@ std::pair<int64_t, Eigen::Vector4d> TetLocator::locate(
     std::vector<uint32_t> holding, within_rounding;
     for (const uint32_t t : candidates) {
         const auto& T = m_mesh->tets[t];
-        Eigen::Vector3d lo = V[T[0]], hi = lo;
+        Eigen::Vector3d tlo = V[T[0]], thi = tlo;
         for (int k = 1; k < 4; ++k) {
-            lo = lo.cwiseMin(V[T[k]]);
-            hi = hi.cwiseMax(V[T[k]]);
+            tlo = tlo.cwiseMin(V[T[k]]);
+            thi = thi.cwiseMax(V[T[k]]);
         }
-        const double eps = 1e-9 * (hi - lo).norm();
-        if (((p.array() < lo.array() - eps) || (p.array() > hi.array() + eps)).any()) continue;
+        const double eps = 1e-9 * (thi - tlo).norm();
+        if (((p.array() < tlo.array() - eps) || (p.array() > thi.array() + eps)).any()) continue;
         const auto o = volume::outside_of(p, V[T[0]], V[T[1]], V[T[2]], V[T[3]]);
         if (o.faces == 0) {
             holding.push_back(t);

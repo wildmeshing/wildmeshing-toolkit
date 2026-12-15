@@ -1,6 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+
+namespace wmtk {
+class Rational;
+}
 
 /// The history types by name, for headers that only hold them (History.hpp defines them).
 namespace wmtk::history {
@@ -29,6 +34,8 @@ using TrackedSurfaceRecorder = TrackedRecorder<3>;
 using TrackedCurveRecorder = TrackedRecorder<2>;
 
 // VolumeHistory.hpp
+/// A position in exact rationals (VolumeHistory.hpp).
+using ExactPoint = std::array<wmtk::Rational, 3>;
 enum class VolumeOp : uint8_t;
 struct VolumeCapture;
 struct VolumeHistory;

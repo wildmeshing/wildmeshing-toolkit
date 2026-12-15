@@ -3,12 +3,14 @@
 #include <igl/Timer.h>
 #include <wmtk/TetMesh.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cfenv>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <stdexcept>
 #include <thread>
 #include <wmtk/Types.hpp>
@@ -16,6 +18,7 @@
 #include <wmtk/threading/enumerable_thread_specific.hpp>
 #include <wmtk/threading/indexed_collector.hpp>
 #include <wmtk/threading/parallel_for.hpp>
+#include <wmtk/threading/parallel_sorted_visit.hpp>
 #include <wmtk/threading/spin_mutex.hpp>
 #include <wmtk/threading/task_group.hpp>
 #include <wmtk/utils/Logger.hpp>
@@ -196,6 +199,57 @@ TEST_CASE("parallel_for_performance", "[threading][.]")
     }
 }
 
+TEST_CASE("parallel_sorted_visit", "[threading]")
+{
+    // The "first entry of each key" scan that ExecutePass::take_unique_renewed runs: every
+    // thread count must keep exactly the entries a serial sort keeps, and every visitor must
+    // see its elements in ascending order.
+    using Entry = std::pair<std::array<uint32_t, 2>, uint32_t>; // (key, index)
+    const auto key_less = [](const Entry& a, const Entry& b) { return a.first < b.first; };
+    std::mt19937 rng(7);
+    for (const size_t n : {size_t(0), size_t(1), size_t(1000), size_t(100000), size_t(700000)}) {
+        for (const uint32_t n_keys : {1u, 50u, 100000u}) {
+            std::vector<Entry> base(n);
+            for (size_t i = 0; i < n; ++i) {
+                // Skewed: half of the entries share a handful of keys.
+                const uint32_t k = (rng() % 2) ? rng() % 4 : rng() % n_keys;
+                base[i] = {{{k % 7, k}}, uint32_t(i)};
+            }
+            std::vector<uint8_t> expected(n, 0);
+            {
+                auto v = base;
+                std::sort(v.begin(), v.end());
+                for (size_t j = 0; j < n; ++j) {
+                    if (j == 0 || v[j].first != v[j - 1].first) expected[v[j].second] = 1;
+                }
+            }
+            for (const int threads : {1, 2, 3, 8, 32}) {
+                auto v = base;
+                std::vector<uint8_t> kept(n, 0);
+                std::atomic<size_t> visited{0};
+                std::atomic<bool> ordered{true};
+                wmtk::threading::parallel_sorted_visit(
+                    v,
+                    threads,
+                    std::less<Entry>(),
+                    key_less,
+                    [&]() {
+                        return [&, prev = Entry{}, any = false](const Entry& x) mutable {
+                            if (any && !(prev < x)) ordered = false;
+                            if (!any || x.first != prev.first) kept[x.second] = 1;
+                            prev = x;
+                            any = true;
+                            ++visited;
+                        };
+                    });
+                CHECK(visited == n);
+                CHECK(ordered);
+                CHECK(kept == expected);
+            }
+        }
+    }
+}
+
 TEST_CASE("threading_collector", "[threading]")
 {
     threading::collector<size_t> c;
@@ -288,9 +342,21 @@ bool run_on_distinct_workers(int n, F fn)
 // The width of a wave that covers the whole pool: every worker it has, and at least 128, which
 // is more than any other test here runs at once. With one thread submitting, a wave this wide
 // leaves the pool at exactly this many workers -- one per task -- each of which ran one task.
+//
+// Called between groups, it first waits until every worker the pool has started is idle. A
+// worker started for a job that another worker, freed up in the meantime, took instead (see
+// worker_pool::submit) counts in worker_count() at once but is idle only once its thread runs,
+// which on a loaded machine can be after the next wave was submitted: that wave would miss it,
+// and it would turn up idle afterwards, a worker that ran none of the wave's tasks.
 int whole_pool()
 {
-    return std::max(128, int(threading::detail::worker_pool::instance().worker_count()));
+    auto& pool = threading::detail::worker_pool::instance();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (pool.idle_count() < pool.worker_count() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    REQUIRE(pool.idle_count() == pool.worker_count());
+    return std::max(128, int(pool.worker_count()));
 }
 } // namespace
 

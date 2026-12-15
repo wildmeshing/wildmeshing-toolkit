@@ -7,6 +7,7 @@
 
 #include <wmtk/threading/enumerable_thread_specific.hpp>
 #include "ExactBandIntegral.hpp"
+#include "ExactBandIntegral2D.hpp"
 #include "SimplicialComplexBVH.hpp"
 
 #include <polysolve/nonlinear/Problem.hpp>
@@ -23,10 +24,11 @@ namespace wmtk::components::topological_offset {
 /**
  * @brief The offset potential: the scalar field on space whose level set the front is placed on.
  *
- * Two implementations, chosen by the `offset_field` JSON option: SmoothOffsetPotential (a C^2
- * barrier with analytic derivatives, level set Phi = c, a smoothed offset) and
- * EuclideanOffsetPotential (the distance d to the input complex, level set d = delta, the exact
- * offset). Each is documented at its own declaration below.
+ * Two implementations: SmoothOffsetPotential (a C^2 barrier with analytic derivatives, level set
+ * Phi = c, a smoothed offset), which no run builds and the Python binding
+ * (python/offset_field_py.cpp) still exposes, and EuclideanOffsetPotential (the distance d to the
+ * input complex, level set d = delta, the exact offset), the one a run builds. Each is documented
+ * at its own declaration below.
  *
  * The two are monotone in opposite directions, which is the one thing a caller must not get wrong:
  * the barrier is huge on the complex and decays to 0 at dhat, so inside the offset region means
@@ -102,7 +104,7 @@ public:
      * the offset region, < 0 inside, non-finite where it cannot be measured.
      *
      * THE number the 3D loop's measures square and compare against front_conv_frac()
-     * (TopoOffsetTetMesh::face_conv_ratio(), front_vertex_conv_ratio(), edge_conv_ratio()), so
+     * (TopoOffsetTetMesh::front_vertex_conv_ratio(), face_offset_term()), so
      * that under every field those measures are lengths over the length bar front_conv. The loop
      * used to form the relative FIELD error (Phi - c)/c itself, which is this number only for the
      * Euclidean field -- see SmoothOffsetPotential::relative_residual() for what it was for the
@@ -183,7 +185,7 @@ using OffsetPotential3D = OffsetPotential<3>;
  * `dhat_factor * delta`. delta must sit strictly inside the support (at exactly dhat the potential
  * and its gradient are both 0, so a vertex there gets no direction to move in) and the support
  * must not be so wide that distant parts of the complex reach the level set. A vertex beyond dhat
- * is a hard error -- see TopoOffsetTriMesh::check_offset_within_support() and its 3D twin.
+ * gets no gradient (within_support() is false there).
  *
  * Threading: ipc builds the collision set around each query point in per-thread scratch, so
  * `value`, `gradient` and `hessian` are const and safe to call concurrently from the smoothing
@@ -480,159 +482,6 @@ using OffsetEnergy2D = OffsetEnergy<2>;
 using OffsetEnergy3D = OffsetEnergy<3>;
 
 /**
- * @brief THE offset term of a 2D front vertex's smoothing objective: the mean squared relative
- * error of the field over the stencil of each incident front chord.
- *
- *     E(x) = w * sum over the vertex's incident front chords e of
- *                (1/N_s) * sum over e's N_s stencil points i of  r(q_i(x))^2
- *
- *     r(p) = (Phi(p) - c) / c,      q_i(x) = a_i x + b_i q1
- *
- * with (a_i, b_i) the barycentric weights of stencil point i on the chord, a_i the MOVING vertex's
- * own weight, and q1 the chord's other end, fixed for the visit. The stencil is
- * TopoOffsetTriMesh::for_each_edge_sample, sized by stencil_order.
- *
- * UNITS: the front smoother passes w = 1 / front_conv_frac()^2
- * (TopoOffsetTriMesh::offset_term_weight()), which puts r in units of the tolerance: each chord's
- * term is then TopoOffsetTriMesh::edge_offset_term(), 1 at the bar, the term the per-cell energy
- * tri_energy() adds to the chord's band face, and E is the sum of those terms over the vertex's
- * chords. Exactly so for the euclidean field, where r IS relative_residual().
- *
- * THIS ONE TERM REPLACES BOTH the placement term (OffsetEnergy2D on the vertex alone) and the sag
- * term over the chord interiors that preceded it, because the stencil contains the ends: at
- * order 0 the stencil IS the two ends, so E is exactly the placement residual of the vertex and
- * its neighbours, and every higher order adds interior points that ask the same question between
- * them.
- *
- * r IS THE PLAIN RELATIVE ERROR (Phi - c)/c, which for the euclidean field is exactly
- * (d - target_distance)/target_distance -- the same residual OffsetEnergy2D uses there. For the
- * SMOOTH field OffsetEnergy2D instead divides by g_ref * delta to get a monotone length; this
- * class does not, so under `offset_field: "smooth"` the two are scaled differently (about 3.44x
- * the criterion's number at the default offset_dhat_factor).
- *
- * NOTE THE PER-CHORD MEAN, SUMMED OVER CHORDS, with no length weight: a vertex with V incident
- * chords contributes its own r(x)^2 with coefficient V/N_s, since it is a stencil point of every
- * one of them.
- *
- * The derivatives are exact, and so is the Hessian by default: per stencil point
- * 2 a_i^2 (dr dr^T + r hess Phi / c), whose second term is indefinite where r < 0 (inside the
- * level set). `gauss_newton` drops that term, leaving the sum of a_i^2 dr dr^T outer products,
- * PSD by construction -- the form used until 2026-09-28; hessian() says why the default changed.
- */
-class StencilEnergy2D : public polysolve::nonlinear::Problem
-{
-public:
-    using typename polysolve::nonlinear::Problem::Scalar;
-    using typename polysolve::nonlinear::Problem::THessian;
-    using typename polysolve::nonlinear::Problem::TVector;
-
-    /// One stencil point's barycentric weights. `a` is the moving vertex's, so dq_i/dx = a_i I.
-    struct Sample
-    {
-        double a, b;
-    };
-    /// One incident front chord, the moving vertex implicit.
-    struct Edge
-    {
-        Eigen::Vector2d q1;
-        std::vector<Sample> samples;
-    };
-
-    StencilEnergy2D(
-        const std::shared_ptr<const OffsetPotential2D>& potential,
-        std::vector<Edge> edges,
-        double weight,
-        bool gauss_newton = false);
-
-    double value(const TVector& x) override;
-    void gradient(const TVector& x, TVector& gradv) override;
-    void hessian(const TVector& x, THessian& hessian) override
-    {
-        log_and_throw_error("Sparse functions do not exist, use dense solver");
-    }
-    void hessian(const TVector& x, MatrixXd& hessian) override;
-    void solution_changed(const TVector& new_x) override {}
-
-private:
-    /// One stencil point's r = (Phi - c)/c and dr = grad Phi / c. A sample whose Phi is not
-    /// finite is dropped everywhere, and one whose gradient is not finite from the gradient and
-    /// the Hessian, exactly as the criterion drops it.
-    struct Reading
-    {
-        double r = 0.;
-        Eigen::Vector2d dr = Eigen::Vector2d::Zero();
-        bool r_ok = false;
-        bool dr_ok = false;
-    };
-
-    /// Every stencil point's reading at x, chords in order and each chord's samples in order,
-    /// computed once per x: polysolve asks value, gradient and Hessian at the same x in one
-    /// Newton iteration (and value once more in its gradient check), and the line search's
-    /// accepted point is the next iteration's x. The field is read without its gradient until
-    /// a gradient or Hessian is asked for, then with it in one value_gradient() call.
-    const std::vector<Reading>& readings_at(const Eigen::Vector2d& x, bool need_dr) const;
-
-    std::shared_ptr<const OffsetPotential2D> m_potential;
-    std::vector<Edge> m_edges;
-    double m_weight;
-    bool m_gauss_newton;
-    double m_c = 1.; ///< the potential's target level, cached
-
-    mutable std::vector<Reading> m_readings;
-    mutable Eigen::Vector2d m_readings_x;
-    mutable bool m_readings_valid = false;
-    mutable bool m_readings_have_dr = false;
-};
-
-/**
- * @brief AMIPS against a rest shape, for deform_others: the smoothing term of a deformable
- * region's faces.
- *
- *     E(x) = w * sum over cells of tr(F^T F) / det F,   F = A(x) * Rinv
- *
- * A(x) = [q1 - x, q2 - x] is the cell's current Jacobian with the moving vertex first (the shared
- * smoother's convention), Rinv the inverse of the cell's rest Jacobian, captured when the face last
- * changed topologically. det F <= 0 is invalid: value NaN and is_step_valid false, so the line
- * search cannot cross an inversion. This follows polyfem's AMIPSEnergy rest-pose convention
- * (assembler/AMIPSEnergy.hpp, use_rest_pose_ true: identity reference, power 1 in 2D); the
- * equilateral quality AMIPS is the special case where R is the unit equilateral triangle. Do not
- * switch to polyfem's non-rest branch: dividing by det^2 in 2D is not scale-invariant and
- * disagrees with TriWild's kernel.
- *
- * F is affine in x (dF/dx_k = -e_k * (row-sum of Rinv)), so gradient and Hessian in x are the
- * exact chain through closed-form d/dF of e/d: no Gauss-Newton truncation needed.
- */
-class RestAMIPSEnergy2D : public polysolve::nonlinear::Problem
-{
-public:
-    using typename polysolve::nonlinear::Problem::Scalar;
-    using typename polysolve::nonlinear::Problem::THessian;
-    using typename polysolve::nonlinear::Problem::TVector;
-    struct Cell
-    {
-        Eigen::Vector2d q1, q2; ///< the fixed endpoints, current positions
-        Eigen::Matrix2d rest_inv; ///< inverse rest Jacobian [r1-r0, r2-r0]^-1, same corner order
-    };
-    RestAMIPSEnergy2D(std::vector<Cell> cells, double weight);
-
-    double value(const TVector& x) override;
-    void gradient(const TVector& x, TVector& gradv) override;
-    void hessian(const TVector& x, THessian& hessian) override
-    {
-        log_and_throw_error("Sparse functions do not exist, use dense solver");
-    }
-    void hessian(const TVector& x, MatrixXd& hessian) override;
-    void solution_changed(const TVector& new_x) override {}
-    bool is_step_valid(const TVector& x0, const TVector& x1) override;
-
-private:
-    /// e = tr(F^T F), d = det F at x for one cell; false when d <= 0.
-    bool cell_F(const Eigen::Vector2d& x, const Cell& c, Eigen::Matrix2d& F, double& d) const;
-    std::vector<Cell> m_cells;
-    double m_weight;
-};
-
-/**
  * @brief The per-tet energy's AMIPS term as the smoother minimises it: w * sum over cells of
  * vol AMIPS^3 (TopoOffsetTetMesh::tet_energy(), whose caller passes w = offset_amips_weight /
  * stop_energy^3).
@@ -678,57 +527,23 @@ private:
 };
 
 /**
- * @brief The per-tet energy's AMIPS term for cells measured against a REFERENCE shape R, at one
- * moving vertex x (use_rest_pose: a plastic cell against its stamped rest,
- * TopoOffsetTetMesh::cell_is_plastic()):
+ * @brief The 2D twin of CubedAMIPSEnergy3D: w * sum over faces of area AMIPS^3
+ * (TopoOffsetTriMesh::tri_energy(), whose caller passes w = offset_amips_weight /
+ * stop_energy^3), AMIPS the 2D engine's first-power AMIPS2D.
  *
- *     E(x) = weight * sum over the cells t of  vol_t(x) A_t(x)^3
- *
- * A_t the AMIPS of F = E_t R^-1, E_t the edge matrix (columns q_k - x, the moving vertex first,
- * positively oriented). With f = |F|_F^2 and g = det E_t:
- *
- *     A = f / J^(2/3),  J = det F = g / det R,  vol = g / 6,  so  vol A^3 = c f^3 / g,
- *     c = det(R)^2 / 6
- *
- * -- no determinant of F and no volume taken apart from the AMIPS. g is affine in x, so grad g is
- * constant and hess g = 0; f is quadratic, grad f = -2 F s with s = R^-T 1, hess f = 2 |s|^2 I.
- * The derivatives are exact:
- *
- *     grad = c (3 f^2 grad f / g - f^3 grad g / g^2)
- *     hess = c (6 f grad f grad f^T / g + 3 f^2 hess f / g
- *               - 3 f^2 (grad f grad g^T + grad g grad f^T) / g^2 + 2 f^3 grad g grad g^T / g^3)
- *
- * A cell with g <= 0 makes the energy +inf and the step invalid. Against regular_rest() it is
- * the same quantity CubedAMIPSEnergy3D computes from the edge lengths. value_of() is one cell's
- * vol A^3 from its corners, which TopoOffsetTetMesh::tet_energy() reads for a plastic cell, so
- * the rules and the smoother compare one number. Ported from archive/spenbert-offset
- * (VolAMIPSEnergy<3>).
+ * Each face's area AMIPS^3 is (sqrt3/4) T AMIPS^2 with T = (2/3) sum |e|^2 over its three edges
+ * (TopoOffsetTriMesh::area_amips3()) -- the area never from a determinant, as in 3D. Faces in
+ * the shared smoother's convention: 6 doubles with the moving vertex first, its two entries
+ * replaced by x. Derivatives by the chain rule from the engine's AMIPS2D ones. A step that
+ * inverts a face is invalid, as for the engine's AMIPSEnergy2D.
  */
-class VolAMIPSEnergy3D : public polysolve::nonlinear::Problem
+class CubedAMIPSEnergy2D : public polysolve::nonlinear::Problem
 {
 public:
     using typename polysolve::nonlinear::Problem::Scalar;
     using typename polysolve::nonlinear::Problem::THessian;
     using typename polysolve::nonlinear::Problem::TVector;
-    /// One cell at the moving vertex: its other corners in the oriented order after it, and its
-    /// reference (cell()).
-    struct Cell
-    {
-        std::array<Eigen::Vector3d, 3> q;
-        Eigen::Matrix3d rest_inv;
-        Eigen::Vector3d s; ///< rest_inv^T 1
-        double c; ///< det(R)^2 / 6
-    };
-    /// A cell with reference edge matrix R (columns r_k - r_0, the moving vertex's rest first);
-    /// false when R is not positively oriented.
-    static bool cell(const std::array<Eigen::Vector3d, 3>& q, const Eigen::Matrix3d& R, Cell& out);
-    /// The regular tet's edge matrix (unit edges): the elastic reference.
-    static Eigen::Matrix3d regular_rest();
-    /// vol A^3 of the tet p[0..3] against reference R: +inf when p is not positively oriented,
-    /// or when R is not.
-    static double value_of(const std::array<Eigen::Vector3d, 4>& p, const Eigen::Matrix3d& R);
-
-    VolAMIPSEnergy3D(std::vector<Cell> cells, double weight);
+    CubedAMIPSEnergy2D(std::vector<std::array<double, 6>> cells, double weight);
 
     double value(const TVector& x) override;
     void gradient(const TVector& x, TVector& gradv) override;
@@ -741,9 +556,18 @@ public:
     bool is_step_valid(const TVector& x0, const TVector& x1) override;
 
 private:
-    double eval(const Eigen::Vector3d& x, int need, Eigen::Vector3d& g, Eigen::Matrix3d& H) const;
-    std::vector<Cell> m_cells;
+    /// Makes x (bitwise) the cached point, as CubedAMIPSEnergy3D::at_point().
+    void at_point(const TVector& x);
+
+    std::vector<std::array<double, 6>> m_cells;
     double m_weight;
+    bool m_x_set = false;
+    Eigen::Vector2d m_x = Eigen::Vector2d::Zero();
+    std::vector<double> m_a; ///< per face: AMIPS at m_x
+    bool m_value_set = false;
+    double m_value = 0.;
+    bool m_grad_set = false;
+    TVector m_grad;
 };
 
 /**
@@ -814,7 +638,7 @@ void ball_candidates(
     const std::array<Eigen::Vector3d, 3>& q,
     std::vector<BallCandidate>& out);
 
-/// EXPERIMENTAL_settle_refinement: min over ALL primitives P of the distance between P and the
+/// The settle test: min over ALL primitives P of the distance between P and the
 /// triangle abc (Envelope::primitive_triangle_distance()), i.e. min over the triangle abc of
 /// d. Starts from min over the corners of d, an upper bound m on the min over the triangle; a P
 /// within m of abc meets abc's box grown by m.
@@ -825,14 +649,14 @@ double min_triangle_distance(
     const Eigen::Vector3d& b,
     const Eigen::Vector3d& c);
 
-/// EXPERIMENTAL_settle_refinement: min over ALL primitives P of max_i d_P(p_i), n points. With p
+/// The settle test: min over ALL primitives P of max_i d_P(p_i), n points. With p
 /// the corners of a triangle, an upper bound on max over the triangle of d: d_P is convex, so its
 /// max over the triangle is at a corner, and d <= d_P. Starts from the points' nearest
 /// primitives; a P with max <= m has every point, p[0] among them, within m, so it meets p[0]'s
 /// box grown by m.
 double min_max_corner_distance(const Envelope& env, double pad, const Eigen::Vector3d* p, int n);
 
-/// EXPERIMENTAL_settle_mark "rms": the mean over triangle abc of (d - delta)^2 (n . grad d),
+/// settle_mark "rms": the mean over triangle abc of (d - delta)^2 (n . grad d),
 /// n the face's unit normal (pointing out of the band), by the 3-edge-midpoint rule (weights
 /// 1/3, exact for quadratic integrands): exact over a face whose points all have one input
 /// face's interior as nearest feature (d affine, grad d constant there). grad d is the nearest
@@ -958,7 +782,7 @@ public:
         double delta,
         std::vector<Face> faces);
     /// The message of the last exception the front-flux band term threw on this thread, until
-    /// the caller clears it (smooth_front_vertex() rethrows it after the solve).
+    /// the caller clears it (smooth_vertex_under_energy() rethrows it after a front vertex's solve).
     static std::string& front_flux_error();
     /// "exact_swept": the band term's change for the vertex moving from x0 to x1,
     ///     dE* / delta = ( sum over f of sign_f value(conv(x0, x1, a_f, b_f), delta) ) / delta,
@@ -1135,6 +959,185 @@ private:
 };
 
 /**
+ * @brief The 2D twin of BandVolumeEnergy3D: a vertex's part of the energy's band term
+ * (TopoOffsetTriMesh::band_cell_term()), the vertex moving:
+ *
+ *     E(x) = sum over the vertex's band faces t of  A_t(x) * m_t(x),
+ *     m_t(x) = min over ALL input primitives P of (1/3) sum over t's 3 corners q of
+ *              (d_P(q) - delta) / delta,
+ *
+ * the three corners being x and the face's two fixed ones, A_t the face's signed area, positive
+ * on a valid face, the primitives ExactBandIntegral2D's (the input's segments and points) and the
+ * min its min_mean_distance(). Each face's term is band_cell_term() at x, so the solve descends
+ * exactly the face terms E sums.
+ *
+ * A_t(x) = (q1 - x) . N / 2, N = (q2 - q1) turned clockwise, is affine in x: its gradient is
+ * -N / 2 and its Hessian zero. The gradient and Hessian of m_t are the minimising primitive P's,
+ * grad d_P(x) / (3 delta) and hess d_P(x) / (3 delta) (ExactBandIntegral2D::primitive_distance()),
+ * and the products are 3D's: grad E_t = m_t grad A + A grad m_t, hess E_t = grad A grad m_t^T +
+ * grad m_t grad A^T + A hess m_t.
+ *
+ * set_exact_integral() (EXPERIMENTAL_band_volume_rule "exact"): A_t m_t becomes J_t / delta,
+ * J_t = ExactBandIntegral2D::value() of t with x a corner, its gradient and Hessian grad_hess() in
+ * that corner: exact, except on rule-(a) pieces (the bound's derivative) and at a kink of d on an
+ * edge of t through x (the one-sided limit for x moving into t). As 3D's.
+ *
+ * Both rules keep the last point's minima, or its value and its derivatives, as 3D's: polysolve
+ * asks for each separately at one x, and again in its line search.
+ *
+ * Where 2D differs: the corner bound searches every evaluation's minima afresh, through
+ * min_mean_distance(), which scans every primitive (2D has no input envelope to search a box
+ * in): no starting primitive and no certified ball (3D's ball_candidates()). The ball is one of
+ * 3D's two speed devices, proved bit-equal to a min_mean_distance() call per cell and evaluation
+ * (the two together MEASURED there: smoothing 68 s -> 15 s on the cube, the output
+ * bit-identical); 2D keeps the other, the last point's minima, and makes that call otherwise.
+ * No 2D measurement asks for the ball yet. "front_flux" has no 2D model and is refused
+ * (band_rule_exact()). "exact_swept" has 3D's search model (set_swept()).
+ */
+class BandVolumeEnergy2D : public polysolve::nonlinear::Problem
+{
+public:
+    using typename polysolve::nonlinear::Problem::Scalar;
+    using typename polysolve::nonlinear::Problem::THessian;
+    using typename polysolve::nonlinear::Problem::TVector;
+    /// One band face of the ring: its two other corners, at their current positions.
+    struct Cell
+    {
+        Eigen::Vector2d q1, q2;
+    };
+    /// prims: the input's primitives, the band term's searches (3D: the input envelope and its
+    /// pad; 2D: the integral, whose min_mean_distance() and primitive_distance() they are). x0:
+    /// the moving vertex's current position. Each face's corners are ordered here so that its
+    /// area at x0 is positive (the ring the smoother starts from is valid). delta =
+    /// target_distance.
+    BandVolumeEnergy2D(
+        std::shared_ptr<const ExactBandIntegral2D> prims,
+        std::vector<Cell> cells,
+        const Eigen::Vector2d& x0,
+        double delta);
+
+    double value(const TVector& x) override;
+    void gradient(const TVector& x, TVector& gradv) override;
+    void hessian(const TVector& x, THessian& hessian) override
+    {
+        log_and_throw_error("Sparse functions do not exist, use dense solver");
+    }
+    void hessian(const TVector& x, MatrixXd& hessian) override;
+    void solution_changed(const TVector& new_x) override {}
+    /// EXPERIMENTAL_band_volume_rule "exact": each face's term is J_t / delta (see the class doc).
+    void set_exact_integral(std::shared_ptr<const ExactBandIntegral2D> eb, double delta);
+    /// A boundary edge of the band B through the moving vertex x, the 2D twin of a 3D boundary
+    /// face's (a_f, b_f): its other end a, and the pair it makes with x ordered so that the pair's
+    /// normal rot_cw(second - first) points out of B: (x, a) when x_first, (a, x) otherwise
+    /// (TopoOffsetTriMesh::band_swept_edges()). 3D orders a face by its two other corners; an
+    /// edge has one, so the order is this flag.
+    struct SweptEdge
+    {
+        Eigen::Vector2d a;
+        bool x_first = true;
+    };
+    /// "exact_swept": the band term's change for the vertex moving from x0 to x1, 3D's
+    ///     dE* / delta = ( sum over f of sign_f value(conv(x0, x1, a_f), delta) ) / delta,
+    /// f the boundary edges of the band B through the vertex (`edges`), sign_f +1 where B grows:
+    /// -1 where x1 lies on the left of f's pair at x0 (exact orient2d), +1 on its right, a flat
+    /// swept triangle skipped (TopoOffsetTriMesh, EXACT SWEPT CHANGE). value() with `st` when given.
+    /// The one function both the decisions (TopoOffsetTriMesh::band_swept_sum()) and the smoother's
+    /// search model (set_swept()) evaluate. Where 2D differs: no value table and no partitions
+    /// kept (`keep`), the 2D integral having neither (ExactBandIntegral2D's class doc); 3D's are
+    /// speed devices (the table MEASURED there: 58% of the collapses' swept tets repeated within a
+    /// pass).
+    static double swept_change(
+        const ExactBandIntegral2D& eb,
+        double delta,
+        const Eigen::Vector2d& x0,
+        const Eigen::Vector2d& x1,
+        const std::vector<SweptEdge>& edges,
+        ExactBandIntegral2D::Stats* st = nullptr);
+    /// set_swept()'s counts, 3D's SweptDerivCounts: the search model's derivative evaluations, of
+    /// them those with an edge part labelled by rule (a), those taken from the swept triangles
+    /// (grad_hess(), at x != x0) and those whose Hessian is the edges' hess_swept (at x0), and
+    /// those taken from the ring's band faces (front_edge_derivs() threw).
+    struct SweptDerivCounts
+    {
+        std::atomic<size_t> evals{0}, rule_a{0}, swept_tris{0}, swept_x0{0}, ring_cells{0};
+    };
+    /**
+     * @brief EXPERIMENTAL_band_volume_rule "exact_swept": the smoother's search model is the
+     * function the move is judged on (TopoOffsetTriMesh::swept_accept()), 3D's
+     * BandVolumeEnergy3D::set_swept() one dimension down. Its value at x is swept_change(x0, x)
+     * over `edges`, x0 the position at construction: (E(B(x)) - E(B(x0))) / delta, E(B) =
+     * int_B chi (d - delta) dA, exactly where value() integrates every piece exactly. Its gradient
+     * and Hessian are E(B)'s at x: the sum over the edges of ExactBandIntegral2D::
+     * front_edge_derivs() / delta. Each edge's normal stays out of B at every x the solver
+     * evaluates, where no ring face is inverted. Defined at x = x0 too.
+     *
+     * Where an edge holds a part labelled by rule (a), or a swept triangle a rule-(a) piece, the
+     * derivatives are those of the judged change itself, as 3D's: at x0 the edges' gradient and
+     * their hess_swept, elsewhere the sum over the swept triangles of sign_f
+     * ExactBandIntegral2D::grad_hess(conv(x0, x, a_f), 1) / delta. Where front_edge_derivs()
+     * throws (its parts do not tile the edge), the "exact" rule's: the sum over the ring's band
+     * faces of grad_hess(t, 0) / delta. Every derivative evaluation is counted into `counts`. The
+     * last point's value, and its gradient and Hessian, are kept. See 3D's set_swept() for the
+     * measurements behind each branch (the edges' derivatives at x with rule (a) are no gradient:
+     * 3D's summed Hessian 1e-2 or more asymmetric in 449 of 3416 solves).
+     *
+     * Where 2D differs: the swept triangles' derivatives partition them again (3D reads the
+     * partitions its value made, a speed device; the 2D integral keeps none).
+     */
+    void set_swept(
+        std::shared_ptr<const ExactBandIntegral2D> eb,
+        double delta,
+        std::vector<SweptEdge> edges,
+        SweptDerivCounts* counts);
+    /// "exact_swept": the search model's last value, when it was taken for the move x0 -> x1 over
+    /// `edges` -- the model's integral, delta, x0 and edges, and its last value's x, equal to them
+    /// bit for bit -- so swept_change() of those inputs (TopoOffsetTriMesh::swept_accept()); false
+    /// otherwise. As 3D's.
+    bool swept_value_at(
+        const ExactBandIntegral2D& eb,
+        double delta,
+        const Eigen::Vector2d& x0,
+        const Eigen::Vector2d& x1,
+        const std::vector<SweptEdge>& edges,
+        double& E) const;
+
+private:
+    /// need: 0 value, 1 + gradient, 2 + Hessian.
+    double eval(const Eigen::Vector2d& x, int need, Eigen::Vector2d& g, Eigen::Matrix2d& H) const;
+    /// The "exact_swept" model's value / derivatives at x (eval()).
+    double sw_eval(const Eigen::Vector2d& x, int need, Eigen::Vector2d& g, Eigen::Matrix2d& H)
+        const;
+    /// m_min_md and m_min_tri at x (see the class doc).
+    void exact_minima(const Eigen::Vector2d& x) const;
+    std::shared_ptr<const ExactBandIntegral2D> m_prims;
+    double m_delta = 1.;
+    /// exact_minima(): per face min_mean_distance() and its minimiser at m_min_x (bitwise), the
+    /// last point evaluated; valid once m_min_set.
+    mutable bool m_min_set = false;
+    mutable Eigen::Vector2d m_min_x = Eigen::Vector2d::Zero();
+    mutable std::vector<double> m_min_md;
+    mutable std::vector<int64_t> m_min_tri;
+    /// set_exact_integral(): the integral, and the last point's value / gradient and Hessian.
+    std::shared_ptr<const ExactBandIntegral2D> m_eb;
+    mutable bool m_eb_val_set = false, m_eb_der_set = false;
+    mutable Eigen::Vector2d m_eb_val_x = Eigen::Vector2d::Zero();
+    mutable Eigen::Vector2d m_eb_der_x = Eigen::Vector2d::Zero();
+    mutable double m_eb_E = 0.;
+    mutable Eigen::Vector2d m_eb_g = Eigen::Vector2d::Zero();
+    mutable Eigen::Matrix2d m_eb_H = Eigen::Matrix2d::Zero();
+    /// "exact_swept": a swept triangle from x0 to m_eb_val_x had a piece labelled by rule (a)
+    mutable bool m_eb_val_rule_a = false;
+    /// set_swept(): on, the boundary edges of B through x, and the counts.
+    bool m_sw = false;
+    std::vector<SweptEdge> m_sw_edges;
+    SweptDerivCounts* m_sw_counts = nullptr;
+    /// The moving vertex's position at construction.
+    Eigen::Vector2d m_x0 = Eigen::Vector2d::Zero();
+
+    std::vector<Cell> m_cells;
+};
+
+/**
  * @brief The 3D face stencil of order k >= 0 under EXPERIMENTAL_stencil_type "subdivision" (the
  * default): the barycentric weights of the points TopoOffsetTetMesh::for_each_face_sample() read
  * before the other types existed, in its order. Order 0 is the three corners; order k >= 1 the
@@ -1149,7 +1152,7 @@ const std::vector<std::array<double, 3>>& subdivision_face_stencil(int order);
  * barycentric weights of the points of the lattice (i, j, l) / (k + 2) with i, j, l >= 1, every one interior to the face
  * (none on its edges or corners), k (k + 1) / 2 of them -- 1, 3, 6, 10, 15 for k = 1..5. Order 1
  * is the centroid. Empty for k < 1. Equal weights: the face integral of a function is read as the
- * area times the mean over the points (EXPERIMENTAL_band_volume_rule "surface").
+ * area times the mean over the points.
  */
 const std::vector<std::array<double, 3>>& interior_face_stencil(int order);
 
@@ -1176,85 +1179,5 @@ const std::vector<std::array<double, 3>>& fem_face_stencil(int order);
  * of the area of the sub-triangles around it, the lumped mass of the k-refined front.
  */
 const std::vector<double>& fem_face_stencil_weights(int order);
-
-/**
- * @brief EXPERIMENTAL_band_volume_rule "surface": a vertex's part of the offset term, the vertex x
- * moving, over its live offset faces (x, q1, q2):
- *
- *     S(x) = W sum_f A_f(x) m_f(x),   m_f = (1 / |S|) sum over the stencil points q_k of r(q_k)^2,
- *
- * r = (d - delta) / delta the potential's relative_residual(), q_k = w_k0 x + w_k1 q1 + w_k2 q2
- * (interior_face_stencil() or fem_face_stencil()), A_f = |N| / 2 with N = (q1 - x) x (q2 - x)
- * affine in x, and W the
- * term's weight (L / front_conv_frac()^2, L the bounding box diagonal,
- * TopoOffsetTetMesh::surface_term_weight()). So W A_f m_f = L (A_f / |S|) sum
- * (d(q_k) - delta)^2 / front_conv^2, the spec's weighted O(f). Under the FEM stencil the mean
- * is weighted by the points' lumped area weights mu_k (fem_face_stencil_weights()): m_f = sum_k
- * mu_k r(q_k)^2, and every 1 / |S| below reads mu_k.
- * Exact derivatives: grad m = (2 / |S|) sum r w_k0 grad r(q_k), hess m = (2 / |S|) sum w_k0^2
- * (grad r grad r^T + r hess r); grad (A m) = A grad m + m grad A, hess (A m) = A hess m +
- * grad A grad m^T + grad m grad A^T + m hess A. A face of zero area contributes 0 and no area
- * derivative; a sample whose residual is not finite makes the value +inf. The value is
- * TopoOffsetTetMesh::surface_face_term()'s arithmetic with x as the face's first corner.
- */
-class SurfaceOffsetError3D : public polysolve::nonlinear::Problem
-{
-public:
-    using typename polysolve::nonlinear::Problem::Scalar;
-    using typename polysolve::nonlinear::Problem::THessian;
-    using typename polysolve::nonlinear::Problem::TVector;
-    /// One offset face at the moving vertex: its two fixed corners.
-    struct Face
-    {
-        Eigen::Vector3d q1, q2;
-    };
-    SurfaceOffsetError3D(
-        std::shared_ptr<const OffsetPotential3D> pot,
-        std::vector<Face> faces,
-        int stencil_order,
-        double weight);
-    /// The same on a given stencil (barycentric weights, the first on the moving vertex):
-    /// interior_face_stencil() or fem_face_stencil(), as EXPERIMENTAL_stencil_type picks, with
-    /// the points' area weights `point_weights` (fractions of the face's area, in the stencil's
-    /// order: fem_face_stencil_weights()), or nullptr for the plain mean. Both held by reference
-    /// or pointer, so they must outlive the object (those functions' tables do).
-    SurfaceOffsetError3D(
-        std::shared_ptr<const OffsetPotential3D> pot,
-        std::vector<Face> faces,
-        const std::vector<std::array<double, 3>>& stencil,
-        const std::vector<double>* point_weights,
-        double weight);
-
-    double value(const TVector& x) override;
-    void gradient(const TVector& x, TVector& gradv) override;
-    void hessian(const TVector& x, THessian& hessian) override
-    {
-        log_and_throw_error("Sparse functions do not exist, use dense solver");
-    }
-    void hessian(const TVector& x, MatrixXd& hessian) override;
-    void solution_changed(const TVector& new_x) override {}
-
-    /// W A_f m_f of the triangle (a, b, c), its first corner taking the stencil's first weight:
-    /// the shared value arithmetic (+inf where a sample is not finite). m_f the plain mean over
-    /// the stencil, or with `point_weights` (not null) sum_k point_weights[k] r_k^2.
-    static double face_value(
-        const OffsetPotential3D& pot,
-        const std::vector<std::array<double, 3>>& stencil,
-        const std::vector<double>* point_weights,
-        double weight,
-        const Eigen::Vector3d& a,
-        const Eigen::Vector3d& b,
-        const Eigen::Vector3d& c);
-
-private:
-    /// need: 0 value, 1 + gradient, 2 + Hessian.
-    double eval(const Eigen::Vector3d& x, int need, Eigen::Vector3d& g, Eigen::Matrix3d& H) const;
-    std::shared_ptr<const OffsetPotential3D> m_pot;
-    std::vector<Face> m_faces;
-    const std::vector<std::array<double, 3>>& m_stencil;
-    /// The points' area weights (fem_face_stencil_weights()); null for the plain mean.
-    const std::vector<double>* m_point_weights = nullptr;
-    double m_weight;
-};
 
 } // namespace wmtk::components::topological_offset

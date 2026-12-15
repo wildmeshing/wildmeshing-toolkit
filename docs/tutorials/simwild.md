@@ -140,12 +140,11 @@ in simwild, options select cells with these expressions:
 | `a & b` | in both `a` and `b` |
 | `a | b` | in `a`, in `b`, or in both |
 | `!a` | not in `a` |
-| `_` | in no region: the background |
-| `!_` | in at least one region |
+| `ambient` | the background: in no region, or in overlays only |
+| `!ambient` | in at least one region |
 
-`!` binds tightest, then `&`, then `|`; parentheses group. The background is `_`, not `ambient`:
-`ambient` is a label in the file, and simwild warns that the region `ambient` does not exist and
-selects nothing.
+`!` binds tightest, then `&`, then `|`; parentheses group. The background is `ambient`; `_`, its
+spelling until 2026-11, is refused.
 
 Not every option takes every expression:
 
@@ -237,11 +236,58 @@ cells. Most of the first run's tets are background; a coarser background, then a
 | `sizing_field` | tets | `ambient` | `a & b` |
 |---|---|---|---|
 | none | 19,900 to 21,800 | 14,000 to 14,800 | 2,740 to 3,050 |
-| `_`: 0.1 | 12,300 to 13,300 | 6,600 to 7,100 | 2,810 to 3,150 |
+| `ambient`: 0.1 | 12,300 to 13,300 | 6,600 to 7,100 | 2,810 to 3,150 |
 | `a & b`: 0.025 | 43,400 to 47,500 | 14,900 to 16,100 | 21,200 to 23,500 |
 
 The cells next to the overlap are refined too, since a vertex takes the smallest length of its
 cells: `a` and `b` alone grow from about 1,500 tets each to 3,600 to 4,000.
+
+### Edge length that varies: `sizing_mesh`
+
+Every vertex carries a sizing, the factor of the target length that the
+[stuck refinement](../reference/simwild.md#stuck_refine_factor) lowers where the quality is stuck.
+[`sizing_mesh`](../reference/simwild.md#sizing_mesh) sets it from a target length that varies over
+space: a tet mesh in 3D, a triangle mesh in 2D, whose vertices carry the length in a field named
+`target_length`, interpolated linearly inside its cells. On the memory route it names a mesh of the
+call; on the file route it is a mesh file. It sets the sizing at the start and caps it after every
+pass, so the vertices a pass makes follow it and the refinement is kept; outside its cells the
+global length applies. A tagged tet mesh of the unit cube, in a box whose length grows from 0.05 to
+0.25 along x, with `length` 0.25, ends with tets whose mean edge is 0.069 in the cube's left
+quarter and 0.204 in its right one; without it, 0.205 in both.
+
+With `sizing_field`, a vertex both cover takes the smaller length. Where the sizing mesh covers a
+vertex of no region, its length replaces the global one, also when it is longer; a vertex it does
+not cover keeps what the regions give it. On a square curve whose region asks for 0.08, against a
+global 0.16, a sizing mesh over the right half alone makes the curve's edges there 0.021 at 0.02,
+and 0.083 at 0.4, where the region's length wins; those on the left side stay at 0.077.
+
+Only `remeshing` reads it: the region edits do not optimize, and ignore it, as they ignore the
+other options of the optimization.
+
+The field is a largest edge length: with it, `limit_collapse_length` is on unless set to
+false, and the optimization goes on past `stop_energy` while more than 1% of the edges are
+longer than 4/3 of their target. The [sizing mesh workflow](workflows/sizing-mesh.md) builds
+one in Python and on files, and shows it in TriWild, TetWild and isotropic remeshing.
+
+### A bound on the edge length: `limit_collapse_length`
+
+A collapse is judged by the edge it removes, shorter than 4/5 of the target, and not by those it
+leaves: a short edge merges into its neighbour, up to 0.8 + 4/3 of the target, and the
+optimization ends on collapses, so no split cuts it again.
+[`limit_collapse_length`](../reference/simwild.md#limit_collapse_length) refuses a collapse that
+leaves an edge longer than 4/3 of the target, the length above which the split cuts one, the
+simplification after the insertion included. The longest edge, in units of the target \(l\):
+
+| `limit_collapse_length` | 2D: a square sampled 200 times a side, `length` 0.06 | 3D: the unit cube, `length` 0.2 |
+|---|---|---|
+| off (default) | 2.02 \(l\) | 1.74 \(l\) |
+| on | 1.21 \(l\) | 1.30 \(l\) |
+
+In 2D the longest edge of the curve, in 3D of any tet. Smoothing can still stretch an edge a
+little past 4/3, so to keep the edges under a bound, ask for about 3/4 of it, for a denser mesh.
+With a `sizing_mesh`, the bounded [coarsening pass](../reference/simwild.md#coarsen_pass)
+([`coarsen_unbounded`](../reference/simwild.md#coarsen_unbounded) off) stops at 0.8 of the field's
+length rather than of the global one.
 
 ### The quality target: `stop_energy`, `quality_field`
 
@@ -262,10 +308,10 @@ On the curves, a stricter target inside the curves than in the background:
 | `quality_field` | triangles | largest energy inside the curves | in the background |
 |---|---|---|---|
 | none | 1,880 to 2,200 | 5.9 to 7.1 | 4.2 to 7.4 |
-| `!_`: 4 | 2,120 to 2,200 | 3.0 to 3.3 | 3.3 to 3.5 |
+| `!ambient`: 4 | 2,120 to 2,200 | 3.0 to 3.3 | 3.3 to 3.5 |
 
 The operations do not stop at a region's border, so the background improves with it. The other way
-round, a higher target for `_` keeps the background from holding a run back
+round, a higher target for `ambient` keeps the background from holding a run back
 (`data/integration_tests/simwild_double_sphere_3d.json` sets it to 50); on the first run it makes
 no difference beyond the run-to-run variation, since every tet is below 10 after the first
 iteration anyway. A target the cells cannot reach makes the run refine until `max_iterations`:
@@ -408,11 +454,16 @@ To give the hole to the enclosing region alone, follow with `tag_priority` or `r
 
 ### `tight_seal_topo`
 
-Closes the gaps between two regions. Each entry of
-[`tight_seal_tag_sets`](../reference/simwild.md#tight_seal_tag_sets) is a pair; a gap is a
-connected set of cells in neither, enclosed (it does not reach the mesh's boundary) and touching
-both. Each gap is split along the surface halfway between the two regions' boundaries: edges that
-cross it are split, and every cell joins the nearer region, keeping the regions it had.
+Closes the gaps between two or more regions. Each entry of
+[`tight_seal_tag_sets`](../reference/simwild.md#tight_seal_tag_sets) is a set of two or more tag
+expressions (intersections of tags); a gap is a connected set of cells in none of them, enclosed
+(it does not reach the mesh's boundary) and touching every one. Another tag's cells are part of
+the gap, so a gap borders the set's regions alone. Each gap is split along the surfaces where two
+regions' boundaries are equally far: edges that cross them are split, and every cell joins the
+nearest region, keeping the regions it had. A cut can pinch a region at a vertex equally far from
+two; the operation warns there and leaves it. Gaps next to one region alone are
+`fill_holes_topo`'s. The regions of a set may not overlap: the operation stops if a cell is in two
+of them; run `resolve_overlaps` on them first.
 [`tight_seal_threshold`](../reference/simwild.md#tight_seal_threshold), when positive, seals only
 the gaps of smaller area (volume in 3D).
 
@@ -558,7 +609,6 @@ no cell changes.
   know; `wmtk_app` and the Python bindings log a warning (`simwild has no option ...`). The Python
   bindings also log it for `envelope`, which simwild does read (see
   [above](#the-envelope-a-run-returns)).
-- **`ambient` in an expression.** It selects nothing; the background is `_`.
 - **Open inputs.** Inside and outside come from winding numbers, which are not defined for an open
   curve or surface. `data/integration_tests/simwild_curves_2d.json` meshes `triwild_polylines.obj`,
   a drawing made of 54 open polylines: the regions come out, but not all their borders lie on the

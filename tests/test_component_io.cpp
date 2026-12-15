@@ -15,6 +15,7 @@
 #include <utility>
 #include <wmtk/MeshData.hpp>
 #include <wmtk/envelope/Envelope.hpp>
+#include <wmtk/io/ComponentIO.hpp>
 #include <wmtk/io/mesh_io.hpp>
 #include <wmtk/io/tagged_mesh_data.hpp>
 #ifdef WMTK_TEST_qslim
@@ -61,12 +62,17 @@ namespace {
 struct WorkingDirectory
 {
     std::filesystem::path old = std::filesystem::current_path();
-    std::filesystem::path path =
-        old / ("wmtk_memory_io_" +
-               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::path path;
     WorkingDirectory()
     {
-        std::filesystem::create_directory(path);
+        // A directory of its own. ctest runs these tests as parallel processes in one directory,
+        // and two of them can read the same clock value (it ticks every 100 ns on Windows), so a
+        // name that create_directory() finds taken is passed over for the next.
+        do {
+            path =
+                old / ("wmtk_memory_io_" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        } while (!std::filesystem::create_directory(path));
         std::filesystem::current_path(path);
     }
     ~WorkingDirectory()
@@ -333,6 +339,85 @@ TEST_CASE("Tag labels are unique and empty results are tagged", "[component_io]"
     io::collect_tags(mesh, empty, CellType::Tetrahedron, std::vector<int>{}, tags);
     REQUIRE_NOTHROW(empty.at("mesh").validate());
 }
+TEST_CASE("The background is every cell with no tag but overlays", "[component_io]")
+{
+    // Six of the cube's tets: a body, the box over it, the box over the background, the background.
+    const std::vector<int> cells = {0, 1, 2, 3, 4, 5};
+    const std::vector<std::set<int64_t>> sets = {{0}, {0, 1}, {1}, {}, {}, {1}};
+    const auto tags = [&](int c) { return sets[size_t(c)]; };
+    struct Tagged
+    {
+        size_t m_tags_count = 2;
+        std::map<int64_t, std::string> m_tag_id_to_name{{0, "body"}, {1, "box"}};
+    } mesh;
+    MeshMap outputs{{"mesh", cube_tets()}};
+    io::collect_tags(mesh, outputs, CellType::Tetrahedron, cells, tags, {1});
+    REQUIRE_NOTHROW(outputs.at("mesh").validate());
+    const auto& block = outputs.at("mesh").cell(CellType::Tetrahedron);
+    const auto& field = block.attributes.at("tags");
+    REQUIRE(field.labels == std::vector<std::string>{"body", "box", "ambient"});
+    REQUIRE(field.overlays == std::vector<std::string>{"box"});
+    DataMatrix<int64_t> expected(6, 3);
+    expected << 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1;
+    REQUIRE(field.integers() == expected);
+
+    // Read back: the background apart, the rest as written.
+    const auto read = io::read_cell_tags(block, "test");
+    REQUIRE(read.labels == std::vector<std::string>{"body", "box"});
+    REQUIRE(read.overlays == std::vector<std::string>{"box"});
+    REQUIRE(read.member.cast<int64_t>() == expected.leftCols(2));
+    // No tags at all: every cell is the background.
+    CellData untagged = block;
+    untagged.attributes.erase("tags");
+    REQUIRE(io::read_cell_tags(untagged, "test").member.cols() == 0);
+    // A row in neither a body nor ambient, or in ambient beside a body, breaks the contract.
+    CellData neither = block;
+    std::get<DataMatrix<uint8_t>>(neither.attributes.at("tags").values)(3, 2) = 0;
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(neither, "test"),
+        Catch::Matchers::ContainsSubstring("1 cells carry neither"));
+    CellData both = block;
+    std::get<DataMatrix<uint8_t>>(both.attributes.at("tags").values)(0, 2) = 1;
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(both, "test"),
+        Catch::Matchers::ContainsSubstring("1 cells carry 'ambient' beside a body tag"));
+    // A mesh without an ambient column (an older file, another tool's) labels no background, and
+    // its cells with no body tag throw like any row in neither (until 2026-11-30 they were the
+    // background): only a block without tags is all background.
+    CellData unlabelled = block;
+    MeshAttribute& old = unlabelled.attributes.at("tags");
+    old.values = DataMatrix<uint8_t>(std::get<DataMatrix<uint8_t>>(old.values).leftCols(2));
+    old.labels = {"body", "box"};
+    REQUIRE_THROWS_WITH(
+        io::read_cell_tags(unlabelled, "test"),
+        Catch::Matchers::ContainsSubstring("4 cells carry neither"));
+
+    // A component that keeps the background as a tag of its own (the offset's tag 0) must agree
+    // with the rule on the way out.
+    struct Stored
+    {
+        size_t m_tags_count = 2;
+        std::map<int64_t, std::string> m_tag_id_to_name{{0, "ambient"}, {1, "body"}};
+    } stored;
+    const std::vector<std::set<int64_t>> good = {{0}, {1}, {0}, {1}, {0}, {1}};
+    MeshMap ok{{"mesh", cube_tets()}};
+    io::collect_tags(stored, ok, CellType::Tetrahedron, cells, [&](int c) {
+        return good[size_t(c)];
+    });
+    REQUIRE(
+        ok.at("mesh").cell(CellType::Tetrahedron).attributes.at("tags").labels ==
+        std::vector<std::string>{"ambient", "body"});
+    const std::vector<std::set<int64_t>> bad = {{0, 1}, {1}, {}, {1}, {0}, {1}};
+    MeshMap wrong{{"mesh", cube_tets()}};
+    REQUIRE_THROWS_WITH(
+        io::collect_tags(
+            stored,
+            wrong,
+            CellType::Tetrahedron,
+            cells,
+            [&](int c) { return bad[size_t(c)]; }),
+        Catch::Matchers::ContainsSubstring("2 cells disagree with their 'ambient' tag"));
+}
 TEST_CASE("Surface components operate on named meshes without files", "[component_io]")
 {
     WorkingDirectory cwd;
@@ -561,9 +646,11 @@ TEST_CASE(
     }
     const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
     const CellType face = is_3d ? CellType::Triangle : CellType::Edge;
-    DataMatrix<uint8_t> tags(member.size(), 2);
-    for (size_t i = 0; i < member.size(); ++i) tags.row(i) << member[i][0], member[i][1];
-    data.cells.at(top).attributes["tags"] = {tags, {"tag_0", "tag_1"}};
+    // The cell in neither is the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> tags(member.size(), 3);
+    for (size_t i = 0; i < member.size(); ++i)
+        tags.row(i) << member[i][0], member[i][1], uint8_t(!member[i][0] && !member[i][1]);
+    data.cells.at(top).attributes["tags"] = {tags, {"tag_0", "tag_1", "ambient"}};
 
     const nlohmann::json remeshing = {
         {"input", "tagged"},
@@ -858,9 +945,12 @@ TEST_CASE("SimWild keeps a tagged mesh's curves on both routes", "[component_io]
     }
     auto& cells = data.cells.at(is_3d ? CellType::Tetrahedron : CellType::Triangle);
     const Eigen::Index n_cells = cells.connectivity.rows();
-    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(n_cells, 1);
+    // The other cells are the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(n_cells, 2);
+    first.col(1).setOnes();
     first(0, 0) = 1;
-    cells.attributes["tags"] = {first, {"tag_0"}};
+    first(0, 1) = 0;
+    cells.attributes["tags"] = {first, {"tag_0", "ambient"}};
     const std::string label = is_3d ? "feature_0" : "curve";
     auto& edges = data.cells[CellType::Edge];
     edges.connectivity.resize(1, 2);
@@ -1392,6 +1482,124 @@ TEST_CASE("Offset accepts named tagged meshes", "[component_io]")
     // The mesh alone, no envelope given: no `surface`, `edges` or `offset`.
     CHECK(output_names(result.first) == std::set<std::string>{"mesh"});
 }
+TEST_CASE("Offset refuses a tagged mesh that does not fill its box", "[component_io][tagged]")
+{
+    // One tagged triangle (3D: tet): its slanted edge (face) is a boundary edge on no line (plane)
+    // of the box, which nothing would hold (require_box_boundary()). The unit square in two
+    // triangles (the cube in six tets) fills its box and is taken. The 2D offset refuses so since
+    // 2026-11-30, as 3D since 2026-11-05: until then it tracked its wall and held it in an
+    // envelope.
+    WorkingDirectory cwd;
+    const bool is_3d = GENERATE(false, true);
+    INFO((is_3d ? "3D" : "2D"));
+    const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
+    const nlohmann::json options = {
+        {"input", "tagged"},
+        {"offsets", nlohmann::json::array({{{"selection", "tag_0 & !tag_0"}}})},
+        {"optimize_offset", false},
+        {"num_threads", 1}};
+    MeshData filling = is_3d ? cube_tets() : square_triangles();
+    add_tags(filling, top);
+    CHECK_NOTHROW(topological_offset::topological_offset(options, {{"tagged", filling}}));
+    MeshData single = is_3d ? tet() : triangle();
+    add_tags(single, top);
+    REQUIRE_THROWS_WITH(
+        topological_offset::topological_offset(options, {{"tagged", single}}),
+        Catch::Matchers::ContainsSubstring(
+            is_3d ? "1 untracked boundary faces in no plane of its bounding box"
+                  : "1 untracked boundary edges on no line of its bounding box"));
+}
+#endif
+#if defined(WMTK_TEST_simwild) && defined(WMTK_TEST_topological_offset)
+TEST_CASE(
+    "A 2D offset's output goes back into simwild",
+    "[component_io][memory_pipeline]" + release_only)
+{
+    // simwild meshes two circles, the 2D offset grows a band on both sides of the curve between
+    // `a` and the ambient, and simwild takes the offset's output again: image-simulation's
+    // bunny-teapot chain. simwild takes a mesh that fills its box, every boundary edge exactly on
+    // a line of it (require_box_boundary()). Until 2026-11-30 the 2D offset smoothed the wall's
+    // vertices inside an envelope, left some an ulp off the box, and simwild refused the output.
+    WorkingDirectory cwd;
+    const auto ring = [](const int n, const double r, const double cx) {
+        MeshData data;
+        data.V = DataMatrix<double>::Zero(n, 3);
+        auto& E = data.cells[CellType::Edge].connectivity;
+        E.resize(n, 2);
+        for (int i = 0; i < n; ++i) {
+            const double angle = 2 * std::acos(-1.0) * i / n;
+            data.V(i, 0) = cx + r * std::cos(angle);
+            data.V(i, 1) = r * std::sin(angle);
+            E(i, 0) = i;
+            E(i, 1) = (i + 1) % n;
+        }
+        return data;
+    };
+    const auto meshed = simwild::simwild(
+        {{"input", {"a", "b"}},
+         {"input_names", {"a", "b"}},
+         {"max_iterations", 3},
+         {"num_threads", 1}},
+        {{"a", ring(32, 1, 0)}, {"b", ring(32, 0.5, 2.5)}});
+    check(meshed);
+    const MeshData& before = meshed.first.at("mesh");
+    const auto offset = topological_offset::topological_offset(
+        {{"input", "m"},
+         {"envelope_size", 1e-3},
+         {"offsets",
+          nlohmann::json::array(
+              {{{"selection", "a & ambient"},
+                {"direction", "both"},
+                {"output_tags", {"rim"}},
+                {"target_distance", 0.1}}})},
+         {"num_threads", 1}},
+        {{"m", before}});
+    check(offset);
+    const MeshData& after = offset.first.at("mesh");
+
+    // The box is the input's, and every boundary edge lies on one of its lines, exactly.
+    const auto box = [](const MeshData& m) {
+        return std::array<double, 4>{
+            {m.V.col(0).minCoeff(),
+             m.V.col(1).minCoeff(),
+             m.V.col(0).maxCoeff(),
+             m.V.col(1).maxCoeff()}};
+    };
+    const std::array<double, 4> lines = box(after);
+    REQUIRE(lines == box(before));
+    const auto& T = after.cells.at(CellType::Triangle).connectivity;
+    std::map<std::pair<int64_t, int64_t>, int> uses;
+    for (Eigen::Index r = 0; r < T.rows(); ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const int64_t a = T(r, c), b = T(r, (c + 1) % 3);
+            ++uses[{std::min(a, b), std::max(a, b)}];
+        }
+    }
+    size_t n_wall = 0, n_off = 0;
+    for (const auto& [e, k] : uses) {
+        if (k != 1) continue;
+        ++n_wall;
+        bool on = false;
+        for (int axis = 0; axis < 2; ++axis) {
+            for (const double w : {lines[size_t(axis)], lines[size_t(axis) + 2]}) {
+                on = on || (after.V(e.first, axis) == w && after.V(e.second, axis) == w);
+            }
+        }
+        n_off += !on;
+    }
+    REQUIRE(n_wall > 0);
+    CHECK(n_off == 0);
+
+    // ... so simwild takes it: the teapot's step 4, the tag removed.
+    const auto removed = simwild::simwild(
+        {{"operation", "replace_tags"},
+         {"input", {"m"}},
+         {"replace_tags_in", {"a"}},
+         {"replace_tags_out", {"ambient"}},
+         {"num_threads", 1}},
+        {{"m", after}});
+    check(removed);
+}
 #endif
 #ifdef WMTK_TEST_manifold_extraction
 TEST_CASE("Manifold extraction accepts named tagged meshes", "[component_io]")
@@ -1793,7 +2001,7 @@ TEST_CASE(
         {"input", "m"},
         {"envelope", "e"},
         {"tag_selection", "a | b"},
-        {"fill_tags", nlohmann::json::array()}};
+        {"fill_tags", nlohmann::json::array({"ambient"})}};
     const MeshMap inputs{{"m", tags_only(meshed.first.at("mesh"))}, {"e", reference}};
     const auto repaired = manifold_extraction::manifold_extraction(extraction, inputs);
     check(repaired);
@@ -1834,7 +2042,7 @@ TEST_CASE(
     compare_routes(
         [](auto&&... args) { return manifold_extraction::manifold_extraction(args...); },
         "manifold_extraction",
-        {{"tag_selection", "tag_0 | tag_1"}, {"fill_tags", nlohmann::json::array()}},
+        {{"tag_selection", "tag_0 | tag_1"}, {"fill_tags", nlohmann::json::array({"ambient"})}},
         path,
         "tagged",
         {{"tagged", io::read_mesh(path)}});
@@ -2492,30 +2700,38 @@ TEST_CASE(
     "[component_io][tagged]" + release_only)
 {
     // Two unit tets 3 apart, `a` and `b`: every filter keeps both by default, and with
-    // filter_inputs a only a, its volume 1/6 exactly as inserted, b's faces left in the part
-    // removed. On the tagged route too, by a's face-tag label, except "input", refused there.
+    // filter_inputs a only a, its volume 1/6, b's faces left in the part removed. On the tagged
+    // route too, by a's face-tag label, except "input", refused there. The volume is 1/6 up to
+    // what the envelope lets the surface move: even with max_iterations 0 the collapses after the
+    // insertion run, and may move a tracked vertex along a crease by up to eps. On the regular
+    // background lattice they happened to leave the creases alone; on the jittered one
+    // (lattice_jitter) they collapse further and move them, by 5e-6 of volume for `a`.
     WorkingDirectory cwd;
     const std::string filter = GENERATE("input", "tracked", "flood");
     INFO("filter " << filter);
-    const auto both = volume_and_max_x(two_tets_meshed({{"filter", filter}}).first.at("mesh"));
-    CHECK(std::abs(both.first - 2. / 6) < 1e-9);
+    // A unit tet's surface area times the envelope's eps, per tet kept.
+    const auto allowance = [](const ComponentResult& r, const int tets) {
+        return tets * (1.5 + std::sqrt(3.) / 2) * r.second.at("eps").get<double>();
+    };
+    const auto both_run = two_tets_meshed({{"filter", filter}});
+    const auto both = volume_and_max_x(both_run.first.at("mesh"));
+    CHECK(std::abs(both.first - 2. / 6) < allowance(both_run, 2));
     CHECK(both.second > 2);
-    const auto only_a = volume_and_max_x(
-        two_tets_meshed({{"filter", filter}, {"filter_inputs", {"a"}}}).first.at("mesh"));
-    CHECK(std::abs(only_a.first - 1. / 6) < 1e-9);
+    const auto only_a_run = two_tets_meshed({{"filter", filter}, {"filter_inputs", {"a"}}});
+    const auto only_a = volume_and_max_x(only_a_run.first.at("mesh"));
+    CHECK(std::abs(only_a.first - 1. / 6) < allowance(only_a_run, 1));
     CHECK(only_a.second < 1);
     if (filter == "input") return;
     const MeshData tagged = two_tets_meshed().first.at("mesh");
-    const auto tagged_a = volume_and_max_x(
-        tetwild::tetwild(
-            {{"input", "m"},
-             {"filter", filter},
-             {"filter_inputs", {"a"}},
-             {"max_iterations", 0},
-             {"num_threads", 1}},
-            {{"m", tagged}})
-            .first.at("mesh"));
-    CHECK(std::abs(tagged_a.first - 1. / 6) < 1e-9);
+    const auto tagged_run = tetwild::tetwild(
+        {{"input", "m"},
+         {"filter", filter},
+         {"filter_inputs", {"a"}},
+         {"max_iterations", 0},
+         {"num_threads", 1}},
+        {{"m", tagged}});
+    const auto tagged_a = volume_and_max_x(tagged_run.first.at("mesh"));
+    CHECK(std::abs(tagged_a.first - 1. / 6) < allowance(tagged_run, 1));
     CHECK(tagged_a.second < 1);
 }
 #endif
@@ -2526,13 +2742,15 @@ TEST_CASE(
 {
     // tetwild -> topological_offset -> tetwild: the offset tags the band around `a` as tets,
     // `off`, a volume tetwild does not hold. Without feature curves, which the offset does not
-    // take yet.
+    // take yet. The envelope at half the default: the offset refuses one wider than the bar
+    // (0.1 x target_distance = 0.005), and the default, 1e-3 of the box diagonal 5.07, is 0.00507.
     WorkingDirectory cwd;
     const auto offset = topological_offset::topological_offset(
         {{"input", "m"},
          {"offsets",
           nlohmann::json::array(
               {{{"selection", "a"}, {"output_tags", {"off"}}, {"target_distance", 0.05}}})},
+         {"envelope_size_rel", 5e-4},
          {"optimize_offset", false},
          {"num_threads", 1}},
         {{"m", tags_only(two_tets_meshed({{"input", {"a", "b"}}}).first.at("mesh"))}});
@@ -2688,6 +2906,10 @@ TEST_CASE(
     const double eps = meshed.second.at("eps");
     auto options = offset_of_a;
     options["envelope_size"] = eps * (1 + 1e-9);
+    // The bar no narrower than simwild's eps, which the offset holds to: the offset refuses an
+    // envelope wider than the bar, and front_conv_rel's bar, 0.1 x target_distance = 0.005, is
+    // narrower than simwild's eps here (0.0085).
+    options["front_conv"] = eps * (1 + 1e-9);
     const auto offset = topological_offset::topological_offset(
         options,
         {{"m", tags_only(meshed.first.at("mesh"))}, {"e", meshed.first.at("envelope")}});
@@ -3045,8 +3267,9 @@ TEST_CASE(
     // number at its centroid, 1 inside that square and 0 outside -- fields, not tags, so no
     // regions: wn_<name> on the memory route, wn_<i> in the .msh, as tetwild's on its tets. The
     // winding number of a closed polygon off its boundary is exactly 0 or 1, so the tolerance only
-    // absorbs rounding. skip_winding_number leaves them out under filter none and is ignored
-    // under any other; the tagged route computes none.
+    // absorbs rounding. skip_winding_number -- the default -- leaves them out under every filter
+    // but "input", which keeps the faces by them and computes them regardless; the tagged route
+    // computes none.
     WorkingDirectory cwd;
     const auto check_fields = [](const MeshData& mesh, const std::array<std::string, 2>& names) {
         const auto& triangles = mesh.cell(CellType::Triangle);
@@ -3090,7 +3313,8 @@ TEST_CASE(
         {"simplify", false},
         {"max_iterations", 0},
         {"num_threads", 1},
-        {"write_vtu", false}};
+        {"write_vtu", false},
+        {"skip_winding_number", false}};
     auto named = file_options;
     named["input_names"] = {"a", "b"};
     named["output"] = "named";
@@ -3104,9 +3328,18 @@ TEST_CASE(
     check_fields(io::read_mesh("unnamed.msh"), {{"wn_0", "wn_1"}});
 
     CHECK(!has_wn(two_squares_meshed({{"skip_winding_number", true}}).first.at("mesh")));
+    CHECK(!has_wn(two_squares_meshed().first.at("mesh"))); // the default
     check_fields(
         two_squares_meshed({{"skip_winding_number", true}, {"filter", "input"}}).first.at("mesh"),
         {{"wn_a", "wn_b"}});
+    for (const std::string filter : {"tracked", "flood"}) {
+        INFO(filter);
+        CHECK(!has_wn(two_squares_meshed({{"filter", filter}}).first.at("mesh")));
+        check_fields(
+            two_squares_meshed({{"skip_winding_number", false}, {"filter", filter}})
+                .first.at("mesh"),
+            {{"wn_a", "wn_b"}});
+    }
 
     const auto again = triwild::triwild(
         {{"input", "m"}, {"max_iterations", 0}, {"num_threads", 1}},
@@ -3682,9 +3915,12 @@ TEST_CASE("SimWild drops a field it does not read, on both routes", "[component_
     }
     const CellType top = is_3d ? CellType::Tetrahedron : CellType::Triangle;
     auto& cells = data.cells.at(top);
-    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(cells.connectivity.rows(), 1);
+    // The other cells are the background, labelled (io::read_cell_tags()).
+    DataMatrix<uint8_t> first = DataMatrix<uint8_t>::Zero(cells.connectivity.rows(), 2);
+    first.col(1).setOnes();
     first(0, 0) = 1;
-    cells.attributes["tags"] = {first, {"tag_0"}};
+    first(0, 1) = 0;
+    cells.attributes["tags"] = {first, {"tag_0", "ambient"}};
     auto& edges = data.cells[CellType::Edge];
     edges.connectivity.resize(1, 2);
     if (is_3d) {
@@ -3747,14 +3983,15 @@ TEST_CASE(
 {
     // The result -- the memory route's meshes, the .msh, the save_vtu file -- carries the tags,
     // the data fields components read (vid, labels, offset_tag) and amips and
-    // distance_over_target; a DEBUG_output frame every diagnostic field too. The input as in
-    // "TetWild refuses an offset's output, whose band is a volume".
+    // distance_over_target; a DEBUG_output frame every diagnostic field too. The input and the
+    // envelope as in "TetWild refuses an offset's output, whose band is a volume".
     WorkingDirectory cwd;
     const MeshData tagged = tags_only(two_tets_meshed({{"input", {"a", "b"}}}).first.at("mesh"));
     const nlohmann::json options = {
         {"offsets",
          nlohmann::json::array(
              {{{"selection", "a"}, {"output_tags", {"off"}}, {"target_distance", 0.05}}})},
+        {"envelope_size_rel", 5e-4},
         {"optimize_offset", false},
         {"num_threads", 1}};
     auto memory_options = options;
@@ -3805,7 +4042,7 @@ TEST_CASE(
         CHECK(frame(name));
     }
     for (const std::string name :
-         {"tet_energy", "amips_term", "band_term", "plastic", "sizing_scalar", "input_distance"}) {
+         {"tet_energy", "amips_term", "band_term", "sizing_scalar", "input_distance"}) {
         INFO(name);
         CHECK(!vtu(name));
         CHECK(frame(name));
@@ -3999,3 +4236,42 @@ TEST_CASE(
         {{"input", "m"}, {"max_iterations", 2}, {"num_threads", 1}});
 }
 #endif
+
+TEST_CASE(
+    "Only simwild, topological_offset and manifold_extraction take exact positions",
+    "[component_io][rational]")
+{
+    // Every mesh of a call is checked in prepare(), before a component reads anything: any other
+    // component would read V alone and drop the exact positions without a word.
+    MeshData exact = triangle();
+    exact.V_exact.rows = {0};
+    exact.V_exact.values = {"1/3", "0", "0"};
+    MeshMap inputs{{"clean", triangle()}, {"m", exact}};
+    const io::ComponentIO component_io(&inputs);
+    for (const std::string component :
+         {"tetwild",
+          "triwild",
+          "qslim",
+          "isotropic_remeshing",
+          "shortest_edge_collapse",
+          "c1_simplification",
+          "prismatic_mesh",
+          "tracking"}) {
+        nlohmann::json j = nlohmann::json::object();
+        REQUIRE_THROWS_WITH(
+            component_io.prepare(j, component),
+            Catch::Matchers::ContainsSubstring(
+                component + "'s input mesh 'm' has exact vertex positions"));
+    }
+    for (const std::string component : {"simwild", "topological_offset", "manifold_extraction"}) {
+        nlohmann::json j = nlohmann::json::object();
+        REQUIRE_NOTHROW(component_io.prepare(j, component));
+    }
+    // Without exact positions every component goes on, and the file route checks nothing.
+    MeshMap plain{{"m", triangle()}};
+    const io::ComponentIO plain_io(&plain);
+    nlohmann::json j = nlohmann::json::object();
+    REQUIRE_NOTHROW(plain_io.prepare(j, "tetwild"));
+    const io::ComponentIO file_io;
+    REQUIRE_NOTHROW(file_io.prepare(j, "tetwild"));
+}

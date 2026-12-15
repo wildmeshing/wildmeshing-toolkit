@@ -126,6 +126,44 @@ PrismaticMeshInput grid_fixture()
 }
 } // namespace
 
+TEST_CASE("explicit transition marks convert a prism through the existing shape rules")
+{
+    SECTION("one marked offset produces an input-apex pyramid and tet")
+    {
+        auto data = fixture();
+        const auto p = data.vertices;
+        const auto labels = data.vertex_tags;
+        const auto corr = data.corr_input_vid;
+        const auto hybrid = build_prism_dominant_mesh(data, 0, {3});
+        CHECK(count(hybrid, HybridCellType::Prism) == 0);
+        CHECK(count(hybrid, HybridCellType::Pyramid) == 1);
+        CHECK(count(hybrid, HybridCellType::Tetrahedron) == 1);
+        CHECK(data.vertices == p);
+        CHECK(data.vertex_tags == labels);
+        CHECK(data.corr_input_vid == corr);
+        CHECK(hybrid.report["marked_offset_source_vids"] == std::vector<int64_t>{103});
+        check_partition(data, hybrid);
+    }
+    SECTION("all three face vertices marked produces reconstructed tets")
+    {
+        auto data = fixture();
+        const auto p = data.vertices;
+        const auto hybrid = build_prism_dominant_mesh(data, 0, {3, 4, 5});
+        CHECK(count(hybrid, HybridCellType::Prism) == 0);
+        CHECK(count(hybrid, HybridCellType::Pyramid) == 0);
+        CHECK(count(hybrid, HybridCellType::Tetrahedron) == 3);
+        CHECK(data.vertices == p);
+        CHECK(hybrid.report["marked_offset_source_vids"] == std::vector<int64_t>{103, 104, 105});
+        check_partition(data, hybrid);
+    }
+    SECTION("input and invalid rows cannot be relabeled as transition offsets")
+    {
+        auto data = fixture();
+        CHECK_THROWS(build_prism_dominant_mesh(data, 0, {0}));
+        CHECK_THROWS(build_prism_dominant_mesh(data, 0, {1000}));
+    }
+}
+
 TEST_CASE("input-apex pyramids drive compatible retriangulation of neighboring prism regions")
 {
     auto data = grid_fixture();
@@ -171,11 +209,15 @@ TEST_CASE("interface reconstruction filters bad splits of Jacobian-valid sheared
         REQUIRE(hybrid.report["retriangulated_prisms"] == 0);
         REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 216);
     } else {
-        REQUIRE(count(hybrid, HybridCellType::Prism) > 0);
-        REQUIRE(count(hybrid, HybridCellType::Pyramid) > 0);
-        // Incompatible transition directions must expand the retained region
-        // rather than select an inverted alternative that satisfies only topology.
-        REQUIRE(hybrid.report["direction_region_expansions"].get<size_t>() > 0);
+        // A valid wedge does not guarantee a valid pyramid in the direction fixed
+        // by its mark. Strong shear must update those corners rather than admit
+        // an inverted pyramid or an unsafe alternative tet decomposition.
+        REQUIRE_FALSE(hybrid.report["marker_updates"].empty());
+        REQUIRE(
+            std::any_of(
+                hybrid.report["marker_updates"].begin(),
+                hybrid.report["marker_updates"].end(),
+                [](const auto& update) { return update["reason"] == "invalid_pyramid_jacobian"; }));
     }
     for (const auto& t : data.mesh->get_tets())
         REQUIRE(tet_volume_above_threshold(data.vertices, data.mesh->oriented_tet_vids(t), 0));
@@ -390,7 +432,7 @@ TEST_CASE("bijective offset triangle produces a prism while input and background
     check_partition(data, hybrid);
 }
 
-TEST_CASE("a transition blocked by original core tets expands the retained tet region")
+TEST_CASE("required collapse-edge marks retain the local unmatched tet region")
 {
     // The extra two band tets expose a repeated-correspondence offset face (5,6,7).
     // Only corner 5 of the regular prism touches it; its opposite quad remains a quad.
@@ -400,7 +442,8 @@ TEST_CASE("a transition blocked by original core tets expands the retained tet r
     REQUIRE(count(hybrid, HybridCellType::Prism) == 0);
     REQUIRE(count(hybrid, HybridCellType::Pyramid) == 0);
     REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 5);
-    REQUIRE(hybrid.report["direction_region_expansions"] == 1);
+    REQUIRE(hybrid.report["direction_region_expansions"] == 0);
+    REQUIRE(hybrid.report["marker_updates"].empty());
     REQUIRE(hybrid.report["unassigned_band_tets_retained"] == 2);
     check_partition(data, hybrid);
 }
@@ -495,7 +538,7 @@ TEST_CASE("prism Jacobians are checked between the caps as well as at the corner
     check_partition(data, hybrid);
 }
 
-TEST_CASE("a zero sampled prism Jacobian retains positive source tetrahedra")
+TEST_CASE("a zero sampled prism Jacobian recovers through an oriented pyramid")
 {
     auto data = fixture();
     // The input corner (0,0,0) has a horizontal extrusion direction, while the
@@ -505,7 +548,10 @@ TEST_CASE("a zero sampled prism Jacobian retains positive source tetrahedra")
         REQUIRE(tet_volume_above_threshold(data.vertices, data.mesh->oriented_tet_vids(t), 0));
     const auto hybrid = build_prism_dominant_mesh(data, 0);
     REQUIRE(hybrid.report["candidate_rejections"]["invalid_prism_jacobian"] == 1);
-    REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 3);
+    REQUIRE(count(hybrid, HybridCellType::Pyramid) == 1);
+    REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 1);
+    REQUIRE(hybrid.report["marker_updates"].size() == 1);
+    REQUIRE(hybrid.report["marker_updates"][0]["reason"] == "invalid_prism_jacobian");
     check_partition(data, hybrid);
 }
 
@@ -523,18 +569,58 @@ TEST_CASE("a small unmatched shell tet does not prevent other prisms from being 
     check_partition(data, hybrid);
 }
 
-TEST_CASE("a fixed lateral interface expands the input-apex transition region")
+TEST_CASE("marked boundary columns rebuild pyramids and update invalid pyramid corners")
+{
+    // The extra tet shares only the input-to-offset edge (1,4). Its all-equal
+    // correspondence face marks corner 4, without imposing a lateral interface.
+    auto data = fixture({{2, -1, 1}, {2, 0, 1}}, {{1, 4, 6, 7}}, {1, 1});
+    bool shear = false;
+    SECTION("a planar open boundary may change diagonal for the aligned pyramid") {}
+    SECTION("a valid prism can have an invalid pyramid in the marked direction")
+    {
+        shear = true;
+        for (Eigen::Index i = 0; i < data.vertices.rows(); ++i)
+            data.vertices(i, 0) -= 2 * data.vertices(i, 1) * data.vertices(i, 2);
+    }
+    const auto positions = data.vertices;
+    const auto original = data.tetrahedra;
+    const auto hybrid = build_prism_dominant_mesh(data, 0);
+    REQUIRE(data.vertices == positions);
+    REQUIRE(count(hybrid, HybridCellType::Prism) == 0);
+    if (!shear) {
+        REQUIRE(count(hybrid, HybridCellType::Pyramid) == 1);
+        REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 2);
+        REQUIRE(data.tetrahedra != original);
+        REQUIRE(hybrid.report["marker_updates"].empty());
+        const auto pyramid =
+            std::find_if(hybrid.cells.begin(), hybrid.cells.end(), [](const auto& c) {
+                return c.type == HybridCellType::Pyramid;
+            });
+        REQUIRE(pyramid->vertices[4] == 1);
+    } else {
+        REQUIRE(count(hybrid, HybridCellType::Pyramid) == 0);
+        REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 4);
+        REQUIRE(hybrid.report["marker_iterations"] == 2);
+        REQUIRE(hybrid.report["marker_updates"].size() == 1);
+        REQUIRE(hybrid.report["marker_updates"][0]["reason"] == "invalid_pyramid_jacobian");
+        REQUIRE(hybrid.report["direction_fallbacks"].empty());
+    }
+    check_partition(data, hybrid);
+}
+
+TEST_CASE("a fixed lateral interface initializes collapse-edge marks")
 {
     auto data = fixture({{-1, 1, 0.5}}, {{0, 2, 5, 6}});
     data.offset_tet_tags[3] = -1;
     auto hybrid = build_prism_dominant_mesh(data, 0);
-    REQUIRE(hybrid.report["initial_special_offset_vertices"] == 0);
+    REQUIRE(hybrid.report["initial_special_offset_vertices"] == 2);
     REQUIRE(hybrid.report["quad_constraints_added"].get<size_t>() >= 1);
-    REQUIRE(hybrid.report["compatibility_passes"].get<size_t>() >= 2);
+    REQUIRE(hybrid.report["marker_iterations"] == 1);
     REQUIRE(count(hybrid, HybridCellType::Prism) == 0);
     REQUIRE(count(hybrid, HybridCellType::Pyramid) == 0);
     REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 4);
-    REQUIRE(hybrid.report["direction_region_expansions"] == 1);
+    REQUIRE(hybrid.report["direction_region_expansions"] == 0);
+    REQUIRE(hybrid.report["marker_updates"].empty());
     check_partition(data, hybrid);
 }
 
@@ -727,6 +813,142 @@ TEST_CASE("background cavity reservations reject overlap and input-volume consum
     REQUIRE(data.tetrahedra == tets);
 }
 
+TEST_CASE("atomic background layers retry overlap on updated tets and roll back failed retries")
+{
+    // Adjacent cube faces y=0 and x=1 need pyramids. Their original diagonal
+    // stars share tet (0,1,5,7), but the first reconstruction leaves free support
+    // tets on which the second face can be reconstructed without touching the
+    // first pyramid body.
+    PrismaticMeshInput data;
+    data.vertices.resize(10, 3);
+    data.vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, .5,
+        -.5, .5, 1.5, .5, .5;
+    std::vector<std::array<size_t, 4>> tets = {
+        {0, 1, 3, 7},
+        {0, 1, 5, 7},
+        {0, 2, 3, 7},
+        {0, 2, 6, 7},
+        {0, 4, 5, 7},
+        {0, 4, 6, 7},
+        {8, 0, 4, 5},
+        {8, 0, 5, 1},
+        {9, 1, 5, 7},
+        {9, 1, 7, 3}};
+    data.tetrahedra.resize(tets.size(), 4);
+    for (size_t i = 0; i < tets.size(); ++i) {
+        if (!tet_volume_above_threshold(data.vertices, tets[i], 0))
+            std::swap(tets[i][0], tets[i][1]);
+        REQUIRE(tet_volume_above_threshold(data.vertices, tets[i], 0));
+        for (int j = 0; j < 4; ++j) data.tetrahedra(i, j) = tets[i][j];
+    }
+    data.vertex_tags.assign(10, 2);
+    data.vertex_tags[8] = data.vertex_tags[9] = 1;
+    data.source_vertex_ids.resize(10);
+    for (size_t v = 0; v < 10; ++v) data.source_vertex_ids[v] = 100 + 3 * v;
+    data.corr_input_vid.assign(10, -1);
+    data.corr_input_vertex.assign(10, -1);
+    data.input_to_offset_vertices.resize(10);
+    data.input_cells.assign(tets.size(), 0);
+    data.offset_tet_tags.assign(tets.size(), -1);
+    for (size_t i = 6; i < tets.size(); ++i) data.offset_tet_tags[i] = 1;
+    const detail::BackgroundQuad first{{0, 4, 5, 1}, {{{0, 4, 5}, {0, 5, 1}}}};
+    const detail::BackgroundQuad second{{1, 5, 7, 3}, {{{1, 5, 7}, {1, 7, 3}}}};
+    const auto positions = data.vertices;
+    const auto original_tets = data.tetrahedra;
+    const auto ids = data.source_vertex_ids;
+
+    const auto initial_hybrid = [&]() {
+        PrismDominantMesh hybrid;
+        for (size_t tid = 0; tid < 6; ++tid)
+            hybrid.cells.push_back(
+                {HybridCellType::Tetrahedron, {tets[tid].begin(), tets[tid].end()}, {tid}});
+        hybrid.cells.push_back({HybridCellType::Pyramid, {1, 5, 4, 0, 8}, {6, 7}});
+        hybrid.cells.push_back({HybridCellType::Pyramid, {3, 7, 5, 1, 9}, {8, 9}});
+        return hybrid;
+    };
+    SECTION("new support tets can be reused while all preceding pyramid bodies remain fixed")
+    {
+        bool same_layer = false;
+        bool shell_quads = false;
+        SECTION("across two layers") {}
+        SECTION("shell quad cavities reuse the same sequential reconstruction")
+        {
+            shell_quads = true;
+        }
+        SECTION("within one atomic layer")
+        {
+            same_layer = true;
+        }
+        std::vector<std::string> reasons;
+        const std::vector<std::vector<detail::BackgroundQuad>> groups =
+            same_layer ? std::vector<std::vector<detail::BackgroundQuad>>{{first, second}}
+                       : std::vector<std::vector<detail::BackgroundQuad>>{{first}, {second}};
+        auto plans = shell_quads ? detail::plan_background_pyramids(data, {first, second}, 0)
+                                 : detail::plan_atomic_rod_layer_pyramids(data, groups, 0, reasons);
+        REQUIRE(plans.report["initial_rejections"]["overlapping_cavity"] == 1);
+        REQUIRE(
+            std::all_of(reasons.begin(), reasons.end(), [](const auto& s) { return s.empty(); }));
+        REQUIRE(plans.accepted.size() == (same_layer ? 0 : 1));
+        REQUIRE(plans.sequential.size() == (same_layer ? 2 : 1));
+        REQUIRE(plans.report["sequential_overlap_retry"]["recovered_layers"] == 1);
+        // Planning, including sequential mutation, is private until final apply.
+        REQUIRE(data.vertices == positions);
+        REQUIRE(data.tetrahedra == original_tets);
+        REQUIRE(data.source_vertex_ids == ids);
+        auto hybrid = initial_hybrid();
+        detail::apply_background_pyramids(data, hybrid, plans);
+        REQUIRE(plans.report["applied"] == 2);
+        REQUIRE(plans.report["sequential_applied"] == (same_layer ? 2 : 1));
+        REQUIRE(data.vertices.topRows(positions.rows()) == positions);
+        REQUIRE(data.vertices.rows() == positions.rows() + 2);
+        REQUIRE(count(hybrid, HybridCellType::Pyramid) == 4);
+        REQUIRE(std::count_if(hybrid.cells.begin(), hybrid.cells.end(), [](const auto& c) {
+                    return c.background_transition && c.type == HybridCellType::Pyramid;
+                }) == 2);
+        check_partition(data, hybrid);
+    }
+    SECTION("an infeasible later face rolls back all temporary changes in its layer")
+    {
+        const detail::BackgroundQuad invalid{{0, 2, 6, 4}, {{{0, 2, 6}, {0, 6, 4}}}};
+        // This third face is an exterior boundary with no rod-side owner. The
+        // original attempt stops at overlap; the retry reaches it after first
+        // materializing the preceding faces, and must roll everything back.
+        std::vector<std::string> reasons;
+        const auto plans =
+            detail::plan_atomic_rod_layer_pyramids(data, {{first, second, invalid}}, 0, reasons);
+        REQUIRE(plans.accepted.empty());
+        REQUIRE(plans.sequential.empty());
+        REQUIRE(reasons == std::vector<std::string>{"overlapping_cavity"});
+        const auto& retry = plans.report["sequential_overlap_retry"];
+        REQUIRE(retry["recovered_layers"] == 0);
+        REQUIRE(retry["attempts"][0]["quads_completed_before_failure_or_commit"] == 2);
+        REQUIRE(retry["attempts"][0]["reason"] == "not_background_interface");
+        REQUIRE(data.vertices == positions);
+        REQUIRE(data.tetrahedra == original_tets);
+        REQUIRE(data.source_vertex_ids == ids);
+    }
+    SECTION("a rolled-back layer does not poison the following retry")
+    {
+        const detail::BackgroundQuad invalid{{0, 2, 6, 4}, {{{0, 2, 6}, {0, 6, 4}}}};
+        std::vector<std::string> reasons;
+        auto plans = detail::plan_atomic_rod_layer_pyramids(
+            data,
+            {{first, second, invalid}, {first, second}},
+            0,
+            reasons);
+        REQUIRE(reasons[0] == "overlapping_cavity");
+        REQUIRE(reasons[1].empty());
+        REQUIRE(plans.accepted.empty());
+        REQUIRE(plans.sequential.size() == 2);
+        REQUIRE(plans.sequential[0].point_vertex_row == 10);
+        REQUIRE(plans.sequential[1].point_vertex_row == 11);
+        auto hybrid = initial_hybrid();
+        detail::apply_background_pyramids(data, hybrid, plans);
+        REQUIRE(data.vertices.rows() == 12);
+        check_partition(data, hybrid);
+    }
+}
+
 TEST_CASE("adjacent prisms share a quadrilateral and reject a one-sided tetrahedral fallback")
 {
     auto data =
@@ -777,7 +999,7 @@ TEST_CASE("a positive offset-apex pyramid is rejected by the uniform input-apex 
     REQUIRE_THROWS(validate_prism_dominant_mesh(data, hybrid, 0));
 }
 
-TEST_CASE("an invalid prism expands the tetrahedral region into its neighbor")
+TEST_CASE("an invalid prism recovers through a pyramid while preserving its valid neighbor")
 {
     auto data =
         fixture({{1, 1, 0}, {1, 1, 1}}, {{1, 6, 2, 5}, {1, 6, 5, 7}, {1, 4, 7, 5}}, {-1, 6});
@@ -787,8 +1009,10 @@ TEST_CASE("an invalid prism expands the tetrahedral region into its neighbor")
         REQUIRE(tet_volume_above_threshold(data.vertices, data.mesh->oriented_tet_vids(t), 0));
     const auto hybrid = build_prism_dominant_mesh(data, 0);
     REQUIRE(hybrid.report["candidate_rejections"]["invalid_prism_jacobian"] == 1);
-    REQUIRE(hybrid.report["fully_tetrahedral_candidates"] == 2);
-    REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 6);
+    REQUIRE(hybrid.report["fully_tetrahedral_candidates"] == 0);
+    REQUIRE(count(hybrid, HybridCellType::Prism) == 1);
+    REQUIRE(count(hybrid, HybridCellType::Pyramid) == 1);
+    REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 1);
     check_partition(data, hybrid);
 }
 
@@ -825,8 +1049,8 @@ TEST_CASE("hybrid validation rejects duplicate or missing source ownership")
 
 TEST_CASE("conflicting fixed interfaces terminate by retaining the original prism regions")
 {
-    // Both prisms touch fixed lateral tets. Input-apex transitions cannot create the
-    // required prism-derived buffer here; expansion must restore the original regions.
+    // Both prisms touch fixed lateral tets. The required interface-edge marks
+    // determine tet regions at initialization, without a propagated buffer.
     auto data = fixture(
         {{0, -1, 0}, {0, -1, 1}, {1, -1, 0.5}, {-1, 1, 0.5}},
         {{0, 6, 1, 4}, {0, 6, 4, 7}, {0, 3, 7, 4}, {6, 1, 4, 8}, {0, 2, 5, 9}},
@@ -836,7 +1060,8 @@ TEST_CASE("conflicting fixed interfaces terminate by retaining the original pris
     const auto hybrid = build_prism_dominant_mesh(data, 0);
     REQUIRE(count(hybrid, HybridCellType::Pyramid) == 0);
     REQUIRE(count(hybrid, HybridCellType::Tetrahedron) == 8);
-    REQUIRE(hybrid.report["compatibility_passes"].get<size_t>() >= 3);
+    REQUIRE(hybrid.report["marker_iterations"] == 1);
+    REQUIRE(hybrid.report["marker_updates"].empty());
     for (size_t tid : {0, 1, 2})
         REQUIRE(hybrid.cells[hybrid.source_tet_to_cell[tid]].type == HybridCellType::Tetrahedron);
     check_partition(data, hybrid);

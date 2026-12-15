@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <limits>
 #include <string>
 #include <wmtk/utils/Logger.hpp>
@@ -130,9 +131,34 @@ struct OptimizerParameters
     int stuck_refine_rings = 0;
     // Multiplicative reduction of m_sizing_scalar per refinement (0.5 => /2).
     double stuck_refine_factor = 0.5;
-    // Lower bound on m_sizing_scalar. Much smaller than the old l_min/l floor;
-    // still far above the position-rounding scale so it stays numerically safe.
+    // Lower bound on m_sizing_scalar; read it through stuck_refine_floor(). Positive: the floor
+    // as given (1e-3 here, kept by topological_offset and prismatic_mesh, which have their own
+    // refinement floors). Negative, the JSON default of tetwild, triwild and simwild: follow
+    // l_min, see stuck_refine_floor().
     double stuck_refine_min_scalar = 1e-3;
+
+    /**
+     * @brief The floor stuck-element refinement may lower m_sizing_scalar to.
+     *
+     * With stuck_refine_min_scalar negative: min(1e-3, l_min / l), so the target length can come
+     * down to l_min (eps in tetwild and triwild, eps / 2 in simwild) but the floor is never above
+     * 1e-3. At the default eps_rel 1e-3 and length_rel 0.05, l_min / l is 0.02 and the floor is
+     * 1e-3, the fixed floor this replaced. It only binds for eps_rel below 1e-3 * length_rel.
+     *
+     * Why it follows eps: where the inserted surface leaves vertices closer together than eps
+     * that the run may not merge (preserve_topology, coincident inputs), smoothing spreads them
+     * by at most eps, and the cells around them need edges near eps. A model of offset pyramids
+     * at eps = 1e-6 of a 4.3 m bounding box stalled for 30 minutes at max energy 3.8e16 with the
+     * fixed floor (a target length of 213 eps), and also with a floor ten times lower; with
+     * l_min / l it converged in 98 s. The floor was l_min / l before the fixed 1e-3, which was
+     * meant to be lower than it.
+     */
+    double stuck_refine_floor() const
+    {
+        if (stuck_refine_min_scalar > 0) return stuck_refine_min_scalar;
+        if (l_min > 0 && l > 0) return std::min(1e-3, l_min / l);
+        return 1e-3;
+    }
     // Gradation cap for the monotone sizing smoothing: neighboring sizings may
     // differ by at most this factor. The smoothing only ever *lowers* sizings
     // (spreads refinement outward), never raises the refined values, avoiding
@@ -183,7 +209,7 @@ struct OptimizerParameters
      * light quality preference.
      */
     double w_amips = 1e-4;
-    /// "projected" or "exact"; see SmoothVertexOptions::SmoothingMode.
+    /// "projected" or "penalty"; see SmoothVertexOptions::SmoothingMode.
     std::string smoothing_mode = "projected";
     /// Bisections tried before the projected search gives up. See SmoothVertexOptions.
     int project_line_search_steps = 12;
@@ -274,6 +300,28 @@ struct OptimizerParameters
      */
     bool coarsen_unbounded = true;
     /**
+     * Refuse a collapse that leaves an edge the split pass would cut: one longer than 4/3 of the
+     * target length, scaled by the sizing at its ends -- Botsch and Kobbelt's isotropic
+     * remeshing, and isotropic_remeshing's option of the same name. Not to be confused with
+     * collapse_all_edges()' `is_limit_length`, which decides which edges are offered for
+     * collapse (those under 0.8 of the target); this one judges the edges a collapse leaves.
+     *
+     * Without it a collapse is judged by the edge it removes alone, so two collinear edges of a
+     * curve merge into one up to 0.8 + 4/3 of the target; and since the optimization ends on
+     * collapses (the last iteration's, then the bare pass after the loop), nothing cuts them
+     * again. In coarsen_mesh() the target is the one asked for (the sizing mesh, else `l`), not
+     * the sizing scalar, which that pass exists to undo. Off by default.
+     */
+    bool limit_collapse_length = false;
+    /**
+     * With a sizing mesh, mesh_improvement() does not stop on reaching the energy target while
+     * more than this share of the edges is longer than 4/3 of its target (an edge the split pass
+     * would cut), as long as the share keeps dropping by a tenth from one iteration to the next:
+     * a weak enforcement of the field, which the energy target alone reaches after one iteration.
+     * Without a sizing mesh, nothing changes.
+     */
+    double sizing_mesh_long_edge_tolerance = 0.01;
+    /**
      * Smoothing sweeps over the ring, inside each candidate collapse, before judging it.
      *
      * 0 by default, which means the pass judges the collapse on its raw post-collapse geometry
@@ -359,6 +407,10 @@ struct OptimizerParameters
 
     bool debug_output = false;
     bool perform_sanity_checks = false;
+
+    /// Move the background lattice's points inside its box off the regular lattice, so that its
+    /// faces do not miss an axis-aligned input's edges by an ulp (utils::delaunay_box_mesh()).
+    bool lattice_jitter = true;
 
     /**
      * @brief Derive the edge-length and envelope quantities from the bounding-box diagonal.

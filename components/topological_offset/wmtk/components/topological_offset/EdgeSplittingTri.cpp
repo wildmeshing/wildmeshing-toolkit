@@ -8,6 +8,25 @@ namespace wmtk::components::topological_offset {
 
 bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
 {
+    // A correspondence carried from an earlier offset is the edge from its offset vertex to the
+    // input vertex it names; cutting that edge loses it, whichever step cuts (the simplicial
+    // embedding, the march). As in 3D (TopoOffsetTetMesh::split_edge_before()): both marches cut
+    // protected cells' edges (3D again since 2026-11-20), so protecting does not help.
+    {
+        const size_t a = t.vid(*this);
+        const size_t b = t.switch_vertex(*this).vid(*this);
+        const auto names = [&](const size_t o, const size_t i) {
+            return m_vertex_extra[o].m_corr_carried &&
+                   m_vertex_extra[o].m_corr_input_vid == int64_t(i);
+        };
+        if (names(a, b) || names(b, a)) {
+            log_and_throw_error(
+                "the offset cuts the edge from an earlier offset's vertex to its input vertex "
+                "(corr_input_vid), vertices {} and {}",
+                a,
+                b);
+        }
+    }
     if (m_edge_split_mode == EdgeSplitMode::Optimization && edge_is_offset_surface_live(t) &&
         !dry_run()) {
         ++iter_cnt_split_offset_before;
@@ -27,9 +46,10 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             is_marched_edge(t.vid(*this), t.switch_vertex(*this).vid(*this))) {
             return false;
         }
-        // No edge class is refused here, the domain wall included: a wall edge is a tracked
-        // region boundary like any other, so the envelopes hold it. Do not re-add a wall
-        // refusal; measured worse -- see git history of this file.
+        // No edge class is refused here, the domain wall included: a wall edge splits, and the
+        // base's split_edge_after() keeps the new vertex on the walls both ends share (the box
+        // rule; the wall is no tracked edge). Do not re-add a wall refusal: with the wall frozen
+        // and its edges unsplittable a cell resting on the box degenerates (3D, 2026-08).
 
         // The shared split propagates FaceAttributes but not the construction label, and
         // offset_is_manifold() is built from that label: without this the new faces default to
@@ -38,23 +58,45 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
         auto& c = m_opt_split_cache.local();
         c.v1_id = t.vid(*this);
         c.v2_id = t.switch_vertex(*this).vid(*this);
-        // Captured here, while both endpoints are in hand, and propagated as the endpoints' AND
-        // -- never recomputed from the incident faces, whose tags construct_offset() replaces as
-        // the band grows. Boundary membership is a property of the input partition, not of the
-        // current tags. split_after_vertex() gates these bits on the edge's own persistent
-        // class, so a chord's midpoint never picks them up.
-        c.edge_bits =
-            m_vertex_extra[c.v1_id].m_boundary_mask & m_vertex_extra[c.v2_id].m_boundary_mask;
+        // The split edge's own labels (held_labels()): its midpoint lies on exactly the
+        // boundaries the edge does. Never recomputed from the incident faces, whose tags
+        // construct_offset() replaces as the band grows -- boundary membership is a property of
+        // the input partition, not of the current tags -- nor the endpoints' intersection, which
+        // over-claims between two junctions (surface_envelope_for_edge()).
+        // split_adjust_position() gates these labels on the edge's own persistent class, so a
+        // chord's midpoint never picks them up.
+        c.edge_labels = held_labels(m_edge_attribute[t.eid(*this)]);
+        c.split_edge_label = m_edge_extra[t.eid(*this)].label;
         const simplex::Edge edge(c.v1_id, c.v2_id);
         // parent_q_max is diagnostic: split_after_vertex() uses it to say whether a needle child
         // came from a parent that was already unscoreable, or from a healthy one.
         c.parent_q_max = -1.;
         c.parent_flatness = 1.;
-        for (const size_t fid : get_incident_fids_for_edge(t)) {
+        const std::vector<size_t> parents = get_incident_fids_for_edge(t);
+        for (const size_t fid : parents) {
             const size_t apex = simplex_from_face(fid).opposite_vertex(edge).id();
             c.face_label[apex] = m_face_extra[fid].label;
             c.parent_q_max = std::max(c.parent_q_max, get_quality(fid));
             c.parent_flatness = std::min(c.parent_flatness, face_flatness(fid));
+        }
+        // An In entry's complex has no face to carry it: read it here, on the parents. 3D's
+        // faces there carry their 1 through the operations (swap_before_surface()).
+        c.on_in_complex = false;
+        {
+            const std::array<size_t, 2> vids{{c.v1_id, c.v2_id}};
+            const auto band = std::find_if(parents.begin(), parents.end(), [&](const size_t f) {
+                return face_is_offset_band(f);
+            });
+            if (band != parents.end() && parents.size() <= 2) {
+                size_t other = size_t(-1);
+                for (const size_t f : parents) {
+                    if (f != *band) other = f;
+                }
+                if (other == size_t(-1) ||
+                    (!face_is_offset_band(other) && !face_is_input_complex(other))) {
+                    c.on_in_complex = band_edge_on_in_complex(*band, other, vids);
+                }
+            }
         }
         return TriOptimizerMesh::split_edge_before(t);
     }
@@ -81,14 +123,22 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     // the tolerance, and to the midpoint when the trace leaves the edge.
     if (m_edge_split_mode == EdgeSplitMode::Midpoint) {
         p_new = (p1 + p2) / 2.0;
+        cache.split_from = cache.v1_id;
+        cache.split_fraction = Rational(0.5);
     } else if (m_edge_split_mode == EdgeSplitMode::SphereTrace) {
         const bool in1 = m_vertex_extra[cache.v1_id].label != 0;
         const bool in2 = m_vertex_extra[cache.v2_id].label != 0;
         bool on_level = false;
         size_t steps = 0;
-        if (in1 != in2) {
-            on_level = in1 ? edge_split_sphere_trace(p1, p2, p_new, steps)
-                           : edge_split_sphere_trace(p2, p1, p_new, steps);
+        // The edge's entry of offsets (edge_entry(): the inner end's, or, at a vertex two In
+        // entries share, the one whose selection the outer end is in): its distance, its target,
+        // its mode. As in 3D.
+        const size_t k =
+            in1 ? edge_entry(cache.v1_id, cache.v2_id) : edge_entry(cache.v2_id, cache.v1_id);
+        if (in1 != in2 && k < m_construction_traced.size() && m_construction_traced[k]) {
+            on_level = in1 ? edge_split_sphere_trace(k, p1, p2, p_new, steps, cache.split_fraction)
+                           : edge_split_sphere_trace(k, p2, p1, p_new, steps, cache.split_fraction);
+            if (on_level) cache.split_from = in1 ? cache.v1_id : cache.v2_id;
         }
         m_marching_trace_steps += steps;
         m_marching_trace_steps_max = std::max(m_marching_trace_steps_max, steps);
@@ -96,6 +146,8 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
             ++m_marching_root_splits;
         } else {
             p_new = (p1 + p2) / 2.0;
+            cache.split_from = cache.v1_id;
+            cache.split_fraction = Rational(0.5);
             ++m_marching_midpoint_splits;
         }
     } else {
@@ -116,13 +168,12 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
     }
     // The flag is the edge's own class, not an AND of the endpoints: two vertices sharing a
     // region can be joined by a chord through the interior, and marching splits exactly such
-    // chords. Behind that gate the bits are the endpoints' AND, propagated, never recomputed from
-    // the incident faces, whose tags construct_offset() replaces as the band grows.
+    // chords. Behind that gate the labels are the edge's own (held_labels()), propagated, never
+    // recomputed from the incident faces, whose tags construct_offset() replaces as the band
+    // grows.
     cache.new_v_extra.m_is_on_region = edge_is_region(e_id);
-    cache.new_v_extra.m_boundary_mask = cache.new_v_extra.m_is_on_region
-                                            ? (m_vertex_extra[cache.v1_id].m_boundary_mask &
-                                               m_vertex_extra[cache.v2_id].m_boundary_mask)
-                                            : uint64_t(0);
+    cache.new_v_extra.m_boundary_labels =
+        cache.new_v_extra.m_is_on_region ? held_labels(m_edge_attribute[e_id]) : LabelIds{};
 
     // split edge attribute
     cache.split_eattr = edge_snapshot(e_id);
@@ -152,19 +203,41 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
 }
 
 bool TopoOffsetTriMesh::edge_split_sphere_trace(
+    const size_t k,
     const Vector2d& p_in,
     const Vector2d& p_out,
     Vector2d& p_new,
-    size_t& steps) const
+    size_t& steps,
+    Rational& fraction) const
 {
-    // Sphere tracing to D = m_construction_distance (target_distance, or the construction_mode
-    // fallback; see the marching): d is 1-Lipschitz, so from a point at distance d the level set
+    // The march's entry k: its distance (offset_distance()) to its traced distance.
+    return sphere_trace_on_edge(
+        [&](const Vector2d& p) { return offset_distance(k, p); },
+        m_construction_distances[k],
+        p_in,
+        p_out,
+        p_new,
+        steps,
+        fraction);
+}
+
+bool TopoOffsetTriMesh::sphere_trace_on_edge(
+    const std::function<double(const Vector2d&)>& dist,
+    const double D,
+    const Vector2d& p_in,
+    const Vector2d& p_out,
+    Vector2d& p_new,
+    size_t& steps,
+    Rational& fraction) const
+{
+    // Sphere tracing to D on d (the march: entry k's target_distance, or the construction_mode
+    // fallback, on the distance to entry k's complex; label growth: a piece's target on the
+    // band's distance): d is 1-Lipschitz, so from a point at distance d the level set
     // d = D is at least D - d away in every direction, and stepping exactly that far along the
     // edge can never cross it. The step is positive while the trace has not converged
     // (D - d > tol), so t grows by more than tol each time and the loop ends within L / tol
     // steps, one way or the other. Same as 3D.
-    const double D = m_construction_distance;
-    const double tol = std::clamp(m_offset_params.sphere_trace_target_rel_tol, 0., 1.) * D;
+    const double tol = sphere_trace_tol(D);
     const Vector2d dir = p_out - p_in;
     const double L = dir.norm();
     steps = 0;
@@ -173,10 +246,11 @@ bool TopoOffsetTriMesh::edge_split_sphere_trace(
     double t = 0.;
     while (true) {
         const Vector2d p = p_in + t * u;
-        const double d = m_input_complex_bvh->dist(p);
+        const double d = dist(p);
         ++steps;
         if (std::abs(d - D) <= tol) {
             p_new = p;
+            fraction = Rational(t) / Rational(L);
             return true;
         }
         t += D - d;
@@ -215,13 +289,18 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
     // the last one until another thread splits, and get_vertices() skips removed slots, so its
     // size undercounts once a collapse has run without a consolidate in between.
     const size_t v_id = t.switch_vertex(*this).vid(*this);
-    // std::vector<size_t> opp_vids;
-    // for (const auto& pair : cache.opp_v_fattr) {
-    //     opp_vids.push_back(pair.first);
-    // }
-    // size_t v_id = edge_split_get_new_vid(cache.v1_id, cache.v2_id, opp_vids);
     m_vertex_extra[v_id] = cache.new_v_extra;
-    set_vertex_position(v_id, cache.new_v_pos);
+    // At the double point marching_split_edge_before() computed if it inverts no child, else at
+    // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
+    // handed on in V_rational can make the double one invert a child, which invariants() then
+    // refused and the march threw. As in 3D.
+    place_split_vertex_at(
+        v_id,
+        cache.split_from,
+        cache.split_from == cache.v1_id ? cache.v2_id : cache.v1_id,
+        cache.split_fraction,
+        get_one_ring_tris_for_vertex(t.switch_vertex(*this)),
+        &cache.new_v_pos);
 
     // split edge attributes: (v1, v2) -> (v1, v) + (v, v2), each half carrying the parent's
     // direction, its orientation converted as the engine's split converts it
@@ -324,9 +403,19 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
     auto& cache = face_split_cache.local();
     // The returned tuple sits on an edge of the original face, so the new vertex is across the
     // other edge at its vertex. See marching_split_edge_after() for why not the last vertex.
-    const size_t v_id = t.switch_edge(*this).switch_vertex(*this).vid(*this);
+    const Tuple v_tuple = t.switch_edge(*this).switch_vertex(*this);
+    const size_t v_id = v_tuple.vid(*this);
     m_vertex_extra[v_id] = cache.new_v_extra;
-    set_vertex_position(v_id, cache.new_v_pos);
+    // At the double centroid split_face_before() computed if it inverts no child, else at the
+    // face's exact centroid, un-rounded (place_split_vertex()), as the march places its edge
+    // splits. As in 3D (TopoOffsetTetMesh::split_face_after()).
+    place_split_vertex(
+        v_id,
+        (m_vertex_attribute[cache.v1_id].pos() + m_vertex_attribute[cache.v2_id].pos() +
+         m_vertex_attribute[cache.v3_id].pos()) /
+            3,
+        get_one_ring_tris_for_vertex(v_tuple),
+        &cache.new_v_pos);
 
     // existing edges
     for (const auto& pair : cache.existing_eattr) {

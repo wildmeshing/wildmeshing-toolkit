@@ -86,8 +86,15 @@ ExpressionPtr Parser::parsePrimary()
 
     int64_t tag_id = -1;
     if (ident == "_") {
-        // treat "_" as empty tag
-        return std::make_shared<EmptyExpr>();
+        log_and_throw_error(
+            "'_' in expression {}: the background is written 'ambient' (a cell with no tag but "
+            "overlays)",
+            m_input);
+    }
+    // The background, where the mesh keeps it as no tag of its own; a mesh with a tag named
+    // "ambient" (the offset's tag 0) has it in the map instead.
+    if (ident == "ambient" && !m_tag_name_to_id.count(ident)) {
+        return std::make_shared<AmbientExpr>(m_overlay_ids);
     }
 
     auto it = m_tag_name_to_id.find(ident);
@@ -136,9 +143,12 @@ void Parser::skipWhitespace()
     }
 }
 
-ExpressionPtr parse(const std::string& input, const std::map<std::string, int64_t>& tag_name_to_id)
+ExpressionPtr parse(
+    const std::string& input,
+    const std::map<std::string, int64_t>& tag_name_to_id,
+    const std::set<int64_t>& overlay_ids)
 {
-    Parser parser(input, tag_name_to_id);
+    Parser parser(input, tag_name_to_id, overlay_ids);
     return parser.parse();
 }
 

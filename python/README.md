@@ -12,7 +12,8 @@ One package, `wildmeshing`:
 - `wildmeshing.pipeline`: a pipeline of components in one JSON file, run in memory, each stage
   cached under a key and saved only where asked (see [Pipelines](#pipelines)).
 - `wildmeshing.gui`: a window to build, run and view a pipeline: `python -m
-  wildmeshing.gui [<pipeline.json>]`. Needs polyscope.
+  wildmeshing.gui [<pipeline.json>]`. Needs polyscope. With `--headless`, the pipeline file runs
+  once without a window, and without polyscope (see [Pipelines](#pipelines)).
 
 The bindings are the compiled module `wildmeshing._core`, built from `python/src`; the
 pure-Python part of the package is `python/wildmeshing`.
@@ -70,20 +71,61 @@ while it hashes as written. Each stage's C++ log is kept next to its checkpoint.
 their options as each component's spec types them, a run in the background with the log, and a
 view of every stage (tags, envelopes, attributes, correspondences).
 
+`python -m wildmeshing.gui bunny.json --headless` runs the file once, start to finish, without a
+window, as the window's "run all" does: each component in a process of its own, each stage from
+the cache while it holds the stage's key, so a stage the window ran is not run again, and the
+window takes what a headless run ran from the cache. It prints each stage's log path as the stage
+starts, and exits with 1 when a stage fails. `--no-sim` (with `--headless` only) leaves out the
+simulation stages (`polyfem_sim`) and the stages that read them; the others keep their keys, so a
+later full run runs only the simulation.
+
+In the window, a stage's checkpoint field is its `"save"`: typed, it is set, and "save checkpoint"
+writes the result shown there and sets it. A `polyfem_sim` stage may also set `"save_frames":
+"<folder>"` (the field below its checkpoint): each run writes its frames there as a ParaView
+series, `<stage>.pvd` and a `<stage>_<step>.vtu` per step kept -- the mesh at the step's positions,
+its `displacement`, a 0/1 cell field per body -- once per result, from the cache too. Neither
+`save` nor `save_frames` is in a stage's key: setting one reruns nothing.
+
 A `prismatic_mesh` stage selects its regions with two tag expressions, `input_tags` (the volume) and
 `offset_tags` (the bands). Until the C++ component reads these options, the pipeline rebuilds its
 input: the regions `tag_0` and `offset`, and vertex labels from the offsets' correspondence.
+Original curve edges and sheet triangles are retained for rod classification. Set
+`"rod_mode": true` to include rod frame construction, and `"keep_background_mesh": true`
+to export the constrained background. The GUI reads these options from the compiled
+component's spec, so rebuild/reinstall the extension when updating the C++ implementation.
+`"relative_tet_volume_floor": 0.25` optionally limits collapse and smoothing moves to
+retain a quarter of every modified surviving tet's current volume, including background
+(default 0). Deleted collapse cells are excluded.
+
+Stacked correspondences such as `new_offset → old_offset → original_input` are handled
+conservatively as protected junction fibers. The original links are recorded in the hybrid
+report; regular optimization uses their input-root correspondence, while shared curve/sheet
+vertices, input-volume vertices and affected junction stars stay fixed. This supports a
+valid mixed mesh through such interfaces, but does not independently prism-mesh every
+overlapping offset layer: extended overlaps can retain substantial tet regions.
 
 ## PolyFEM operations
 
-`minimum_separation`, `laplacian_smoothing` and `polyfem_sim` (full simulation) run on files:
-a `.msh` in, a `.msh` out. Write a memory result with `wm.save` first.
+`minimum_separation` and `laplacian_smoothing` take their options (`spec.json` next to each) as a
+component does; `polyfem_sim` takes its own configuration.
 
-`minimum_separation` and `laplacian_smoothing` raise for now: their options (`spec.json`) are not
-wired to the engine yet. Planned: `minimum_separation(options)`, validated against its spec like
-a component.
+- In this process, on mesh dictionaries, writing no files: `minimum_separation.separate(options,
+  meshes)`, `laplacian_smoothing.smooth(options, meshes)` and `polyfem_sim.simulate(cfg, mesh)`.
+  They need a wildmeshing built with `WMTK_WITH_POLYFEM`.
+- As pipeline stages, with that build: components `laplacian_smoothing`, `minimum_separation`
+  and `polyfem_sim`, which call `smooth`, `separate` and `polyfem_sim.simulation(options,
+  meshes)`. A stage has no `output` or `save_vtu`. `polyfem_sim` takes `bodies` (the tags
+  simulated) and the sections `polyfem_sim.run` passes to PolyFEM (`polyfem_sim/spec.json`); its
+  mesh is the simulation mesh at rest, a vertex attribute `displacement_<step>` per step
+  PolyFEM's `output.paraview.skip_frame` keeps (mesh units), which the gui's view plays. A stage's
+  key also holds the polyfem_ops sources.
+- On files, a `.msh` in and a `.msh` out (write a memory result with `wm.save` first):
+  `minimum_separation(options)`, `laplacian_smoothing(options)` and `polyfem_sim.run(cfg)`.
+  `minimum_separation` solves in this process here too, so it needs `WMTK_WITH_POLYFEM`: each of
+  its solves starts from the last one it accepted, which PolyFEM_bin has no input for.
 
-They find PolyFEM only through `POLYFEM_BIN`, and raise if it is unset:
+`laplacian_smoothing(options)` and `polyfem_sim.run` run PolyFEM_bin, found only through
+`POLYFEM_BIN`; they raise if it is unset:
 
 ```bash
 export POLYFEM_BIN=/path/to/polyfem/build/PolyFEM_bin
@@ -92,13 +134,21 @@ export POLYFEM_BIN=/path/to/polyfem/build/PolyFEM_bin
 (If the PolyFEM link fails with `access beyond end of merged section`, add
 `-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"`: a binutils bug with debug-info merging.)
 
-Selections are _the boundary of `region`, kept where the outside cell satisfies `filter`_, both
-region expressions; a bare string is a region's whole boundary.
+`minimum_separation`'s selections are _the boundary of `region`, kept where the outside cell
+satisfies `filter`_, both region expressions; a bare string is a region's whole boundary.
 
 - `minimum_separation`: deform regions apart until their distance reaches `sep`. `sep` is a hard
   floor; `rtol` bounds the overshoot.
-- `laplacian_smoothing`: fair material interfaces with one PolyFEM solve (AMIPS, fitting,
-  Laplacian; no contact).
+- `laplacian_smoothing`: smooth a selection with one PolyFEM solve (AMIPS, a Laplacian on the
+  free vertices of what is smoothed, fitting on by default; no contact). `selection` is a tag
+  expression (e.g. `"left & right"`); empty (the default) is every interface. `smooth_dimension`
+  `codimension_1` (default) smooths its surfaces (2D: curves); `codimension_2` (3D only) its
+  curves and the boundaries of its surfaces, with a 1D Laplacian. Every other region boundary and
+  tracked simplex, the boundary of what is smoothed and its non-manifold vertices are held fixed;
+  what the selection holds on off what is smoothed is ignored, with a warning. `free_selection`,
+  a second expression (empty: none), lets the held vertices it picks move: no Laplacian row of
+  their own, AMIPS alone off what is smoothed. The report gives polyfem's `stop_reason` and
+  `iterations`.
 - `polyfem_sim`: a PolyFEM simulation on an extracted simulation mesh, materials and boundary
   conditions selected by region name; see `polyfem_sim.msh_boundary_extractor`.
 
@@ -107,8 +157,8 @@ region expressions; a bare string is a region's whole boundary.
 `wildmeshing/_core.pyi` describes the compiled module for editors and type checkers, with the
 docstrings the components' specs give (`help(wm.qslim)`); `py.typed` tells them to read it. The
 build writes it from the module it has just built (`python/src/CMakeLists.txt`), so it always
-matches: a `pip install` on Python 3.10 or later, and a CMake build whose Python has
-`pybind11-stubgen` 3 and numpy. Not in git.
+matches: every `pip install`, and a CMake build whose Python has `pybind11-stubgen` 3 and numpy.
+Not in git.
 
 ## Tests
 

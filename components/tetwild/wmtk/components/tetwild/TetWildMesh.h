@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <wmtk/MeshData.hpp>
 
 #include <igl/Timer.h>
@@ -147,6 +149,9 @@ public:
     /// non-manifold. Holding them in the tube made that run stop at the 40-iteration cap with
     /// max energy 5.78 (stop 5), against 12 iterations and 4.85 without.
     bool holds_order2_edge(const size_t n_faces) const override { return n_faces == 1; }
+    /// Free, as the non-manifold edges above: sheets touching at a vertex are, like them, ones
+    /// the simplification can make of an input whose triangles have none.
+    bool holds_touching_sheets() const override { return false; }
     // The open boundaries are held by the base: tagged at init (tag_order2_edges()), every
     // tagged edge a collapse keeps, or a smoothing move touches, must stay in
     // m_order2_edge_envelope, no swap removes one, and a collapse that leaves one with other
@@ -220,12 +225,6 @@ public:
     void init_from_delaunay_box_mesh(const std::vector<Eigen::Vector3d>& vertices);
 
 public:
-    //
-    /**
-     * @brief Call the original TetWild code.
-     */
-    void mesh_improvement_legacy(int max_its = 80);
-
     /**
      * @brief Barycenter (row per tet) of each tet in `tets`. Computed once and
      * passed to the winding-number passes so they do not each rebuild it.
@@ -246,7 +245,7 @@ public:
         const Eigen::MatrixXd& barycenters,
         const std::vector<Vector3d>& vertices = {},
         const std::vector<std::array<size_t, 3>>& faces = {},
-        InputSet bounding = ~InputSet(0));
+        const std::optional<LabelIds>& bounding = std::nullopt);
 
     /**
      * @brief The winding numbers of the input: with respect to each input surface
@@ -273,7 +272,7 @@ public:
         const std::vector<std::array<size_t, 3>>& faces,
         const std::vector<int>& face_input,
         int n_inputs,
-        InputSet bounding = ~InputSet(0));
+        const std::optional<LabelIds>& bounding = std::nullopt);
 
     /// Which of the finalization's per-tet fields were computed, so that the writers leave
     /// out the ones that were not rather than writing their defaults as if they were values.
@@ -338,7 +337,7 @@ public:
         const std::vector<Vector3d>& feature_points = {},
         utils::EmbedFeaturesResult* features_out = nullptr,
         const std::vector<int>* face_input = nullptr,
-        std::vector<InputSet>* facet_input_set = nullptr,
+        std::vector<LabelIds>* facet_input_set = nullptr,
         std::vector<std::vector<uint32_t>>* facet_sources = nullptr,
         std::vector<InputOrientations>* facet_input_orientation = nullptr);
 
@@ -363,7 +362,7 @@ public:
         const std::vector<bool>& tet_face_on_input_surface,
         const std::vector<int8_t>* tet_face_orientation = nullptr,
         const utils::EmbedFeaturesResult* features = nullptr,
-        const std::vector<InputSet>* facet_input_set = nullptr,
+        const std::vector<LabelIds>* facet_input_set = nullptr,
         const utils::FeatureInputs* feature_input = nullptr,
         const std::vector<InputOrientations>* facet_input_orientation = nullptr);
 
@@ -439,7 +438,7 @@ public:
     /// The parts the tracked faces separate. `bounding` (filter_inputs): only the faces whose
     /// input set meets it separate; the others are crossed. All bits, the default: every tracked
     /// face, as before the key.
-    int flood_fill(InputSet bounding = ~InputSet(0));
+    int flood_fill(const std::optional<LabelIds>& bounding = std::nullopt);
 
     void save_paraview(const std::string& path, const bool use_hdf5, MeshMap* output = nullptr);
     void write_optimization_debug_output(const std::string& path) override

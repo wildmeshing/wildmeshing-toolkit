@@ -12,10 +12,15 @@ public:
      *
      * @param input The input string containing the expression to parse.
      * @param tag_name_to_id A map from tag names to their respective IDs.
+     * @param overlay_ids The overlay tags, which a background cell may carry (AmbientExpr).
      */
-    explicit Parser(const std::string& input, const std::map<std::string, int64_t>& tag_name_to_id)
+    explicit Parser(
+        const std::string& input,
+        const std::map<std::string, int64_t>& tag_name_to_id,
+        const std::set<int64_t>& overlay_ids = {})
         : m_input(input)
         , m_tag_name_to_id(tag_name_to_id)
+        , m_overlay_ids(overlay_ids)
     {}
 
     /**
@@ -80,6 +85,7 @@ private:
     size_t m_pos = 0; // Current position in the input string.
 
     std::map<std::string, int64_t> m_tag_name_to_id;
+    std::set<int64_t> m_overlay_ids;
 };
 
 /**
@@ -87,8 +93,12 @@ private:
  *
  * @param input The input string containing the expression to parse.
  * @param tag_name_to_id A map from tag names to their respective IDs.
+ * @param overlay_ids The overlay tags, which a background cell may carry (AmbientExpr).
  * @return ExpressionPtr The root of the parsed expression tree.
  */
-ExpressionPtr parse(const std::string& input, const std::map<std::string, int64_t>& tag_name_to_id);
+ExpressionPtr parse(
+    const std::string& input,
+    const std::map<std::string, int64_t>& tag_name_to_id,
+    const std::set<int64_t>& overlay_ids = {});
 
 } // namespace wmtk::components::simwild::expression_parser

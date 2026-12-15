@@ -6,6 +6,8 @@
 #include <wmtk/utils/DriverPrologue.hpp>
 
 
+#include <algorithm>
+#include <cctype>
 #include <memory>
 #include <optional>
 #include <set>
@@ -15,6 +17,7 @@
 #include <wmtk/TetMesh.h>
 #include <wmtk/Types.hpp>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/SizingMesh.hpp>
 #include <wmtk/utils/resolve_path.hpp>
 
 #include <wmtk/utils/EnvelopeBudget.hpp>
@@ -28,8 +31,41 @@
 
 namespace wmtk::components::simwild {
 
+/// The mesh's overlay tags (TagSets.hpp): those a tagged mesh input says are overlays, and those
+/// overlay_tags names. Each must be a tag of the mesh's cells: a volume input's name, or a tag of a
+/// tagged mesh. ambient is the background, no tag to lay over it.
 template <typename MeshT>
-void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
+void set_overlays(MeshT& mesh, const InputData& input_data, const nlohmann::json& json_params)
+{
+    std::vector<std::string> names = input_data.overlay_names;
+    const std::vector<std::string> named = json_params["overlay_tags"];
+    names.insert(names.end(), named.begin(), named.end());
+    for (const auto& name : names) {
+        if (name == "ambient") {
+            log_and_throw_error("overlay_tags: ambient is the background, no tag to lay over it");
+        }
+        const auto it = mesh.m_tag_name_to_id.find(name);
+        if (it == mesh.m_tag_name_to_id.end()) {
+            std::vector<std::string> tags;
+            for (const auto& [tag, id] : mesh.m_tag_name_to_id) tags.push_back(tag);
+            log_and_throw_error(
+                "overlay_tags: {} is no tag of the mesh's cells (a volume input's name, or a tag "
+                "of "
+                "a tagged mesh); its tags: {}",
+                name,
+                tags);
+        }
+        mesh.m_overlay_tag_ids.insert(it->second);
+    }
+    if (!names.empty()) logger().info("overlay tags: {}", names);
+}
+
+/// `sizing_mesh`: the `sizing_mesh` option, or none; remeshing alone reads it.
+template <typename MeshT>
+void apply_operation(
+    MeshT& mesh,
+    const nlohmann::json& json_params,
+    const std::shared_ptr<const SizingMesh>& sizing_mesh)
 {
     using ExprPtr = expression_parser::ExpressionPtr;
 
@@ -46,6 +82,10 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
     const std::string operation = json_params["operation"];
     if (operation == "remeshing") {
         mesh.set_sizing_field(json_params["sizing_field"]);
+        // After the regions, which cap every vertex of a cell in no region at the global length:
+        // where the sizing mesh covers one, its length replaces that cap, also when longer
+        // (SimWildMesh::apply_sizing_mesh()). It caps the sizing after every pass from here on.
+        if (sizing_mesh) mesh.set_sizing_mesh(sizing_mesh);
         mesh.set_quality_field(json_params["quality_field"]);
         mesh.mesh_improvement(json_params["max_iterations"]); // <-- tetwild
         if constexpr (std::is_same_v<MeshT, SimWildMesh>) {
@@ -65,7 +105,10 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
         std::vector<CellTag> fill_holes_tags;
         for (const auto& tag_set_names : fill_holes_tags_names) {
             // fill_holes_tags.push_back(mesh.string_set_to_cell_tag(tag_set_names));
-            const auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            const auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed fill_holes_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in fill_holes_tags expression.");
@@ -84,7 +127,10 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
         for (const auto& tag_set_names_vec : tag_sets_names) {
             std::vector<CellTag> tag_set_vec;
             for (const auto& tag_set_names : tag_set_names_vec) {
-                auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+                auto expr = expression_parser::parse(
+                    tag_set_names,
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
                 logger().info("Parsed tight_seal_tag_sets expression: {}", expr->to_string());
                 if (!expr->contains_only_and()) {
                     log_and_throw_error(
@@ -100,49 +146,60 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
             raw_threshold < 0 ? std::numeric_limits<double>::infinity() : raw_threshold;
         mesh.tight_seal_topo(tag_sets, threshold);
     } else if (operation == "tight_seal_geom") {
-        const std::string selection = json_params["tight_seal_geom_selection"];
-        const std::vector<std::string> tag_names = json_params["tight_seal_geom_tags"];
-        std::vector<int64_t> tags;
-        if (selection == "detected") {
-            if (!tag_names.empty()) {
-                logger().warn(
-                    "tight_seal_geom_selection is \"detected\", so tight_seal_geom_tags {} is "
-                    "ignored",
-                    tag_names);
-            }
-        } else {
-            for (const auto& tag_name : tag_names) {
-                const auto expr = expression_parser::parse(tag_name, mesh.m_tag_name_to_id);
-                // the reader drops ambient (the untagged cells), so it is no tag to parse into
-                if (expr->tag_names_involved().count("ambient") > 0) {
-                    log_and_throw_error(
-                        "tight_seal_geom_tags cannot hold ambient. Got {}",
-                        tag_names);
-                }
-                const CellTag tag = expr->tags_involved();
-                if (!expr->contains_only_and() || tag.size() != 1) {
-                    log_and_throw_error(
-                        "Each tight_seal_geom_tags entry must be a single tag. Got {}",
-                        tag_name);
-                }
-                tags.push_back(*tag.begin());
-            }
+        // the fill's colors, whose union is the region to close, and the tags each color adds
+        const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
+        const std::vector<std::vector<std::string>> fill_tag_names =
+            json_params["tight_seal_geom_fill_tags"];
+        if (fill_names.empty()) {
+            log_and_throw_error(
+                "tight_seal_geom needs one or more tight_seal_geom_fill_selections");
+        }
+        if (fill_tag_names.size() != fill_names.size()) {
+            log_and_throw_error(
+                "tight_seal_geom_fill_tags needs one tag set per entry of "
+                "tight_seal_geom_fill_selections: {} selections, {} tag sets",
+                fill_names.size(),
+                fill_tag_names.size());
+        }
+        std::vector<ExprPtr> fill_selections;
+        for (const std::string& name : fill_names) {
+            fill_selections.push_back(
+                expression_parser::parse(name, mesh.m_tag_name_to_id, mesh.m_overlay_tag_ids));
+        }
+        // a name the mesh lacks becomes a new tag; ambient makes the filled part the background,
+        // its body tags gone and its overlays kept (add_tags())
+        std::vector<CellTag> fill_tags;
+        for (const std::vector<std::string>& names : fill_tag_names) {
+            fill_tags.push_back(
+                mesh.string_set_to_cell_tag(std::set<std::string>(names.begin(), names.end())));
         }
         mesh.tight_seal_geom(
-            tags,
+            fill_selections,
+            fill_tags,
             json_params["tight_seal_geom_distance"],
             json_params["tight_seal_geom_trace_rel_tol"],
-            selection,
             json_params["tight_seal_geom_min_regions"],
             json_params["tight_seal_geom_sanity"]);
     } else if (operation == "keep_lcc") {
         const std::vector<std::string> lcc_tags_names = json_params["keep_lcc_tags"];
         std::vector<CellTag> lcc_tags;
         for (const auto& tag_set_names : lcc_tags_names) {
-            auto expr = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            auto expr = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed keep_lcc_tags expression: {}", expr->to_string());
             if (!expr->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in keep_lcc_tags expression.");
+            }
+            if (expr->tags_involved().count(kAmbient)) {
+                // Taking ambient from the smaller pockets leaves them with no body tag: the
+                // background again. Nothing changes; run on, as a check that nothing does.
+                logger().warn(
+                    "keep_lcc_tags {}: keeping the largest piece of the background changes "
+                    "nothing, a cell with no body tag being the background",
+                    tag_set_names);
+                continue;
             }
             lcc_tags.push_back(expr->tags_involved());
         }
@@ -160,7 +217,16 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
             }
             std::array<ExprPtr, 2> tags_expr;
             for (size_t i = 0; i < 2; ++i) {
-                tags_expr[i] = expression_parser::parse(tag_set_names[i], mesh.m_tag_name_to_id);
+                tags_expr[i] = expression_parser::parse(
+                    tag_set_names[i],
+                    mesh.m_tag_name_to_id,
+                    mesh.m_overlay_tag_ids);
+                if (tags_expr[i]->tag_names_involved().count("ambient")) {
+                    log_and_throw_error(
+                        "resolve_overlaps_tags {}: the background never overlaps a body, so "
+                        "there is no overlap with ambient to resolve",
+                        tag_set_names);
+                }
             }
             tags.push_back(tags_expr);
         }
@@ -174,7 +240,10 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
         }
         std::vector<CellTag> tags_in;
         for (const auto& tag_set_names : tags_in_names) {
-            const auto expr_in = expression_parser::parse(tag_set_names, mesh.m_tag_name_to_id);
+            const auto expr_in = expression_parser::parse(
+                tag_set_names,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed tags_in expression: {}", expr_in->to_string());
             if (!expr_in->contains_only_and()) {
                 log_and_throw_error("Only AND operation is allowed in replace_tags_in expression.");
@@ -183,7 +252,10 @@ void apply_operation(MeshT& mesh, const nlohmann::json& json_params)
         }
         std::vector<CellTag> tags_out;
         for (const auto& tag_out_name : tag_out_names) {
-            const auto expr_out = expression_parser::parse(tag_out_name, mesh.m_tag_name_to_id);
+            const auto expr_out = expression_parser::parse(
+                tag_out_name,
+                mesh.m_tag_name_to_id,
+                mesh.m_overlay_tag_ids);
             logger().info("Parsed replace_tags_out expression: {}", expr_out->to_string());
             if (!expr_out->contains_only_and()) {
                 log_and_throw_error(
@@ -227,6 +299,24 @@ namespace {
  * Both routes run in both dimensions: run_2D calls SimWildMeshTri::simplify(), the 2D twin,
  * under the same condition. Until 2026-11 the 2D route had no post-insertion counterpart, and under
  * preserve_topology nothing simplified there.
+ *
+ * Why after the insertion under preserve_topology: the checks that keep the topology act on the
+ * cells (tets in 3D, triangles in 2D), which exist only once the input is inserted.
+ *  - The surface (2D: the curves) does not cross itself. Every collapse refuses an inverted cell,
+ *    exactly (is_inverted()); with every cell positive and the box boundary held
+ *    (require_box_boundary()), no two cells overlap, so neither do the faces the surface is made
+ *    of. Before the insertion the input is held by its envelope and the link condition alone
+ *    (ShortestEdgeCollapse in 3D, simplify_segments in 2D), which admit a fold through itself;
+ *    the insertion then cuts the crossing pieces along their intersection, which changes the
+ *    topology. Measured in tetwild, which simplifies before the insertion under
+ *    preserve_topology: on the Octocat about 1 run in 3 to 5 went from Euler characteristic 2 to
+ *    3, with 2 to 5 crossing pairs (tetwild.cpp, count_crossings()).
+ *  - The surface, the tagged curves and the feature points keep their topology: the substructure
+ *    link condition (Vivodtzev et al., substructure_link_condition()), asked of every collapse
+ *    with both ends on them.
+ *  - Each tagged region keeps its topology: the tags sit on the cells, no collapse changes them,
+ *    and the surface is exactly the faces between unlike tags, held by the link condition above.
+ * Not measured: the cost, an insertion of the input at full resolution.
  */
 bool simplification_runs(const Parameters& params)
 {
@@ -316,6 +406,14 @@ InputLists split_inputs(
 {
     using Kind = io::ComponentIO::InputKind;
     const std::vector<std::string> names = json_params["input_names"];
+    if (std::find(names.begin(), names.end(), "ambient") != names.end()) {
+        log_and_throw_error("input_names: ambient is the background's name, reserved: no input's");
+    }
+    if (!std::string(json_params["face_labels"]).empty() && !names.empty()) {
+        log_and_throw_error(
+            "input_names with face_labels: the tags are the surface's labels, named by "
+            "label_names");
+    }
     const nlohmann::json& types = json_params["input_type"];
     const nlohmann::json& transforms = json_params["input_transform"];
     if (!types.empty() && types.size() != paths.size()) {
@@ -387,7 +485,11 @@ InputLists split_inputs(
 
 } // namespace
 
-void run_3D(const nlohmann::json& json_params, InputData& input_data, io::ComponentIO& component_io)
+void run_3D(
+    const nlohmann::json& json_params,
+    InputData& input_data,
+    io::ComponentIO& component_io,
+    const std::shared_ptr<const SizingMesh>& sizing_mesh)
 {
     Parameters params(json_params);
     params.output_enabled = !component_io.memory();
@@ -492,6 +594,7 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
             &input_data.features_placed,
             input_data.F_orientation);
     }
+    set_overlays(mesh, input_data, json_params);
 
     auto write_unique_vtu = [&params, &mesh]() {
         static size_t vtu_counter = 0;
@@ -509,6 +612,7 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
     auto tagged_outputs = [&mesh]() {
         MeshMap raw;
         mesh.write_vtu("mesh", &raw);
+        io::collect_exact_positions(mesh, raw.at("mesh.vtu"));
         io::compact_slot_outputs(mesh, raw);
         MeshMap outputs = io::named_outputs(std::move(raw));
         io::collect_tags(
@@ -516,7 +620,8 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
             outputs,
             CellType::Tetrahedron,
             mesh.get_tets(),
-            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tags; });
+            [&](const auto& t) -> const auto& { return mesh.m_tet_attribute[t.tid(mesh)].tags; },
+            mesh.m_overlay_tag_ids);
         io::collect_input_set_tags<CellType::Triangle>(mesh, outputs, mesh.m_face_tag_names);
         io::collect_feature_edge_tags(mesh, outputs, mesh.m_feature_edge_names);
         io::collect_point_tags(mesh, outputs, mesh.m_point_names);
@@ -567,7 +672,7 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
     }
 
     // /////////apply operation
-    apply_operation(mesh, json_params);
+    apply_operation(mesh, json_params, sizing_mesh);
 
     mesh.consolidate_mesh();
     // A tag operation hands on an envelope around its result (set_envelope_around_tags()).
@@ -586,13 +691,12 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
         component_io.save_curve_history(*h, curve_history_output);
     }
 
-    // The output is what the caller consumes, and write_msh emits m_posf unconditionally --
-    // for an un-rounded vertex that double is not the vertex's real position, so the written
-    // mesh can contain inverted tets. Report it rather than letting it pass silently.
-    const bool all_rounded = mesh.all_rounded();
-    if (!all_rounded) {
-        logger().error("Not all vertices rounded!");
-    }
+    // The output is what the caller consumes, and V holds m_posf -- for an un-rounded vertex
+    // that double is not the vertex's real position, so the mesh written from it can contain
+    // inverted tets. Logged as an error, thrown with throw_on_fail (below, after the report);
+    // the memory route returns the exact positions (V_rational).
+    const size_t unrounded = mesh.count_unrounded();
+    const bool all_rounded = unrounded == 0;
 
     // A SimWild surface is exactly the interface between unlike tags, so every face between two
     // differently tagged tets must be marked as surface. Remeshing maintains this incrementally;
@@ -613,15 +717,22 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
         report["max_energy"] = max_energy;
         report["avg_energy"] = avg_energy;
         report["eps"] = params.eps;
+        report["sizing_mesh"] = sizing_mesh != nullptr;
         report["threads"] = params.NUM_THREADS;
         report["time"] = time;
         report["all_rounded"] = all_rounded;
+        report["#unrounded"] = unrounded;
         component_io.result.second = report;
         if (!component_io.memory()) {
             std::ofstream fout(report_file);
             fout << std::setw(4) << report;
         }
     }
+    check_unrounded_output(
+        "simwild",
+        unrounded,
+        component_io.memory(),
+        json_params["throw_on_fail"]);
 
     logger().info("final max energy = {} avg = {}", max_energy, avg_energy);
     // One result for both routes: returned from memory calls, written as the .msh otherwise.
@@ -671,7 +782,8 @@ void run_3D(const nlohmann::json& json_params, InputData& input_data, io::Compon
 void run_2D(
     const nlohmann::json& json_params,
     const InputData& input_data,
-    io::ComponentIO& component_io)
+    io::ComponentIO& component_io,
+    const std::shared_ptr<const SizingMesh>& sizing_mesh)
 {
     // A 2D mesh's interfaces are curves, which a surface history does not describe.
     if (!std::string(json_params["history_output"]).empty()) {
@@ -723,9 +835,12 @@ void run_2D(
     // anchors are centred on them (TriOptimizerMesh::m_input_curve_points), as in 3D. With a
     // reference, its own.
     if (!params.envelope_around_simplified && input_data.simplified_before_insertion) {
-        mesh.set_input_curve_points(input_data.V_envelope, input_data.F_envelope);
+        mesh.set_input_curve_points(
+            input_data.V_envelope,
+            input_data.F_envelope,
+            input_data.F_envelope_labels);
     } else if (reference) {
-        mesh.set_input_curve_points(held->V, held->F);
+        mesh.set_input_curve_points(held->V, held->F, held->labels);
     }
     mesh.m_input_point_vids = input_data.input_point_vids;
     mesh.m_point_names = input_data.point_names; // as in 3D
@@ -752,6 +867,7 @@ void run_2D(
             input_data.face_tag_names,
             input_data.F_orientation);
     }
+    set_overlays(mesh, input_data, json_params);
 
     auto write_unique_vtu = [&params, &mesh]() {
         static size_t vtu_counter = 0;
@@ -771,7 +887,7 @@ void run_2D(
     }
 
     // /////////apply operation
-    apply_operation(mesh, json_params);
+    apply_operation(mesh, json_params, sizing_mesh);
 
     mesh.consolidate_mesh();
     // As in 3D: a tag operation hands on an envelope around its result.
@@ -779,19 +895,10 @@ void run_2D(
     double time = timer.getElapsedTime();
     logger().info("total optimization time {}s", time);
 
-    // write_msh emits m_posf unconditionally -- for an un-rounded vertex that double is not
-    // the vertex's real position, so the written mesh can contain inverted faces. Report it
-    // rather than letting it pass silently. Same check run_3D makes.
-    bool all_rounded = true;
-    for (const auto& v : mesh.get_vertices()) {
-        if (!mesh.m_vertex_attribute[v.vid(mesh)].m_is_rounded) {
-            all_rounded = false;
-            break;
-        }
-    }
-    if (!all_rounded) {
-        logger().error("Not all vertices rounded!");
-    }
+    // As in 3D: un-rounded vertices are logged as an error, thrown with throw_on_fail (below,
+    // after the report); the memory route returns their exact positions (V_rational).
+    const size_t unrounded = mesh.count_unrounded();
+    const bool all_rounded = unrounded == 0;
 
     /////////output
     auto [max_energy, avg_energy] = mesh.get_max_avg_energy();
@@ -803,20 +910,28 @@ void run_2D(
         report["max_energy"] = max_energy;
         report["avg_energy"] = avg_energy;
         report["eps"] = params.eps;
+        report["sizing_mesh"] = sizing_mesh != nullptr;
         report["threads"] = params.NUM_THREADS;
         report["time"] = time;
         report["all_rounded"] = all_rounded;
+        report["#unrounded"] = unrounded;
         component_io.result.second = report;
         if (!component_io.memory()) {
             std::ofstream fout(report_file);
             fout << std::setw(4) << report;
         }
     }
+    check_unrounded_output(
+        "simwild",
+        unrounded,
+        component_io.memory(),
+        json_params["throw_on_fail"]);
 
     // One result for both routes: returned from memory calls, written as the .msh otherwise.
     {
         MeshMap raw;
         mesh.write_vtu("mesh", &raw);
+        io::collect_exact_positions(mesh, raw.at("mesh.vtu"));
         io::compact_slot_outputs(mesh, raw);
         component_io.result.first = io::named_outputs(std::move(raw));
         io::collect_tags(
@@ -824,7 +939,8 @@ void run_2D(
             component_io.result.first,
             CellType::Triangle,
             mesh.get_faces(),
-            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; });
+            [&](const auto& t) -> const auto& { return mesh.m_face_attribute[t.fid(mesh)].tags; },
+            mesh.m_overlay_tag_ids);
         // The curve inputs' edges, tagged by name, as the edge block of the mesh.
         io::collect_input_set_tags<CellType::Edge>(
             mesh,
@@ -858,6 +974,18 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     component_io.prepare(json_params, "simwild");
     const auto envelope_selector = json_params.value("envelope", nlohmann::json());
     if (component_io.memory()) json_params.erase("envelope");
+    // `sizing_mesh` names a mesh of the call on the memory route too (read below), as triwild's.
+    if (json_params.contains("sizing_mesh") && json_params["sizing_mesh"].is_null()) {
+        json_params.erase("sizing_mesh"); // null, as Python's None: none
+    }
+    const std::string sizing_selector = json_params.value("sizing_mesh", std::string());
+    if (component_io.memory()) json_params.erase("sizing_mesh");
+    // limit_collapse_length has no fixed default (spec: "skip"): unless set, it is on with a sizing
+    // mesh, whose field is then a bound -- without the limit a collapse leaves edges past it that
+    // nothing splits again (docs/tutorials/workflows/sizing-mesh.md) -- and off without.
+    if (!json_params.contains("limit_collapse_length")) {
+        json_params["limit_collapse_length"] = !sizing_selector.empty();
+    }
     using wmtk::utils::resolve_path;
 
     const std::filesystem::path root = utils::verify_and_setup_logger(
@@ -900,6 +1028,31 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         input_paths,
         json_params,
         component_io.memory() ? &component_io : nullptr);
+    // Exact positions are read on a tagged mesh alone (read_mesh_data()), the only mesh simwild,
+    // topological_offset and manifold_extraction return them on (io::takes_exact_positions()):
+    // a surface, curve or point input is read for its V, and so is an envelope, which none of
+    // them writes them on. Refused before anything is read, rather than dropped.
+    if (component_io.memory()) {
+        if (dimension != 0) {
+            for (const std::string& path : input_paths) {
+                const auto kind = component_io.input_kind(path);
+                io::refuse_exact_positions(
+                    component_io.mesh(path),
+                    fmt::format(
+                        "simwild's {} input '{}'",
+                        kind == io::ComponentIO::InputKind::surface ? "surface"
+                        : kind == io::ComponentIO::InputKind::curve ? "curve"
+                                                                    : "point",
+                        path));
+            }
+        }
+        if (envelope_selector.is_string() && !envelope_selector.get<std::string>().empty()) {
+            const std::string name = envelope_selector.get<std::string>();
+            io::refuse_exact_positions(
+                component_io.mesh(name),
+                "simwild's envelope '" + name + "'");
+        }
+    }
     // The `envelope` input: a mesh of the call on the memory route, a mesh file on the file
     // route (relative to input_dir), read by the shared reader. Surface and curve inputs build
     // their envelope from the input itself.
@@ -927,6 +1080,43 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                                : !envelope_selector.is_null() && !tag_operation
                                    ? &component_io.mesh(envelope_selector)
                                    : nullptr;
+    // The `sizing_mesh` input, as `envelope`: a mesh of the call on the memory route, a mesh file
+    // on the file route (relative to input_dir). Only remeshing optimizes, so a tag operation does
+    // not read it either. A tet mesh in 3D, a triangle mesh in 2D: it is built once the dimension
+    // is known, before the insertion of surfaces or curves, after the reading of a tagged mesh
+    // (whose content gives it), so that a bad one fails before any work.
+    if (tag_operation && !sizing_selector.empty()) {
+        logger().info(
+            "operation {}: the `sizing_mesh` given is not read; only remeshing optimizes",
+            json_params["operation"].get<std::string>());
+    }
+    std::optional<MeshData> sizing_file;
+    const MeshData* sizing_data = nullptr;
+    if (!sizing_selector.empty() && !tag_operation) {
+        if (component_io.memory()) {
+            sizing_data = &component_io.mesh(sizing_selector);
+            // Taken, unlike an envelope: a sizing mesh may be an earlier result with a
+            // target_length field added, exact positions and all. A target length is approximate,
+            // so its rounding serves.
+            if (!sizing_data->V_exact.empty()) {
+                logger().warn(
+                    "sizing_mesh '{}': its exact vertex positions (V_rational, {} vertices) "
+                    "are not read; the target length is interpolated on V, their rounding",
+                    sizing_selector,
+                    sizing_data->V_exact.rows.size());
+            }
+        } else {
+            sizing_file = io::read_mesh(resolve_path(root, sizing_selector));
+            sizing_data = &*sizing_file;
+        }
+    }
+    std::shared_ptr<const SizingMesh> sizing_mesh;
+    const auto build_sizing_mesh = [&](const int dim) {
+        if (!sizing_data || sizing_mesh) return;
+        sizing_mesh = std::make_shared<SizingMesh>(
+            *sizing_data,
+            dim == 3 ? SizingMesh::Kind::Volume : SizingMesh::Kind::Planar);
+    };
     // A curve history starts at the curve inputs as read, which only a 3D surface run has: the
     // other routes refuse it rather than record nothing.
     const auto no_curve_history = [&](const char* route) {
@@ -940,6 +1130,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     // A tagged mesh is the run's one input, as on tetwild's and triwild's tagged routes: the route
     // reads input[0] only, and until 2026-11 dropped any other input without a word.
     const auto only_input = [&](const char* route) {
+        if (!std::string(json_params["face_labels"]).empty()) {
+            log_and_throw_error(
+                "face_labels splits a surface input by its triangles' labels; {} is already "
+                "tagged",
+                route);
+        }
         if (input_paths.size() > 1) {
             log_and_throw_error(
                 "{} is simwild's only input: got {} inputs, and the route reads the first alone. "
@@ -961,6 +1157,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         no_curve_history("a .msh input");
         input_data = read_image_msh(input_paths[0], envelope);
     } else if (dimension == 2) {
+        build_sizing_mesh(2);
         const InputLists lists = split_inputs(component_io, input_paths, json_params, 2);
         // Read by the code the 3D route reads them with; only their x and y are used.
         const utils::FeatureInputs features = utils::read_feature_inputs(
@@ -979,6 +1176,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         input_data.input_point_labels = features.point_input;
         input_data.point_names = features.point_names;
     } else {
+        build_sizing_mesh(3);
         const InputLists lists = split_inputs(component_io, input_paths, json_params, 3);
         // Read by the code tetwild reads them with, and recorded from the inputs as tetwild
         // records them: inserted as read, welded by exact position, so the history goes from the
@@ -1008,10 +1206,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         }
     }
 
-    if (input_data.T_input.cols() == 4) {
-        run_3D(json_params, input_data, component_io);
+    const bool volume = input_data.T_input.cols() == 4;
+    build_sizing_mesh(volume ? 3 : 2); // a tagged mesh's
+    if (volume) {
+        run_3D(json_params, input_data, component_io, sizing_mesh);
     } else {
-        run_2D(json_params, input_data, component_io);
+        run_2D(json_params, input_data, component_io, sizing_mesh);
     }
     double time = timer.getElapsedTime();
     logger().info("total runtime {}s", time);

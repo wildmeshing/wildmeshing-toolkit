@@ -19,9 +19,13 @@ def test_expression_grammar_matches_cpp_cases():
     assert _ev(e, {"A", "B"}) and not _ev(e, {"A", "C"}) and _ev(e, {"A", "B", "C"})
     e = "A & B & C"
     assert not _ev(e, {"A", "B"}) and _ev(e, {"A", "B", "C"})
-    assert _ev("_", set()) and not _ev("_", {"A"})
-    e = "!(_ | C)"
-    assert _ev(e, {"A"}) and not _ev(e, {"C"}) and not _ev(e, set())
+    # The background is the label ambient here, a tag like any other: the polyfem readers see the
+    # column the components write (io::collect_tags). '_', the empty set, is refused.
+    assert _ev("ambient", {"ambient"}) and not _ev("ambient", {"A"})
+    e = "!(ambient | C)"
+    assert _ev(e, {"A"}) and not _ev(e, {"C"}) and not _ev(e, {"ambient"})
+    with pytest.raises(ValueError):
+        parse_expression("_")
     e = "A | B & C"          # precedence: A | (B & C)
     assert _ev(e, {"A"}) and not _ev(e, {"B"}) and _ev(e, {"B", "C"})
 
@@ -103,10 +107,12 @@ def test_minimum_separation_spec():
 
 def test_laplacian_smoothing_spec():
     R = spec.load_spec("laplacian_smoothing")
-    p = spec.validate(R, {"input": "m.msh",
-                          "interfaces": ["tag_2",
-                                         {"region": "tag_0", "filter": "tag_1"}]})
+    p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1"})
     assert p["smooth_positions"] is True
-    with pytest.raises(ValueError):   # id not allowed on smoothing interfaces
-        spec.validate(R, {"input": "m.msh",
-                          "interfaces": [{"region": "tag_0", "id": 1}]})
+    assert spec.validate(R, {"input": "m.msh"})["selection"] == ""  # empty: every interface
+    assert p["smooth_dimension"] == "codimension_1"
+    assert p["free_selection"] == ""  # frees nothing
+    assert p["use_fitting"] is True and p["weight_fitting"] == 1.0  # fitting on, weight 1
+    assert p["throw_on_nonconvergence"] is False
+    with pytest.raises(ValueError):   # interfaces gave way to selection
+        spec.validate(R, {"input": "m.msh", "interfaces": ["tag_0"]})

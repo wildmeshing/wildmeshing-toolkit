@@ -521,7 +521,7 @@ TEST_CASE("manifold_extraction_carries_tagged_faces_curves_points_3d", "[manifol
     const nlohmann::json j = {
         {"input", "m"},
         {"tag_selection", "a | b"},
-        {"fill_tags", nlohmann::json::array()}};
+        {"fill_tags", nlohmann::json::array({"ambient"})}};
     ComponentResult res;
     REQUIRE_NOTHROW(
         res = components::manifold_extraction::manifold_extraction(j, {{"m", touching_cubes()}}));
@@ -551,7 +551,7 @@ TEST_CASE("manifold_extraction_carries_tagged_edges_points_2d", "[manifold_extra
     const nlohmann::json j = {
         {"input", "m"},
         {"tag_selection", "a | b"},
-        {"fill_tags", nlohmann::json::array()}};
+        {"fill_tags", nlohmann::json::array({"ambient"})}};
     ComponentResult res;
     REQUIRE_NOTHROW(
         res = components::manifold_extraction::manifold_extraction(j, {{"m", touching_squares()}}));

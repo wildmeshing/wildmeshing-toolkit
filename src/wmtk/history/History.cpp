@@ -4,6 +4,7 @@
 #include "VolumeHistory.hpp"
 
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/dd.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -17,12 +18,15 @@ namespace {
 using detail::Reader;
 using detail::Writer;
 
-// Layout (version 7, the first released; the earlier ones were development formats). Every
-// count and id is an unsigned LEB128 varint; a position is three little-endian f64. N is the
-// number of corners of a face: 3 for a surface, 2 for a curve network.
+// Layout (version 8; version 7, the first released, is read too). Every count and id is an
+// unsigned LEB128 varint; a position is three little-endian f64. N is the number of corners of a
+// face: 3 for a surface, 2 for a curve network. A position may have a low part, three more f64:
+// the position is then the double-double sum of the two (wmtk::dd), the exact position of a
+// vertex the application had not rounded yet, to 106 bits. Version 7 has no low parts.
 //
 //   "WMTKHIST" u32 version, u8 N
-//   n_vertices, then per vertex: u8 alive, and its position if alive
+//   n_vertices, then per vertex: u8 alive (version 8: 3 for alive with a low part), and its
+//   position if alive, then its low part if 3
 //   n_faces, then per face: u8 alive, and its N vertex ids if alive
 //   n_features, then per feature its N - 1 vertex ids
 //   n_edits, then per edit: u8 kind, the ids the kind implies --
@@ -36,14 +40,19 @@ using detail::Writer;
 //                      slot the same (m = 0: by rank)
 //       embed:         n_faces, then per face: its N corners, n_sources, the sources; then
 //                      n_features and their vertices
-//   -- then n_moves and per move: (vid << 1 | midpoint), and the position unless `midpoint`
-//   says it is exactly the midpoint of the edit's edge (v0,v1) / (removed,kept), as the
-//   vertices were before the edit. Saving and loading both replay the history to know it.
+//   -- then n_moves and per move: (vid << 2 | low << 1 | midpoint) (version 7: vid << 1 |
+//   midpoint, no low parts), and the position unless `midpoint` says it is exactly the midpoint
+//   of the edit's edge (v0,v1) / (removed,kept), as the vertices were before the edit; then its
+//   low part if `low` and not `midpoint`. With `midpoint`, `low` says whether the position is the
+//   double-double midpoint (low part included) or its high part alone (low part zero), the
+//   midpoint a double mesh computes. Saving and loading both replay the history to know it.
 //   metadata length, metadata bytes
 //   n_output_vertex_ids, then each plus one (0: none)
 //   n_input_vertex_ids, then each plus one (0: none)
 constexpr char kMagic[8] = {'W', 'M', 'T', 'K', 'H', 'I', 'S', 'T'};
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
+/// The oldest version read: 7, without low parts.
+constexpr uint32_t kOldestVersion = 7;
 
 /// What the messages call a history of N corners a face.
 template <int N>
@@ -53,8 +62,9 @@ const char* kind_name()
 }
 
 /// The magic and the version, then the number of corners of a face, which it returns: refuses
-/// anything but a history of this version, of a surface or of a curve network.
-int read_header(Reader& r)
+/// anything but a history of a version read here, of a surface or of a curve network. The
+/// version goes to `version`.
+int read_header(Reader& r, uint32_t* version_out = nullptr)
 {
     char magic[sizeof(kMagic)];
     r.bytes(magic, sizeof(magic));
@@ -62,14 +72,16 @@ int read_header(Reader& r)
         log_and_throw_error("history: {} is not a history", r.name());
     }
     const uint32_t version = r.get<uint32_t>();
-    if (version != kVersion) {
+    if (version < kOldestVersion || version > kVersion) {
         log_and_throw_error(
-            "history: {} has version {}; this build reads version {} only, so the history has "
-            "to be recorded again",
+            "history: {} has version {}; this build reads versions {} to {} only, so the history "
+            "has to be recorded again",
             r.name(),
             version,
+            kOldestVersion,
             kVersion);
     }
+    if (version_out) *version_out = version;
     const int n = r.get<uint8_t>();
     if (n != 2 && n != 3) {
         log_and_throw_error(
@@ -214,12 +226,24 @@ bool embedded_vertices_placed(const Edit& e)
 }
 
 /// The position a move of this edit is predicted to have: the midpoint of the edit's edge, as
-/// the replay holds it before the edit. None for the other kinds.
+/// the replay holds it before the edit, in double-double (high part, low part). None for the
+/// other kinds.
 template <int N>
-std::optional<Eigen::Vector3d> predicted(const Edit& e, const BasicReplay<N>& r)
+std::optional<std::pair<Eigen::Vector3d, Eigen::Vector3d>> predicted(
+    const Edit& e,
+    const BasicReplay<N>& r)
 {
     if (e.kind != EditKind::split_edge && e.kind != EditKind::collapse_edge) return std::nullopt;
-    return ((r.vertices()[e.v[0]] + r.vertices()[e.v[1]]) / 2.0).eval();
+    const uint64_t a = e.v[0], b = e.v[1];
+    std::pair<Eigen::Vector3d, Eigen::Vector3d> m;
+    for (int k = 0; k < 3; ++k) {
+        const dd x = dd::sum(r.vertices()[a][k], r.vertices_lo()[a][k]);
+        const dd y = dd::sum(r.vertices()[b][k], r.vertices_lo()[b][k]);
+        const dd mid = ldexp(x + y, -1);
+        m.first[k] = mid.hi;
+        m.second[k] = mid.lo;
+    }
+    return m;
 }
 
 } // namespace
@@ -246,8 +270,11 @@ void BasicRecorder<N>::append(Edit&& e)
             m_known.resize(m.vid + 1, Eigen::Vector3d::Zero());
             m_known_valid.resize(m.vid + 1, 0);
         }
-        const bool unchanged = m.vid != fresh && m_known_valid[m.vid] && m_known[m.vid] == m.pos;
+        if (m.vid >= m_known_lo.size()) m_known_lo.resize(m.vid + 1, Eigen::Vector3d::Zero());
+        const bool unchanged = m.vid != fresh && m_known_valid[m.vid] && m_known[m.vid] == m.pos &&
+                               m_known_lo[m.vid] == m.lo;
         m_known[m.vid] = m.pos;
+        m_known_lo[m.vid] = m.lo;
         m_known_valid[m.vid] = 1;
         if (!unchanged) *out++ = m;
     }
@@ -261,6 +288,7 @@ void BasicRecorder<N>::rebase(std::vector<Eigen::Vector3d> positions)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_known = std::move(positions);
+    m_known_lo.assign(m_known.size(), Eigen::Vector3d::Zero());
     m_known_valid.assign(m_known.size(), 1);
 }
 
@@ -313,7 +341,10 @@ void append_embedded(
     for (uint64_t v = 0; v < next.vertices.size(); ++v) {
         if (!next.vertex_alive[v])
             log_and_throw_error("append_embedded: vertex {} is not alive", v);
-        e.moves.push_back({v, next.vertices[v]});
+        e.moves.push_back(
+            {v,
+             next.vertices[v],
+             v < next.vertices_lo.size() ? next.vertices_lo[v] : Eigen::Vector3d::Zero()});
     }
     h.edits.push_back(std::move(e));
     h.edits.insert(h.edits.end(), next.edits.begin(), next.edits.end());
@@ -348,8 +379,10 @@ std::vector<uint8_t> History<N>::to_bytes() const
 
     w.varint(vertices.size());
     for (size_t i = 0; i < vertices.size(); ++i) {
-        w.put(vertex_alive[i]);
+        const bool low = vertex_alive[i] && i < vertices_lo.size() && !vertices_lo[i].isZero(0);
+        w.put(uint8_t(vertex_alive[i] ? (low ? 3 : 1) : 0));
         if (vertex_alive[i]) w.position(vertices[i]);
+        if (low) w.position(vertices_lo[i]);
     }
     w.varint(faces.size());
     for (size_t i = 0; i < faces.size(); ++i) {
@@ -408,9 +441,17 @@ std::vector<uint8_t> History<N>::to_bytes() const
         const auto mid = predicted(e, r);
         w.varint(e.moves.size());
         for (const VertexMove& m : e.moves) {
-            const bool at_mid = mid && m.pos == *mid;
-            w.varint(m.vid << 1 | uint64_t(at_mid));
-            if (!at_mid) w.position(m.pos);
+            // Exact comparisons: `lo` is zero or a real low part, never a rounding residue.
+            const bool zero_lo = m.lo == Eigen::Vector3d::Zero();
+            const bool at_dd_mid = mid && m.pos == mid->first && m.lo == mid->second;
+            const bool at_hi_mid = mid && m.pos == mid->first && zero_lo;
+            if (at_dd_mid || at_hi_mid) {
+                w.varint(m.vid << 2 | uint64_t(at_dd_mid && !zero_lo) << 1 | 1);
+            } else {
+                w.varint(m.vid << 2 | uint64_t(!zero_lo) << 1);
+                w.position(m.pos);
+                if (!zero_lo) w.position(m.lo);
+            }
         }
         r.apply(e);
     }
@@ -465,7 +506,9 @@ History<N> parse(const std::vector<uint8_t>& bytes, const std::string& name)
 {
     refuse_volume(bytes, name);
     Reader r(bytes, name);
-    const int corners = read_header(r);
+    uint32_t version = 0;
+    const int corners = read_header(r, &version);
+    const bool lows = version >= 8;
     if (corners != N) {
         log_and_throw_error(
             "history: {} holds faces of {} corners, {}, not {}'s {}",
@@ -480,10 +523,19 @@ History<N> parse(const std::vector<uint8_t>& bytes, const std::string& name)
     const uint64_t nv = r.count();
     h.vertices.assign(nv, Eigen::Vector3d::Zero());
     h.vertex_alive.resize(nv);
+    bool any_low = false;
+    std::vector<Eigen::Vector3d> vertices_lo(nv, Eigen::Vector3d::Zero());
     for (uint64_t i = 0; i < nv; ++i) {
-        h.vertex_alive[i] = r.get<uint8_t>();
-        if (h.vertex_alive[i]) h.vertices[i] = r.position();
+        const uint8_t a = r.get<uint8_t>();
+        if (a > (lows ? 3 : 1) || a == 2) r.corrupt();
+        h.vertex_alive[i] = a != 0;
+        if (a) h.vertices[i] = r.position();
+        if (a == 3) {
+            vertices_lo[i] = r.position();
+            any_low = true;
+        }
     }
+    if (any_low) h.vertices_lo = std::move(vertices_lo);
     const uint64_t nf = r.count();
     h.faces.assign(nf, typename History<N>::Face{});
     h.face_alive.resize(nf);
@@ -553,13 +605,16 @@ History<N> parse(const std::vector<uint8_t>& bytes, const std::string& name)
         const uint64_t move_limit = replay.vertices().size() + e.v.size() + r.remaining();
         for (VertexMove& m : e.moves) {
             const uint64_t tagged = r.varint();
-            m.vid = tagged >> 1;
+            const bool at_mid = tagged & 1, low = lows && (tagged & 2);
+            m.vid = tagged >> (lows ? 2 : 1);
             if (m.vid >= move_limit) r.corrupt();
-            if (tagged & 1) {
+            if (at_mid) {
                 if (!mid) r.corrupt();
-                m.pos = *mid;
+                m.pos = mid->first;
+                if (low) m.lo = mid->second;
             } else {
                 m.pos = r.position();
+                if (low) m.lo = r.position();
             }
         }
         if (e.kind == EditKind::embed && !embedded_vertices_placed<N>(e)) r.corrupt();

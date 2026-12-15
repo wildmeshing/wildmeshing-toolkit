@@ -43,6 +43,10 @@ struct InputPoint
     /// Histories from a tet mesh: its vertices at the corners of the tracked face holding the
     /// point. Last, so that {face, bary} still names a point on input files.
     std::array<uint64_t, 3> vertices = {{kNoId, kNoId, kNoId}};
+    /// A further term of bary (SurfacePoint::lo), in the order of bary: given, for a point named
+    /// by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the
+    /// doubles of bary to tell which point of the other mesh this one stands for.
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
 
 /**
@@ -61,6 +65,10 @@ struct OutputPoint
     /// Tet outputs: the output's vertices at the corners of the tracked face holding the point.
     std::array<uint64_t, 3> vertices = {{kNoId, kNoId, kNoId}};
     Eigen::Vector3d bary = Eigen::Vector3d::Constant(1. / 3);
+    /// A further term of bary (SurfacePoint::lo), in the order of bary: given, for a point named
+    /// by a face or by vertices and known more precisely than doubles hold; returned, where the map is too ill-conditioned for the
+    /// doubles of bary to tell which point of the other mesh this one stands for.
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
 };
 
 /**
@@ -119,13 +127,15 @@ private:
         std::map<uint64_t, uint64_t> history_vertex;
     };
     /// A point named by vertices, as a point of `faces`: the live face with those corners, the
-    /// coordinates in its corner order. No face if none has them.
+    /// coordinates and their low parts (SurfacePoint::lo) in its corner order. No face if none
+    /// has them.
     static SurfacePoint by_vertices(
         const Naming& naming,
         const std::vector<std::array<uint64_t, 3>>& faces,
         const std::map<std::array<uint64_t, 3>, uint64_t>& face_of,
         const std::array<uint64_t, 3>& vertices,
-        const Eigen::Vector3d& bary);
+        const Eigen::Vector3d& bary,
+        const Eigen::Vector3d& lo);
     /// The live faces by their sorted corners.
     static std::map<std::array<uint64_t, 3>, uint64_t> faces_by_corners(
         const std::vector<std::array<uint64_t, 3>>& faces,
@@ -152,6 +162,8 @@ struct InputCurvePoint
 {
     uint64_t segment = kNoId;
     Eigen::Vector2d bary = Eigen::Vector2d::Constant(0.5);
+    /// The low part of bary (CurvePoint::lo): the coordinate is bary + lo in double-double.
+    Eigen::Vector2d lo = Eigen::Vector2d::Zero();
 };
 
 /**
@@ -169,6 +181,8 @@ struct OutputCurvePoint
     /// Mesh outputs: the output's vertices at the ends of the tracked edge holding it.
     std::array<uint64_t, 2> vertices = {{kNoId, kNoId}};
     Eigen::Vector2d bary = Eigen::Vector2d::Constant(0.5);
+    /// The low part of bary (CurvePoint::lo): the coordinate is bary + lo in double-double.
+    Eigen::Vector2d lo = Eigen::Vector2d::Zero();
 };
 
 /// A feature point of an application's input -- an end or a junction of its curves, or a point of
@@ -245,6 +259,15 @@ struct TetPoint
 {
     uint64_t tet = kNoId;
     Eigen::Vector4d bary = Eigen::Vector4d::Constant(0.25);
+    /// The low part of bary: the coordinate is bary + lo in double-double. A point given with a
+    /// low part and no `tail` starts from bary + lo; a mapped point with terms gets the first as
+    /// its low part.
+    Eigen::Vector4d lo = Eigen::Vector4d::Zero();
+    /// Further terms of the coordinates, past the doubles of `bary` (as SurfacePoint::lo, and
+    /// VolumePoint::tail for positions): coordinate k is bary[k] + sum of tail[i][k], exactly.
+    /// Empty for most points; a mapped point gets as many as its VolumePoint did (where doubles
+    /// cannot say which point it came from), and a point given with terms starts from that point.
+    std::vector<Eigen::Vector4d> tail;
 };
 
 /**
@@ -306,9 +329,27 @@ public:
     std::vector<VolumePoint> map_positions(
         const std::vector<Eigen::Vector3d>& positions,
         bool forward,
-        const std::vector<uint32_t>& regions = {}) const;
+        const std::vector<uint32_t>& regions = {},
+        const std::vector<Eigen::Vector3d>& positions_lo = {}) const;
 
     const VolumeMap& map() const { return *m_map; }
+    /// Surfaces through the volume, exactly (VolumeMap::surfaces_to_output / surfaces_to_input).
+    VolumeSurfaceMesh surfaces_to_output(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false,
+        const int num_threads = 0) const
+    {
+        return m_map->surfaces_to_output(s, stats, strict, num_threads);
+    }
+    VolumeSurfaceMesh surfaces_to_input(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false,
+        const int num_threads = 0) const
+    {
+        return m_map->surfaces_to_input(s, stats, strict, num_threads);
+    }
     /// The meshes; they throw without them.
     const TetMeshData& input_mesh() const;
     const TetMeshData& output_mesh() const;

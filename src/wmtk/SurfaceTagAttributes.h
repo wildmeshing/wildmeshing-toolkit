@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "LabelIds.hpp"
+
 namespace wmtk {
 
 /**
@@ -18,10 +20,6 @@ namespace wmtk {
  * `m_is_bbox_fs` is the bbox side the simplex lies on, or -1 for none: 0/1 = x min/max,
  * 2/3 = y min/max, 4/5 = z min/max. Tagging it is what keeps the bounding box from collapsing.
  */
-/// An input set (SurfaceTagAttributes::input_set()): bit i for input i. Its width is the input
-/// limit (SurfaceTagAttributes::max_inputs) and the face record's size: change it here only.
-using InputSet = uint64_t;
-
 /// A simplex's orientation input by input, as insertion and the tagged-mesh readers hand it to a
 /// mesh in a build with WMTK_PER_INPUT_ORIENTATION: (input, count) pairs, inputs ascending, a
 /// count against the vertex order the producer names (SurfaceTagAttributes::m_orientation says
@@ -48,7 +46,9 @@ public:
     // Bitfields cannot take default member initializers before C++20.
     SurfaceTagAttributes()
         : m_surface_class(0)
-#ifndef WMTK_PER_INPUT_ORIENTATION
+#ifdef WMTK_PER_INPUT_ORIENTATION
+        , m_tie(0)
+#else
         , m_orientation(0)
 #endif
     {}
@@ -116,6 +116,8 @@ public:
      */
 #ifdef WMTK_PER_INPUT_ORIENTATION
     static constexpr bool per_input_orientation = true;
+    /// The tie-break (see direction()): -1 reversed, 0 not. In the class's byte.
+    int8_t m_tie : 2;
     /**
      * @brief Per input i, its own orientation count on this simplex (as m_orientation's, of
      * input i's sheets alone), 4-bit two's complement: input i in the low nibble of byte i / 2
@@ -129,17 +131,20 @@ public:
      * 32 bytes more per record, 43 instead of 11: on Thingi10K 46024 (tetwild, one input,
      * serial, two iterations), peak RSS 868 MB with the option off and 887 MB with it on (+2.2%).
      */
-    uint8_t m_input_orientation[sizeof(InputSet) * 4] = {};
+    LabelCounts m_input_orientation;
 #else
     static constexpr bool per_input_orientation = false;
+    /// The count, -15 to 15, or kReversedTie: a count of 0 whose tie-break is reversed (see
+    /// direction()). The 5 bits hold -16, which no count reaches, so the tie-break takes no room.
     int8_t m_orientation : 5;
+    static constexpr int kReversedTie = -16;
 #endif
     static constexpr int max_orientation = per_input_orientation ? 7 : 15;
     static constexpr int min_orientation = per_input_orientation ? -8 : -15;
 
     /**
-     * @brief The INPUT SET: which inputs this simplex covers, bit i for input i. At most
-     * max_inputs, the width of InputSet.
+     * @brief The LABELS: which inputs this simplex covers, by id (LabelIds). Until 2026-11 a
+     * 64-bit mask (InputSet), which refused more than 64 labels.
      *
      * The invariant it carries: a tracked simplex stays within eps of EVERY input in its set --
      * not merely of the union of all inputs, which is what one envelope around everything
@@ -150,26 +155,15 @@ public:
      * vertex 2.50 eps outside the solid. One bit per simplex usually; several where inputs
      * coincide, and then the simplex is held by all of them.
      *
-     * Set at insertion from the arrangement's provenance (tetwild, triwild); 0 on a mesh whose
+     * Set at insertion from the arrangement's provenance (tetwild, triwild); none on a mesh whose
      * application never set it, which then answers containment without it. The operations carry
      * it like every other field here: a split's halves copy it, merge() -- the faces a collapse
      * makes one -- takes the union, and a surface flip gives both new simplices the union of the
-     * two it replaces. Bytes rather than one uint64_t so the struct keeps alignment 1: eleven
-     * bytes, not sixteen.
+     * two it replaces. Up to four ids inline; more spill to the heap (LabelIds).
      */
-    InputSet input_set() const
-    {
-        InputSet s = 0;
-        for (size_t i = 0; i < sizeof(InputSet); ++i) s |= InputSet(m_input_set[i]) << (8 * i);
-        return s;
-    }
-    void set_input_set(InputSet s)
-    {
-        for (size_t i = 0; i < sizeof(InputSet); ++i) m_input_set[i] = uint8_t(s >> (8 * i));
-    }
-    /// One input per bit of InputSet: the width is set there, and only there.
-    static constexpr int max_inputs = int(8 * sizeof(InputSet));
-    uint8_t m_input_set[sizeof(InputSet)] = {};
+    const LabelIds& labels() const { return m_labels; }
+    LabelIds& labels_mut() { return m_labels; }
+    LabelIds m_labels;
 
     /// +1 if `v` is an even permutation of its ascending sort, -1 if odd. N is 2 or 3.
     template <size_t N>
@@ -188,10 +182,49 @@ public:
     {
 #ifdef WMTK_PER_INPUT_ORIENTATION
         int o = 0;
-        for (int i = 0; i < max_inputs; ++i) o += input_orientation(i);
+        for (const auto& c : m_input_orientation) o += c.count;
         return o;
 #else
-        return m_orientation;
+        return m_orientation == kReversedTie ? 0 : int(m_orientation);
+#endif
+    }
+
+    /**
+     * @brief The direction of the simplex against the ascending vertex order, +1 or -1: the sign
+     * of the count, and where the count is 0 the tie-break.
+     *
+     * A count of 0 says nothing of a direction: coincident sheets facing opposite ways cancel
+     * there, or none was counted. Ascending order, the tie-break's default, then flips from one
+     * face of a sheet to the next, and again whenever an operation renames a corner. tetwild
+     * sets it once, after the insertion, to face as the faces around do
+     * (TetOptimizerMesh::orient_tied_faces()), and the operations carry it as they carry the
+     * count (set_orientation_from(), add_orientation_from()). It is no part of the count: winding
+     * numbers and oriented_tracked_faces() never see it. Until 2026-12 there was none, and the
+     * tracked surface's corner order -- the surface history's, the fold checks' -- flipped face to
+     * face where coincident inputs faced opposite ways.
+     */
+    int direction() const
+    {
+        const int o = orientation();
+        return o > 0 ? 1 : (o < 0 ? -1 : tie());
+    }
+
+    /// direction(), measured against the simplex ordered as `v`.
+    template <size_t N>
+    int direction_along(const std::array<size_t, N>& v) const
+    {
+        return direction() * ascending_parity(v);
+    }
+
+    /// Set the tie-break, against the ascending vertex order: reversed if `s` < 0. Kept where
+    /// the count is not 0, with WMTK_PER_INPUT_ORIENTATION; without, the count's own sign is the
+    /// direction there and nothing is kept.
+    void set_tie(int s)
+    {
+#ifdef WMTK_PER_INPUT_ORIENTATION
+        m_tie = int8_t(s < 0 ? -1 : 0);
+#else
+        if (orientation() == 0) m_orientation = int8_t(s < 0 ? kReversedTie : 0);
 #endif
     }
 
@@ -200,11 +233,9 @@ public:
     bool oriented() const
     {
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        for (const uint8_t b : m_input_orientation)
-            if (b != 0) return true;
-        return false;
+        return !m_input_orientation.none(); // no zero counts are stored
 #else
-        return m_orientation != 0;
+        return orientation() != 0;
 #endif
     }
 
@@ -218,15 +249,14 @@ public:
     /// The orientation of the inputs in `inputs`, against the ascending vertex order: with
     /// WMTK_PER_INPUT_ORIENTATION the sum of their counts; without, the one count if the simplex
     /// is on any of them, else 0 -- theirs only where it is on no other input.
-    int orientation_of(InputSet inputs) const
+    int orientation_of(const LabelIds& inputs) const
     {
 #ifdef WMTK_PER_INPUT_ORIENTATION
         int o = 0;
-        for (int i = 0; i < max_inputs; ++i)
-            if ((inputs >> i) & 1) o += input_orientation(i);
+        for (const LabelId i : inputs) o += input_orientation(i);
         return o;
 #else
-        return (input_set() & inputs) != 0 ? int(m_orientation) : 0;
+        return m_labels.intersects(inputs) ? orientation() : 0;
 #endif
     }
 
@@ -235,20 +265,19 @@ public:
     /// other inputs' unchanged; without, the one count is `o`. How a producer that knows one
     /// direction for a row of inputs -- a tagged row without per-input counts, the insertion of
     /// a single input -- stores it.
-    void set_orientation(InputSet inputs, int o)
+    void set_orientation(const LabelIds& inputs, int o)
     {
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        for (int i = 0; i < max_inputs; ++i)
-            if ((inputs >> i) & 1) set_input_orientation(i, o);
+        for (const LabelId i : inputs) set_input_orientation(i, o);
 #else
         (void)inputs;
-        m_orientation = int8_t(std::clamp(o, min_orientation, max_orientation));
+        store_count(o, tie());
 #endif
     }
 
     /// set_orientation(), with `o` measured against the simplex ordered as `v`.
     template <size_t N>
-    void set_orientation_along(InputSet inputs, const std::array<size_t, N>& v, int o)
+    void set_orientation_along(const LabelIds& inputs, const std::array<size_t, N>& v, int o)
     {
         set_orientation(inputs, o * ascending_parity(v));
     }
@@ -267,9 +296,13 @@ public:
     {
         const int s = ascending_parity(from) * ascending_parity(to);
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        for (int i = 0; i < max_inputs; ++i) set_input_orientation(i, s * src.input_orientation(i));
+        LabelCounts out;
+        for (const auto& c : src.m_input_orientation)
+            out.insert_or_assign({c.label, clamp_count(s * c.count)});
+        m_input_orientation = std::move(out); // src may be this record
+        m_tie = int8_t(s * src.tie() < 0 ? -1 : 0);
 #else
-        m_orientation = int8_t(std::clamp(s * src.m_orientation, min_orientation, max_orientation));
+        store_count(s * src.orientation(), s * src.tie());
 #endif
     }
 
@@ -282,12 +315,16 @@ public:
         const std::array<size_t, N>& to)
     {
         const int s = ascending_parity(from) * ascending_parity(to);
+        // Where the sum is 0 -- two sheets facing opposite ways -- the face keeps the direction
+        // it had: the first one's.
+        const int had = direction();
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        for (int i = 0; i < max_inputs; ++i)
-            set_input_orientation(i, input_orientation(i) + s * src.input_orientation(i));
+        const LabelCounts add = src.m_input_orientation; // src may be this record
+        for (const auto& c : add)
+            set_input_orientation(c.label, input_orientation(c.label) + s * c.count);
+        if (orientation() == 0) set_tie(had);
 #else
-        m_orientation = int8_t(
-            std::clamp(m_orientation + s * src.m_orientation, min_orientation, max_orientation));
+        store_count(orientation() + s * src.orientation(), had);
 #endif
     }
 
@@ -301,42 +338,48 @@ public:
     {
         const int s = ascending_parity(v) * ascending_parity(w);
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        for (int i = 0; i < max_inputs; ++i)
-            if (input_orientation(i) != s * other.input_orientation(i)) return false;
+        if (m_input_orientation.count() != other.m_input_orientation.count()) return false;
+        for (const auto& c : other.m_input_orientation)
+            if (input_orientation(c.label) != s * c.count) return false;
         return true;
 #else
-        return m_orientation == s * other.m_orientation;
+        return orientation() == s * other.orientation();
 #endif
     }
 
 #ifdef WMTK_PER_INPUT_ORIENTATION
     /// Input i's count, against the ascending vertex order.
-    int input_orientation(int i) const
+    int input_orientation(LabelId i) const
     {
-        const int nibble = (m_input_orientation[i / 2] >> (4 * (i % 2))) & 0xF;
-        return nibble >= 8 ? nibble - 16 : nibble;
+        const auto* c = m_input_orientation.find(i);
+        return c ? c->count : 0;
     }
     /// Input i's count, measured against the simplex ordered as `v`.
     template <size_t N>
-    int input_orientation_along(int i, const std::array<size_t, N>& v) const
+    int input_orientation_along(LabelId i, const std::array<size_t, N>& v) const
     {
         return input_orientation(i) * ascending_parity(v);
     }
     /// Store input i's count, against the ascending vertex order, clamped.
-    void set_input_orientation(int i, int o)
+    void set_input_orientation(LabelId i, int o)
     {
-        const int shift = 4 * (i % 2);
-        const uint8_t nibble = uint8_t(std::clamp(o, min_orientation, max_orientation)) & 0xF;
-        uint8_t& byte = m_input_orientation[i / 2];
-        byte = uint8_t((byte & ~(0xF << shift)) | (nibble << shift));
+        const int8_t c = clamp_count(o);
+        if (c == 0)
+            m_input_orientation.erase(i);
+        else
+            m_input_orientation.insert_or_assign({i, c});
+    }
+    static int8_t clamp_count(int o)
+    {
+        return int8_t(std::clamp(o, min_orientation, max_orientation));
     }
     /// Store every input's count from `o`, against the ascending vertex order (times `sign`);
     /// the inputs without a pair get 0.
     void set_input_orientations(const InputOrientations& o, int sign = 1)
     {
-        std::fill(std::begin(m_input_orientation), std::end(m_input_orientation), uint8_t(0));
+        m_input_orientation.clear();
         for (const auto& [i, c] : o)
-            if (i >= 0 && i < max_inputs) set_input_orientation(i, sign * c);
+            if (i >= 0 && i <= 0xFFFF) set_input_orientation(LabelId(i), sign * c);
     }
     /// set_input_orientations(), with `o` measured against the simplex ordered as `v`.
     template <size_t N>
@@ -346,19 +389,41 @@ public:
     }
 #endif
 
+    /// The tie-break alone, +1 or -1 (see direction()).
+    int tie() const
+    {
+#ifdef WMTK_PER_INPUT_ORIENTATION
+        return m_tie < 0 ? -1 : 1;
+#else
+        return m_orientation == kReversedTie ? -1 : 1;
+#endif
+    }
+
     void reset()
     {
         m_is_surface_fs = false;
         m_is_bbox_fs = -1;
         m_surface_class = 0;
 #ifdef WMTK_PER_INPUT_ORIENTATION
-        std::fill(std::begin(m_input_orientation), std::end(m_input_orientation), uint8_t(0));
+        m_input_orientation.clear();
+        m_tie = 0;
 #else
         m_orientation = 0;
 #endif
-        set_input_set(0);
+        m_labels.clear();
     }
 
+private:
+#ifndef WMTK_PER_INPUT_ORIENTATION
+    /// Store count `o`, clamped, and where it is 0 the tie-break `tie`.
+    void store_count(int o, int tie)
+    {
+        o = std::clamp(o, min_orientation, max_orientation);
+        m_orientation = int8_t(o == 0 && tie < 0 ? kReversedTie : o);
+    }
+#endif
+
+public:
     /// Does NOT combine m_orientation -- see there; the caller converts and sums it. The input
     /// sets unite: the one simplex left covers what both covered.
     void merge(const SurfaceTagAttributes& attr)
@@ -366,15 +431,14 @@ public:
         m_is_surface_fs = m_is_surface_fs || attr.m_is_surface_fs;
         if (attr.m_is_bbox_fs >= 0) m_is_bbox_fs = attr.m_is_bbox_fs;
         if (attr.m_surface_class != 0) m_surface_class = attr.m_surface_class;
-        set_input_set(input_set() | attr.input_set());
+        m_labels.merge(attr.m_labels);
     }
 };
 
 static_assert(
-    sizeof(SurfaceTagAttributes) == 3 + sizeof(InputSet) +
-                                        (SurfaceTagAttributes::per_input_orientation
-                                             ? SurfaceTagAttributes::max_inputs / 2
-                                             : 0),
-    "keep the surface tags byte-sized");
+    sizeof(SurfaceTagAttributes) <=
+        3 + sizeof(LabelIds) + 1 +
+            (SurfaceTagAttributes::per_input_orientation ? sizeof(LabelCounts) : 0),
+    "keep the surface tags small");
 
 } // namespace wmtk

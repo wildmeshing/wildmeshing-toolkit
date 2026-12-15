@@ -6,6 +6,7 @@
 
 #include <wmtk/SurfaceTagAttributes.h>
 #include <limits>
+#include <optional>
 #include <unordered_set>
 
 #include <wmtk/utils/PartitionMesh.h>
@@ -53,12 +54,12 @@ public:
     std::vector<Vector2i> m_E_envelope;
     /// Per row of m_E_envelope: its label bits, when m_E_envelope is the input curves
     /// (InputData::F_envelope_labels); empty once m_E_envelope is rebuilt from the mesh.
-    std::vector<InputSet> m_E_envelope_labels;
+    std::vector<LabelIds> m_E_envelope_labels;
     /// Per row of m_E_envelope, when it was built from the mesh's own surface edges
     /// (init_surfaces_and_boundaries()): that edge's input set; empty otherwise. What
     /// envelope_data() labels the rows by where m_E_envelope_labels is empty. The 2D twin of
     /// SimWildMesh::m_F_envelope_face_sets.
-    std::vector<InputSet> m_E_envelope_edge_sets;
+    std::vector<LabelIds> m_E_envelope_edge_sets;
     // A reference an `envelope` input gave, held to as given, is the base's
     // (TriOptimizerMesh::m_has_reference): set by the driver before init, with m_V_envelope,
     // m_E_envelope and m_E_envelope_labels its segments of this mesh's labels, and
@@ -81,12 +82,18 @@ public:
     /// Names of the edge tags: bit i of an edge's input set is m_edge_tag_names[i].
     std::vector<std::string> m_edge_tag_names;
 
-    /// The edge-tag bits of an input set: those below the number of edge tags.
-    InputSet edge_tag_mask() const
+    /// The edge tags among `set`: the labels below the number of edge tags (the region labels
+    /// come after them).
+    LabelIds edge_tags_of(LabelIds set) const
     {
         const size_t n = m_edge_tag_names.size();
-        return n >= size_t(SurfaceTagAttributes::max_inputs) ? ~InputSet(0)
-                                                             : (InputSet(1) << n) - 1;
+        set.erase_if([&](const LabelId l) { return size_t(l) >= n; });
+        return set;
+    }
+    /// Whether `set` holds an edge tag.
+    bool has_edge_tag(const LabelIds& set) const
+    {
+        return !set.none() && size_t(set.lowest()) < m_edge_tag_names.size();
     }
 
     /**
@@ -194,6 +201,9 @@ public:
     CellTag string_set_to_cell_tag(const std::set<std::string>& str_set);
 
     void set_sizing_field(const nlohmann::json& sizing_field_json);
+    /// The sizing mesh with the regions of set_sizing_field(), which must run first: as
+    /// SimWildMesh::apply_sizing_mesh(), with triangles.
+    void apply_sizing_mesh(bool overwrite) override;
 
     void set_quality_field(const nlohmann::json& quality_field_json);
 
@@ -250,7 +260,13 @@ public:
     size_t refine_sizing_around_worst(double max_metric = 0.) override;
 
 
-    void write_vtu(const std::string& path, MeshMap* output = nullptr) const;
+    /// `cell_fields`: extra cell fields, each a name and a value per face id (missing ids write 0);
+    /// `vertex_fields` likewise per vertex id.
+    void write_vtu(
+        const std::string& path,
+        MeshMap* output = nullptr,
+        const std::vector<std::pair<std::string, std::vector<double>>>& cell_fields = {},
+        const std::vector<std::pair<std::string, std::vector<double>>>& vertex_fields = {}) const;
     void write_vtu_with_energies(const std::string& path) const;
 
 public:
@@ -299,15 +315,6 @@ public:
     std::vector<ConnectedComponent> find_holes(const std::vector<CellTag>& tag_in) const;
 
     /**
-     * @brief Compute the boundary of a tag.
-     *
-     * @param tag A set of tags that must be present in a triangle for being considered as tagged.
-     * @param V Vertices of the tag boundary.
-     * @param E Edges of the tag boundary.
-     */
-    void compute_tag_boundary(const CellTag& tag, MatrixXd& V, MatrixXi& E) const;
-
-    /**
      * @brief Keep only the largest connected component for each of the distinct tag_0 values, and
      * engulf all other components.
      *
@@ -322,51 +329,82 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
+    /// As SimWildMesh::seal_connected_components, with triangles for tets.
     void seal_connected_components(
         const std::vector<CellTag>& tag_sets,
-        const std::vector<ConnectedComponent>& components);
+        const std::vector<ConnectedComponent>& components,
+        const std::string& op,
+        const CellTag& removed = {});
 
+    /// As SimWildMesh::march_labels, with triangles for tets.
+    void march_labels(
+        const std::vector<ConnectedComponent>& domain,
+        const std::vector<std::vector<size_t>>& labels,
+        const std::vector<CellTag>& label_tags,
+        const std::function<bool(size_t, size_t)>& in_region,
+        const CellTag& removed,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+
+    /// As SimWildMesh::tight_seal_topo, with triangles for tets (holes edge-connected, sized by
+    /// area).
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());
 
     /**
-     * @brief Geometric tight seal between the regions R_i, the faces tagged with `tags[i]` and
-     * nothing else.
+     * @brief Geometric tight seal: closes the region R, the union of the colors
+     * `fill_selections` define (the faces one of them holds for), and fills the gaps found with
+     * those colors.
      *
-     * J is the closing of the union R of the R_i by the disk B of diameter `distance`, minus R:
-     * the part of E that B cannot reach. It is found in four steps.
-     *  1. The faces surely in J (the spec's v2): U^ = R and the faces whose points are all
-     *     within distance/2 of R (inside R + B); V^ = the faces of U^ whose points are all
-     *     farther than distance/2 from U^'s boundary (inside the closing); J^ = V^ minus R. Both
-     *     tests are certified by conservative subdivision (tight_seal::certify_on_cell).
-     *  2. The dilation surface S, d(x, R) = distance/2, sphere traced on the edges that cross it.
-     *  3. Conservative growth of all of J^ to the level set d(x, S) = distance/2: the faces
-     *     outside R are flooded from J^ through edges with a vertex inside (in R + B and
-     *     d(v, S) > distance/2), each flooded edge from an inside vertex to an outside one is
-     *     split where it leaves J, sphere traced from the inside end (to within trace_rel_tol x
-     *     distance/2), edges on R's boundary included, and J is the flooded faces with all
-     *     vertices inside.
-     *  4. The connected components of J (through edges) are kept by the rule of `selection`.
-     * Each component is then filled with the Voronoi diagram of its regions: edges whose
-     * endpoints have different nearest regions are split on the bisector, and each face gets
-     * the tag of its region.
+     * J is the closing of R by the disk B of diameter `distance`, minus R: the part of the rest
+     * that B cannot reach. R, S and J are the tight seal v2 note's I, D and J
+     * (https://hackmd.io/@Spenbert02/HkX3vAvaGg); the log says I and D. First R is made
+     * simplicially embedded (no face or edge outside R has all its vertices on R;
+     * wmtk/utils/SimplicialEmbedding.hpp): each face outside R whose three edges lie on R is split
+     * at its centroid, then each edge outside R joining two vertices of R at a third of it, from
+     * its lower-id end. Then J is found in three steps.
+     *  1. The dilation surface S, d(x, R) = distance/2, found on the edges that cross it (sphere
+     *     traced, then bisected to the level).
+     *     The mesh's boundary is no part of S, so where R + B reaches it, it acts as a wall.
+     *  2. The vertices' labels and the marching (tight seal v2 note, section 2), with tol =
+     *     trace_rel_tol x the mesh's bounding box diagonal (also the tolerance of both sphere
+     *     traces). A vertex within distance/2 of R, R's own included, is IN if
+     *     d(v, S) >= distance/2 + tol, else OUT; the others are OUT. The faces whose vertices are
+     *     all IN are marked, R's included. Each edge from an IN vertex to an OUT one is split at
+     *     d(x, S) = distance/2 + tol, the labels' level (sphere traced from the IN end, then
+     *     bisected), and of the faces it makes, those touching its IN end are marked and the
+     *     others not; the new vertex takes no label. R's faces may thus be split. J is the marked
+     *     faces outside R.
+     *  3. The connected components of J, through edges.
+     * The colors: fill selection k (one or more) is color k; a face outside J satisfying it has
+     * that color (a face of J is no color, whatever its tags). A component borders a color if one
+     * of its faces shares an edge with a face of that color, and is filled if it borders
+     * `min_regions` colors or more (1 or more; with 1, a component bordering a single color, a
+     * concave feature of one body, is filled too), with those it borders. The operation throws if a
+     * face of the mesh satisfies several fill selections (checked first, on the input, so that
+     * each color's distance is defined over faces no other color shares), or if a face of J has a
+     * vertex on the mesh's boundary, in any component, filled or not (R more than distance/2 from
+     * the boundary keeps J off it). Each component to fill (connected through
+     * edges, so two touching at a vertex are filled separately) is then cut along the level sets
+     * where the distances to two of its colors, linear in each of its faces, are equal, until the
+     * corners of each face share a nearest color; each face gets that color's tags,
+     * `fill_tags[k]` (as many as there are fill selections), added to its own (tight_seal_fill,
+     * through march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned
+     * about, not mended.
      *
-     * `selection` "explicit": the regions are `tags`, which may not hold ambient (the tag named
-     * "ambient"). "detected": `tags` is ignored (with a warning if it is not empty), the regions
-     * are every tag but ambient that some face has alone, and each part that borders
-     * `min_regions` of them or more (at least 2; ignored, with a warning if not 2, for "explicit")
-     * is filled with those it borders.
+     * `min_regions` more than the fill selections fills nothing, with a warning.
      *
-     * `sanity`: afterwards, throw if a face is inverted, a filled face carries other than one
-     * region's tag, or a part of the filled faces borders fewer than two regions (a concave
-     * feature of one body, filled).
+     * `sanity`: afterwards, throw if a face is inverted, a filled face holds none of the fill tag
+     * sets, or a part of the filled faces borders fewer than `min_regions` colors.
      */
     void tight_seal_geom(
-        const std::vector<int64_t>& tags,
+        const std::vector<ExprPtr>& fill_selections,
+        const std::vector<CellTag>& fill_tags,
         double distance,
-        double trace_rel_tol = 0.01,
-        const std::string& selection = "explicit",
+        double trace_rel_tol = 0.001,
         int64_t min_regions = 2,
         bool sanity = false);
 
@@ -377,10 +415,29 @@ public:
     void tag_priority(const std::vector<int64_t>& tags_order);
 
 private:
-    // When set, split_edge_after binary-searches vmid onto the zero-crossing of this function.
-    // Negative = stays on v1 side, positive = stays on v2 side.
-    // Set before split_edge(), cleared immediately after.
+    // When set, split_adjust_position moves the new vertex to this function's zero on the edge,
+    // by 20 bisection steps between the ends (which must have opposite signs); if that inverts a
+    // child, the vertex goes back to the edge's midpoint. Set before split_edge(), cleared after,
+    // by tight_seal_geom's march. The engine's m_edge_split_at (TriOptimizerMesh) takes precedence;
+    // the fill (tight_seal_fill) sets it.
     std::function<double(const Vector2d&)> m_voronoi_split_fn = nullptr;
+    // When set, and the engine's m_edge_split_at is not, split_adjust_position places every
+    // split's new vertex at this fraction of the edge from its lower-id end
+    // (place_split_vertex_at()). Set to 1/3 around tight_seal_geom's simplicial embedding of R: see
+    // step 0 there for why not the midpoint.
+    std::optional<Rational> m_edge_split_fraction;
+    // split_face_before() to split_face_after(): the face's corners, attributes and edges. Face
+    // splits are serial (only tight_seal_geom's simplicial embedding makes them).
+    struct FaceSplitCache
+    {
+        std::array<size_t, 3> v;
+        FaceAttributes face;
+        std::array<std::pair<simplex::Edge, EdgeAttributes>, 3> edges;
+        Vector2d position;
+        double sizing_scalar = 1;
+        size_t partition_id = 0;
+    };
+    FaceSplitCache m_face_split_cache;
     // The vertex the calling thread's last split made, per thread as 3D's
     // SplitTagCache::v_new: every thread of the parallel split pass writes it, and the serial
     // callers (AnnotationsTri.cpp, TightSealGeom.cpp) read their own split's. One shared size_t
@@ -397,20 +454,21 @@ private:
         const std::function<bool(size_t)>& in_set,
         SimpleBVH::BVH& bvh) const;
     /// Split edge e, keeping `faces` up to date: the children of a face in it replace it, and
-    /// each child takes its parent's flag in `filled` (resized to the new capacity). Calls
-    /// on_child(id, end_vid) for each child in `faces`, end_vid being the endpoint of e the child
-    /// keeps. Returns the new vertex, or -1 if the split was refused.
+    /// each child takes its parent's flag in `filled` (resized to the new capacity). If given,
+    /// `children_of` is set to a (parent, child) pair per face the split made. Returns the new
+    /// vertex, or -1 if the split was refused.
     size_t tight_seal_split_tracked(
         const simplex::Edge& e,
         std::unordered_set<size_t>& faces,
         std::vector<char>& filled,
-        const std::function<void(size_t, size_t)>& on_child);
+        std::vector<std::pair<size_t, size_t>>* children_of = nullptr);
     /// The dilation surface S of tight_seal_geom: the level set d(x, R) = radius, R + B's boundary,
-    /// as a BVH of segments. On each edge of a face outside R (region < 0) between a vertex with
-    /// dist_R_at < radius and one with dist_R_at >= radius, the crossing is sphere traced on dist_R
-    /// from the near end (to within tol, on R's side); the crossings of each face are joined into
-    /// its cut segment. Returns false if S is empty; n_traced: edges traced, n_failed: traces that left
-    /// their edge (the far end is taken).
+    /// as a BVH of segments. `region`: 0 on R's faces, -1 elsewhere. On each edge of a face
+    /// outside R between a vertex with dist_R_at < radius and one with dist_R_at >= radius, the
+    /// crossing is where dist_R = radius: sphere traced from the near end, each step at least tol,
+    /// then bisected (tight_seal::level_crossing). The crossings of each face are joined into its
+    /// cut segment. Returns false if S is empty; n_traced: edges traced, n_failed: those with no
+    /// crossing found (the far end is taken).
     bool tight_seal_dilation_surface_bvh(
         const std::vector<size_t>& fids,
         const std::vector<int>& region,
@@ -421,11 +479,32 @@ private:
         SimpleBVH::BVH& bvh,
         size_t& n_traced,
         size_t& n_failed) const;
+    /// How many of `fids` have a vertex on the mesh's boundary, an edge with no face beyond it.
+    size_t tight_seal_cells_on_boundary(const std::vector<size_t>& fids) const;
+    /// The fill of tight_seal_geom and seal_connected_components, in 2D: as
+    /// SimWildMesh::tight_seal_fill, with faces for tets.
+    void tight_seal_fill(
+        const std::vector<ConnectedComponent>& components,
+        const std::vector<std::vector<size_t>>& components_colors,
+        const std::vector<CellTag>& fill_tags,
+        const std::function<double(size_t, size_t)>& field,
+        std::vector<char>& filled,
+        std::vector<CellTag>& tags_before,
+        const std::string& op);
+    /// The topology check after tight_seal_fill, as SimWildMesh::tight_seal_topology_check,
+    /// with faces for tets and edges for faces (components through edges).
+    void tight_seal_topology_check(
+        const std::vector<char>& filled,
+        const std::vector<CellTag>& tags_before,
+        const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a face is inverted, a filled
-    /// face (filled[id] set) carries other than exactly one of `tags`, or a part of the filled
-    /// faces, connected through edges, borders fewer than two of them.
-    void tight_seal_geom_sanity(const std::vector<int64_t>& tags, const std::vector<char>& filled)
-        const;
+    /// face (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled faces,
+    /// connected through edges, borders fewer than `min_regions` colors (by color_of).
+    void tight_seal_geom_sanity(
+        const std::vector<CellTag>& fill_tags,
+        const std::function<int(size_t)>& color_of,
+        const std::vector<char>& filled,
+        size_t min_regions) const;
 
 protected:
     std::tuple<double, double> optimization_quality_stats() override;
@@ -437,6 +516,12 @@ protected:
     bool collapse_quality_allowed(size_t v1, size_t fid, double q, double ring_max) const override;
     bool split_adjust_position(size_t v_new, const std::vector<Tuple>& children) override;
     void split_after_vertex(size_t v_new) override { m_last_split_vertex.local() = v_new; }
+    /// A face split puts the new vertex at the face's centroid, in doubles, so every corner must
+    /// be rounded. The three children take the face's attributes, the face's edges keep theirs,
+    /// and the split is refused if a child is inverted. Only tight_seal_geom splits faces (its
+    /// simplicial embedding of R).
+    bool split_face_before(const Tuple& t) override;
+    bool split_face_after(const Tuple& t) override;
 };
 
 } // namespace wmtk::components::simwild::tri

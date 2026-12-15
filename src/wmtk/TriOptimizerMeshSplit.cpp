@@ -1,4 +1,5 @@
 #include <wmtk/TriOptimizerMesh.h>
+#include <algorithm>
 
 #include <igl/Timer.h>
 #include <atomic>
@@ -234,67 +235,81 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
     const size_t v1_id = cache.v1_id;
     const size_t v2_id = cache.v2_id;
 
-    /// check inversion & rounding
-    auto& p = m_vertex_attribute[v_id].m_posf;
-    p = (m_vertex_attribute[v1_id].m_posf + m_vertex_attribute[v2_id].m_posf) / 2;
-    m_vertex_attribute[v_id].m_is_rounded = true;
-
-    // this has to be done before the inversion check
-    m_vertex_attribute[v_id].set_pos_to_posf();
-
-    for (const Tuple& t : locs) {
-        if (is_inverted(t)) {
-            m_vertex_attribute[v_id].m_is_rounded = false;
-            break;
-        }
-    }
     if (is_force_split_edge(v1_id, v2_id)) {
         std::atomic_ref<size_t>(m_force_split_count).fetch_add(1, std::memory_order_relaxed);
     }
-    if (!m_vertex_attribute[v_id].m_is_rounded) {
-        // The rounded (double) midpoint inverts an incident triangle, so place the new vertex
-        // at the EXACT rational midpoint of the two endpoints instead. That midpoint lies on
-        // the shared edge, so it can never invert a previously-valid incident triangle: the
-        // split always succeeds and a stuck region can keep being refined. The vertex stays
-        // un-rounded (exact position stored, m_is_rounded = false) until a later round() reclaims
-        // it.
-        //
-        // This used to apply only when an endpoint was already rational, to stop a split
-        // between two rounded endpoints from reintroducing exact coordinates into a
-        // fully-rounded mesh. That restriction is what stalled the optimizer: it rejected the
-        // split outright exactly where the mesh is degenerate, which is where refinement is
-        // needed, and the stuck-refine machinery then hammered the region from outside,
-        // driving the max energy up by orders of magnitude per pass. On Thingi10K 509315 the
-        // restriction cost 5 of 8 runs, which diverged to 1e16..1e20 and hit the sweep's
-        // one-hour timeout; without it 8 of 8 converge, in 2-5 iterations.
-        //
-        // Exact coordinates reaching the output is prevented by the iteration, not here: a
-        // split is the only operation that can un-round a vertex (collapse, swap and
-        // smoothing never do), the post-optimization pass is collapse-only, and
-        // mesh_improvement does not stop until every vertex is rounded as well as the energy
-        // target being met.
-        m_vertex_attribute[v_id].set_pos(
-            (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) / 2);
-        // Unlike tetwild, keep m_posf in step with the exact position: when an endpoint is
-        // itself un-rounded, the rounded midpoint of the two *approximations* is a worse
-        // approximation of the exact midpoint than rounding the exact midpoint once.
-        p = to_double(m_vertex_attribute[v_id].pos());
-        // Guard against a pre-existing inverted incident triangle: re-check in exact
-        // arithmetic (un-rounded v_id => is_inverted uses the rational path). This check
-        // was missing, so a split could leave an inverted triangle behind.
+
+    /// check inversion & rounding
+    // A caller's EdgeSplitAt, on this thread, in place of the midpoint.
+    if (const auto& split_at = m_edge_split_at.local()) {
+        if (split_at->from != v1_id && split_at->from != v2_id) {
+            log_and_throw_error(
+                "split_edge_after: EdgeSplitAt's vertex {} is no end of the edge ({}, {})",
+                split_at->from,
+                v1_id,
+                v2_id);
+        }
+        const size_t to = split_at->from == v1_id ? v2_id : v1_id;
+        place_split_vertex_at(v_id, split_at->from, to, split_at->fraction, locs);
+    } else {
+        auto& p = m_vertex_attribute[v_id].m_posf;
+        p = (m_vertex_attribute[v1_id].m_posf + m_vertex_attribute[v2_id].m_posf) / 2;
+        m_vertex_attribute[v_id].m_is_rounded = true;
+
+        // this has to be done before the inversion check
+        m_vertex_attribute[v_id].set_pos_to_posf();
+
         for (const Tuple& t : locs) {
             if (is_inverted(t)) {
-                log_and_throw_error(
-                    "split_edge_after: split of ({},{}) produced inverted triangle {}",
-                    v1_id,
-                    v2_id,
-                    t.fid(*this));
-                return false;
+                m_vertex_attribute[v_id].m_is_rounded = false;
+                break;
             }
         }
-        // This split keeps an un-rounded vertex, so the sweep must not skip the next pass.
-        // Set after the rollback checks above, which leave the mesh unchanged.
-        m_all_rounded.store(false, std::memory_order_relaxed);
+        if (!m_vertex_attribute[v_id].m_is_rounded) {
+            // The rounded (double) midpoint inverts an incident triangle, so place the new vertex
+            // at the EXACT rational midpoint of the two endpoints instead. That midpoint lies on
+            // the shared edge, so it can never invert a previously-valid incident triangle: the
+            // split always succeeds and a stuck region can keep being refined. The vertex stays
+            // un-rounded (exact position stored, m_is_rounded = false) until a later round()
+            // reclaims it.
+            //
+            // This used to apply only when an endpoint was already rational, to stop a split
+            // between two rounded endpoints from reintroducing exact coordinates into a
+            // fully-rounded mesh. That restriction is what stalled the optimizer: it rejected the
+            // split outright exactly where the mesh is degenerate, which is where refinement is
+            // needed, and the stuck-refine machinery then hammered the region from outside,
+            // driving the max energy up by orders of magnitude per pass. On Thingi10K 509315 the
+            // restriction cost 5 of 8 runs, which diverged to 1e16..1e20 and hit the sweep's
+            // one-hour timeout; without it 8 of 8 converge, in 2-5 iterations.
+            //
+            // Exact coordinates reaching the output is prevented by the iteration, not here: a
+            // split is the only operation that can un-round a vertex (collapse, swap and
+            // smoothing never do), the post-optimization pass is collapse-only, and
+            // mesh_improvement does not stop until every vertex is rounded as well as the energy
+            // target being met.
+            m_vertex_attribute[v_id].set_pos(
+                (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) / 2);
+            // Unlike tetwild, keep m_posf in step with the exact position: when an endpoint is
+            // itself un-rounded, the rounded midpoint of the two *approximations* is a worse
+            // approximation of the exact midpoint than rounding the exact midpoint once.
+            p = to_double(m_vertex_attribute[v_id].pos());
+            // Guard against a pre-existing inverted incident triangle: re-check in exact
+            // arithmetic (un-rounded v_id => is_inverted uses the rational path). This check
+            // was missing, so a split could leave an inverted triangle behind.
+            for (const Tuple& t : locs) {
+                if (is_inverted(t)) {
+                    log_and_throw_error(
+                        "split_edge_after: split of ({},{}) produced inverted triangle {}",
+                        v1_id,
+                        v2_id,
+                        t.fid(*this));
+                    return false;
+                }
+            }
+            // This split keeps an un-rounded vertex, so the sweep must not skip the next pass.
+            // Set after the rollback checks above, which leave the mesh unchanged.
+            m_all_rounded.store(false, std::memory_order_relaxed);
+        }
     }
 
     if (!split_adjust_position(v_id, locs)) return false;
@@ -322,37 +337,36 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
         const auto [_1, eid1] = tuple_from_edge(edge1.vertices());
         const auto [_2, eid2] = tuple_from_edge(edge2.vertices());
 
-        // Containment: the two new constrained segments must stay inside the envelope.
+        // Containment: the two new constrained segments must stay inside the envelope. Checked
+        // with the parent's attributes, which the halves get below: their own slots are not
+        // written yet.
         //
-        // Collapse tests this (EdgeCollapsing.cpp) and split did not --- this file had no
-        // envelope query at all, despite the comment below claiming otherwise. It matters
-        // because split is the operation that CREATES curve vertices, and it puts the new one
-        // at the chord midpoint, which on a curved region lies off the curve by about L^2/8R.
-        // Nothing afterwards is obliged to bring it back, so the tracked curve walks outward
-        // one subdivision at a time.
+        // A split never refuses here: it throws. The halves are parts of the parent and are held
+        // to the parent's envelope, so if the parent is inside it so are they, and a failure means
+        // containment was broken before this split -- by an operation that let a segment out, or
+        // by a dispatch holding a segment to a tube it does not lie in. A refusal hid that, and
+        // need not end: the pass retries the edge after every change around it, and beside a
+        // flat face each split of the face's other edges makes another long edge to the far
+        // corner. MEASURED (topological_offset 2D, the dragon, 2026-11-30): a segment held to a
+        // tube it did not lie in, refused 600k times over 3.5 h. The one failure with the parent
+        // inside is rounding: the double midpoint of a parent lying within rounding of the
+        // envelope's boundary. It throws too, and says so.
         //
-        // The 3D counterpart of this hole put 19 of 24702 surface vertices outside the exact
-        // envelope on Thingi10K 243014, while the end-of-run Hausdorff check still reported
-        // "inside the envelope (as expected)" --- that check samples by AREA and cannot see
-        // violations that live on vanishingly small elements.
-        //
-        // Checked with the parent's attributes, which the halves get below: their own slots are
-        // not written yet.
-        if (cache.old_e_attrs.m_is_surface_fs) {
-            if (surface_segment_is_outside(v1_id, v_id, cache.old_e_attrs)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
-                    v1_id,
-                    v2_id);
-                return false;
-            }
-            if (surface_segment_is_outside(v_id, v2_id, cache.old_e_attrs)) {
-                logger().error(
-                    "split of ({},{}) produced a surface segment outside the envelope",
-                    v1_id,
-                    v2_id);
-                return false;
-            }
+        // Until 2026-12 this was a refusal. The check came in after the 3D counterpart measured
+        // 19 of 24702 surface vertices outside the exact envelope on Thingi10K 243014, while the
+        // end-of-run Hausdorff check still reported "inside the envelope (as expected)" -- that
+        // check samples by AREA and cannot see violations that live on vanishingly small
+        // elements.
+        if (cache.old_e_attrs.m_is_surface_fs &&
+            (surface_segment_is_outside(v1_id, v_id, cache.old_e_attrs) ||
+             surface_segment_is_outside(v_id, v2_id, cache.old_e_attrs))) {
+            log_and_throw_error(
+                "split of ({},{}) produced a surface segment outside the envelope: {}",
+                v1_id,
+                v2_id,
+                surface_segment_is_outside(v1_id, v2_id, cache.old_e_attrs)
+                    ? "the edge is itself outside it, so containment was broken before this split"
+                    : "the edge is inside it, so its rounded midpoint is off by rounding");
         }
 
         m_edge_attribute[eid1] = cache.old_e_attrs;
@@ -409,6 +423,54 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
         (m_vertex_attribute[v1_id].m_sizing_scalar + m_vertex_attribute[v2_id].m_sizing_scalar) / 2;
 
     return true;
+}
+
+void TriOptimizerMesh::place_split_vertex_at(
+    const size_t v_id,
+    const size_t from,
+    const size_t to,
+    const Rational& fraction,
+    const std::vector<Tuple>& children,
+    const Vector2d* posf)
+{
+    const Vector2r a = m_vertex_attribute[from].pos();
+    const Vector2r b = m_vertex_attribute[to].pos();
+    Vector2r exact;
+    for (int k = 0; k < exact.size(); ++k) {
+        exact[k] = a[k] + (b[k] - a[k]) * fraction;
+    }
+    place_split_vertex(v_id, exact, children, posf);
+}
+
+void TriOptimizerMesh::place_split_vertex(
+    const size_t v_id,
+    const Vector2r& exact,
+    const std::vector<Tuple>& children,
+    const Vector2d* posf)
+{
+    VertexAttributes& va = m_vertex_attribute[v_id];
+    const auto inverts = [&] {
+        return std::any_of(children.begin(), children.end(), [&](const Tuple& t) {
+            return is_inverted(t);
+        });
+    };
+    // The double position, if it inverts no child (is_inverted(): exact whenever a corner is
+    // un-rounded) ...
+    va.m_posf = posf ? *posf : to_double(exact);
+    va.m_is_rounded = true;
+    va.set_pos_to_posf();
+    if (!inverts()) return;
+    // ... else the exact point itself, m_posf its rounding.
+    va.set_pos(exact);
+    va.m_posf = to_double(exact);
+    va.m_is_rounded = false;
+    if (inverts()) {
+        log_and_throw_error(
+            "place_split_vertex: the exact point of split vertex {} inverts a triangle",
+            v_id);
+    }
+    // An un-rounded vertex is left: the sweep must not skip the next pass. After the check above.
+    m_all_rounded.store(false, std::memory_order_relaxed);
 }
 
 } // namespace wmtk

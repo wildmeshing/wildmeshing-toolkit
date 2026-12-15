@@ -7,6 +7,7 @@ include(Catch)
 # Sources
 set(TEST_SOURCES
     2d_tests.cpp
+    test_amips.cpp
     test_delaunay.cpp
     test_embed_triangles.cpp
     test_envelope.cpp
@@ -34,6 +35,10 @@ set(TEST_SOURCES
     test_screening.cpp
     test_history.cpp
     test_tracked_curves.cpp
+    test_ball_refinement.cpp
+    test_simplicial_embedding.cpp
+    test_manifold_check.cpp
+    test_sizing_mesh.cpp
 )
 
 add_executable(wmtk_tests ${TEST_SOURCES})
@@ -55,8 +60,9 @@ wmtk_copy_dll(wmtk_tests)
 catch_discover_tests(wmtk_tests)
 
 # Eigen's heap across units built with different vectorization (cmake/recipes/eigen.cmake): a unit
-# with the build's settings, one with EIGEN_DONT_VECTORIZE as ipc-toolkit exports it, and, with an
-# x86 compiler that takes the flags, one built for AVX2. Its own executable, linking Eigen alone:
+# with the build's settings, one with EIGEN_DONT_VECTORIZE as ipc-toolkit exports it with its SIMD
+# on (cmake/recipes/ipc_toolkit.cmake turns that off), and, with an x86 compiler that takes the
+# flags, one built for AVX2. Its own executable, linking Eigen alone:
 # the AVX unit's copies of Eigen's inline functions may stand in for the others', and nothing else
 # should run them.
 add_executable(wmtk_test_eigen_heap
@@ -102,7 +108,8 @@ if(WMTK_BUILD_INTEGRATION_TESTS)
     # time for elements. Set on discovery rather than with set_tests_properties, because
     # catch_discover_tests registers the test at build time, when a configure-time property
     # call has nothing to attach to.
-    catch_discover_tests(wmtk_integration_tests PROPERTIES TIMEOUT 7200)
+    # COST: one of the longest tests (5 to 7 minutes), so a parallel ctest starts it first.
+    catch_discover_tests(wmtk_integration_tests PROPERTIES TIMEOUT 7200 COST 300)
 
 endif()
 # wmtk_app ends a failed run with its error and exit code 1, not with an abort: an unknown
@@ -159,8 +166,15 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
                         "${PROJECT_SOURCE_DIR}/tests/python/test_pipeline.py"
                         "${PROJECT_SOURCE_DIR}/tests/python/test_gui.py"
                         "${PROJECT_SOURCE_DIR}/tests/python/test_viewer.py")
+            # Exact positions (V_rational) between the memory calls: who takes them, who
+            # refuses them, and the chains that hand them on.
+            add_test(
+                NAME python_v_rational
+                COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                        "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                        "${PROJECT_SOURCE_DIR}/tests/python/test_v_rational.py")
         else()
-            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline is not registered")
+            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline and python_v_rational are not registered")
         endif()
     else()
         message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io and python_tracking are not registered")

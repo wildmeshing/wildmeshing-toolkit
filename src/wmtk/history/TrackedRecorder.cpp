@@ -123,6 +123,22 @@ TrackedRecorder<N>::TrackedRecorder(
 }
 
 template <int N>
+void TrackedRecorder<N>::set_low(Positions low)
+{
+    m_low = std::move(low);
+    m_known_lo.assign(m_history.vertices.size(), Eigen::Vector3d::Zero());
+    bool any = false;
+    for (size_t s = 0; s < m_mesh_of.size() && s < m_known_lo.size(); ++s) {
+        m_known_lo[s] = m_low(m_mesh_of[s]);
+        any = any || !m_known_lo[s].isZero(0);
+    }
+    if (any) {
+        m_history.vertices_lo = m_known_lo;
+        m_replay = BasicReplay<N>(m_history);
+    }
+}
+
+template <int N>
 std::vector<uint64_t> TrackedRecorder<N>::mesh_vertex_ids() const
 {
     std::vector<uint64_t> out(m_mesh_of.size(), kNoVertex);
@@ -185,6 +201,7 @@ uint64_t TrackedRecorder<N>::fresh_vertex(const size_t v)
     m_mesh_of.push_back(v);
     m_complex_of[v] = s;
     m_known.resize(m_mesh_of.size(), Eigen::Vector3d::Zero());
+    if (m_low) m_known_lo.resize(m_mesh_of.size(), Eigen::Vector3d::Zero());
     return s;
 }
 
@@ -195,18 +212,23 @@ void TrackedRecorder<N>::record(
     const std::vector<uint64_t>& fresh)
 {
     m_replay.apply(e); // the topology: `e` has no moves yet
+    const auto low = [this](const size_t v) {
+        return m_low ? m_low(v) : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    };
     for (const uint64_t s : fresh) {
-        const Eigen::Vector3d p = m_position(m_mesh_of[s]);
+        const Eigen::Vector3d p = m_position(m_mesh_of[s]), l = low(m_mesh_of[s]);
         m_known[s] = p;
-        e.moves.push_back({s, p});
+        if (m_low) m_known_lo[s] = l;
+        e.moves.push_back({s, p, l});
     }
     for (const size_t v : written) {
         const auto s = live(v);
         if (!s || std::find(fresh.begin(), fresh.end(), *s) != fresh.end()) continue;
-        const Eigen::Vector3d p = m_position(v);
-        if (m_known[*s] == p) continue;
+        const Eigen::Vector3d p = m_position(v), l = low(v);
+        if (m_known[*s] == p && (!m_low || m_known_lo[*s] == l)) continue;
         m_known[*s] = p;
-        e.moves.push_back({*s, p});
+        if (m_low) m_known_lo[*s] = l;
+        e.moves.push_back({*s, p, l});
     }
     if (!e.moves.empty()) m_replay.apply(Edit{EditKind::move_vertices, {}, {}, e.moves});
     if (e.kind == EditKind::move_vertices && e.moves.empty()) return;

@@ -10,6 +10,10 @@ namespace wmtk::history {
 template <int N>
 BasicReplay<N>::BasicReplay(const History<N>& h)
     : m_vertices(h.vertices)
+    , m_vertices_lo(
+          h.vertices_lo.size() == h.vertices.size()
+              ? h.vertices_lo
+              : std::vector<Eigen::Vector3d>(h.vertices.size(), Eigen::Vector3d::Zero()))
     , m_vertex_alive(h.vertex_alive)
     , m_faces(h.faces)
     , m_face_alive(h.face_alive)
@@ -136,6 +140,7 @@ void BasicReplay<N>::apply(const Edit& e)
     for (const VertexMove& m : e.moves) {
         grow_vertices(m.vid);
         m_vertices[m.vid] = m.pos;
+        m_vertices_lo[m.vid] = m.lo;
     }
 }
 
@@ -145,6 +150,7 @@ void BasicReplay<N>::grow_vertices(const uint64_t vid)
     if (vid < m_vertices.size()) return;
     if (vid == kNoVertex) log_and_throw_error("Replay: an edit names no vertex as one");
     m_vertices.resize(vid + 1, Eigen::Vector3d::Zero());
+    m_vertices_lo.resize(vid + 1, Eigen::Vector3d::Zero());
     m_vertex_alive.resize(vid + 1, 0);
     m_vertex_faces.resize(vid + 1);
     m_feature_nbrs.resize(vid + 1);
@@ -382,6 +388,7 @@ void BasicReplay<N>::relabel(const Edit& e)
         }
     }
     m_vertices.assign(nv, Eigen::Vector3d::Zero());
+    m_vertices_lo.assign(nv, Eigen::Vector3d::Zero());
     m_vertex_alive.assign(nv, 0);
     m_faces = std::move(faces);
     m_face_alive.assign(m_faces.size(), 1);
@@ -408,6 +415,7 @@ void BasicReplay<N>::embed(const Edit& e)
     for (const uint64_t v : e.v) nv = std::max(nv, v + 1);
     for (const VertexMove& m : e.moves) nv = std::max(nv, m.vid + 1);
     m_vertices.assign(nv, Eigen::Vector3d::Zero());
+    m_vertices_lo.assign(nv, Eigen::Vector3d::Zero());
     m_vertex_alive.assign(nv, 0);
     m_faces.assign(nf, Face{});
     m_face_alive.assign(nf, 1);
@@ -442,9 +450,12 @@ void BasicReplay<N>::consolidate()
     for (uint64_t v = 0; v < m_vertices.size(); ++v) {
         if (m_vertex_alive[v]) map_v[v] = nv++;
     }
-    std::vector<Eigen::Vector3d> vertices(nv);
+    std::vector<Eigen::Vector3d> vertices(nv), vertices_lo(nv);
     for (uint64_t v = 0; v < m_vertices.size(); ++v) {
-        if (m_vertex_alive[v]) vertices[map_v[v]] = m_vertices[v];
+        if (m_vertex_alive[v]) {
+            vertices[map_v[v]] = m_vertices[v];
+            vertices_lo[map_v[v]] = m_vertices_lo[v];
+        }
     }
     std::vector<Face> faces;
     for (uint64_t f = 0; f < m_faces.size(); ++f) {
@@ -454,6 +465,7 @@ void BasicReplay<N>::consolidate()
         faces.push_back(t);
     }
     m_vertices = std::move(vertices);
+    m_vertices_lo = std::move(vertices_lo);
     m_vertex_alive.assign(nv, 1);
     m_faces = std::move(faces);
     m_face_alive.assign(m_faces.size(), 1);

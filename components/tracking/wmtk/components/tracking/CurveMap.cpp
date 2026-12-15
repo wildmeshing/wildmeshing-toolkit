@@ -23,13 +23,43 @@ struct Geometry
 {
     Segment corners;
     std::array<Eigen::Vector3d, 2> p;
-    bool operator==(const Geometry& o) const { return corners == o.corners && p == o.p; }
+    /// The low parts of p (history::VertexMove::lo).
+    std::array<Eigen::Vector3d, 2> lo = {{Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()}};
+    bool operator==(const Geometry& o) const
+    {
+        return corners == o.corners && p == o.p && lo == o.lo;
+    }
 };
 
 Geometry geometry(const CurveReplay& r, const uint64_t f)
 {
     const Segment& c = r.faces()[f];
-    return {c, {{r.vertices()[c[0]], r.vertices()[c[1]]}}};
+    return {
+        c,
+        {{r.vertices()[c[0]], r.vertices()[c[1]]}},
+        {{r.vertices_lo()[c[0]], r.vertices_lo()[c[1]]}}};
+}
+
+/// The length of the segment from p0 + lo0 to p1 + lo1, in double-double, rounded.
+double length_dd(
+    const Eigen::Vector3d& p0,
+    const Eigen::Vector3d& lo0,
+    const Eigen::Vector3d& p1,
+    const Eigen::Vector3d& lo1)
+{
+    const Vector3dd d = to_dd(p1, lo1) - to_dd(p0, lo0);
+    return sqrt(d.dot(d)).to_double();
+}
+double length_dd(const Geometry& g)
+{
+    return length_dd(g.p[0], g.lo[0], g.p[1], g.lo[1]);
+}
+
+/// Corner k of segment f in double-double: `p` plus its low part, if `lo` has any.
+using Ends = std::vector<std::array<Eigen::Vector3d, 2>>;
+Vector3dd end_dd(const Ends& p, const Ends& lo, const uint64_t f, const int k)
+{
+    return lo.empty() ? to_dd(p[f][k]) : to_dd(p[f][k], lo[f][k]);
 }
 
 /// What a vertex is on one side of an operation.
@@ -160,6 +190,15 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
 
 void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool flatten)
 {
+    // A move of low parts alone (history::VertexMove::lo; a rounding sweep): by less than a unit
+    // in the last place of the doubles. Every point keeps its segment and coordinates.
+    if (e.kind == EditKind::move_vertices &&
+        std::all_of(e.moves.begin(), e.moves.end(), [&r](const history::VertexMove& m) {
+            return m.vid < r.vertices().size() && r.vertices()[m.vid] == m.pos;
+        })) {
+        r.apply(e);
+        return;
+    }
     // The vertices whose segments may change, and what the operation renames.
     std::vector<uint64_t> touched;
     uint64_t removed = kNone, kept = kNone;
@@ -274,7 +313,7 @@ void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool
                 done.insert(f);
                 const Geometry& g = geom.at(f);
                 const bool fwd = g.corners[0] == cur;
-                const double len = (g.p[1] - g.p[0]).norm();
+                const double len = length_dd(g);
                 w.chain.segments.push_back(f);
                 w.chain.forward.push_back(fwd);
                 w.chain.start.push_back(w.chain.total);
@@ -316,10 +355,10 @@ void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool
         std::reverse(c.forward.begin(), c.forward.end());
         std::reverse(c.length.begin(), c.length.end());
         for (auto&& f : c.forward) f = !f;
-        double s = 0;
+        dd s(0.);
         for (size_t k = 0; k < c.length.size(); ++k) {
             c.start[k] = s;
-            s += c.length[k];
+            s += dd(c.length[k]);
         }
     };
     for (Walked& w : cb) {
@@ -430,7 +469,7 @@ void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool
             const Geometry& g = after.at(images[x].segment);
             a.segments.push_back(images[x].segment);
             a.forward.push_back(bool(b.forward[x]) != images[x].flipped);
-            a.length.push_back((g.p[1] - g.p[0]).norm());
+            a.length.push_back(length_dd(g));
         }
         if (contracted && !a.segments.empty()) measure(a);
         if (contracted && a.segments.empty()) {
@@ -518,18 +557,26 @@ void CurveMap::build_renumbering(CurveReplay& r, const Edit& e, Step& step)
 
 void CurveMap::build_embed(CurveReplay& r, const Edit& e, Step& step)
 {
-    const auto positions = [&r]() {
-        std::vector<std::array<Eigen::Vector3d, 2>> out(r.faces().size());
+    const auto positions = [&r](
+                               std::vector<std::array<Eigen::Vector3d, 2>>& out,
+                               std::vector<std::array<Eigen::Vector3d, 2>>& out_lo) {
+        out.assign(r.faces().size(), {});
+        out_lo.assign(r.faces().size(), {{Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()}});
+        bool low = false;
         for (uint64_t f = 0; f < r.faces().size(); ++f) {
-            if (r.face_alive()[f]) out[f] = geometry(r, f).p;
+            if (!r.face_alive()[f]) continue;
+            const Geometry g = geometry(r, f);
+            out[f] = g.p;
+            out_lo[f] = g.lo;
+            low = low || !g.lo[0].isZero(0) || !g.lo[1].isZero(0);
         }
-        return out;
+        if (!low) out_lo.clear();
     };
-    step.before = positions();
+    positions(step.before, step.before_lo);
     const std::vector<uint8_t> alive = r.face_alive();
     r.apply(e);
     ++m_steps_by_kind[size_t(e.kind)];
-    step.after = positions();
+    positions(step.after, step.after_lo);
     const size_t nf = e.v.size() / 2;
     step.to_before.assign(nf, {});
     step.to_after.assign(step.before.size(), {});
@@ -578,7 +625,9 @@ void CurveMap::build_embed(CurveReplay& r, const Edit& e, Step& step)
             const bool fwd = c[0] == cur;
             a.segments.push_back(g);
             a.forward.push_back(fwd);
-            a.length.push_back((step.after[g][1] - step.after[g][0]).norm());
+            const Vector3dd d =
+                end_dd(step.after, step.after_lo, g, 1) - end_dd(step.after, step.after_lo, g, 0);
+            a.length.push_back(sqrt(d.dot(d)).to_double());
             cur = fwd ? c[1] : c[0];
             uint64_t next = kNone;
             for (const uint64_t x : at[cur]) {
@@ -617,12 +666,12 @@ void CurveMap::measure(Chain& c)
     double total = 0;
     for (const double l : c.length) total += l;
     const double floor = total > 0 ? 1e-9 * total / double(n) : 0;
-    c.start.assign(n, 0);
-    c.total = 0;
+    c.start.assign(n, dd(0.));
+    c.total = dd(0.);
     for (size_t k = 0; k < n; ++k) {
-        c.length[k] = total > 0 ? std::max(c.length[k], floor) : 1;
+        c.length[k] = total > 0 ? (c.length[k] > 0 ? c.length[k] : floor) : 1;
         c.start[k] = c.total;
-        c.total += c.length[k];
+        c.total += dd(c.length[k]);
     }
 }
 
@@ -641,18 +690,27 @@ void CurveMap::build_replace(CurveReplay& r, const Edit& e, Step& step)
     m_build_warnings.replaced += n_removed + n_added;
 }
 
-CurvePoint
-CurveMap::along(const Chain& from, const size_t i, const Eigen::Vector2d& bary, const Chain& to)
+CurvePoint CurveMap::along(
+    const Chain& from,
+    const size_t i,
+    const Eigen::Vector2d& bary,
+    const Eigen::Vector2d& lo,
+    const Chain& to)
 {
-    const double u = from.forward[i] ? bary[1] : bary[0];
-    const double s = from.total > 0 ? (from.start[i] + u * from.length[i]) / from.total : 0;
-    const double x = s * to.total;
+    // In double-double: a segment 1e-18 long has a stretch of the chain no double can resolve.
+    const dd u = from.forward[i] ? dd::sum(bary[1], lo[1]) : dd::sum(bary[0], lo[0]);
+    const dd s = from.total.hi > 0 ? (from.start[i] + dd(from.length[i]) * u) / from.total : dd(0.);
+    const dd x = s * to.total;
     // The last segment starting at or before x -- of positive length, if there is one there.
     size_t j = size_t(std::upper_bound(to.start.begin(), to.start.end(), x) - to.start.begin());
     j = j == 0 ? 0 : j - 1;
     while (j > 0 && !(to.length[j] > 0)) --j;
-    const double v = to.length[j] > 0 ? std::clamp((x - to.start[j]) / to.length[j], 0., 1.) : 0;
-    return {to.segments[j], to.forward[j] ? bary_of(v) : bary_of(1 - v)};
+    dd v = to.length[j] > 0 ? (x - to.start[j]) / dd(to.length[j]) : dd(0.);
+    v = wmtk::min(dd(1.), wmtk::max(dd(0.), v));
+    const dd one_minus_v = dd(1.) - v;
+    const dd b0 = to.forward[j] ? one_minus_v : v;
+    const dd b1 = to.forward[j] ? v : one_minus_v;
+    return {to.segments[j], Eigen::Vector2d(b0.hi, b1.hi), Eigen::Vector2d(b0.lo, b1.lo)};
 }
 
 bool CurveMap::forward(const Step& s, CurvePoint& p)
@@ -664,26 +722,62 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
         const Image& im = s.old_to_new[p.segment];
         if (im.segment == kNone) return false;
         p.segment = im.segment;
-        if (im.flipped) std::swap(p.bary[0], p.bary[1]);
+        if (im.flipped) {
+            std::swap(p.bary[0], p.bary[1]);
+            std::swap(p.lo[0], p.lo[1]);
+        }
         return true;
     }
     case EditKind::embed: {
         if (const Place* at = find_in(s.before_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
-            p = along(b, at->second, p.bary, a);
+            p = along(b, at->second, p.bary, p.lo, a);
             return true;
         }
         if (p.segment >= s.to_after.size() || s.to_after[p.segment].empty()) return false;
-        const auto& b = s.before[p.segment];
-        const Eigen::Vector3d x = p.bary[0] * b[0] + p.bary[1] * b[1];
-        double best = std::numeric_limits<double>::infinity();
-        for (const uint64_t g : s.to_after[p.segment]) {
-            const auto& a = s.after[g];
-            const double t = parameter(a[0], a[1], x);
-            const double d = (a[0] + t * (a[1] - a[0]) - x).squaredNorm();
-            if (d < best) {
-                best = d;
-                p = {g, bary_of(t)};
+        // The inverse of the map back, which projects onto the segment before: the point of a
+        // segment after that projects onto x, in double-double. The one it is inside of, or
+        // least far out of, takes it.
+        const uint64_t f = p.segment;
+        const Vector3dd b0 = end_dd(s.before, s.before_lo, f, 0);
+        const Vector3dd b1 = end_dd(s.before, s.before_lo, f, 1);
+        const Vector3dd db = b1 - b0;
+        const Vector3dd x = b0 + Vector3dd(db * dd::sum(p.bary[1], p.lo[1]));
+        dd best(std::numeric_limits<double>::infinity());
+        bool placed = false;
+        for (const uint64_t g : s.to_after[f]) {
+            const Vector3dd a0 = end_dd(s.after, s.after_lo, g, 0);
+            const Vector3dd a1 = end_dd(s.after, s.after_lo, g, 1);
+            const dd den = (a1 - a0).dot(db);
+            if (!(den.hi != 0)) continue;
+            const dd t = (x - a0).dot(db) / den;
+            const dd out = wmtk::max(-t, t - dd(1.));
+            if (isfinite(out) && out < best) {
+                best = out;
+                placed = true;
+                const dd tc = wmtk::min(dd(1.), wmtk::max(dd(0.), t));
+                const dd c0 = dd(1.) - tc;
+                p = {g, Eigen::Vector2d(c0.hi, tc.hi), Eigen::Vector2d(c0.lo, tc.lo)};
+            }
+        }
+        if (!placed) {
+            // No segment after projects onto this one (it has no length, or every candidate is
+            // square to it): the nearest takes the point, as it did in doubles. Otherwise the
+            // point would keep its segment of before the embed, read as one after it.
+            dd nearest(std::numeric_limits<double>::infinity());
+            for (const uint64_t g : s.to_after[f]) {
+                const Vector3dd a0 = end_dd(s.after, s.after_lo, g, 0);
+                const Vector3dd a1 = end_dd(s.after, s.after_lo, g, 1);
+                const Vector3dd da = a1 - a0;
+                const dd l2 = da.dot(da);
+                dd t = l2.hi > 0 ? (x - a0).dot(da) / l2 : dd(0.5);
+                t = wmtk::min(dd(1.), wmtk::max(dd(0.), t));
+                const Vector3dd y = a0 + Vector3dd(da * t);
+                const dd d = (y - x).dot(y - x);
+                if (!(d < nearest)) continue;
+                nearest = d;
+                const dd c0 = dd(1.) - t;
+                p = {g, Eigen::Vector2d(c0.hi, t.hi), Eigen::Vector2d(c0.lo, t.lo)};
             }
         }
         return true;
@@ -691,13 +785,16 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
     default: {
         if (const Place* at = find_in(s.before_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
-            p = along(b, at->second, p.bary, a);
+            p = along(b, at->second, p.bary, p.lo, a);
             return true;
         }
         if (const Image* im = find_in(s.forward, p.segment)) {
             if (im->segment == kNone) return false;
             p.segment = im->segment;
-            if (im->flipped) std::swap(p.bary[0], p.bary[1]);
+            if (im->flipped) {
+                std::swap(p.bary[0], p.bary[1]);
+                std::swap(p.lo[0], p.lo[1]);
+            }
         }
         return true;
     }
@@ -713,33 +810,47 @@ bool CurveMap::backward(const Step& s, CurvePoint& p)
         const Image& im = s.new_to_old[p.segment];
         if (im.segment == kNone) return false;
         p.segment = im.segment;
-        if (im.flipped) std::swap(p.bary[0], p.bary[1]);
+        if (im.flipped) {
+            std::swap(p.bary[0], p.bary[1]);
+            std::swap(p.lo[0], p.lo[1]);
+        }
         return true;
     }
     case EditKind::embed: {
         if (const Place* at = find_in(s.after_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
-            p = along(a, at->second, p.bary, b);
+            p = along(a, at->second, p.bary, p.lo, b);
             return true;
         }
         if (p.segment >= s.to_before.size() || s.to_before[p.segment].empty()) return false;
-        const auto& a = s.after[p.segment];
-        const Eigen::Vector3d y = p.bary[0] * a[0] + p.bary[1] * a[1];
-        const uint64_t f = s.to_before[p.segment].front();
-        const auto& b = s.before[f];
-        p = {f, bary_of(parameter(b[0], b[1], y))};
+        const uint64_t g = p.segment;
+        const Vector3dd a0 = end_dd(s.after, s.after_lo, g, 0);
+        const Vector3dd a1 = end_dd(s.after, s.after_lo, g, 1);
+        const Vector3dd y = a0 + Vector3dd((a1 - a0) * dd::sum(p.bary[1], p.lo[1]));
+        const uint64_t f = s.to_before[g].front();
+        const Vector3dd b0 = end_dd(s.before, s.before_lo, f, 0);
+        const Vector3dd b1 = end_dd(s.before, s.before_lo, f, 1);
+        const Vector3dd db = b1 - b0;
+        const dd l2 = db.dot(db);
+        dd t = l2.hi > 0 ? (y - b0).dot(db) / l2 : dd(0.);
+        t = wmtk::min(dd(1.), wmtk::max(dd(0.), t));
+        const dd c0 = dd(1.) - t;
+        p = {f, Eigen::Vector2d(c0.hi, t.hi), Eigen::Vector2d(c0.lo, t.lo)};
         return true;
     }
     default: {
         if (const Place* at = find_in(s.after_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
-            p = along(a, at->second, p.bary, b);
+            p = along(a, at->second, p.bary, p.lo, b);
             return true;
         }
         if (const Image* im = find_in(s.backward, p.segment)) {
             if (im->segment == kNone) return false;
             p.segment = im->segment;
-            if (im->flipped) std::swap(p.bary[0], p.bary[1]);
+            if (im->flipped) {
+                std::swap(p.bary[0], p.bary[1]);
+                std::swap(p.lo[0], p.lo[1]);
+            }
         }
         return true;
     }

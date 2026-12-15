@@ -74,6 +74,7 @@ class TaggedMesh:
     """
 
     def __init__(self, msh_path):
+        """Read a physical-groups .msh."""
         gmsh.initialize()
         try:
             gmsh.open(str(msh_path))
@@ -117,7 +118,68 @@ class TaggedMesh:
                                 self.node_tag_to_idx[int(v)] for v in arr[j])
         finally:
             gmsh.finalize()
+        self._index()
 
+    # The order wm.write_mesh numbers a mesh dictionary's cell blocks (wmtk::CellType), so
+    # from_mesh names the groups as the .msh written from the dictionary has them.
+    _CELL_TYPES = ("point", "edge", "triangle", "quad", "tetrahedron", "prism", "pyramid")
+
+    @classmethod
+    def from_mesh(cls, mesh: dict) -> "TaggedMesh":
+        """The TaggedMesh of a tagged mesh dictionary (wm.read_mesh, a pipeline
+        stage's mesh), as of the .msh wm.write_mesh writes from it: node tags
+        1..n, the top-dimensional cells of each tag in it, the groups numbered
+        as write_mesh numbers them. The tags keep a tagged mesh's contract
+        (io::read_cell_tags): every cell a body or ambient, the background
+        (every cell with no tag but overlays, tags' "overlays") labelled, and
+        ambient never beside a body tag, so a cell in neither raises, an
+        ambient column or none. A mesh without tags is all ambient."""
+        self = cls.__new__(cls)
+        cell = "tetrahedron" if "tetrahedron" in mesh["cells"] else "triangle"
+        if cell not in mesh["cells"]:
+            raise ValueError("TaggedMesh.from_mesh: the mesh has no tetrahedra or triangles")
+        self.mesh_dim = 3 if cell == "tetrahedron" else 2
+        V = np.asarray(mesh["V"], dtype=np.float64)
+        self.total_n_nodes = len(V)
+        self.node_tag_to_idx = {t: t - 1 for t in range(1, len(V) + 1)}
+        self.coords = V[:, :self.mesh_dim].copy()
+        first = 1 + sum(len(mesh["cells"][c]["attributes"]["tags"]["labels"])
+                        for c in self._CELL_TYPES[:self._CELL_TYPES.index(cell)]
+                        if c in mesh["cells"] and "tags" in mesh["cells"][c].get("attributes", {}))
+        block = mesh["cells"][cell]
+        C = np.asarray(block["connectivity"], dtype=np.int64)
+        tags = block.get("attributes", {}).get("tags")
+        if tags:
+            labels = list(tags["labels"])
+            member = np.asarray(tags["values"]) != 0
+            overlays = set(tags.get("overlays", []))
+            body = [j for j, name in enumerate(labels) if name != "ambient" and name not in overlays]
+            has_body = member[:, body].any(axis=1)
+            has_ambient = (member[:, labels.index("ambient")] if "ambient" in labels
+                           else np.zeros(len(C), dtype=bool))
+            neither = ~has_body & ~has_ambient
+            if neither.any() or (has_body & has_ambient).any():
+                raise ValueError(
+                    f"TaggedMesh.from_mesh: {int(neither.sum())} cells carry "
+                    f"neither a body tag nor 'ambient', {int((has_body & has_ambient).sum())} "
+                    "'ambient' beside a body tag; a tagged mesh labels its background, which "
+                    "carries no tag but overlays")
+        else:  # no tags: every cell the background
+            labels, member = ["ambient"], np.ones((len(C), 1), dtype=bool)
+        self.names = {name: first + j for j, name in enumerate(labels)}
+        self.prim_nodes = {}
+        self.prim_tags = {}
+        # Group by group, as the reader above lists a .msh's elements (which, within a group,
+        # also orders them by tag set).
+        for j, name in enumerate(labels):
+            for c in np.flatnonzero(member[:, j]):
+                key = int(c) + 1
+                self.prim_tags.setdefault(key, set()).add(name)
+                self.prim_nodes.setdefault(key, tuple(int(v) for v in C[c]))
+        self._index()
+        return self
+
+    def _index(self):
         self.prim_tags = {k: frozenset(v) for k, v in self.prim_tags.items()}
         nppf = (4 if self.mesh_dim == 3 else 3) - 1
         self.face_to_prims = defaultdict(list)

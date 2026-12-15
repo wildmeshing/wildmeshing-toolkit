@@ -1,4 +1,5 @@
 #include <wmtk/utils/AMIPS.h>
+#include <wmtk/utils/AMIPS2D.h>
 #include <wmtk/components/topological_offset/OffsetPotential.hpp>
 #include <wmtk/components/topological_offset/SimplicialComplexBVH.hpp>
 #include <wmtk/envelope/Envelope.hpp>
@@ -12,8 +13,11 @@
 
 #include <Eigen/Eigenvalues>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <set>
 #include <string>
@@ -1009,99 +1013,6 @@ TEST_CASE("offset-potential-3d-support", "[offset][potential]")
 }
 
 
-TEST_CASE("stencil-energy-2d-derivatives", "[offset][potential]")
-{
-    // StencilEnergy2D, the 2D front smoother's offset term, against finite differences: the
-    // gradient of the value and both Hessian forms of the gradient. As in 3D, x enters only
-    // through the samples sliding with it, q_i = a_i x + b_i q1, so the chain rule is the moving
-    // vertex's own weight a_i; the stencils carry a_i = 1, a_i = 0 and 0 < a_i < 1. The exact
-    // Hessian (the default) must match the difference directly; the Gauss-Newton form must be
-    // symmetric PSD and, with the dropped 2 a_i^2 r hess Phi / c term added back from the
-    // potential's own hessian(), must recover the exact one. On the smooth field around a point and
-    // on the Euclidean field of a segment (via the BVH, as TopoOffsetTriMesh builds it).
-    const double delta = 0.25;
-    MatrixXd V(1, 2);
-    V << 0., 0.;
-    const auto smooth = std::make_shared<const SmoothOffsetPotential2D>(
-        V,
-        MatrixXi(0, 2),
-        MatrixXi(0, 3),
-        std::vector<int>{0},
-        delta,
-        DHAT_FACTOR);
-    auto bvh = std::make_shared<SimplicialComplexBVH>();
-    {
-        MatrixXd SV(2, 2);
-        SV << -1., 0., 1., 0.;
-        MatrixXi SE(1, 2);
-        SE << 0, 1;
-        bvh->init(SV, MatrixXi(0, 4), MatrixXi(0, 3), SE, MatrixXi(0, 1));
-    }
-    const auto euclid = std::make_shared<const EuclideanOffsetPotential2D>(bvh, delta);
-
-    struct Case
-    {
-        const char* name;
-        std::shared_ptr<const OffsetPotential2D> pot;
-        Eigen::Vector2d x, q1, q2; // chords (x, q1) and (x, q2)
-    };
-    const std::vector<Case> cases = {
-        {"smooth, around a point", smooth, {0.21, 0.13}, {0.31, -0.05}, {0.09, 0.33}},
-        {"euclid, above a segment", euclid, {0.1, 0.31}, {0.35, 0.22}, {-0.2, 0.28}}};
-    for (const Case& cs : cases) {
-        std::vector<StencilEnergy2D::Edge> edges(2);
-        edges[0].q1 = cs.q1;
-        edges[0].samples = {{1., 0.}, {0., 1.}, {0.5, 0.5}};
-        edges[1].q1 = cs.q2;
-        edges[1].samples = {{1., 0.}, {0., 1.}, {0.75, 0.25}, {0.25, 0.75}, {0.5, 0.5}};
-        const double w = 0.9;
-        StencilEnergy2D energy(cs.pot, edges, w);
-        VectorXd xv = cs.x;
-        INFO(cs.name);
-
-        const double h = 1e-6;
-        VectorXd g(2);
-        energy.gradient(xv, g);
-        MatrixXd H;
-        energy.hessian(xv, H);
-        for (int k = 0; k < 2; ++k) {
-            VectorXd xp = xv, xm = xv;
-            xp[k] += h;
-            xm[k] -= h;
-            const double fd = (energy.value(xp) - energy.value(xm)) / (2. * h);
-            CHECK(std::abs(fd - g[k]) <= 1e-5 * std::max(1., std::abs(g[k])));
-            VectorXd gp(2), gm(2);
-            energy.gradient(xp, gp);
-            energy.gradient(xm, gm);
-            for (int j = 0; j < 2; ++j) {
-                const double fdh = (gp[j] - gm[j]) / (2. * h);
-                CHECK(std::abs(fdh - H(j, k)) <= 1e-4 * std::max(1., H.norm()));
-            }
-        }
-
-        StencilEnergy2D energy_gn(cs.pot, edges, w, true);
-        MatrixXd Hgn;
-        energy_gn.hessian(xv, Hgn);
-        CHECK((Hgn - Hgn.transpose()).norm() <= 1e-12 * std::max(1., Hgn.norm()));
-        const Eigen::SelfAdjointEigenSolver<MatrixXd> es(Hgn);
-        CHECK(es.eigenvalues().minCoeff() >= -1e-12 * std::max(1., Hgn.norm()));
-        // The dropped term, added back independently: per chord, the mean over its samples of
-        // 2 a^2 r hess Phi / c, times the weight.
-        const double c = cs.pot->target_level();
-        Eigen::Matrix2d dropped = Eigen::Matrix2d::Zero();
-        for (const StencilEnergy2D::Edge& e : edges) {
-            Eigen::Matrix2d sum = Eigen::Matrix2d::Zero();
-            for (const StencilEnergy2D::Sample& sm : e.samples) {
-                const Eigen::Vector2d q = sm.a * cs.x + sm.b * e.q1;
-                const double r = (cs.pot->value(q) - c) / c;
-                sum += (2. * sm.a * sm.a * r / c) * cs.pot->hessian(q);
-            }
-            dropped += sum / double(e.samples.size());
-        }
-        CHECK((Hgn + w * dropped - H).norm() <= 1e-9 * std::max(1., H.norm()));
-    }
-}
-
 TEST_CASE("cubed-amips-energy-3d-volume-weighted", "[offset][potential]")
 {
     // The energy's AMIPS term: w sum_t vol(t) AMIPS(t)^3 with the moving vertex first in each
@@ -1163,114 +1074,135 @@ TEST_CASE("cubed-amips-energy-3d-volume-weighted", "[offset][potential]")
     }
 }
 
-TEST_CASE("vol-amips-energy-3d", "[offset][potential]")
+TEST_CASE("cubed-amips-energy-2d-area-weighted", "[offset][potential][2d]")
 {
-    // use_rest_pose's AMIPS term: w sum_t vol(t) A_t^3, A against a reference R. Against the
-    // regular tet it is CubedAMIPSEnergy3D's number; against a rest R it matches value_of() cell
-    // by cell, with gradient and Hessian against central differences; a cell congruent to its
-    // rest reads A = 3, so vol 27; an inverted cell is +inf and an invalid step.
-    const std::array<std::array<Vector3d, 3>, 3> others = {{
-        {{Vector3d(1., 0.1, 0.), Vector3d(0.2, 1.1, 0.05), Vector3d(0.1, 0.3, 0.9)}},
-        {{Vector3d(-0.9, 0.2, 0.1), Vector3d(-0.1, -0.8, 0.3), Vector3d(0.1, 0.1, -1.)}},
-        {{Vector3d(0.3, -1., 0.2), Vector3d(1., 0.2, -0.4), Vector3d(-0.2, 0.1, 1.1)}},
-    }};
-    std::vector<std::array<Vector3d, 3>> qs;
-    std::vector<std::array<double, 12>> cubed;
-    for (auto o : others) {
-        if (!wmtk::utils::orient3d(Vector3d::Zero(), o[0], o[1], o[2])) std::swap(o[1], o[2]);
-        qs.push_back(o);
-        std::array<double, 12> c{};
-        for (int k = 0; k < 3; ++k) {
-            for (int j = 0; j < 3; ++j) c[size_t(3 + 3 * k + j)] = o[size_t(k)][j];
-        }
-        cubed.push_back(c);
-    }
-    const Eigen::Matrix3d Rreg = VolAMIPSEnergy3D::regular_rest();
-    Eigen::Matrix3d Rrest;
-    Rrest.col(0) = Vector3d(1.2, 0.1, 0.);
-    Rrest.col(1) = Vector3d(0.3, 0.8, 0.1);
-    Rrest.col(2) = Vector3d(0.2, 0.2, 0.6);
-    REQUIRE(Rrest.determinant() > 0.);
-    const double w = 0.37;
-
-    // A regular tet: vol A^3 = (sqrt2/12) * 27.
-    {
-        const std::array<Vector3d, 4> p = {
-            {Vector3d::Zero(), Rreg.col(0), Rreg.col(1), Rreg.col(2)}};
-        CHECK(
-            VolAMIPSEnergy3D::value_of(p, Rreg) ==
-            Catch::Approx(std::sqrt(2.) / 12. * 27.).epsilon(1e-12));
-    }
-    // A cell congruent to its rest: A = 3, so vol 27.
-    {
-        const Vector3d o(0.3, -0.2, 0.1);
-        const std::array<Vector3d, 4> p = {
-            {o, o + Rrest.col(0), o + Rrest.col(1), o + Rrest.col(2)}};
-        CHECK(
-            VolAMIPSEnergy3D::value_of(p, Rrest) ==
-            Catch::Approx(27. * Rrest.determinant() / 6.).epsilon(1e-12));
-    }
-
-    const double h = 1e-6;
-    for (const Vector3d& x :
-         {Vector3d(0.05, -0.02, 0.03), Vector3d(-0.1, 0.1, 0.), Vector3d(0., 0., 0.)}) {
-        VectorXd xv = x;
-        // Against the regular tet: CubedAMIPSEnergy3D's number.
-        {
-            std::vector<VolAMIPSEnergy3D::Cell> cells;
-            for (const auto& q : qs) {
-                VolAMIPSEnergy3D::Cell c;
-                REQUIRE(VolAMIPSEnergy3D::cell(q, Rreg, c));
-                cells.push_back(c);
+    // The 2D twin of cubed-amips-energy-3d-volume-weighted: the energy's AMIPS term, w sum_t
+    // area(t) AMIPS(t)^3 with the moving vertex first in each face, AMIPS the engine's AMIPS2D.
+    // The value against the determinant's area and AMIPS2D computed independently, gradient and
+    // Hessian against central differences. Over the range: a ring of three faces around the
+    // origin, a ring with a needle face (height 1e-3 of its base), and a nearly flat face alone
+    // (height 1e-6), each at scales 1e-3, 1 and 1e3, at the origin and translated by 10.6 times
+    // its scale (AMIPS2D reads absolute coordinates), and at three positions of the moving vertex.
+    // The difference step balances the truncation error, (h / hmin)^2 with hmin the shortest
+    // distance from x to a line through a face's fixed corners (the length on which the term
+    // varies), against the rounding of AMIPS2D's determinant, eps L / h at coordinates of size L:
+    // h = cbrt(eps L hmin^2). The derivatives' thresholds are 3D's (gradient 1e-5, Hessian 1e-4,
+    // relative); the value's is 3D's 1e-12 plus AMIPS2D's own rounding (see `cond` below). The
+    // measured maxima are printed.
+    using Ring = std::vector<std::array<Vector2d, 2>>;
+    const std::vector<std::pair<const char*, Ring>> rings = {
+        {"three faces",
+         {{Vector2d(1., 0.1), Vector2d(-0.4, 0.9)},
+          {Vector2d(-0.4, 0.9), Vector2d(-0.6, -0.8)},
+          {Vector2d(-0.6, -0.8), Vector2d(1., 0.1)}}},
+        {"needle",
+         {{Vector2d(1., 0.001), Vector2d(-1., 0.001)},
+          {Vector2d(-1., 0.001), Vector2d(0.2, -0.9)},
+          {Vector2d(0.2, -0.9), Vector2d(1., 0.001)}}},
+        {"nearly flat face", {{Vector2d(1., 1e-6), Vector2d(-1., 1e-6)}}}};
+    const double w = 0.7;
+    double worst_v = 0., worst_g = 0., worst_h = 0.;
+    int n = 0;
+    for (const auto& [name, ring] : rings) {
+        for (const auto& [scale, shift] : std::vector<std::pair<double, double>>{
+                 {1e-3, 0.},
+                 {1., 0.},
+                 {1e3, 0.},
+                 {1e-3, 10.},
+                 {1., 10.},
+                 {1e3, 10.}}) {
+            const Vector2d T = shift * scale * Vector2d(1., 0.37);
+            std::vector<std::array<double, 6>> cells;
+            for (auto o : ring) {
+                for (Vector2d& q : o) q = T + scale * q;
+                if (!wmtk::utils::orient2d(T, o[0], o[1])) std::swap(o[0], o[1]);
+                cells.push_back({{T.x(), T.y(), o[0].x(), o[0].y(), o[1].x(), o[1].y()}});
             }
-            VolAMIPSEnergy3D e(cells, w);
-            CubedAMIPSEnergy3D ref(cubed, w);
-            CHECK(e.value(xv) == Catch::Approx(ref.value(xv)).epsilon(1e-10));
-        }
-        // Against a rest: value_of() cell by cell, and the derivatives.
-        std::vector<VolAMIPSEnergy3D::Cell> cells;
-        double want = 0.;
-        for (const auto& q : qs) {
-            VolAMIPSEnergy3D::Cell c;
-            REQUIRE(VolAMIPSEnergy3D::cell(q, Rrest, c));
-            cells.push_back(c);
-            want += VolAMIPSEnergy3D::value_of({{x, q[0], q[1], q[2]}}, Rrest);
-        }
-        VolAMIPSEnergy3D energy(cells, w);
-        CHECK(energy.value(xv) == Catch::Approx(w * want).epsilon(1e-12));
-        VectorXd g;
-        energy.gradient(xv, g);
-        MatrixXd H;
-        energy.hessian(xv, H);
-        for (int k = 0; k < 3; ++k) {
-            VectorXd xp = xv, xm = xv;
-            xp[k] += h;
-            xm[k] -= h;
-            const double fd = (energy.value(xp) - energy.value(xm)) / (2. * h);
-            INFO("k " << k << " fd " << fd << " analytic " << g[k]);
-            CHECK(std::abs(fd - g[k]) <= 1e-5 * std::max(1., std::abs(g[k])));
-            VectorXd gp, gm;
-            energy.gradient(xp, gp);
-            energy.gradient(xm, gm);
-            for (int j = 0; j < 3; ++j) {
-                const double fdh = (gp[j] - gm[j]) / (2. * h);
-                INFO("H(" << j << "," << k << ") fd " << fdh << " analytic " << H(j, k));
-                CHECK(std::abs(fdh - H(j, k)) <= 1e-4 * std::max(1., std::abs(H(j, k))));
+            CubedAMIPSEnergy2D energy(cells, w);
+            // the moving vertex near the origin, well inside every face's half-plane
+            const double hmin_base = std::string(name) == "three faces" ? 0.1 : 1e-3;
+            const double off = std::string(name) == "nearly flat face" ? 2e-7 : 0.2 * hmin_base;
+            for (const Vector2d& dir :
+                 {Vector2d(0.3, -0.4), Vector2d(-0.5, 0.1), Vector2d(0., 0.)}) {
+                const Vector2d x = T + scale * off * dir;
+                VectorXd xv = x;
+                // `cond`: the largest |X|^2 / (2 area) over the faces, X their absolute corners.
+                // area AMIPS^3 = (sqrt3/4) T AMIPS^2 exactly; the two differ in floating point by
+                // AMIPS2D's determinant, which it takes in absolute coordinates, so by about
+                // eps |X|^2 / (2 area) relative, against the area from the edge vectors here.
+                double want = 0., hmin = std::numeric_limits<double>::infinity(), cond = 0.;
+                for (auto c : cells) {
+                    c[0] = x[0];
+                    c[1] = x[1];
+                    const Vector2d p0(c[0], c[1]), p1(c[2], c[3]), p2(c[4], c[5]);
+                    const Vector2d u = p1 - p0, v = p2 - p0;
+                    const double area = std::abs(u.x() * v.y() - u.y() * v.x()) / 2.;
+                    const double a = wmtk::AMIPS2D_energy(c);
+                    want += area * a * a * a;
+                    hmin = std::min(hmin, 2. * area / (p2 - p1).norm());
+                    const double X2 =
+                        std::max({p0.squaredNorm(), p1.squaredNorm(), p2.squaredNorm()});
+                    cond = std::max(cond, X2 / (2. * area));
+                }
+                INFO(name << ", scale " << scale << ", shift " << shift << ", x " << x.transpose());
+                REQUIRE(energy.is_step_valid(xv, xv));
+                const double ev = std::abs(energy.value(xv) - w * want) / (w * want);
+                INFO("value error " << ev << ", condition " << cond);
+                CHECK(ev <= 1e-12 + 10. * 2.2e-16 * cond);
+                worst_v = std::max(worst_v, ev);
+                VectorXd g;
+                energy.gradient(xv, g);
+                MatrixXd H;
+                energy.hessian(xv, H);
+                const double h = std::cbrt(1e-16 * scale * (1. + shift) * hmin * hmin);
+                Eigen::Vector2d fdg;
+                Eigen::Matrix2d fdH;
+                for (int k = 0; k < 2; ++k) {
+                    VectorXd xp = xv, xm = xv;
+                    xp[k] += h;
+                    xm[k] -= h;
+                    fdg[k] = (energy.value(xp) - energy.value(xm)) / (2. * h);
+                    VectorXd gp, gm;
+                    energy.gradient(xp, gp);
+                    energy.gradient(xm, gm);
+                    fdH.col(k) = (gp - gm) / (2. * h);
+                }
+                const double eg = (fdg - Eigen::Vector2d(g)).norm() / g.norm();
+                const double eh = (fdH - Eigen::Matrix2d(H)).norm() / H.norm();
+                INFO("gradient error " << eg << ", Hessian error " << eh);
+                CHECK(eg <= 1e-5);
+                CHECK(eh <= 1e-4);
+                worst_g = std::max(worst_g, eg);
+                worst_h = std::max(worst_h, eh);
+                ++n;
             }
         }
     }
+    std::printf(
+        "cubed-amips-energy-2d-area-weighted: %d points, max relative error: value %.1e "
+        "gradient %.1e Hessian %.1e\n",
+        n,
+        worst_v,
+        worst_g,
+        worst_h);
+}
 
-    // An inverted cell: x beyond the plane of the first cell's other three corners.
-    {
-        VolAMIPSEnergy3D::Cell c;
-        REQUIRE(VolAMIPSEnergy3D::cell(qs[0], Rreg, c));
-        VolAMIPSEnergy3D e({c}, 1.);
-        const VectorXd inside = Vector3d(0., 0., 0.);
-        const VectorXd beyond = Vector3d(2., 2., 2.);
-        CHECK(std::isfinite(e.value(inside)));
-        CHECK(e.is_step_valid(inside, inside));
-        CHECK(std::isinf(e.value(beyond)));
-        CHECK(!e.is_step_valid(inside, beyond));
+TEST_CASE("cubed-amips-energy-2d-area-weighted-flattening", "[offset][potential][2d]")
+{
+    // The 2D twin of cubed-amips-energy-3d-volume-weighted-flattening: a face flattening at fixed
+    // edge lengths: area AMIPS^3 grows like 1/height^2 (AMIPS like 1/height, the area like
+    // height), never collapses to 0 the way a floating-point determinant of a nearly flat face can.
+    const Vector2d q1(1., 0.), q2(0.4, 0.); // the edge opposite x, on y = 0
+    double prev = 0.;
+    for (const double hgt : {1e-2, 1e-4, 1e-6, 1e-8, 1e-10}) {
+        Vector2d a = q1, b = q2;
+        if (!wmtk::utils::orient2d(Vector2d(0.6, hgt), a, b)) std::swap(a, b);
+        CubedAMIPSEnergy2D e({{{0., 0., a.x(), a.y(), b.x(), b.y()}}}, 1.);
+        const double v = e.value(VectorXd(Vector2d(0.6, hgt)));
+        INFO("height " << hgt << " value " << v);
+        CHECK(std::isfinite(v));
+        if (prev > 0.) CHECK(v > 5e3 * prev); // 1/height^2: x1e4 per step, allow slack
+        prev = v;
     }
 }
 
@@ -1734,7 +1666,7 @@ TEST_CASE("band-volume-exact-min-cached", "[offset][potential]" + release_only)
 
 TEST_CASE("face-mean-sq-cos", "[offset][potential]")
 {
-    // EXPERIMENTAL_settle_mark "rms": face_mean_sq_cos() against a dense lattice
+    // settle_mark "rms": face_mean_sq_cos() against a dense lattice
     // mean of (d - delta)^2 (n . grad d) over the face, on a cube of half-size 1. Over the top
     // face's interior (d = z - 1 affine, grad d = +z) the 3-edge-midpoint rule is exact, level or
     // tilted; across the rounded region around the edge x = z = 1 it is close.
@@ -1805,7 +1737,7 @@ TEST_CASE("face-mean-sq-cos", "[offset][potential]")
 
 TEST_CASE("front-face-max-distance", "[offset][potential]")
 {
-    // EXPERIMENTAL_settle_refinement's face test. min_triangle_distance() is the min over ALL
+    // The settle test's face test. min_triangle_distance() is the min over ALL
     // triangles of Envelope::primitive_triangle_distance(), and min_max_corner_distance()
     // the min over ALL triangles of the max corner distance (brute force, on a cube and on a
     // random soup); primitive_triangle_distance() is the distance between two triangles: h for

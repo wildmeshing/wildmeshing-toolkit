@@ -37,10 +37,6 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include "orig/Args.h"
-#include "orig/MeshRefinement.h"
-#include "orig/State.h"
-
 namespace wmtk::components::tetwild {
 
 namespace {
@@ -113,255 +109,6 @@ void TetWildMesh::optimization_sanity_checks_extra()
     }
 }
 
-void TetWildMesh::mesh_improvement_legacy(int max_its)
-{
-    logger().set_level(spdlog::level::level_enum::debug);
-
-    // m_envelope is an Envelope already; the dynamic_cast these lines used to do was
-    // a no-op left over from when it was held as the abstract envelope base, since removed.
-    Envelope* env = m_envelope.get();
-    Envelope* env_b = m_envelope.get();
-    if (env == nullptr) {
-        log_and_throw_error("Legacy TetWild can only be used with sample envelope.");
-    }
-
-    orig::Args args;
-    args.initial_edge_len_rel = m_params.lr;
-    args.initial_edge_len_abs = m_params.l;
-    args.eps_rel = m_params.epsr;
-    args.filter_energy_thres = m_params.stop_energy;
-    args.max_num_passes = max_its;
-    orig::State state(args, m_params.diag_l); // TODO check if params are correct
-    {
-        // check if mesh is closed
-        state.is_mesh_closed = true;
-        for (const Tuple& v : get_vertices()) {
-            const size_t vid = v.vid(*this);
-            if (vertex_has_edge_of_kind(vid, FeatureEdgeAttributes::order2)) {
-                state.is_mesh_closed = false;
-                break;
-            }
-        }
-    }
-
-    orig::MeshRefinement legacy_tetwild(*env, *env_b, args, state);
-    // add tets and vertices
-    {
-        // tets
-        assert(legacy_tetwild.tets.empty());
-        legacy_tetwild.tets.reserve(tet_capacity());
-        for (size_t i = 0; i < tet_capacity(); ++i) {
-            const auto vi = oriented_tet_vids(i);
-            std::array<int, 4> v;
-            for (size_t j = 0; j < 4; ++j) {
-                v[j] = (int)vi[j];
-            }
-            legacy_tetwild.tets.emplace_back(v);
-        }
-
-        // is_surface faces
-        legacy_tetwild.is_surface_fs.resize(tet_capacity());
-        for (size_t i = 0; i < legacy_tetwild.is_surface_fs.size(); ++i) {
-            for (size_t j = 0; j < 4; ++j) {
-                legacy_tetwild.is_surface_fs[i][j] = state.NOT_SURFACE;
-            }
-        }
-
-        for (size_t i = 0; i < legacy_tetwild.tets.size(); ++i) {
-            const auto& v = oriented_tet_vids(i);
-            const auto [f0, fid0] = tuple_from_face({{v[1], v[2], v[3]}});
-            const auto [f1, fid1] = tuple_from_face({{v[0], v[2], v[3]}});
-            const auto [f2, fid2] = tuple_from_face({{v[0], v[1], v[3]}});
-            const auto [f3, fid3] = tuple_from_face({{v[0], v[1], v[2]}});
-
-            if (m_face_attribute[fid0].m_is_surface_fs) {
-                legacy_tetwild.is_surface_fs[i][0] = 1;
-            }
-            if (m_face_attribute[fid1].m_is_surface_fs) {
-                legacy_tetwild.is_surface_fs[i][1] = 1;
-            }
-            if (m_face_attribute[fid2].m_is_surface_fs) {
-                legacy_tetwild.is_surface_fs[i][2] = 1;
-            }
-            if (m_face_attribute[fid3].m_is_surface_fs) {
-                legacy_tetwild.is_surface_fs[i][3] = 1;
-            }
-        }
-
-        // faces
-        std::map<int, int> bbx_fids;
-        bbx_fids[0] = -1;
-        bbx_fids[1] = -2;
-        bbx_fids[2] = -3;
-        bbx_fids[3] = -4;
-        bbx_fids[4] = -5;
-        bbx_fids[5] = -6;
-        // edges
-        std::map<std::set<int>, int> bbx_eids;
-        // 5
-        // 0, 2, 1, 3
-        // 4
-        bbx_eids[std::set<int>{5, 0}] = -1;
-        bbx_eids[std::set<int>{5, 2}] = -2;
-        bbx_eids[std::set<int>{5, 1}] = -3;
-        bbx_eids[std::set<int>{5, 3}] = -4;
-        bbx_eids[std::set<int>{0, 2}] = -5;
-        bbx_eids[std::set<int>{0, 3}] = -6;
-        bbx_eids[std::set<int>{2, 1}] = -7;
-        bbx_eids[std::set<int>{1, 3}] = -8;
-        bbx_eids[std::set<int>{4, 0}] = -9;
-        bbx_eids[std::set<int>{4, 2}] = -10;
-        bbx_eids[std::set<int>{4, 1}] = -11;
-        bbx_eids[std::set<int>{4, 3}] = -12;
-
-        // vertices
-        legacy_tetwild.tet_vertices.resize(vert_capacity());
-        for (size_t i = 0; i < vert_capacity(); ++i) {
-            const auto& VA = m_vertex_attribute[i];
-            orig::TetVertex& v = legacy_tetwild.tet_vertices[i];
-            v.pos = VA.pos();
-            v.posf = VA.m_posf;
-            v.is_on_bbox = !VA.on_bbox_faces.empty();
-            if (v.is_on_bbox) {
-                /**
-                 * This is a bit ugly but we need to assign all bbox faces and edges a unique ID
-                 */
-                for (const int fid : VA.on_bbox_faces) {
-                    v.on_face.insert(bbx_fids[fid]);
-                }
-
-                if (VA.on_bbox_faces.size() == 2) {
-                    std::set<int> bbx(VA.on_bbox_faces.begin(), VA.on_bbox_faces.end());
-                    v.on_edge.insert(bbx_eids[bbx]);
-                } else if (VA.on_bbox_faces.size() == 3) {
-                    // bbox corner
-                    for (size_t j = 0; j < 3; ++j) {
-                        std::set<int> bbx{VA.on_bbox_faces[j], VA.on_bbox_faces[(j + 1) % 3]};
-                        v.on_edge.insert(bbx_eids[bbx]);
-                    }
-                    v.on_fixed_vertex = true; // cannot move corner
-                } else if (VA.on_bbox_faces.size() > 3) {
-                    log_and_throw_error("Vertex should not be on more than 3 bbox faces");
-                }
-            }
-            v.is_on_boundary = vertex_has_edge_of_kind(i, FeatureEdgeAttributes::order2);
-            v.is_on_surface = VA.m_is_on_surface;
-            v.is_rounded = VA.m_is_rounded;
-            for (const size_t tid : get_one_ring_tids_for_vertex(i)) {
-                v.conn_tets.insert((int)tid);
-            }
-        }
-    }
-
-    legacy_tetwild.prepareData();
-    legacy_tetwild.refine(); // the actual tetwild
-
-    // write back to our format
-    logger().info("Write back to WMTK format");
-    {
-        const auto& tets = legacy_tetwild.tets;
-        size_t tet_count = std::count(
-            legacy_tetwild.t_is_removed.begin(),
-            legacy_tetwild.t_is_removed.end(),
-            false);
-
-        MatrixXi T;
-        T.resize(tet_count, 4);
-        tet_count = 0;
-        for (size_t i = 0; i < tets.size(); ++i) {
-            if (legacy_tetwild.t_is_removed[i]) {
-                continue;
-            }
-            for (size_t j = 0; j < 4; ++j) {
-                T(tet_count, j) = tets[i][j];
-            }
-            ++tet_count;
-        }
-
-        init(T);
-        // The legacy optimizer hands back surface flags only, not the input's orientation, so
-        // a tracked-surface winding number has to go back to guessing it.
-        m_tracks_orientation = false;
-
-        const auto& verts = legacy_tetwild.tet_vertices;
-        assert(verts.size() >= vert_capacity());
-        for (size_t i = 0; i < vert_capacity(); ++i) {
-            auto& VA = m_vertex_attribute[i];
-            const orig::TetVertex& v = verts[i];
-            VA.m_is_rounded = v.is_rounded;
-            if (v.is_rounded) {
-                VA.m_posf = v.posf;
-                VA.set_pos_to_posf();
-            } else {
-                VA.set_pos(v.pos);
-                VA.m_posf = to_double(v.pos);
-            }
-            VA.m_sizing_scalar = v.adaptive_scale;
-            VA.m_is_on_surface = v.is_on_surface;
-            // logger().info("DEBUG on_bbox");
-            if (v.is_on_bbox) {
-                VA.on_bbox_faces.clear();
-                for (const int id : v.on_face) {
-                    VA.on_bbox_faces.emplace_back(1 - id);
-                }
-                std::sort(VA.on_bbox_faces.begin(), VA.on_bbox_faces.end());
-            }
-        }
-        for (size_t i = vert_capacity(); i < verts.size(); ++i) {
-            if (!legacy_tetwild.v_is_removed[i]) {
-                logger().error("Vertex {} is not removed", i);
-            }
-        }
-
-        tet_count = 0;
-        for (size_t i = 0; i < tets.size(); ++i) {
-            if (legacy_tetwild.t_is_removed[i]) {
-                continue;
-            }
-            const auto& v = oriented_tet_vids(tet_count);
-            const auto [f0, fid0] = tuple_from_face({{v[1], v[2], v[3]}});
-            const auto [f1, fid1] = tuple_from_face({{v[0], v[2], v[3]}});
-            const auto [f2, fid2] = tuple_from_face({{v[0], v[1], v[3]}});
-            const auto [f3, fid3] = tuple_from_face({{v[0], v[1], v[2]}});
-
-            if (legacy_tetwild.is_surface_fs[i][0] == 1) {
-                m_face_attribute[fid0].m_is_surface_fs = true;
-            }
-            if (legacy_tetwild.is_surface_fs[i][1] == 1) {
-                m_face_attribute[fid1].m_is_surface_fs = true;
-            }
-            if (legacy_tetwild.is_surface_fs[i][2] == 1) {
-                m_face_attribute[fid2].m_is_surface_fs = true;
-            }
-            if (legacy_tetwild.is_surface_fs[i][3] == 1) {
-                m_face_attribute[fid3].m_is_surface_fs = true;
-            }
-            ++tet_count;
-        }
-
-        // init(T) left the edge slots holding the old mesh's tags, and the outputs read them
-        // (on_open_boundary, the feature curves). The legacy optimizer carries no curve tags:
-        // clear them, and tag the output's open boundaries again from its tracked faces. Until
-        // 2026-10 a per-vertex flag was written back from the legacy optimizer instead.
-        if (m_track_feature_edges) {
-            for (size_t i = 0; i < m_feature_edge_attribute.size(); ++i) {
-                m_feature_edge_attribute[i] = FeatureEdgeAttributes{};
-            }
-        }
-        tag_order2_edges(
-            m_tet_params.order2_eps() * m_tet_params.order2_envelope_ratio,
-            m_envelope && m_envelope->use_exact);
-
-        for (const Tuple& t : get_tets()) {
-            // This could be also transferred from legacy_tetwild but I wanted to do that here to
-            // ensure the energy is computed in the same way.
-            const double e = get_quality(t);
-            m_tet_attribute[t.tid(*this)].m_quality = e;
-        }
-    }
-    logger().info("Finish legacy mesh refinement.");
-}
-
 size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
 {
     // Clamped above, as the original TetWild's updateScalarField target does by ratcheting
@@ -408,6 +155,14 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
         seeds,
         std::max(0, m_params.stuck_refine_rings),
         m_params.stuck_refine_factor);
+    utils::warn_if_sizing_at_floor(
+        m_warned_sizing_floor,
+        region_size,
+        refined,
+        m_params.stuck_refine_floor(),
+        m_params.l,
+        m_params.eps,
+        worst.back().first);
 
     logger().info(
         "[stuck-refine] worst {} tets (maxE {:.4}), refined {} of {} region vertices, "
@@ -433,7 +188,7 @@ std::pair<size_t, size_t> TetWildMesh::refine_sizing_near_vertices(
     const auto refined = utils::apply_sizing_refinement(
         region,
         factor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         sizing);
     gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
     return {refined.size(), region.size()};
@@ -691,13 +446,13 @@ void TetWildMesh::compute_winding_number(
     const Eigen::MatrixXd& barycenters,
     const std::vector<Vector3d>& vertices,
     const std::vector<std::array<size_t, 3>>& faces,
-    const InputSet bounding)
+    const std::optional<LabelIds>& bounding)
 {
     // With filter_inputs, the tracked faces of those inputs only; all of them otherwise, by the
     // code that ran before the key.
-    const bool all_inputs = bounding == ~InputSet(0);
+    const bool all_inputs = !bounding;
     const auto bounds = [&](const FaceAttributes& f) {
-        return all_inputs || (f.input_set() & bounding) != 0;
+        return all_inputs || f.labels().intersects(*bounding);
     };
     Eigen::MatrixXd V;
     Eigen::MatrixXi F;
@@ -739,8 +494,9 @@ void TetWildMesh::compute_winding_number(
             size_t n_shared = 0;
             for (const auto& f : get_faces()) {
                 const auto& attr = m_face_attribute[f.fid(*this)];
-                const InputSet set = attr.input_set();
-                if (attr.m_is_surface_fs && (set & bounding) != 0 && (set & (set - 1)) != 0) {
+                const LabelIds& set = attr.labels();
+                if (attr.m_is_surface_fs && (!bounding || set.intersects(*bounding)) &&
+                    set.count() > 1) {
                     ++n_shared;
                 }
             }
@@ -755,7 +511,7 @@ void TetWildMesh::compute_winding_number(
 #endif
             for (const auto& f : get_faces()) {
                 const auto& attr = m_face_attribute[f.fid(*this)];
-                const int o = attr.orientation_of(bounding);
+                const int o = attr.orientation_of(bounding ? *bounding : attr.labels());
                 if (!attr.m_is_surface_fs || o == 0 || !bounds(attr)) continue;
                 std::array<size_t, 3> v = get_face_vids(f);
                 std::sort(v.begin(), v.end());
@@ -826,7 +582,7 @@ void TetWildMesh::compute_input_winding_numbers(
     const std::vector<std::array<size_t, 3>>& faces,
     const std::vector<int>& face_input,
     const int n_inputs,
-    const InputSet bounding)
+    const std::optional<LabelIds>& bounding)
 {
     assert(faces.size() == face_input.size());
     Eigen::MatrixXd V(vertices.size(), 3);
@@ -848,12 +604,12 @@ void TetWildMesh::compute_input_winding_numbers(
         NUM_THREADS);
     // With filter_inputs, the sum over those inputs only: the others do not bound the domain.
     Eigen::VectorXd W;
-    if (bounding == ~InputSet(0)) {
+    if (!bounding) {
         W = W_per_input.rowwise().sum();
     } else {
         W = Eigen::VectorXd::Zero(W_per_input.rows());
         for (int p = 0; p < n_inputs; ++p) {
-            if (p < SurfaceTagAttributes::max_inputs && ((bounding >> p) & 1)) {
+            if (p < max_labels && bounding->contains(LabelId(p))) {
                 W += W_per_input.col(p);
             }
         }
@@ -997,13 +753,13 @@ void TetWildMesh::init_vertex_order()
         NUM_THREADS);
 }
 
-int TetWildMesh::flood_fill(const InputSet bounding)
+int TetWildMesh::flood_fill(const std::optional<LabelIds>& bounding)
 {
     // A face the fill crosses: not tracked, or, with filter_inputs, tracked for other inputs only.
-    const bool all_inputs = bounding == ~InputSet(0);
+    const bool all_inputs = !bounding;
     const auto crossed = [&](const Tuple& f) {
         const auto& attr = m_face_attribute[f.fid(*this)];
-        return !attr.m_is_surface_fs || (!all_inputs && (attr.input_set() & bounding) == 0);
+        return !attr.m_is_surface_fs || (!all_inputs && !attr.labels().intersects(*bounding));
     };
     int current_id = 0;
     auto tets = get_tets();
@@ -1221,9 +977,7 @@ void TetWildMesh::save_paraview(const std::string& path, const bool use_hdf5, Me
     writer->add_field("order", v_order);
 
 
-    if (writer->write_mesh(out_path, V, T, paraviewo::CellType::Tetrahedron) && !output) {
-        logger().info("Write {}", out_path);
-    }
+    writer->write_mesh_and_log(out_path, V, T, paraviewo::CellType::Tetrahedron);
 
     // surface
     {
@@ -1236,10 +990,7 @@ void TetWildMesh::save_paraview(const std::string& path, const bool use_hdf5, Me
         surf_writer->add_field("on_open_boundary", v_is_on_open_boundary);
         surf_writer->add_field("order", v_order);
 
-        if (surf_writer->write_mesh(surf_out_path, V, F, paraviewo::CellType::Triangle) &&
-            !output) {
-            logger().info("Write {}", surf_out_path);
-        }
+        surf_writer->write_mesh_and_log(surf_out_path, V, F, paraviewo::CellType::Triangle);
     }
 }
 

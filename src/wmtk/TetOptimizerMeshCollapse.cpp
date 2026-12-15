@@ -123,9 +123,16 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     // an edge that is already at target only makes its neighbours longer, so this is where
     // "as few elements as hold the max energy" has to be traded against "elements the size
     // the user asked for". Deliberately NOT scaled by the sizing field: see
-    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work.
+    // OptimizerParameters::coarsen_unbounded. Cheap, so it goes before any ring work. With a
+    // sizing mesh the target is the length it asks for at the edge's ends.
     if (m_coarsen_mode && !m_params.coarsen_unbounded) {
-        if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
+        if (m_sizing_mesh) {
+            const double t =
+                0.8 * 0.5 * (coarsen_target_length(v1_id) + coarsen_target_length(v2_id));
+            if (cache.edge_length > t) {
+                return collapse_reject(CollapseReject::coarsen_length);
+            }
+        } else if (cache.edge_length * cache.edge_length > m_params.collapsing_l2) {
             return collapse_reject(CollapseReject::coarsen_length);
         }
     }
@@ -171,6 +178,10 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     // The application counts its own reasons (CollapseReject::app_*).
     if (!collapse_before_vertex(v1_id, v2_id, cache.edge_length)) {
         return false;
+    }
+
+    if (m_params.limit_collapse_length && collapse_leaves_long_edge(v1_id, v2_id)) {
+        return collapse_reject(CollapseReject::limit_length);
     }
 
 
@@ -247,13 +258,22 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         }
         auto [_1, global_fid1] = tuple_from_face(f_vids);
         auto [_2, global_fid2] = tuple_from_face({{v2_id, f_vids[1], f_vids[2]}});
-        auto f_attr = m_face_attribute.at(global_fid1);
-        f_attr.merge(m_face_attribute.at(global_fid2));
+        const FaceAttributes& a1 = m_face_attribute.at(global_fid1);
+        const FaceAttributes& a2 = m_face_attribute.at(global_fid2);
+        auto f_attr = a1;
+        f_attr.merge(a2);
         // (v1,l1,l2) and (v2,l1,l2) become one face (v2,l1,l2): renaming v1 to v2 keeps the
-        // first one's orientation along that order, and the two sheets add up.
+        // first one's orientation along that order, and the two sheets add up. Where they cancel
+        // the face keeps the direction of the first added (add_orientation_from()): a tracked
+        // one's, not that of a face off the surface, whose tie-break was never set.
         const std::array<size_t, 3> merged{{v2_id, f_vids[1], f_vids[2]}};
-        f_attr.set_orientation_from(m_face_attribute.at(global_fid1), f_vids, merged);
-        f_attr.add_orientation_from(m_face_attribute.at(global_fid2), merged, merged);
+        if (a1.m_is_surface_fs || !a2.m_is_surface_fs) {
+            f_attr.set_orientation_from(a1, f_vids, merged);
+            f_attr.add_orientation_from(a2, merged, merged);
+        } else {
+            f_attr.set_orientation_from(a2, merged, merged);
+            f_attr.add_orientation_from(a1, f_vids, merged);
+        }
         cache.changed_faces.push_back(std::make_pair(f_attr, f_vids));
     }
 
@@ -324,7 +344,8 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
                         // check if this face is actually on the surface
                         continue;
                     }
-                    if (m_face_attribute.at(fid).oriented()) {
+                    // Or of count 0, where the tie-break is read (orient_tied_faces()).
+                    if (m_face_attribute.at(fid).oriented() || m_orients_tied_faces) {
                         const std::array<size_t, 3> renamed{{v2_id, va, vb}};
                         FaceAttributes o;
                         o.set_orientation_from(m_face_attribute.at(fid), f, renamed);
@@ -413,6 +434,11 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
                (m_track_feature_points &&
                 m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT);
     };
+    // A vertex of a curve moves along it only (collapse_leaves_curve()). Before the link
+    // condition, which walks more.
+    if (m_params.preserve_topology && collapse_leaves_curve(v1_id, v2_id, loc.eid(*this))) {
+        return collapse_reject(CollapseReject::off_curve);
+    }
     if (m_params.preserve_topology && on_substructure(v1_id) && on_substructure(v2_id)) {
         if (!substructure_link_condition(loc)) {
             return collapse_reject(CollapseReject::substructure_link);
@@ -459,12 +485,25 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
     // surface
     // and open boundary
     if (cache.edge_length > 0) {
+        // surface envelope: every new surface face inside its containment envelope
+        // (surface_triangle_is_outside, asked in Envelope::any_outside's order)
+        thread_local std::vector<Envelope::TriangleQuery> queries;
+        thread_local std::vector<std::shared_ptr<Envelope>> envelopes; // keeps them alive
+        queries.clear();
+        envelopes.clear();
+        const auto& VA = m_vertex_attribute;
         for (const auto& [vids, attr] : cache.surface_faces) {
-            // surface envelope
-            if (surface_triangle_is_outside(vids[0], vids[1], vids[2], attr)) {
-                return collapse_reject(CollapseReject::after_envelope);
-            }
+            std::shared_ptr<Envelope> env = surface_envelope_for_face(vids, attr);
+            if (!env) continue;
+            queries.emplace_back(
+                env.get(),
+                std::array<Eigen::Vector3d, 3>{
+                    {VA[vids[0]].m_posf, VA[vids[1]].m_posf, VA[vids[2]].m_posf}});
+            envelopes.push_back(std::move(env));
         }
+        const bool outside = Envelope::any_outside(queries);
+        envelopes.clear();
+        if (outside) return collapse_reject(CollapseReject::after_envelope);
         // The order-2 chord gate: every cached order-2 edge (v1,x), remapped to (v2,x) at
         // caching time, must still BE order-2 substructure -- flags and containment in the
         // order-2 envelope included. Without it a sheet erodes IN-PLANE from its open
@@ -501,8 +540,11 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
     // vertex attr
     round(loc);
     VA[v2_id].m_is_on_surface = VA.at(v1_id).m_is_on_surface || VA.at(v2_id).m_is_on_surface;
-    VA[v2_id].m_sizing_scalar =
-        std::min(VA.at(v1_id).m_sizing_scalar, VA.at(v2_id).m_sizing_scalar);
+    // v2 keeps its own sizing scalar. The scalars sample a field over space, and v2 stays where
+    // it is, so the field there is still v2's value. The min of the two, the rule until
+    // 2026-12, wrote v1's value at v2's position: each split/collapse cycle moved a small value
+    // one edge outward and nothing raised it again, so the refined region grew to the domain
+    // walls.
     VA[v2_id].m_order = std::max(VA.at(v1_id).m_order, VA.at(v2_id).m_order);
 
     // no need to update on_bbox_faces
@@ -596,9 +638,11 @@ const char* TetOptimizerMesh::collapse_reject_name(const CollapseReject r)
     case CollapseReject::quality: return "quality";
     case CollapseReject::edge_leaves_envelope: return "edge_leaves_envelope";
     case CollapseReject::substructure_link: return "substructure_link";
+    case CollapseReject::off_curve: return "off_curve";
     case CollapseReject::feature_leaves_tube: return "feature_leaves_tube";
     case CollapseReject::order2_leaves_tube: return "order2_leaves_tube";
     case CollapseReject::feature_point: return "feature_point";
+    case CollapseReject::limit_length: return "limit_length";
     case CollapseReject::app_both_surfaces: return "app_both_surfaces";
     case CollapseReject::app_front_unlimited: return "app_front_unlimited";
     case CollapseReject::app_leaves_input: return "app_leaves_input";
@@ -756,6 +800,7 @@ size_t TetOptimizerMesh::coarsen_mesh()
         // 3D leaves the survivor's distance-2 vertices unclaimed, precisely where the
         // composite's smoothing writes cell qualities. Measured as a segfault (concurrent
         // TetAttributes write during the rollback journal's copy) on prism at 10 threads.
+        m_debug_pass_name = "coarsen-collapse";
         const size_t accepted = collapse_all_edges_impl(
             false,
             m_params.coarsen_smooth_ring + 1,
@@ -763,6 +808,21 @@ size_t TetOptimizerMesh::coarsen_mesh()
             /*exact_ball_lock=*/true);
         m_coarsen_mode = false;
         total += accepted;
+
+        // What the collapses left stale, cleared as after every pass of the main loop
+        // (local_operations()): the application re-derives its tracked faces from its own
+        // state, the sizing mesh is re-applied and the surface history resynced. A collapse
+        // merges the faces (v1,l1,l2) and (v2,l1,l2) of each tet it deletes, the surface flag
+        // OR-ed (SurfaceTagAttributes::merge()); where both bound a part one tet thick, the
+        // merged face can lie between two tets of the same tags, which simwild's
+        // update_attributes() unflags. Until 2026-12-02 this pass, the last of
+        // mesh_improvement(), never called it: simwild's end-of-run check reported such faces
+        // (30 to 47 per run on image-simulation's gaussian model, with coarsen_pass only), its
+        // surface history recorded them as tracked, and the later rounds held them as surface.
+        // Before the smoothing below, which reads the flags.
+        if (accepted > 0) {
+            update_attributes_and_history();
+        }
 
         const double e_after_collapse = std::get<0>(optimization_quality_stats());
 

@@ -304,6 +304,16 @@ public:
      * @param tris triangle connectivity
      */
     void init(size_t n_vertices, const std::vector<std::array<size_t, 3>>& tris);
+    /**
+     * Generate the connectivity anew: the connectivity, its slot pools and every attribute
+     * collection are cleared first, then built as init() builds them, and a vertex in no triangle
+     * is marked removed. The 2D counterpart of TetMesh::init_with_isolated_vertices(), and what
+     * rebuilds a live mesh from an image of it: init() keeps the old slots, so on a live mesh it
+     * appends to the old fans and leaves stale removal flags.
+     */
+    void init_with_isolated_vertices(
+        size_t n_vertices,
+        const std::vector<std::array<size_t, 3>>& tris);
 
     /**
      * @brief Generate the connectivity of the mesh from an IGL-style F matrix.
@@ -487,6 +497,11 @@ private:
     }
 
     SlotPool<VertexConnectivity> m_vertex_connectivity;
+    /// Whether every attribute entry past the live slots is default -- true from the end of a
+    /// consolidation until the mesh is (re)initialized, which may leave the records of a larger
+    /// earlier mesh up there. consolidate_mesh() then resets only the slots handed out since,
+    /// and otherwise the whole tail.
+    bool m_attr_tail_clean = false;
     SlotPool<TriangleConnectivity> m_tri_connectivity;
     double m_preallocation_factor = 6.0;
     bool m_use_link_condition = true;
@@ -669,6 +684,10 @@ public:
      */
     std::shared_ptr<history::TrackedCurveRecorder> start_curve_history(
         std::function<Eigen::Vector3d(size_t)> position);
+    /// Vertices `vids` moved outside any operation (a rounding sweep, say): the curve history
+    /// being recorded takes their new positions as a move (of those on the curves whose
+    /// position or low part changed).
+    void history_record_moves(const std::vector<size_t>& vids);
     /// Stop recording curves. The recorder keeps what it has.
     void stop_curve_history();
     /// Brings the recorded curves in line with `edges`, every tracked edge, after a change outside

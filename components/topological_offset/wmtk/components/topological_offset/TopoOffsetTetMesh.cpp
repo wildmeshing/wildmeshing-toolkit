@@ -4,6 +4,7 @@
 
 #include <wmtk/utils/FeatureInputs.hpp>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
 #include "TopoOffsetTetMesh.h"
 
@@ -112,10 +113,12 @@ void TopoOffsetTetMesh::init_from_image(
     const MatrixSi& F_orientation,
     const std::vector<std::string>& edge_tag_names,
     const utils::FeatureInputs* features,
-    const utils::EmbedFeaturesResult* features_placed)
+    const utils::EmbedFeaturesResult* features_placed,
+    const MatrixXr& V_exact)
 {
     // assert dimensions
     assert(V.cols() == 3);
+    assert(V_exact.size() == 0 || (V_exact.rows() == V.rows() && V_exact.cols() == 3));
     assert(T.cols() == 4);
     assert(T.rows() == T_tags.rows());
     assert((V_env.rows() == 0) || (V_env.cols() == 3));
@@ -160,6 +163,7 @@ void TopoOffsetTetMesh::init_from_image(
             m_tags_count++;
         }
     }
+    init_overlays();
 
     // The envelope surface group is registered as a tag so an OPEN sheet can be selected as the
     // input complex; a selection (offsets) is otherwise an expression over tet tags. Membership is
@@ -193,11 +197,11 @@ void TopoOffsetTetMesh::init_from_image(
             {size_t(F_tagged(r, 0)), size_t(F_tagged(r, 1)), size_t(F_tagged(r, 2))}};
         const auto face = try_tuple_from_face(vids);
         if (!face) log_and_throw_error("Tagged face {} is not a face of the tet mesh", r);
-        InputSet set = 0;
+        LabelIds set;
         for (Eigen::Index j = 0; j < F_tags.cols(); ++j)
-            if (F_tags.coeff(r, j) != 0) set |= InputSet(1) << j;
+            if (F_tags.coeff(r, j) != 0) set.insert(LabelId(j));
         auto& attr = m_face_attribute[std::get<1>(*face)];
-        attr.set_input_set(attr.input_set() | set);
+        attr.labels_mut().merge(set);
         io::orient_tagged_row(attr, vids, set, F_orientation, r);
     }
 
@@ -249,26 +253,25 @@ void TopoOffsetTetMesh::init_from_image(
         }
         for (size_t k = 0; k < features->points.size(); ++k) {
             const int bit = m_input_point_labels[k];
-            if (bit < 0 || bit >= int(SurfaceTagAttributes::max_inputs) ||
-                size_t(bit) >= m_point_names.size()) {
+            if (bit < 0 || bit >= int(max_labels) || size_t(bit) >= m_point_names.size()) {
                 log_and_throw_error(
                     "Input point {}: label {} of {} names, in {} bits",
                     k,
                     bit,
                     m_point_names.size(),
-                    SurfaceTagAttributes::max_inputs);
+                    max_labels);
             }
-            m_vertex_extra[size_t(features_placed->point_vertex[k])].point_inputs |= InputSet(1)
-                                                                                     << bit;
+            m_vertex_extra[size_t(features_placed->point_vertex[k])].point_inputs.insert(
+                LabelId(bit));
         }
         m_input_features = *features;
         for (size_t e = 0; e < features_placed->edge_tiling.size(); ++e) {
             const int bit = features->edge_input[e];
-            if (bit < 0 || bit >= int(SurfaceTagAttributes::max_inputs)) {
+            if (bit < 0 || bit >= int(max_labels)) {
                 log_and_throw_error(
                     "Edge tag {}: an edge records its tags in {} bits",
                     bit,
-                    SurfaceTagAttributes::max_inputs);
+                    max_labels);
             }
             for (const auto& seg : features_placed->edge_tiling[e]) {
                 const Tuple t = tuple_from_edge({{seg[0], seg[1]}});
@@ -277,7 +280,7 @@ void TopoOffsetTetMesh::init_from_image(
                         "Tagged edge ({}, {}) is not an edge of the tet mesh",
                         seg[0],
                         seg[1]);
-                m_edge_attribute[t.eid(*this)].feature_inputs |= InputSet(1) << bit;
+                m_edge_attribute[t.eid(*this)].feature_inputs.insert(LabelId(bit));
             }
         }
     }
@@ -291,18 +294,23 @@ void TopoOffsetTetMesh::init_from_image(
                 m_tet_attribute[t_id].tag.insert(j + 1);
             }
         }
-        if (m_tet_attribute[t_id].tag.size() == 0) { // tet is ambient
-            m_tet_attribute[t_id].tag.insert(0);
-        }
+        // The background: a tet with no tag but overlays (the input's own ambient column was
+        // dropped by the reader, io::read_cell_tags()).
+        if (!has_body(m_tet_attribute[t_id].tag)) m_tet_attribute[t_id].tag.insert(0);
     }
 
     assert(ambient_assert());
 
-    // set vertex positions
+    // set vertex positions: the exact ones when an earlier run handed them on (V_exact), so the
+    // vertices it could not round start where they are, not at a rounding that can invert tets
     const auto& verts = get_vertices();
     for (const Tuple& v : verts) {
         size_t v_id = v.vid(*this);
-        set_vertex_position(v_id, V.row(v_id));
+        if (V_exact.size() != 0) {
+            set_exact_vertex_position(v_id, Vector3r(V_exact.row(v_id)));
+        } else {
+            set_vertex_position(v_id, V.row(v_id));
+        }
     }
 
     // Once at load too: init_surfaces_and_boundaries() reads on_sheet to track the sheet group's
@@ -392,17 +400,17 @@ bool TopoOffsetTetMesh::face_is_tag_boundary(const Tuple& f) const
     // The face tags' bits only: from build_envelopes() on, the input set also carries the labels
     // assign_face_labels() gives every tracked face, which say it WAS tracked, not why.
     const size_t F = m_face_tag_names.size();
-    const InputSet face_tags = F >= size_t(SurfaceTagAttributes::max_inputs)
-                                   ? ~InputSet(0)
-                                   : (InputSet(1) << F) - InputSet(1);
-    return (m_face_attribute[fid].input_set() & face_tags) != 0;
+    const LabelIds& set = m_face_attribute[fid].labels();
+    return !set.none() && size_t(set.lowest()) < F;
 }
 
 void TopoOffsetTetMesh::untrack_covered_boundaries()
 {
-    // See the declaration. m_is_on_surface is a superset by design (vertex_is_held() walks the
-    // faces) and is not recomputed. m_is_on_region is, for the corners of the faces untracked: a
-    // vertex is on a region boundary iff a face of it is still tracked. Every corner of a band
+    // See the declaration. m_is_on_region and the base's m_is_on_surface are recomputed for the
+    // corners of the faces untracked: a vertex is on a region boundary iff a face of it is still
+    // tracked, and the front is not tracked yet (label_offset_boundary() runs later), so the two
+    // agree here. m_is_on_surface must be exact: the engine's collapse keeps a flagged vertex on
+    // the surface. Until 2026-11-17 it was left a superset. Every corner of a band
     // cell is a complex vertex or a split point of the march; a split point on a face this
     // untracks also lies on the part of that surface the band did not cover (the piece through
     // the marched edge's outer half, whose cells are not band), and so does a vertex of a
@@ -413,53 +421,131 @@ void TopoOffsetTetMesh::untrack_covered_boundaries()
     // on uday/offset-curves merged with this, 2026-11-05): it threw so before this. The vertex
     // orders come later, from the faces as they are then (init_vertex_order() in
     // optimize_offset()).
+    std::vector<Tuple> all = get_faces();
+    size_t n_off = 0, n_order2 = 0;
+    const size_t n = untrack_unbounding(all, &n_off, &n_order2);
+    logger().info(
+        "\t[tracked faces] {} faces the band covered no longer bound regions (one tag set on both "
+        "sides after its retagging): untracked; {} of their corners on no region boundary now; {} "
+        "order-2 tags of their edges dropped",
+        n,
+        n_off,
+        n_order2);
+}
+
+bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
+{
+    // See the declaration. A cell's regions are its tags, a band cell's its protected tags alone:
+    // the band's own tags replaced the rest (set_offset_tet_tags(), joined_tag()), so a face
+    // between a band cell and a cell of its old region's complement bounds nothing any more -- the
+    // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
+    // and the faces it uncovers are front, not that region's surface, from the flip on.
+    const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
+    if (opp) {
+        const auto regions = [&](const size_t t) {
+            const CellTag& g = m_tet_attribute[t].tag;
+            return cell_is_offset_band(t) ? m_offset_params.protected_kept(g) : g;
+        };
+        if (regions(f.tid(*this)) != regions(opp->tid(*this))) return true;
+    }
+    const size_t fid = f.fid(*this);
+    if (m_face_extra[fid].on_sheet) return true;
+    const size_t F = m_face_tag_names.size();
+    const LabelIds& set = m_face_attribute[fid].labels();
+    return !set.none() && size_t(set.lowest()) < F;
+}
+
+size_t TopoOffsetTetMesh::untrack_unbounding(
+    const std::vector<Tuple>& faces,
+    size_t* n_off,
+    size_t* n_order2)
+{
+    // See the declaration.
     size_t n = 0;
     std::vector<size_t> corners;
-    for (const Tuple& f : get_faces()) {
+    std::vector<std::array<size_t, 2>> edges;
+    for (const Tuple& f : faces) {
         const size_t fid = f.fid(*this);
         FaceAttributes& attr = m_face_attribute[fid];
-        if (!attr.m_is_surface_fs || m_face_extra[fid].label == 1 || face_is_tag_boundary(f)) {
+        // The front's faces are flip()'s (as 2D's edge_is_offset() here): only region faces, the
+        // input complex's excepted, by the regions on their two sides.
+        if (!face_is_region(fid) || m_face_extra[fid].label == 1 || face_bounds_regions(f)) {
             continue;
         }
         attr.reset();
         ++n;
-        for (const size_t v : get_face_vids(f)) corners.push_back(v);
+        const auto fv = get_face_vids(f);
+        for (const size_t v : fv) corners.push_back(v);
+        for (int i = 0; i < 3; ++i) {
+            std::array<size_t, 2> e{{fv[size_t(i)], fv[size_t((i + 1) % 3)]}};
+            std::sort(e.begin(), e.end());
+            edges.push_back(e);
+        }
     }
     wmtk::vector_unique(corners);
-    size_t n_off = 0;
-    for (const size_t v : corners) {
-        bool on = false;
-        for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
-            for (int j = 0; j < 4 && !on; ++j) {
-                const Tuple g = tuple_from_face(tid, j);
-                if (!m_face_attribute[g.fid(*this)].m_is_surface_fs) continue;
-                const auto vs = get_face_vids(g);
-                on = vs[0] == v || vs[1] == v || vs[2] == v;
+    wmtk::vector_unique(edges);
+    // An order-2 tag on an edge of a face untracked here is stale once the edge is no longer
+    // order-2 (holds_order2_edge_at()): drop it now, as the construction's own change, rather than
+    // at the first collapse next to it (drop_stale_order2_tags()), which made the held curves'
+    // topology change in the loop. MEASURED (the rod where three blocks meet, DEBUG_held_topology,
+    // 2026-11-10): 8 stale tags after the construction, dropped by the collapses of the
+    // construction pass and of turn 1.
+    size_t n_order2_local = 0;
+    if (m_track_feature_edges) {
+        for (const std::array<size_t, 2>& e : edges) {
+            FeatureEdgeAttributes& tags = m_feature_edge_attribute[tuple_from_edge(e).eid(*this)];
+            if (tags.has(FeatureEdgeAttributes::order2) && !holds_order2_edge_at(e)) {
+                tags.remove(FeatureEdgeAttributes::order2);
+                ++n_order2_local;
             }
-            if (on) break;
         }
-        if (!on && m_vertex_extra[v].m_is_on_region) ++n_off;
-        m_vertex_extra[v].m_is_on_region = on;
     }
-    logger().info(
-        "\t[tracked faces] {} faces the band covered no longer bound regions (one tag set on both "
-        "sides after its retagging): untracked; {} of their corners on no region boundary now",
-        n,
-        n_off);
+    // A corner is on a region boundary iff a region face (a tracked face not of the offset
+    // surface's class) holds it, and on the surface iff any tracked face does. At construction,
+    // before label_offset_boundary() classifies the front, the two are the same; label growth
+    // calls this after every flip pass, when the front's faces are tracked too, and a corner on
+    // the front alone would otherwise take the region flag. MEASURED before (double_sphere,
+    // tag_0 offset to 0.2 across the held tag_1, growth alone): a vertex the front then passed was
+    // left flagged on a region with no tracked face, and compute_vertex_order() threw ("Vertex
+    // must have incindent surface faces").
+    size_t n_off_local = 0;
+    for (const size_t v : corners) {
+        bool on = false, on_region = false;
+        for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
+            for (int j = 0; j < 4; ++j) {
+                const Tuple g = tuple_from_face(tid, j);
+                const size_t gid = g.fid(*this);
+                if (!m_face_attribute[gid].m_is_surface_fs) continue;
+                const auto vs = get_face_vids(g);
+                if (vs[0] != v && vs[1] != v && vs[2] != v) continue;
+                on = true;
+                on_region = on_region || face_is_region(gid);
+            }
+            if (on_region) break;
+        }
+        if (!on_region && m_vertex_extra[v].m_is_on_region) ++n_off_local;
+        m_vertex_extra[v].m_is_on_region = on_region;
+        m_vertex_attribute[v].m_is_on_surface = on;
+    }
+    if (n_off) *n_off = n_off_local;
+    if (n_order2) *n_order2 = n_order2_local;
+    return n;
 }
 
 bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
 {
     // See the declaration. The caller has a tracked face (m_is_surface_fs); the offset surface
     // is surface_envelope_for_face()'s to answer, and is excluded here for vertex_is_held().
-    // Every region boundary, the input complex's included, in the loop as in a TetWild pass.
-    return !face_is_offset_surface_live(f);
+    // Every region boundary, the input complex's included, in the loop as in a TetWild pass --
+    // a region face the front lies along too (BOTH HELD AND FRONT), by its class, as
+    // surface_envelope_for_face() holds it.
+    return !face_is_offset_surface_live(f) || face_is_region(f.fid(*this));
 }
 
 bool TopoOffsetTetMesh::vertex_is_held(const size_t vid) const
 {
-    // Most vertices are on no tracked face at all; the flag is a superset (it is never cleared),
-    // so it only short-cuts the walk.
+    // Most vertices are on no tracked face at all; the flag says whether one is (exactly:
+    // vertex_has_tracked_face()), so it short-cuts the walk.
     if (!m_vertex_attribute[vid].m_is_on_surface) return false;
     for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
         for (int j = 0; j < 4; ++j) {
@@ -486,17 +572,16 @@ void TopoOffsetTetMesh::build_envelopes()
             "envelope_size or envelope_size_rel to a positive length",
             m_envelope_eps);
     }
-    // The envelope energy's weight (smoothing_mode "exact"): 1/eps^2, so the distance enters
+    // The envelope energy's weight (smoothing_mode "penalty"): 1/eps^2, so the distance enters
     // relative to the envelope, as tetwild and simwild set theirs. Until 2026-11 never set, -1,
-    // which turned the term's penalty into a reward under "exact"; "projected", the default,
-    // does not read it.
+    // which turned the penalty into a reward; "projected", the default, does not read it.
     m_s_envelope = 1. / (m_envelope_eps * m_envelope_eps);
     assign_face_labels();
     // No front yet (the march makes it), so this is every tracked face. A face held later is one
     // of these or one the operations made from them, carrying their labels: after this the
     // tracked flag is raised anew only on the front (label_offset_boundary(), the label flip).
     std::vector<Eigen::Vector3i> tris;
-    std::vector<InputSet> sets;
+    std::vector<LabelIds> sets;
     size_t n_tracked = 0;
     for (const Tuple& f : get_faces()) {
         if (!m_face_attribute[f.fid(*this)].m_is_surface_fs) continue;
@@ -504,7 +589,7 @@ void TopoOffsetTetMesh::build_envelopes()
         if (!face_is_held(f)) continue;
         const auto vs = get_face_vids(f);
         tris.emplace_back(int(vs[0]), int(vs[1]), int(vs[2]));
-        sets.push_back(m_face_attribute[f.fid(*this)].input_set());
+        sets.push_back(m_face_attribute[f.fid(*this)].labels());
     }
     if (m_has_reference) {
         // As simwild's reference route (SimWildMesh::init_surfaces_and_boundaries()): every label
@@ -530,6 +615,7 @@ void TopoOffsetTetMesh::build_envelopes()
         m_envelope->init(verts, tris, m_envelope_eps);
         init_input_envelopes(verts, tris, sets, m_envelope_eps, /*exact=*/true);
     }
+    if (!m_has_reference) build_region_sides();
     logger().info(
         "\t[envelope] {} of {} tracked faces held (every region boundary, the input complex's "
         "included), around {}, {} label envelopes, eps {:.6g}, EXACT",
@@ -539,6 +625,123 @@ void TopoOffsetTetMesh::build_envelopes()
                         : std::string("themselves"),
         m_input_envelopes.size(),
         m_envelope_eps);
+}
+
+void TopoOffsetTetMesh::build_region_sides()
+{
+    // See the declaration. Every tracked face with a cell on each side (no front yet: the march
+    // comes later), once per tag one side carries and the other lacks, oriented out of that side.
+    std::map<int64_t, std::pair<std::vector<std::array<size_t, 3>>, std::vector<Vector3d>>> by_tag;
+    for (const Tuple& f : get_faces()) {
+        if (!m_face_attribute[f.fid(*this)].m_is_surface_fs) continue;
+        const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+        if (!o) continue;
+        const std::array<size_t, 3> fv = get_face_vids(f);
+        const Vector3d& p0 = m_vertex_attribute[fv[0]].m_posf;
+        const Vector3d n =
+            (m_vertex_attribute[fv[1]].m_posf - p0).cross(m_vertex_attribute[fv[2]].m_posf - p0);
+        if (!(n.squaredNorm() > 0.)) continue;
+        const std::array<size_t, 2> cells{{f.tid(*this), o->tid(*this)}};
+        for (int k = 0; k < 2; ++k) {
+            const CellTag& in = m_tet_attribute[cells[size_t(k)]].tag;
+            const CellTag& out = m_tet_attribute[cells[size_t(1 - k)]].tag;
+            // the inside cell's corner off the face: the normal points away from it
+            Vector3d apex = Vector3d::Zero();
+            for (const size_t x : oriented_tet_vids(cells[size_t(k)]))
+                if (x != fv[0] && x != fv[1] && x != fv[2]) apex = m_vertex_attribute[x].m_posf;
+            const Vector3d nk = (n.dot(apex - p0) > 0. ? -n : n).normalized();
+            for (const int64_t t : in) {
+                if (t <= 0 || out.count(t)) continue;
+                auto& e = by_tag[t];
+                e.first.push_back(fv);
+                e.second.push_back(nk);
+            }
+        }
+    }
+    m_region_sides.clear();
+    for (auto& [tag, fs] : by_tag) {
+        RegionSide R;
+        R.tag = tag;
+        std::map<size_t, int> local;
+        std::vector<Eigen::Vector3d> V;
+        std::vector<Eigen::Vector3i> F;
+        for (const auto& fv : fs.first) {
+            Eigen::Vector3i tri;
+            for (int i = 0; i < 3; ++i) {
+                auto [it, fresh] = local.emplace(fv[size_t(i)], int(V.size()));
+                if (fresh) V.push_back(m_vertex_attribute[fv[size_t(i)]].m_posf);
+                tri[i] = it->second;
+            }
+            F.push_back(tri);
+        }
+        R.n_vertices = V.size();
+        R.face_n = fs.second;
+        R.vert_n.assign(V.size(), Vector3d::Zero());
+        for (size_t i = 0; i < F.size(); ++i) {
+            for (int a = 0; a < 3; ++a) {
+                R.vert_n[size_t(F[i][a])] += R.face_n[i];
+                const size_t x = size_t(F[i][a]), y = size_t(F[i][(a + 1) % 3]);
+                R.edge_n[{{std::min(x, y), std::max(x, y)}}] += R.face_n[i];
+            }
+        }
+        R.env = std::make_shared<Envelope>(/*exact=*/true);
+        R.env->init(V, F, m_envelope_eps);
+        R.V = V;
+        R.F = F;
+        logger().info(
+            "\t[region sides] tet tag {}: {} boundary faces, oriented out of the region",
+            tag,
+            F.size());
+        m_region_sides.push_back(std::move(R));
+    }
+}
+
+double TopoOffsetTetMesh::region_excess(const size_t vid, const Vector3d& p) const
+{
+    // See the declaration.
+    if (m_region_sides.empty() || !m_vertex_extra[vid].m_is_on_offset) return 0.;
+    std::vector<const CellTag*> sets;
+    for (const size_t t : get_one_ring_tids_for_vertex(vid))
+        if (m_tet_attribute[t].label != 2) sets.push_back(&m_tet_attribute[t].tag);
+    if (sets.empty()) return 0.;
+    double worst = 0.;
+    for (const RegionSide& R : m_region_sides) {
+        Vector3d y, dir;
+        int dim = -1;
+        long long id = -1;
+        const double dist = std::sqrt(R.env->nearest_point_feature(p, y, dim, dir, id));
+        if (!(dist > m_envelope_eps)) continue; // on the boundary, to the envelope's width
+        Vector3d N = Vector3d::Zero();
+        if (dim == 2) {
+            N = R.face_n[size_t(id)];
+        } else if (dim == 1) {
+            const size_t a = size_t(id) / R.n_vertices, b = size_t(id) % R.n_vertices;
+            const auto it = R.edge_n.find({{std::min(a, b), std::max(a, b)}});
+            if (it != R.edge_n.end()) N = it->second;
+        } else if (dim == 0) {
+            N = R.vert_n[size_t(id)];
+        }
+        const double s = (p - y).dot(N);
+        if (s == 0.) continue;
+        const double out = s > 0. ? dist : -dist; // > 0 outside the region
+        for (const CellTag* T : sets) {
+            const double wrong = T->count(R.tag) ? out : -out;
+            worst = std::max(worst, wrong - m_envelope_eps);
+        }
+    }
+    return worst;
+}
+
+bool TopoOffsetTetMesh::smoothing_position_is_allowed(const size_t vid, const Vector3d& p) const
+{
+    // See the declaration. The excess where the move started, recorded by smooth_before().
+    if (!TetOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    if (m_region_sides.empty()) return true;
+    if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
+        ++m_region_side_refused;
+        return false;
+    }
+    return true;
 }
 
 std::string TopoOffsetTetMesh::label_name(const size_t bit) const
@@ -628,12 +831,12 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         std::vector<int64_t> ids;
         for (const Tuple& e : get_edges()) {
             const size_t eid = e.eid(*this);
-            InputSet bits = m_edge_attribute[eid].feature_inputs;
+            LabelIds bits = m_edge_attribute[eid].feature_inputs;
             const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
-            if (expression_curve && bits == 0 && m_edge_attribute[eid].label == 1 &&
+            if (expression_curve && bits.none() && m_edge_attribute[eid].label == 1 &&
                 offset_curves(offset_of(u)) && expression_entry(offset_of(u)))
-                bits |= InputSet(1) << n_tags;
-            if (bits == 0) continue;
+                bits.insert(LabelId(n_tags));
+            if (bits.none()) continue;
             const Vector3d& pu = m_vertex_attribute[u].m_posf;
             const Vector3d& pv = m_vertex_attribute[v].m_posf;
             boxes.primitives_in_box(
@@ -641,7 +844,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
                 Vector3d(pu.cwiseMax(pv).array() + feature_eps),
                 ids);
             for (int bit = 0; bit <= n_tags; ++bit) {
-                if (((bits >> bit) & 1) == 0) continue;
+                if (!bits.contains(LabelId(bit))) continue;
                 int64_t best = -1;
                 double bd = std::numeric_limits<double>::infinity();
                 for (const int64_t k : ids) {
@@ -661,7 +864,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
                 }
                 placed.edge_tiling[size_t(best)].push_back({{u, v}});
             }
-            m_edge_attribute[eid].feature_inputs = 0; // the engine's tags from here on
+            m_edge_attribute[eid].feature_inputs.clear(); // the engine's tags from here on
         }
         n_feature = tag_feature_edges(placed, &input, feature_eps, /*exact=*/true);
     }
@@ -700,14 +903,14 @@ void TopoOffsetTetMesh::hold_curves_and_points()
     std::vector<char> is_input_point(vert_capacity(), 0);
     for (const Tuple& t : get_vertices()) {
         const size_t vid = t.vid(*this);
-        InputSet& bits = m_vertex_extra[vid].point_inputs;
-        for (int j = 0; j < int(SurfaceTagAttributes::max_inputs); ++j) {
-            if (((bits >> j) & 1) == 0) continue;
+        LabelIds& bits = m_vertex_extra[vid].point_inputs;
+        for (int j = 0; j < int(max_labels); ++j) {
+            if (!bits.contains(LabelId(j))) continue;
             point_vids.push_back(vid);
             point_labels.push_back(j);
             is_input_point[vid] = 1;
         }
-        bits = 0;
+        bits.clear();
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
@@ -758,8 +961,8 @@ TopoOffsetTetMesh::InputCurveCounts TopoOffsetTetMesh::input_curve_counts() cons
         ++c.tagged;
         FeatureEdgeAttributes only; // the feature kind alone, in its own tubes
         only.add(FeatureEdgeAttributes::feature);
-        only.inputs(FeatureEdgeAttributes::feature) =
-            m_feature_edge_attribute[eid].inputs(FeatureEdgeAttributes::feature);
+        only.labels(FeatureEdgeAttributes::feature) =
+            m_feature_edge_attribute[eid].labels(FeatureEdgeAttributes::feature);
         c.outside += tagged_edge_leaves_tube(
                          only,
                          m_vertex_attribute[e.vid(*this)].m_posf,
@@ -790,42 +993,50 @@ void TopoOffsetTetMesh::audit_input_curves() const
         worst);
 }
 
-void TopoOffsetTetMesh::assign_face_labels()
+LabelIds TopoOffsetTetMesh::tag_boundary_labels(const CellTag& a, const CellTag& b) const
 {
-    // See the declaration. Bits past the face tags, one per tet tag; refused past InputSet's
+    // See the declaration. Label ids past the face tags, one per tet tag; refused past LabelId's
     // width rather than wrapped onto another label.
     const size_t F = m_face_tag_names.size();
+    LabelIds bits;
+    const auto add = [&](const CellTag& x, const CellTag& y) {
+        for (const int64_t t : x) {
+            if (t <= 0 || y.count(t)) continue; // ambient carries no label
+            const size_t bit = F + size_t(t) - 1;
+            if (bit >= max_labels) {
+                log_and_throw_error(
+                    "{} face tags and tet tag {} need more than the {} labels an input set "
+                    "holds",
+                    F,
+                    t,
+                    max_labels);
+            }
+            bits.insert(LabelId(bit));
+        }
+    };
+    add(a, b);
+    add(b, a);
+    return bits;
+}
+
+void TopoOffsetTetMesh::assign_face_labels()
+{
+    // See the declaration.
     size_t n_labelled = 0;
     for (const Tuple& f : get_faces()) {
         const size_t fid = f.fid(*this);
         if (!m_face_attribute[fid].m_is_surface_fs) continue;
         const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
         if (!opp) continue; // a face-tagged boundary face, which the driver refuses
-        const CellTag& a = m_tet_attribute[f.tid(*this)].tag;
-        const CellTag& b = m_tet_attribute[opp->tid(*this)].tag;
-        InputSet bits = 0;
-        const auto add = [&](const CellTag& x, const CellTag& y) {
-            for (const int64_t t : x) {
-                if (t <= 0 || y.count(t)) continue; // ambient carries no label
-                const size_t bit = F + size_t(t) - 1;
-                if (bit >= size_t(SurfaceTagAttributes::max_inputs)) {
-                    log_and_throw_error(
-                        "{} face tags and tet tag {} need more than the {} labels an input set "
-                        "holds",
-                        F,
-                        t,
-                        SurfaceTagAttributes::max_inputs);
-                }
-                bits |= InputSet(1) << bit;
-            }
-        };
-        add(a, b);
-        add(b, a);
+        LabelIds bits = tag_boundary_labels(
+            m_tet_attribute[f.tid(*this)].tag,
+            m_tet_attribute[opp->tid(*this)].tag);
         // The envelope surface group, when the .msh has one (m_sheet_tag): its faces lie on it,
         // matched geometrically, with the same tags on both sides, so it is a label of its own.
-        if (m_sheet_tag > 0 && m_face_extra[fid].on_sheet) add(CellTag{m_sheet_tag}, CellTag{});
-        if (bits == 0) continue;
-        m_face_attribute[fid].set_input_set(m_face_attribute[fid].input_set() | bits);
+        if (m_sheet_tag > 0 && m_face_extra[fid].on_sheet)
+            bits.merge(tag_boundary_labels(CellTag{m_sheet_tag}, CellTag{}));
+        if (bits.none()) continue;
+        m_face_attribute[fid].labels_mut().merge(bits);
         ++n_labelled;
     }
     logger().info("\t[labels] {} faces carry the tet tags of the regions they bound", n_labelled);
@@ -854,20 +1065,58 @@ void TopoOffsetTetMesh::mark_input_complex_vertices()
 
 bool TopoOffsetTetMesh::ambient_assert()
 {
-    auto tets = get_tets();
-    for (const Tuple& t : tets) {
-        size_t t_id = t.tid(*this);
-        bool has_ambient = (m_tet_attribute[t_id].tag.count(0) != 0);
-        if (has_ambient && (m_tet_attribute[t_id].tag.size() != 1)) {
+    // A tet carries ambient (tag 0) iff it carries no body tag: no tag but overlays.
+    for (const Tuple& t : get_tets()) {
+        const CellTag& tag = m_tet_attribute[t.tid(*this)].tag;
+        if ((tag.count(0) != 0) == has_body(tag)) {
             std::string err_str = "";
-            for (int64_t tag : m_tet_attribute[t_id].tag) {
-                err_str = err_str + " " + std::to_string(tag);
-            }
+            for (int64_t id : tag) err_str = err_str + " " + std::to_string(id);
             logger().info(err_str);
             return false;
         }
     }
     return true;
+}
+
+bool TopoOffsetTetMesh::has_body(const CellTag& tag) const
+{
+    for (const int64_t id : tag)
+        if (id != 0 && !m_overlay_tag_ids.count(id)) return true;
+    return false;
+}
+
+void TopoOffsetTetMesh::init_overlays()
+{
+    m_overlay_tag_ids.clear();
+    for (const std::string& name : m_overlay_tag_names) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end() || name == "ambient")
+            log_and_throw_error("overlay tag {} is no tag of the mesh's cells", name);
+        m_overlay_tag_ids.insert(it->second);
+    }
+    // Read by protected_kept(): an overlay is a protected tag wherever the offset reads those.
+    m_offset_params.overlay_tag_ids = m_overlay_tag_ids;
+    // Each entry's output tags name the background (ambient) or bodies, never both, and no
+    // overlay: a band keeps the overlays of the cells it covers (set_offset_tet_tags()), so that
+    // it keeps the rule. None: a Parameters built by hand: ambient.
+    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+        const std::set<std::string>& names = m_offset_params.offsets[k].output_tags;
+        if (names.empty()) continue;
+        for (const std::string& name : names)
+            if (name != "ambient" && m_overlay_tag_ids.count(m_tag_name_to_id.at(name)))
+                log_and_throw_error(
+                    "offsets[{}]: output_tags {} name the overlay {}; a band keeps the overlays "
+                    "of the cells it covers, so name the background (ambient) or bodies",
+                    k,
+                    names,
+                    name);
+        if (names.count("ambient") != 0 && names.size() > 1)
+            log_and_throw_error(
+                "offsets[{}]: output_tags {} name ambient beside a body tag; the background "
+                "carries no tag but overlays",
+                k,
+                names);
+    }
 }
 
 void TopoOffsetTetMesh::classify_sheet_faces()
@@ -913,19 +1162,19 @@ void TopoOffsetTetMesh::classify_sheet_faces()
 bool TopoOffsetTetMesh::edge_has_tag(const size_t eid, const int bit) const
 {
     // See the declaration.
-    if (!m_edge_tags_held) return (m_edge_attribute[eid].feature_inputs >> bit) & 1;
+    if (!m_edge_tags_held) return m_edge_attribute[eid].feature_inputs.contains(LabelId(bit));
     const FeatureEdgeAttributes& tags = m_feature_edge_attribute[eid];
     return m_track_feature_edges && tags.has(FeatureEdgeAttributes::feature) &&
-           ((tags.inputs(FeatureEdgeAttributes::feature) >> bit) & 1);
+           tags.labels(FeatureEdgeAttributes::feature).contains(LabelId(bit));
 }
 
 bool TopoOffsetTetMesh::vertex_has_point(const size_t vid, const int bit) const
 {
     // See the declaration.
-    if (!m_edge_tags_held) return (m_vertex_extra[vid].point_inputs >> bit) & 1;
+    if (!m_edge_tags_held) return m_vertex_extra[vid].point_inputs.contains(LabelId(bit));
     if (!m_track_feature_points) return false;
     const size_t f = m_feature_point_attribute[vid].m_feature_point_id;
-    return f < m_feature_point_inputs.size() && ((m_feature_point_inputs[f] >> bit) & 1);
+    return f < m_feature_point_inputs.size() && m_feature_point_inputs[f].contains(LabelId(bit));
 }
 
 void TopoOffsetTetMesh::label_input_complex()
@@ -935,11 +1184,15 @@ void TopoOffsetTetMesh::label_input_complex()
     if (offsets.empty()) log_and_throw_error("offsets: no offset to make");
 
     // Each entry is labelled alone, on cleared labels, and the input complex is the union of the
-    // entries': so a vertex two entries select is seen, and refused. The entries are independent
-    // offsets; two that share a vertex would have to say which band takes the cells between them.
-    // Every entry sees on_sheet as classify_sheet_faces() left it, the surface group; a face-tag
-    // entry replaces it by its tag's faces (label_offset()), and so does the union, below. One
-    // entry: its labels and on_sheet exactly as label_offset() leaves them.
+    // entries'. An entry's selection S is what label_offset() labels; its complex is S for Out
+    // and S's boundary for In and Both (boundary_of_labels()), so an In entry's complex is the
+    // boundary it grows from, not every cell outside it. The entries are independent offsets:
+    // two whose selections share a cell, or a vertex unless both are In, are refused (two In
+    // entries that touch are allowed by the spec, but two bands from one shared boundary need
+    // each place to say which entry it is in: not supported yet). Every entry sees on_sheet as
+    // classify_sheet_faces() left it, the surface group; a face-tag entry replaces it by its
+    // tag's faces (label_offset()), and so does the union, below.
+    using Direction = Parameters::Offset::Direction;
     const std::vector<Tuple> tets = get_tets(), faces = get_faces(), edges = get_edges(),
                              verts = get_vertices();
     std::vector<std::pair<size_t, bool>> classified; // (fid, on_sheet) of the surface group
@@ -948,8 +1201,15 @@ void TopoOffsetTetMesh::label_input_complex()
     }
     std::vector<size_t> union_t, union_f, union_e, tag_sheet;
     std::vector<int> owner(vert_capacity(), -1);
+    // Per cell and per vertex: the first entry whose whole selection holds it, for the check.
+    std::vector<int> cell_sel(tet_capacity(), -1), vertex_sel(vert_capacity(), -1);
+    std::map<std::pair<size_t, size_t>, std::array<size_t, 2>> shared; // (j, k) -> cells, verts
     bool face_tag_entry = false, group_entry = false;
     m_offset_edge_tag.assign(offsets.size(), false);
+    m_offset_has_cells.assign(offsets.size(), false);
+    m_offset_dropped.assign(offsets.size(), false);
+    m_shared_vertex_entries.clear();
+    m_entry_complex.assign(offsets.size(), EntryComplex());
     for (size_t k = 0; k < offsets.size(); ++k) {
         for (const auto& [fid, on] : classified) m_face_extra[fid].on_sheet = on;
         for (const Tuple& t : tets) m_tet_attribute[t.tid(*this)].label = 0;
@@ -957,6 +1217,52 @@ void TopoOffsetTetMesh::label_input_complex()
         for (const Tuple& e : edges) m_edge_attribute[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
         label_offset(k);
+        for (const Tuple& t : tets) {
+            if (m_tet_attribute[t.tid(*this)].label != 0) m_offset_has_cells[k] = true;
+        }
+        const Direction direction = m_offset_params.direction(k);
+        if (direction == Direction::In && !m_offset_has_cells[k]) {
+            // Nothing to grow into. Dropped before the check below, so it touches nothing.
+            logger().warn(
+                "offsets[{}] ('{}'): direction 'in', but the selection has no cells (a sheet, a "
+                "curve or points); the offset is dropped",
+                k,
+                offsets[k].selection);
+            m_offset_dropped[k] = true;
+            continue;
+        }
+        // The whole selection, for the check below.
+        for (const Tuple& t : tets) {
+            const size_t tid = t.tid(*this);
+            if (m_tet_attribute[tid].label == 0) continue;
+            if (cell_sel[tid] >= 0) {
+                ++shared[{size_t(cell_sel[tid]), k}][0];
+            } else {
+                cell_sel[tid] = int(k);
+            }
+        }
+        for (const Tuple& v : verts) {
+            const size_t vid = v.vid(*this);
+            if (m_vertex_extra[vid].label == 0) continue;
+            if (vertex_sel[vid] >= 0) {
+                ++shared[{size_t(vertex_sel[vid]), k}][1];
+            } else {
+                vertex_sel[vid] = int(k);
+            }
+        }
+        // In and Both grow from S's boundary; S itself is read off the cells' tags from here on
+        // (cell_in_selection()). A selection without cells is all boundary.
+        if (direction != Direction::Out && m_offset_has_cells[k]) {
+            const BoundaryFlags b = boundary_of_labels();
+            for (const Tuple& t : tets) m_tet_attribute[t.tid(*this)].label = 0;
+            for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = b.face[f.fid(*this)];
+            for (const Tuple& e : edges) {
+                m_edge_attribute[e.eid(*this)].label = b.edge[e.eid(*this)];
+            }
+            for (const Tuple& v : verts) {
+                m_vertex_extra[v.vid(*this)].label = b.vertex[v.vid(*this)];
+            }
+        }
         m_offset_edge_tag[k] = m_singlebody && m_edge_tag_bit.count(m_single_tag) > 0;
         if (m_singlebody && m_face_tag_bit.count(m_single_tag)) {
             face_tag_entry = true;
@@ -975,27 +1281,38 @@ void TopoOffsetTetMesh::label_input_complex()
             if (m_edge_attribute[e.eid(*this)].label == 1) union_e.push_back(e.eid(*this));
         }
         size_t n = 0;
-        std::map<int, size_t> shared; // the earlier entry -> vertices it shares with this one
         for (const Tuple& v : verts) {
             const size_t vid = v.vid(*this);
             if (m_vertex_extra[vid].label != 1) continue;
             ++n;
-            if (owner[vid] >= 0) {
-                ++shared[owner[vid]];
-            } else {
+            if (owner[vid] < 0) {
                 owner[vid] = int(k);
+            } else {
+                // two In entries that touch (the check below refuses any other pair)
+                std::vector<size_t>& es = m_shared_vertex_entries[vid];
+                if (es.empty()) es.push_back(size_t(owner[vid]));
+                es.push_back(k);
             }
         }
-        if (!shared.empty()) {
-            const auto& [j, count] = *shared.begin();
-            log_and_throw_error(
-                "offsets[{}] ('{}') and offsets[{}] ('{}') share {} vertices of their input "
-                "complexes: offsets that touch are not supported yet",
-                j,
-                offsets[size_t(j)].selection,
-                k,
-                offsets[k].selection,
-                count);
+        // An In entry's own complex, which init_input_complex_bvh() extracts for it alone where
+        // entries touch.
+        if (direction == Direction::In) {
+            EntryComplex& c = m_entry_complex[k];
+            for (const Tuple& f : faces) {
+                if (m_face_extra[f.fid(*this)].label != 1) continue;
+                std::array<size_t, 3> key = get_face_vids(f);
+                std::sort(key.begin(), key.end());
+                c.faces.insert(key);
+            }
+            for (const Tuple& e : edges) {
+                if (m_edge_attribute[e.eid(*this)].label != 1) continue;
+                std::array<size_t, 2> key{{e.vid(*this), e.switch_vertex(*this).vid(*this)}};
+                std::sort(key.begin(), key.end());
+                c.edges.insert(key);
+            }
+            for (const Tuple& v : verts) {
+                if (m_vertex_extra[v.vid(*this)].label == 1) c.vertices.insert(v.vid(*this));
+            }
         }
         if (offsets.size() > 1) {
             if (n == 0) {
@@ -1008,6 +1325,43 @@ void TopoOffsetTetMesh::label_input_complex()
                     n);
             }
         }
+    }
+    // Two selections are permissible together if they share no cell, and share no vertex unless
+    // both are In (the spec); the pair checked first is the first that fails.
+    for (const auto& [jk, counts] : shared) {
+        const auto [j, k] = jk;
+        if (counts[0] > 0) {
+            log_and_throw_error(
+                "offsets[{}] ('{}') and offsets[{}] ('{}') share {} cells: two selections may "
+                "share no cell",
+                j,
+                offsets[j].selection,
+                k,
+                offsets[k].selection,
+                counts[0]);
+        }
+        const bool both_in = m_offset_params.direction(j) == Direction::In &&
+                             m_offset_params.direction(k) == Direction::In;
+        if (!both_in) {
+            log_and_throw_error(
+                "offsets[{}] ('{}') and offsets[{}] ('{}') share {} vertices: two selections may "
+                "touch only if both have direction 'in'",
+                j,
+                offsets[j].selection,
+                k,
+                offsets[k].selection,
+                counts[1]);
+        }
+        // Two In entries that touch: each grows into its own selection from their shared
+        // boundary (edge_entry(), band_cell_entry()), each on its own pieces of the extraction.
+        logger().info(
+            "offsets[{}] ('{}') and offsets[{}] ('{}') touch at {} vertices; both are 'in', each "
+            "grows into its own selection",
+            j,
+            offsets[j].selection,
+            k,
+            offsets[k].selection,
+            counts[1]);
     }
     for (const size_t t : union_t) m_tet_attribute[t].label = 1;
     for (const size_t f : union_f) m_face_extra[f].label = 1;
@@ -1096,7 +1450,7 @@ void TopoOffsetTetMesh::label_offset(const size_t k)
                 // optimize_offset, from before the loop held face tags).
                 for (const Tuple& f : get_faces())
                     m_face_extra[f.fid(*this)].on_sheet =
-                        (m_face_attribute[f.fid(*this)].input_set() >> bit->second) & 1;
+                        m_face_attribute[f.fid(*this)].labels().contains(LabelId(bit->second));
             }
             size_t n = 0;
             for (const Tuple& f : get_faces()) {
@@ -1119,102 +1473,20 @@ void TopoOffsetTetMesh::label_offset(const size_t k)
                     k);
             return;
         }
-        if (!(m_offset_params.offset_in || m_offset_params.offset_out)) {
-            log_and_throw_error(
-                "At least one of offset_in and offset_out must be true for singlebody mode.");
-        }
-        logger().info("Using single body mode for '{}'", m_tag_id_to_name[m_single_tag]);
-
-        if (m_offset_params.offset_in &&
-            m_offset_params.offset_out) { // input complex is body boundary
-            auto tets = get_tets();
-            for (const Tuple& t : tets) {
-                size_t t_id = t.tid(*this);
-                if (m_tet_attribute[t_id].tag.count(m_single_tag) == 0) {
-                    continue;
-                }
-
-                auto check_and_set = [this](const Tuple& tup) {
-                    auto other = tup.switch_tetrahedron(*this);
-                    if (!other ||
-                        (m_tet_attribute[other.value().tid(*this)].tag.count(m_single_tag) == 0)) {
-                        m_face_extra[tup.fid(*this)].label = 1;
-                        // propagate to children simplices
-                        m_edge_attribute[tup.eid(*this)].label = 1;
-                        m_edge_attribute[tup.switch_edge(*this).eid(*this)].label = 1;
-                        m_edge_attribute[tup.switch_vertex(*this).switch_edge(*this).eid(*this)]
-                            .label = 1;
-                        m_vertex_extra[tup.vid(*this)].label = 1;
-                        m_vertex_extra[tup.switch_vertex(*this).vid(*this)].label = 1;
-                        m_vertex_extra[tup.switch_edge(*this).switch_vertex(*this).vid(*this)]
-                            .label = 1;
-                    }
-                };
-
-                // for each face, check if boundary and if so, set as input
-                check_and_set(t);
-                check_and_set(t.switch_face(*this));
-                check_and_set(t.switch_edge(*this).switch_face(*this));
-                check_and_set(t.switch_vertex(*this).switch_edge(*this).switch_face(*this));
+        // A tet tag: its cells and their faces, edges and vertices, whatever the direction --
+        // label_input_complex() takes the boundary for In and Both. (Until 2026-11 the run-wide
+        // offset_in and offset_out chose here between the cells, their boundary, and every cell
+        // outside them, which two inward entries always shared.)
+        for (const Tuple& t : get_tets()) {
+            const size_t t_id = t.tid(*this);
+            if (m_tet_attribute[t_id].tag.count(m_single_tag) == 0) continue;
+            m_tet_attribute[t_id].label = 1;
+            for (const size_t v_id : oriented_tet_vids(t_id)) m_vertex_extra[v_id].label = 1;
+            for (int i = 0; i < 6; i++) {
+                m_edge_attribute[tuple_from_edge(t_id, i).eid(*this)].label = 1;
             }
-        } else if (m_offset_params.offset_in) { // input complex is everything outside body
-            auto tets = get_tets();
-            for (const Tuple& t : tets) {
-                size_t t_id = t.tid(*this);
-                if (m_tet_attribute[t_id].tag.count(m_single_tag) == 0) {
-                    m_tet_attribute[t_id].label = 1;
-                    // propagate to faces, edges, verts
-                    auto v_ids = oriented_tet_vids(t_id);
-                    for (const size_t& v_id : v_ids) {
-                        m_vertex_extra[v_id].label = 1;
-                    }
-                    for (int i = 0; i < 6; i++) {
-                        m_edge_attribute[tuple_from_edge(t_id, i).eid(*this)].label = 1;
-                    }
-                    for (int i = 0; i < 4; i++) {
-                        m_face_extra[tuple_from_face(t_id, i).fid(*this)].label = 1;
-                    }
-                } else {
-                    auto check_and_set = [this](const Tuple& tup) {
-                        auto other = tup.switch_tetrahedron(*this);
-                        if (!other) {
-                            m_face_extra[tup.fid(*this)].label = 1;
-                            // propagate to children simplices
-                            m_edge_attribute[tup.eid(*this)].label = 1;
-                            m_edge_attribute[tup.switch_edge(*this).eid(*this)].label = 1;
-                            m_edge_attribute[tup.switch_vertex(*this).switch_edge(*this).eid(*this)]
-                                .label = 1;
-                            m_vertex_extra[tup.vid(*this)].label = 1;
-                            m_vertex_extra[tup.switch_vertex(*this).vid(*this)].label = 1;
-                            m_vertex_extra[tup.switch_edge(*this).switch_vertex(*this).vid(*this)]
-                                .label = 1;
-                        }
-                    };
-
-                    check_and_set(t);
-                    check_and_set(t.switch_face(*this));
-                    check_and_set(t.switch_edge(*this).switch_face(*this));
-                    check_and_set(t.switch_vertex(*this).switch_edge(*this).switch_face(*this));
-                }
-            }
-        } else if (m_offset_params.offset_out) {
-            auto tets = get_tets();
-            for (const Tuple& t : tets) {
-                size_t t_id = t.tid(*this);
-                if (m_tet_attribute[t_id].tag.count(m_single_tag) != 0) {
-                    m_tet_attribute[t_id].label = 1;
-                    // propagate to faces, edges, verts
-                    auto v_ids = oriented_tet_vids(t_id);
-                    for (const size_t& v_id : v_ids) {
-                        m_vertex_extra[v_id].label = 1;
-                    }
-                    for (int i = 0; i < 6; i++) {
-                        m_edge_attribute[tuple_from_edge(t_id, i).eid(*this)].label = 1;
-                    }
-                    for (int i = 0; i < 4; i++) {
-                        m_face_extra[tuple_from_face(t_id, i).fid(*this)].label = 1;
-                    }
-                }
+            for (int i = 0; i < 4; i++) {
+                m_face_extra[tuple_from_face(t_id, i).fid(*this)].label = 1;
             }
         }
     } else { // not single body mode. must evaluate expression
@@ -1231,9 +1503,9 @@ void TopoOffsetTetMesh::label_offset(const size_t k)
             for (const Tuple& f : get_faces()) {
                 const size_t fid = f.fid(*this);
                 CellTag ids;
-                const InputSet set = m_face_attribute[fid].input_set();
+                const LabelIds& set = m_face_attribute[fid].labels();
                 for (const auto& [id, bit] : m_face_tag_bit) {
-                    if (size_t(bit) < F && ((set >> bit) & 1)) ids.insert(id);
+                    if (size_t(bit) < F && set.contains(LabelId(bit))) ids.insert(id);
                 }
                 if (m_sheet_tag > 0 && m_face_extra[fid].on_sheet) ids.insert(m_sheet_tag);
                 if (ids.empty()) continue;
@@ -1368,6 +1640,60 @@ void TopoOffsetTetMesh::label_offset(const size_t k)
     }
 }
 
+TopoOffsetTetMesh::BoundaryFlags TopoOffsetTetMesh::boundary_of_labels() const
+{
+    // See the declaration. Faces first, then edges, then vertices, each reading the ones above.
+    BoundaryFlags b;
+    const std::vector<Tuple> faces = get_faces(), edges = get_edges();
+    size_t n_faces = 0, n_edges = 0;
+    for (const Tuple& f : faces) n_faces = std::max(n_faces, f.fid(*this) + 1);
+    for (const Tuple& e : edges) n_edges = std::max(n_edges, e.eid(*this) + 1);
+    b.face.assign(n_faces, 0);
+    b.edge.assign(n_edges, 0);
+    b.vertex.assign(vert_capacity(), 0);
+    const auto cell_in = [&](const Tuple& t) { return m_tet_attribute[t.tid(*this)].label != 0; };
+
+    // A face of K: on the boundary unless both its cells are K's (the outside of the mesh is
+    // outside K). Neither: a face in no cell of K.
+    for (const Tuple& f : faces) {
+        const size_t fid = f.fid(*this);
+        if (m_face_extra[fid].label == 0) continue;
+        const std::optional<Tuple> o = f.switch_tetrahedron(*this);
+        b.face[fid] = !(cell_in(f) && o && cell_in(*o));
+    }
+    // An edge of K: on a boundary face, or in no face of K (a cell's edges are its faces').
+    for (const Tuple& e : edges) {
+        const size_t eid = e.eid(*this);
+        if (m_edge_attribute[eid].label == 0) continue;
+        const size_t v0 = e.vid(*this), v1 = e.switch_vertex(*this).vid(*this);
+        bool in_face = false, on_boundary = false;
+        for (const size_t t : get_incident_tids_for_edge(e)) {
+            for (const size_t c : oriented_tet_vids(t)) {
+                if (c == v0 || c == v1) continue;
+                const size_t fid = std::get<1>(tuple_from_face({{v0, v1, c}}));
+                in_face = in_face || m_face_extra[fid].label != 0;
+                on_boundary = on_boundary || b.face[fid];
+            }
+        }
+        b.edge[eid] = on_boundary || !in_face;
+    }
+    // A vertex of K: on a boundary edge, or in no edge of K (a point).
+    std::vector<char> in_edge(vert_capacity(), 0);
+    for (const Tuple& e : edges) {
+        const size_t eid = e.eid(*this);
+        if (m_edge_attribute[eid].label == 0) continue;
+        for (const size_t v : {e.vid(*this), e.switch_vertex(*this).vid(*this)}) {
+            in_edge[v] = 1;
+            if (b.edge[eid]) b.vertex[v] = 1;
+        }
+    }
+    for (const Tuple& v : get_vertices()) {
+        const size_t vid = v.vid(*this);
+        if (m_vertex_extra[vid].label != 0 && !in_edge[vid]) b.vertex[vid] = 1;
+    }
+    return b;
+}
+
 bool TopoOffsetTetMesh::empty_input_complex()
 {
     auto verts = get_vertices();
@@ -1490,12 +1816,51 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
             V_vec.push_back(m_vertex_attribute[v_id].m_posf);
         }
     }
+    // Per row of V: its mesh vertex and the entry it is for. Where In entries touch
+    // (m_shared_vertex_entries), a shared vertex has one row for each of its entries, and each
+    // entry's faces, edges and points use its own rows -- a face two entries share once for each
+    // (m_entry_complex) -- so the entries' pieces stay apart below: each its own field, distance
+    // and band integral, and each copy of a shared face oriented out of its own selection.
+    std::vector<size_t> row_vid(V_vec.size());
+    std::vector<int> row_entry(V_vec.size(), 0);
+    for (const auto& [vid, row] : v_id_map) {
+        row_vid[row] = vid;
+        row_entry[row] = int(offset_of(vid));
+    }
+    std::map<std::pair<size_t, size_t>, size_t> entry_row; // (vid, entry) beyond its first
+    for (const auto& [vid, entries] : m_shared_vertex_entries) {
+        if (v_id_map.count(vid) == 0) continue;
+        for (size_t i = 1; i < entries.size(); ++i) {
+            entry_row[{vid, entries[i]}] = V_vec.size();
+            V_vec.push_back(m_vertex_attribute[vid].m_posf);
+            row_vid.push_back(vid);
+            row_entry.push_back(int(entries[i]));
+        }
+    }
+    const auto row_of = [&](const size_t vid, const size_t k) {
+        const auto it = entry_row.find({vid, k});
+        return int(it != entry_row.end() ? it->second : v_id_map.at(vid));
+    };
+    // The entries of a face, an edge or a point of the complex: its first vertex's, or, where a
+    // vertex is shared, the In entries whose own complex holds it.
+    const auto entries_of = [&](const std::vector<size_t>& vs, const auto& in_entry) {
+        bool shared = false;
+        for (const size_t v : vs) shared = shared || m_shared_vertex_entries.count(v) > 0;
+        std::vector<size_t> ks;
+        if (shared) {
+            for (size_t k = 0; k < m_entry_complex.size(); ++k) {
+                if (in_entry(m_entry_complex[k])) ks.push_back(k);
+            }
+        }
+        if (ks.empty()) ks.push_back(offset_of(vs[0]));
+        return ks;
+    };
     MatrixXd V(V_vec.size(), 3);
     for (int i = 0; i < V_vec.size(); i++) {
         V.row(i) = V_vec[i];
     }
 
-    MatrixXi T(complex_tets.size(), 4); // tets
+    MatrixXi T(complex_tets.size(), 4); // tets (an Out entry's cells: no entry shares them)
     int index = 0;
     for (const simplex::Tet& t_simp : complex_tets) {
         auto vs = t_simp.vertices();
@@ -1503,28 +1868,50 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
         index++;
     }
 
-    MatrixXi F(complex_faces.size(), 3); // faces
-    index = 0;
+    std::vector<std::array<int, 3>> F_rows; // faces, once per entry
+    std::vector<size_t> F_entry;
+    std::vector<std::array<size_t, 3>> F_vids;
     for (const simplex::Face& f_simp : complex_faces) {
-        auto vs = f_simp.vertices();
-        F.row(index) << v_id_map[vs[0]], v_id_map[vs[1]], v_id_map[vs[2]];
-        index++;
+        const auto vs = f_simp.vertices();
+        std::array<size_t, 3> key{{size_t(vs[0]), size_t(vs[1]), size_t(vs[2])}};
+        std::sort(key.begin(), key.end());
+        for (const size_t k : entries_of({key[0], key[1], key[2]}, [&](const EntryComplex& c) {
+                 return c.faces.count(key) > 0;
+             })) {
+            F_rows.push_back({{row_of(vs[0], k), row_of(vs[1], k), row_of(vs[2], k)}});
+            F_entry.push_back(k);
+            F_vids.push_back({{size_t(vs[0]), size_t(vs[1]), size_t(vs[2])}});
+        }
+    }
+    MatrixXi F(F_rows.size(), 3);
+    for (size_t i = 0; i < F_rows.size(); ++i) {
+        F.row(int(i)) << F_rows[i][0], F_rows[i][1], F_rows[i][2];
     }
 
-    MatrixXi E(complex_edges.size(), 2); // edges
-    index = 0;
+    std::vector<std::array<int, 2>> E_rows; // edges, once per entry
     for (const simplex::Edge& e_simp : complex_edges) {
-        auto vs = e_simp.vertices();
-        E.row(index) << v_id_map[vs[0]], v_id_map[vs[1]];
-        index++;
+        const auto vs = e_simp.vertices();
+        std::array<size_t, 2> key{{size_t(vs[0]), size_t(vs[1])}};
+        std::sort(key.begin(), key.end());
+        for (const size_t k : entries_of({key[0], key[1]}, [&](const EntryComplex& c) {
+                 return c.edges.count(key) > 0;
+             })) {
+            E_rows.push_back({{row_of(vs[0], k), row_of(vs[1], k)}});
+        }
     }
+    MatrixXi E(E_rows.size(), 2);
+    for (size_t i = 0; i < E_rows.size(); ++i) E.row(int(i)) << E_rows[i][0], E_rows[i][1];
 
-    MatrixXi P(complex_verts.size(), 1); // isolated vertices
-    index = 0;
+    std::vector<int> P_rows; // isolated vertices, once per entry
     for (const size_t& v_id : complex_verts) {
-        P(index, 0) = v_id_map[v_id];
-        index++;
+        for (const size_t k : entries_of({v_id}, [&](const EntryComplex& c) {
+                 return c.vertices.count(v_id) > 0;
+             })) {
+            P_rows.push_back(row_of(v_id, k));
+        }
     }
+    MatrixXi P(P_rows.size(), 1);
+    for (size_t i = 0; i < P_rows.size(); ++i) P(int(i), 0) = P_rows[i];
 
     // One region per connected piece of the input complex -- see m_n_regions and
     // m_region_potentials. A piece is a connected component under vertex connectivity, read off
@@ -1612,7 +1999,31 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     for (int i = 0; i < F.rows(); ++i) { // isolated triangles of the complex
         phi_tris.emplace_back(F(i, 0), F(i, 1), F(i, 2));
         phi_face_region.push_back(comp_of[size_t(F(i, 0))]);
-        m_phi_F_inner.push_back(0); // bounds no solid
+        // An In entry's complex is its selection's boundary: a face of it on a cell of the
+        // selection bounds that solid, oriented as a label-1 cell's face above. Any other
+        // isolated triangle (a sheet, a Both entry's boundary) bounds no solid.
+        int8_t inner = 0;
+        const std::array<size_t, 3>& vs = F_vids[size_t(i)];
+        const size_t k = F_entry[size_t(i)];
+        if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) {
+            const auto [ft, fid] = tuple_from_face({{vs[0], vs[1], vs[2]}});
+            std::vector<Tuple> cells{ft};
+            if (const auto o = ft.switch_tetrahedron(*this)) cells.push_back(*o);
+            for (const Tuple& t : cells) {
+                if (!cell_in_selection(k, t.tid(*this))) continue;
+                for (const size_t o : oriented_tet_vids(t.tid(*this))) {
+                    if (o == vs[0] || o == vs[1] || o == vs[2]) continue;
+                    inner = int8_t(
+                        wmtk::utils::predicates::orient3d(
+                            Vector3d(V.row(F(i, 0)).head<3>().transpose()),
+                            Vector3d(V.row(F(i, 1)).head<3>().transpose()),
+                            Vector3d(V.row(F(i, 2)).head<3>().transpose()),
+                            m_vertex_attribute[o].m_posf));
+                }
+                break;
+            }
+        }
+        m_phi_F_inner.push_back(inner);
     }
 
     // The edge list must be complete: ipc derives faces_to_edges from it and throws if a
@@ -1652,7 +2063,7 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     }
 
     // Kept, not built. The extraction must not diverge from the BVH's, so it is done here and
-    // once; the potential itself needs target_distance and offset_dhat_factor.
+    // once; the potential itself needs target_distance.
     m_phi_V = V;
     m_phi_E = E_phi;
     m_phi_F = F_phi;
@@ -1662,21 +2073,17 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     // The segments that are edges of an input's edge tag, which the edge tags hold whether or not
     // an expression selects them (hold_curves_and_points()).
     {
-        std::set<std::pair<int, int>> tagged;
+        // by mesh vertices: a row's is row_vid's, whichever entry's copy it is
+        std::set<std::pair<size_t, size_t>> tagged;
         for (const Tuple& e : edges) {
-            if (m_edge_attribute[e.eid(*this)].feature_inputs == 0) continue;
-            const auto a = v_id_map.find(e.vid(*this));
-            const auto b = v_id_map.find(e.switch_vertex(*this).vid(*this));
-            if (a == v_id_map.end() || b == v_id_map.end()) continue;
-            tagged.emplace(
-                std::min(int(a->second), int(b->second)),
-                std::max(int(a->second), int(b->second)));
+            if (m_edge_attribute[e.eid(*this)].feature_inputs.none()) continue;
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            tagged.emplace(std::min(a, b), std::max(a, b));
         }
         m_phi_seg_held.assign(size_t(m_phi_E.rows()), false);
         for (int i = 0; i < m_phi_E.rows(); ++i) {
-            m_phi_seg_held[size_t(i)] = tagged.count(
-                                            {std::min(m_phi_E(i, 0), m_phi_E(i, 1)),
-                                             std::max(m_phi_E(i, 0), m_phi_E(i, 1))}) > 0;
+            const size_t a = row_vid[size_t(m_phi_E(i, 0))], b = row_vid[size_t(m_phi_E(i, 1))];
+            m_phi_seg_held[size_t(i)] = tagged.count({std::min(a, b), std::max(a, b)}) > 0;
         }
     }
     m_phi_point_region.clear();
@@ -1700,16 +2107,8 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
                 m_phi_P.size());
         }
     }
-    // A complex of segments and points (a curve offset's input) bounds no volume: there is no
-    // inside to offset into, and offset_in's label-1 cells, everything outside the selection
-    // (label_input_complex()), would be every cell. Refused, before construction.
-    if (m_phi_F.rows() == 0 && m_offset_params.offset_in) {
-        log_and_throw_error(
-            "offset_in: the input complex is {} segments and {} points, which enclose no volume; "
-            "a curve or a point is offset outward only (offset_out)",
-            m_phi_E.rows(),
-            m_phi_P.size());
-    }
+    // A complex of segments and points (a curve offset's input) bounds no volume: an In entry
+    // whose selection has no cells was dropped by label_input_complex(), with a warning.
 
     // The input complex's query engine (m_input_complex_envelope), built here, once, from the
     // final extraction -- a fresh object rather than clear+reinit, so anything still holding the
@@ -1719,23 +2118,22 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     // case on, from the envelope's BVH and its copies of the input. No containment question is
     // asked of it, so its exact structure is unused, and its eps (target_distance) enters no
     // query: a potential built on it at another level (2 delta for the repulsion) reads the same
-    // distance as one built at target_distance. Any other field than "euclidean" (refused by the
-    // 3D app; the unit tests' meshes have none, nor a target_distance) gets the query engine alone
-    // (eps 0).
+    // distance as one built at target_distance.
     m_input_complex_envelope = euclidean_query_envelope(
         m_phi_V,
         m_phi_E,
         m_phi_F,
         m_phi_P,
-        m_offset_params.offset_field == "euclidean" ? m_offset_params.target_distance : 0.);
+        m_offset_params.target_distance);
     m_input_complex_pad = input_pad(m_phi_V);
 
     // input_complex_distance()'s inside test: the winding number with respect to the solid's
-    // boundary, the rows of m_phi_F that bound a label-1 cell (m_phi_F_inner != 0), each turned
-    // so that its normal (b - a) x (c - a) points out of the cell (m_phi_F_inner > 0 already
-    // does). The boundary of a union of cells is closed, so the winding number is 1 inside the
-    // solid and 0 outside, the domain's walls included where the solid reaches them. Answers
-    // against the solid as captured here, as the tet tree of SimplicialComplexBVH did.
+    // boundary, the rows of m_phi_F that bound a solid (m_phi_F_inner != 0: an Out entry's
+    // label-1 cells, an In entry's selection), each turned so that its normal (b - a) x (c - a)
+    // points out of the solid (m_phi_F_inner > 0 already does). The boundary of a union of cells
+    // is closed, so the winding number is 1 inside the solid and 0 outside, the domain's walls
+    // included where the solid reaches them. Answers against the solid as captured here, as the
+    // tet tree of SimplicialComplexBVH did.
     m_input_solid_winding = nullptr;
     {
         std::vector<int> rows;
@@ -1766,7 +2164,7 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     if (m_offset_params.offsets.size() > 1) {
         m_offset_curves.assign(m_offset_params.offsets.size(), false);
         std::vector<int> row_offset(size_t(V.rows()), -1);
-        for (const auto& [vid, row] : v_id_map) row_offset[row] = m_vertex_extra[vid].offset;
+        for (size_t row = 0; row < row_entry.size(); ++row) row_offset[row] = row_entry[row];
         for (size_t row = 0; row < row_offset.size(); ++row)
             m_region_offset[size_t(comp_of[row])] = row_offset[row];
         for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
@@ -1825,25 +2223,57 @@ double TopoOffsetTetMesh::offset_distance(const size_t k, const Vector3d& p) con
 {
     // See the declaration.
     if (m_offset_queries.empty()) return input_complex_distance(p);
+    const double d = side_distance(k, p);
+    return d == std::numeric_limits<double>::infinity() &&
+                   m_offset_params.direction(k) == Parameters::Offset::Direction::In
+               ? 0.
+               : d;
+}
+
+double TopoOffsetTetMesh::side_distance(const size_t k, const Vector3d& p) const
+{
+    // See the declaration. One-sided: inside the solid 0 for Out; outside it +infinity for In
+    // (offset_distance() makes it 0). A Both entry's rows bound no solid, so it has no winding.
+    // An entry that selects nothing: +infinity.
     const OffsetQuery& q = m_offset_queries[k];
-    if (q.winding && wmtk::utils::winding_number_inside(q.winding->winding_number(p.transpose())))
-        return 0.;
+    if (q.winding) {
+        const bool inside =
+            wmtk::utils::winding_number_inside(q.winding->winding_number(p.transpose()));
+        if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) {
+            if (!inside) return std::numeric_limits<double>::infinity();
+        } else if (inside) {
+            return 0.;
+        }
+    }
     if (!q.envelope) return std::numeric_limits<double>::infinity();
     return std::sqrt(q.envelope->squared_distance(p));
 }
 
+bool TopoOffsetTetMesh::inside_selection(const size_t k, const Vector3d& p) const
+{
+    // See the declaration.
+    if (k >= m_offset_queries.size() || !m_offset_queries[k].winding) return true;
+    return wmtk::utils::winding_number_inside(
+        m_offset_queries[k].winding->winding_number(p.transpose()));
+}
+
 double TopoOffsetTetMesh::input_complex_distance(const Vector3d& p) const
 {
-    // Several entries: the nearest entry's own distance (offset_distance()), whatever kinds they
-    // hold; m_input_complex_envelope holds one kind (euclidean_query_envelope()).
+    // Several entries: the nearest entry's own distance on its side (side_distance()), whatever
+    // kinds they hold; m_input_complex_envelope holds one kind (euclidean_query_envelope()). An
+    // In entry has no distance outside its selection (+infinity there, not its 0, which would
+    // be every entry's 0 there); off every entry's side: 0.
     if (!m_offset_queries.empty()) {
         double d = std::numeric_limits<double>::infinity();
-        for (size_t k = 0; k < m_offset_queries.size(); ++k) d = std::min(d, offset_distance(k, p));
-        return d;
+        for (size_t k = 0; k < m_offset_queries.size(); ++k) d = std::min(d, side_distance(k, p));
+        return d == std::numeric_limits<double>::infinity() ? 0. : d;
     }
-    if (m_input_solid_winding &&
-        wmtk::utils::winding_number_inside(m_input_solid_winding->winding_number(p.transpose()))) {
-        return 0.;
+    // One-sided, as offset_distance(): 0 inside the solid for Out, outside it for In.
+    if (m_input_solid_winding) {
+        const bool inside = wmtk::utils::winding_number_inside(
+            m_input_solid_winding->winding_number(p.transpose()));
+        if (inside != (m_offset_params.direction(0) == Parameters::Offset::Direction::In))
+            return 0.;
     }
     return std::sqrt(m_input_complex_envelope->squared_distance(p));
 }
@@ -1858,30 +2288,31 @@ void TopoOffsetTetMesh::init_band_exact()
     const bool exact_rule = m_offset_params.band_volume_rule == "exact" ||
                             m_offset_params.band_volume_rule == "front_flux" ||
                             m_offset_params.band_volume_rule == "exact_swept";
-    // EXPERIMENTAL_band_volume_rule "surface" with EXPERIMENTAL_label_cleanup: the clean-up
-    // reads d through the integral's searches (distance(), distance_bound()), nothing else.
-    const bool surface_cleanup =
-        m_offset_params.band_volume_rule == "surface" && m_offset_params.label_cleanup != "off";
-    if (exact_rule || surface_cleanup ||
-        (m_offset_params.settle_refinement && m_offset_params.settle_mark == "max") ||
+    // label_growth: growth's splits and flips read d through the integral's searches
+    // (growth_splits(), label_cleanup() under FlipSide::Corners); with it on by default
+    // (2026-11-25), a run under "corner_bound" threw at growth's first flip pass.
+    if (exact_rule || m_offset_params.label_growth || m_offset_params.settle_mark == "max" ||
         m_offset_params.debug_output) {
         // The band is on the offset side of the input only (ExactBandIntegral's class
-        // doc), and that side is outside the label-1 cells whichever way the offset goes:
-        // they are the selection for offset_out and everything outside the selection for
-        // offset_in (label_input_complex()), and the band grows away from them. A face's
-        // side is its orient3d against the label-1 cell it bounds (m_phi_F_inner,
-        // positive: the row's normal points away from the cell), so sigma is +1 for both
-        // directions; both or neither: no side. The oriented volume of the boundary must
-        // come out positive; it is logged, and a warning if not.
-        // MEASURED (Geneva base, offset_in, 2026-10-13): sigma was -1 for offset_in, the
-        // inside of cells that are the outside of the selection, so the clip kept the far
-        // side: the band term at construction was 0 against -7.5046 unclipped (41988 band
-        // cells, volume 8.55). The volume logged, 6470.85, is the domain's 6814.66 minus
-        // tag_0's 343.81: the label-1 cells, not the selection.
-        // A complex of segments and points bounds no solid (init_input_complex_bvh() refuses
-        // offset_in for it): no side, the band all around it.
+        // doc). A face's side is its orient3d against the solid it bounds (m_phi_F_inner,
+        // positive: the row's normal points out of the solid): an Out entry's label-1 cells,
+        // with the band outside them (sigma +1), or an In entry's selection, whose boundary is
+        // its complex, with the band inside it (sigma -1); Both: no side. The oriented volume
+        // of the boundary must come out positive; it is logged, and a warning if not.
+        // MEASURED (Geneva base, offset_in, 2026-10-13): when offset_in's complex was every
+        // cell outside the selection, sigma -1 was read against those cells, so the clip kept
+        // the far side: the band term at construction was 0 against -7.5046 unclipped (41988
+        // band cells, volume 8.55). Since 2026-11 the faces of an In entry are oriented against
+        // the selection itself, and sigma -1 keeps its inside.
+        // A complex of segments and points bounds no solid (an In entry without cells is
+        // dropped): no side, the band all around it.
+        const auto sigma_of = [&](const size_t k) {
+            const Parameters::Offset::Direction d = m_offset_params.direction(k);
+            if (d == Parameters::Offset::Direction::Out) return 1;
+            return d == Parameters::Offset::Direction::In ? -1 : 0;
+        };
         const bool curves = m_phi_F.rows() == 0;
-        const int sigma = curves || m_offset_params.offset_out == m_offset_params.offset_in ? 0 : 1;
+        const int sigma = curves ? 0 : sigma_of(0);
         if (curves) {
             logger().info(
                 "\tExact band integral: {} segments and {} points, no offset side",
@@ -1897,9 +2328,9 @@ void TopoOffsetTetMesh::init_band_exact()
             }
             logger().log(
                 vol6 > 0. ? spdlog::level::info : spdlog::level::warn,
-                "\tExact band integral: offset side {} (sigma {}), the label-1 cells' boundary "
-                "oriented by them encloses volume {}",
-                sigma > 0 ? "outside the label-1 cells" : "none",
+                "\tExact band integral: offset side {} (sigma {}), the solid's boundary "
+                "oriented by it encloses volume {}",
+                sigma > 0 ? "outside the solid" : (sigma < 0 ? "inside the solid" : "none"),
                 sigma,
                 vol6 / 6.);
         }
@@ -1968,8 +2399,9 @@ void TopoOffsetTetMesh::init_band_exact()
                         E_r.row(int(i)) = m_phi_E.row(erows[i]);
                     for (const int i : prows) P_r.push_back(m_phi_P[size_t(i)]);
                 }
-                const int sigma_r =
-                    piece_curves || m_offset_params.offset_out == m_offset_params.offset_in ? 0 : 1;
+                const int sigma_r = piece_curves || r >= m_region_offset.size()
+                                        ? 0
+                                        : sigma_of(size_t(m_region_offset[r]));
                 auto er = std::make_shared<ExactBandIntegral>(
                     m_phi_V,
                     F_r,
@@ -1991,76 +2423,45 @@ void TopoOffsetTetMesh::init_offset_potential()
     if (m_phi_V.rows() == 0 || !m_input_complex_envelope) {
         log_and_throw_error("init_offset_potential() called before init_input_complex_bvh()");
     }
-    // Which field defines the offset; see OffsetPotential.hpp and the offset_field parameter.
-    // Both are built from the same extraction (m_phi_V/E/F/P), so whichever is chosen measures
-    // the same geometry the diagnostics do.
-    if (m_offset_params.offset_field == "euclidean") {
-        // On m_input_complex_envelope, built by init_input_complex_bvh().
-        if (m_phi_F.rows() > 0) {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
-                m_offset_params.target_distance,
-                m_phi_F.rows());
-        } else {
-            logger().info(
-                "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
-                "points (no triangles in the input complex)",
-                m_offset_params.target_distance,
-                m_phi_E.rows(),
-                m_phi_P.size());
-        }
-        m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
-            m_input_complex_envelope,
-            m_offset_params.target_distance);
-        init_region_potentials(m_offset_params.target_distance, 0.);
-        // The convex pieces of d, which the energy's band term takes its min over (see
-        // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
-        // primitives: the input's triangles, or its segments and points (a curve offset's input;
-        // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
-        // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
-        // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
-        // 2026-11 a complex without triangles was refused here: the exact integral took
-        // triangles only.
-        // The band term reads one distance, to the whole input, every connected piece at once
-        // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
-        if (m_n_regions > 1) {
-            logger().info(
-                "\tThe input complex has {} connected pieces; the energy's band term reads the "
-                "distance to all of them at once",
-                m_n_regions);
-        }
-        init_band_exact();
-        return;
-    }
-
-    // dhat is sized to the offset it has to hold, not to target_distance alone: construction
-    // places the offset at the input tetrahedralization's own cell boundaries. The floor keeps
-    // the configured factor authoritative whenever construction was good. As in 2D.
-    const double delta = m_offset_params.target_distance;
-    const double reach = max_band_vertex_distance();
-    const double dhat = std::max(m_offset_params.offset_dhat_factor * delta, 2. * reach);
-    const double effective_factor = dhat / delta;
-    if (reach > 0.) {
+    // The exact distance d to the input complex (OffsetPotential.hpp), on m_input_complex_envelope,
+    // built by init_input_complex_bvh() from the extraction the diagnostics measure.
+    if (m_phi_F.rows() > 0) {
         logger().info(
-            "\tdhat sized from the constructed offset: furthest offset vertex {:.6g} = {:.4g}x "
-            "delta, so dhat = max({}x delta, 2x that) = {:.6g} = {:.4g}x delta",
-            reach,
-            reach / delta,
-            m_offset_params.offset_dhat_factor,
-            dhat,
-            effective_factor);
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} triangles",
+            m_offset_params.target_distance,
+            m_phi_F.rows());
+    } else {
+        logger().info(
+            "\tOffset field: EUCLIDEAN (exact distance), level d = {}, {} segments and {} "
+            "points (no triangles in the input complex)",
+            m_offset_params.target_distance,
+            m_phi_E.rows(),
+            m_phi_P.size());
     }
-    m_offset_potential = std::make_shared<SmoothOffsetPotential3D>(
-        m_phi_V,
-        m_phi_E,
-        m_phi_F,
-        m_phi_P,
-        delta,
-        effective_factor);
-    init_region_potentials(delta, effective_factor);
+    m_offset_potential = std::make_shared<EuclideanOffsetPotential3D>(
+        m_input_complex_envelope,
+        m_offset_params.target_distance);
+    init_region_potentials(m_offset_params.target_distance);
+    // The convex pieces of d, which the energy's band term takes its min over (see
+    // band_cell_term()) or integrates (ExactBandIntegral), are m_input_complex_envelope's
+    // primitives: the input's triangles, or its segments and points (a curve offset's input;
+    // a point the degenerate segment (i, i), euclidean_query_envelope()). One kind:
+    // init_input_complex_bvh() refuses a complex of both. A segment that is an edge of a
+    // triangle adds nothing to d, so a triangle complex's m_phi_E is not among them. Until
+    // 2026-11 a complex without triangles was refused here: the exact integral took
+    // triangles only.
+    // The band term reads one distance, to the whole input, every connected piece at once
+    // (until 2026-11 refused for more than one piece unless TESTING_allow_mult_comp).
+    if (m_n_regions > 1) {
+        logger().info(
+            "\tThe input complex has {} connected pieces; the energy's band term reads the "
+            "distance to all of them at once",
+            m_n_regions);
+    }
+    init_band_exact();
 }
 
-void TopoOffsetTetMesh::init_region_potentials(const double delta, const double effective_factor)
+void TopoOffsetTetMesh::init_region_potentials(const double delta)
 {
     // See m_region_potentials. A connected input complex is one region, and that region's field
     // is the union field itself -- nothing to build.
@@ -2072,7 +2473,6 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         assign_band_regions();
         return;
     }
-    const bool euclidean = m_offset_params.offset_field == "euclidean";
     for (size_t r = 0; r < size_t(m_n_regions); ++r) {
         // A primitive whose region is unknown (-1) is given to every field, conservatively.
         std::vector<int> erows, frows, pidx;
@@ -2098,16 +2498,9 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta, const double 
         // a seed's piece off, and the piece's euclidean field's engine (eps as
         // m_input_complex_envelope's).
         const double delta_r = m_offset_params.offsets.size() > 1 ? region_delta(int(r)) : delta;
-        m_region_envelopes.push_back(
-            euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, euclidean ? delta_r : 0.));
-        if (euclidean) {
-            m_region_potentials.push_back(
-                std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
-        } else {
-            m_region_potentials.push_back(
-                std::make_shared<
-                    SmoothOffsetPotential3D>(m_phi_V, E_r, F_r, P_r, delta_r, effective_factor));
-        }
+        m_region_envelopes.push_back(euclidean_query_envelope(m_phi_V, E_r, F_r, P_r, delta_r));
+        m_region_potentials.push_back(
+            std::make_shared<EuclideanOffsetPotential3D>(m_region_envelopes.back(), delta_r));
         logger().info(
             "\tOffset field for region {} (one connected piece of the input complex): {} "
             "segments, {} faces, {} points, level {} -- the band grown from this piece is placed "
@@ -2194,26 +2587,6 @@ void TopoOffsetTetMesh::init_vertex_order()
     logger().info("Vertex order count (0,1,2,3): {}", count);
 }
 
-double TopoOffsetTetMesh::max_band_vertex_distance() const
-{
-    // How far the offset surface ended up from the input complex, as a length: the distance to
-    // the complex itself, 0 inside its solid (input_complex_distance()). Exact: dhat selects the
-    // level c, so an overestimate changes which surface the run solves for. Returns 0 when there
-    // is no offset surface yet.
-    std::vector<bool> on_band(vert_capacity(), false);
-    for (const Tuple& f : get_faces()) {
-        if (!face_is_offset_surface_live(f)) continue;
-        for (const size_t vid : get_face_vids(f)) on_band[vid] = true;
-    }
-    double worst = 0.;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!on_band[vid]) continue;
-        if (!m_vertex_attribute[vid].m_is_rounded) continue;
-        worst = std::max(worst, input_complex_distance(m_vertex_attribute[vid].m_posf));
-    }
-    return worst;
-}
-
 void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_file)
 {
     // make embedding simplicial (split components per Alg 1)
@@ -2224,13 +2597,17 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
         bool dummy = is_simplicially_embedded(); // internally prints to console
     }
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("simplicial_embedding");
     }
 
     // THE envelope, once: the complex is labelled and embedded, and nothing has moved yet.
     build_envelopes();
     hold_curves_and_points();
+    // The held surfaces' patches, from the input's faces and tags, before the repulsion moves a
+    // vertex and the march retags (check_held_patches_reachable(), which only an optimized run
+    // asks).
+    if (m_offset_params.optimize_offset) record_held_patches();
 
 
     // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
@@ -2245,7 +2622,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
 
     m_edge_split_mode = EdgeSplitMode::Midpoint;
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("marching");
     }
 
@@ -2256,7 +2633,7 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     // The band's cells carry its tags now: a region boundary it covered no longer bounds anything.
     untrack_covered_boundaries();
     consolidate_mesh();
-    if (stage_frames()) { // intermediate output
+    if (m_offset_params.debug_output) { // intermediate output
         write_debug_frame("offset_tagged");
     }
 
@@ -2280,13 +2657,29 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     assert(ambient_assert());
 }
 
+namespace {
+
+/// The input complex as the shared simplicial embedding sees it: the simplices labelled nonzero --
+/// the union of the entries' complexes (label_input_complex()), so the mesh is embedded with
+/// respect to an Out entry's whole selection and an In or Both entry's boundary. A cell of an In
+/// selection whose four corners are on its boundary (a part one cell thick) gets a vertex off it,
+/// so the march has an edge into it; an Out solid is split nowhere inside, so an Out offset's
+/// output is the one from before 2026-11 (Spencer's rule, 2026-11-18: the spec embeds with
+/// respect to every entry's boundary, which split Out solids inside, e.g. a cube's diagonal).
+wmtk::utils::TetComplex labelled_complex(const TopoOffsetTetMesh& m)
+{
+    return {
+        [&m](const size_t v) { return m.m_vertex_extra[v].label != 0; },
+        [&m](const TetMesh::Tuple& e) { return m.m_edge_attribute[e.eid(m)].label != 0; },
+        [&m](const TetMesh::Tuple& f) { return m.m_face_extra[f.fid(m)].label != 0; },
+        [&m](const TetMesh::Tuple& t) { return m.m_tet_attribute[t.tid(m)].label != 0; }};
+}
+
+} // namespace
+
 bool TopoOffsetTetMesh::is_simplicially_embedded() const
 {
-    int bad_tets = 0;
-    auto tets = get_tets();
-    for (const Tuple& t : tets) {
-        bad_tets += (!tet_is_simp_emb(t));
-    }
+    const size_t bad_tets = wmtk::utils::count_embedding_violations(*this, labelled_complex(*this));
     if (bad_tets == 0) {
         logger().info("\tInput complex/offset simplicially embedded: TRUE");
         return true;
@@ -2298,128 +2691,20 @@ bool TopoOffsetTetMesh::is_simplicially_embedded() const
     }
 }
 
-bool TopoOffsetTetMesh::tet_is_simp_emb(const Tuple& t) const
-{
-    size_t t_id = t.tid(*this);
-    if (m_tet_attribute[t_id].label != 0) { // entire tet in input/offset
-        return true;
-    }
-
-    auto vs = oriented_tet_vids(t);
-    std::vector<size_t> vs_in;
-    for (int i = 0; i < 4; i++) {
-        if (m_vertex_extra[vs[i]].label != 0) {
-            vs_in.push_back(vs[i]);
-        }
-    }
-    if (vs_in.size() <= 1) { // nothing or just one vertex in input
-        return true;
-    } else if (vs_in.size() == 2) { // potentially one edge in input
-        size_t glob_eid = tuple_from_edge({{vs_in[0], vs_in[1]}}).eid(*this);
-        return (m_edge_attribute[glob_eid].label != 0);
-    } else if (vs_in.size() == 3) { // potentially one face in input
-        auto [_, glob_fid] = tuple_from_face({{vs_in[0], vs_in[1], vs_in[2]}});
-        return (m_face_extra[glob_fid].label != 0);
-    } else { // all four verts in complex but tet isn't, can't be simplicially embedded
-        return false;
-    }
-}
-
 void TopoOffsetTetMesh::simplicial_embedding()
 {
-    // identify necessary tets to split (by vertices)
-    std::vector<simplex::Tet> tets_to_split;
-    auto tets = get_tets();
-    for (const Tuple& tet : tets) {
-        auto vs = oriented_tet_vids(tet);
-        if (m_tet_attribute[tet.tid(*this)].label == 0) {
-            bool to_split = true;
-            for (int i = 0; i < 4; i++) {
-                size_t v1 = vs[i];
-                size_t v2 = vs[(i + 1) % 4];
-                size_t v3 = vs[(i + 2) % 4];
-                auto [_, glob_fid] = tuple_from_face({{v1, v2, v3}});
-                if (m_face_extra[glob_fid].label == 0) {
-                    to_split = false;
-                    break;
-                }
-            }
-
-            if (to_split) { // tet not in input but all faces are
-                tets_to_split.push_back(simplex::Tet(vs[0], vs[1], vs[2], vs[3]));
-            }
-        }
+    // the shared embedding (wmtk/utils/SimplicialEmbedding.hpp) with respect to the labelled
+    // complex (labelled_complex()): tets outside the complex whose faces are all in it, then faces
+    // whose edges are, then edges whose vertices are; the split hooks give the new simplices the
+    // label of the simplex split, 0
+    const wmtk::utils::SimplicialEmbeddingStats stats =
+        wmtk::utils::simplicial_embedding(*this, labelled_complex(*this));
+    if (stats.refused > 0) {
+        log_and_throw_error("{} splits failed! (simplicial_embedding)", stats.refused);
     }
-
-    // actually split tets
-    for (const simplex::Tet& tet : tets_to_split) {
-        const auto& vs = tet.vertices();
-        Tuple t = tuple_from_vids(vs[0], vs[1], vs[2], vs[3]);
-        std::vector<Tuple> garbage;
-        reserve_free_slots(cell_slot_bound(t), 1); // serial: grow rather than refuse
-        if (!split_tet(t, garbage)) {
-            log_and_throw_error("tet split failed! (simplicial_embedding)");
-        }
-    }
-    logger().info("\tTets split: {}", tets_to_split.size());
-
-    // identify necessary faces to split
-    std::vector<simplex::Face> faces_to_split;
-    auto faces = get_faces();
-    for (const Tuple& f : faces) {
-        auto vs = get_face_vids(f);
-        if (m_face_extra[f.fid(*this)].label == 0) {
-            bool to_split = true;
-            for (int i = 0; i < 3; i++) {
-                size_t v1 = vs[i];
-                size_t v2 = vs[(i + 1) % 3];
-                size_t glob_eid = tuple_from_edge({{v1, v2}}).eid(*this);
-                if (m_edge_attribute[glob_eid].label == 0) {
-                    to_split = false;
-                }
-            }
-
-            if (to_split) {
-                faces_to_split.push_back(simplex::Face(vs[0], vs[1], vs[2]));
-            }
-        }
-    }
-
-    // actually split faces
-    for (const simplex::Face& f : faces_to_split) {
-        const auto& vs = f.vertices();
-        auto [t, _] = tuple_from_face({{vs[0], vs[1], vs[2]}});
-        std::vector<Tuple> garbage;
-        reserve_free_slots(cell_slot_bound(t), 1); // serial: grow rather than refuse
-        if (!split_face(t, garbage)) {
-            log_and_throw_error("face split failed! (simplicial_embedding)");
-        }
-    }
-    logger().info("\tFaces split: {}", faces_to_split.size());
-
-    // identify edges to split
-    std::vector<simplex::Edge> edges_to_split;
-    auto edges = get_edges();
-    for (const Tuple& e : edges) {
-        if (m_edge_attribute[e.eid(*this)].label == 0) { // edge not in input
-            size_t v1_id = e.vid(*this);
-            size_t v2_id = switch_vertex(e).vid(*this);
-            if ((m_vertex_extra[v1_id].label != 0) && (m_vertex_extra[v2_id].label != 0)) {
-                edges_to_split.push_back(simplex::Edge(v1_id, v2_id));
-            }
-        }
-    }
-
-    // actually split edges
-    for (const simplex::Edge& e : edges_to_split) {
-        Tuple t = tuple_from_edge(e.vertices());
-        std::vector<Tuple> garbage;
-        reserve_free_slots(cell_slot_bound(t), 1); // serial: grow rather than refuse
-        if (!split_edge(t, garbage)) {
-            log_and_throw_error("edge split failed! (simplicial_embedding)");
-        }
-    }
-    logger().info("\tEdges split: {}", edges_to_split.size());
+    logger().info("\tTets split: {}", stats.tets_split);
+    logger().info("\tFaces split: {}", stats.faces_split);
+    logger().info("\tEdges split: {}", stats.edges_split);
 }
 
 void TopoOffsetTetMesh::relabel_input_complex()
@@ -2454,9 +2739,9 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     if (n_passes <= 0 && n_rounds <= 0) return;
     if (m_offset_params.offsets.size() > 1) {
         log_and_throw_error(
-            "repulsion_smoothing_passes / repulsion_rounds: one offset only for now -- the passes "
-            "push the outer ends to 2 x one target_distance from one complex, and {} offsets have "
-            "one each",
+            "EXPERIMENTAL_repulsion_smoothing_passes / EXPERIMENTAL_repulsion_rounds: one offset "
+            "only for now -- the passes push the outer ends to 2 x one target_distance from one "
+            "complex, and {} offsets have one each",
             m_offset_params.offsets.size());
     }
     const double delta = m_offset_params.target_distance;
@@ -2559,7 +2844,7 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     bool done = report("before");
     // The engine's per-pass frames are the loop's numbered series; these passes write their own.
     // m_params and m_offset_params are one object, so the flag is read before it is switched off.
-    const bool frames = stage_frames();
+    const bool frames = m_params.debug_output;
     m_params.debug_output = false;
     int k = 0;
     while (!done && k < n_passes) {
@@ -2591,13 +2876,15 @@ void TopoOffsetTetMesh::repulsion_smoothing()
     // repulsion vertices follow every operation, since is_repulsion_vertex() asks the mesh.
     int r = 0;
     if (!done && n_rounds > 0) {
-        // simplex_in_input_complex() reads the complex off the cells' labels, which is exact
-        // when the complex is a body's cells (offset_out) or the cells outside a body (offset_in).
-        if (!m_singlebody || is_sheet_tag(m_single_tag) ||
-            m_offset_params.offset_in == m_offset_params.offset_out) {
+        // simplex_in_input_complex() reads the complex off the cells: exact when it is a body's
+        // cells (Out) or that body's boundary (In), read off the cells' tags.
+        if (!m_singlebody || is_sheet_tag(m_single_tag) || m_offset_has_cells.size() != 1 ||
+            !m_offset_has_cells[0] ||
+            m_offset_params.direction(0) == Parameters::Offset::Direction::Both) {
             log_and_throw_error(
-                "repulsion_rounds: supported for a single body offset inward or outward only "
-                "(not a surface group, an expression, or both directions)");
+                "EXPERIMENTAL_repulsion_rounds: supported for a single tet tag offset inward or "
+                "outward only "
+                "(not a surface group, a curve, an expression, or direction 'both')");
         }
         m_edge_split_mode = EdgeSplitMode::Optimization;
         init_vertex_order(); // the collapse rules read it; optimize_offset() recomputes it
@@ -2697,9 +2984,9 @@ void TopoOffsetTetMesh::repulsion_smoothing()
 
 bool TopoOffsetTetMesh::simplex_in_input_complex(const std::vector<size_t>& c) const
 {
-    // In a cell of the complex (label 1: a body cell for offset_out, a cell outside the body for
-    // offset_in), as label_input_complex() labels them; for offset_in also on a domain-boundary
-    // face of a body cell, which label_input_complex() adds to the complex.
+    // Out: in a cell of the complex (label 1, a body cell), as label_input_complex() labels them.
+    // In: on the body's boundary, the complex -- between a body cell and a cell outside it, or
+    // on a domain-boundary face of a body cell (the body read off the cells' tags).
     std::vector<Tuple> cells;
     if (c.size() == 2) {
         cells = get_incident_tets_for_edge(c[0], c[1]);
@@ -2713,10 +3000,15 @@ bool TopoOffsetTetMesh::simplex_in_input_complex(const std::vector<size_t>& c) c
     for (const Tuple& t : cells) {
         if (m_tet_attribute[t.tid(*this)].label != 0) return true;
     }
-    if (!m_offset_params.offset_in) return false;
+    if (m_offset_params.direction(0) != Parameters::Offset::Direction::In) return false;
+    bool body = false, outside = false;
+    for (const Tuple& t : cells) {
+        (cell_in_selection(0, t.tid(*this)) ? body : outside) = true;
+    }
+    if (body && outside) return true;
     for (const Tuple& t : cells) {
         const size_t tid = t.tid(*this);
-        if (m_tet_attribute[tid].tag.count(m_single_tag) == 0) continue;
+        if (!cell_in_selection(0, tid)) continue;
         for (int j = 0; j < 4; ++j) {
             const Tuple f = tuple_from_face(tid, j);
             if (f.switch_tetrahedron(*this)) continue; // not on the domain boundary
@@ -2733,7 +3025,7 @@ bool TopoOffsetTetMesh::simplex_in_input_complex(const std::vector<size_t>& c) c
 
 bool TopoOffsetTetMesh::repulsion_embedding_kept(const std::vector<size_t>& tids) const
 {
-    // tet_is_simp_emb() on each cell, with the spanned simplex judged by
+    // wmtk::utils::cell_keeps_embedding() on each cell, with the spanned simplex judged by
     // simplex_in_input_complex(): vertex and cell labels are exact during an operation pass, the
     // edge and face labels of new simplices are not.
     for (const size_t tid : tids) {
@@ -2754,21 +3046,23 @@ void TopoOffsetTetMesh::marching_tets()
     m_marching_midpoint_splits = 0;
     m_marching_trace_steps = 0;
     m_marching_trace_steps_max = 0;
-    // A protected cell (its tet tags satisfy protected_tags) is not the offset's: the march splits
-    // no edge of it and the band takes none of it, so an earlier offset's band, protected, keeps
-    // its cells, and the stars of its offset vertices there, as they are. An edge out of the
-    // complex in a protected cell stays unsplit (blocked), and no cell around it joins the band: in
-    // that direction the offset is not made. Until 2026-11-05 the band took protected cells too,
-    // and they kept the protected tags beside its own, so a chain of offsets could not keep an
-    // earlier band: feature demo 4's wire, offset after the sheet it runs in, changed the stars of
-    // 482 of the sheet's offset vertices, which prismatic_mesh builds prisms from.
-    const auto is_protected = [&](const size_t tid) {
-        return m_offset_params.is_protected(m_tet_attribute[tid].tag);
-    };
+    // A protected cell (its tet tags satisfy protected_tags) is marched and taken by the band like
+    // any other, and keeps the protected tags beside the band's own (set_offset_tet_tags()), as
+    // in 2D (Uday, 2026-11-20). From 2026-11-05 to 2026-11-20 the march split no edge of a
+    // protected cell and the band took none, so an earlier band of a chain kept its cells; with
+    // a held region protected, the band then stopped at it with no thickness where the region
+    // meets the input complex (double_sphere, tag_1 protected: 28 vertices on both the input and
+    // the front, the non-band region touching the input along that curve).
     const auto key = [](size_t a, size_t b) {
         return std::array<size_t, 2>{{std::min(a, b), std::max(a, b)}};
     };
+    // An edge out of an In entry's complex, its boundary, that leads away from its selection
+    // (on_offset_side()) is on the side no band grows on: it is not marched, and no cell around
+    // it joins the band. So an In band takes only the selection's cells: after the simplicial
+    // embedding every cell outside the selection at a boundary vertex has a vertex off the
+    // boundary, and so such an edge.
     std::set<std::array<size_t, 2>> blocked;
+    size_t n_far_side = 0;
     // mark edges to split
     std::vector<simplex::Edge> e_to_split;
     auto edges = get_edges();
@@ -2778,33 +3072,26 @@ void TopoOffsetTetMesh::marching_tets()
 
         // if one background and other in input/offset
         if ((m_vertex_extra[v1].label == 0) != (m_vertex_extra[v2].label == 0)) {
-            bool in_protected = false;
-            for (const size_t t : get_incident_tids_for_edge(e)) in_protected |= is_protected(t);
-            if (in_protected) {
+            if (!is_marched_edge(v1, v2)) {
                 blocked.insert(key(v1, v2));
+                ++n_far_side;
             } else {
                 e_to_split.emplace_back(v1, v2);
             }
         }
     }
     const auto takes = [&](const size_t tid) {
-        if (is_protected(tid)) return false;
         const auto vs = oriented_tet_vids(tid);
         for (int i = 0; i < 4; ++i)
             for (int j = i + 1; j < 4; ++j)
                 if (blocked.count(key(vs[i], vs[j]))) return false;
         return true;
     };
-    if (!blocked.empty()) {
+    if (n_far_side > 0) {
         logger().info(
-            "\t[construction] {} edges out of the complex lie in protected cells: not marched",
-            blocked.size());
-    }
-
-    // sort edges (split longest first), should give better output mesh quality
-    if (m_offset_params.sorted_marching) {
-        logger().info("\tSorting edges by length...");
-        sort_edges_by_length(e_to_split);
+            "\t[construction] {} edges out of an inward offset's boundary lead out of its "
+            "selection: not marched",
+            n_far_side);
     }
 
     // Construction (construction_mode). The maximum marchable distance is the smallest
@@ -2829,7 +3116,7 @@ void TopoOffsetTetMesh::marching_tets()
     for (const simplex::Edge& e : e_to_split) {
         const size_t v_in = inner_end(e);
         const size_t v_out = v_in == e.vertices()[0] ? e.vertices()[1] : e.vertices()[0];
-        const size_t k = offset_of(v_in);
+        const size_t k = edge_entry(v_in, v_out);
         ++n_marched[k];
         d_max[k] = std::min(d_max[k], offset_distance(k, m_vertex_attribute[v_out].m_posf));
     }
@@ -2894,9 +3181,11 @@ void TopoOffsetTetMesh::marching_tets()
         // marchable distance up gives the same offset -- unless the repulsion passes or rounds,
         // which push the outer ends out by target_distance before the march, ran. MEASURED
         // (2026-11-06, a pipeline of two construction-only offsets at 0.05 and 0.1): bit-identical
-        // results, with no word in the log but the info line above.
+        // results, with no word in the log but the info line above. label_growth carries the front
+        // to the target after the march, so it reads target_distance (it warned on every
+        // growth-alone run until 2026-11-20).
         if (!reachable[k] && n_marched[k] > 0 && !m_offset_params.optimize_offset &&
-            m_offset_params.repulsion_smoothing_passes == 0 &&
+            !m_offset_params.label_growth && m_offset_params.repulsion_smoothing_passes == 0 &&
             m_offset_params.repulsion_rounds == 0) {
             logger().warn(
                 "\t[construction] {}optimize_offset false: target_distance {:.6g} has no effect -- "
@@ -2912,125 +3201,13 @@ void TopoOffsetTetMesh::marching_tets()
     // One mode for the splits: the sphere trace if any entry traces; an entry that does not is
     // split at its midpoints all the same (split_edge_before(), m_construction_traced). The
     // run-level distance is the smallest entry's.
-    bool any_traced = false, any_marched = false, any_unreachable = false;
+    bool any_traced = false;
     for (size_t k = 0; k < n_off; ++k) {
         any_traced = any_traced || m_construction_traced[k];
-        any_marched = any_marched || n_marched[k] > 0;
-        any_unreachable = any_unreachable || (n_marched[k] > 0 && !reachable[k]);
     }
     m_construction_distance =
         *std::min_element(m_construction_distances.begin(), m_construction_distances.end());
     m_edge_split_mode = any_traced ? EdgeSplitMode::SphereTrace : EdgeSplitMode::Midpoint;
-    const double target = offset_target(0);
-
-    // init_optimize, only when the target is not below the maximum
-    // marchable distance: optimize_offset() opens with a loop without refinement. A target below
-    // it is marched to and the run is the ordinary one. Several entries: when one of them is not.
-    if (m_offset_params.init_optimize && any_marched) {
-        const std::string which = n_off > 1 ? "an entry's " : "";
-        if (any_unreachable) {
-            m_init_optimize = true;
-            logger().info(
-                "\t[init_optimize] {}target_distance is not below the maximum marchable distance, "
-                "so the loop opens with a stencil_order {} loop without refinement, then the same "
-                "stencil with refinement",
-                which,
-                m_offset_params.stencil_order);
-        } else {
-            logger().info(
-                "\t[init_optimize] not done: target_distance is below the maximum marchable "
-                "distance; the offset is marched to the target and the loop runs with refinement "
-                "as usual");
-        }
-    }
-
-    // growth_mode: the loop grows the offset from the distance traced here, when that is below
-    // the target (optimize_offset(): linear_growth(), smart_growth()).
-    m_growth_start = 0.;
-    const std::string& growth = m_offset_params.growth_mode;
-    m_growth_starts.clear();
-    if (growth != "none" && m_offset_params.optimize_offset && n_off > 1) {
-        // Several entries: each entry grows from its own d_0 to its own target, all in one
-        // schedule (linear_growth(), smart_growth()): an entry the march traced to its target
-        // stays at it, and so does one it could not trace (split at its midpoints: at no single
-        // distance to grow from).
-        m_growth_starts.assign(n_off, 0.);
-        bool grows = false;
-        for (size_t k = 0; k < n_off; ++k) {
-            const double target_k = offset_target(k);
-            const bool from_below = n_marched[k] > 0 && !reachable[k] && m_construction_traced[k];
-            m_growth_starts[k] = from_below ? m_construction_distances[k] : target_k;
-            grows = grows || from_below;
-            if (n_marched[k] > 0 && !reachable[k] && !m_construction_traced[k]) {
-                logger().warn(
-                    "\t[growth] offsets[{}]: every marched edge is split at its midpoint, so its "
-                    "front is at no single distance to grow from; it is held at its "
-                    "target_distance {:.6g}",
-                    k,
-                    target_k);
-            }
-            logger().info(
-                "\t[growth] offsets[{}]: from {:.6g} to its target_distance {:.6g}{}",
-                k,
-                m_growth_starts[k],
-                target_k,
-                from_below ? "" : " (no growth: it starts at its target)");
-        }
-        if (grows) {
-            m_growth_start = *std::min_element(m_growth_starts.begin(), m_growth_starts.end());
-        } else {
-            m_growth_starts.clear();
-            logger().info(
-                "\t[growth] not done: every entry starts at its target; the loop runs as usual");
-        }
-    } else if (growth != "none" && m_offset_params.optimize_offset) {
-        // "linear" (and "individual_op_reject", one step of it) keeps the log tag of its
-        // EXPERIMENTAL_incremental_growth days.
-        const bool stepped = growth == "linear" || growth == "individual_op_reject";
-        const std::string tag = stepped ? "incremental growth" : "smart growth";
-        if (e_to_split.empty()) {
-            logger().info(
-                "\t[{}] not done: no edge to march; the loop runs at target_distance as usual",
-                tag);
-        } else if (reachable[0]) {
-            logger().info(
-                "\t[{}] not done: the march traces to target_distance itself; the loop runs at it "
-                "as usual",
-                tag);
-        } else if (m_edge_split_mode != EdgeSplitMode::SphereTrace) {
-            logger().warn(
-                "\t[{}] not done: every marched edge is split at its midpoint, so the front is at "
-                "no single distance to grow from; the loop runs at target_distance as usual",
-                tag);
-        } else if (stepped) {
-            m_growth_start = m_construction_distance;
-            const int n = growth == "linear" ? m_offset_params.linear_growth_steps : 1;
-            logger().info(
-                "\t[incremental growth] {} loops: at the traced distance {:.6g} first, then in {} "
-                "step(s) of {:.6g} to target_distance {:.6g}, each to convergence{}",
-                n + 1,
-                m_growth_start,
-                n,
-                (target - m_growth_start) / double(n),
-                target,
-                growth == "individual_op_reject"
-                    ? " (growth_mode individual_op_reject: collapses, offset-surface flips and "
-                      "smoothing moves that raise the folded offset faces are refused)"
-                    : "");
-        } else {
-            m_growth_start = m_construction_distance;
-            logger().info(
-                "\t[smart growth] the loop at the traced distance {:.6g} first (up to max_rounds "
-                "{} turns), then attempts toward target_distance {:.6g} of up to "
-                "smart_growth_attempts {} turns each, halving the step after each failure (up to "
-                "smart_growth_max_fails {} per converged distance)",
-                m_growth_start,
-                m_offset_params.max_rounds,
-                target,
-                m_offset_params.smart_growth_attempts,
-                m_offset_params.smart_growth_max_fails);
-        }
-    }
 
     // actually split edges
     std::vector<Tuple> garbage;
@@ -3074,11 +3251,12 @@ void TopoOffsetTetMesh::marching_tets()
     m_edge_split_mode = EdgeSplitMode::Midpoint;
 
     // mark all offset tets and children. Several entries: a band cell is one entry's. Every edge
-    // from a frontier vertex to the background was split above (or lies in a protected cell, whose
-    // cells no band takes), so a band cell's vertices are its entry's complex vertices and the new
-    // split points; no cell has complex vertices of two entries (label_input_complex() refuses a
-    // shared vertex, and the simplicial embedding split every edge between two complexes). So two
-    // bands share no vertex.
+    // from a frontier vertex to the background was split above (or lies in a protected cell, or
+    // leads out of an In entry's selection, and the cells around it no band takes), so a band
+    // cell's vertices are its entry's complex vertices and the new split points; no cell has
+    // complex vertices of two entries (the simplicial embedding split every edge between two
+    // complexes) but where two In entries touch, and there each band cell is inside its own
+    // entry's selection (band_cell_entry()). So two bands share no vertex off the complex.
     for (const size_t& v_id : frontier_verts) {
         auto t_ids = get_one_ring_tids_for_vertex(v_id);
         for (const size_t& t_id : t_ids) {
@@ -3108,6 +3286,54 @@ void TopoOffsetTetMesh::marching_tets()
     }
 }
 
+size_t TopoOffsetTetMesh::band_cell_entry(const size_t tid) const
+{
+    // See the declaration. The candidates are the entries of the cell's complex corners; an In
+    // entry among them is taken only if its selection holds the cell -- by the cell's tags while
+    // it still carries them (until set_offset_tet_tags()), then by the winding number of the
+    // selection as captured at the centroid -- since a corner on the boundary two In entries
+    // share, or one an operation has just made, does not say which side the cell is on. An Out
+    // or Both candidate is taken as it is (no entry shares its boundary). None: any In entry
+    // whose selection holds the cell.
+    if (m_offset_params.offsets.size() <= 1) return 0;
+    if (const auto it = m_band_tags_entry.find(without_overlays(m_tet_attribute[tid].tag));
+        it != m_band_tags_entry.end())
+        return it->second;
+    using Direction = Parameters::Offset::Direction;
+    const auto vs = oriented_tet_vids(tid);
+    std::set<size_t> candidates;
+    for (const size_t v : vs) {
+        if (m_vertex_extra[v].label != 1) continue;
+        const auto it = m_shared_vertex_entries.find(v);
+        if (it != m_shared_vertex_entries.end()) {
+            candidates.insert(it->second.begin(), it->second.end());
+        } else if (m_vertex_extra[v].offset >= 0) {
+            candidates.insert(size_t(m_vertex_extra[v].offset));
+        }
+    }
+    Vector3d c = Vector3d::Zero();
+    for (const size_t u : vs) c += m_vertex_attribute[u].m_posf / 4.;
+    const auto holds = [&](const size_t k) {
+        if (cell_in_selection(k, tid)) return true;
+        if (k >= m_offset_queries.size() || !m_offset_queries[k].winding) return false;
+        return wmtk::utils::winding_number_inside(
+            m_offset_queries[k].winding->winding_number(c.transpose()));
+    };
+    size_t other = size_t(-1);
+    for (const size_t k : candidates) {
+        if (m_offset_params.direction(k) == Direction::In) {
+            if (holds(k)) return k;
+        } else if (other == size_t(-1)) {
+            other = k;
+        }
+    }
+    if (other != size_t(-1)) return other;
+    for (size_t k = 0; k < m_offset_params.offsets.size(); ++k) {
+        if (m_offset_params.direction(k) == Direction::In && holds(k)) return k;
+    }
+    return candidates.empty() ? 0 : *candidates.begin();
+}
+
 void TopoOffsetTetMesh::set_offset_tet_tags()
 {
     // Each entry's output tags, by id: init_from_image() added the new ones to the mesh.
@@ -3125,33 +3351,49 @@ void TopoOffsetTetMesh::set_offset_tet_tags()
     for (const Tuple& t : tets) {
         size_t t_id = t.tid(*this);
         if (m_tet_attribute[t_id].label == 2) {
-            // A band cell is never a protected one (marching_tets()), so it has no tag to keep.
-            // It takes the output tags of its entry of offsets: the entry of its vertices on the
-            // complex -- every band cell has one, the frontier vertex it was taken around, and
-            // none of another entry (marching_tets()).
-            size_t k = 0;
-            for (const size_t v : oriented_tet_vids(t_id)) {
-                if (m_vertex_extra[v].label == 1) {
-                    k = offset_of(v);
-                    break;
-                }
-            }
+            // A band cell keeps the protected tags it had, those protected_tags names
+            // (Parameters::protected_kept()), and takes the output tags of its entry of offsets
+            // (band_cell_entry(): the entry of its vertices on the complex -- every band cell has
+            // one, the frontier vertex it was taken around -- or, at a vertex two In entries share,
+            // the one whose selection holds it).
+            const size_t k = band_cell_entry(t_id);
             // No entry (a Parameters built by hand, the unit tests): ambient.
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag();
-            CellTag new_tag;
+            CellTag new_tag = m_offset_params.protected_kept(m_tet_attribute[t_id].tag);
             if (ids.size() == 0) {
-                new_tag.insert(0); // write ambient
+                if (new_tag.empty()) new_tag.insert(0); // no protected tag: write ambient
             } else {
                 for (const int64_t& tag : ids) {
                     new_tag.insert(tag);
                 }
             }
+            // ... beneath the cell's overlays, which a band keeps (output_tags names no overlay,
+            // init_overlays()); the output tags name ambient or bodies, so ambient stays iff no
+            // body.
+            new_tag = with_overlays_of(new_tag, m_tet_attribute[t_id].tag);
 
             m_tet_attribute[t_id].tag = new_tag;
         }
     }
+    // band_cell_entry() reads the entry off these tags from now on (m_band_tags_entry); a tag set
+    // two entries write (shared output tags, or none: ambient) says nothing.
+    m_band_tags_entry.clear();
+    std::map<CellTag, size_t> writers;
+    for (size_t k = 0; k < offsets.size(); ++k) {
+        const CellTag written = output_ids[k].empty() ? CellTag{0} : output_ids[k];
+        if (++writers[written] == 1) m_band_tags_entry[written] = k;
+    }
+    for (const auto& [written, n] : writers) {
+        if (n > 1) m_band_tags_entry.erase(written);
+    }
 
-    // The faces the band covers -- both tets band cells, the cells rewritten above -- by the same
+    release_covered_face_tags();
+}
+
+void TopoOffsetTetMesh::release_covered_face_tags()
+{
+    if (!m_offset_params.release_covered_tags) return; // a carving caller keeps its blocks
+    // The faces the band covers -- both tets band cells -- by the same
     // rule: a face tag gives way unless protected, and so does the sheet group (on_sheet, and the
     // label bit assign_face_labels() gave it for the sheet). Never on a face of the input complex
     // (label 1): a face-tag or sheet selection has band cells on both sides of its own faces, and
@@ -3165,8 +3407,7 @@ void TopoOffsetTetMesh::set_offset_tet_tags()
     // the names joined by '|'.
     const size_t F = m_face_tag_names.size();
     const size_t sheet_bit = m_sheet_tag > 0 ? F + size_t(m_sheet_tag) - 1 : 0;
-    const bool sheet_has_bit =
-        m_sheet_tag > 0 && sheet_bit < size_t(SurfaceTagAttributes::max_inputs);
+    const bool sheet_has_bit = m_sheet_tag > 0 && sheet_bit < max_labels;
     for (const Tuple& f : get_faces()) {
         const size_t fid = f.fid(*this);
         if (m_face_extra[fid].label == 1) continue;
@@ -3174,22 +3415,24 @@ void TopoOffsetTetMesh::set_offset_tet_tags()
         if (!opp || !cell_is_offset_band(f.tid(*this)) || !cell_is_offset_band(opp->tid(*this)))
             continue;
         FaceAttributes& attr = m_face_attribute[fid];
-        const InputSet set = attr.input_set();
+        const LabelIds& set = attr.labels();
         CellTag own;
         for (const auto& [id, bit] : m_face_tag_bit) {
-            if (size_t(bit) < F && ((set >> bit) & 1)) own.insert(id);
+            if (size_t(bit) < F && set.contains(LabelId(bit))) own.insert(id);
         }
         if (m_sheet_tag > 0 &&
-            (m_face_extra[fid].on_sheet || (sheet_has_bit && ((set >> sheet_bit) & 1))))
+            (m_face_extra[fid].on_sheet || (sheet_has_bit && set.contains(LabelId(sheet_bit)))))
             own.insert(m_sheet_tag);
         const CellTag kept = m_offset_params.protected_kept(own);
-        InputSet gives_way = 0;
+        LabelIds gives_way;
         for (const auto& [id, bit] : m_face_tag_bit) {
-            if (size_t(bit) < F && !kept.count(id)) gives_way |= InputSet(1) << bit;
+            if (size_t(bit) < F && !kept.count(id)) gives_way.insert(LabelId(bit));
         }
         const bool sheet_gives_way = m_sheet_tag > 0 && !kept.count(m_sheet_tag);
-        if (sheet_gives_way && sheet_has_bit) gives_way |= InputSet(1) << sheet_bit;
-        attr.set_input_set(set & ~gives_way);
+        if (sheet_gives_way && sheet_has_bit) gives_way.insert(LabelId(sheet_bit));
+        LabelIds kept_set = set;
+        kept_set.erase_if([&](const LabelId l) { return gives_way.contains(l); });
+        attr.labels_mut() = kept_set;
         if (sheet_gives_way) m_face_extra[fid].on_sheet = false;
     }
 }
@@ -3214,8 +3457,27 @@ bool TopoOffsetTetMesh::offset_is_manifold()
     }
 
     // extract boundary
-    MatrixXi F;
-    igl::boundary_facets(T, F);
+    MatrixXi F_all;
+    igl::boundary_facets(T, F_all);
+
+    // The front: the region's boundary less its faces on the input complex. The input may be
+    // non-manifold; the check judges the surface the offset makes. By the simplicial embedding a
+    // face with all three corners on the input is a face of the complex (face_on_input_complex()),
+    // and no front vertex is on the input, so what is left is the front and the box faces the
+    // region reaches. Until 2026-11-17 an inward offset's complex was every cell outside its body,
+    // so the body's surface lay inside the region; since then the complex is the body's surface and
+    // has no cell, and the whole boundary of the band included it: MEASURED (2026-11-26), a body of
+    // two boxes sharing one edge, and piece01_in (Thingi10K 70565, one such edge), were refused
+    // with manifold fronts (offset-direction-in-pinched-body).
+    std::vector<int> front_rows;
+    for (int i = 0; i < F_all.rows(); i++) {
+        const std::array<size_t, 3> fv = {
+            {size_t(F_all(i, 0)), size_t(F_all(i, 1)), size_t(F_all(i, 2))}};
+        if (!face_on_input_complex(fv)) front_rows.push_back(i);
+    }
+    if (front_rows.empty()) return true;
+    MatrixXi F(front_rows.size(), 3);
+    for (int i = 0; i < int(front_rows.size()); i++) F.row(i) = F_all.row(front_rows[size_t(i)]);
 
     // remove unreferenced
     VectorXi I;
@@ -3236,21 +3498,12 @@ bool TopoOffsetTetMesh::offset_is_manifold()
 
 bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
 {
-    wmtk::utils::predicates::exactinit();
-    // Const: smoothing runs this too, on a ring of neighbours a non-const read would record and a
-    // rejected smooth write back -- see TetOptimizerMesh::smooth_after().
-    const auto& VA = std::as_const(m_vertex_attribute);
+    // is_inverted(): orient3d on m_posf when every corner is rounded, the exact positions when one
+    // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
+    // its cells can be flat or inverted). A flat tet is refused, as before. Const, so smoothing,
+    // which runs this on a ring of neighbours, records no read (TetOptimizerMesh::smooth_after()).
     for (const Tuple& t : tets) {
-        auto vs = oriented_tet_vids(t);
-        auto res = wmtk::utils::predicates::orient3d(
-            VA[vs[0]].m_posf,
-            VA[vs[1]].m_posf,
-            VA[vs[2]].m_posf,
-            VA[vs[3]].m_posf);
-
-        if (res != wmtk::utils::predicates::Orientation::NEGATIVE) {
-            return false;
-        }
+        if (is_inverted(oriented_tet_vids(t))) return false;
     }
     return true;
 }
@@ -3338,7 +3591,6 @@ void TopoOffsetTetMesh::write_vtu(const std::string& path, MeshMap* output, cons
 
 TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::string& path)
 {
-    logger().info("Write {}.vtu (tag for offset is included)", path);
     VtuFrame fr;
     fr.path = path;
 
@@ -3368,6 +3620,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     struct FaceBlock
     {
         std::vector<std::array<size_t, 3>> in, off;
+        std::vector<double> in_held_by; // per `in` face, its labels as a sum of 2^label
         std::vector<std::array<size_t, 2>> edges; // per surface face, its three edges
     };
     const size_t n_face_blocks = (tets.size() + kDiagnosticChunk - 1) / kDiagnosticChunk;
@@ -3385,14 +3638,23 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                     const FaceAttributes& fa = FA[fid];
                     const bool in =
                         fa.m_is_surface_fs && fa.m_surface_class != OFFSET_SURFACE_CLASS;
-                    const bool off =
-                        fa.m_is_surface_fs && fa.m_surface_class == OFFSET_SURFACE_CLASS;
+                    // The front by the labels (face_is_offset_surface_live()), not by the class:
+                    // a face both held and front keeps its held class (label_offset_boundary(),
+                    // flip()), and drawn by the class it went missing from the front frame
+                    // (MEASURED 2026-11-27, prism_out_0.01D: 57 such faces at growth's first
+                    // frame, the front drawn with holes). As 2D's frames.
+                    const bool off = face_is_offset_surface_live(f);
                     const bool surf = face_is_on_surface(fid);
                     if (!in && !off && !surf) continue;
                     const auto fv = get_face_vertices(f);
                     const std::array<size_t, 3> v{
                         {fv[0].vid(*this), fv[1].vid(*this), fv[2].vid(*this)}};
-                    if (in) blk.in.push_back(v);
+                    if (in) {
+                        blk.in.push_back(v);
+                        double mask = 0.;
+                        for (const LabelId b : fa.labels()) mask += std::ldexp(1., int(b));
+                        blk.in_held_by.push_back(mask);
+                    }
                     if (off) blk.off.push_back(v);
                     if (!surf) continue;
                     for (int i = 0; i < 3; ++i) {
@@ -3404,9 +3666,11 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         }
     });
     std::vector<std::array<size_t, 3>> faces_in, faces_off;
+    std::vector<double> held_by;
     std::vector<std::array<size_t, 2>> surface_edges;
     for (const FaceBlock& blk : face_blocks) {
         faces_in.insert(faces_in.end(), blk.in.begin(), blk.in.end());
+        held_by.insert(held_by.end(), blk.in_held_by.begin(), blk.in_held_by.end());
         faces_off.insert(faces_off.end(), blk.off.begin(), blk.off.end());
         surface_edges.insert(surface_edges.end(), blk.edges.begin(), blk.edges.end());
     }
@@ -3426,6 +3690,21 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     fr.V = MatrixXd::Zero(vert_capacity(), 3);
     fr.T = MatrixXi::Zero(tets.size(), 4);
     fr.F_in = MatrixXi::Zero(faces_in.size(), 3);
+    // Which envelope holds each held face (surface_envelope_for_face(): the containment of its
+    // labels), as the sum of 2^label over its labels, so a frame shows a face held by an
+    // envelope it no longer lies on. The names, once per label: the log's [frames] line.
+    fr.held_by = Eigen::Map<const VectorXd>(held_by.data(), Eigen::Index(held_by.size()));
+    for (const double m : held_by) {
+        for (size_t b = 0; b < 52; ++b) {
+            if (std::fmod(std::floor(m / std::ldexp(1., int(b))), 2.) == 0.) continue;
+            if (!m_frame_label_bits_logged.insert(b).second) continue;
+            logger().info(
+                "\t[frames] held_by on the _surf frames is the sum of 2^label over a held face's "
+                "labels (the envelope that holds it): label {} = {}",
+                b,
+                label_name(b));
+        }
+    }
     fr.F_off = MatrixXi::Zero(faces_off.size(), 3);
     fr.E = MatrixXi::Zero(edges.size(), 2);
 
@@ -3443,13 +3722,11 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //                    volume: the corner bound's overestimate of the cell's mean of d, in bars
     //                    (front_conv). >= 0 up to rounding outside rule-(a) pieces. NaN outside
     //                    the band or when the exact integral is not built.
-    //   plastic          1 for a plastic cell (cell_is_plastic(), use_rest_pose), else 0.
     fr.amips = VectorXd::Constant(tets.size(), std::numeric_limits<double>::quiet_NaN());
     fr.tet_e = fr.amips;
     fr.amips_term = fr.amips;
     fr.band_term = fr.amips;
     fr.band_gap = fr.amips;
-    fr.plastic = VectorXd::Zero(tets.size());
     fr.labels = VectorXd::Zero(vert_capacity());
     fr.order = VectorXd::Zero(vert_capacity());
     fr.vid = VectorXd::Zero(vert_capacity());
@@ -3458,13 +3735,12 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // Per vertex, the front's placement. NaN where a field does not apply.
     //   input_distance    d: the exact distance to the input's triangles (band_env below),
     //                     every vertex; NaN before the field exists (the construction frames).
-    //   distance_over_target  d / target_distance, the running loop's (a growth stage's own),
-    //                     every vertex: the settle loop's vertex test (EXPERIMENTAL_settle_mark
-    //                     "vertex") marks a front vertex where |this - 1| > front_conv /
-    //                     target_distance. NaN where input_distance is.
+    //   distance_over_target  d / target_distance, every vertex: the settle loop's vertex test
+    //                     (settle_mark "vertex") marks a front vertex where |this - 1| >
+    //                     front_conv / target_distance. NaN where input_distance is.
     //   front_error_bars  (d - target_distance) / front_conv at a front vertex: signed, in
     //                     bars, so |.| > 1 is what the settle loop's vertex test marks
-    //                     (EXPERIMENTAL_settle_mark "vertex") and the sign says beyond (+) or
+    //                     (settle_mark "vertex") and the sign says beyond (+) or
     //                     inside (-) the level set.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     fr.in_dist = VectorXd::Constant(vert_capacity(), nan);
@@ -3500,7 +3776,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             fr.tags[m_tags_count](k, 0) = (TA[t_id].label == 2) ? 1 : 0;
             const double a3 = get_quality(tets[k]);
             if (a3 < MAX_ENERGY) fr.amips[k] = std::cbrt(a3);
-            fr.plastic[k] = cell_is_plastic(t_id) ? 1. : 0.;
             // The energy reads the band term, which needs the input's triangles and one region
             // (band_cell_term()); the construction frames are written before they exist.
             if (!energy_fields) continue;
@@ -3508,9 +3783,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             if (!(e < MAX_ENERGY)) continue;
             fr.tet_e[k] = e;
             fr.amips_term[k] = e;
-            // EXPERIMENTAL_band_volume_rule "surface": no cell carries a band term (the fields
-            // band_term and band_gap_bars stay NaN).
-            if (surface_energy() || !cell_is_offset_band(t_id)) continue;
+            if (!cell_is_offset_band(t_id)) continue;
             const std::array<size_t, 4> vids = oriented_tet_vids(t_id);
             const double b = band_cell_term(vids);
             fr.band_term[k] = b;
@@ -3637,7 +3910,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     }
 
     // surface
-    logger().info("Write {}", path + "_surf.vtu");
 
     // offset faces
     {
@@ -3659,11 +3931,10 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         //                    rather than redefined in place.
         //   chord_length     the face's longest edge, so the error can be read against the
         //                    geometry that produced it.
-        //   front_ring_ratio point data, in both front_measure modes: the ring measure at each
+        //   front_ring_ratio point data: the ring measure at each
         //                    front vertex, sqrt(mean of front_err_ratio^2) over its incident
-        //                    offset faces with three front corners, every face weighted equally
-        //                    -- the exit test under front_measure "vertex_ring"
-        //                    (EnergyCriterion::ring_exit), with energy_criterion()'s rules: a
+        //                    offset faces with three front corners, every face weighted equally,
+        //                    with energy_criterion()'s rules: a
         //                    vertex with an unmeasurable incident face has none. NaN where there
         //                    is no ring measure.
         //   settle_inside_bars   (target_distance - min over the face of d) / front_conv: how
@@ -3847,13 +4118,12 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                 path,
                 n_outside_threw.load());
         }
-        logger().info("Write {}", path + "_off.vtu");
     }
 
     // stencil points (ported 2026-10-28 from spenbert/offsets-surface-error b185ec9ca5, Spencer:
     // "port the stencil file"): the _stencil file, a point cloud of one vertex cell per stencil
     // point of every offset face (offset_surface_faces() order, face_stencil() at stencil_order:
-    // the points the "surface" rule's face term, its O* settle test and every face measure read;
+    // the points every face measure reads;
     // under EXPERIMENTAL_stencil_type "interior" no point is shared between faces, under "fem" a
     // corner or edge point appears once per face holding it). Point data, NaN where the field
     // cannot measure:
@@ -3864,7 +4134,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     //   signed_error          r: negative inside the level set, positive beyond it.
     //   distance_over_target  1 + r = d / target_distance.
     //   sq_error              (d - target_distance)^2, a squared length: its max over the file is
-    //                         O*, the "surface" rule's settle metric (stencil_max_sq_error()).
+    //                         the front's worst stencil-point error, squared.
     //   face                  the point's face, its index in offset_surface_faces().
     //   point                 its index in the face's stencil.
     // Written only under DEBUG_stencil; not without an offset potential or with no offset face.
@@ -3904,7 +4174,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                         fr.S_cells(i, 0) = i;
                         fr.s_face[i] = double(f);
                         fr.s_point[i] = double(k);
-                        // stencil_max_sq_error()'s own expression, so sq_error's max is O* exactly
+                        // (d - delta)^2 as (delta r)^2, r the field's relative residual
                         const double r = m_offset_potential->relative_residual(q);
                         if (!std::isfinite(r)) continue;
                         const double sq = (target * r) * (target * r);
@@ -3916,7 +4186,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
                     }
                 }
             });
-        if (n > 0) logger().info("Write {}", path + "_stencil.vtu");
     }
 
     // The band-region map back exactly as the run left it (see the frame diagnostics above).
@@ -3925,7 +4194,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
         m_vertex_region.swap(saved_vertex_region);
     }
     // edges
-    logger().info("Write {}", path + "_edge.vtu");
     return fr;
 }
 
@@ -3955,7 +4223,6 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         writer.add_cell_field("amips_term", fr.amips_term);
         writer.add_cell_field("band_term", fr.band_term);
         writer.add_cell_field("band_gap_bars", fr.band_gap);
-        writer.add_cell_field("plastic", fr.plastic);
         for (size_t i = 0; i < fr.tag_names.size(); i++) {
             writer.add_cell_field(fr.tag_names[i], fr.tags[i]);
         }
@@ -3967,7 +4234,7 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         writer.add_field("distance_over_target", fr.dist_ratio);
         writer.add_field("front_error_bars", fr.front_err);
         writer.add_field("front_last_change", fr.front_change);
-        writer.write_mesh(path + ".vtu", fr.V, fr.T, paraviewo::CellType::Tetrahedron);
+        writer.write_mesh_and_log(path + ".vtu", fr.V, fr.T, paraviewo::CellType::Tetrahedron);
     }
 
     // surface
@@ -3976,7 +4243,9 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         surf_writer.add_field("order", fr.order);
         surf_writer.add_field("vid", fr.vid);
         surf_writer.add_field("sizing_scalar", fr.sizing);
-        surf_writer.write_mesh(path + "_surf.vtu", fr.V, fr.F_in, paraviewo::CellType::Triangle);
+        surf_writer.add_cell_field("held_by", fr.held_by);
+        surf_writer
+            .write_mesh_and_log(path + "_surf.vtu", fr.V, fr.F_in, paraviewo::CellType::Triangle);
     }
 
     // offset faces
@@ -3997,7 +4266,8 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         off_writer.add_field("front_error_bars", fr.front_err);
         off_writer.add_field("front_ring_ratio", fr.ring);
         off_writer.add_field("front_last_change", fr.front_change);
-        off_writer.write_mesh(path + "_off.vtu", fr.V, fr.F_off, paraviewo::CellType::Triangle);
+        off_writer
+            .write_mesh_and_log(path + "_off.vtu", fr.V, fr.F_off, paraviewo::CellType::Triangle);
     }
 
     // edges
@@ -4006,7 +4276,7 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         edge_writer.add_field("order", fr.order);
         edge_writer.add_field("vid", fr.vid);
         edge_writer.add_field("sizing_scalar", fr.sizing);
-        edge_writer.write_mesh(path + "_edge.vtu", fr.V, fr.E, paraviewo::CellType::Line);
+        edge_writer.write_mesh_and_log(path + "_edge.vtu", fr.V, fr.E, paraviewo::CellType::Line);
     }
 
     // stencil points: a debug frame's only (see above)
@@ -4019,71 +4289,12 @@ void TopoOffsetTetMesh::write_vtu_frame(const VtuFrame& fr, MeshMap* output, con
         stencil_writer.add_field("sq_error", fr.s_sq);
         stencil_writer.add_field("face", fr.s_face);
         stencil_writer.add_field("point", fr.s_point);
-        stencil_writer
-            .write_mesh(path + "_stencil.vtu", fr.S, fr.S_cells, paraviewo::CellType::Vertex);
+        stencil_writer.write_mesh_and_log(
+            path + "_stencil.vtu",
+            fr.S,
+            fr.S_cells,
+            paraviewo::CellType::Vertex);
     }
-}
-
-void TopoOffsetTetMesh::write_phi_grid(const std::string& path, const int n) const
-{
-    if (!m_params.output_enabled) return;
-    // A plane slice of the offset potential, carrying Phi per grid vertex. A dense volume is
-    // unaffordable in 3D, so the slice is the plane through the box centre with the shortest
-    // extent removed.
-    if (n < 2 || !m_offset_potential) return;
-
-    const Vector3d lo = m_offset_params.box_min, hi = m_offset_params.box_max;
-    const Vector3d ext = hi - lo;
-    int normal = 0;
-    for (int d = 1; d < 3; ++d)
-        if (ext[d] < ext[normal]) normal = d;
-    const int a0 = (normal + 1) % 3, a1 = (normal + 2) % 3;
-    const double at = 0.5 * (lo[normal] + hi[normal]);
-
-    MatrixXd V(n * n, 3);
-    MatrixXi F(2 * (n - 1) * (n - 1), 3);
-    MatrixXd phi(n * n, 1), residual(n * n, 1), euclid(n * n, 1);
-    const double level = m_offset_potential->target_level();
-
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const int k = j * n + i;
-            Vector3d p;
-            p[normal] = at;
-            p[a0] = lo[a0] + ext[a0] * i / (n - 1);
-            p[a1] = lo[a1] + ext[a1] * j / (n - 1);
-            V.row(k) = p.transpose();
-            phi(k, 0) = std::min(m_offset_potential->value(p), 8. * level);
-            residual(k, 0) = std::min(
-                m_offset_potential->residual_length(p),
-                8. * m_offset_params.target_distance);
-            // The reference Phi (unsigned, no inside test) is viewed against: the distance to the
-            // complex itself, 0 inside its solid, where Phi has a false level set.
-            euclid(k, 0) = input_complex_distance(p);
-        }
-    }
-    int f = 0;
-    for (int j = 0; j + 1 < n; ++j) {
-        for (int i = 0; i + 1 < n; ++i) {
-            const int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-            F.row(f++) << a, b, d;
-            F.row(f++) << a, d, c;
-        }
-    }
-    logger().info(
-        "Write {}_phi.vtu ({}x{} samples of the smooth offset potential on the {} = {:.6g} plane; "
-        "the offset is the isosurface phi = {})",
-        path,
-        n,
-        n,
-        "xyz"[normal],
-        at,
-        level);
-    auto writer = std::make_shared<paraviewo::VTUWriter>();
-    writer->add_field("phi", phi);
-    writer->add_field("phi_residual_length", residual);
-    writer->add_field("euclidean_distance", euclid);
-    writer->write_mesh(path + "_phi.vtu", V, F, paraviewo::CellType::Triangle);
 }
 
 } // namespace wmtk::components::topological_offset

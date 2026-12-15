@@ -6,8 +6,8 @@ mesh. A checkpoint is therefore <stem>.msh for the output `mesh` and
 envelope), <stem>_<key>.history for each bytes value of the report (a
 history, the bytes write_history writes and read_history returns unchanged),
 and the record <stem>.json: every file with its sha256, the other report
-values, and what the caller adds (a pipeline's stage key, component and
-options). <stem>.log is the stage's log, when one is given.
+values, and what the caller adds (a pipeline's stage key, component, options
+and the seconds its run took). <stem>.log is the stage's log, when one is given.
 
 load() reads only the files the record lists and refuses one whose sha256
 differs, so a leftover file of an older save is never read and a file edited

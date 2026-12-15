@@ -32,6 +32,7 @@ using FacetSources = std::vector<std::pair<PositionKey, std::vector<uint32_t>>>;
  * @param box_max The box corner with the largest coordinate values.
  * @param features Optional feature curves and points the box is grown over too, as tetwild grows
  * its input bbox over them (utils::FeatureInputs::extend_bbox()).
+ * @param lattice_jitter Move the lattice off its regular grid (utils::delaunay_box_mesh()).
  */
 void delaunay_box_mesh(
     const wmtk::Envelope& envelope,
@@ -40,7 +41,8 @@ void delaunay_box_mesh(
     std::vector<wmtk::delaunay::Tetrahedron>& tets,
     Vector3d& box_min,
     Vector3d& box_max,
-    const utils::FeatureInputs* features = nullptr);
+    const utils::FeatureInputs* features = nullptr,
+    bool lattice_jitter = true);
 
 /**
  * @brief Embed a surface in the given volumetric mesh.
@@ -98,6 +100,14 @@ public:
      * Note that the inputs then outnumber the files, so `input_names` -- which is applied by
      * position -- no longer lines up with the filenames; components past the end of that list
      * fall back to the generic `tag_N` names.
+     *
+     * @param face_labels The name of a triangle attribute of each memory input holding, per
+     * triangle, the two labels on either side of it (0 the background), as a multi-material
+     * boundary extraction writes them (SurfaceNets' BoundaryLabels). Non-empty: the input
+     * becomes one input per label, every triangle whose pair holds that label, ascending, and
+     * input_labels() says which. A triangle between labels a and b is then in both inputs,
+     * so the crossing walk (tag_from_provenance) moves from a to b across it. Empty (the
+     * default): every input as it is.
      */
     EmbedSurface(
         const std::vector<std::string>& img_filenames,
@@ -106,7 +116,11 @@ public:
         const double tol_abs = -1,
         const bool split_connected_components = false,
         const io::ComponentIO* component_io = nullptr,
-        const bool record_history = false);
+        const bool record_history = false,
+        const std::string& face_labels = "");
+
+    /// With face_labels: the label of each input, in input order. Empty otherwise.
+    const std::vector<int64_t>& input_labels() const { return m_input_labels; }
 
     /**
      * @brief With record_history: the files as read, concatenated, then what became of them on
@@ -157,13 +171,16 @@ public:
      * surface; the background box is grown over them. Where they went: features_placed().
      * @param is_volume Per input, whether it is declared a volume, which must enclose a material
      * (see tag_from_winding_number()); empty: every input is.
+     * @param lattice_jitter Move the background lattice off its regular grid
+     * (utils::delaunay_box_mesh()): simwild's lattice_jitter option.
      */
     bool embed_surface(
         const bool flood_fill = false,
         const bool tag_from_winding_number = true,
         const bool provenance = false,
         const utils::FeatureInputs* features = nullptr,
-        const std::vector<bool>& is_volume = {});
+        const std::vector<bool>& is_volume = {},
+        bool lattice_jitter = true);
 
     /**
      * @brief Remove unreferenced vertices.
@@ -263,6 +280,8 @@ private:
 
     // per row of m_F_surface: which input it came from, or SIZE_MAX for none
     std::vector<size_t> m_F_input;
+    // with face_labels: the label of each input (input_labels())
+    std::vector<int64_t> m_input_labels;
 
     // per row of m_F_on_surface: which inputs tile it, from the arrangement's provenance.
     // Only filled when the provenance tagging is asked for.

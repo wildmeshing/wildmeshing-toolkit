@@ -51,6 +51,12 @@ the simplified input's vertices, the eight corners of the input's bounding box g
 fifteenth of its diagonal, and a regular grid of points spaced at most a twentieth of the diagonal
 apart, without the grid points closer to the input than half of that
 ([`DelaunayBoxMesh.hpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/utils/DelaunayBoxMesh.hpp)).
+With [`lattice_jitter`](../reference/tetwild.md#lattice_jitter), on by default, each grid point
+inside the box moves by up to a thousandth of its spacing along each axis, by a hash of its index,
+the same on every platform. The regular grid is symmetric about an axis-aligned input in exact
+arithmetic but not in doubles, so its tetrahedra miss the input's edges by an ulp, and the
+arrangement then has facets that thin: on the unit cube, 408 of the 7,320 facets on the input are
+about 1e-18 wide, and have no area once their corners are rounded. With the jitter it has none.
 
 The input triangles are then inserted with VolumeRemesher's `embed_tri_in_poly_mesh`, which
 computes the exact arrangement of the triangles and the background tetrahedra, and returns
@@ -110,9 +116,9 @@ fractional near holes
 ([`WindingNumber.hpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/utils/WindingNumber.hpp)).
 `input` judges each cell by the input rather than by the surface the mesh conforms to, so it can
 misclassify cells along the surface and leave it wrinkled; `tracked` judges by the tracked surface
-itself. The winding numbers are also written to the output as fields (tetwild and triwild write
-one per input, `wn_<name>`); [`skip_winding_number`](../reference/tetwild.md#skip_winding_number)
-leaves them out when no filter needs them.
+itself. The winding numbers can also be written to the output as fields (tetwild and triwild write
+one per input, `wn_<name>`): with [`skip_winding_number`](../reference/tetwild.md#skip_winding_number)
+false. By default they are computed only when a filter needs them.
 
 triwild writes the per-input winding numbers as fields of the triangles, as tetwild does on its
 tets, and not as [regions](regions.md): its triangles carry no region tags. simwild has no

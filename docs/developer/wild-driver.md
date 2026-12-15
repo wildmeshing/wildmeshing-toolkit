@@ -14,7 +14,7 @@ code runs it; the measurements behind the defaults are in the comments of
 
 | Component | Mesh class | Base | What runs the loop |
 |---|---|---|---|
-| tetwild | `TetWildMesh` | `TetOptimizerMesh` | `mesh_improvement(max_iterations)`, after the input is simplified and embedded; `use_legacy_code` runs the older `mesh_improvement_legacy` instead |
+| tetwild | `TetWildMesh` | `TetOptimizerMesh` | `mesh_improvement(max_iterations)`, after the input is simplified and embedded |
 | triwild | `TriWildMesh` | `TriOptimizerMesh` | `mesh_improvement(max_iterations)` |
 | simwild | `SimWildMesh` (3D), `SimWildMeshTri` (2D) | `TetOptimizerMesh`, `TriOptimizerMesh` | `mesh_improvement(max_iterations)`, for the operation `remeshing` |
 | topological_offset | `TopoOffsetTetMesh`, `TopoOffsetTriMesh` | `TetOptimizerMesh`, `TriOptimizerMesh` | its own turns of `local_operations()` while it places the offset front, then `mesh_improvement()` for the final quality pass |
@@ -28,8 +28,7 @@ moving tetwild's (3D) and triwild's (2D) implementation into it.
 
 `TetOptimizerMesh::mesh_improvement` in
 [`TetOptimizerMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/TetOptimizerMesh.cpp),
-with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same,
-without `optimization_iteration_done()`:
+with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same:
 
 ```cpp
 compute_vertex_partition_morton();
@@ -55,7 +54,6 @@ for (int it = 0; it < max_its; ++it) {
             if (max_metric < optimization_stop_metric()) break;
         }
     }
-    optimization_iteration_done(it);
 
     // count the rounded vertices: cnt_round of cnt_verts
     if (max_metric < optimization_stop_metric()) {
@@ -126,15 +124,39 @@ return (prev - cur) <= m_params.stuck_refine_stall_eps * (cur - optimization_sto
 around the worst cells. tetwild's ([`TetWildMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/tetwild/wmtk/components/tetwild/TetWildMesh.cpp))
 picks the cells above a filter energy, marks the longest edge of each for a forced split in the
 next split pass (`stuck_refine_force_split`), multiplies the sizing scalar of their vertices
-(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to `stuck_refine_min_scalar`,
-and grades the result into its surroundings (`stuck_refine_gradation`). After a refinement, the
-next `stuck_refine_cooldown` iterations do not refine.
+(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to the floor
+`OptimizerParameters::stuck_refine_floor()`, and grades the result into its surroundings
+(`stuck_refine_gradation`). After a refinement, the next `stuck_refine_cooldown` iterations do
+not refine.
+
+The floor is `stuck_refine_min_scalar` when that is positive. tetwild, triwild and simwild
+default it to -1, which means `min(1e-3, l_min / l)`: the target length can come down to `l_min`
+(eps, or eps / 2 in simwild). A fixed 1e-3 stops the target length far above eps when eps is
+small. Then cells around vertices the run may not merge, closer together than eps, can never
+be refined, and the run stalls. topological_offset and prismatic_mesh keep 1e-3: they have
+floors of their own. `utils::warn_if_sizing_at_floor()` logs once per run when a refinement
+lowers no vertex of its region because all of them are at the floor.
+
+**A sizing mesh.** With a [sizing mesh](../tutorials/workflows/sizing-mesh.md) (the components'
+`sizing_mesh`, a `SizingMesh` in
+[`SizingMesh.hpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/utils/SizingMesh.hpp)),
+`set_sizing_mesh()` sets the sizing scalar of every vertex it covers to the field's length over
+\(l\), before the loop. `local_operations()` then calls `apply_sizing_mesh(false)` after every
+pass, right after `update_attributes()`: it may only lower a sizing, so the vertices a pass made
+(a split's midpoint takes the mean of its ends') follow the field, and stuck refinement is kept.
+Without a sizing mesh `apply_sizing_mesh()` returns at once. With one, the loop does not stop on
+the energy target alone: `sizing_mesh_allows_stop()` keeps it going while more than
+`sizing_mesh_long_edge_tolerance` (1%) of the edges are longer than 4/3 of their target and that
+share still drops by a tenth from one iteration to the next.
 
 **Coarsening.** `coarsen_mesh()` returns at once unless
 [`coarsen_pass`](../reference/tetwild.md#coarsen_pass) is set; it is not gated by the bare passes.
 Then, for at most `coarsen_max_rounds` rounds, it runs a collapse pass in coarsening mode, where a
 collapse is kept only if the worst cell in the region it touched is no worse than before, then
 `coarsen_global_smoothing_passes` smoothing passes; it stops after a round that collapses nothing.
+With [`coarsen_unbounded`](../reference/tetwild.md#coarsen_unbounded) off, the pass leaves an edge
+at or past 4/5 of the target: \(l\), or with a sizing mesh the field's length at the edge's ends
+(`coarsen_target_length()`), never the sizing scalar, which is the refinement the pass undoes.
 
 ## A group: `local_operations()`
 
@@ -170,13 +192,20 @@ if one of its vertices was in the region a successful operation renewed during t
 |---|---|---|---|---|
 | split | every edge, `edge_split` | the longest | its length changed since it was queued, or it is not due: shorter than 4/3 of the target length times the sizing (`splitting_l2`), and not a forced split | edge two-ring |
 | collapse | every edge, both ways, `edge_collapse` | the shortest | its length changed, or, with the length gate, it is longer than 4/5 of the target length times the sizing (`collapsing_l2`) | edge two-ring |
-| swap, 2D | every edge, `edge_swap` | the largest drop in max energy (`swap_weight`) | its drop changed, or is under 1e-5 | edge two-ring |
+| swap, 2D | every edge, `edge_swap` | the longest edge | | edge two-ring |
 | swap, 3D | every edge, as `edge_swap`, `edge_swap_44` and `edge_swap_56`; then every face, `face_swap` | the longest edge | | edge two-ring; face two-ring for face swaps |
 | smoothing | every vertex; with `skip_good_regions`, only the vertices of cells whose energy is at least `skip_good_regions_margin` times the stop energy, and every tracked-surface vertex | | | vertex one-ring, or none (colored) |
 
 The target length is [`length_rel`](../reference/tetwild.md#length_rel) times the bounding box
-diagonal (`OptimizerParameters::init_lengths_from_diagonal`); the sizing is the mean of the two
-endpoints' sizing scalars, which stuck refinement lowers.
+diagonal, or [`length`](../reference/tetwild.md#length) when given
+(`OptimizerParameters::init_lengths_from_diagonal`); the sizing is the mean of the two endpoints'
+sizing scalars, which stuck refinement lowers and a sizing mesh sets.
+
+A collapse is judged by the edge it removes. With
+[`limit_collapse_length`](../reference/tetwild.md#limit_collapse_length)
+(`OptimizerParameters::limit_collapse_length`), `collapse_edge_before()` also refuses one that
+leaves an edge longer than 4/3 of its target, the length above which the split pass would cut it
+again (`collapse_leaves_long_edge()`, after the application's `collapse_before_vertex`).
 
 Three details matter when changing a pass:
 

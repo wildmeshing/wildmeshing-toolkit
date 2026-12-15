@@ -99,20 +99,29 @@ void positive_orientation_3D(const MatrixXd& V, MatrixXi& T)
     }
 }
 
-void positive_orientation_2D(const MatrixXd& V, MatrixXi& F)
+/// `V_r`, when not empty: the exact positions (InputData::V_input_r), of which V is the rounding,
+/// which can make the first face degenerate or flip it.
+void positive_orientation_2D(const MatrixXd& V, MatrixXi& F, const MatrixXr& V_r = MatrixXr())
 {
     const Vector2d p0 = V.row(F(0, 0));
     const Vector2d p1 = V.row(F(0, 1));
     const Vector2d p2 = V.row(F(0, 2));
 
-    wmtk::utils::predicates::exactinit();
-    auto res = wmtk::utils::predicates::orient2d(p0, p1, p2);
-    int result;
-    if (res == wmtk::utils::predicates::Orientation::POSITIVE)
-        result = 1;
-    else if (res == wmtk::utils::predicates::Orientation::NEGATIVE)
-        result = -1;
-    else {
+    int result = 0;
+    if (V_r.size() != 0) {
+        const Vector2r r0 = V_r.row(F(0, 0));
+        const Vector2r e1 = Vector2r(V_r.row(F(0, 1))) - r0;
+        const Vector2r e2 = Vector2r(V_r.row(F(0, 2))) - r0;
+        result = (e1[0] * e2[1] - e1[1] * e2[0]).get_sign();
+    } else {
+        wmtk::utils::predicates::exactinit();
+        auto res = wmtk::utils::predicates::orient2d(p0, p1, p2);
+        if (res == wmtk::utils::predicates::Orientation::POSITIVE)
+            result = 1;
+        else if (res == wmtk::utils::predicates::Orientation::NEGATIVE)
+            result = -1;
+    }
+    if (result == 0) {
         log_and_throw_error("First face is degenerate! Vertices: \n{},\n{},\n{}", p0, p1, p2);
     }
 
@@ -127,7 +136,9 @@ void tags_from_label_images(MeshData& mesh, const std::string& what)
 {
     // A 2D mesh without regions may carry label images instead: integer cell fields tag_<k>
     // whose value v > 0 puts a cell in region v of image k (img_to_msh_2d.py writes these).
-    // Regions are numbered across the images in k order and named tag_0, tag_1, ...
+    // Regions are numbered across the images in k order and named tag_0, tag_1, ... A cell at 0
+    // in every image is the background, labelled ambient as a tagged mesh labels it
+    // (io::read_cell_tags()).
     const auto top =
         mesh.cells.count(CellType::Tetrahedron) ? CellType::Tetrahedron : CellType::Triangle;
     if (auto block = mesh.cells.find(top);
@@ -148,10 +159,14 @@ void tags_from_label_images(MeshData& mesh, const std::string& what)
             }
         if (!images.empty()) {
             const auto rows = block->second.connectivity.rows();
-            DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Zero(rows, columns.size());
-            for (Eigen::Index i = 0; i < rows; ++i)
+            DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Zero(rows, columns.size() + 1);
+            for (Eigen::Index i = 0; i < rows; ++i) {
                 for (size_t j = 0; j < columns.size(); ++j)
                     member(i, j) = int(images.at(columns[j].first)(i, 0)) == columns[j].second;
+                member(i, Eigen::Index(columns.size())) =
+                    member.row(i).head(Eigen::Index(columns.size())).sum() == 0;
+            }
+            labels.push_back("ambient");
             block->second.attributes["tags"] = {std::move(member), std::move(labels)};
             for (const auto& [k, img] : images)
                 block->second.attributes.erase("tag_" + std::to_string(k));
@@ -193,6 +208,7 @@ InputData read_mesh(
     const bool perform_sanity_checks = json_params["DEBUG_sanity_checks"];
     const bool preserve_topology = json_params["preserve_topology"];
     const bool simplify = json_params["simplify"];
+    const bool lattice_jitter = json_params["lattice_jitter"];
     const bool tag_from_winding_number = json_params["tag_from_winding_number"];
     const bool split_connected_components = json_params["split_connected_components"];
     const double epsr_simplify = json_params["eps_simplify_rel"];
@@ -217,6 +233,24 @@ InputData read_mesh(
             "Surface inputs (input_type surface) need split_connected_components off");
     if (has_surface && !tag_from_winding_number)
         log_and_throw_error("Surface inputs (input_type surface) need tag_from_winding_number");
+    // One surface whose triangles carry their two labels: split into one input per label
+    // (EmbedSurface), each named by label_names. Tagged by the crossing walk: a triangle between
+    // two labels faces one of them inward, which the winding number would count against it.
+    const std::string face_labels = json_params["face_labels"];
+    const std::vector<std::string> label_names = json_params["label_names"];
+    if (!face_labels.empty()) {
+        if (input_paths.size() != 1 || has_surface || split_connected_components ||
+            tag_from_winding_number) {
+            log_and_throw_error(
+                "face_labels takes one surface input, without input_type surface or "
+                "split_connected_components, and with tag_from_winding_number false");
+        }
+        if (std::find(label_names.begin(), label_names.end(), "ambient") != label_names.end()) {
+            log_and_throw_error("label_names: ambient is the background's name, reserved");
+        }
+    } else if (!label_names.empty()) {
+        log_and_throw_error("label_names names the labels of face_labels, which is not set");
+    }
 
     const double remove_duplicate_eps = json_params["remove_duplicate_eps"];
     const double tol_rel = remove_duplicate_eps;
@@ -232,7 +266,8 @@ InputData read_mesh(
         tol_abs,
         split_connected_components,
         component_io,
-        record_history);
+        record_history,
+        face_labels);
     image_mesh.m_num_threads = NUM_THREADS;
     image_mesh.m_perform_sanity_checks = perform_sanity_checks;
 
@@ -311,7 +346,8 @@ InputData read_mesh(
         tag_from_winding_number,
         has_surface,
         features,
-        is_volume);
+        is_volume,
+        lattice_jitter);
     image_mesh.consolidate();
     if (features != nullptr && !features->empty()) {
         input_data.features = *features;
@@ -333,8 +369,14 @@ InputData read_mesh(
         input_data.facet_sources = std::move(image_mesh.facet_sources());
     }
     const auto& T_tags = image_mesh.T_tags();
-    // An input's name, or tag_<i> without one.
+    // An input's name, or tag_<i> without one; with face_labels, label k's: label_names[k - 1],
+    // or label_<k> without one.
     auto name = [&](size_t i) {
+        if (!face_labels.empty()) {
+            const int64_t k = image_mesh.input_labels()[i];
+            return size_t(k) <= label_names.size() ? label_names[k - 1]
+                                                   : "label_" + std::to_string(k);
+        }
         return i < input_names.size() ? input_names[i] : "tag_" + std::to_string(i);
     };
     // Each input's label bit, as the mesh's faces will carry it: a surface input's face-tag
@@ -412,12 +454,11 @@ InputData read_mesh(
         const auto& F_input = envelope_is_read ? F_read_input : image_mesh.F_input();
         // Only where every envelope triangle's input is known; else the mesh's faces serve.
         if (F_input.size() == size_t(input_data.F_envelope.rows())) {
-            input_data.F_envelope_labels.assign(input_data.F_envelope.rows(), 0);
+            input_data.F_envelope_labels.assign(input_data.F_envelope.rows(), LabelIds{});
             for (Eigen::Index r = 0; r < input_data.F_envelope.rows(); ++r) {
                 const size_t in = F_input[r];
-                if (in < input_bit.size() && input_bit[in] >= 0 &&
-                    input_bit[in] < SurfaceTagAttributes::max_inputs) {
-                    input_data.F_envelope_labels[r] = InputSet(1) << input_bit[in];
+                if (in < input_bit.size() && input_bit[in] >= 0 && input_bit[in] < max_labels) {
+                    input_data.F_envelope_labels[r] = LabelIds{LabelId(input_bit[in])};
                 }
             }
         }
@@ -435,6 +476,11 @@ InputData read_curves(
     const io::ComponentIO* component_io,
     const utils::FeatureInputs* features)
 {
+    // The 3D reader alone splits an input by its labels, as it alone splits one by its
+    // connected components (split_connected_components).
+    if (!std::string(json_params["face_labels"]).empty()) {
+        log_and_throw_error("face_labels is 3D only: a 2D run's inputs are curves");
+    }
     // Which inputs enclose a region (triangle tags) and which stay curves (edge tags).
     const std::vector<std::string> input_type = json_params["input_type"];
     std::vector<bool> is_curve(input_paths.size(), false);
@@ -551,11 +597,11 @@ InputData read_curves(
     // Each envelope row's label bit (input_bit). Only where every row's input is known; else
     // the mesh's edges serve.
     if (E_input.size() == size_t(input_data.F_envelope.rows())) {
-        input_data.F_envelope_labels.assign(input_data.F_envelope.rows(), 0);
+        input_data.F_envelope_labels.assign(input_data.F_envelope.rows(), LabelIds{});
         for (Eigen::Index r = 0; r < input_data.F_envelope.rows(); ++r) {
             const size_t in = E_input[r];
-            if (in < n_inputs && input_bit[in] < size_t(SurfaceTagAttributes::max_inputs)) {
-                input_data.F_envelope_labels[r] = InputSet(1) << input_bit[in];
+            if (in < n_inputs && input_bit[in] < max_labels) {
+                input_data.F_envelope_labels[r] = LabelIds{LabelId(input_bit[in])};
             }
         }
     }
@@ -736,18 +782,11 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
     const auto curves =
         type == CellType::Tetrahedron ? mesh.cells.find(CellType::Edge) : mesh.cells.end();
     const bool has_curves = curves != mesh.cells.end() && curves->second.connectivity.rows();
-    // Cells without a tag are the background; a mesh without a tags field is all background.
-    const auto found = block.attributes.find("tags");
-    const bool tagged = found != block.attributes.end();
-    const MeshAttribute untagged{
-        DataMatrix<uint8_t>::Zero(block.connectivity.rows(), 0).eval(),
-        {}};
-    const auto& a = tagged ? found->second : untagged;
-    if (!std::holds_alternative<DataMatrix<uint8_t>>(a.values) ||
-        a.labels.size() != size_t(a.cols()))
-        throw std::runtime_error("tags must be a UInt8 membership matrix with column labels");
-    const auto& tags = std::get<DataMatrix<uint8_t>>(a.values);
-    if ((tags.array() > 1).any()) throw std::runtime_error("tags must be binary");
+    // The cells' tags, the background apart (io::read_cell_tags(), which checks the contract): a
+    // cell with no body tag is the background, which simwild keeps as no tag of its own; a mesh
+    // without a tags field is all background.
+    const io::CellTags cell_tags = io::read_cell_tags(block, "simwild's tagged mesh");
+    const auto& tags = cell_tags.member;
     InputData out;
     const int dim = type == CellType::Tetrahedron ? 3 : 2;
     // The vertices of `cells` only, renumbered in order, so an embedded envelope's vertices do
@@ -766,6 +805,28 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
         return remap;
     };
     const auto remap = referenced(block.connectivity, out.V_input, out.T_input);
+    // The vertices an earlier run could not round (V_exact, Python's V_rational): V_input holds
+    // their rounding, V_input_r every exact position, so the run starts from where they are
+    // (init_from_image(const MatrixXr&, ...)), not from a rounding whose cells can be degenerate
+    // or inverted.
+    if (!mesh.V_exact.empty()) {
+        out.V_input_r.resize(out.V_input.rows(), dim);
+        for (Eigen::Index i = 0; i < out.V_input.rows(); ++i)
+            for (int k = 0; k < dim; ++k) out.V_input_r(i, k) = Rational(out.V_input(i, k));
+        const size_t cols = size_t(mesh.V.cols());
+        size_t carried = 0;
+        for (size_t j = 0; j < mesh.V_exact.rows.size(); ++j) {
+            const auto row = remap[mesh.V_exact.rows[j]];
+            if (row < 0) continue; // not a vertex of the cells
+            for (int k = 0; k < dim; ++k) {
+                Rational& r = out.V_input_r(row, k);
+                mpq_set_str(r.value, mesh.V_exact.values[j * cols + k].c_str(), 10);
+                r.canonicalize();
+            }
+            ++carried;
+        }
+        logger().info("{} vertices with exact positions (V_exact) read", carried);
+    }
     // An earlier offset's correspondence names the `vid` of each offset vertex's input vertex (a
     // mesh row when there is no `vid`, as prismatic_mesh reads it); translated to V_input rows.
     if (const auto c = mesh.vertex_attributes.find("corr_input_vid");
@@ -792,20 +853,27 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
     }
     // A 2D input may come clockwise; it is turned around, as the .msh route always did for
     // images. A counter-clockwise input is unchanged.
-    if (dim == 2) positive_orientation_2D(out.V_input, out.T_input);
+    if (dim == 2) positive_orientation_2D(out.V_input, out.T_input, out.V_input_r);
     std::vector<int> columns;
     for (int j = 0; j < tags.cols(); ++j)
-        if (a.labels[j] != "ambient" && a.labels[j] != "ImageVolume") {
+        if (cell_tags.labels[j] != "ImageVolume") {
             columns.push_back(j);
-            out.tag_names.push_back(a.labels[j]);
+            out.tag_names.push_back(cell_tags.labels[j]);
         }
-    out.T_input_tag.resize(tags.rows(), columns.size());
+    out.overlay_names = cell_tags.overlays;
+    // Built at once from its entries: the sparse matrix stores column by column, so inserting the
+    // entries row by row put each into an earlier column and moved everything stored after it.
+    // On a 5.1M-tet mesh with 7 tags (knee, 2026-12-01) that took 235-275 s, all in memmove;
+    // built at once, 0.2 s.
+    std::vector<Eigen::Triplet<int>> entries;
     for (int i = 0; i < tags.rows(); ++i)
         for (size_t j = 0; j < columns.size(); ++j)
-            if (tags(i, columns[j])) out.T_input_tag.coeffRef(i, j) = 1;
+            if (tags(i, columns[j])) entries.emplace_back(i, int(j), 1);
+    out.T_input_tag.resize(tags.rows(), columns.size());
+    out.T_input_tag.setFromTriplets(entries.begin(), entries.end());
     // A lower block's tags. The column labelled EnvelopeSurface, simwild's envelope group (a
     // reserved name, like ambient), marks the envelope's rows; every other label is a tag, one bit
-    // of a row's input set, so at most max_inputs. Every row needs a label. `what` names the rows.
+    // of a row's labels, so at most max_labels. Every row needs a label. `what` names the rows.
     struct LowerTags
     {
         DataMatrix<uint8_t> member;
@@ -835,13 +903,9 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
             lt.columns.push_back(j);
             lt.names.push_back(fa.labels[j]);
         }
-        if (lt.columns.size() > size_t(SurfaceTagAttributes::max_inputs))
+        if (lt.columns.size() > max_labels)
             throw std::runtime_error(
-                fmt::format(
-                    "At most {} {} tags, not {}",
-                    SurfaceTagAttributes::max_inputs,
-                    what,
-                    lt.columns.size()));
+                fmt::format("At most {} {} tags, not {}", max_labels, what, lt.columns.size()));
         for (Eigen::Index i = 0; i < lt.member.rows(); ++i) {
             if (envelope_column >= 0 && lt.member(i, envelope_column))
                 lt.envelope_rows.push_back(i);
@@ -900,9 +964,13 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
         // never both.
         const auto& faces = lower->second;
         const LowerTags ft = lower_tags(faces, "face");
-        for (const auto& name : ft.names)
-            if (std::count(a.labels.begin(), a.labels.end(), name))
+        for (const auto& name : ft.names) {
+            if (name == "ambient")
+                throw std::runtime_error(
+                    "A face tag cannot be named ambient, the background's name");
+            if (std::count(cell_tags.labels.begin(), cell_tags.labels.end(), name))
                 throw std::runtime_error("Tag " + name + " names both tets and faces");
+        }
         out.face_tag_names = ft.names;
         if (!ft.envelope_rows.empty()) envelope_from(faces, ft.envelope_rows);
         place_tagged(faces, ft, out.F_tagged, out.F_tags, "face", &out.F_orientation);
@@ -1008,20 +1076,19 @@ InputData read_mesh_data(const MeshData& mesh, const MeshData* envelope)
         // The mesh's bits named `name`: a face tag's (2D: an edge tag's), a region's after them.
         // In 2D a curve and a region may share a name, as triwild names them, and the segments
         // then hold both: the curve is the region's boundary.
-        const auto bits_named = [&](const std::string& name) {
-            InputSet bits = 0;
+        const auto labels_named = [&](const std::string& name) {
+            LabelIds bits;
             const size_t F = out.face_tag_names.size();
-            for (size_t i = 0; i < F && i < size_t(SurfaceTagAttributes::max_inputs); ++i)
-                if (out.face_tag_names[i] == name) bits |= InputSet(1) << i;
+            for (size_t i = 0; i < F && i < max_labels; ++i)
+                if (out.face_tag_names[i] == name) bits.insert(LabelId(i));
             for (size_t j = 0; j < out.tag_names.size(); ++j)
-                if (out.tag_names[j] == name && F + j < size_t(SurfaceTagAttributes::max_inputs))
-                    bits |= InputSet(1) << (F + j);
+                if (out.tag_names[j] == name && F + j < max_labels) bits.insert(LabelId(F + j));
             return bits;
         };
         io::LabelledReference reference = io::read_labelled_envelope(
             *envelope,
             dim,
-            bits_named,
+            labels_named,
             out.feature_edge_names,
             out.point_names);
         out.V_envelope = std::move(reference.V);

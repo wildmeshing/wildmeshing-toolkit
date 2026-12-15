@@ -20,7 +20,7 @@ int main()
     auto [outputs, report] = wmtk::components::manifold_extraction::manifold_extraction(
         {{"input", "spheres"},
          {"tag_selection", "tag_0 | tag_1"},
-         {"fill_tags", nlohmann::json::array()}},
+         {"fill_tags", nlohmann::json::array({"ambient"})}},
         meshes);
     std::cout << report["before #t"] << " -> " << report["after #t"] << " tets\n";
     // The boundary of the selection after the repair is where its tags differ across a face.

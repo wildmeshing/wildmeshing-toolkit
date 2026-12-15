@@ -69,7 +69,9 @@ The inside of the cube (`filter` `tracked`), with every tet's energy below 10, a
     python -m wildmeshing.gui workflow_tetwild_features.json
     ```
 
-    The window runs the stages and shows each one's result; without a window,
+    The window runs the stages and shows each one's result. Without a window,
+    `python -m wildmeshing.gui workflow_tetwild_features.json --headless` runs them once, start to finish,
+    each stage from the cache when the window already ran it; in Python,
     `Pipeline.load("workflow_tetwild_features.json").run()` from `wildmeshing.pipeline`.
 
 === "C++"

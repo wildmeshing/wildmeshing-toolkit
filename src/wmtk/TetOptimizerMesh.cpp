@@ -1,11 +1,13 @@
 #include <wmtk/TetOptimizerMesh.h>
 #include <wmtk/history/TrackedRecorder.hpp>
+#include <wmtk/history/VolumeHistory.hpp>
 
 #include <wmtk/utils/AMIPS.h>
 #include <wmtk/utils/GeoUtils.h>
 #include <wmtk/utils/PartitionMesh.h>
 #include <wmtk/envelope/KNN.hpp>
 #include <wmtk/optimization/SmoothVertex.hpp>
+#include <wmtk/threading/dynamic_parallel_for.hpp>
 #include <wmtk/threading/parallel_for.hpp>
 #include <wmtk/utils/EmbedTriangles.hpp>
 #include <wmtk/utils/FeatureInputs.hpp>
@@ -26,9 +28,11 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 #include <mutex>
 #include <queue>
 #include <tuple>
+#include <utility>
 
 namespace wmtk {
 
@@ -63,7 +67,17 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
         coarsen_mesh();
     };
     bool postprocessed = false;
+    if (m_params.stuck_refine_min_scalar <= 0 && m_params.stuck_refine_floor() < 1e-3) {
+        logger().info(
+            "stuck refinement may lower the sizing scalar to {:.3g}, following l_min: target "
+            "lengths down to {:.3g} (the fixed floor 1e-3 stops at {:.3g})",
+            m_params.stuck_refine_floor(),
+            m_params.stuck_refine_floor() * m_params.l,
+            1e-3 * m_params.l);
+    }
 
+    // The first check of the sizing mesh's stop rule never stops on its progress test.
+    m_prev_long_edge_fraction = std::numeric_limits<double>::infinity();
     for (int it = 0; it < max_its; ++it) {
         m_iterations_used = it + 1;
         logger().info("\n========it {}========", it);
@@ -84,7 +98,6 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
         }
 
         logger().info("max energy {:.6} | stop {:.6}", max_metric, optimization_stop_metric());
-        optimization_iteration_done(it);
 
         std::atomic<int> n_round = 0;
         std::atomic<int> n_verts = 0;
@@ -105,7 +118,7 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
         const bool another_iteration = it + 1 < max_its;
         const bool constraints_met = optimization_update_constraints(another_iteration);
         if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts &&
-            constraints_met) {
+            constraints_met && sizing_mesh_allows_stop()) {
             if (!recheck_after_postprocessing || postprocessed) break;
 
             postprocess();
@@ -116,7 +129,8 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
             const bool all_rounded = std::all_of(vertices.begin(), vertices.end(), [&](const auto& v) {
                 return m_vertex_attribute[v.vid(*this)].m_is_rounded;
             });
-            if (pre_max_metric < optimization_stop_metric() && all_rounded && post_constraints_met) {
+            if (pre_max_metric < optimization_stop_metric() && all_rounded &&
+                post_constraints_met && sizing_mesh_allows_stop()) {
                 break;
             }
             continue;
@@ -381,8 +395,8 @@ bool TetOptimizerMesh::smooth_after(const Tuple& t)
     // both the tangential gradient and Hessian scale with w_amips, so Newton cancels the
     // weight and vertices slide identically at any fitting strength.
     opts.two_stage = false;
-    opts.smoothing_mode = m_params.smoothing_mode == "exact"
-                              ? optimization::SmoothVertexOptions::SmoothingMode::Exact
+    opts.smoothing_mode = m_params.smoothing_mode == "penalty"
+                              ? optimization::SmoothVertexOptions::SmoothingMode::Penalty
                               : optimization::SmoothVertexOptions::SmoothingMode::Projected;
     opts.project_line_search_steps = m_params.project_line_search_steps;
     opts.project_line_search_nested_steps = m_params.project_line_search_nested_steps;
@@ -550,22 +564,42 @@ std::tuple<double, double> TetOptimizerMesh::get_max_avg_energy()
     // });
     // std::ofstream large_tet("large_energy_tet.obj");
 
-    for (int i = 0; i < tet_capacity(); i++) {
-        auto tup = tuple_from_tet(i);
-        if (!tup.is_valid(*this)) continue;
-        // auto vs = oriented_tet_vertices(tup);
-
-        auto q = cell_quality(tup.tid(*this));
-        max_energy = std::max(max_energy, q);
-        // if (q > 1e6) {
-        //     for (auto v : vs) {
-        //         large_tet << "v " << m_vertex_attribute[v.vid(*this)].m_posf[0] << " "
-        //                   << m_vertex_attribute[v.vid(*this)].m_posf[1] << " "
-        //                   << m_vertex_attribute[v.vid(*this)].m_posf[2] << std::endl;
-        //     }
-        // }
-        avg_energy += std::cbrt(q);
-        cnt++;
+    if (NUM_THREADS <= 1) {
+        for (int i = 0; i < tet_capacity(); i++) {
+            auto tup = tuple_from_tet(i);
+            if (!tup.is_valid(*this)) continue;
+            auto q = cell_quality(tup.tid(*this));
+            max_energy = std::max(max_energy, q);
+            avg_energy += std::cbrt(q);
+            cnt++;
+        }
+    } else {
+        // Threaded runs: once per iteration over every tet, it was a serial step of the loop.
+        // Per-chunk maxima and sums, combined in chunk order, so the result does not depend on
+        // the thread count -- though the sum is grouped differently from the serial loop's.
+        constexpr size_t chunk = 16384;
+        const size_t n = size_t(tet_capacity());
+        struct Part
+        {
+            double max = -1., sum = 0.;
+            int cnt = 0;
+        };
+        std::vector<Part> parts((n + chunk - 1) / chunk);
+        threading::dynamic_parallel_for(n, NUM_THREADS, chunk, [&](size_t b, size_t e) {
+            Part& p = parts[b / chunk];
+            for (size_t i = b; i < e; ++i) {
+                if (!tuple_from_tet(i).is_valid(*this)) continue;
+                const double q = cell_quality(i);
+                p.max = std::max(p.max, q);
+                p.sum += std::cbrt(q);
+                p.cnt++;
+            }
+        });
+        for (const Part& p : parts) {
+            max_energy = std::max(max_energy, p.max);
+            avg_energy += p.sum;
+            cnt += p.cnt;
+        }
     }
 
     avg_energy /= cnt;
@@ -734,6 +768,104 @@ std::vector<std::array<size_t, 3>> TetOptimizerMesh::oriented_tracked_faces() co
     return res;
 }
 
+size_t TetOptimizerMesh::orient_tied_faces()
+{
+    // The tracked faces, each with its slots (one per tet), sorted by vertex triple.
+    using Triple = std::array<size_t, 3>;
+    std::vector<std::pair<Triple, size_t>> slots;
+    for (const auto& t : get_faces()) {
+        if (!m_face_attribute.at(t.fid(*this)).m_is_surface_fs) continue;
+        Triple f = get_face_vids(t);
+        std::sort(f.begin(), f.end());
+        for (const size_t tid : tets_of_face(f)) slots.emplace_back(f, face_id_in(f, tid));
+    }
+    std::sort(slots.begin(), slots.end());
+    std::vector<Triple> faces;
+    std::vector<size_t> first; // faces[i]'s slots are slots[first[i], first[i + 1])
+    for (size_t k = 0; k < slots.size(); ++k) {
+        if (k == 0 || slots[k].first != slots[k - 1].first) {
+            faces.push_back(slots[k].first);
+            first.push_back(k);
+        }
+    }
+    first.push_back(slots.size());
+    const size_t n = faces.size();
+    std::vector<int> count(n);
+    for (size_t i = 0; i < n; ++i)
+        count[i] = m_face_attribute.at(slots[first[i]].second).orientation();
+
+    // Each face's edges (sorted pair) with the face, sorted: a run is an edge's tracked faces.
+    std::vector<std::pair<std::array<size_t, 2>, size_t>> edges;
+    edges.reserve(3 * n);
+    for (size_t i = 0; i < n; ++i) {
+        const Triple& f = faces[i];
+        edges.push_back({{{f[0], f[1]}}, i});
+        edges.push_back({{{f[1], f[2]}}, i});
+        edges.push_back({{{f[0], f[2]}}, i});
+    }
+    std::sort(edges.begin(), edges.end());
+    // +1 if face f, read as `dir` (+1 ascending, -1 reversed), runs a -> b along its edge (a,b).
+    const auto runs = [&](const size_t i, const int dir, const size_t a, const size_t b) {
+        const Triple& f = faces[i];
+        const int ia = int(std::find(f.begin(), f.end(), a) - f.begin());
+        const int ib = int(std::find(f.begin(), f.end(), b) - f.begin());
+        const int ascending = (ib - ia + 3) % 3 == 1 ? 1 : -1;
+        return ascending * dir;
+    };
+
+    // The patches of count-0 faces, each grown from its least face (faces are sorted, so the
+    // first one reached), oriented consistently across the edges of two faces of count 0.
+    std::vector<int> dir(n, 0);
+    std::vector<std::vector<std::pair<size_t, size_t>>> runs_of(n); // a face's edge runs
+    for (size_t k = 0; k < edges.size();) {
+        size_t e = k;
+        while (e < edges.size() && edges[e].first == edges[k].first) ++e;
+        for (size_t m = k; m < e; ++m) runs_of[edges[m].second].push_back({k, e});
+        k = e;
+    }
+    size_t n_turned = 0;
+    std::vector<size_t> patch;
+    for (size_t seed = 0; seed < n; ++seed) {
+        if (count[seed] != 0 || dir[seed] != 0) continue;
+        patch.assign(1, seed);
+        dir[seed] = 1;
+        for (size_t q = 0; q < patch.size(); ++q) {
+            const size_t i = patch[q];
+            for (const auto& [k, e] : runs_of[i]) {
+                if (e - k != 2) continue;
+                const size_t o = edges[k].second == i ? edges[k + 1].second : edges[k].second;
+                if (count[o] != 0 || dir[o] != 0) continue;
+                const auto [a, b] = edges[k].first;
+                // Consistent: the two run the shared edge opposite ways.
+                dir[o] = runs(i, dir[i], a, b) == runs(o, 1, a, b) ? -1 : 1;
+                patch.push_back(o);
+            }
+        }
+        // The vote of the oriented faces at the patch's edges.
+        long vote = 0;
+        for (const size_t i : patch) {
+            for (const auto& [k, e] : runs_of[i]) {
+                const auto [a, b] = edges[k].first;
+                for (size_t m = k; m < e; ++m) {
+                    const size_t o = edges[m].second;
+                    if (count[o] == 0) continue;
+                    vote += runs(i, dir[i], a, b) != runs(o, count[o] > 0 ? 1 : -1, a, b) ? 1 : -1;
+                }
+            }
+        }
+        const int turn = vote < 0 ? -1 : 1;
+        for (const size_t i : patch) {
+            const int d = turn * dir[i];
+            if (d > 0) continue;
+            ++n_turned;
+            for (size_t k = first[i]; k < first[i + 1]; ++k)
+                m_face_attribute[slots[k].second].set_tie(-1);
+        }
+    }
+    m_orients_tied_faces = true;
+    return n_turned;
+}
+
 std::vector<std::pair<std::array<size_t, 2>, int>> TetOptimizerMesh::tracked_surface_boundary()
     const
 {
@@ -896,10 +1028,23 @@ TetOptimizerMesh::position_key(const Vector3d& a, const Vector3d& b, const Vecto
     return k;
 }
 
+Vector3d TetOptimizerMesh::position_low(const size_t v) const
+{
+    const VertexAttributes& a = m_vertex_attribute.at(v);
+    if (!a.m_exact.stored()) return Vector3d::Zero();
+    const Vector3r p = a.pos();
+    // The exact position minus the double one, rounded (toward zero): a double-double hi + lo
+    // within 2^-106 of it relatively, hi being the position the mesh and its output hold.
+    Vector3d lo;
+    for (int k = 0; k < 3; ++k) lo[k] = (p[k] - Rational(a.m_posf[k])).to_double();
+    return lo;
+}
+
 void TetOptimizerMesh::record_surface_history(const std::string& metadata)
 {
     m_recorded_surface =
         start_surface_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    m_recorded_surface->set_low([this](size_t v) { return position_low(v); });
     m_recorded_surface->history().metadata = metadata;
     m_recorded_sources.clear();
     if (m_insertion_sources.empty()) return;
@@ -932,8 +1077,19 @@ void TetOptimizerMesh::record_surface_history(const std::string& metadata)
 
 void TetOptimizerMesh::record_volume_history()
 {
-    m_recorded_volume =
-        start_volume_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    m_recorded_volume = start_volume_history(
+        [this](size_t v) { return m_vertex_attribute.at(v).m_posf; },
+        // a vertex not rounded yet: its exact position, which its tets are positive at
+        [this](size_t v) -> std::optional<history::ExactPoint> {
+            const auto& a = m_vertex_attribute.at(v);
+            if (!a.m_exact.stored()) return std::nullopt;
+            const Vector3r p = a.pos();
+            if (p[0] == Rational(a.m_posf[0]) && p[1] == Rational(a.m_posf[1]) &&
+                p[2] == Rational(a.m_posf[2])) {
+                return std::nullopt; // stored, but a double after all
+            }
+            return history::ExactPoint{{p[0], p[1], p[2]}};
+        });
 }
 
 std::optional<std::vector<uint8_t>> TetOptimizerMesh::finish_volume_history(
@@ -947,9 +1103,19 @@ std::optional<std::vector<uint8_t>> TetOptimizerMesh::finish_volume_history(
     stop_volume_history();
     std::vector<uint8_t> bytes =
         m_recorded_volume->to_bytes(m_surface_edit_offset, *m_finished_surface, tag_names);
+    // vertices not rounded yet stored to 106 bits (a low part) wherever that keeps every tet
+    // they are in turned as it is; the rest as rationals
+    size_t kept_exact = 0;
+    {
+        history::VolumeHistory h = history::VolumeHistory::from_bytes(bytes);
+        kept_exact = history::round_exact_to_dd(h);
+        bytes = h.to_bytes();
+    }
     logger().info(
-        "volume history: {} operations that changed the tracked surface",
-        m_recorded_volume->size());
+        "volume history: {} operations that changed the tracked surface; {} positions kept exact "
+        "past 106 bits",
+        m_recorded_volume->size(),
+        kept_exact);
     m_recorded_volume.reset();
     return bytes;
 }
@@ -1044,6 +1210,7 @@ void TetOptimizerMesh::record_curve_history(const std::string& metadata)
 {
     m_recorded_curves =
         start_curve_history([this](size_t v) { return m_vertex_attribute.at(v).m_posf; });
+    m_recorded_curves->set_low([this](size_t v) { return position_low(v); });
     m_recorded_curves->history().metadata = metadata;
     m_recorded_curve_sources.clear();
     if (m_insertion_curve_sources.empty()) return;
@@ -1128,6 +1295,7 @@ std::optional<history::CurveHistory> TetOptimizerMesh::finish_curve_history(
 void TetOptimizerMesh::update_attributes_and_history()
 {
     update_attributes();
+    apply_sizing_mesh(false);
     if (const size_t changed = resync_surface_history()) {
         logger().warn(
             "surface history: update_attributes changed {} tracked faces outside the operations",
@@ -1148,7 +1316,8 @@ std::array<size_t, 3> TetOptimizerMesh::orient_tracked_face(
     std::sort(a.begin(), a.end());
     if (tets.empty()) return a;
     // The face's id from its lowest tet, with nothing read of its corners' tets.
-    if (m_face_attribute.at(face_id_in(a, tets.front())).orientation_along(a) < 0) {
+    const auto& attr = m_face_attribute.at(face_id_in(a, tets.front()));
+    if ((m_orients_tied_faces ? attr.direction_along(a) : attr.orientation_along(a)) < 0) {
         std::swap(a[1], a[2]);
     }
     return a;
@@ -1276,13 +1445,36 @@ bool TetOptimizerMesh::vertex_has_feature_edge(const size_t vid) const
 
 bool TetOptimizerMesh::vertex_has_tagged_edge(const size_t vid) const
 {
-    for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
-        const Tuple e = tuple_from_edge({{vid, u}});
-        if (e.is_valid(*this) && m_feature_edge_attribute[e.eid(*this)].is_tagged()) {
-            return true;
-        }
+    const auto& FE = m_feature_edge_attribute;
+    return for_each_incident_edge_eid(vid, [&](size_t eid) { return FE[eid].is_tagged(); });
+}
+
+bool TetOptimizerMesh::collapse_leaves_curve(const size_t v1, const size_t v2, const size_t eid)
+    const
+{
+    const bool tagged = m_track_feature_edges && vertex_has_tagged_edge(v1);
+    if (tagged && m_feature_edge_attribute[eid].is_tagged()) return false;
+    if (!m_vertex_attribute[v1].m_is_on_surface) return tagged;
+    // The tracked faces at v1, per edge (v1,x): an edge of a count other than 0 and 2 is
+    // order-2. From v1's tets alone (faces_at_vertex()), as the collapse holds v1's ring.
+    std::vector<size_t> ends;
+    for (const auto& vf : faces_at_vertex(v1)) {
+        if (!m_face_attribute.at(vf.fid).m_is_surface_fs) continue;
+        for (const size_t x : vf.face)
+            if (x != v1) ends.push_back(x);
     }
-    return false;
+    std::sort(ends.begin(), ends.end());
+    bool order2 = false, along = false;
+    for (size_t i = 0; i < ends.size();) {
+        size_t j = i;
+        while (j < ends.size() && ends[j] == ends[i]) ++j;
+        if (j - i != 2) {
+            order2 = true;
+            if (ends[i] == v2) along = true;
+        }
+        i = j;
+    }
+    return (tagged || order2) && !along;
 }
 
 bool TetOptimizerMesh::vertex_has_edge_of_kind(
@@ -1290,13 +1482,8 @@ bool TetOptimizerMesh::vertex_has_edge_of_kind(
     const FeatureEdgeAttributes::Kind k) const
 {
     if (!m_track_feature_edges) return false;
-    for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
-        const Tuple e = tuple_from_edge({{vid, u}});
-        if (e.is_valid(*this) && m_feature_edge_attribute[e.eid(*this)].has(k)) {
-            return true;
-        }
-    }
-    return false;
+    const auto& FE = m_feature_edge_attribute;
+    return for_each_incident_edge_eid(vid, [&](size_t eid) { return FE[eid].has(k); });
 }
 
 std::shared_ptr<Envelope> TetOptimizerMesh::smoothing_energy_envelope(const size_t vid) const
@@ -1306,16 +1493,16 @@ std::shared_ptr<Envelope> TetOptimizerMesh::smoothing_energy_envelope(const size
         return tube;
     }
     if (m_input_envelopes.empty()) return m_envelope;
-    InputSet set = 0;
+    LabelIds set;
     const auto& FA = std::as_const(m_face_attribute);
     // Named, not iterated as a temporary: faces() returns a reference into the collection, which
     // a range-for over get_surface_faces_for_vertex(vid).faces() destroys before the first
     // iteration (a segfault on Linux CI, GCC 13; macOS, Apple Clang, happened to survive it).
     const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid);
     for (const simplex::Face& f : surf.faces()) {
-        set |= FA[std::get<1>(tuple_from_face(f.vertices()))].input_set();
+        set.merge(FA[std::get<1>(tuple_from_face(f.vertices()))].labels());
     }
-    if (set == 0) return m_envelope;
+    if (set.none()) return m_envelope;
     return m_input_envelopes.pull(set, m_vertex_attribute[vid].m_posf);
 }
 
@@ -1324,18 +1511,19 @@ std::shared_ptr<Envelope> TetOptimizerMesh::tagged_edge_pull_envelope(const size
     if (!m_track_feature_edges) return nullptr;
     // One walk of the one-ring for both kinds: this runs for every vertex every smoothing pass.
     FeatureEdgeAttributes around; // the kinds and input sets of the vertex's edges, merged
-    for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
-        const Tuple e = tuple_from_edge({{vid, u}});
-        if (e.is_valid(*this)) around.merge(m_feature_edge_attribute[e.eid(*this)]);
-    }
+    const auto& FE = m_feature_edge_attribute;
+    for_each_incident_edge_eid(vid, [&](size_t eid) {
+        around.merge(FE[eid]);
+        return false;
+    });
     // Toward the inputs of the vertex's own edges of the kind, one real tube at a time -- the
     // member of their union the vertex is farthest from, as a surface vertex is pulled toward
     // its faces' inputs; the union tube without per-input tubes or without a set.
     const auto pull = [&](const FeatureEdgeAttributes::Kind k,
                           const std::shared_ptr<Envelope>& tube) -> std::shared_ptr<Envelope> {
         const InputEnvelopes& per_input = tagged_edge_input_envelopes(k);
-        if (per_input.empty() || around.inputs(k) == 0) return tube;
-        return per_input.pull(around.inputs(k), m_vertex_attribute[vid].m_posf);
+        if (per_input.empty() || around.labels(k).none()) return tube;
+        return per_input.pull(around.labels(k), m_vertex_attribute[vid].m_posf);
     };
     if (around.has(FeatureEdgeAttributes::feature) && m_feature_envelope) {
         return pull(FeatureEdgeAttributes::feature, m_feature_envelope);
@@ -1370,13 +1558,8 @@ size_t TetOptimizerMesh::tag_feature_edges(
     for (size_t e = 0; e < placed.edge_tiling.size(); ++e) {
         // The curve the input edge came from: its input, as an input surface is a face's.
         const size_t file = input != nullptr ? size_t(input->edge_input[e]) : 0;
-        if (file >= size_t(SurfaceTagAttributes::max_inputs)) {
-            log_and_throw_error(
-                "input curve {}: a tagged edge records its curves in {} bits, so at most {} "
-                "are supported",
-                file,
-                SurfaceTagAttributes::max_inputs,
-                SurfaceTagAttributes::max_inputs);
+        if (file > size_t(0xFFFF)) {
+            log_and_throw_error("input curve {}: a label id (LabelId) holds at most 65535", file);
         }
         for (const auto& seg : placed.edge_tiling[e]) {
             const Tuple t = tuple_from_edge({{seg[0], seg[1]}});
@@ -1388,7 +1571,7 @@ size_t TetOptimizerMesh::tag_feature_edges(
             }
             auto& attr = m_feature_edge_attribute[t.eid(*this)];
             attr.add(FeatureEdgeAttributes::feature);
-            attr.inputs(FeatureEdgeAttributes::feature) |= InputSet(1) << file;
+            attr.labels(FeatureEdgeAttributes::feature).insert(LabelId(file));
             eids.push_back(t.eid(*this));
             ++n_tagged;
         }
@@ -1406,7 +1589,7 @@ size_t TetOptimizerMesh::tag_feature_edges(
 void TetOptimizerMesh::set_input_curves(
     const std::vector<Eigen::Vector3d>& V,
     const std::vector<std::array<size_t, 3>>& F,
-    const std::vector<InputSet>& F_inputs,
+    const std::vector<LabelIds>& F_inputs,
     const utils::FeatureInputs* features)
 {
     assert(F_inputs.size() == F.size());
@@ -1420,31 +1603,38 @@ void TetOptimizerMesh::set_input_curves(
         for (int j = 0; j < 3; ++j) {
             const size_t a = F[f][j], b = F[f][(j + 1) % 3];
             if (a == b) continue;
-            for (size_t i = 0; i < size_t(SurfaceTagAttributes::max_inputs); ++i) {
-                if ((F_inputs[f] >> i) & 1) sides.push_back({{std::min(a, b), std::max(a, b), i}});
-            }
+            for (const LabelId i : F_inputs[f])
+                sides.push_back({{std::min(a, b), std::max(a, b), i}});
         }
     }
     std::sort(sides.begin(), sides.end());
+    // Per segment, every input of the faces at it, as the mesh's order-2 edge carries them
+    // (m_order2_inputs): what the points below compare.
+    std::vector<LabelIds> order2_around;
     for (size_t s = 0; s < sides.size();) {
-        InputSet set = 0;
+        LabelIds set, around;
         size_t t = s;
         while (t < sides.size() && sides[t][0] == sides[s][0] && sides[t][1] == sides[s][1]) {
             size_t u = t;
             while (u < sides.size() && sides[u] == sides[t]) ++u;
-            if (holds_order2_edge(u - t)) set |= InputSet(1) << sides[t][2];
+            // The count, or one face: the input ends here (holds_order2_edge_at()).
+            if (holds_order2_edge(u - t) || u - t == 1) set.insert(LabelId(sides[t][2]));
+            around.insert(LabelId(sides[t][2]));
             t = u;
         }
-        if (set != 0) {
+        if (!set.none()) {
             in.order2.emplace_back(int(sides[s][0]), int(sides[s][1]));
             in.order2_inputs.push_back(set);
+            order2_around.push_back(around);
         }
         s = t;
     }
 
     // The curve points, read off those segments and the feature curves together as
     // anchor_feature_points() reads them off the tags: every vertex where one ends or three or
-    // more meet. Vertices are merged by exact position, so curves of different inputs meet.
+    // more meet, and where one input's curve ends -- per kind, a label on exactly one of its
+    // segments (some_label_on_one()). Vertices are merged by exact position, so curves of
+    // different inputs meet. Per segment, its labels of each kind: [0] feature, [1] order2.
     std::map<std::array<double, 3>, size_t> id_of;
     std::vector<Eigen::Vector3d> P;
     const auto id = [&](const Eigen::Vector3d& p) {
@@ -1452,24 +1642,76 @@ void TetOptimizerMesh::set_input_curves(
         if (added) P.push_back(p);
         return it->second;
     };
-    std::set<std::array<size_t, 2>> segments;
-    const auto add = [&](const Eigen::Vector3d& p, const Eigen::Vector3d& q) {
+    std::map<std::array<size_t, 2>, std::array<LabelIds, 2>> segments;
+    const auto add = [&](const Eigen::Vector3d& p,
+                         const Eigen::Vector3d& q,
+                         const int kind,
+                         const LabelIds& labels) {
         const size_t a = id(p), b = id(q);
-        if (a != b) segments.insert({{std::min(a, b), std::max(a, b)}});
+        if (a != b) segments[{{std::min(a, b), std::max(a, b)}}][kind].merge(labels);
     };
-    for (const auto& e : in.order2) add(V[e[0]], V[e[1]]);
+    for (size_t i = 0; i < in.order2.size(); ++i) {
+        add(V[in.order2[i][0]], V[in.order2[i][1]], 1, order2_around[i]);
+    }
     if (features != nullptr) {
-        for (const auto& e : features->edges) {
-            add(features->edge_vertices[e[0]], features->edge_vertices[e[1]]);
+        for (size_t i = 0; i < features->edges.size(); ++i) {
+            const auto& e = features->edges[i];
+            const int file = i < features->edge_input.size() ? features->edge_input[i] : 0;
+            add(features->edge_vertices[e[0]],
+                features->edge_vertices[e[1]],
+                0,
+                LabelIds{LabelId(file)});
         }
     }
-    std::vector<size_t> valence(P.size(), 0);
-    for (const auto& s : segments) {
-        ++valence[s[0]];
-        ++valence[s[1]];
+    std::vector<std::array<std::vector<LabelIds>, 2>> at(P.size());
+    for (const auto& [s, labels] : segments) {
+        for (const size_t v : s) {
+            for (int k = 0; k < 2; ++k) at[v][k].push_back(labels[k]);
+        }
     }
     for (size_t i = 0; i < P.size(); ++i) {
-        if (valence[i] == 1 || valence[i] >= 3) in.points.push_back(P[i]);
+        const size_t valence = at[i][0].size();
+        if (valence == 1 || valence >= 3 || some_label_on_one(at[i][0]) ||
+            some_label_on_one(at[i][1])) {
+            in.points.push_back(P[i]);
+        }
+    }
+    // Where sheets of the input touch with no curve there, if the application holds those
+    // (holds_touching_sheets()): its faces at the point not edge-connected, as
+    // TetMesh::compute_vertex_order() asks of the mesh. Per point, each face's other two.
+    if (holds_touching_sheets()) {
+        std::map<size_t, std::vector<std::array<size_t, 2>>> fans;
+        for (const auto& f : F) {
+            const std::array<size_t, 3> q = {{id(V[f[0]]), id(V[f[1]]), id(V[f[2]])}};
+            if (q[0] == q[1] || q[1] == q[2] || q[0] == q[2]) continue;
+            for (int k = 0; k < 3; ++k) fans[q[k]].push_back({{q[(k + 1) % 3], q[(k + 2) % 3]}});
+        }
+        for (const auto& [v, fan] : fans) {
+            if (v < at.size() && !at[v][0].empty()) continue; // on a curve: the rules above
+            // The fan's components, two faces joined where they share an edge at v.
+            std::vector<int> comp(fan.size(), -1);
+            int n_comp = 0;
+            for (size_t f0 = 0; f0 < fan.size(); ++f0) {
+                if (comp[f0] >= 0) continue;
+                comp[f0] = n_comp;
+                std::vector<size_t> stack = {f0};
+                while (!stack.empty()) {
+                    const auto& x = fan[stack.back()];
+                    stack.pop_back();
+                    for (size_t g = 0; g < fan.size(); ++g) {
+                        const auto& y = fan[g];
+                        if (comp[g] >= 0 ||
+                            (x[0] != y[0] && x[0] != y[1] && x[1] != y[0] && x[1] != y[1])) {
+                            continue;
+                        }
+                        comp[g] = n_comp;
+                        stack.push_back(g);
+                    }
+                }
+                ++n_comp;
+            }
+            if (n_comp > 1) in.points.push_back(P[v]);
+        }
     }
     logger().info(
         "input's own curves: {} order-2 segments, {} curve ends and junctions",
@@ -1502,7 +1744,12 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
             const Tuple e = tuple_from_edge(t, j);
             const size_t eid = e.eid(*this);
             if (eid != 6 * t + j) continue; // a lower tet owns this edge
-            if (!holds_order2_edge(n_faces[eid])) continue;
+            if (n_faces[eid] == 0) continue;
+            // The count first, from the pass above; the labels only where it does not hold.
+            if (!holds_order2_edge(n_faces[eid]) &&
+                !holds_order2_edge_at({{e.vid(*this), e.switch_vertex(*this).vid(*this)}})) {
+                continue;
+            }
             eids.push_back(eid);
             edges.emplace_back(e.vid(*this), e.switch_vertex(*this).vid(*this));
         }
@@ -1511,8 +1758,8 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
 
     // Each held edge's input set: the inputs of its tracked faces, as a face carries the inputs
     // it lies on. Looked up for the held edges only, the mesh being at its largest here.
-    std::map<size_t, InputSet> set_of;
-    for (const size_t eid : eids) set_of.emplace(eid, 0);
+    std::map<size_t, LabelIds> set_of;
+    for (const size_t eid : eids) set_of.emplace(eid, LabelIds{});
     for (size_t t = 0; t < tet_capacity(); ++t) {
         if (!tuple_from_tet(t).is_valid(*this)) continue;
         for (int j = 0; j < 4; ++j) {
@@ -1523,7 +1770,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
             for (const Tuple& e :
                  {f, f.switch_edge(*this), f.switch_vertex(*this).switch_edge(*this)}) {
                 const auto it = set_of.find(e.eid(*this));
-                if (it != set_of.end()) it->second |= fa.input_set();
+                if (it != set_of.end()) it->second.merge(fa.labels());
             }
         }
     }
@@ -1548,19 +1795,19 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
         // The tubes around `segments` into `V`, one per input of `sets` when there are several.
         const auto build_tubes = [&](const std::vector<Eigen::Vector3d>& V,
                                      const std::vector<Eigen::Vector2i>& segments,
-                                     const std::vector<InputSet>& sets) {
-            InputSet all = 0;
-            for (const InputSet s : sets) all |= s;
+                                     const std::vector<LabelIds>& sets) {
+            LabelIds all;
+            for (const LabelIds& s : sets) all.merge(s);
             m_order2_edge_envelope = std::make_shared<Envelope>(exact);
             m_order2_edge_envelope->init(V, segments, eps);
             std::vector<std::shared_ptr<Envelope>> members;
             // One input: the union tube is that input's. Shared without per_input_envelopes.
-            if (m_params.per_input_envelopes && (all & (all - 1)) != 0) {
-                for (size_t i = 0; i < size_t(SurfaceTagAttributes::max_inputs) && (all >> i) != 0;
-                     ++i) {
+            if (m_params.per_input_envelopes && all.count() > 1) {
+                // members indexed by label id, up to the highest label of `all`
+                for (size_t i = 0; i <= size_t(*(all.end() - 1)); ++i) {
                     std::vector<Eigen::Vector2i> own;
                     for (size_t s = 0; s < segments.size(); ++s) {
-                        if ((sets[s] >> i) & 1) own.push_back(segments[s]);
+                        if (sets[s].contains(LabelId(i))) own.push_back(segments[s]);
                     }
                     if (own.empty()) {
                         members.push_back(nullptr); // no curve of its own, so no edge to hold
@@ -1573,20 +1820,20 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
             }
             m_order2_input_envelopes.set(std::move(members));
         };
-        InputSet input_all = 0;
-        for (const InputSet s : in.order2_inputs) input_all |= s;
+        LabelIds input_all;
+        for (const LabelIds& s : in.order2_inputs) input_all.merge(s);
         if (!in.order2.empty()) build_tubes(in.V, in.order2, in.order2_inputs);
 
         std::vector<size_t> held, made;
         std::vector<Eigen::Vector2i> made_edges;
         size_t n_meet = 0;
         for (size_t k = 0; k < eids.size(); ++k) {
-            const InputSet set = set_of.at(eids[k]);
+            const LabelIds& set = set_of.at(eids[k]);
             bool in_tubes = false;
-            if (!in.order2.empty() && (set & ~input_all) == 0) {
+            if (!in.order2.empty() && set.subset_of(input_all)) {
                 FeatureEdgeAttributes only;
                 only.add(FeatureEdgeAttributes::order2);
-                only.inputs(FeatureEdgeAttributes::order2) = set;
+                only.labels(FeatureEdgeAttributes::order2) = set;
                 in_tubes = tagged_edge_leaves_tube(
                                only,
                                m_vertex_attribute[edges[k][0]].m_posf,
@@ -1597,14 +1844,14 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
             } else {
                 made.push_back(eids[k]);
                 made_edges.push_back(edges[k]);
-                n_meet += (set & (set - 1)) != 0;
+                n_meet += set.count() > 1;
             }
         }
         if (!made.empty()) {
             // The input's curves and the made ones, the latter at the mesh's positions.
             std::vector<Eigen::Vector3d> V = in.V;
             std::vector<Eigen::Vector2i> segments = in.order2;
-            std::vector<InputSet> sets = in.order2_inputs;
+            std::vector<LabelIds> sets = in.order2_inputs;
             std::map<int, int> index_of;
             const auto index = [&](const int v) {
                 const auto [it, added] = index_of.emplace(v, int(V.size()));
@@ -1636,7 +1883,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
             for (const size_t eid : *tagged) {
                 auto& attr = m_feature_edge_attribute[eid];
                 attr.add(FeatureEdgeAttributes::order2);
-                attr.inputs(FeatureEdgeAttributes::order2) = set_of.at(eid);
+                attr.labels(FeatureEdgeAttributes::order2) = set_of.at(eid);
             }
         }
         return held.size() + made.size();
@@ -1646,7 +1893,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
     for (const size_t eid : eids) {
         auto& attr = m_feature_edge_attribute[eid];
         attr.add(FeatureEdgeAttributes::order2);
-        attr.inputs(FeatureEdgeAttributes::order2) = set_of.at(eid);
+        attr.labels(FeatureEdgeAttributes::order2) = set_of.at(eid);
     }
 
     std::vector<Eigen::Vector3d> v_posf(vert_capacity());
@@ -1660,7 +1907,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
 size_t TetOptimizerMesh::init_input_envelopes(
     const std::vector<Eigen::Vector3d>& V,
     const std::vector<Eigen::Vector3i>& F,
-    const std::vector<InputSet>& F_sets,
+    const std::vector<LabelIds>& F_sets,
     const double eps,
     const bool exact)
 {
@@ -1668,39 +1915,35 @@ size_t TetOptimizerMesh::init_input_envelopes(
         m_input_envelopes.set({}); // shared: every face held to the union, m_envelope
         return 0;
     }
-    constexpr size_t max_bits = size_t(SurfaceTagAttributes::max_inputs);
     // Each input from one source: its triangles among (V, F) when F_sets says which and it has
-    // any, else the mesh's faces carrying it.
-    std::vector<std::vector<std::array<Eigen::Vector3d, 3>>> buckets(max_bits);
+    // any, else the mesh's faces carrying it. Indexed by label id, grown to the highest seen.
+    std::vector<std::vector<std::array<Eigen::Vector3d, 3>>> buckets;
+    const auto bucket = [&](const LabelId b) -> std::vector<std::array<Eigen::Vector3d, 3>>& {
+        if (buckets.size() <= b) buckets.resize(size_t(b) + 1);
+        return buckets[b];
+    };
     if (F_sets.size() == F.size()) {
         for (size_t r = 0; r < F.size(); ++r) {
-            const InputSet set = F_sets[r];
-            if (set == 0) continue;
             const auto& f = F[r];
-            for (size_t b = 0; b < max_bits; ++b) {
-                if (set & (InputSet(1) << b)) {
-                    buckets[b].push_back({{V[f[0]], V[f[1]], V[f[2]]}});
-                }
-            }
+            for (const LabelId b : F_sets[r]) bucket(b).push_back({{V[f[0]], V[f[1]], V[f[2]]}});
         }
     }
-    std::vector<bool> from_rows(max_bits);
-    for (size_t b = 0; b < max_bits; ++b) from_rows[b] = !buckets[b].empty();
+    std::vector<bool> from_rows(buckets.size());
+    for (size_t b = 0; b < buckets.size(); ++b) from_rows[b] = !buckets[b].empty();
     for (const Tuple& f : get_faces()) {
-        const InputSet set = m_face_attribute[f.fid(*this)].input_set();
-        if (set == 0) continue;
+        const LabelIds& set = m_face_attribute[f.fid(*this)].labels();
+        if (set.none()) continue;
         const auto vs = get_face_vids(f);
-        for (size_t b = 0; b < max_bits; ++b) {
-            if ((set & (InputSet(1) << b)) && !from_rows[b]) {
-                buckets[b].push_back(
-                    {{m_vertex_attribute[vs[0]].m_posf,
-                      m_vertex_attribute[vs[1]].m_posf,
-                      m_vertex_attribute[vs[2]].m_posf}});
-            }
+        for (const LabelId b : set) {
+            if (b < from_rows.size() && from_rows[b]) continue;
+            bucket(b).push_back(
+                {{m_vertex_attribute[vs[0]].m_posf,
+                  m_vertex_attribute[vs[1]].m_posf,
+                  m_vertex_attribute[vs[2]].m_posf}});
         }
     }
     size_t n = 0;
-    for (size_t b = 0; b < max_bits; ++b) {
+    for (size_t b = 0; b < buckets.size(); ++b) {
         if (!buckets[b].empty()) n = b + 1;
     }
     std::vector<std::shared_ptr<Envelope>> members;
@@ -1734,13 +1977,10 @@ std::string TetOptimizerMesh::label_name(const size_t bit) const
 namespace {
 /// The names of the bits of `set`, ", "-separated, by `name`.
 template <typename Name>
-std::string bit_names(const InputSet set, Name name)
+std::string label_names(const LabelIds& set, Name name)
 {
     std::string out;
-    for (size_t b = 0; b < size_t(SurfaceTagAttributes::max_inputs); ++b) {
-        if (((set >> b) & 1) == 0) continue;
-        out += (out.empty() ? "" : ", ") + name(b);
-    }
+    for (const LabelId b : set) out += (out.empty() ? "" : ", ") + name(b);
     return out;
 }
 /// "name (count)" for each bit with simplices outside, ", "-separated.
@@ -1963,47 +2203,51 @@ void TetOptimizerMesh::require_box_boundary(const std::string& who) const
 }
 
 void TetOptimizerMesh::require_reference_face_labels(
-    const std::vector<InputSet>& reference_labels) const
+    const std::vector<LabelIds>& reference_labels) const
 {
-    InputSet held = 0, given = 0;
+    LabelIds held, given;
     for (const Tuple& f : get_faces()) {
         const auto& attr = m_face_attribute[f.fid(*this)];
-        if (attr.m_is_surface_fs) held |= attr.input_set();
+        if (attr.m_is_surface_fs) held.merge(attr.labels());
     }
-    for (const InputSet s : reference_labels) given |= s;
-    if (const InputSet missing = held & ~given) {
+    for (const LabelIds& s : reference_labels) given.merge(s);
+    LabelIds missing = held;
+    missing.erase_if([&](const LabelId l) { return given.contains(l); });
+    if (!missing.none()) {
         log_and_throw_error(
             "envelope: no triangle of it is labelled {}, which this mesh's faces carry; an "
             "envelope must carry every label of the mesh it comes with",
-            bit_names(missing, [&](size_t b) { return label_name(b); }));
+            label_names(missing, [&](size_t b) { return label_name(b); }));
     }
 }
 
 void TetOptimizerMesh::init_reference_feature_tubes(const double eps, const bool exact)
 {
     using EdgeTags = FeatureEdgeAttributes;
-    InputSet held = 0, given = 0;
+    LabelIds held, given;
     if (m_track_feature_edges) {
         for (const Tuple& e : get_edges()) {
             const auto& attr = m_feature_edge_attribute[e.eid(*this)];
-            if (attr.has(EdgeTags::feature)) held |= attr.inputs(EdgeTags::feature);
+            if (attr.has(EdgeTags::feature)) held.merge(attr.labels(EdgeTags::feature));
         }
     }
     const utils::FeatureInputs& c = m_reference_curves;
     for (const int k : c.edge_input) {
-        if (k >= 0 && k < SurfaceTagAttributes::max_inputs) given |= InputSet(1) << k;
+        if (k >= 0 && k <= 0xFFFF) given.insert(LabelId(k));
     }
     const auto name = [&](size_t b) {
         return b < m_feature_edge_names.size() ? m_feature_edge_names[b]
                                                : fmt::format("feature input {}", b);
     };
-    if (const InputSet missing = held & ~given) {
+    LabelIds missing = held;
+    missing.erase_if([&](const LabelId l) { return given.contains(l); });
+    if (!missing.none()) {
         log_and_throw_error(
             "envelope: no edge of it is labelled {}, which this mesh's feature curves carry; an "
             "envelope must carry every label of the mesh it comes with",
-            bit_names(missing, name));
+            label_names(missing, name));
     }
-    if (held == 0) return;
+    if (held.none()) return;
     std::vector<Eigen::Vector2i> all;
     for (const auto& e : c.edges) all.emplace_back(int(e[0]), int(e[1]));
     m_feature_envelope = std::make_shared<Envelope>(exact);
@@ -2034,10 +2278,14 @@ void TetOptimizerMesh::init_reference_feature_tubes(const double eps, const bool
 
 void TetOptimizerMesh::check_reference_containment(const double eps) const
 {
-    constexpr size_t max_bits = size_t(SurfaceTagAttributes::max_inputs);
-    // Per label bit, the held faces outside its envelope; a face outside any of its labels' is
+    // Per label, the held faces outside its envelope; a face outside any of its labels' is
     // one face outside. Each member asked on its own: inside their intersection is inside each.
-    std::vector<size_t> faces_outside(max_bits, 0);
+    // Indexed by label id, grown to the highest counted.
+    const auto bump = [](std::vector<size_t>& v, const LabelId b) {
+        if (v.size() <= b) v.resize(size_t(b) + 1, 0);
+        ++v[b];
+    };
+    std::vector<size_t> faces_outside;
     size_t n_faces = 0;
     for (const Tuple& f : get_faces()) {
         const auto& attr = m_face_attribute[f.fid(*this)];
@@ -2048,13 +2296,12 @@ void TetOptimizerMesh::check_reference_containment(const double eps) const
              m_vertex_attribute[vs[1]].m_posf,
              m_vertex_attribute[vs[2]].m_posf}};
         bool outside = false;
-        for (size_t b = 0; b < max_bits; ++b) {
-            if (((attr.input_set() >> b) & 1) == 0) continue;
+        for (const LabelId b : attr.labels()) {
             const Envelope* env = m_input_envelopes.empty()      ? m_envelope.get()
                                   : b < m_input_envelopes.size() ? m_input_envelopes.member(b).get()
                                                                  : nullptr;
             if (env && !env->is_outside(tri)) continue;
-            ++faces_outside[b];
+            bump(faces_outside, b);
             outside = true;
         }
         n_faces += outside;
@@ -2062,7 +2309,7 @@ void TetOptimizerMesh::check_reference_containment(const double eps) const
     // The feature edges, in the tubes of their feature inputs, as tagged_edge_leaves_tube()
     // holds them.
     using EdgeTags = FeatureEdgeAttributes;
-    std::vector<size_t> edges_outside(max_bits, 0);
+    std::vector<size_t> edges_outside;
     size_t n_edges = 0;
     if (m_track_feature_edges) {
         for (const Tuple& e : get_edges()) {
@@ -2072,14 +2319,13 @@ void TetOptimizerMesh::check_reference_containment(const double eps) const
                 {m_vertex_attribute[e.vid(*this)].m_posf,
                  m_vertex_attribute[e.switch_vertex(*this).vid(*this)].m_posf}};
             bool outside = false;
-            for (size_t b = 0; b < max_bits; ++b) {
-                if (((attr.inputs(EdgeTags::feature) >> b) & 1) == 0) continue;
+            for (const LabelId b : attr.labels(EdgeTags::feature)) {
                 const Envelope* env = m_feature_input_envelopes.empty() ? m_feature_envelope.get()
                                       : b < m_feature_input_envelopes.size()
                                           ? m_feature_input_envelopes.member(b).get()
                                           : nullptr;
                 if (env && !env->is_outside(segment)) continue;
-                ++edges_outside[b];
+                bump(edges_outside, b);
                 outside = true;
             }
             n_edges += outside;
@@ -2127,9 +2373,9 @@ void TetOptimizerMesh::init_tagged_edge_input_envelopes(
 {
     InputEnvelopes& tubes =
         k == FeatureEdgeAttributes::feature ? m_feature_input_envelopes : m_order2_input_envelopes;
-    InputSet all = 0;
-    for (const size_t eid : eids) all |= m_feature_edge_attribute[eid].inputs(k);
-    if (!m_params.per_input_envelopes || (all & (all - 1)) == 0) {
+    LabelIds all;
+    for (const size_t eid : eids) all.merge(m_feature_edge_attribute[eid].labels(k));
+    if (!m_params.per_input_envelopes || all.count() <= 1) {
         // One input (or none): the union tube is that input's. Shared without
         // per_input_envelopes.
         tubes.set({});
@@ -2138,10 +2384,11 @@ void TetOptimizerMesh::init_tagged_edge_input_envelopes(
     std::vector<Eigen::Vector3d> v_posf(vert_capacity());
     for (size_t i = 0; i < vert_capacity(); ++i) v_posf[i] = m_vertex_attribute[i].m_posf;
     std::vector<std::shared_ptr<Envelope>> members;
-    for (size_t i = 0; i < size_t(SurfaceTagAttributes::max_inputs) && (all >> i) != 0; ++i) {
+    // members indexed by label id, up to the highest label of `all`
+    for (size_t i = 0; i <= size_t(*(all.end() - 1)); ++i) {
         std::vector<Eigen::Vector2i> edges;
         for (const size_t eid : eids) {
-            if (((m_feature_edge_attribute[eid].inputs(k) >> i) & 1) == 0) continue;
+            if (!m_feature_edge_attribute[eid].labels(k).contains(LabelId(i))) continue;
             const Tuple e = tuple_from_edge(eid / 6, int(eid % 6));
             edges.emplace_back(int(e.vid(*this)), int(e.switch_vertex(*this).vid(*this)));
         }
@@ -2160,6 +2407,26 @@ void TetOptimizerMesh::init_tagged_edge_input_envelopes(
     tubes.set(std::move(members));
 }
 
+bool TetOptimizerMesh::holds_order2_edge_at(const std::array<size_t, 2>& vids) const
+{
+    // The tracked faces at the edge, found as get_num_surface_faces_for_edge() counts them.
+    if (!vertex_is_on_surface(vids[0]) || !vertex_is_on_surface(vids[1])) return false;
+    std::vector<size_t> link_vs;
+    for (const size_t tid : get_incident_tids_for_edge(vids[0], vids[1])) {
+        for (const size_t v : oriented_tet_vids(tid)) {
+            if (v != vids[0] && v != vids[1]) link_vs.push_back(v);
+        }
+    }
+    wmtk::vector_unique(link_vs);
+    std::vector<LabelIds> labels;
+    for (const size_t v : link_vs) {
+        const size_t fid = std::get<1>(tuple_from_face({{vids[0], vids[1], v}}));
+        if (face_is_on_surface(fid)) labels.push_back(m_face_attribute[fid].labels());
+    }
+    if (labels.empty()) return false;
+    return holds_order2_edge(labels.size()) || some_label_on_one(labels);
+}
+
 void TetOptimizerMesh::drop_stale_order2_tags(
     const std::map<std::array<size_t, 2>, FeatureEdgeAttributes>& cache,
     const size_t v_old,
@@ -2175,8 +2442,7 @@ void TetOptimizerMesh::drop_stale_order2_tags(
         const Tuple e = tuple_from_edge(p);
         if (!e.is_valid(*this)) continue;
         auto& attr = m_feature_edge_attribute[e.eid(*this)];
-        if (attr.has(FeatureEdgeAttributes::order2) &&
-            !holds_order2_edge(get_num_surface_faces_for_edge(p))) {
+        if (attr.has(FeatureEdgeAttributes::order2) && !holds_order2_edge_at(p)) {
             attr.remove(FeatureEdgeAttributes::order2);
         }
     }
@@ -2284,10 +2550,10 @@ uint8_t TetOptimizerMesh::tagged_edge_leaves_tube(
         // Every tube of its input set, as a face is held to every envelope of its set. Member
         // by member: the faces' IntersectionEnvelope has no segment test.
         const InputEnvelopes& per_input = tagged_edge_input_envelopes(k);
-        const InputSet set = tags.inputs(k);
-        if (!per_input.empty() && set != 0) {
-            for (size_t i = 0; i < per_input.size(); ++i) {
-                if (((set >> i) & 1) == 0) continue;
+        const LabelIds& set = tags.labels(k);
+        if (!per_input.empty() && !set.none()) {
+            for (const LabelId i : set) {
+                if (i >= per_input.size()) continue;
                 const auto& env = per_input.member(i);
                 if (env && env->is_outside(segment)) return k;
             }
@@ -2345,7 +2611,7 @@ bool TetOptimizerMesh::anchor_feature_point(
     return true;
 }
 
-void TetOptimizerMesh::set_reference_points(const MatrixXd& P, const std::vector<InputSet>& labels)
+void TetOptimizerMesh::set_reference_points(const MatrixXd& P, const std::vector<LabelIds>& labels)
 {
     assert(labels.size() == size_t(P.rows()));
     ReferencePoints ref;
@@ -2363,7 +2629,7 @@ size_t TetOptimizerMesh::anchor_feature_points(
     // {vertex, radius, centre, a feature point of the curve history}: the curve endpoints and
     // junctions first, then the input points.
     std::vector<std::tuple<size_t, double, Vector3d, bool>> anchors;
-    size_t n_ends = 0, n_junctions = 0;
+    size_t n_ends = 0, n_junctions = 0, n_input_ends = 0, n_touching = 0;
     // With the input's own curves (InputCurves), a curve end or junction is the input's only
     // where one of its curve points is in the ball, and the ball is centred there; any other
     // the simplification made, and its ball is centred where it is. An input point is the
@@ -2380,11 +2646,14 @@ size_t TetOptimizerMesh::anchor_feature_points(
             if (vid < vert_capacity()) is_input_point[vid] = true;
         }
     }
-    if (m_track_feature_edges) {
-        for (const Tuple& t : get_vertices()) {
-            const size_t vid = t.vid(*this);
-            size_t n_tagged = 0, n_feature = 0;
-            uint8_t kinds = 0;
+    for (const Tuple& t : get_vertices()) {
+        const size_t vid = t.vid(*this);
+        size_t n_tagged = 0, n_feature = 0;
+        uint8_t kinds = 0;
+        // Per kind, each tagged edge's labels: one input's curve ends where a label of a kind is
+        // on exactly one of them (some_label_on_one()).
+        std::vector<LabelIds> feature_sets, order2_sets;
+        if (m_track_feature_edges) {
             for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
                 const Tuple e = tuple_from_edge({{vid, u}});
                 if (!e.is_valid(*this)) continue;
@@ -2393,35 +2662,52 @@ size_t TetOptimizerMesh::anchor_feature_points(
                 ++n_tagged;
                 n_feature += a.has(FeatureEdgeAttributes::feature);
                 kinds |= a.m_kinds;
+                feature_sets.push_back(a.m_feature_inputs);
+                order2_sets.push_back(a.m_order2_inputs);
             }
-            if (n_tagged != 1 && n_tagged < 3) continue;
-            // An end or a junction of the feature curves themselves (curves_from_input()'s rule
-            // on the input), not one where a feature curve only meets an order-2 curve.
-            const bool curve_point = n_feature == 1 || n_feature >= 3;
-            ++(n_tagged == 1 ? n_ends : n_junctions);
-            double r = std::numeric_limits<double>::infinity();
-            if (kinds & FeatureEdgeAttributes::order2) r = std::min(r, order2_radius);
-            if (kinds & FeatureEdgeAttributes::feature) r = std::min(r, feature_radius);
-            const Vector3d& p = m_vertex_attribute[vid].m_posf;
-            if (m_input_curves && !is_input_point[vid]) {
-                // The nearest curve point, tested as the anchor will hold it
-                // (feature_point_ball_contains()).
-                uint32_t nearest = 0;
-                double sq = 0;
-                if (input_curve_points) input_curve_points->nearest_neighbor(p, nearest, sq);
-                if (!input_curve_points ||
-                    (p - m_input_curves->points[nearest]).squaredNorm() > r * r) {
-                    // A curve end or junction the simplification made: anchored where it is,
-                    // since the tube along a curve cannot stop it eroding from its end.
-                    ++n_not_input;
-                    anchors.emplace_back(vid, r, p, curve_point);
-                    continue;
-                }
-                anchors.emplace_back(vid, r, m_input_curves->points[nearest], curve_point);
+        }
+        double r = std::numeric_limits<double>::infinity();
+        bool curve_point = false;
+        if (n_tagged == 0) {
+            // Sheets touching, no tagged edge: held at the surfaces' radius, if the application
+            // holds them (holds_touching_sheets()).
+            if (!holds_touching_sheets() || !vertex_is_on_surface(vid) ||
+                compute_vertex_order(vid) != 3) {
                 continue;
             }
-            anchors.emplace_back(vid, r, p, curve_point);
+            ++n_touching;
+            r = order2_radius;
+        } else {
+            const bool feature_ends = some_label_on_one(feature_sets);
+            const bool input_ends = feature_ends || some_label_on_one(order2_sets);
+            if (n_tagged == 2 && !input_ends) continue;
+            // An end or a junction of the feature curves themselves (curves_from_input()'s rule
+            // on the input), or where one of them ends against another, not one where a feature
+            // curve only passes an order-2 curve.
+            curve_point = n_feature == 1 || n_feature >= 3 || feature_ends;
+            ++(n_tagged == 1 ? n_ends : n_tagged == 2 ? n_input_ends : n_junctions);
+            if (kinds & FeatureEdgeAttributes::order2) r = std::min(r, order2_radius);
+            if (kinds & FeatureEdgeAttributes::feature) r = std::min(r, feature_radius);
         }
+        const Vector3d& p = m_vertex_attribute[vid].m_posf;
+        if (m_input_curves && !is_input_point[vid]) {
+            // The nearest curve point, tested as the anchor will hold it
+            // (feature_point_ball_contains()).
+            uint32_t nearest = 0;
+            double sq = 0;
+            if (input_curve_points) input_curve_points->nearest_neighbor(p, nearest, sq);
+            if (!input_curve_points ||
+                (p - m_input_curves->points[nearest]).squaredNorm() > r * r) {
+                // A curve end or junction the simplification made: anchored where it is,
+                // since the tube along a curve cannot stop it eroding from its end.
+                ++n_not_input;
+                anchors.emplace_back(vid, r, p, curve_point);
+                continue;
+            }
+            anchors.emplace_back(vid, r, m_input_curves->points[nearest], curve_point);
+            continue;
+        }
+        anchors.emplace_back(vid, r, p, curve_point);
     }
     // With the reference's points (ReferencePoints), an input point's ball is centred on the
     // nearest of them of its label in it, tested as the anchor will hold it; one with none is
@@ -2445,8 +2731,8 @@ size_t TetOptimizerMesh::anchor_feature_points(
         const Vector3d* centre = nullptr;
         double best = r * r;
         for (size_t q = 0; q < m_reference_points->V.size(); ++q) {
-            if (label < 0 || label >= SurfaceTagAttributes::max_inputs ||
-                ((m_reference_points->labels[q] >> label) & 1) == 0) {
+            if (label < 0 || label > 0xFFFF ||
+                !m_reference_points->labels[q].contains(LabelId(label))) {
                 continue;
             }
             const double sq = (p - m_reference_points->V[q]).squaredNorm();
@@ -2496,9 +2782,12 @@ size_t TetOptimizerMesh::anchor_feature_points(
     }
     label_feature_points(input_point_vids);
     logger().info(
-        "feature anchors: {} curve endpoints, {} junctions, {} input points; {} anchored",
+        "feature anchors: {} curve endpoints, {} junctions, {} where one input's curve ends, {} "
+        "where sheets touch, {} input points; {} anchored",
         n_ends,
         n_junctions,
+        n_input_ends,
+        n_touching,
         input_point_vids.size(),
         n_anchored);
     return n_anchored;
@@ -2506,7 +2795,7 @@ size_t TetOptimizerMesh::anchor_feature_points(
 
 void TetOptimizerMesh::label_feature_points(const std::vector<size_t>& input_point_vids)
 {
-    m_feature_point_inputs.assign(m_feature_points.size(), 0);
+    m_feature_point_inputs.assign(m_feature_points.size(), LabelIds{});
     if (m_input_point_labels.empty()) return;
     if (m_input_point_labels.size() != input_point_vids.size()) {
         log_and_throw_error(
@@ -2516,9 +2805,9 @@ void TetOptimizerMesh::label_feature_points(const std::vector<size_t>& input_poi
     }
     for (size_t k = 0; k < input_point_vids.size(); ++k) {
         const int label = m_input_point_labels[k];
-        if (label < 0 || label >= SurfaceTagAttributes::max_inputs) continue;
+        if (label < 0 || label > 0xFFFF) continue;
         const size_t f = m_feature_point_attribute[input_point_vids[k]].m_feature_point_id;
-        if (f < m_feature_point_inputs.size()) m_feature_point_inputs[f] |= InputSet(1) << label;
+        if (f < m_feature_point_inputs.size()) m_feature_point_inputs[f].insert(LabelId(label));
     }
 }
 
@@ -2594,11 +2883,10 @@ void TetOptimizerMesh::feature_edges_cache(
             if (pair[0] > pair[1]) {
                 std::swap(pair[0], pair[1]);
             }
-            if (cache.count(pair) != 0) {
-                continue;
+            const auto [it, inserted] = cache.try_emplace(pair);
+            if (inserted) {
+                it->second = m_feature_edge_attribute[tuple_from_edge(tid, local_eid).eid(*this)];
             }
-            const size_t eid = tuple_from_edge(tid, local_eid).eid(*this);
-            cache.emplace(pair, m_feature_edge_attribute[eid]);
         }
     }
 }
@@ -2848,6 +3136,90 @@ void TetOptimizerMesh::op_accounting_reset()
     for (auto& row : m_swap_reject_by_kind)
         for (auto& c : row) c.store(0, std::memory_order_relaxed);
     for (auto& c : m_collapse_reject) c.store(0, std::memory_order_relaxed);
+}
+
+double TetOptimizerMesh::long_edge_fraction() const
+{
+    const auto& VA = m_vertex_attribute;
+    size_t total = 0, long_edges = 0;
+    for (const Tuple& e : get_edges()) {
+        const size_t v1 = e.vid(*this), v2 = e.switch_vertex(*this).vid(*this);
+        const double s = 0.5 * (VA[v1].m_sizing_scalar + VA[v2].m_sizing_scalar);
+        ++total;
+        if ((VA[v1].m_posf - VA[v2].m_posf).squaredNorm() > m_params.splitting_l2 * s * s) {
+            ++long_edges;
+        }
+    }
+    return total > 0 ? double(long_edges) / total : 0;
+}
+
+bool TetOptimizerMesh::sizing_mesh_allows_stop()
+{
+    if (!m_sizing_mesh) return true;
+    const double fraction = long_edge_fraction();
+    const double prev = std::exchange(m_prev_long_edge_fraction, fraction);
+    if (fraction <= m_params.sizing_mesh_long_edge_tolerance || fraction > 0.9 * prev) {
+        return true;
+    }
+    logger().info(
+        "energy target reached, but {:.1f}% of the edges are longer than 4/3 of their target "
+        "(sizing mesh); continuing",
+        100 * fraction);
+    return false;
+}
+
+void TetOptimizerMesh::set_sizing_mesh(std::shared_ptr<const SizingMesh> sizing)
+{
+    m_sizing_mesh = std::move(sizing);
+    apply_sizing_mesh(true);
+}
+
+void TetOptimizerMesh::apply_sizing_mesh(bool overwrite)
+{
+    if (!m_sizing_mesh) return;
+    const auto apply = [&](size_t v) {
+        if (!tuple_from_vertex(v).is_valid(*this)) return;
+        auto& va = m_vertex_attribute[v];
+        const double length = (*m_sizing_mesh)(va.m_posf);
+        if (!(length > 0)) return; // not covered: the global length
+        const double s = length / m_params.l;
+        va.m_sizing_scalar = overwrite ? s : std::min(va.m_sizing_scalar, s);
+    };
+    if (NUM_THREADS == 0) {
+        for (size_t v = 0; v < vert_capacity(); ++v) apply(v);
+    } else {
+        threading::parallel_for(
+            threading::range(0, vert_capacity()),
+            [&](const threading::range& r) {
+                for (size_t v = r.begin(); v < r.end(); ++v) apply(v);
+            },
+            NUM_THREADS);
+    }
+}
+
+double TetOptimizerMesh::coarsen_target_length(size_t v) const
+{
+    const double t = sizing_mesh_length(m_vertex_attribute[v].m_posf);
+    return t > 0 ? t : m_params.l;
+}
+
+bool TetOptimizerMesh::collapse_leaves_long_edge(size_t v1_id, size_t v2_id) const
+{
+    const auto& VA = m_vertex_attribute;
+    // The target length at a vertex: in the coarsening pass the one asked for, elsewhere the
+    // sizing the split pass works to.
+    const auto target = [&](size_t v) {
+        return m_coarsen_mode ? coarsen_target_length(v) : m_params.l * VA[v].m_sizing_scalar;
+    };
+    // v1 goes; v2 stays where it is, with its own sizing (collapse_edge_after).
+    const double t2 = target(v2_id);
+    const Vector3d& p2 = VA[v2_id].m_posf;
+    for (const size_t u : get_one_ring_vids_for_vertex(v1_id)) {
+        if (u == v1_id || u == v2_id) continue;
+        const double t = 4. / 3. * 0.5 * (t2 + target(u));
+        if ((VA[u].m_posf - p2).squaredNorm() > t * t) return true;
+    }
+    return false;
 }
 
 } // namespace wmtk

@@ -1,9 +1,9 @@
 // Python bindings for the 2D offset potentials, so a viewer draws E = (Phi - c)^2 from the same
-// C++ object a run uses. For `offset_field: "smooth"`, the default, Phi is the ipc-toolkit
-// Extremum-Sum Potential (ESP): a weighted sum over the input's elements whose cancellations ipc
-// resolves with exact predicates, which cannot be reimplemented in numpy -- anything Python
-// computed instead would be a different field wearing the same name. Both fields are exposed so
-// a script can compare them.
+// C++ object a run uses. For the smooth field, which no run builds any more, Phi is the
+// ipc-toolkit Extremum-Sum Potential (ESP): a weighted sum over the input's elements whose
+// cancellations ipc resolves with exact predicates, which cannot be reimplemented in numpy --
+// anything Python computed instead would be a different field wearing the same name. Both fields
+// are exposed so a script can compare them.
 //
 // The batch entry points evaluate in C++ with the GIL released, because a grid is 10^5 samples
 // and crossing the language boundary per sample costs more than the potential does.
@@ -77,13 +77,13 @@ make_query_bvh(const Eigen::MatrixXd& V, const Eigen::MatrixXi& E, const std::ve
 PYBIND11_MODULE(wmtk_offset_field, m)
 {
     m.doc() = "The 2D offset potentials, as the topological_offset component computes them.\n"
-              "Phi and its gradient for both offset_field settings; the level set Phi = c is the\n"
+              "Phi and its gradient for both fields; the level set Phi = c is the\n"
               "offset boundary and E = (Phi - c)^2 is what the optimization minimises.";
 
     py::class_<SmoothOffsetPotential2D, std::shared_ptr<SmoothOffsetPotential2D>>(
         m,
         "SmoothOffsetPotential2D",
-        "offset_field: \"smooth\" -- the ipc-toolkit Extremum-Sum Potential (ESP).")
+        "The smooth field -- the ipc-toolkit Extremum-Sum Potential (ESP); no run builds it.")
         .def(
             py::init([](const Eigen::MatrixXd& V,
                         const Eigen::MatrixXi& E,
@@ -125,7 +125,7 @@ PYBIND11_MODULE(wmtk_offset_field, m)
     py::class_<EuclideanOffsetPotential2D, std::shared_ptr<EuclideanOffsetPotential2D>>(
         m,
         "EuclideanOffsetPotential2D",
-        "offset_field: \"euclidean\" -- exact distance to the input complex.")
+        "The euclidean field -- exact distance to the input complex, the one a run builds.")
         .def(
             py::init([](const Eigen::MatrixXd& V,
                         const Eigen::MatrixXi& E,

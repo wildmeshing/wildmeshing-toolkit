@@ -91,7 +91,7 @@ Built from the history an application recorded; see the [tracking tutorial](tuto
 ## Regions
 
 `wm.Expression(expr, known_names)`
-:   A parsed tag expression (names, `&`, `|`, `!`, parentheses, `_`; see
+:   A parsed tag expression (names, `&`, `|`, `!`, parentheses, `ambient` for the background; see
     [Concepts: regions](concepts/regions.md)). `eval(tags)` evaluates it on a set of tag names;
     `has_unknown_names()` is true when it names a tag outside `known_names`.
 

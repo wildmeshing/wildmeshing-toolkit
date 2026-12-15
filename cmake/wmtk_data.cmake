@@ -122,12 +122,40 @@ ExternalProject_Add(
     # At b03a392 (2026-11-06, data2 #15) tetwild_features and triwild_free_points list their
     # curve and point files in `input`: the toolkit reads every input from one list, and refuses
     # input_edges and input_points as unknown keys.
+    # At 7df4924 (2026-11-06, data2 main, on b03a392) the tight_seal_geom configs keep the join
+    # region off the mesh boundary, which the operation now refuses: explicit_2d moves to the new
+    # model tight_seal_geom_bars_2d.msh, explicit_3d to d 0.35, detected_3d to d 0.6.
     # At 546e1f0 (2026-11-10, data2 #16, on b03a392) the 16 offset configs pass `offsets`, a list
     # of {selection, output_tags, target_distance, target_distance_rel}: the toolkit no longer
-    # reads offset_selection and target_distance_rel. data2 main's 7df4924 (the tight_seal_geom
-    # configs) is not in it; it belongs with its own toolkit change.
+    # reads offset_selection and target_distance_rel.
+    # 86e0f2a (2026-11-10, data2 main) merges #16 and holds both.
+    # At 571a0a3 (2026-11-13, data2 main, on 249bca7: the tight_seal_geom configs' input
+    # selection, fill selections and fill tags) manifold_extraction_models.json's comment no
+    # longer calls the [manifold] group hidden; no config changes.
+    # At 4474c89 (2026-11-15, data2 main, on 571a0a3) tight_seal_geom's explicit_3d seals the
+    # overlapping spheres, double_sphere.msh, with each sphere's part outside the other as a
+    # color (tag_0 & !tag_1, tag_1 & !tag_0) and the new tags newtag1 and newtag2 as fill tags.
+    # At c1d5b6b (data2 main) simwild_80_tags_3d: 80 tagged cubes, past the old 64-bit input set.
+    # At 662e200 (2026-11-19, data2 main, on 141f13d: the nine 2D cases back in the hidden
+    # topological_offset_models group) tight_seal_geom's detected_2d and detected_3d run on the
+    # explicit tests' models, tight_seal_geom_bars_2d.msh and double_sphere.msh: lego_separated
+    # and tight_seal_geom_bars_3d make vertices the rounding check refuses until positions can
+    # be kept rational. tight_seal_geom_bars_3d.msh is removed.
+    # At 2a569d1 (2026-12-01, branch uday/explicit-ambient off 662e200) five configs name the
+    # background: simwild_double_sphere_3d's quality field and the two detected tight_seal_geom
+    # cases' input selection spell it "ambient", as the expression parser now requires ("_" is
+    # refused), and the two manifold_extraction cases pass fill_tags ["ambient"], which an empty
+    # list used to mean and which is now refused.
+    # At 5affab5 (2026-12-02, data2 main, on 8c141c5: #18's merge of 2a569d1) the four
+    # tight_seal_geom configs drop tight_seal_geom_input_selection: simwild closes the union of
+    # the fill selections and refuses the option. detected_3d closed "!ambient", from which the
+    # union of its colors leaves out the tag_0 & tag_1 overlap.
+    # At fd06fbb (2026-12-09, data2 main, on 5affab5) simwild_tight_seal_2d seals one tag set of
+    # three, [tag_0, tag_1, tag_2], instead of two pairs in turn: tight_seal_topo now takes sets of
+    # two or more and refuses a set whose regions overlap, which each pair's fill made for the
+    # other.
     #
-    GIT_TAG 546e1f07d3ca77f9c277126aa10ef2d9e40b0c95
+    GIT_TAG fd06fbbce6d5b74b70bcac2497d9f59d3c257c64
 
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""

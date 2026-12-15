@@ -106,14 +106,14 @@ for change in [{"length_rel": 0.1}, {}, {"length_rel": 0.025}, {"eps_rel": 0.002
 
 # --8<-- [start:sizing]
 # A coarser background, then a finer overlap.
-for sizing in [[{"tags": "_", "length_rel": 0.1}], [{"tags": "a & b", "length_rel": 0.025}]]:
+for sizing in [[{"tags": "ambient", "length_rel": 0.1}], [{"tags": "a & b", "length_rel": 0.025}]]:
     outputs, report = mesh_spheres(sizing_field=sizing)
     print(sizing, report["#t"], "tets:", regions(outputs["mesh"]))
 # --8<-- [end:sizing]
 
 # --8<-- [start:quality]
-# A stricter target inside the curves (every region: !_) than in the background.
-for quality in [[], [{"tags": "!_", "quality": 4}]]:
+# A stricter target inside the curves (every region: !ambient) than in the background.
+for quality in [[], [{"tags": "!ambient", "quality": 4}]]:
     outputs, report = mesh_shapes(quality_field=quality)
     triangles = outputs["mesh"]["cells"]["triangle"]["attributes"]
     energy = triangles["quality"]["values"][:, 0]

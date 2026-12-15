@@ -32,6 +32,9 @@ public:
     void apply_all(const History<N>& h);
 
     const std::vector<Eigen::Vector3d>& vertices() const { return m_vertices; }
+    /// The low part of each position (History::vertices_lo): the position is vertices()[v] +
+    /// vertices_lo()[v] in double-double. Zero where the history recorded none.
+    const std::vector<Eigen::Vector3d>& vertices_lo() const { return m_vertices_lo; }
     const std::vector<uint8_t>& vertex_alive() const { return m_vertex_alive; }
     const std::vector<Face>& faces() const { return m_faces; }
     const std::vector<uint8_t>& face_alive() const { return m_face_alive; }
@@ -61,6 +64,7 @@ private:
     void retire_bare(const std::vector<uint64_t>& vs);
 
     std::vector<Eigen::Vector3d> m_vertices;
+    std::vector<Eigen::Vector3d> m_vertices_lo;
     std::vector<uint8_t> m_vertex_alive;
     std::vector<Face> m_faces;
     std::vector<uint8_t> m_face_alive;

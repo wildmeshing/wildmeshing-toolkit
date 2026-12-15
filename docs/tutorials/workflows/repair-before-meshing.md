@@ -61,7 +61,9 @@ The input on the left, the result on the right: drag to rotate, scroll to zoom; 
     python -m wildmeshing.gui workflow_repair.json
     ```
 
-    The window runs the stages and shows each one's result; without a window,
+    The window runs the stages and shows each one's result. Without a window,
+    `python -m wildmeshing.gui workflow_repair.json --headless` runs them once, start to finish,
+    each stage from the cache when the window already ran it; in Python,
     `Pipeline.load("workflow_repair.json").run()` from `wildmeshing.pipeline`.
 
 === "C++"
@@ -94,7 +96,7 @@ Remeshing alone, the last row, gives better cells and the same 28 non-manifold e
 
 ## Choices
 
-- **Separate or join.** `fill_tags` `[]` separates the regions at the contact; a tag of the
+- **Separate or join.** `fill_tags` `["ambient"]` separates the regions at the contact; a tag of the
   selection, such as `["tag_0"]`, joins them with a tube of that tag, and the removed overlap
   becomes a closed cavity. See [what fills the cut](../manifold_extraction.md#what-fills-the-cut-fill_tags).
 - **The width of the cut** is at most one ring of cells around the contact, whatever `radius_rel`
