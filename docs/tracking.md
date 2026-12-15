@@ -1048,12 +1048,17 @@ the one it ends at.
     exactly that stage 1 or 2 gives more terms is checked again (`stage0_rechecked`). The
     polygons' estimates of how much the maps amplify (`lip_bound`, from the patches'
     conditioning in doubles: not a bound) only order the exact checks. Most output vertices
-    lie on the boundary of the pieces they were cut at, where the double-double bounds cannot
-    pick a piece, so most go to the exact check, the bulk of the cost: on a 9-plane
-    arrangement (288 triangles) through the Python tests' tetwild run of a sphere, 29,121 of
-    32,613, the mapping 34 s on one thread instead of 10.5 s before (14.5 s on eight,
-    `num_threads`); with `length_rel` 0.02, 71,373 of 78,774, 89 s instead of 31 s (41 s on
-    eight).
+    lie on the boundary of the pieces they were cut at, where the bounds cannot pick a piece:
+    the pass goes by every piece its bounds cannot rule out -- the cones from a patch's centre,
+    the cap's pieces, a decomposition's corners, the tets the point may be in -- to the union
+    of their images (the maps are continuous there, so the images agree). And it starts each
+    step from the point's bounds as a box, carried to first order in the box's coordinates
+    (`bounded::Bounded::g`), so the bounds grow by about the map's stretch, not by each
+    formula's conditioning (hundreds to thousands of times a step). On a 9-plane arrangement
+    (288 triangles) through the Python tests' tetwild run of a sphere it decides all 33,265
+    vertices, the mapping 12 s on one thread, where deciding only points strictly inside one
+    piece sent 29,601 to the exact check (36 s). `VolumeMapOptions::check_fast_bounds` (for
+    tests) checks exactly what the pass decides (`stage0_fast_wrong`).
     **Input sheets must be conforming**: where two sheets cross, they must share the vertices
     and edges along the crossing (an arrangement, cut along its crossings). Sheets that cross
     without sharing vertices go through the map still crossing, each mapped exactly, and
@@ -1073,7 +1078,8 @@ the one it ends at.
     checked exactly and checked again (`stage0_checked`, `stage0_exact`, `stage0_rechecked`),
     `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, and give-up/fallback counters
     (`stage0_unresolved`, `emission_stage1_unresolved`, `emission_stage2_unresolved`,
-    `weld_dropped_triangles`, `triangulate_degenerate`, `triangulate_fan_fallback`). Any nonzero
+    `weld_dropped_triangles`, `triangulate_degenerate`, `triangulate_fan_fallback`; in C++,
+    with `check_fast_bounds`, `stage0_fast_wrong`). Any nonzero
     warning counter (these, `ops_failed`, `skipped_flat_ops` and `inconsistent_vertices`) logs a
     warning, and throws when `strict=true`. Cost: the output's complexity is the
     image's -- a plane is bent once per affine piece of each operation it crosses that moves

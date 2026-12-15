@@ -6188,11 +6188,15 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
     // diagonal of where its exact point maps. An interval double-double pass over all of them
     // decides most, soundly on its own: its bounds hold the images of the whole box from the
     // exact point out to the residual, so a later term, which only brings the emitted point
-    // closer to the exact one, keeps the vertex certified. Those its bounds cannot decide (a
-    // point on a tet's face, near a sliver, past an ill-conditioned operation) are checked by
-    // mapping both points back (at 4, then 9, doubles a step) and comparing exactly, and given a
-    // term more until they pass (at most 8); one whose map gives no image to compare is
-    // unresolved. A vertex checked so is checked again where stage 1 or 2 gives it more terms.
+    // closer to the exact one, keeps the vertex certified. A vertex on a boundary between the
+    // pieces of a map (as map_pieces cuts them: most are) goes by every piece its bounds cannot
+    // rule out, to the union of their images, and each step starts from the point's bounds as a
+    // box, carried to first order in its coordinates, so the bounds grow by about the map's
+    // stretch. Those its bounds cannot decide (near a sliver, past an ill-conditioned operation,
+    // on a face between regions) are checked by mapping both points back (at 4, then 9, doubles
+    // a step) and comparing exactly, and given a term more until they pass (at most 8); one
+    // whose map gives no image to compare is unresolved. A vertex checked so is checked again
+    // where stage 1 or 2 gives it more terms.
     // The polygons' amplification estimates (`lip_bound`, from the patches' conditioning in
     // doubles: not a bound) only order the exact checks, the likely-hard vertices first.
     const size_t nv_c = out.vertices.size();
