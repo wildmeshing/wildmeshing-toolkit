@@ -257,6 +257,34 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_SPACING");
         return e != nullptr && std::string(e) == "1";
     }();
+    // EXPERIMENTAL 12-14 (env WMTK_GROW_FDIST=1, with WMTK_GROW_REMESH and WMTK_GROW_SPACING;
+    // Uday 12-14): "smaller than l_k" read as the distance to the forbidden set, and a restoring
+    // rule, the F-distance cut (in the take), in place of the gap cut and the derived pass
+    // (WMTK_GROW_GAP_CUT is not read). F_s, for the take at s: the union, as closed point sets, of
+    // the vertices, edges and triangles forbidden for that take (forb_v, forb_e, forb_f); an
+    // F-point is a vertex lying in F_s. An allowed triangle T with a forbidden face is small iff
+    // every point p of T with f_k(p) <= delta_k lies within l_k of F_s (fd_small()); it breaks
+    // (C) iff it is not small. Why: with the inside disk a thin triangle with one forbidden vertex
+    // counts as small however long it is (MEASURED in dd_c_in: 35.6 l_k long, inside disk 0.6
+    // l_k), and hides allowed triangles behind it that no take sees (inside disk up to 16 l_k).
+    // F_s is the whole forbidden set, not T's own faces: with T's own faces the strip along a
+    // forbidden edge splits into pieces that touch one end only, each long, and the approach
+    // goes on forever. The argument (argued, not checked; and not for a band without self
+    // contact, where the self clause makes F_s depend on s):
+    //  - one pass makes (C) exact at s: after it every piece of each triangle it cuts is small or
+    //    has no forbidden face (the take says why), and later splits keep both;
+    //  - completeness, global: a path from I that stays farther than l_k from F and leaves O
+    //    enters a triangle in no band with a vertex s in O; if that triangle has a forbidden face,
+    //    (C) at s puts it within l_k of F, a contradiction; otherwise the take at s claims or cuts
+    //    it;
+    //  - termination: every other insertion is packed by the spacing rules; N, the triangles not
+    //    forbidden, with a forbidden face and not small (tag permissions), drops by at least one
+    //    at each pass, and a pass makes none; N rises only at the packed splits (finitely many),
+    //    since no collapse, swap or move may make such a triangle (R3, m_t_ops_grow_check).
+    const bool fdist = [] {
+        const char* e = std::getenv("WMTK_GROW_FDIST");
+        return e != nullptr && std::string(e) == "1";
+    }();
     const bool sep_on = sep_log || spacing;
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
@@ -266,13 +294,20 @@ void TopoOffsetTriMesh::t_ops_grow()
     std::array<size_t, 3> sp_since{}, sp_at_check{};
     size_t sep_n0 = size_t(-1);
     std::vector<signed char> sep_kind; // per id - sep_n0: its step; -1 retired, -2 unseen
-    constexpr int sep_nk = 6;
+    constexpr int sep_nk = 7;
     const std::array<const char*, sep_nk> sep_name{
-        {"metric cut", "centroid", "edge midpoint", "gap cut", "R3a split", "quality split"}};
-    // A take vertex: kinds 0-3.
+        {"metric cut",
+         "centroid",
+         "edge midpoint",
+         "gap cut",
+         "R3a split",
+         "quality split",
+         "F-distance cut"}};
+    // A take vertex: kinds 0-3 and 6 (WMTK_GROW_FDIST's cuts).
     const auto sp_is_take = [&](const size_t v) {
         if (sep_n0 == size_t(-1) || v < sep_n0 || v - sep_n0 >= sep_kind.size()) return false;
-        return sep_kind[v - sep_n0] >= 0 && sep_kind[v - sep_n0] <= 3;
+        return (sep_kind[v - sep_n0] >= 0 && sep_kind[v - sep_n0] <= 3) ||
+               sep_kind[v - sep_n0] == 6;
     };
     // p at least h from every alive take vertex but skip.
     const auto sp_take_far = [&](const Vector2d& p, const size_t skip) {
@@ -321,7 +356,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         const double d = sep_log ? sep_nearest(v, v) : 0.;
         sep_kind[v - sep_n0] = static_cast<signed char>(kind);
         ++sp_since[0];
-        if (kind <= 3) sp_take.push_back(v);
+        if (kind <= 3 || kind == 6) sp_take.push_back(v);
         if (!sep_log) return;
         sep_add(sep_round[size_t(kind)], d);
         sep_add(sep_total[size_t(kind)], d);
@@ -678,7 +713,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                 t3[2]);
         }
         // WMTK_GROW_SPACING: never closer than h (proven at the switch; counted, not refused).
-        if (spacing && !sp_take_far(P(m), m)) ++sp.centroid_close;
+        // WMTK_GROW_FDIST's centroids are exempt (its triangles need no inside disk >= l_k).
+        if (spacing && !fdist && !sp_take_far(P(m), m)) ++sp.centroid_close;
         sep_note(m, 1);
         if (bf < 0) return;
         set_vband(m, bf);
@@ -687,8 +723,12 @@ void TopoOffsetTriMesh::t_ops_grow()
             fband[fkey(fid_of(t3[j], t3[(j + 1) % 3], m))] = bf;
         }
     };
-    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
-    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
+    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below). kind:
+    // the new vertex's kind for sep_note() if >= 0 (WMTK_GROW_FDIST's cuts, 6).
+    const auto split_mid = [&](const size_t a,
+                               const size_t b,
+                               const Rational* from_a = nullptr,
+                               const int kind = -1) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
         for (const size_t f : get_incident_fids_for_edge(a, b)) {
@@ -712,7 +752,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
-        sep_note(m, from_a != nullptr ? 3 : 2);
+        sep_note(m, kind >= 0 ? kind : from_a != nullptr ? 3 : 2);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1463,6 +1503,184 @@ void TopoOffsetTriMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     }();
     size_t gap_tris = 0, gap_at_s = 0;
+    // WMTK_GROW_FDIST (see the switch), a round's counts, logged, then reset: the triangles the
+    // passes cut, from St(s) (breaking()) and added by the closure; centroid stars, edge cuts,
+    // spoke cuts; after a pass, triangles not forbidden, with a forbidden face and not small,
+    // among the pieces (at a vertex the pass made) and St(s) (must be 0 but for those with a face
+    // forbidden by the self clause alone, counted apart: not covered), and among the other
+    // triangles at the vertices of the cut triangles (log only: the pass did not change them);
+    // fd_small() calls, and of them those that found the triangle not small for a region at the
+    // resolution limit (d below); R3's operations refused for making a triangle not small with a
+    // forbidden face (collapses, swaps, moves).
+    struct FdistStats
+    {
+        size_t b_st = 0, b_closure = 0, stars = 0, edge_cuts = 0, spoke_cuts = 0, left = 0,
+               left_self = 0, left_other = 0, certs = 0, res_limited = 0, ref_collapse = 0,
+               ref_swap = 0, ref_move = 0;
+    };
+    FdistStats fd;
+    int fd_phase = 0; // R3's running operation for its test: 1 collapses, 2 swaps, 3 moves, 0 none
+    const auto fd_seg = [](const Vector2d& q, const Vector2d& a, const Vector2d& b) {
+        const Vector2d ab = b - a;
+        const double n2 = ab.squaredNorm();
+        const double t = n2 > 0. ? std::clamp((q - a).dot(ab) / n2, 0., 1.) : 0.;
+        return (q - (a + t * ab)).norm();
+    };
+    // A forbidden simplex as a closed point set: n = 1 a point, 2 a segment, 3 a triangle (0
+    // inside, else the distance to its edges).
+    struct FdCand
+    {
+        int n;
+        std::array<Vector2d, 3> x;
+    };
+    const auto fd_dist = [&](const FdCand& c, const Vector2d& q) {
+        if (c.n == 1) return (q - c.x[0]).norm();
+        if (c.n == 2) return fd_seg(q, c.x[0], c.x[1]);
+        const auto cr = [](const Vector2d& u, const Vector2d& w) {
+            return u.x() * w.y() - u.y() * w.x();
+        };
+        const double o0 = cr(c.x[1] - c.x[0], q - c.x[0]), o1 = cr(c.x[2] - c.x[1], q - c.x[1]),
+                     o2 = cr(c.x[0] - c.x[2], q - c.x[2]);
+        const bool neg = o0 < 0. || o1 < 0. || o2 < 0., pos = o0 > 0. || o1 > 0. || o2 > 0.;
+        if (cr(c.x[1] - c.x[0], c.x[2] - c.x[0]) != 0. && !(neg && pos)) return 0.;
+        return std::min(
+            {fd_seg(q, c.x[0], c.x[1]), fd_seg(q, c.x[1], c.x[2]), fd_seg(q, c.x[2], c.x[0])});
+    };
+    // WMTK_GROW_FDIST: whether triangle fid of band k is small for the forbidden set given by fv,
+    // fe, ff (a vertex, an edge, a triangle by face id; the take's, relative to s, or in R3 the tag
+    // permissions): every point p of it with f_k(p) <= delta_k within l_k of the set. A guard in
+    // doubles, as the inside disk is. The candidates: the forbidden simplices of the triangles a
+    // walk through shared vertices meets from fid, entering a triangle only if its bounding box
+    // lies within l_k of fid's (a forbidden simplex within l_k of fid is a face of a triangle that
+    // crosses the shortest segment between them, and those triangles are such a walk). Then a
+    // certificate on a region R, fid first, f_k exact at its corners (dist_k):
+    //  a. a corner q with f_k(q) - (q's farthest corner) > delta_k: f_k > delta_k on all of R
+    //     (f_k is 1-Lipschitz), small;
+    //  b. all three corners within l_k of one candidate: so is all of R (the distance to a convex
+    //     set is convex), small;
+    //  c. a corner q with f_k(q) <= delta_k farther than l_k from every candidate: not small;
+    //  d. R's diameter below l_k / 64: not small (not certified), counted;
+    //  e. else R split at its edge midpoints into 4, small iff all 4 are.
+    // Why d says not small (Uday 12-14): small there was accepted without proof (54 of 236,837
+    // certificates in fdist64), so the bound l_k did not hold. Not small costs only cuts: a
+    // triangle not small with a forbidden face has an edge longer than l_k at an F-point (else
+    // all of it lies within l_k of that point, b), so a pass cuts it, and every piece of a pass
+    // that keeps a forbidden face has its three corners within l_k of one forbidden simplex (the
+    // take says why), which b certifies at once. The floor bounds the work, not the guarantee.
+    const auto fd_small =
+        [&](const size_t fid, const int k, const auto& fv, const auto& fe, const auto& ff) {
+            const double reach = l_term * (1. + 1e-6);
+            const auto box = [&](const std::array<Vector2d, 3>& x) {
+                return std::array<Vector2d, 2>{
+                    {x[0].cwiseMin(x[1]).cwiseMin(x[2]), x[0].cwiseMax(x[1]).cwiseMax(x[2])}};
+            };
+            const auto corners = [&](const size_t f) {
+                const auto vs = oriented_tri_vids(f);
+                return std::array<Vector2d, 3>{{P(vs[0]), P(vs[1]), P(vs[2])}};
+            };
+            const std::array<Vector2d, 3> X = corners(fid);
+            const std::array<Vector2d, 2> bx_t = box(X);
+            const auto near = [&](const std::array<Vector2d, 2>& b) {
+                const Vector2d gap =
+                    (bx_t[0] - b[1]).cwiseMax(b[0] - bx_t[1]).cwiseMax(Vector2d::Zero());
+                return gap.norm() <= reach;
+            };
+            std::set<size_t> seen{fid};
+            std::vector<size_t> todo{fid}, met;
+            while (!todo.empty()) {
+                const size_t g = todo.back();
+                todo.pop_back();
+                met.push_back(g);
+                for (const size_t w : oriented_tri_vids(g)) {
+                    for (const size_t h : get_one_ring_fids_for_vertex(w)) {
+                        if (seen.insert(h).second && near(box(corners(h)))) todo.push_back(h);
+                    }
+                }
+            }
+            std::set<size_t> mv;
+            std::set<std::array<size_t, 2>> me;
+            std::vector<FdCand> cand;
+            for (const size_t g : met) {
+                const auto gs = oriented_tri_vids(g);
+                for (int j = 0; j < 3; ++j) {
+                    mv.insert(gs[size_t(j)]);
+                    me.insert(ekey(gs[size_t(j)], gs[size_t((j + 1) % 3)]));
+                }
+                if (ff(g)) cand.push_back({3, corners(g)});
+            }
+            for (const size_t v : mv) {
+                if (fv(v)) cand.push_back({1, {{P(v), P(v), P(v)}}});
+            }
+            for (const auto& [a, b] : me) {
+                if (fe(a, b)) cand.push_back({2, {{P(a), P(b), P(b)}}});
+            }
+            cand.erase(
+                std::remove_if(
+                    cand.begin(),
+                    cand.end(),
+                    [&](const FdCand& c) { return !near(box(c.x)); }),
+                cand.end());
+            const double dk = deltas[size_t(k)];
+            struct Corner
+            {
+                Vector2d p;
+                double f;
+                std::vector<char> near; // per candidate: within l_k
+                bool none_near;
+            };
+            const auto corner = [&](const Vector2d& p) {
+                Corner c{p, dist_k(k, p), std::vector<char>(cand.size(), 0), true};
+                for (size_t i = 0; i < cand.size(); ++i) {
+                    c.near[i] = fd_dist(cand[i], p) <= l_term ? 1 : 0;
+                    c.none_near = c.none_near && !c.near[i];
+                }
+                return c;
+            };
+            bool limited = false;
+            std::function<bool(const Corner&, const Corner&, const Corner&)> rec =
+                [&](const Corner& a, const Corner& b, const Corner& c) {
+                    const std::array<const Corner*, 3> R{{&a, &b, &c}};
+                    double diam = 0.;
+                    for (const Corner* q : R) {
+                        double r = 0.;
+                        for (const Corner* u : R) r = std::max(r, (q->p - u->p).norm());
+                        if (q->f - r > dk) return true;
+                        diam = std::max(diam, r);
+                    }
+                    for (size_t i = 0; i < cand.size(); ++i) {
+                        if (a.near[i] && b.near[i] && c.near[i]) return true;
+                    }
+                    for (const Corner* q : R) {
+                        if (q->f <= dk && q->none_near) return false;
+                    }
+                    if (diam < l_term / 64.) {
+                        limited = true;
+                        return false;
+                    }
+                    const Corner ab = corner(0.5 * (a.p + b.p)), bc = corner(0.5 * (b.p + c.p)),
+                                 ca = corner(0.5 * (c.p + a.p));
+                    return rec(a, ab, ca) && rec(ab, b, bc) && rec(ca, bc, c) && rec(ab, bc, ca);
+                };
+            ++fd.certs;
+            const bool is_small = rec(corner(X[0]), corner(X[1]), corner(X[2]));
+            if (limited) ++fd.res_limited;
+            return is_small;
+        };
+    // WMTK_GROW_FDIST in R3 and for N: the tag permissions of band 0 (R3 takes one entry); there
+    // is no take vertex, so no self clause. Whether triangle fid is allowed, has a forbidden face
+    // and is not small.
+    const auto fd_tag_v = [&](const size_t v) { return !allowed_vertex_k(0, v); };
+    const auto fd_tag_e = [&](const size_t a, const size_t b) { return !allowed_edge_k(0, a, b); };
+    const auto fd_tag_f = [&](const size_t f) { return !allowed_face_k(0, f); };
+    const auto fd_tag_breaks = [&](const size_t fid) {
+        if (fd_tag_f(fid)) return false;
+        const auto vs = oriented_tri_vids(fid);
+        bool face = false;
+        for (int j = 0; j < 3; ++j)
+            face =
+                face || fd_tag_v(vs[size_t(j)]) || fd_tag_e(vs[size_t(j)], vs[size_t((j + 1) % 3)]);
+        return face && !fd_small(fid, 0, fd_tag_v, fd_tag_e, fd_tag_f);
+    };
     // The take at front vertex s of band k. It reads and changes only Cl St(s). mode: TAKE_ALL as
     // the rounds without WMTK_GROW_CLAIM_FIRST run it; TAKE_NO_SPLIT (claim-first, takes without
     // restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens and it
@@ -1512,6 +1730,25 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
         const auto forb_f = [&](const size_t f) {
             return !allowed_face_k(k, f) || (!self && inO_f(f) && !has_s(f));
+        };
+        // WMTK_GROW_FDIST (see the switch): forb_v read anywhere (beyond Cl St(s), where (s, v) is
+        // no edge, v is not in Cl St_O(s)); whether triangle f has a forbidden face, s not read
+        // (as in breaking()); whether f is small for this take.
+        const auto fd_forb_v = [&](const size_t v) {
+            if (!allowed_vertex_k(k, v)) return true;
+            if (self || v == s || !inO_v(v)) return false;
+            return !(try_tuple_from_edge({{s, v}}).has_value() && inO_e(s, v));
+        };
+        const auto fd_forb_face = [&](const size_t f) {
+            const auto vs = oriented_tri_vids(f);
+            for (int j = 0; j < 3; ++j) {
+                const size_t a = vs[size_t(j)], b = vs[size_t((j + 1) % 3)];
+                if ((a != s && fd_forb_v(a)) || forb_e(a, b)) return true;
+            }
+            return false;
+        };
+        const auto fd_small_s = [&](const size_t f) {
+            return fd_small(f, k, fd_forb_v, forb_e, forb_f);
         };
         // D(s): the largest subcomplex of allowed simplices (D'(s), with s counted as forbidden,
         // below).
@@ -1709,7 +1946,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
                 const double d =
                     perim > 0 ? 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim : 0.0;
-                if (!forb_face || d < l) continue;
+                // WMTK_GROW_FDIST (Uday 12-14, see the switch): small = every point with f_k <=
+                // delta_k within l_k of F_s; d stays the logged size.
+                if (!forb_face || (fdist ? fd_small_s(f) : d < l)) continue;
                 br.tris.push_back({{vs[0], vs[1], vs[2]}});
                 br.diam = std::max(br.diam, d);
             }
@@ -1763,7 +2002,157 @@ void TopoOffsetTriMesh::t_ops_grow()
                         tf_other += other;
                     }
                 }
-                if (gap_cut) {
+                if (fdist) {
+                    // The F-distance cut (WMTK_GROW_FDIST, Uday 12-14; see the switch). B = the
+                    // triangles of St(s) breaking (C). The cut edges of a triangle of B: its edges
+                    // not forbidden, longer than l_k, with an F-point end. The closure: the other
+                    // triangle at a cut edge joins B if it is allowed, has a forbidden face and is
+                    // not small (relative to s, also off St(s)), and its cut edges count, until
+                    // none joins. Then, in this order: each triangle of B with two or more
+                    // F-points is split at its centroid g (its spokes: (g, a), a an F-point of
+                    // it); each cut edge is cut at l_k / 2 from each F-point end (|ab| > l_k keeps
+                    // two cuts apart; the second lies on the sub-edge the first left); each spoke
+                    // longer than l_k is cut at l_k / 2 from a. Why the order: a split joins the
+                    // new point to the opposite vertex of each triangle at the edge; in a triangle
+                    // with two F-points that vertex can be an F-point, which leaves a long edge at
+                    // it whose pieces break (C) again; split at the centroid first, the opposite
+                    // vertex is g. After the pass every piece of a triangle of B is small or has
+                    // no forbidden face: a piece at an F-point lies within l_k / 2 of it, a piece
+                    // along a forbidden edge within l_k / 2 of that edge, the piece in the middle
+                    // has only allowed faces; a triangle beyond a cut edge is small, has no
+                    // forbidden face, is forbidden or is in B, and its pieces keep that. So (C)
+                    // holds at s after one pass, and splits keep it. The cut points and centroids
+                    // are take vertices (sp_take: R3b never removes them, later take insertions
+                    // keep h from them), but no spacing test refuses them, and there is no
+                    // centroid fallback. Checked after the pass (fd.left: must be 0 but for the
+                    // pieces with a face forbidden by the self clause alone, below).
+                    const size_t v0 = vert_capacity();
+                    std::map<size_t, bool> fpt; // F-points, read on the mesh before the pass
+                    const auto fpoint = [&](const size_t v) {
+                        const auto it = fpt.find(v);
+                        if (it != fpt.end()) return it->second;
+                        bool r = fd_forb_v(v);
+                        for (const size_t u : link(v)) r = r || forb_e(v, u);
+                        for (const size_t f : get_one_ring_fids_for_vertex(v)) r = r || forb_f(f);
+                        fpt[v] = r;
+                        return r;
+                    };
+                    const auto key3 = [](std::array<size_t, 3> t) {
+                        std::sort(t.begin(), t.end());
+                        return t;
+                    };
+                    std::vector<std::array<size_t, 3>> B = br.tris;
+                    std::set<std::array<size_t, 3>> in_B;
+                    for (const auto& t3 : B) in_B.insert(key3(t3));
+                    std::set<std::array<size_t, 2>> cut_es;
+                    for (size_t i = 0; i < B.size(); ++i) {
+                        const std::array<size_t, 3> t3 = B[i];
+                        for (int j = 0; j < 3; ++j) {
+                            const size_t a = t3[size_t(j)], b = t3[size_t((j + 1) % 3)];
+                            if (forb_e(a, b) || !(len(a, b) > l) || !(fpoint(a) || fpoint(b)))
+                                continue;
+                            cut_es.insert(ekey(a, b));
+                            for (const size_t g : get_incident_fids_for_edge(a, b)) {
+                                const auto ws = oriented_tri_vids(g);
+                                const std::array<size_t, 3> w3{{ws[0], ws[1], ws[2]}};
+                                if (in_B.count(key3(w3)) || forb_f(g) || !fd_forb_face(g) ||
+                                    fd_small_s(g))
+                                    continue;
+                                in_B.insert(key3(w3));
+                                B.push_back(w3);
+                                ++fd.b_closure;
+                            }
+                        }
+                    }
+                    fd.b_st += br.tris.size();
+                    for (const auto& t3 : B) {
+                        for (const size_t v : t3) fpoint(v);
+                    }
+                    std::vector<std::array<size_t, 2>> spokes; // (g, a)
+                    size_t stars = 0, edge_cuts = 0, spoke_cuts = 0;
+                    for (const auto& t3 : B) {
+                        if (int(fpoint(t3[0])) + int(fpoint(t3[1])) + int(fpoint(t3[2])) < 2)
+                            continue;
+                        const size_t g = vert_capacity();
+                        split_centroid(t3);
+                        ++stars;
+                        for (const size_t a : t3) {
+                            if (fpoint(a)) spokes.push_back({{g, a}});
+                        }
+                    }
+                    for (const auto& [a, b] : cut_es) {
+                        const bool fa = fpoint(a), fb = fpoint(b);
+                        const size_t x = fa ? a : b, y = fa ? b : a, m = vert_capacity();
+                        const Rational t0(0.5 * l / len(x, y));
+                        split_mid(x, y, &t0, 6);
+                        ++edge_cuts;
+                        if (fa && fb) {
+                            const Rational t1(0.5 * l / len(b, m));
+                            split_mid(b, m, &t1, 6);
+                            ++edge_cuts;
+                        }
+                    }
+                    for (const auto& [g, a] : spokes) {
+                        if (!(len(g, a) > l)) continue;
+                        const Rational t(0.5 * l / len(a, g));
+                        split_mid(a, g, &t, 6);
+                        ++spoke_cuts;
+                    }
+                    // The check: the pieces (the triangles at a vertex the pass made) and St(s),
+                    // then the other triangles at the vertices of B.
+                    std::set<size_t> pieces, others;
+                    for (size_t v = v0; v < vert_capacity(); ++v) {
+                        for (const size_t f : get_one_ring_fids_for_vertex(v)) pieces.insert(f);
+                    }
+                    for (const size_t f : get_one_ring_fids_for_vertex(s)) pieces.insert(f);
+                    for (const auto& t3 : B) {
+                        for (const size_t v : t3) {
+                            for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+                                if (!pieces.count(f)) others.insert(f);
+                            }
+                        }
+                    }
+                    const auto still = [&](const size_t f) {
+                        return !forb_f(f) && fd_forb_face(f) && !fd_small_s(f);
+                    };
+                    // A face forbidden by the self clause alone (in O, not in Cl St_O(s)): the
+                    // pass can move a vertex of O out of Cl St_O(s), cutting an edge of O at s
+                    // (its ends are F-points where O borders a forbidden region), so F_s grows
+                    // in the pass; the argument does not cover it (see the switch).
+                    const auto self_only = [&](const size_t f) {
+                        const auto vs = oriented_tri_vids(f);
+                        for (int j = 0; j < 3; ++j) {
+                            const size_t a = vs[size_t(j)], b = vs[size_t((j + 1) % 3)];
+                            if ((a != s && fd_forb_v(a) && allowed_vertex_k(k, a)) ||
+                                (forb_e(a, b) && allowed_edge_k(k, a, b)))
+                                return true;
+                        }
+                        return false;
+                    };
+                    for (const size_t f : pieces) {
+                        if (!still(f)) continue;
+                        ++fd.left;
+                        fd.left_self += self_only(f) ? 1 : 0;
+                    }
+                    for (const size_t f : others) fd.left_other += still(f) ? 1 : 0;
+                    fd.stars += stars;
+                    fd.edge_cuts += edge_cuts;
+                    fd.spoke_cuts += spoke_cuts;
+                    ++st.passes;
+                    st.split_e += edge_cuts + spoke_cuts;
+                    st.split_f += stars;
+                    tf_frame(
+                        "1_restoring",
+                        fmt::format(
+                            "restoring (C), the F-distance cut on {} triangles ({} breaking (C) "
+                            "in St(s)): {} centroid splits, {} edge cuts, {} spoke cuts",
+                            B.size(),
+                            br.tris.size(),
+                            stars,
+                            edge_cuts,
+                            spoke_cuts),
+                        {});
+                } else if (gap_cut) {
                     // The gap cut (WMTK_GROW_GAP_CUT; 3D's, which gives the measurements, and
                     // PRECONDITION_C.md, G1 and G2): each edge (s, w) of the breaking triangles
                     // split once, at distance min(l_k / 2, |s w| / 2) from w. A breaking triangle
@@ -2127,6 +2516,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     if (spacing && !remesh)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
+    if (fdist && !(remesh && spacing))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST needs WMTK_GROW_REMESH=1 and "
+            "WMTK_GROW_SPACING=1 (its termination argument)");
     const bool split_first = remesh && env_on("WMTK_GROW_SPLIT_FIRST");
     // WMTK_GROW_REMESH_LOCAL=1 (Uday 12-13, an option, off by default): from round 2 on, R3a,
     // R3b and R3c act only on the edges with an end in the round's region (r3_region, below);
@@ -2387,6 +2780,18 @@ void TopoOffsetTriMesh::t_ops_grow()
         // 25 s, the scene at delta 1.0 0.65 -> 0.27 s.
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tris) {
             if (r3_fixup) r3_fixup();
+            // WMTK_GROW_FDIST (Uday 12-14, the termination argument at the switch): an R3b
+            // collapse, an R3c swap or an R3d move (fd_phase; not R3a's splits nor the quality
+            // step's, which the spacing rules pack) is refused if a triangle it makes is allowed,
+            // has a forbidden face and is not small, by the tag permissions (fd_tag_breaks()), so
+            // N rises only at splits.
+            if (fdist && fd_phase != 0) {
+                for (const Tuple& t : tris) {
+                    if (!fd_tag_breaks(t.fid(*this))) continue;
+                    ++(fd_phase == 1 ? fd.ref_collapse : fd_phase == 2 ? fd.ref_swap : fd.ref_move);
+                    return false;
+                }
+            }
             for (const Tuple& t : tris) {
                 const auto t3 = oriented_tri_vids(t);
                 for (size_t j = 0; j < 3; ++j) {
@@ -2797,7 +3202,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const auto& [y, x] : ex) m_edge_extra[eid_of(b, y)] = x;
         };
         r3_c_refused = &rs.c_C;
-        const size_t c_C0 = rs.c_C;
+        const size_t c_C0 = rs.c_C, fd0 = fd.ref_collapse;
         const bool t_ops_was = m_t_ops;
         m_t_ops = true;
         m_t_ops_hold.local() = 1;
@@ -2806,7 +3211,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_hold.local() = 0;
         m_t_ops = t_ops_was;
         r3_fixup = nullptr;
-        if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        if (!done && rs.c_C == c_C0 && fd.ref_collapse == fd0) ++rs.c_engine;
         if (done) {
             sep_retire(a); // log only
             ++sp_since[1];
@@ -2978,14 +3383,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             m_edge_extra[eid_of(v3, v4)] = made_e;
         };
         r3_c_refused = &rs.s_C;
-        const size_t s_C0 = rs.s_C;
+        const size_t s_C0 = rs.s_C, fd0 = fd.ref_swap;
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TriWild;
         std::vector<Tuple> made;
         const bool done = swap_edge(t, made);
         m_op_rules = saved_rules;
         r3_fixup = nullptr;
-        if (!done && rs.s_C == s_C0) ++rs.s_engine;
+        if (!done && rs.s_C == s_C0 && fd.ref_swap == fd0) ++rs.s_engine;
         return done;
     };
     // R3c, swaps: one pass over the edges, longest first.
@@ -3417,11 +3822,18 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3_begin();
         const double t0 = elapsed();
         if (!split_first) rs.splits = r3a_split(rs);
+        // fd_phase: which operations WMTK_GROW_FDIST's test in m_t_ops_grow_check reads.
+        fd_phase = 1;
         r3b_collapse(rs);
+        fd_phase = 0;
         if (spacing) r3q_quality();
+        fd_phase = 2;
         r3c_swap(rs);
+        fd_phase = 0;
         rs.t_passes += elapsed() - t0;
+        fd_phase = 3;
         r3d_smooth(rs);
+        fd_phase = 0;
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -3528,6 +3940,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         sp = {};
+        fd = {};
         bool r1_quiet = false;
         double t_r3 = 0;
         if (split_first) {
@@ -3951,6 +4364,40 @@ void TopoOffsetTriMesh::t_ops_grow()
                 sp.d_undone,
                 m_grow_spacing.recorded,
                 sp_take.size());
+        }
+        if (fdist) {
+            // N: over the whole mesh, by the tag permissions (fd_tag_breaks()); the round's
+            // counts read before it.
+            const FdistStats f0 = fd;
+            size_t n_breaking = 0;
+            for (const size_t fid : all_fids()) n_breaking += fd_tag_breaks(fid) ? 1 : 0;
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_FDIST): F-distance passes {}; triangles they cut "
+                "{} (breaking (C) in St(s) {}, added by the closure {}); centroid stars {}, edge "
+                "cuts {}, spoke cuts {}; left after a pass, not small with a forbidden face: "
+                "pieces and St(s) {}, of them with a face forbidden by the self clause alone {} "
+                "(the rest must be 0), other triangles at the cut triangles' vertices {} (log "
+                "only); smallness certificates {}, of them not small for a region at the "
+                "resolution limit (l_k / 64) {}; R3 operations refused for a triangle not small "
+                "with a forbidden face: collapses {}, swaps {}, moves {}; N (triangles allowed, "
+                "with a forbidden face, not small; tag permissions) at the end of the round {}",
+                round,
+                st.passes,
+                f0.b_st + f0.b_closure,
+                f0.b_st,
+                f0.b_closure,
+                f0.stars,
+                f0.edge_cuts,
+                f0.spoke_cuts,
+                f0.left,
+                f0.left_self,
+                f0.left_other,
+                f0.certs,
+                f0.res_limited,
+                f0.ref_collapse,
+                f0.ref_swap,
+                f0.ref_move,
+                n_breaking);
         }
         if (tf_round(round)) {
             logger().info(
