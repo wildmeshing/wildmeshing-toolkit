@@ -294,6 +294,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     const bool sep_on = sep_log || spacing;
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
+    // The take marks dropped once, at the first quiet exit check (see it): ids below
+    // sp_free_below are no take vertices.
+    bool sp_released = false;
+    size_t sp_free_below = 0;
     // Log only, since the last exit check: live insertions (every kind, from the hooks;
     // vert_capacity() also grows on a refused engine split), collapses, claims. At_check: the
     // counts at the check. The exit check does not read them (see it).
@@ -311,7 +315,9 @@ void TopoOffsetTriMesh::t_ops_grow()
          "F-distance cut"}};
     // A take vertex: kinds 0-3 and 6 (WMTK_GROW_FDIST's cuts).
     const auto sp_is_take = [&](const size_t v) {
-        if (sep_n0 == size_t(-1) || v < sep_n0 || v - sep_n0 >= sep_kind.size()) return false;
+        if (sep_n0 == size_t(-1) || v < sep_n0 || v < sp_free_below ||
+            v - sep_n0 >= sep_kind.size())
+            return false;
         return (sep_kind[v - sep_n0] >= 0 && sep_kind[v - sep_n0] <= 3) ||
                sep_kind[v - sep_n0] == 6;
     };
@@ -1737,24 +1743,40 @@ void TopoOffsetTriMesh::t_ops_grow()
         const auto forb_f = [&](const size_t f) {
             return !allowed_face_k(k, f) || (!self && inO_f(f) && !has_s(f));
         };
-        // WMTK_GROW_FDIST (see the switch): forb_v read anywhere (beyond Cl St(s), where (s, v) is
-        // no edge, v is not in Cl St_O(s)); whether triangle f has a forbidden face, s not read
-        // (as in breaking()); whether f is small for this take.
+        // WMTK_GROW_FDIST (see the switch): whether triangle f has a forbidden face, s not read
+        // (as in breaking()); whether f is small for this take. EXPERIMENTAL 12-15 (Uday: "yes
+        // try"): the self clause is read only in Cl St(s), where the take acts (in St(s) the
+        // same as forb_v, forb_e, forb_f); beyond it only the tag part. MEASURED (the 64 cases):
+        // with the self clause read anywhere (runs_12-15/rel64), every vertex of O's front not
+        // joined to s by an edge of O was an F-point, so the bisection's spread refined along
+        // the whole front (dd_c: the strip lies on the front after round 1) and the strip stayed
+        // inside O to the end; with the tag part alone (runs_12-15/tag64), a triangle whose
+        // vertices are in O but whose far edge is in no Cl St_O of its vertices stayed unclaimed
+        // (scene_d0.6_in: an unclaimed point 1.61 l_k from F and O); read in Cl St(s) only
+        // (runs_12-15/st64): 64/64 converged, triangles 181339 -> 151527 (dd_c 8324 -> 3056),
+        // the farthest unclaimed point 0.12 l_k.
         const auto fd_forb_v = [&](const size_t v) {
             if (!allowed_vertex_k(k, v)) return true;
             if (self || v == s || !inO_v(v)) return false;
-            return !(try_tuple_from_edge({{s, v}}).has_value() && inO_e(s, v));
+            return try_tuple_from_edge({{s, v}}).has_value() && !inO_e(s, v);
         };
+        const auto fd_forb_e = [&](const size_t a, const size_t b) {
+            if (!allowed_edge_k(k, a, b)) return true;
+            bool in_cl = a == s || b == s;
+            for (const size_t f : get_incident_fids_for_edge(a, b)) in_cl = in_cl || has_s(f);
+            return in_cl && forb_e(a, b);
+        };
+        const auto fd_forb_f = [&](const size_t f) { return !allowed_face_k(k, f); };
         const auto fd_forb_face = [&](const size_t f) {
             const auto vs = oriented_tri_vids(f);
             for (int j = 0; j < 3; ++j) {
                 const size_t a = vs[size_t(j)], b = vs[size_t((j + 1) % 3)];
-                if ((a != s && fd_forb_v(a)) || forb_e(a, b)) return true;
+                if ((a != s && fd_forb_v(a)) || fd_forb_e(a, b)) return true;
             }
             return false;
         };
         const auto fd_small_s = [&](const size_t f) {
-            return fd_small(f, k, fd_forb_v, forb_e, forb_f);
+            return fd_small(f, k, fd_forb_v, fd_forb_e, fd_forb_f);
         };
         // D(s): the largest subcomplex of allowed simplices (D'(s), with s counted as forbidden,
         // below).
@@ -4183,6 +4205,25 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (remesh) {
                 r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty() &&
                            (!spacing || sp_q_last == 0);
+                // WMTK_GROW_SPACING, EXPERIMENTAL 12-15 (Uday: "why not just remove the mark
+                // later?"): at the first quiet check every take mark is dropped and the round goes
+                // on with R2 and R3, so R3b may collapse the vertices the takes and their cuts
+                // inserted; the loop then ends at its next quiet check. Once only: from here the
+                // loop is the same loop on the mesh as it is, so the argument above holds again.
+                // MEASURED (runs_12-15/leb64, dd_c): with every mark kept to the end, the last R3b
+                // refused 23011 collapses that would remove a take vertex and left 12058 edges
+                // shorter than its collapse length, deep inside O.
+                if (spacing && r1_quiet && !sp_released && !stopped) {
+                    sp_released = true;
+                    sp_free_below = vert_capacity();
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_SPACING): first quiet check, take marks "
+                        "dropped {}; R2 and R3 run",
+                        round,
+                        sp_take.size());
+                    sp_take.clear();
+                    r1_quiet = false;
+                }
                 if (spacing) {
                     sp_at_check = sp_since;
                     sp_since = {};
