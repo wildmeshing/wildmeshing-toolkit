@@ -252,12 +252,191 @@ void TopoOffsetTetMesh::t_ops_grow()
     if (!(l_term > 0.))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
+    // Log only (env WMTK_GROW_SEP_LOG=1), as 2D's (TOpsGrow2d.cpp says what each count reads): an
+    // inserted vertex is one a step adds after the round loop starts, its id >= sep_n0 (no slot
+    // is reused before consolidate_mesh()); per insertion, the distance to the nearest inserted
+    // vertex already there; per R3b collapse, whether it retires an inserted vertex; per R3d pass,
+    // each moved inserted vertex's distance to the nearest other one. Brute force (log only).
+    const bool sep_log = std::getenv("WMTK_GROW_SEP_LOG") != nullptr;
+    // EXPERIMENTAL 12-15 (env WMTK_GROW_SPACING=1, with WMTK_GROW_REMESH): 2D's spacing rules
+    // (TOpsGrow2d.cpp, the switch, which gives the argument and the measurements), one dimension
+    // up. A take vertex (a metric cut, a gap cut, a derived pass's centroid or edge midpoint) is
+    // inserted only >= h from every alive take vertex, R3b never removes one, R3d never moves one
+    // to < h from another; a remesh vertex (R3a, the quality step) only >= h from every point
+    // where a remesh insertion ever happened (m_grow_spacing). Both sets are packed in the
+    // bounded domain, so the loop reaches a quiet exit check, as 2D argues. h = c l_k with c =
+    // min(1/4, tol_k / l_k) (2D: 1/3). Why 1/4: a derived pass's tet centroid must always pass the
+    // test. A tet of inside-ball diameter d (6 V / A, A the sum of its face areas: the size the
+    // take reads) has its centroid at a quarter of each height from the face, 3 V / (4 A_i) =
+    // (d / 8)(A / A_i) from face i; each face's area is below the sum of the other three, so A_i <
+    // A / 2 and the centroid lies > d / 4 >= l_k / 4 from every face, and from every vertex of the
+    // mesh, none of which is inside the tet. (2D: an edge is below half the perimeter, so a
+    // triangle's centroid lies > d / 3 from its boundary.) h <= tol_k keeps "no metric cut within
+    // h of s" leaving s within tol of the level set, as in 2D. Off, the loop is as before.
+    const bool spacing = [] {
+        const char* e = std::getenv("WMTK_GROW_SPACING");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // EXPERIMENTAL 12-15 (env WMTK_GROW_FDIST=1, with WMTK_GROW_REMESH, WMTK_GROW_SPACING and
+    // WMTK_GROW_FDIST_LEB): 2D's "smaller than l_k" read as the distance to the forbidden set
+    // (TOpsGrow2d.cpp, the switch, which gives the argument and the measurements), one dimension
+    // up. F_s, for the take at s: the union, as closed point sets, of the vertices, edges, faces
+    // and tets forbidden for that take; an F-point is a vertex lying in F_s. An allowed tet T with
+    // a forbidden face is small iff every point p of T with f_k(p) <= delta_k lies within l_k of
+    // F_s (fd_small()); it breaks (C) iff it is not small. Restoring (C): 2D's F-distance cut
+    // (centroid, edge and spoke cuts, 3087edd0b2) is not ported; the bisection
+    // (WMTK_GROW_FDIST_LEB, 1960a7510a) superseded it in 2D's target configuration, so in 3D this
+    // switch needs that one and throws without it. Ported: the measure, B with its closure, the log
+    // counts that apply, and the remeshing refusal rule (R3, m_t_ops_grow_check).
+    const bool fdist = [] {
+        const char* e = std::getenv("WMTK_GROW_FDIST");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // EXPERIMENTAL 12-15 (env WMTK_GROW_FDIST_LEB=1, with WMTK_GROW_FDIST): 2D's longest-edge
+    // bisection of the tets breaking (C) (see the take).
+    const bool fd_leb = [] {
+        const char* e = std::getenv("WMTK_GROW_FDIST_LEB");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool sep_on = sep_log || spacing;
+    double sp_h = 0; // h, set with the bands' tolerances (below)
+    std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
+    // The take marks dropped once, at the first quiet exit check (see it): ids below
+    // sp_free_below are no take vertices.
+    bool sp_released = false;
+    size_t sp_free_below = 0;
+    // Log only, since the last exit check: live insertions, collapses, claims. As 2D's.
+    std::array<size_t, 3> sp_since{}, sp_at_check{};
+    size_t sep_n0 = size_t(-1);
+    std::vector<signed char> sep_kind; // per id - sep_n0: its step; -1 retired, -2 unseen
+    // The kinds, as 2D's; "centroid" counts a derived pass's tet and face centroids.
+    constexpr int sep_nk = 7;
+    const std::array<const char*, sep_nk> sep_name{
+        {"metric cut",
+         "centroid",
+         "edge midpoint",
+         "gap cut",
+         "R3a split",
+         "quality split",
+         "F-distance cut"}};
+    // A take vertex: kinds 0-3 and 6 (WMTK_GROW_FDIST's bisections).
+    const auto sp_is_take = [&](const size_t v) {
+        if (sep_n0 == size_t(-1) || v < sep_n0 || v < sp_free_below ||
+            v - sep_n0 >= sep_kind.size())
+            return false;
+        return (sep_kind[v - sep_n0] >= 0 && sep_kind[v - sep_n0] <= 3) ||
+               sep_kind[v - sep_n0] == 6;
+    };
+    // p at least h from every alive take vertex but skip.
+    const auto sp_take_far = [&](const Vector3d& p, const size_t skip) {
+        for (const size_t u : sp_take) {
+            if (u != skip && sp_is_take(u) && (P(u) - p).squaredNorm() < sp_h * sp_h) return false;
+        }
+        return true;
+    };
+    // A round's counts (logged, then reset), as 2D's, with the derived pass's face centroids
+    // skipped as its edge midpoints are (face_refused).
+    struct SpacingStats
+    {
+        size_t cut_refused = 0, mid_refused = 0, face_refused = 0, gap_refused = 0, cut_near_s = 0,
+               centroid_close = 0, fallback = 0, fallback_clean = 0, a_refused = 0,
+               q_bad_before = 0, q_bad_after = 0, q_split = 0, q_refused = 0, q_C = 0, q_engine = 0,
+               d_undone = 0;
+    };
+    SpacingStats sp;
+    size_t sp_q_last = 0; // the last quality step's splits (it runs in R3, after the exit check)
+    struct SepTally
+    {
+        size_t n = 0, lt3 = 0, lt4 = 0, retired = 0;
+        double dmin = std::numeric_limits<double>::infinity();
+    };
+    std::array<SepTally, sep_nk> sep_round, sep_total;
+    SepTally sep_moved_round, sep_moved_total; // n: moved; lt3, lt4, dmin: after the move
+    const auto sep_nearest = [&](const size_t v, const size_t upto) {
+        double d = std::numeric_limits<double>::infinity();
+        for (size_t u = sep_n0; u < upto; ++u) {
+            if (u != v && sep_kind[u - sep_n0] >= 0) d = std::min(d, (P(u) - P(v)).norm());
+        }
+        return d / l_term;
+    };
+    const auto sep_add = [](SepTally& t, const double d) {
+        ++t.n;
+        t.lt3 += d < 1. / 3.;
+        t.lt4 += d < 0.25;
+        t.dmin = std::min(t.dmin, d);
+    };
+    const auto sep_note = [&](const size_t v, const int kind) {
+        if (!sep_on || sep_n0 == size_t(-1) || v < sep_n0) return;
+        if (sep_kind.size() <= v - sep_n0) sep_kind.resize(v - sep_n0 + 1, -2);
+        const double d = sep_log ? sep_nearest(v, v) : 0.;
+        sep_kind[v - sep_n0] = static_cast<signed char>(kind);
+        ++sp_since[0];
+        if (kind <= 3 || kind == 6) sp_take.push_back(v);
+        if (!sep_log) return;
+        sep_add(sep_round[size_t(kind)], d);
+        sep_add(sep_total[size_t(kind)], d);
+    };
+    const auto sep_retire = [&](const size_t v) {
+        if (!sep_on || sep_n0 == size_t(-1) || v < sep_n0 || v - sep_n0 >= sep_kind.size()) return;
+        const int kind = sep_kind[v - sep_n0];
+        if (kind < 0) return;
+        ++sep_round[size_t(kind)].retired;
+        ++sep_total[size_t(kind)].retired;
+        sep_kind[v - sep_n0] = -1;
+    };
+    const auto sep_report = [&](const int r, const bool total) {
+        const auto& T = total ? sep_total : sep_round;
+        const SepTally& M = total ? sep_moved_total : sep_moved_round;
+        std::string s;
+        for (int k = 0; k < sep_nk; ++k) {
+            const SepTally& t = T[size_t(k)];
+            if (t.n == 0 && t.retired == 0) continue;
+            s += fmt::format(
+                "; {}: inserted {}, nearest inserted < l_k/3 {}, < l_k/4 {}, smallest {:.3g} l_k, "
+                "retired by R3b {}",
+                sep_name[size_t(k)],
+                t.n,
+                t.lt3,
+                t.lt4,
+                t.dmin,
+                t.retired);
+        }
+        size_t unseen = 0;
+        for (size_t v = sep_n0; v < vert_capacity(); ++v) {
+            // a refused engine split (R3a) leaves its slot used and the vertex removed
+            if (!tuple_from_vertex(v).is_valid(*this)) continue;
+            unseen += v - sep_n0 >= sep_kind.size() || sep_kind[v - sep_n0] == -2;
+        }
+        logger().info(
+            "\t[grow] WMTK_GROW_SEP_LOG {}: inserted vertices alive {}, unseen {} (must be 0){}; "
+            "R3d moved inserted {}, then nearest inserted < l_k/3 {}, < l_k/4 {}, smallest {:.3g} "
+            "l_k",
+            total ? std::string("all rounds") : fmt::format("round {}", r),
+            std::count_if(sep_kind.begin(), sep_kind.end(), [](signed char c) { return c >= 0; }),
+            unseen,
+            s,
+            M.n,
+            M.lt3,
+            M.lt4,
+            M.dmin);
+        if (!total) {
+            sep_round = {};
+            sep_moved_round = {};
+        }
+    };
     // Per band: delta_k, its tolerance and f_k. As 2D's.
     std::vector<double> deltas(nb), tols(nb);
     std::vector<std::vector<int>> pieces(nb);
     for (size_t k = 0; k < nb; ++k) {
         deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
         tols[k] = sphere_trace_tol(deltas[k]);
+    }
+    if (spacing) {
+        double c = 1. / 4.;
+        for (size_t k = 0; k < nb; ++k) c = std::min(c, tols[k] / l_term);
+        sp_h = c * l_term;
+        m_grow_spacing = {};
+        m_grow_spacing.h = sp_h;
     }
     if (nb > 1) {
         for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
@@ -358,6 +537,13 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (std::find(vs.begin(), vs.end(), f[2]) != vs.end()) ts.push_back(t);
         }
         return ts;
+    };
+    // The tet with sorted vertices t, if the mesh still has it.
+    const auto alive_tet = [&](const T4& t) -> std::optional<size_t> {
+        for (const size_t x : tids_at_edge(t[0], t[1])) {
+            if (sorted_tet(x) == t) return x;
+        }
+        return std::nullopt;
     };
     // The faces at edge (a, b) and at vertex v, sorted.
     const auto faces_at_edge = [&](const size_t a, const size_t b) {
@@ -572,6 +758,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", s, x);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        sep_note(m_t_split.local().new_vertex, 0);
         return m_t_split.local().new_vertex;
     };
 
@@ -615,6 +802,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 t4[2],
                 t4[3]);
         }
+        // WMTK_GROW_SPACING: never closer than h (proven at the switch; counted, not refused).
+        if (spacing && !sp_take_far(P(m), m)) ++sp.centroid_close;
+        sep_note(m, 1);
         if (bt < 0) return;
         set_vband(m, bt);
         for (int i = 0; i < 4; ++i) {
@@ -642,6 +832,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 f3[1],
                 f3[2]);
         }
+        sep_note(m, 1);
         if (bf >= 0) {
             set_vband(m, bf);
             for (int i = 0; i < 3; ++i) {
@@ -658,8 +849,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
     };
-    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
-    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
+    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below). kind:
+    // the new vertex's kind for sep_note() if >= 0 (WMTK_GROW_FDIST's bisections, 6).
+    const auto split_mid = [&](const size_t a,
+                               const size_t b,
+                               const Rational* from_a = nullptr,
+                               const int kind = -1) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond_f; // each face at (a, b): its third vertex, band
         for (const F3& f : faces_at_edge(a, b)) {
@@ -691,6 +886,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        sep_note(m, kind >= 0 ? kind : from_a != nullptr ? 3 : 2);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1261,6 +1457,233 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_GAP_CUT");
         return e != nullptr && std::string(e) == "1";
     }();
+    // WMTK_GROW_FDIST (see the switch), a round's counts, logged, then reset, as 2D's without its
+    // cut's centroid, edge and spoke counts: the tets the passes restore, from St(s) (breaking())
+    // and added by the closure; after a pass, tets not forbidden, with a forbidden face and not
+    // small, among the pieces (at a vertex the pass made) and St(s) (must be 0 but for those with
+    // a face forbidden by the self clause alone, counted apart), and among the other tets at the
+    // vertices of B (log only); fd_small() calls, and of them those that found the tet not small
+    // for a region at the resolution limit; R3's operations refused for making a tet not small
+    // with a forbidden face (collapses, swaps, moves).
+    struct FdistStats
+    {
+        size_t b_st = 0, b_closure = 0, left = 0, left_self = 0, left_other = 0, certs = 0,
+               res_limited = 0, ref_collapse = 0, ref_swap = 0, ref_move = 0, leb = 0, leb_forb = 0;
+        // WMTK_GROW_FDIST_LEB, log only: over the tets at the vertices each pass made, as the pass
+        // left them, the worst AMIPS and the smallest dihedral angle (degrees).
+        double leb_amips = 0., leb_dihedral = 180.;
+    };
+    FdistStats fd;
+    int fd_phase = 0; // R3's running operation for its test: 1 collapses, 2 swaps, 3 moves, 0 none
+    const auto fd_seg = [](const Vector3d& q, const Vector3d& a, const Vector3d& b) {
+        const Vector3d ab = b - a;
+        const double n2 = ab.squaredNorm();
+        const double t = n2 > 0. ? std::clamp((q - a).dot(ab) / n2, 0., 1.) : 0.;
+        return (q - (a + t * ab)).norm();
+    };
+    // The distance from q to triangle abc: to its plane if q's projection lies in it, else to its
+    // edges (a flat triangle: its edges).
+    const auto fd_tri =
+        [&](const Vector3d& q, const Vector3d& a, const Vector3d& b, const Vector3d& c) {
+            const Vector3d n = (b - a).cross(c - a);
+            const double n2 = n.squaredNorm();
+            if (n2 > 0.) {
+                const double t = (q - a).dot(n) / n2;
+                const Vector3d p = q - t * n;
+                if ((b - a).cross(p - a).dot(n) >= 0. && (c - b).cross(p - b).dot(n) >= 0. &&
+                    (a - c).cross(p - c).dot(n) >= 0.)
+                    return std::abs(t) * std::sqrt(n2);
+            }
+            return std::min({fd_seg(q, a, b), fd_seg(q, b, c), fd_seg(q, c, a)});
+        };
+    // A forbidden simplex as a closed point set: n = 1 a point, 2 a segment, 3 a triangle, 4 a tet
+    // (0 inside, else the distance to its faces). 2D's, one dimension up; the unused corners repeat
+    // the last one (for the bounding box).
+    struct FdCand
+    {
+        int n;
+        std::array<Vector3d, 4> x;
+    };
+    const auto fd_dist = [&](const FdCand& c, const Vector3d& q) {
+        if (c.n == 1) return (q - c.x[0]).norm();
+        if (c.n == 2) return fd_seg(q, c.x[0], c.x[1]);
+        if (c.n == 3) return fd_tri(q, c.x[0], c.x[1], c.x[2]);
+        const auto vol =
+            [](const Vector3d& a, const Vector3d& b, const Vector3d& c3, const Vector3d& d) {
+                return (b - a).dot((c3 - a).cross(d - a));
+            };
+        const std::array<Vector3d, 4>& x = c.x;
+        const double o0 = vol(q, x[1], x[2], x[3]), o1 = vol(x[0], q, x[2], x[3]),
+                     o2 = vol(x[0], x[1], q, x[3]), o3 = vol(x[0], x[1], x[2], q);
+        const bool neg = o0 < 0. || o1 < 0. || o2 < 0. || o3 < 0.,
+                   pos = o0 > 0. || o1 > 0. || o2 > 0. || o3 > 0.;
+        if (vol(x[0], x[1], x[2], x[3]) != 0. && !(neg && pos)) return 0.;
+        return std::min(
+            {fd_tri(q, x[1], x[2], x[3]),
+             fd_tri(q, x[0], x[2], x[3]),
+             fd_tri(q, x[0], x[1], x[3]),
+             fd_tri(q, x[0], x[1], x[2])});
+    };
+    // WMTK_GROW_FDIST: whether tet tid of band k is small for the forbidden set given by fv, fe,
+    // ff, ft (a vertex, an edge, a face, a tet by id; the take's, relative to s, or in R3 the tag
+    // permissions): every point p of it with f_k(p) <= delta_k within l_k of the set. As 2D's
+    // fd_small(), one dimension up (a guard in doubles, as the inside ball is). The candidates:
+    // the forbidden simplices of the tets a walk through shared vertices meets from tid, entering
+    // a tet only if its bounding box lies within l_k of tid's (2D's argument holds in 3D: the tets
+    // that the shortest segment to a forbidden simplex crosses share a vertex in turn). Then a
+    // certificate on a region R, tid first, f_k exact at its corners (dist_k):
+    //  a. a corner q with f_k(q) - (q's farthest corner) > delta_k: small (f_k is 1-Lipschitz);
+    //  b. all four corners within l_k of one candidate: small (the distance to a convex set is
+    //     convex);
+    //  c. a corner q with f_k(q) <= delta_k farther than l_k from every candidate: not small;
+    //  d. R's diameter below l_k / 64: not small (not certified), counted (2D says why);
+    //  e. else R split into 8 at its edge midpoints, small iff all 8 are: the 4 corner tets and
+    //     the inner octahedron cut into 4 around its shortest diagonal. EXPERIMENTAL 12-15, why
+    //     the shortest: the three diagonals join the midpoints of opposite edges, and their
+    //     squares sum to a quarter of the sum of the six edges' squares, so the shortest is at
+    //     most diam / sqrt(2); the octahedron's edges are half edges of R. Every piece then has
+    //     diameter <= diam / sqrt(2), so d ends the recursion.
+    const auto fd_small = [&](const size_t tid,
+                              const int k,
+                              const auto& fv,
+                              const auto& fe,
+                              const auto& ff,
+                              const auto& ft) {
+        const double reach = l_term * (1. + 1e-6);
+        using Box = std::array<Vector3d, 2>;
+        const auto box = [](const std::array<Vector3d, 4>& x) {
+            return Box{
+                {x[0].cwiseMin(x[1]).cwiseMin(x[2]).cwiseMin(x[3]),
+                 x[0].cwiseMax(x[1]).cwiseMax(x[2]).cwiseMax(x[3])}};
+        };
+        const auto corners = [&](const size_t t) {
+            const T4 vs = oriented_tet_vids(t);
+            return std::array<Vector3d, 4>{{P(vs[0]), P(vs[1]), P(vs[2]), P(vs[3])}};
+        };
+        const std::array<Vector3d, 4> X = corners(tid);
+        const Box bx_t = box(X);
+        const auto near = [&](const Box& b) {
+            const Vector3d gap =
+                (bx_t[0] - b[1]).cwiseMax(b[0] - bx_t[1]).cwiseMax(Vector3d::Zero());
+            return gap.norm() <= reach;
+        };
+        std::set<size_t> seen{tid};
+        std::vector<size_t> todo{tid}, met;
+        while (!todo.empty()) {
+            const size_t g = todo.back();
+            todo.pop_back();
+            met.push_back(g);
+            for (const size_t w : oriented_tet_vids(g)) {
+                for (const size_t h : get_one_ring_tids_for_vertex(w)) {
+                    if (seen.insert(h).second && near(box(corners(h)))) todo.push_back(h);
+                }
+            }
+        }
+        std::set<size_t> mv;
+        std::set<E2> me;
+        std::set<F3> mf;
+        std::vector<FdCand> cand;
+        for (const size_t g : met) {
+            const T4 gs = sorted_tet(g);
+            for (const size_t v : gs) mv.insert(v);
+            for (const E2& e : edges_of_tet(gs)) me.insert(e);
+            for (const F3& f : faces_of(gs)) mf.insert(f);
+            if (ft(g)) cand.push_back({4, corners(g)});
+        }
+        for (const size_t v : mv) {
+            if (fv(v)) cand.push_back({1, {{P(v), P(v), P(v), P(v)}}});
+        }
+        for (const E2& e : me) {
+            if (fe(e[0], e[1])) cand.push_back({2, {{P(e[0]), P(e[1]), P(e[1]), P(e[1])}}});
+        }
+        for (const F3& f : mf) {
+            if (ff(f)) cand.push_back({3, {{P(f[0]), P(f[1]), P(f[2]), P(f[2])}}});
+        }
+        cand.erase(
+            std::remove_if(
+                cand.begin(),
+                cand.end(),
+                [&](const FdCand& c) { return !near(box(c.x)); }),
+            cand.end());
+        const double dk = deltas[size_t(k)];
+        struct Corner
+        {
+            Vector3d p;
+            double f;
+            std::vector<char> near; // per candidate: within l_k
+            bool none_near;
+        };
+        const auto corner = [&](const Vector3d& p) {
+            Corner c{p, dist_k(k, p), std::vector<char>(cand.size(), 0), true};
+            for (size_t i = 0; i < cand.size(); ++i) {
+                c.near[i] = fd_dist(cand[i], p) <= l_term ? 1 : 0;
+                c.none_near = c.none_near && !c.near[i];
+            }
+            return c;
+        };
+        bool limited = false;
+        std::function<bool(const Corner&, const Corner&, const Corner&, const Corner&)> rec =
+            [&](const Corner& a, const Corner& b, const Corner& c, const Corner& d) {
+                const std::array<const Corner*, 4> R{{&a, &b, &c, &d}};
+                double diam = 0.;
+                for (const Corner* q : R) {
+                    double r = 0.;
+                    for (const Corner* u : R) r = std::max(r, (q->p - u->p).norm());
+                    if (q->f - r > dk) return true;
+                    diam = std::max(diam, r);
+                }
+                for (size_t i = 0; i < cand.size(); ++i) {
+                    if (a.near[i] && b.near[i] && c.near[i] && d.near[i]) return true;
+                }
+                for (const Corner* q : R) {
+                    if (q->f <= dk && q->none_near) return false;
+                }
+                if (diam < l_term / 64.) {
+                    limited = true;
+                    return false;
+                }
+                const Corner ab = corner(0.5 * (a.p + b.p)), ac = corner(0.5 * (a.p + c.p)),
+                             ad = corner(0.5 * (a.p + d.p)), bc = corner(0.5 * (b.p + c.p)),
+                             bd = corner(0.5 * (b.p + d.p)), cd = corner(0.5 * (c.p + d.p));
+                if (!(rec(a, ab, ac, ad) && rec(ab, b, bc, bd) && rec(ac, bc, c, cd) &&
+                      rec(ad, bd, cd, d)))
+                    return false;
+                // The octahedron around its shortest diagonal (x, y), its other four midpoints
+                // in their cycle around it.
+                const double l0 = (ab.p - cd.p).squaredNorm(), l1 = (ac.p - bd.p).squaredNorm(),
+                             l2 = (ad.p - bc.p).squaredNorm();
+                const std::array<const Corner*, 6> o =
+                    l0 <= l1 && l0 <= l2
+                        ? std::array<const Corner*, 6>{{&ab, &cd, &ac, &bc, &bd, &ad}}
+                    : l1 <= l2 ? std::array<const Corner*, 6>{{&ac, &bd, &ab, &bc, &cd, &ad}}
+                               : std::array<const Corner*, 6>{{&ad, &bc, &ab, &ac, &cd, &bd}};
+                for (int i = 0; i < 4; ++i) {
+                    if (!rec(*o[0], *o[1], *o[size_t(2 + i)], *o[size_t(2 + (i + 1) % 4)]))
+                        return false;
+                }
+                return true;
+            };
+        ++fd.certs;
+        const bool is_small = rec(corner(X[0]), corner(X[1]), corner(X[2]), corner(X[3]));
+        if (limited) ++fd.res_limited;
+        return is_small;
+    };
+    // WMTK_GROW_FDIST in R3 and for N: the tag permissions of band 0 (R3 takes one entry); there
+    // is no take vertex, so no self clause. Whether tet tid is allowed, has a forbidden face and
+    // is not small. As 2D's.
+    const auto fd_tag_v = [&](const size_t v) { return !allowed_vertex_k(0, v); };
+    const auto fd_tag_e = [&](const size_t a, const size_t b) { return !allowed_edge_k(0, a, b); };
+    const auto fd_tag_f = [&](const F3& f) { return !allowed_face_k(0, f); };
+    const auto fd_tag_t = [&](const size_t t) { return !allowed_tet_k(0, t); };
+    const auto fd_tag_breaks = [&](const size_t tid) {
+        if (fd_tag_t(tid)) return false;
+        const T4 vs = sorted_tet(tid);
+        bool face = false;
+        for (const size_t v : vs) face = face || fd_tag_v(v);
+        for (const E2& e : edges_of_tet(vs)) face = face || fd_tag_e(e[0], e[1]);
+        for (const F3& f : faces_of(vs)) face = face || fd_tag_f(f);
+        return face && !fd_small(tid, 0, fd_tag_v, fd_tag_e, fd_tag_f, fd_tag_t);
+    };
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
     // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
     enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
@@ -1303,6 +1726,69 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         const auto forb_t = [&](const size_t tid) {
             return !allowed_tet_k(k, tid) || (!self && inO_t(tid) && !has_s_t(tid));
+        };
+        // WMTK_GROW_FDIST (see the switch). forb_e and forb_f read Cl St(s) only (clst_o_e() and
+        // clst_o_f() name the face (s, a, b) and the tet (s, f)); 2D's are read anywhere, as its
+        // F-distance cut reads them (the F-points, the closure, off St(s)). So: whether edge (a, b)
+        // or face f is in Cl St(s) (a tet at it holds s), and forb_e, forb_f read anywhere, the
+        // self clause true off Cl St(s) for a simplex of O.
+        const auto cl_e = [&](const size_t a, const size_t b) {
+            if (a == s || b == s) return true;
+            for (const size_t t : tids_at_edge(a, b)) {
+                if (has_s_t(t)) return true;
+            }
+            return false;
+        };
+        const auto cl_f = [&](const F3& f) {
+            if (has_s(f)) return true;
+            for (const size_t t : tids_at_face(f)) {
+                if (has_s_t(t)) return true;
+            }
+            return false;
+        };
+        const auto forb_e_any = [&](const size_t a, const size_t b) {
+            return !allowed_edge_k(k, a, b) ||
+                   (!self && inO_e(a, b) && !(cl_e(a, b) && clst_o_e(a, b)));
+        };
+        const auto forb_f_any = [&](const F3& f) {
+            return !allowed_face_k(k, f) || (!self && inO_f(f) && !(cl_f(f) && clst_o_f(f)));
+        };
+        // WMTK_GROW_FDIST: whether tet t has a forbidden face, s not read (as in breaking());
+        // whether t is small for this take. EXPERIMENTAL 12-15, 2D's (ec518cee6c, which gives the
+        // measurements): the self clause is read only in Cl St(s), where the take acts (in St(s)
+        // the same as forb_v, forb_e, forb_f, forb_t); beyond it only the tag part. A vertex is
+        // in Cl St(s) if it is s or joined to s by an edge, an edge or a face if it holds s or a
+        // tet at it holds s (cl_e(), cl_f()); a tet of Cl St(s) holds s, where the self clause
+        // never forbids it (2D: its triangles), so tets read the tag part alone.
+        const auto fd_forb_v = [&](const size_t v) {
+            if (!allowed_vertex_k(k, v)) return true;
+            if (self || v == s || !inO_v(v)) return false;
+            return !tids_at_edge(s, v).empty() && !inO_e(s, v);
+        };
+        const auto fd_forb_e = [&](const size_t a, const size_t b) {
+            if (!allowed_edge_k(k, a, b)) return true;
+            return cl_e(a, b) && forb_e(a, b);
+        };
+        const auto fd_forb_f = [&](const F3& f) {
+            if (!allowed_face_k(k, f)) return true;
+            return cl_f(f) && forb_f(f);
+        };
+        const auto fd_forb_t = [&](const size_t t) { return !allowed_tet_k(k, t); };
+        const auto fd_forb_face = [&](const size_t tid) {
+            const T4 vs = sorted_tet(tid);
+            for (const size_t v : vs) {
+                if (v != s && fd_forb_v(v)) return true;
+            }
+            for (const E2& e : edges_of_tet(vs)) {
+                if (fd_forb_e(e[0], e[1])) return true;
+            }
+            for (const F3& f : faces_of(vs)) {
+                if (fd_forb_f(f)) return true;
+            }
+            return false;
+        };
+        const auto fd_small_s = [&](const size_t tid) {
+            return fd_small(tid, k, fd_forb_v, fd_forb_e, fd_forb_f, fd_forb_t);
         };
         // D(s): the largest subcomplex of allowed simplices.
         const auto ds_e = [&](const size_t a, const size_t b) {
@@ -1363,7 +1849,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const F3& f : faces_of(vs))
                     area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
                 const double d = area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
-                if (d < l) continue;
+                // WMTK_GROW_FDIST (see the switch): small = every point with f_k <= delta_k within
+                // l_k of F_s; d stays the logged size.
+                if (fdist ? fd_small_s(tid) : d < l) continue;
                 br.tets.push_back(vs);
                 br.sizes.push_back(d);
                 br.diam = std::max(br.diam, d);
@@ -1404,7 +1892,184 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const double r = br.sizes[i] / l;
                     ++pass_why.by_size[r < 2 ? 0 : r < 4 ? 1 : r < 8 ? 2 : r < 16 ? 3 : 4];
                 }
-                if (gap_cut) {
+                if (fdist) {
+                    // Restoring (C) under WMTK_GROW_FDIST (see the switch), as 2D's (3087edd0b2,
+                    // 1960a7510a). B = the tets of St(s) breaking (C). The cut edges of a tet of
+                    // B: its edges not forbidden, longer than l_k, with an F-point end. The
+                    // closure: every other tet at a cut edge joins B if it is allowed, has a
+                    // forbidden face and is not small (relative to s, also off St(s)), and its cut
+                    // edges count, until none joins. PROVISIONAL (3D): 2D's one triangle beyond a
+                    // cut edge is here every tet at it, as a split of the edge splits them all.
+                    // Then B is restored by the bisection (WMTK_GROW_FDIST_LEB, below). Checked
+                    // after the pass (fd.left: must be 0 but for the pieces with a face forbidden
+                    // by the self clause alone).
+                    const size_t v0 = vert_capacity();
+                    std::map<size_t, bool> fpt; // F-points, read on the mesh before the pass
+                    const auto fpoint = [&](const size_t v) {
+                        const auto it = fpt.find(v);
+                        if (it != fpt.end()) return it->second;
+                        bool r = fd_forb_v(v);
+                        for (const size_t u : link(v)) r = r || forb_e_any(v, u);
+                        for (const F3& f : faces_at(v)) r = r || forb_f_any(f);
+                        for (const size_t t : tids_at(v)) r = r || forb_t(t);
+                        fpt[v] = r;
+                        return r;
+                    };
+                    std::vector<T4> B = br.tets;
+                    std::set<T4> in_B(B.begin(), B.end());
+                    for (size_t i = 0; i < B.size(); ++i) {
+                        const T4 t4 = B[i];
+                        for (const E2& e : edges_of_tet(t4)) {
+                            const size_t a = e[0], b = e[1];
+                            if (forb_e_any(a, b) || !((P(a) - P(b)).norm() > l) ||
+                                !(fpoint(a) || fpoint(b)))
+                                continue;
+                            for (const size_t g : tids_at_edge(a, b)) {
+                                const T4 w4 = sorted_tet(g);
+                                if (in_B.count(w4) || forb_t(g) || !fd_forb_face(g) ||
+                                    fd_small_s(g))
+                                    continue;
+                                in_B.insert(w4);
+                                B.push_back(w4);
+                                ++fd.b_closure;
+                            }
+                        }
+                    }
+                    fd.b_st += br.tets.size();
+                    if (fd_leb) {
+                        // EXPERIMENTAL 12-15 (WMTK_GROW_FDIST_LEB): 2D's longest-edge bisection
+                        // (Rivara's LEPP), for tets. While a tet of B, or a tet at a vertex made
+                        // since, is allowed, has a forbidden face and is not small: take its
+                        // longest edge e (ties by the vertex ids, so all tets at e agree); if e is
+                        // the longest edge of every tet at it, split e at its midpoint (forbidden
+                        // edges too; the new vertex is a take vertex, kind 6), else step to the
+                        // tet at e whose longest edge is the longest and repeat, until the tet
+                        // itself is split. Why it ends (argued, not checked): a tet with a
+                        // forbidden face and diameter <= l_k is small, so every tet bisected has
+                        // its longest edge longer than l_k, and the path only moves to longer
+                        // edges, so every edge split is longer than l_k; the split edge is the
+                        // longest of every tet at it, so every tet the pass makes descends from
+                        // the tets before it by longest-edge bisection, whose descendants'
+                        // diameters go to 0 in any dimension (Kearfott 1978): finitely many of
+                        // them have an edge longer than l_k. 2D's angle bound (Rosenberg-Stenger
+                        // 1975) is 2D only: in 3D the shapes are not bounded by this argument, so
+                        // the pass logs the worst AMIPS and the smallest dihedral angle of the
+                        // tets it makes (fd.leb_amips, fd.leb_dihedral).
+                        const auto longer = [&](const E2& x, const E2& y) {
+                            const double lx = (P(x[0]) - P(x[1])).squaredNorm(),
+                                         ly = (P(y[0]) - P(y[1])).squaredNorm();
+                            return lx > ly || (lx == ly && x < y);
+                        };
+                        const auto longest = [&](const size_t t) {
+                            const T4 vs = sorted_tet(t);
+                            E2 best = edges_of_tet(vs)[0];
+                            for (const E2& e : edges_of_tet(vs)) {
+                                if (longer(e, best)) best = e;
+                            }
+                            return best;
+                        };
+                        const auto need = [&](const size_t t) {
+                            return !forb_t(t) && fd_forb_face(t) && !fd_small_s(t);
+                        };
+                        std::vector<T4> work = B;
+                        while (!work.empty()) {
+                            const T4 t4 = work.back();
+                            work.pop_back();
+                            const std::optional<size_t> f0 = alive_tet(t4);
+                            if (!f0.has_value() || !need(*f0)) continue;
+                            const size_t m0 = vert_capacity();
+                            for (auto f = f0; f.has_value(); f = alive_tet(t4)) {
+                                size_t g = *f;
+                                for (;;) {
+                                    const E2 e = longest(g);
+                                    std::optional<size_t> h;
+                                    E2 eh = e;
+                                    for (const size_t x : tids_at_edge(e[0], e[1])) {
+                                        const E2 ex = longest(x);
+                                        if (ex != e && (!h.has_value() || longer(ex, eh))) {
+                                            h = x;
+                                            eh = ex;
+                                        }
+                                    }
+                                    if (!h.has_value()) {
+                                        fd.leb_forb += forb_e_any(e[0], e[1]) ? 1 : 0;
+                                        split_mid(e[0], e[1], nullptr, 6);
+                                        ++fd.leb;
+                                        break;
+                                    }
+                                    g = *h;
+                                }
+                            }
+                            for (size_t v = m0; v < vert_capacity(); ++v) {
+                                for (const size_t x : tids_at(v)) work.push_back(sorted_tet(x));
+                            }
+                        }
+                        // Log only: the shapes of the tets at the vertices the pass made.
+                        std::set<size_t> made;
+                        for (size_t v = v0; v < vert_capacity(); ++v) {
+                            for (const size_t x : tids_at(v)) made.insert(x);
+                        }
+                        for (const size_t x : made) {
+                            const T4 vs = oriented_tet_vids(x);
+                            fd.leb_amips = std::max(fd.leb_amips, std::cbrt(get_quality(vs)));
+                            for (int i = 0; i < 4; ++i) {
+                                for (int j = i + 1; j < 4; ++j) {
+                                    int o[2], n = 0;
+                                    for (int c = 0; c < 4; ++c) {
+                                        if (c != i && c != j) o[n++] = c;
+                                    }
+                                    const Vector3d a = P(vs[size_t(i)]), ev = P(vs[size_t(j)]) - a;
+                                    const Vector3d n1 = ev.cross(P(vs[size_t(o[0])]) - a),
+                                                   n2 = ev.cross(P(vs[size_t(o[1])]) - a);
+                                    const double c = n1.dot(n2) / (n1.norm() * n2.norm());
+                                    fd.leb_dihedral = std::min(
+                                        fd.leb_dihedral,
+                                        std::acos(std::clamp(c, -1., 1.)) * 180. / M_PI);
+                                }
+                            }
+                        }
+                    }
+                    // The check: the pieces (the tets at a vertex the pass made) and St(s), then
+                    // the other tets at the vertices of B.
+                    std::set<size_t> pieces, others;
+                    for (size_t v = v0; v < vert_capacity(); ++v) {
+                        for (const size_t t : tids_at(v)) pieces.insert(t);
+                    }
+                    for (const size_t t : tids_at(s)) pieces.insert(t);
+                    for (const T4& t4 : B) {
+                        for (const size_t v : t4) {
+                            for (const size_t t : tids_at(v)) {
+                                if (!pieces.count(t)) others.insert(t);
+                            }
+                        }
+                    }
+                    const auto still = [&](const size_t t) {
+                        return !forb_t(t) && fd_forb_face(t) && !fd_small_s(t);
+                    };
+                    // A face forbidden by the self clause alone (in O, not in Cl St_O(s)); 2D says
+                    // why the argument does not cover it.
+                    const auto self_only = [&](const size_t t) {
+                        const T4 vs = sorted_tet(t);
+                        for (const size_t v : vs) {
+                            if (v != s && fd_forb_v(v) && allowed_vertex_k(k, v)) return true;
+                        }
+                        for (const E2& e : edges_of_tet(vs)) {
+                            if (forb_e_any(e[0], e[1]) && allowed_edge_k(k, e[0], e[1]))
+                                return true;
+                        }
+                        for (const F3& f : faces_of(vs)) {
+                            if (forb_f_any(f) && allowed_face_k(k, f)) return true;
+                        }
+                        return false;
+                    };
+                    for (const size_t t : pieces) {
+                        if (!still(t)) continue;
+                        ++fd.left;
+                        fd.left_self += self_only(t) ? 1 : 0;
+                    }
+                    for (const size_t t : others) fd.left_other += still(t) ? 1 : 0;
+                    ++st.passes;
+                } else if (gap_cut) {
                     // The gap cut (WMTK_GROW_GAP_CUT): each edge (s, w) of the breaking tets split
                     // at distance min(l_k / 2, |s w| / 2) from w. A breaking tet (s, x, y, z)
                     // whose forbidden faces lie in (x, y, z) leaves the piece (s, m_x, m_y, m_z):
@@ -1439,22 +2104,66 @@ void TopoOffsetTetMesh::t_ops_grow()
                             if (at_s[i]) near_s.insert(w);
                         }
                     }
+                    // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule): a cut closer than h to an
+                    // alive take vertex is not made; the tets still breaking (C) after the cuts
+                    // that were made get a centroid split, the derived pass's first step, which
+                    // always passes (see the switch). Still one pass, as 2D's.
+                    size_t cuts_made = 0, cuts_refused = 0, fallback = 0;
                     for (const size_t w : ws) {
                         const double len = (P(w) - P(s)).norm();
                         const double d = std::min(0.5 * l, 0.5 * len) / len;
                         const Rational from_s(near_s.count(w) ? d : 1.0 - d);
+                        if (spacing &&
+                            !sp_take_far(P(s) + from_s.to_double() * (P(w) - P(s)), size_t(-1))) {
+                            ++cuts_refused;
+                            continue;
+                        }
                         split_mid(s, w, &from_s);
+                        ++cuts_made;
+                    }
+                    if (spacing) {
+                        for (const T4& t4 : breaking().tets) {
+                            split_tet_c(t4);
+                            ++fallback;
+                        }
+                        sp.gap_refused += cuts_refused;
+                        sp.fallback += fallback;
+                        if (cuts_refused == 0) sp.fallback_clean += fallback;
                     }
                     ++st.passes;
-                    st.split_e += ws.size();
+                    st.split_e += cuts_made;
+                    st.split_t += fallback;
                 } else {
                     for (const T4& t4 : br.tets) split_tet_c(t4);
-                    for (const F3& f : fs) split_face_c(f);
-                    for (const auto& [a, b] : es) split_mid(a, b);
+                    // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule for its edge midpoints): a
+                    // face centroid or an edge midpoint closer than h to an alive take vertex is
+                    // skipped. (C) is still restored by repeated passes: the tet centroids alone
+                    // cut each breaking tet into four of a quarter of its volume (2D: three of a
+                    // third of the area; argued, not checked). PROVISIONAL: 2D's derived pass has
+                    // no face centroids; they are treated as its edge midpoints, which the
+                    // argument does not need either.
+                    size_t faces_made = 0, mids_made = 0;
+                    for (const F3& f : fs) {
+                        if (spacing &&
+                            !sp_take_far((P(f[0]) + P(f[1]) + P(f[2])) / 3.0, size_t(-1))) {
+                            ++sp.face_refused;
+                            continue;
+                        }
+                        split_face_c(f);
+                        ++faces_made;
+                    }
+                    for (const auto& [a, b] : es) {
+                        if (spacing && !sp_take_far((P(a) + P(b)) / 2.0, size_t(-1))) {
+                            ++sp.mid_refused;
+                            continue;
+                        }
+                        split_mid(a, b);
+                        ++mids_made;
+                    }
                     ++st.passes;
                     st.split_t += br.tets.size();
-                    st.split_f += fs.size();
-                    st.split_e += es.size();
+                    st.split_f += faces_made;
+                    st.split_e += mids_made;
                 }
             }
         }
@@ -1484,6 +2193,21 @@ void TopoOffsetTetMesh::t_ops_grow()
                         fraction))
                     continue;
                 if (!(fraction > Rational(0)) || !(fraction < Rational(1))) continue;
+                // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule): no cut where the crossing q
+                // lies within h of s (f_k is 1-Lipschitz, so f_k(s) >= f_k(q) - h with h <= tol_k:
+                // s stands for the crossing), nor where q lies closer than h to an alive take
+                // vertex.
+                if (spacing) {
+                    const Vector3d q = P(s) + fraction.to_double() * (P(x) - P(s));
+                    if ((q - P(s)).squaredNorm() < sp_h * sp_h) {
+                        ++sp.cut_near_s;
+                        continue;
+                    }
+                    if (!sp_take_far(q, size_t(-1))) {
+                        ++sp.cut_refused;
+                        continue;
+                    }
+                }
                 split_from(s, x, fraction);
                 ++st.cuts;
                 if (left.size() > 0) continue;
@@ -1593,6 +2317,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
         ++st.n_claimed;
+        ++sp_since[2];
         st.simplices += C.size();
         for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
         return true;
@@ -1638,6 +2363,20 @@ void TopoOffsetTetMesh::t_ops_grow()
     const bool r3b_skip = r3b_skip_env == "1", r3b_check = r3b_skip_env == "check";
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    if (spacing && !remesh)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
+    if (fdist && !(remesh && spacing))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST needs WMTK_GROW_REMESH=1 and "
+            "WMTK_GROW_SPACING=1 (its termination argument)");
+    // 3D has no F-distance cut of its own (see the switch): the bisection restores (C).
+    if (fdist && !fd_leb)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST needs WMTK_GROW_FDIST_LEB=1 in 3D (2D's "
+            "F-distance cut is not ported; the bisection restores (C))");
+    if (fd_leb && !fdist)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST_LEB needs WMTK_GROW_FDIST=1");
     if (remesh && !envelope_for(-1))
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH needs the input's envelope");
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
@@ -1871,6 +2610,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t c_point = 0, c_off_feature = 0, c_bend = 0, c_tube = 0, c_feature_link = 0,
                c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
                c_join = 0, c_rule_v = 0, c_flat = 0, c_amips = 0, c_engine = 0;
+        size_t c_take = 0; // WMTK_GROW_SPACING: a would be a take vertex removed
         // R3c's refusals: the removed edge or face on a tracked surface or curve; tets of two
         // tracked features; in O's substructure; tets of two labels; the engine (its AMIPS rule,
         // an inverted tet, the new simplex already there).
@@ -1923,6 +2663,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             c_amips = o.c_amips;
             c_C = o.c_C;
             c_engine = o.c_engine;
+            c_take = o.c_take;
         }
     };
     // (C) kept by every R3 operation, as 2D's: a front vertex whose star a split, a collapse, a
@@ -1979,6 +2720,20 @@ void TopoOffsetTetMesh::t_ops_grow()
                     vs.insert(v);
                 }
             }
+            // WMTK_GROW_FDIST (EXPERIMENTAL 12-15, 2D's rule, the termination argument at its
+            // switch): an R3b collapse, an R3c swap or an R3d move (fd_phase; not R3a's splits nor
+            // the quality step's, which the spacing rules pack) is refused if a tet it makes is
+            // allowed, has a forbidden face and is not small, by the tag permissions
+            // (fd_tag_breaks()).
+            if (fdist && fd_phase != 0) {
+                for (const T4& t4 : r3_made) {
+                    if (!fd_tag_breaks(tid_of(t4))) continue;
+                    ++(fd_phase == 1 ? fd.ref_collapse : fd_phase == 2 ? fd.ref_swap : fd.ref_move);
+                    memo_forget(r3_removed);
+                    memo_forget(r3_made);
+                    return false;
+                }
+            }
             std::vector<std::pair<size_t, char>> now;
             for (const size_t v : vs) {
                 const char b = breaks_c(v) ? 1 : 0;
@@ -2016,12 +2771,27 @@ void TopoOffsetTetMesh::t_ops_grow()
         r3_c_refused = &rs.a_C;
         r3_removed.clear();
         const size_t before = get_vertices().size();
+        // WMTK_GROW_SPACING: every split here passes m_grow_spacing's test (see its declaration).
+        m_grow_spacing.on = spacing;
+        const size_t sp_refused0 = m_grow_spacing.refused, sep_m0 = vert_capacity();
         split_all_edges();
+        for (size_t v = sep_m0; v < vert_capacity(); ++v) {
+            if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 4);
+        }
+        m_grow_spacing.on = false;
+        sp.a_refused += m_grow_spacing.refused - sp_refused0;
         return get_vertices().size() - before;
     };
     // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
     // As 2D's try_collapse(), one dimension up; each guard below names its 2D rule.
     const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
+        // 0. WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-del): a take vertex is never removed (b
+        // -> a may still pass). Not one of WMTK_GROW_R3B_SKIP's guards (c_guard): a try it refuses
+        // is always tried again.
+        if (spacing && sp_is_take(a)) {
+            ++rs.c_take;
+            return false;
+        }
         // 1. Tracked features held (2D: "that region cannot shrink, it has to be held"): a
         // tracked point is never removed; a vertex of a curve or of a surface only by a collapse
         // along it ((a, b) in a's feature; 2D: a curve vertex onto its neighbour on that curve).
@@ -2200,7 +2970,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's vertex
         r3_made.clear();
         r3_c_refused = &rs.c_C;
-        const size_t c_C0 = rs.c_C;
+        const size_t c_C0 = rs.c_C, fd0 = fd.ref_collapse;
         const bool t_ops_was = m_t_ops;
         m_t_ops = true;
         m_t_ops_hold.local() = 1;
@@ -2214,7 +2984,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             memo_forget(r3_made);
         }
         r3_removed.clear();
-        if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        if (!done && rs.c_C == c_C0 && fd.ref_collapse == fd0) ++rs.c_engine;
+        if (done) {
+            sep_retire(a); // log only
+            ++sp_since[1];
+        }
         return done;
     };
     // R3b, length collapses, the old loop's gate and order: the edges shorter than 4/5 l s
@@ -2354,6 +3128,57 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
     };
+    // WMTK_GROW_SPACING, the quality step (EXPERIMENTAL 12-15, 2D's, which says why), once per
+    // round after R3b: each tet with AMIPS above stop_energy (AMIPS itself, the cube root of
+    // get_quality(), 3 on a regular tet; stop_energy's default is 100, the spec's, as in 2D, where
+    // AMIPS is 2 on an equilateral triangle), worst first, if it still exists, gets its longest
+    // edge (the first of the longest in edges_of_tet()'s order) split at the midpoint through R3a's
+    // split path (EdgeSplitMode::Midpoint, the split hooks, the (C) after-check) and
+    // m_grow_spacing's test. When every split is refused nothing is counted and the loop can
+    // stop. No quality bound follows.
+    const auto r3q_quality = [&]() {
+        const auto bad_tets = [&]() {
+            std::vector<std::pair<double, T4>> bad;
+            for (const size_t tid : all_tids()) {
+                const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
+                if (q > m_params.stop_energy) bad.push_back({q, sorted_tet(tid)});
+            }
+            return bad;
+        };
+        auto bad = bad_tets();
+        sp.q_bad_before += bad.size();
+        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
+            return x.first != y.first ? x.first > y.first : x.second < y.second;
+        });
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        r3_c_refused = &sp.q_C;
+        r3_removed.clear();
+        m_grow_spacing.on = true;
+        for (const auto& [q, t4] : bad) {
+            if (!alive_tet(t4).has_value()) continue;
+            E2 e = edges_of_tet(t4)[0];
+            for (const E2& x : edges_of_tet(t4)) {
+                if ((P(x[0]) - P(x[1])).squaredNorm() > (P(e[0]) - P(e[1])).squaredNorm()) e = x;
+            }
+            const Tuple t = tuple_from_edge({{e[0], e[1]}});
+            reserve_free_slots(cell_slot_bound(t), 1);
+            const size_t m0 = vert_capacity(), refused0 = m_grow_spacing.refused, c0 = sp.q_C;
+            std::vector<Tuple> made;
+            if (split_edge(t, made)) {
+                ++sp.q_split;
+                for (size_t v = m0; v < vert_capacity(); ++v) {
+                    if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 5);
+                }
+            } else if (m_grow_spacing.refused > refused0) {
+                ++sp.q_refused;
+            } else if (sp.q_C == c0) {
+                ++sp.q_engine;
+            }
+        }
+        m_grow_spacing.on = false;
+        sp.q_bad_after += bad_tets().size();
+        sp_q_last = sp.q_split;
+    };
     // R3c's swap removing the edge (a, b) (3-2, 4-4 or 5-6 by its ring of tets) or the face f
     // (2-3), if every guard passes: the removed simplices on no tracked surface or curve (the
     // domain wall included) and the tets of one tracked feature (2D: never an edge of a tracked
@@ -2393,7 +3218,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         r3_made.clear();
         r3_c_refused = &rs.s_C;
-        const size_t s_C0 = rs.s_C;
+        const size_t s_C0 = rs.s_C, fd0 = fd.ref_swap;
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TetWild;
         std::vector<Tuple> made;
@@ -2407,7 +3232,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             memo_forget(r3_made);
         }
         r3_removed.clear();
-        if (!done && rs.s_C == s_C0) ++rs.s_engine;
+        if (!done && rs.s_C == s_C0 && fd.ref_swap == fd0) ++rs.s_engine;
         return done;
     };
     // R3c, swaps: one pass over the edges, longest first (2D's), then one pass over the faces,
@@ -2480,6 +3305,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Its moves are not changes for convergence (a round with R1 quiet ends the run).
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
+        std::vector<Vector3d> sep_was; // log only: the inserted vertices' places before the pass
+        if (sep_log && sep_n0 != size_t(-1)) {
+            sep_was.resize(sep_kind.size());
+            for (size_t i = 0; i < sep_kind.size(); ++i) {
+                if (sep_kind[i] >= 0) sep_was[i] = P(sep_n0 + i);
+            }
+        }
         const auto front_off = [&]() {
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
@@ -2542,7 +3374,27 @@ void TopoOffsetTetMesh::t_ops_grow()
                 side[v] = inO_v(v) ? 1 : 2;
             }
         }
-        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-move): a move that ends a take vertex
+        // closer than h to another alive take vertex is undone. The engine's pass is serial and
+        // each vertex's move ends in invariants(), whose last check is m_t_ops_grow_check: a
+        // refusal there rolls back that one move. The vertex is the one the role was last read for:
+        // smooth_before() and smooth_after() read it in every move before the move. Tested before
+        // (C), whose check records the state it reads.
+        size_t sp_cur = size_t(-1);
+        const auto check_was = m_t_ops_grow_check;
+        if (spacing) {
+            m_t_ops_grow_check = [&, check_was](const std::vector<Tuple>& tets) {
+                if (sp_is_take(sp_cur) && !sp_take_far(P(sp_cur), sp_cur)) {
+                    ++sp.d_undone;
+                    return false;
+                }
+                return check_was(tets);
+            };
+        }
+        m_t_ops_grow_smooth_role = [&](const size_t v) {
+            sp_cur = v;
+            return v < nv ? int(role[v]) : 0;
+        };
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
             const double f = bx->distance(p);
@@ -2581,6 +3433,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_t_ops_grow_smooth_role = nullptr;
         m_t_ops_grow_side_ok = nullptr;
         m_t_ops_grow_front_ok = nullptr;
+        m_t_ops_grow_check = check_was;
         rs.d_accepted = m_smooth_rejects.accepted.load();
         rs.d_pre_inverted = m_smooth_rejects.already_inverted.load();
         rs.d_envelope = m_smooth_rejects.envelope.load();
@@ -2600,6 +3453,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.d_moved_point += fd == 0;
         }
         rs.d_off_after = front_off();
+        for (size_t i = 0; i < sep_was.size(); ++i) { // log only
+            if (sep_kind[i] < 0 || P(sep_n0 + i) == sep_was[i]) continue;
+            const double d = sep_nearest(sep_n0 + i, sep_n0 + sep_kind.size());
+            sep_add(sep_moved_round, d);
+            sep_add(sep_moved_total, d);
+        }
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
@@ -2689,14 +3548,22 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_a = elapsed() - t0;
         rs.q_a = worst_amips();
         t0 = elapsed();
+        // fd_phase: which operations WMTK_GROW_FDIST's test in m_t_ops_grow_check reads.
+        fd_phase = 1;
         r3b_collapse(rs);
+        fd_phase = 0;
         rs.t_b = elapsed() - t0;
         rs.q_b = worst_amips();
+        if (spacing) r3q_quality();
         t0 = elapsed();
+        fd_phase = 2;
         r3c_swap(rs);
+        fd_phase = 0;
         rs.t_c = elapsed() - t0;
         rs.q_c = worst_amips();
+        fd_phase = 3;
         r3d_smooth(rs);
+        fd_phase = 0;
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -2769,10 +3636,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::sqrt(m_params.collapsing_l2) / m_params.l,
             m_track_feature_edges ? "on" : "off (no curve is held in a tube)");
     }
+    int sep_r = 0; // log only: the round whose counts are not yet printed
     for (round = 1; round <= max_rounds; ++round) {
+        if (sep_on) {
+            if (sep_log && sep_r > 0) sep_report(sep_r, false);
+            if (round == 1) sep_n0 = vert_capacity();
+            sep_r = round;
+        }
         const double t_round = elapsed();
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
+        sp = {};
+        fd = {};
         bool r1_quiet = false;
         double t_r3 = 0;
         struct FrontV
@@ -2864,8 +3739,31 @@ void TopoOffsetTetMesh::t_ops_grow()
             drain();
             // WMTK_GROW_REMESH: the exit check, then R2 (each vertex of queue2 once, as below,
             // without draining queue1 between them; its pushes dropped) and R3. As 2D's.
+            // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule, which gives the argument): quiet
+            // also needs the last quality step (R3 of the round before) to have split nothing.
             if (remesh) {
-                r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty();
+                r1_quiet = st.n_claimed == 0 && st.cuts == 0 && queue2.empty() &&
+                           (!spacing || sp_q_last == 0);
+                // WMTK_GROW_SPACING, EXPERIMENTAL 12-15 (2D's, ec518cee6c, which gives the
+                // measurement): at the first quiet check every take mark is dropped and the round
+                // goes on with R2 and R3, so R3b may collapse the vertices the takes inserted; the
+                // loop then ends at its next quiet check. Once only: from here the loop is the
+                // same loop on the mesh as it is, so the termination argument holds again.
+                if (spacing && r1_quiet && !sp_released && !stopped) {
+                    sp_released = true;
+                    sp_free_below = vert_capacity();
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_SPACING): first quiet check, take marks "
+                        "dropped {}; R2 and R3 run",
+                        round,
+                        sp_take.size());
+                    sp_take.clear();
+                    r1_quiet = false;
+                }
+                if (spacing) {
+                    sp_at_check = sp_since;
+                    sp_since = {};
+                }
                 if (!r1_quiet && !stopped) {
                     const std::vector<Key> q2(queue2.begin(), queue2.end());
                     for (const Key& q : q2) {
@@ -3064,6 +3962,89 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.t_a,
                 rs.t_b,
                 rs.t_c);
+            if (spacing) {
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_SPACING, h {:.4g} l_k): at the exit check, since "
+                    "the previous one: insertions {}, collapses {}, claims {}; take insertions "
+                    "refused (closer than h to an alive take vertex): metric cuts {}, derived-pass "
+                    "face centroids {}, edge midpoints {}, gap cuts {}; metric cuts not made, the "
+                    "crossing within h of s {}; derived-pass tet centroids closer than h to a take "
+                    "vertex {} (must be 0); gap cut fallback, tets still breaking (C) split at the "
+                    "centroid {} (of them in takes with no cut refused {}); R3b collapses refused, "
+                    "a take vertex removed {} (last pass, per direction); R3a split attempts "
+                    "refused by the remesh separation test {}; quality step: tets with AMIPS > {} "
+                    "before {}, after {}, splits {}, refused by the remesh separation test {}, for "
+                    "(C) {}, by the engine {}; R3d moves undone {}; remesh positions recorded {}; "
+                    "take vertices {}",
+                    round,
+                    sp_h / l_term,
+                    sp_at_check[0],
+                    sp_at_check[1],
+                    sp_at_check[2],
+                    sp.cut_refused,
+                    sp.face_refused,
+                    sp.mid_refused,
+                    sp.gap_refused,
+                    sp.cut_near_s,
+                    sp.centroid_close,
+                    sp.fallback,
+                    sp.fallback_clean,
+                    rs.c_take,
+                    sp.a_refused,
+                    m_params.stop_energy,
+                    sp.q_bad_before,
+                    sp.q_bad_after,
+                    sp.q_split,
+                    sp.q_refused,
+                    sp.q_C,
+                    sp.q_engine,
+                    sp.d_undone,
+                    m_grow_spacing.recorded,
+                    sp_take.size());
+            }
+            if (fdist) {
+                // N: over the whole mesh, by the tag permissions (fd_tag_breaks()); the round's
+                // counts read before it.
+                const FdistStats f0 = fd;
+                size_t n_breaking = 0;
+                for (const size_t tid : all_tids()) n_breaking += fd_tag_breaks(tid) ? 1 : 0;
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_FDIST): F-distance passes {}; tets they restore "
+                    "{} (breaking (C) in St(s) {}, added by the closure {}); left after a pass, "
+                    "not small with a forbidden face: pieces and St(s) {}, of them with a face "
+                    "forbidden by the self clause alone {} (the rest must be 0), other tets at the "
+                    "vertices of B {} (log only); smallness certificates {}, of them not small for "
+                    "a region at the resolution limit (l_k / 64) {}; R3 operations refused for a "
+                    "tet not small with a forbidden face: collapses {}, swaps {}, moves {}; N "
+                    "(tets allowed, with a forbidden face, not small; tag permissions) at the end "
+                    "of the round {}",
+                    round,
+                    st.passes,
+                    f0.b_st + f0.b_closure,
+                    f0.b_st,
+                    f0.b_closure,
+                    f0.left,
+                    f0.left_self,
+                    f0.left_other,
+                    f0.certs,
+                    f0.res_limited,
+                    f0.ref_collapse,
+                    f0.ref_swap,
+                    f0.ref_move,
+                    n_breaking);
+                if (fd_leb) {
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_FDIST_LEB): bisections {}, of them of "
+                        "forbidden edges {}; the tets at the vertices the passes made, as each "
+                        "pass left them (log only): worst AMIPS {:.4g}, smallest dihedral angle "
+                        "{:.3g} degrees",
+                        round,
+                        f0.leb,
+                        f0.leb_forb,
+                        f0.leb_amips,
+                        f0.leb_dihedral);
+                }
+            }
             if (r3b_skip || r3b_check)
                 logger().info(
                     "\t[grow] round {} (WMTK_GROW_R3B_SKIP={}): R3b tries run {}, skipped {}; "
@@ -3117,11 +4098,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         band_frame(round);
         if (stopped) break;
         // Stop at a round with no claim and no split. As 2D's. WMTK_GROW_REMESH: its exit check,
-        // after R1.
+        // after R1 (WMTK_GROW_SPACING: with the last quality step's splits, see it).
         if (remesh ? r1_quiet : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }
+    }
+    if (sep_log && sep_r > 0) {
+        sep_report(sep_r, false);
+        sep_report(0, true);
     }
     logger().info(
         "\t[grow] {} after {} rounds; total {:.3f} s",
