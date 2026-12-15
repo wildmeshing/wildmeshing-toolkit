@@ -39,7 +39,7 @@ var searchData=
   ['set_5ffeature_5fenvelope_36',['set_feature_envelope',['../classwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing.html#a3080b613226942a28298c3ebb81373fc',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing']]],
   ['set_5ffixed_5fvertices_37',['set_fixed_vertices',['../classwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing.html#a9abed21b98c465809f75c4c9a56d1a98',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing']]],
   ['set_5ffront_5fflux_38',['set_front_flux',['../classwmtk_1_1components_1_1topological__offset_1_1_band_volume_energy3_d.html#a52338d405144102f749b8b65a0f6773e',1,'wmtk::components::topological_offset::BandVolumeEnergy3D']]],
-  ['set_5finput_5fcurve_5fpoints_39',['set_input_curve_points',['../classwmtk_1_1_tri_optimizer_mesh.html#a1753c8f081ce6acb3913d120f552a0a2',1,'wmtk::TriOptimizerMesh']]],
+  ['set_5finput_5fcurve_5fpoints_39',['set_input_curve_points',['../classwmtk_1_1_tri_optimizer_mesh.html#a62a7b6db19c52db125914b62d22d0b8c',1,'wmtk::TriOptimizerMesh']]],
   ['set_5finput_5fcurves_40',['set_input_curves',['../classwmtk_1_1_tet_optimizer_mesh.html#a973e5b0ca0f5d6ca6159d3591013ca9e',1,'wmtk::TetOptimizerMesh']]],
   ['set_5finsertion_5fcurve_5fsources_41',['set_insertion_curve_sources',['../classwmtk_1_1_tet_optimizer_mesh.html#a68a91187aaeecf1c83a36e566e8a4ed1',1,'wmtk::TetOptimizerMesh']]],
   ['set_5flimit_5fcollapse_5flength_42',['set_limit_collapse_length',['../classwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing.html#afac55e5188879b32fdfc96531af0cd84',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing']]],
