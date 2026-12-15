@@ -285,6 +285,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_FDIST");
         return e != nullptr && std::string(e) == "1";
     }();
+    // EXPERIMENTAL 12-15 (env WMTK_GROW_FDIST_LEB=1, with WMTK_GROW_FDIST; not agreed): the
+    // F-distance cut by longest-edge bisection (see the take).
+    const bool fd_leb = [] {
+        const char* e = std::getenv("WMTK_GROW_FDIST_LEB");
+        return e != nullptr && std::string(e) == "1";
+    }();
     const bool sep_on = sep_log || spacing;
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
@@ -1516,7 +1522,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     {
         size_t b_st = 0, b_closure = 0, stars = 0, edge_cuts = 0, spoke_cuts = 0, left = 0,
                left_self = 0, left_other = 0, certs = 0, res_limited = 0, ref_collapse = 0,
-               ref_swap = 0, ref_move = 0;
+               ref_swap = 0, ref_move = 0, leb = 0, leb_forb = 0;
     };
     FdistStats fd;
     int fd_phase = 0; // R3's running operation for its test: 1 collapses, 2 swaps, 3 moves, 0 none
@@ -2070,8 +2076,90 @@ void TopoOffsetTriMesh::t_ops_grow()
                     }
                     std::vector<std::array<size_t, 2>> spokes; // (g, a)
                     size_t stars = 0, edge_cuts = 0, spoke_cuts = 0;
+                    if (fd_leb) {
+                        // EXPERIMENTAL 12-15 (WMTK_GROW_FDIST_LEB, not agreed): in place of the
+                        // centroid, edge and spoke cuts, longest-edge bisection (Rivara's LEPP).
+                        // While a triangle of B, or a triangle at a vertex made since, is allowed,
+                        // has a forbidden face and is not small: from it, step to the triangle
+                        // across its longest edge until that edge is the longest edge of both
+                        // its triangles (or has one), split that edge at its midpoint (forbidden
+                        // edges too; the new vertex is a take vertex), and repeat until the
+                        // triangle itself is split. Why: the cut above leaves one piece along a
+                        // whole forbidden edge (a, b), within l_k / 2 of it, its apex l_k / 2
+                        // from a: AMIPS about 1.15 |ab| / h (MEASURED dd_c, fdist64b: |ab| 24.5
+                        // l_k, h 0.26 l_k, 107; a later midpoint split of its long side made the
+                        // apex of the AMIPS-138 triangle there, and the spacing test then refuses
+                        // the split of (a, b), its midpoint 0.15 l_k from that apex). Bisection
+                        // keeps the triangles in finitely many shapes (the smallest angle at
+                        // least half the first one's), and a triangle with a forbidden face and
+                        // diameter <= l_k is small, so the pass ends (argued; the self clause,
+                        // whose F_s grows when an edge at s is split, not covered).
+                        const auto alive3 =
+                            [&](const std::array<size_t, 3>& t3) -> std::optional<size_t> {
+                            if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value())
+                                return std::nullopt;
+                            for (const size_t f : get_incident_fids_for_edge(t3[0], t3[1])) {
+                                for (const size_t c : oriented_tri_vids(f)) {
+                                    if (c == t3[2]) return f;
+                                }
+                            }
+                            return std::nullopt;
+                        };
+                        // The longest edge; ties by the vertex ids, so both triangles at an edge
+                        // agree.
+                        const auto longest = [&](const size_t f) {
+                            const auto vs = oriented_tri_vids(f);
+                            std::array<size_t, 2> best{};
+                            double bl = -1.;
+                            for (int j = 0; j < 3; ++j) {
+                                const auto e = ekey(vs[size_t(j)], vs[size_t((j + 1) % 3)]);
+                                const double le = len(e[0], e[1]);
+                                if (le > bl || (le == bl && e < best)) {
+                                    bl = le;
+                                    best = e;
+                                }
+                            }
+                            return best;
+                        };
+                        const auto need = [&](const size_t f) {
+                            return !forb_f(f) && fd_forb_face(f) && !fd_small_s(f);
+                        };
+                        std::vector<std::array<size_t, 3>> work = B;
+                        while (!work.empty()) {
+                            const std::array<size_t, 3> t3 = work.back();
+                            work.pop_back();
+                            const auto f0 = alive3(t3);
+                            if (!f0.has_value() || !need(*f0)) continue;
+                            const size_t m0 = vert_capacity();
+                            for (auto f = f0; f.has_value(); f = alive3(t3)) {
+                                size_t g = *f;
+                                for (;;) {
+                                    const auto e = longest(g);
+                                    std::optional<size_t> h;
+                                    for (const size_t x : get_incident_fids_for_edge(e[0], e[1])) {
+                                        if (x != g) h = x;
+                                    }
+                                    if (!h.has_value() || longest(*h) == e) {
+                                        fd.leb_forb += forb_e(e[0], e[1]) ? 1 : 0;
+                                        split_mid(e[0], e[1], nullptr, 6);
+                                        ++fd.leb;
+                                        break;
+                                    }
+                                    g = *h;
+                                }
+                            }
+                            for (size_t v = m0; v < vert_capacity(); ++v) {
+                                for (const size_t x : get_one_ring_fids_for_vertex(v)) {
+                                    const auto ws = oriented_tri_vids(x);
+                                    work.push_back({{ws[0], ws[1], ws[2]}});
+                                }
+                            }
+                        }
+                        cut_es.clear();
+                    }
                     for (const auto& t3 : B) {
-                        if (int(fpoint(t3[0])) + int(fpoint(t3[1])) + int(fpoint(t3[2])) < 2)
+                        if (fd_leb ||
+                            int(fpoint(t3[0])) + int(fpoint(t3[1])) + int(fpoint(t3[2])) < 2)
                             continue;
                         const size_t g = vert_capacity();
                         split_centroid(t3);
@@ -2520,6 +2608,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST needs WMTK_GROW_REMESH=1 and "
             "WMTK_GROW_SPACING=1 (its termination argument)");
+    if (fd_leb && !fdist)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_FDIST_LEB needs WMTK_GROW_FDIST=1");
     const bool split_first = remesh && env_on("WMTK_GROW_SPLIT_FIRST");
     // WMTK_GROW_REMESH_LOCAL=1 (Uday 12-13, an option, off by default): from round 2 on, R3a,
     // R3b and R3c act only on the edges with an end in the round's region (r3_region, below);
@@ -4398,6 +4488,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                 f0.ref_swap,
                 f0.ref_move,
                 n_breaking);
+            if (fd_leb) {
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_FDIST_LEB): bisections {}, of them of forbidden "
+                    "edges {}",
+                    round,
+                    f0.leb,
+                    f0.leb_forb);
+            }
         }
         if (tf_round(round)) {
             logger().info(
