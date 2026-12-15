@@ -174,6 +174,8 @@ def smooth(options: dict, meshes: dict) -> tuple:
         raise KeyError(f"laplacian_smoothing.smooth: no mesh '{p['input']}' in meshes")
     mesh = meshes[p["input"]]
     sim_json, resources, attributes, scale, info, _ = problem(p, mesh)
+    # The setting a reader of the log needs (the window's progress, gui._polyfem).
+    print(f"[laplacian_smoothing] max_iterations {p['max_iterations']}")
     result = _core.polyfem_simulate(sim_json, resources, attributes)
     reason, iterations = _finish(result.get("log", []))
     _check(p, reason, iterations)

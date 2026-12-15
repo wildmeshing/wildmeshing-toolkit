@@ -400,6 +400,9 @@ def separate(options: dict, meshes: dict) -> tuple:
         raise KeyError(f"minimum_separation: no mesh '{p['input']}' in meshes")
     mesh = meshes[p["input"]]
     cfg, sep_json, resources, attributes, tagged = _inputs(p, mesh)
+    # The settings a reader of the log needs (the window's progress, gui._polyfem).
+    print(f"[minimum_separation] strategy {cfg['strategy']}, sep {cfg['sep']:.6e}, "
+          f"max_iterations {cfg['max_iterations']}, nl_max_iterations {cfg['nl_max_iterations']}")
 
     solves = 0
 

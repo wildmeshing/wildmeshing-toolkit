@@ -1366,3 +1366,211 @@ def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
     sim = next(s for s in b.viewer.stages if s["name"] == "sim")
     assert sim["frames"]["steps"] == [0] and "sim" not in b.viewed
     polyscope.clear_user_callback()
+
+
+# A PolyFEM operation's log, as PolyFEM and the operations write it (gui._polyfem).
+DEBUG = "[2026-12-15 16:53:01.573] [polyfem] [debug] "
+INFO = "[2026-12-15 16:53:01.574] [polyfem] [info] "
+CALL = INFO + "Using variational formulation: NonlinearElasticTransient"
+
+
+def _newton(k, gradient):
+    return (DEBUG + f"[SparseNewton][RobustArmijo] iters={k} Δf=nan ‖∇f‖={gradient} "
+            "‖∇f‖_rel=nan ‖Δx‖=0.02 (stopping criteria: iters=1000 Δf=0 ‖∇f‖=1e-06)")
+
+
+def _finished(reason, iterations, gradient):
+    return (INFO + f"\x1b[32m[SparseNewton][RobustArmijo] Finished: {reason} took 0.85s "
+            f"(iters={iterations} Δf=3e-13 ‖∇f‖={gradient} ‖∇f‖_rel=1e-09)\x1b[0m")
+
+
+def _distance(active, dhat):
+    return DEBUG + f"Minimum distance during solve: {active}, active distance: {active}, dhat: {dhat}"
+
+
+# minimum separation, strategy stiffness: its first solve done, its second running.
+SEPARATING = [
+    "  collision side 1 ('a & ambient'): 4 faces",
+    "[minimum_separation] strategy stiffness, sep 2.000000e-03, max_iterations 10, "
+    "nl_max_iterations 1000",
+    CALL, _distance(7.9e-05, 0.00202), _newton(0, 9365.64), _newton(1, 8684.14),
+    _finished("Relative gradient vector too small", 2, 1.1e-05),
+    "Current active distance: 1.777508e-03  (kappa=1.000000e+00)",
+    "Deficit 2.424917e-04 (tolerance 2.000000e-05, exponent -0.500); raising barrier stiffness "
+    "x100 to 1.000000e+02",
+    CALL, _distance(1.968e-03, 0.00202), _newton(0, 448.2)]
+SEPARATED = SEPARATING + [
+    _finished("Gradient vector norm too small", 1, 3.3e-09),
+    "Current active distance: 2.010157e-03  (kappa=1.000000e+02)",
+    "Desired separation achieved (active distance 2.010157e-03 >= 2.000000e-03, bounded above by "
+    "dhat=2.020000e-03). Stopping."]
+# laplacian smoothing: its one solve running.
+SMOOTHING = ["[laplacian_smoothing] max_iterations 1000", CALL, _newton(0, 0.025),
+             _newton(1, 0.00031)]
+
+
+def test_a_separation_log_tells_its_solves():
+    p = gui._polyfem(SEPARATING)
+    assert (p["strategy"], p["sep"], p["solve_cap"], p["newton_cap"], p["ended"]) == (
+        "stiffness", 2e-3, 10, 1000, None)
+    first, second = p["solves"]
+    assert first == {"newton": [(0, 9365.64), (1, 8684.14)],
+                     "finished": ("Relative gradient vector too small", 2, 1.1e-05),
+                     "active": 7.9e-05, "dhat": 0.00202, "gap": 1.777508e-03, "kappa": 1.0,
+                     "probe": False, "overshot": False}
+    assert second["newton"] == [(0, 448.2)] and second["finished"] is None
+    assert (second["active"], second["gap"], second["kappa"]) == (1.968e-03, None, None)
+    columns = gui._solve_columns("minimum_separation", p)
+    assert columns == ["solve", "kappa", "Newton iterations", "gradient", "stopped", "gap"]
+    assert gui._solve_row(1, first, columns, False) == [
+        "1", "1", "2", "1.1e-05", "Relative gradient vector too small", "1.7775e-03"]
+    assert gui._solve_row(2, second, columns, True) == [
+        "2", "", "1 so far", "448", "solving", "1.9680e-03 (solving)"]
+    assert gui._solve_row(2, second, columns, False)[4:] == ["unfinished", ""]  # a log cut short
+    assert gui._counter_text("minimum_separation", p) == \
+        "solve 2, Newton 1/1000, gap 1.968e-03 / 2.000e-03"
+    assert gui._progress_title("minimum_separation", p, True) == (
+        "minimum separation, strategy stiffness, target sep 2.0000e-03, at most 1000 Newton "
+        "iterations a solve: running")
+
+    p = gui._polyfem(SEPARATED)
+    assert p["ended"] == "reached" and p["solves"][1]["kappa"] == 100.0
+    assert gui._progress_title("minimum_separation", p, False).endswith(": reached the target sep")
+    assert gui._counter_text("minimum_separation", p) == \
+        "solve 2, Newton 1/1000, gap 2.010e-03 / 2.000e-03"
+
+
+def test_a_dhat_ramp_log_tells_its_probe_and_overshoot():
+    lines = [
+        "[minimum_separation] strategy dhat, sep 1.500000e-03, max_iterations 2, "
+        "nl_max_iterations 500",
+        CALL, _distance(1e-03, 0.0015), _finished("Gradient vector norm too small", 0, 0.0),
+        "Probe: initial gap 1.000000e-03", "Starting dhat ramp at 1.900000e-03",
+        CALL, _distance(1.6e-03, 0.0019), _newton(0, 10.0),
+        _finished("Gradient vector norm too small", 1, 1e-09),
+        "Current active distance: 1.600000e-03",
+        "Overshot target separation. Reverting to previous state. Reducing line search alpha to "
+        "0.500000", "Updated dhat to 1.450000e-03 for next iteration",
+        CALL, _distance(1.4e-03, 0.00145), _newton(0, 5.0),
+        _finished("Gradient vector norm too small", 1, 1e-09),
+        "Current active distance: 1.400000e-03",
+        "Reached maximum iterations (2) without achieving desired separation. Final active "
+        "distance: 1.400000e-03"]
+    p = gui._polyfem(lines)
+    assert p["ended"] == "max_iterations" and p["newton_cap"] == 500
+    columns = gui._solve_columns("minimum_separation", p)
+    assert columns[1] == "dhat"
+    assert [gui._solve_row(i, s, columns, False) for i, s in enumerate(p["solves"], 1)] == [
+        ["1 (probe)", "0.0015", "0", "0", "Gradient vector norm too small", "1.0000e-03"],
+        ["2", "0.0019", "1", "1e-09", "Gradient vector norm too small",
+         "1.6000e-03, overshot: discarded"],
+        ["3", "0.00145", "1", "1e-09", "Gradient vector norm too small", "1.4000e-03"]]
+    assert gui._progress_title("minimum_separation", p, False).endswith(
+        ": stopped at max_iterations, short of the target sep")
+    already = ["[minimum_separation] strategy dhat, sep 1.0e-03, max_iterations 2, "
+               "nl_max_iterations 500", CALL, _finished("Gradient vector norm too small", 0, 0.0),
+               "Probe: initial gap 2.000000e-03 >= sep 1.000000e-03 — already separated. Stopping."]
+    p = gui._polyfem(already)
+    assert p["ended"] == "already separated" and p["solves"][0]["gap"] == 2e-3
+
+
+def test_a_smoothing_log_tells_its_newton_iterations():
+    p = gui._polyfem(SMOOTHING)
+    assert p["newton_cap"] == 1000 and len(p["solves"]) == 1 and p["ended"] is None
+    assert gui._counter_text("laplacian_smoothing", p) == "Newton 2/1000, gradient 0.00031"
+    p = gui._polyfem(SMOOTHING + [_finished("Gradient vector norm too small", 3, 9.3e-09)])
+    assert gui._counter_text("laplacian_smoothing", p) == "Newton 3/1000, gradient 9.3e-09"
+    columns = gui._solve_columns("laplacian_smoothing", p)
+    assert columns == ["solve", "Newton iterations", "gradient", "stopped"]
+    assert gui._solve_row(1, p["solves"][0], columns, False) == [
+        "1", "3", "9.3e-09", "Gradient vector norm too small"]
+    assert gui._progress_title("laplacian_smoothing", p, False) == \
+        "laplacian smoothing, at most 1000 Newton iterations a solve"
+    assert gui._polyfem(["[laplacian_smoothing] max_iterations 1000"])["solves"] == []
+
+
+def _polyfem_gui(tmp_path, monkeypatch):
+    """A window on a separation stage, sep, and a smoothing stage, smooth."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("sep", "minimum_separation")
+    b.add_stage("smooth", "laplacian_smoothing")
+    return b
+
+
+def test_the_progress_tab_shows_each_solve(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    log = tmp_path / "sep.log"
+    log.write_text("\n".join(SEPARATED) + "\n", encoding="utf-8")
+    b.logs["sep"], b.log_stage, b.unfold_log, b.log_tab = str(log), "sep", True, "progress"
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    assert ("minimum separation, strategy stiffness, target sep 2.0000e-03, at most 1000 Newton "
+            "iterations a solve: reached the target sep") in shown
+    start = shown.index("Relative gradient vector too small") - 4
+    assert shown[start:start + 12] == [
+        "1", "1", "2", "1.1e-05", "Relative gradient vector too small", "1.7775e-03",
+        "2", "100", "1", "3.3e-09", "Gradient vector norm too small", "2.0102e-03"]
+    shown.clear()
+    b.logs["smooth"], b.log_stage, b.unfold_log = str(log), "mesh", True  # simwild: no solves
+    polyscope.show(1)
+    assert "no smoothing or separation solve in this log" in shown
+    polyscope.clear_user_callback()
+
+
+def test_a_running_smoothing_or_separation_counts_its_solves(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    sep, smooth = tmp_path / "sep.log", tmp_path / "smooth.log"
+    sep.write_text("\n".join(SEPARATING) + "\n", encoding="utf-8")
+    smooth.write_text("\n".join(SMOOTHING) + "\n", encoding="utf-8")
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    assert not [t for t in shown if t.startswith(("solve ", "Newton "))]  # nothing runs
+    b.pipeline.running = ("sep", str(sep))
+    polyscope.show(1)
+    assert "solve 2, Newton 1/1000, gap 1.968e-03 / 2.000e-03" in shown
+    with open(sep, "a", encoding="utf-8") as f:  # the log grows: the count follows
+        f.write(_newton(1, 97.0) + "\n")
+    shown.clear()
+    polyscope.show(1)
+    assert "solve 2, Newton 2/1000, gap 1.968e-03 / 2.000e-03" in shown
+    b.pipeline.running = ("smooth", str(smooth))
+    shown.clear()
+    polyscope.show(1)
+    assert "Newton 2/1000, gradient 0.00031" in shown
+    b.pipeline.running = None
+    shown.clear()
+    polyscope.show(1)
+    assert not [t for t in shown if t.startswith(("solve ", "Newton "))]
+    polyscope.clear_user_callback()
+
+
+def test_the_plot_tab_shows_newton_iterations_and_the_gap(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    log = tmp_path / "sep.log"
+    log.write_text("\n".join(SEPARATED) + "\n", encoding="utf-8")
+    b.logs["sep"], b.log_stage, b.unfold_log, b.log_tab = str(log), "sep", True, "plot"
+    implot = pytest.importorskip("polyscope.implot")
+    line, inf = implot.PlotLine, implot.PlotInfLines
+    drawn, infinite = {}, []
+    monkeypatch.setattr(implot, "PlotLine", lambda label, xs, ys: (
+        drawn.__setitem__(label, (list(xs), list(ys))), line(label, xs, ys))[1])
+    monkeypatch.setattr(implot, "PlotInfLines", lambda label, values, flags=0: (
+        infinite.append((label, list(values), flags)), inf(label, values, flags))[1])
+    gui.run_window(b, "mock")
+    assert drawn == {
+        "##gradient norm per Newton iteration": ([0, 1, 2], [9365.64, 8684.14, 448.2]),
+        "##gap after each solve": ([1, 2], [1.777508e-03, 2.010157e-03])}
+    assert ("solve", [1.5], 0) in infinite
+    assert ("target sep", [2e-3], implot.ImPlotInfLinesFlags_Horizontal) in infinite
+    polyscope.clear_user_callback()

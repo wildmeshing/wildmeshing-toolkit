@@ -429,21 +429,30 @@ def _mesh_name(ref):
 
 @contextlib.contextmanager
 def _captured(path):
-    """fds 1 and 2 into the file `path`, restored on the way out, exceptions included."""
+    """fds 1 and 2 into the file `path`, restored on the way out, exceptions included; Python's
+    sys.stdout and sys.stderr write each line as it is printed meanwhile, as they do on a
+    terminal, so that the file -- which the window reads as it grows -- has the module's lines
+    as they come, in their order among the C++ log's (spdlog writes each of its lines at once)."""
     # The C library's buffers, flushed on the way out, so that what the module wrote lands in
     # `path`; Windows has no ctypes.CDLL(None) to reach them by.
     libc = ctypes.CDLL(None) if os.name != "nt" else None
     sys.stdout.flush()
     sys.stderr.flush()
     saved = os.dup(1), os.dup(2)
+    streams = [(s, s.line_buffering) for s in (sys.stdout, sys.stderr)
+               if hasattr(s, "reconfigure") and hasattr(s, "line_buffering")]
     with open(path, "wb") as f:
         try:
             os.dup2(f.fileno(), 1)
             os.dup2(f.fileno(), 2)
+            for stream, _ in streams:
+                stream.reconfigure(line_buffering=True)
             yield
         finally:
             sys.stdout.flush()
             sys.stderr.flush()
+            for stream, line_buffering in streams:
+                stream.reconfigure(line_buffering=line_buffering)
             if libc is not None:
                 libc.fflush(None)
             os.dup2(saved[0], 1)
