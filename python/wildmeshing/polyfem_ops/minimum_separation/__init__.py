@@ -29,7 +29,12 @@ from ..constraints import interface_resources, parse_axes, pin_constraint
 from ..mesh_core import TaggedMesh, assign_selection_ids, select_region_nodes
 from ..polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
                              check_polyfem_success, mesh_group_resources,
-                             reduced_mesh, _resolve_amips_weights)
+                             reduced_mesh)
+
+
+# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
+# the background soft, so that it absorbs the motion.
+AMIPS_DEFAULTS = {"body": 1.0, "ambient": 1e-6}
 
 
 def _active_distance(log_lines):
@@ -261,7 +266,6 @@ def _engine_cfg(p: dict) -> dict:
         "normalizePenalties": p["normalize_penalties"],
         "weight_fitting": p["weight_fitting"],
         "weight_laplacian": p["weight_laplacian"],
-        "amips_weights": p["amips_weights"],
         "max_iterations": p["max_iterations"],
         "rtol": p["rtol"],
         "nl_max_iterations": p["nl_max_iterations"],
@@ -276,7 +280,6 @@ def _engine_cfg(p: dict) -> dict:
         "nh_youngs": p["nh_youngs"],
         "nh_poisson": p["nh_poisson"],
         "protected_regions": p["protected_regions"],
-        "ambient_like_tags": p["ambient_like_tags"],
     }
     if p["init_dhat"] > 0:
         cfg["init_dhat"] = p["init_dhat"]
@@ -348,13 +351,18 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     # solve runs on the 2-body reduction. Collision filtering still works because
     # `contact.collision_pairs` + the collision body ids operate on the
     # collision proxy (vertex/face level, not volumetric body ids).
-    group, material_tags, name_to_tag, tag_to_count, tag_to_volume = reduced_mesh(
-        tagged, cfg["ambient_like_tags"])
-    cfg["amips_weights"] = _resolve_amips_weights(cfg)
+    group, materials, matched = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
+    if p["use_nh_body"]:
+        on_bodies = [entry["selection"] for entry, m in zip(p["amips_weights"], matched)
+                     if m["body"]]
+        if on_bodies:
+            raise ValueError(
+                f"minimum_separation: amips_weights {on_bodies} hold on body cells, which "
+                "use_nh_body models with NeoHookean, not AMIPS; narrow them to the background "
+                "or drop use_nh_body")
     # out_dir "": the constraints' names are the files' names, here resources.
-    sep_json = build_polyfem_json(
-        cfg, Path(_MESH), Path(""), material_tags, tagged.mesh_dim, Path(""),
-        name_to_tag=name_to_tag, tag_to_count=tag_to_count, tag_to_volume=tag_to_volume)
+    sep_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, tagged.mesh_dim,
+                                  Path(""))
     sep_json["geometry"][0]["mesh"] = _MESH
     sep_json["output"] = {"advanced": {"save_time_sequence": False}}
     r, a = mesh_group_resources(_MESH, group)

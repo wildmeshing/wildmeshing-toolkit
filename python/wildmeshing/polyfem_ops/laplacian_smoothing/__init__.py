@@ -21,17 +21,15 @@ import numpy as np
 from .. import spec as _spec
 from ..constraints import fitting_constraint, laplacian_constraint, pin_constraint, write_hdf5
 from ..mesh_core import TaggedMesh
-from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, _ANSI_RE, _resolve_amips_weights,
-                             build_polyfem_json, deep_merge, mesh_group_resources, polyfem_bin,
-                             reduced_mesh, step_run_polyfem_single)
+from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, _ANSI_RE, build_polyfem_json,
+                             deep_merge, mesh_group_resources, polyfem_bin, reduced_mesh,
+                             step_run_polyfem_single)
 from ..surface_selection import select_surface
 
 
-_SMOOTHING_IGNORED_KEYS = (
-    "sep", "init_dhat", "rtol",
-    "barrier_stiffness", "alpha_n", "alpha_t",
-    "use_adaptive_dhat",
-)
+# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
+# low, so that the fairing wins (the weights share the Laplacian's currency, reduced_mesh).
+AMIPS_DEFAULTS = {"body": 1e-4, "ambient": 1e-6}
 # The names the smoothing JSON gives the mesh and the constraints (build_polyfem_json's soft
 # constraints, the hard pin of the fixed vertices).
 _MESH = "smoothing_mesh"
@@ -53,7 +51,6 @@ def _engine_cfg(p: dict) -> dict:
         "max_iterations": p["max_iterations"],
         "smoothDisplacementsOrPositions": 1 if p["smooth_positions"] else 0,
         "save_vtu": p["save_vtu"],
-        "ambient_like_tags": p["ambient_like_tags"],
     }
 
 
@@ -70,23 +67,13 @@ def _validated(options: dict) -> dict:
 
 def _prepare(cfg: dict) -> dict:
     """The smoothing's settings on engine keys: no contact, max_iterations as the nonlinear
-    solver's cap, the body's AMIPS weight low."""
+    solver's cap."""
     cfg = dict(cfg)
-    ignored_present = [k for k in _SMOOTHING_IGNORED_KEYS if k in cfg]
-    if ignored_present:
-        print(f"[run_smoothing] ignoring separation-only cfg keys: {ignored_present}")
     cfg["contact_enabled"] = False
     # In smoothing there's no outer dhat loop, so `max_iterations` is unambiguous —
     # alias it to `nl_max_iterations` for the polyfem nonlinear solver.
     if "max_iterations" in cfg and "nl_max_iterations" not in cfg:
         cfg["nl_max_iterations"] = cfg["max_iterations"]
-    # With volume-normalized AMIPS the weights share the Laplacian's
-    # currency; smoothing wants the fairing to win, so the body's
-    # element-quality guard defaults low (pre-normalization it was
-    # effectively ~1e-9 relative to the Laplacian).
-    if "amips_body_weight" not in cfg and not any(
-            k != "ambient" for k in (cfg.get("amips_weights") or {})):
-        cfg["amips_body_weight"] = 1e-4
     return cfg
 
 
@@ -133,13 +120,9 @@ def problem(p: dict, mesh: dict) -> tuple:
     else:  # the Laplacian is off
         cfg["useLaplacian"] = cfg["useGraphLaplacian"] = False
 
-    group, material_tags, name_to_tag, tag_to_count, tag_to_volume = reduced_mesh(
-        tagged, cfg.get("ambient_like_tags", []))
-    cfg["amips_weights"] = _resolve_amips_weights(cfg)
+    group, materials, _ = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
     # out_dir "": the constraints' names are the files' names, here resources.
-    sim_json = build_polyfem_json(
-        cfg, Path(_MESH), Path(""), material_tags, dim, Path(""),
-        name_to_tag=name_to_tag, tag_to_count=tag_to_count, tag_to_volume=tag_to_volume)
+    sim_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, dim, Path(""))
     sim_json["geometry"][0]["mesh"] = _MESH
     sim_json["output"] = {"advanced": {"save_time_sequence": False}}
     frozen = surface["frozen"]
@@ -203,29 +186,32 @@ def smooth(options: dict, meshes: dict) -> tuple:
 
 def _write_reduced_msh(group: dict, path: Path, dim: int) -> None:
     """problem()'s reduced mesh as the .msh PolyFEM_bin reads: every vertex, node tag = its
-    index + 1; the ambient cells (body 1) and the body cells (body 2) as physical groups 1 and
-    2, named "ambient" and "body"."""
+    index + 1; the cells of each material (body id: reduced_mesh's, 1 and 2 always) as the
+    physical group of that number, in material order, named "ambient" (1), "body" (2) or
+    "material_<id>"."""
     import gmsh
     V = np.asarray(group["vertices"], dtype=np.float64)
     cells = np.asarray(group["cells"], dtype=np.int64)
     body = np.asarray(group["body_ids"])
     coords = np.zeros((len(V), 3))
     coords[:, :dim] = V[:, :dim]
+    ids = sorted({1, 2} | {int(b) for b in body})
     gmsh.initialize()
     try:
         gmsh.model.add("polyfem_reduced_input")
-        entities = [gmsh.model.addDiscreteEntity(dim) for _ in (1, 2)]
+        entities = [gmsh.model.addDiscreteEntity(dim) for _ in ids]
         gmsh.model.mesh.addNodes(dim, entities[0], list(range(1, len(V) + 1)),
                                  coords.ravel().tolist())
         next_id = 1
-        for entity, b in zip(entities, (1, 2)):
+        for entity, b in zip(entities, ids):
             rows = cells[body == b]
             if len(rows):
                 gmsh.model.mesh.addElementsByType(entity, 4 if dim == 3 else 2,
                                                   list(range(next_id, next_id + len(rows))),
                                                   (rows + 1).ravel().tolist())
                 next_id += len(rows)
-        for entity, b, name in zip(entities, (1, 2), ("ambient", "body")):
+        for entity, b in zip(entities, ids):
+            name = {1: "ambient", 2: "body"}.get(b, f"material_{b}")
             gmsh.model.setPhysicalName(dim, gmsh.model.addPhysicalGroup(dim, [entity], b), name)
         gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
         gmsh.write(str(path))

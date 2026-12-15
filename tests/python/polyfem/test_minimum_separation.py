@@ -111,7 +111,7 @@ def _rounded(x):
 
 def _strip_paths(j):
     """The separation JSON without what names its inputs and outputs, its numbers to
-    rounding: the AMIPS weights divide by each tag's volume, which the file route sums from
+    rounding: the AMIPS weights divide by each class's volume, which the file route sums from
     the .msh (get_mesh_info) and the memory route from the arrays (reduced_mesh)."""
     j = copy.deepcopy(j)
     j["geometry"][0].pop("mesh")
@@ -144,12 +144,12 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, protected):
         selections=sides,
         smooth_positions=OPT_DEFAULTS["smoothDisplacementsOrPositions"] == 1)
     reduced = d / "reduced.msh"
-    _write_polyfem_reduced_msh(str(boxes3d), str(reduced), ambient_like_tags=[])
-    material_tags, dim, name_to_tag, tag_to_count, tag_to_volume = get_mesh_info(str(reduced))
+    _write_polyfem_reduced_msh(str(boxes3d), str(reduced))
+    _, dim, name_to_tag, _, tag_to_volume = get_mesh_info(str(reduced))
+    materials = [{"id": name_to_tag[c], "ambient": c == "ambient", "weight": ms.AMIPS_DEFAULTS[c],
+                  "volume": tag_to_volume[name_to_tag[c]]} for c in ("ambient", "body")]
     solution = d / "solution.txt"
-    file_json = build_polyfem_json(
-        cfg, reduced, d, material_tags, dim, solution, name_to_tag=name_to_tag,
-        tag_to_count=tag_to_count, tag_to_volume=tag_to_volume)
+    file_json = build_polyfem_json(cfg, reduced, d, materials, dim, solution)
     if protected:
         pin = d / "protected_pin.hdf5"
         write_pin_constraint_hdf5(
@@ -191,11 +191,12 @@ def test_warm_start_starts_at_the_solution(boxes3d):
 @pytest.mark.parametrize("use_nh_body", [False, True])
 def test_the_background_stays_amips_with_neohookean_bodies(tmp_path, use_nh_body):
     """use_nh_body models the bodies with NeoHookean; the background stays AMIPS either way, as the
-    spec says. The reduced mesh's material ids are 1 (ambient) and 2 (body), told apart by name:
-    until 2026-11 the test was `tag != 0`, which made ambient NeoHookean too."""
-    cfg = {"use_nh_body": use_nh_body, "amips_weights": {"ambient": 1e-6, "body": 1.0},
-           "useFitting": False, "useLaplacian": False}
-    j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, [1, 2], 3,
-                           tmp_path / "solution.txt", name_to_tag={"ambient": 1, "body": 2})
+    spec says. The materials' classes tell them apart: until 2026-11 the test was `tag != 0`,
+    which made ambient NeoHookean too."""
+    cfg = {"use_nh_body": use_nh_body, "useFitting": False, "useLaplacian": False}
+    materials = [{"id": 1, "ambient": True, "weight": 1e-6, "volume": 0.0},
+                 {"id": 2, "ambient": False, "weight": 1.0, "volume": 0.0}]
+    j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, materials, 3,
+                           tmp_path / "solution.txt")
     types = {m["id"]: m["type"] for m in j["materials"]}
     assert types == {1: "AMIPS", 2: "NeoHookean" if use_nh_body else "AMIPS"}
