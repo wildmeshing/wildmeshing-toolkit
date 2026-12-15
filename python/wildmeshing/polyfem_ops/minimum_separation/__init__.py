@@ -30,7 +30,7 @@ from ..constraints import interface_resources, parse_axes, pin_constraint
 from ..mesh_core import TaggedMesh, select_region_nodes
 from ..polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
                              check_polyfem_success, mesh_group_resources,
-                             reduced_mesh)
+                             polyfem_stop, reduced_mesh)
 
 
 # The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
@@ -67,7 +67,9 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
 
     solve(json, start) runs one solve from `start` (an earlier solve's
     "solution"; None: the rest pose) and returns _core.polyfem_simulate's
-    dictionary. Returns (the last solve's result, its active distance)."""
+    dictionary. Returns (the last solve's result, its active distance, how the
+    loop ended: "reached", "max_iterations", "already separated" or "no
+    contact")."""
     sep = cfg["sep"]
     growth = cfg.get("dhat_growth", OPT_DEFAULTS["dhat_growth"])
     init_dhat = cfg.get("init_dhat", sep)
@@ -101,7 +103,7 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
             print(f"Probe: initial gap "
                   f"{'not within dhat' if gap0 == np.inf else f'{gap0:.6e}'}"
                   f" >= sep {sep:.6e} — already separated. Stopping.")
-            return result, gap0
+            return result, gap0, "already separated"
         print(f"Probe: initial gap {gap0:.6e}")
         committed_dhat = gap0
         line_search_step = (growth - 1.0) * gap0
@@ -110,20 +112,24 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
         print(f"Starting dhat ramp at {j['contact']['dhat']:.6e}")
 
     max_iterations = cfg.get("max_iterations", OPT_DEFAULTS["max_iterations"])
+    ended = None
     for _ in range(max_iterations):
         result = solve(j, committed)
         active = _active_distance(result["log"])
         if active is None:
             print("No active distance found in output — contact not triggered. Stopping.")
+            ended = "no contact"
             break
         active_dist = active
         print(f"Current active distance: {active_dist:.6e}")
 
         if active_dist == np.inf:
             print("Active distance is infinite — no contact. Stopping.")
+            ended = "no contact"
             break
         if np.isclose(active_dist, sep, rtol=cfg.get("rtol", OPT_DEFAULTS["rtol"])) and active_dist > sep:
             print(f"Desired separation achieved (active distance {active_dist:.6e} >= {sep:.6e}). Stopping.")
+            ended = "reached"
             break
 
         if active_dist > sep:
@@ -161,7 +167,8 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
     else:
         print(f"Reached maximum iterations ({max_iterations}) without achieving desired "
               f"separation. Final active distance: {active_dist:.6e}")
-    return result, active_dist
+        ended = "max_iterations"
+    return result, active_dist, ended
 
 
 def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
@@ -193,22 +200,26 @@ def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
     result = None
     prev_kappa, prev_deficit = None, None
     max_iterations = cfg.get("max_iterations", OPT_DEFAULTS["max_iterations"])
+    ended = None
     for _ in range(max_iterations):
         j["solver"]["contact"]["barrier_stiffness"] = kappa
         result = solve(j, committed)
         active = _active_distance(result["log"])
         if active is None:
             print("No active distance found in output — contact not triggered. Stopping.")
+            ended = "no contact"
             break
         active_dist = active
         print(f"Current active distance: {active_dist:.6e}  (kappa={kappa:.6e})")
 
         if active_dist == np.inf:
             print("Active distance is infinite — no contact. Stopping.")
+            ended = "no contact"
             break
         if active_dist >= sep:
             print(f"Desired separation achieved (active distance {active_dist:.6e} >= {sep:.6e}, "
                   f"bounded above by dhat={dhat:.6e}). Stopping.")
+            ended = "reached"
             break
 
         # Always commit: the distance is monotone in kappa, no rollback.
@@ -229,7 +240,8 @@ def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
     else:
         print(f"Reached maximum iterations ({max_iterations}) without achieving desired "
               f"separation. Final active distance: {active_dist:.6e}")
-    return result, active_dist
+        ended = "max_iterations"
+    return result, active_dist, ended
 
 
 def _normalize_collision_pairs(raw_pairs: list) -> tuple[list, list]:
@@ -273,7 +285,7 @@ def _engine_cfg(p: dict) -> dict:
         "weight_laplacian": p["weight_laplacian"],
         "max_iterations": p["max_iterations"],
         "rtol": p["rtol"],
-        "nl_max_iterations": p["nl_max_iterations"],
+        "nl_max_iterations": p["max_nl_iterations"],
         "barrier_stiffness": p["barrier_stiffness"],
         "alpha_n": p["alpha_n"],
         "alpha_t": p["alpha_t"],
@@ -387,8 +399,13 @@ def separate(options: dict, meshes: dict) -> tuple:
     process (a wildmeshing built with WMTK_WITH_POLYFEM). Options: spec.json;
     "output" is unused. Returns ({"mesh": the input mesh, its vertices
     moved}, report: the final active distance "gap" in solver units, as
-    options["sep"], the number of PolyFEM "solves", and the "max_displacement"
-    in mesh units), as a component's memory interface; writes no files."""
+    options["sep"], the number of PolyFEM "solves", "stop_reasons" and
+    "nl_iterations": why each solve stopped and after how many Newton
+    iterations, "ended": how the outer loop ended ("reached",
+    "max_iterations", "already separated" or "no contact"), and the
+    "max_displacement" in mesh units), as a component's memory interface;
+    writes no files. With throw_on_nonconvergence, RuntimeError when a solve
+    stopped at max_nl_iterations or the loop at max_iterations."""
     from ... import _core
     if not hasattr(_core, "polyfem_simulate"):
         raise RuntimeError("minimum_separation: this wildmeshing is built without PolyFEM "
@@ -402,31 +419,45 @@ def separate(options: dict, meshes: dict) -> tuple:
     cfg, sep_json, resources, attributes, tagged = _inputs(p, mesh)
     # The settings a reader of the log needs (the window's progress, gui._polyfem).
     print(f"[minimum_separation] strategy {cfg['strategy']}, sep {cfg['sep']:.6e}, "
-          f"max_iterations {cfg['max_iterations']}, nl_max_iterations {cfg['nl_max_iterations']}")
+          f"max_iterations {cfg['max_iterations']}, max_nl_iterations {cfg['nl_max_iterations']}")
 
-    solves = 0
+    stops = []  # each solve's (why it stopped, its Newton iterations), from its log
 
     def solve(j, start):
-        nonlocal solves
-        solves += 1
         result = _core.polyfem_simulate(j, resources, attributes, initial_solution=start)
         check_polyfem_success(
             0, result["log"],
             allow_out_of_iterations=j["solver"]["nonlinear"].get("allow_out_of_iterations", False))
+        stops.append(polyfem_stop(result["log"]))
         return result
 
     if cfg["strategy"] == "dhat":
-        result, gap = _ramp_dhat(solve, sep_json, cfg)
+        result, gap, ended = _ramp_dhat(solve, sep_json, cfg)
     elif cfg["strategy"] == "stiffness":
-        result, gap = _raise_stiffness(solve, sep_json, cfg)
+        result, gap, ended = _raise_stiffness(solve, sep_json, cfg)
     else:
         raise ValueError(f'strategy must be "dhat" or "stiffness", got {cfg["strategy"]!r}')
+
+    if p["throw_on_nonconvergence"]:
+        capped = [i for i, (reason, _) in enumerate(stops, start=1) if "Iteration limit" in reason]
+        problems = []
+        if capped:
+            problems.append(f"solves {capped} of {len(stops)} stopped at max_nl_iterations "
+                            f"({p['max_nl_iterations']}) without converging")
+        if ended == "max_iterations":
+            problems.append(f"the outer loop stopped at max_iterations ({p['max_iterations']}) "
+                            f"without reaching sep {p['sep']:.6e} (gap {gap:.6e})")
+        if problems:
+            raise RuntimeError("minimum_separation: " + "; ".join(problems) + "; raise them, "
+                               "or unset throw_on_nonconvergence")
 
     u = result["displacement"] / cfg["scale"]   # solver units -> mesh units
     V = np.array(mesh["V"], dtype=np.float64)
     V[:, :tagged.mesh_dim] += u
     return {"mesh": dict(mesh, V=V)}, {
-        "gap": float(gap), "solves": solves, "max_displacement": float(np.abs(u).max())}
+        "gap": float(gap), "solves": len(stops), "stop_reasons": [r for r, _ in stops],
+        "nl_iterations": [n for _, n in stops], "ended": ended,
+        "max_displacement": float(np.abs(u).max())}
 
 
 def minimum_separation(options: dict) -> dict:

@@ -102,6 +102,23 @@ def test_minimum_separation_spec():
             spec.validate(R, bad)
 
 
+def test_both_name_their_newton_cap_max_nl_iterations():
+    # One name for the cap on the Newton iterations of a PolyFEM solve (until 2026-12-15:
+    # smoothing's max_iterations, separation's nl_max_iterations); separation's max_iterations
+    # caps its outer loop.
+    smoothing = spec.load_spec("laplacian_smoothing")
+    separation = spec.load_spec("minimum_separation")
+    required = {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a", "b"]]}
+    assert spec.validate(smoothing, {"input": "m.msh"})["max_nl_iterations"] == 1000
+    p = spec.validate(separation, required)
+    assert (p["max_nl_iterations"], p["max_iterations"], p["throw_on_nonconvergence"]) == (
+        1000, 10, False)
+    for rules, old in ((smoothing, {"input": "m.msh", "max_iterations": 5}),
+                       (separation, dict(required, nl_max_iterations=5))):
+        with pytest.raises(ValueError, match="unknown parameter"):
+            spec.validate(rules, old)
+
+
 def test_laplacian_smoothing_spec():
     R = spec.load_spec("laplacian_smoothing")
     p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1"})

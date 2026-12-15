@@ -152,9 +152,10 @@ FINISHED = re.compile(r"^\[\w+\]\[\w+\] Finished: (.+?) took [^(]*\(iters=(\d+)"
                       r"(?: .*?‖∇f‖=(\S+))?")
 DISTANCE = re.compile(r"^Minimum distance during solve: [^,]+, active distance: ([^,\s]+)"
                       r"(?:, dhat: (\S+))?")
+# (Their Newton caps were nl_max_iterations and max_iterations until 2026-12-15.)
 SEPARATION = re.compile(r"^\[minimum_separation\] strategy (\w+), sep (\S+), max_iterations "
-                        r"(\d+), nl_max_iterations (\d+)")
-SMOOTHING = re.compile(r"^\[laplacian_smoothing\] max_iterations (\d+)")
+                        r"(\d+), (?:max_nl|nl_max)_iterations (\d+)")
+SMOOTHING = re.compile(r"^\[laplacian_smoothing\] max(?:_nl)?_iterations (\d+)")
 GAP = re.compile(r"^Current active distance: (\S+)(?:\s+\(kappa=([^)\s]+)\))?")
 PROBE = re.compile(r"^Probe: initial gap ([-+.0-9eE]+|inf)\b")
 ENDS = {"Desired separation achieved": "reached", "Reached maximum iterations": "max_iterations",

@@ -21,6 +21,16 @@ from .mesh_core import _expr_atoms, parse_expression
 # ---------------------------------------------------------------------------
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+_FINISHED = re.compile(r"Finished: (.+?) took [^(]*\(iters=(\d+)")
+
+
+def polyfem_stop(lines) -> tuple:
+    """Why polyfem's nonlinear solver stopped and after how many Newton iterations, from its
+    log: the last "Finished:" line; ("unknown", -1) without one."""
+    found = [m for m in (_FINISHED.search(_ANSI_RE.sub("", line)) for line in lines) if m]
+    if not found:
+        return "unknown", -1
+    return found[-1].group(1).strip(), int(found[-1].group(2))
 
 
 def polyfem_bin() -> str:

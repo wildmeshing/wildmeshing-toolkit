@@ -390,10 +390,10 @@ def test_the_options_are_checked_together():
 def test_the_report_says_why_polyfem_stopped_and_the_cap_can_throw():
     mesh = grid_2d(14, 8, bar)
     capped = {"input": "m", "selection": "left & right", "weight_laplacian": 1e3,
-              "max_iterations": 1}
+              "max_nl_iterations": 1}
     _, report = smooth(capped, {"m": mesh})
     assert report["stop_reason"] == "Iteration limit reached" and report["iterations"] == 1
-    with pytest.raises(RuntimeError, match="stopped at max_iterations"):
+    with pytest.raises(RuntimeError, match=r"stopped at max_nl_iterations \(1\)"):
         smooth(dict(capped, throw_on_nonconvergence=True), {"m": mesh})
 
 

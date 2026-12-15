@@ -13,7 +13,6 @@ iterations.
 """
 
 import os
-import re
 from pathlib import Path
 
 import numpy as np
@@ -21,8 +20,8 @@ import numpy as np
 from .. import spec as _spec
 from ..constraints import fitting_constraint, laplacian_constraint, pin_constraint, write_hdf5
 from ..mesh_core import TaggedMesh
-from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, _ANSI_RE, build_polyfem_json,
-                             deep_merge, mesh_group_resources, polyfem_bin, reduced_mesh,
+from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, build_polyfem_json, deep_merge,
+                             mesh_group_resources, polyfem_bin, polyfem_stop, reduced_mesh,
                              step_run_polyfem_single)
 from ..surface_selection import select_surface
 
@@ -35,7 +34,6 @@ AMIPS_DEFAULTS = {"body": 1e-4, "ambient": 1e-6}
 _MESH = "smoothing_mesh"
 _FITTING, _LAPLACIAN = "interface_constraint.hdf5", "interface_constraint_laplacian.hdf5"
 _PIN = "fixed_vertices.hdf5"
-_FINISHED = re.compile(r"Finished: (.+?) took [^(]*\(iters=(\d+)")
 
 
 def _engine_cfg(p: dict) -> dict:
@@ -48,7 +46,7 @@ def _engine_cfg(p: dict) -> dict:
         "normalizePenalties": p["normalize_penalties"],
         "weight_fitting": p["weight_fitting"],
         "weight_laplacian": p["weight_laplacian"],
-        "max_iterations": p["max_iterations"],
+        "nl_max_iterations": p["max_nl_iterations"],
         "smoothDisplacementsOrPositions": 1 if p["smooth_positions"] else 0,
         "save_vtu": p["save_vtu"],
     }
@@ -66,14 +64,9 @@ def _validated(options: dict) -> dict:
 
 
 def _prepare(cfg: dict) -> dict:
-    """The smoothing's settings on engine keys: no contact, max_iterations as the nonlinear
-    solver's cap."""
+    """The smoothing's settings on engine keys: no contact."""
     cfg = dict(cfg)
     cfg["contact_enabled"] = False
-    # In smoothing there's no outer dhat loop, so `max_iterations` is unambiguous —
-    # alias it to `nl_max_iterations` for the polyfem nonlinear solver.
-    if "max_iterations" in cfg and "nl_max_iterations" not in cfg:
-        cfg["nl_max_iterations"] = cfg["max_iterations"]
     return cfg
 
 
@@ -140,21 +133,12 @@ def problem(p: dict, mesh: dict) -> tuple:
     return sim_json, resources, attributes, scale, info, surface
 
 
-def _finish(lines) -> tuple:
-    """Why polyfem's nonlinear solver stopped and after how many iterations, from its log: the
-    last "Finished:" line; ("unknown", -1) without one."""
-    found = [m for m in (_FINISHED.search(_ANSI_RE.sub("", line)) for line in lines) if m]
-    if not found:
-        return "unknown", -1
-    return found[-1].group(1).strip(), int(found[-1].group(2))
-
-
 def _check(p: dict, reason: str, iterations: int) -> None:
-    """With throw_on_nonconvergence, refuse a solve stopped at max_iterations."""
+    """With throw_on_nonconvergence, refuse a solve stopped at max_nl_iterations."""
     if p["throw_on_nonconvergence"] and "Iteration limit" in reason:
         raise RuntimeError(
-            f"laplacian_smoothing: polyfem stopped at max_iterations ({iterations}) without "
-            f"converging ({reason}); raise max_iterations, or unset throw_on_nonconvergence")
+            f"laplacian_smoothing: polyfem stopped at max_nl_iterations ({iterations}) without "
+            f"converging ({reason}); raise max_nl_iterations, or unset throw_on_nonconvergence")
 
 
 def smooth(options: dict, meshes: dict) -> tuple:
@@ -175,9 +159,9 @@ def smooth(options: dict, meshes: dict) -> tuple:
     mesh = meshes[p["input"]]
     sim_json, resources, attributes, scale, info, _ = problem(p, mesh)
     # The setting a reader of the log needs (the window's progress, gui._polyfem).
-    print(f"[laplacian_smoothing] max_iterations {p['max_iterations']}")
+    print(f"[laplacian_smoothing] max_nl_iterations {p['max_nl_iterations']}")
     result = _core.polyfem_simulate(sim_json, resources, attributes)
-    reason, iterations = _finish(result.get("log", []))
+    reason, iterations = polyfem_stop(result.get("log", []))
     _check(p, reason, iterations)
     u = np.asarray(result["displacement"])
     V = np.array(mesh["V"], dtype=np.float64)
@@ -256,7 +240,7 @@ def laplacian_smoothing(options: dict) -> dict:
 
     step_run_polyfem_single(polyfem_bin(), sim_json, sim_in / "smoothing.json", sim_out)
     with open(sim_out / "polyfem.log", encoding="utf-8", errors="replace") as f:
-        reason, iterations = _finish(f.read().splitlines())
+        reason, iterations = polyfem_stop(f.read().splitlines())
     _check(p, reason, iterations)
     u = np.loadtxt(str(solution))
     if u.ndim == 1:

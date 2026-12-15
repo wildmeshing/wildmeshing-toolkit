@@ -44,7 +44,8 @@ def test_minimum_separation_reaches_target(boxes3d, tmp_path, strategy):
     # 1. The bodies separated to the target, as the geometry and the loop measure it.
     gap = min_separation_3d(out_msh, SEL_A, SEL_B)
     target_mesh_units = SEP / SCALE
-    assert report["gap"] >= SEP
+    assert report["gap"] >= SEP and report["ended"] == "reached"
+    assert len(report["stop_reasons"]) == len(report["nl_iterations"]) == report["solves"]
     assert gap >= target_mesh_units * (1.0 - OPTIONS["rtol"] - 0.05), (
         f"achieved gap {gap:.4f} < target {target_mesh_units:.4f}")
     if strategy == "stiffness":
@@ -74,6 +75,23 @@ def test_minimum_separation_reaches_target(boxes3d, tmp_path, strategy):
     finally:
         gmsh.finalize()
     assert names == {"ambient", "tag_0", "tag_1"}
+
+
+@needs_in_process
+def test_the_report_says_how_each_solve_and_the_loop_ended_and_can_throw(boxes3d):
+    """Each solve's stop reason and Newton iterations, and how the outer loop ended; with
+    throw_on_nonconvergence, a solve stopped at max_nl_iterations, or the loop stopped at
+    max_iterations short of sep, throws."""
+    mesh = wm.read_mesh(boxes3d)
+    capped = dict(OPTIONS, input="m", strategy="stiffness", max_iterations=1, max_nl_iterations=1)
+    _, report = ms.separate(capped, {"m": mesh})
+    assert report["solves"] == 1 and report["ended"] == "max_iterations"
+    assert report["stop_reasons"] == ["Iteration limit reached"]
+    assert report["nl_iterations"] == [1] and report["gap"] < SEP
+    with pytest.raises(RuntimeError, match=r"solves \[1\] of 1 stopped at max_nl_iterations \(1\) "
+                                           r"without converging; the outer loop stopped at "
+                                           r"max_iterations \(1\) without reaching sep"):
+        ms.separate(dict(capped, throw_on_nonconvergence=True), {"m": mesh})
 
 
 @needs_in_process

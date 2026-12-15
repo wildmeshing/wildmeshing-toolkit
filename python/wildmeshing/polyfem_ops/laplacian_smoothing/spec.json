@@ -17,7 +17,7 @@
             "normalize_penalties",
             "weight_fitting",
             "weight_laplacian",
-            "max_iterations",
+            "max_nl_iterations",
             "smooth_positions",
             "throw_on_nonconvergence",
             "save_vtu",
@@ -100,10 +100,10 @@
         "doc": "Soft-constraint weight on the Laplacian."
     },
     {
-        "pointer": "/max_iterations",
+        "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap; reaching it is no error unless throw_on_nonconvergence."
+        "doc": "The cap on the Newton iterations of PolyFEM's nonlinear solve; reaching it is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/smooth_positions",
@@ -115,7 +115,7 @@
         "pointer": "/throw_on_nonconvergence",
         "type": "bool",
         "default": false,
-        "doc": "Throw if polyfem stopped at max_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many iterations."
+        "doc": "Throw if polyfem stopped at max_nl_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many Newton iterations (iterations)."
     },
     {
         "pointer": "/save_vtu",

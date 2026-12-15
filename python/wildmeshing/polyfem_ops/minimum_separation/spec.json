@@ -20,7 +20,8 @@
             "init_dhat",
             "max_iterations",
             "rtol",
-            "nl_max_iterations",
+            "max_nl_iterations",
+            "throw_on_nonconvergence",
             "barrier_stiffness",
             "alpha_n",
             "alpha_t",
@@ -145,7 +146,7 @@
         "pointer": "/max_iterations",
         "type": "int",
         "default": 10,
-        "doc": "Max outer iterations (dhat ramp / stiffness loop)."
+        "doc": "The most solves of the outer loop (the dhat ramp's or the stiffness loop's), the dhat ramp's probe aside; stopping there without reaching sep is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/rtol",
@@ -154,10 +155,16 @@
         "doc": "Relative tolerance on the achieved separation."
     },
     {
-        "pointer": "/nl_max_iterations",
+        "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap."
+        "doc": "The cap on the Newton iterations of each of PolyFEM's nonlinear solves; reaching it is no error unless throw_on_nonconvergence."
+    },
+    {
+        "pointer": "/throw_on_nonconvergence",
+        "type": "bool",
+        "default": false,
+        "doc": "Throw if a PolyFEM solve stopped at max_nl_iterations without converging, or the outer loop stopped at max_iterations without reaching sep. Either way the report holds why each solve stopped (stop_reasons), after how many Newton iterations (nl_iterations), and how the separation ended (ended: reached, max_iterations, already separated or no contact)."
     },
     {
         "pointer": "/barrier_stiffness",

@@ -1392,7 +1392,7 @@ def _distance(active, dhat):
 SEPARATING = [
     "  collision side 1 ('a & ambient'): 4 faces",
     "[minimum_separation] strategy stiffness, sep 2.000000e-03, max_iterations 10, "
-    "nl_max_iterations 1000",
+    "max_nl_iterations 1000",
     CALL, _distance(7.9e-05, 0.00202), _newton(0, 9365.64), _newton(1, 8684.14),
     _finished("Relative gradient vector too small", 2, 1.1e-05),
     "Current active distance: 1.777508e-03  (kappa=1.000000e+00)",
@@ -1405,7 +1405,7 @@ SEPARATED = SEPARATING + [
     "Desired separation achieved (active distance 2.010157e-03 >= 2.000000e-03, bounded above by "
     "dhat=2.020000e-03). Stopping."]
 # laplacian smoothing: its one solve running.
-SMOOTHING = ["[laplacian_smoothing] max_iterations 1000", CALL, _newton(0, 0.025),
+SMOOTHING = ["[laplacian_smoothing] max_nl_iterations 1000", CALL, _newton(0, 0.025),
              _newton(1, 0.00031)]
 
 
@@ -1443,7 +1443,7 @@ def test_a_separation_log_tells_its_solves():
 def test_a_dhat_ramp_log_tells_its_probe_and_overshoot():
     lines = [
         "[minimum_separation] strategy dhat, sep 1.500000e-03, max_iterations 2, "
-        "nl_max_iterations 500",
+        "max_nl_iterations 500",
         CALL, _distance(1e-03, 0.0015), _finished("Gradient vector norm too small", 0, 0.0),
         "Probe: initial gap 1.000000e-03", "Starting dhat ramp at 1.900000e-03",
         CALL, _distance(1.6e-03, 0.0019), _newton(0, 10.0),
@@ -1486,7 +1486,12 @@ def test_a_smoothing_log_tells_its_newton_iterations():
         "1", "3", "9.3e-09", "Gradient vector norm too small"]
     assert gui._progress_title("laplacian_smoothing", p, False) == \
         "laplacian smoothing, at most 1000 Newton iterations a solve"
-    assert gui._polyfem(["[laplacian_smoothing] max_iterations 1000"])["solves"] == []
+    assert gui._polyfem(["[laplacian_smoothing] max_nl_iterations 1000"])["solves"] == []
+    # the names a log from before 2026-12-15 gives the caps
+    assert gui._polyfem(["[laplacian_smoothing] max_iterations 700"])["newton_cap"] == 700
+    old = gui._polyfem(["[minimum_separation] strategy dhat, sep 1.0e-03, max_iterations 2, "
+                        "nl_max_iterations 600"])
+    assert (old["solve_cap"], old["newton_cap"]) == (2, 600)
 
 
 def _polyfem_gui(tmp_path, monkeypatch):
