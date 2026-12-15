@@ -296,31 +296,32 @@ def _engine_cfg(p: dict) -> dict:
         "use_nh_body": p["use_nh_body"],
         "nh_youngs": p["nh_youngs"],
         "nh_poisson": p["nh_poisson"],
-        "protected_regions": p["protected_regions"],
+        "frozen_regions": p["frozen_regions"],
     }
     if p["init_dhat"] > 0:
         cfg["init_dhat"] = p["init_dhat"]
     return cfg
 
 
-def _protected_pins(protected: list, tagged: TaggedMesh, dim: int) -> dict:
-    """protected_regions as hard constraints: {constraint name: its datasets}.
-    Pin every node of the matching cells exactly at rest (hard constraint via
-    augmented Lagrangian) so the contact pushes only the unprotected side and
-    protected geometry stays bit-identical. Entries are either a bare
-    expression (pin every component) or {"region": expr, "axes": "z"} to hold
-    only some components, which leaves the region free to slide along the
-    others. Regions sharing an axes spec go into one constraint."""
+def _frozen_pins(frozen: list, tagged: TaggedMesh, dim: int) -> dict:
+    """frozen_regions as hard constraints: {constraint name: its datasets}.
+    Pin every node of the matching cells exactly at rest (pin_constraint: a
+    hard constraint, which polyfem keeps exactly by solving without those
+    values), so that the contact moves only what is not frozen and frozen
+    geometry stays bit-identical. Entries are either a bare expression (pin every component)
+    or {"region": expr, "axes": "z"} to hold only some components, which
+    leaves the region free to slide along the others. Regions sharing an axes
+    spec go into one constraint."""
     groups: dict = {}
-    for entry in protected:
+    for entry in frozen:
         if isinstance(entry, dict):
             expr = entry.get("region")
             if expr is None:
-                raise ValueError(f"protected_regions entry {entry!r} needs 'region'")
+                raise ValueError(f"frozen_regions entry {entry!r} needs 'region'")
             extra = set(entry) - {"region", "axes"}
             if extra:
                 raise ValueError(
-                    f"protected_regions entry {entry!r}: unknown key(s) {sorted(extra)}")
+                    f"frozen_regions entry {entry!r}: unknown key(s) {sorted(extra)}")
             axes = parse_axes(entry.get("axes"), dim)
         else:
             expr, axes = entry, None
@@ -329,7 +330,7 @@ def _protected_pins(protected: list, tagged: TaggedMesh, dim: int) -> dict:
     for axes, exprs in groups.items():
         suffix = "" if axes is None else "_" + "".join("xyz"[a] for a in axes)
         data, _ = pin_constraint(select_region_nodes(tagged, exprs), dim, axes=axes)
-        pins[f"protected_pin{suffix}.hdf5"] = data
+        pins[f"frozen_pin{suffix}.hdf5"] = data
     return pins
 
 
@@ -386,7 +387,7 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     resources.update(r)
     attributes.update(a)
 
-    pins = _protected_pins(cfg["protected_regions"], tagged, tagged.mesh_dim)
+    pins = _frozen_pins(cfg["frozen_regions"], tagged, tagged.mesh_dim)
     if pins:
         resources.update({f"{name}/{field}": values
                           for name, data in pins.items() for field, values in data.items()})

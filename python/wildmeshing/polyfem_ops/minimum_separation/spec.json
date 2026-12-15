@@ -29,7 +29,7 @@
             "strategy",
             "dhat_growth",
             "max_stiffness_multiplier",
-            "protected_regions",
+            "frozen_regions",
             "use_nh_body",
             "nh_youngs",
             "nh_poisson"
@@ -231,13 +231,13 @@
         "doc": "Poisson ratio of the bodies when use_nh_body is on. Higher (towards 0.5) penalizes volume change harder; above ~0.48 conditioning suffers."
     },
     {
-        "pointer": "/protected_regions",
+        "pointer": "/frozen_regions",
         "type": "list",
         "default": [],
-        "doc": "Regions held at rest during the solve (hard pin via the augmented Lagrangian). An entry is either a wmtk Boolean cell expression (all components pinned) or {\"region\": expr, \"axes\": \"z\"} to pin only some components, leaving the region free to slide along the others."
+        "doc": "Regions held at rest during every solve: each node of each cell an entry holds on is pinned by a hard constraint, which PolyFEM keeps exactly by solving without those values (it is at rest at the start). An entry is either a tag expression tested on a cell's tags (all components held) or {\"region\": expr, \"axes\": \"z\"} to hold only some components, leaving the region free to slide along the others. An entry holding on no cell is refused."
     },
     {
-        "pointer": "/protected_regions/*",
+        "pointer": "/frozen_regions/*",
         "labels": "expression",
         "type": [
             "string",

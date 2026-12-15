@@ -119,7 +119,7 @@ def problem(p: dict, mesh: dict) -> tuple:
     sim_json["geometry"][0]["mesh"] = _MESH
     sim_json["output"] = {"advanced": {"save_time_sequence": False}}
     frozen = surface["frozen"]
-    if len(frozen):  # as minimum_separation's protected_regions: a hard constraint
+    if len(frozen):  # as minimum_separation's frozen_regions: a hard constraint
         constraints[_PIN], _ = pin_constraint(frozen, dim)
         sim_json.setdefault("constraints", {})["hard"] = [_PIN]
 

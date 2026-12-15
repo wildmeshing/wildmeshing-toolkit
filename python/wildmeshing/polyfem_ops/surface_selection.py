@@ -23,7 +23,8 @@ vertex on a region boundary or tracked simplex; the mesh boundary's vertices are
 (outer), as the mesh's own Dirichlet boundary holds them. ValueError if no vertex is free.
 
 free_selection, a second tag expression (empty: none), frees the held vertices whose labels
-satisfy it, the mesh boundary's excepted; it frees nothing else.
+satisfy it, the mesh boundary's excepted; it frees nothing else, and one that frees no vertex is
+refused (ValueError).
 """
 import warnings
 from collections import Counter
@@ -197,7 +198,8 @@ def select_surface(mesh, selection="", codimension=1, free_selection=""):
     off the mesh boundary, "freed": the ones free_selection freed from it, "outer": the mesh
     boundary's vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored},
     each array a sorted int64 array but simplices. ValueError when no vertex is free, for
-    codimension 2 on a 2D mesh, or for an expression naming an unknown tag."""
+    codimension 2 on a 2D mesh, for an expression naming an unknown tag, or for a
+    free_selection that frees no vertex."""
     if codimension not in (1, 2):
         raise ValueError(f"laplacian_smoothing: codimension {codimension!r}: 1 or 2")
     d = 3 if "tetrahedron" in mesh["cells"] else 2
@@ -344,9 +346,9 @@ def select_surface(mesh, selection="", codimension=1, free_selection=""):
                           stacklevel=2)
         freed = np.flatnonzero(picked & held).astype(np.int64)
         if not len(freed):
-            warnings.warn(f"laplacian_smoothing: free_selection {free_selection!r} frees no "
-                          f"vertex: it picks none of the {int(held.sum())} vertices {what} "
-                          "holds fixed", stacklevel=2)
+            raise ValueError(f"laplacian_smoothing: free_selection {free_selection!r} frees no "
+                             f"vertex: it picks none of the {int(held.sum())} vertices {what} "
+                             "holds fixed")
         held[freed] = False
     return {"dim": d, "codimension": codimension, "simplices": smoothed, "vertices": on_part,
             "free": free, "frozen": np.flatnonzero(held).astype(np.int64), "freed": freed,

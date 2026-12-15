@@ -410,8 +410,11 @@ def write_pin_constraint_hdf5(path: str, node_ids: np.ndarray, dim: int,
 def pin_constraint(node_ids: np.ndarray, dim: int, axes=None) -> tuple:
     """A pin constraint (A u = 0 on node_ids), as fitting_constraint returns
     one, and which axes it holds ("all axes" or e.g. "xz"): as a polyfem HARD
-    constraint (constraints/hard) it holds those nodes at rest via the
-    augmented Lagrangian — used for min-sep protected_regions.
+    constraint (constraints/hard) it holds those nodes exactly at rest. The
+    start (rest) satisfies it, so polyfem solves in the reduced space, those
+    values eliminated (ALSolver::solve_reduced); its augmented Lagrangian runs
+    only for a start that violates a constraint. Used for minimum
+    separation's frozen_regions and laplacian smoothing's held vertices.
 
     axes=None pins every component. Otherwise `axes` is a subset of the
     component indices (0=x, 1=y, 2=z) and only those are held, leaving the

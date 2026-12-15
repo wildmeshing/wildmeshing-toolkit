@@ -336,7 +336,7 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
         assert found and all(dropdowns[k] == ["box", "ambient"] for k in found), path
 
 
-def test_a_protected_region_takes_axes_in_the_window(tmp_path, monkeypatch):
+def test_a_frozen_region_takes_axes_in_the_window(tmp_path, monkeypatch):
     """A selection drawn as its text (a string its rule also takes as an object of one required
     field) has "+", a dropdown of that object's optional fields: one chosen makes the text the
     object's region, beside it the field chosen at its new value."""
@@ -348,29 +348,29 @@ def test_a_protected_region_takes_axes_in_the_window(tmp_path, monkeypatch):
     b.add_stage("mesh", "simwild")
     b.add_stage("push", "minimum_separation")
     rules = b.spec("minimum_separation")[0]
-    assert gui._widens(rules["/protected_regions/*"]) == ["axes"]
+    assert gui._widens(rules["/frozen_regions/*"]) == ["axes"]
     assert gui._widens(rules["/collision_pairs/*/*"]) == []  # a string alone
     assert gui._widens(rules["/amips_weights/*/selection"]) == []  # a string alone
     assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
-    b.set_option("push", "protected_regions", ["box", {"region": "box", "axes": "z"}])
+    b.set_option("push", "frozen_regions", ["box", {"region": "box", "axes": "z"}])
 
     imgui = pytest.importorskip("polyscope.imgui")
     combo, dropdowns, picked = imgui.Combo, {}, []
 
     def pick(label, i, items):  # "axes" in the first region's "+", once
         dropdowns[label] = list(items)
-        if "protected_regions" in label and label.endswith("/0/widen") and not picked:
+        if "frozen_regions" in label and label.endswith("/0/widen") and not picked:
             picked.append(label)
             return True, list(items).index("axes")
         return combo(label, i, items)
     monkeypatch.setattr(imgui, "Combo", pick)
     gui.run_window(b, "mock")
     assert len(picked) == 1
-    assert b.stage("push")["options"]["protected_regions"] == [
+    assert b.stage("push")["options"]["frozen_regions"] == [
         {"region": "box", "axes": ""}, {"region": "box", "axes": "z"}]
     widened = {k: v for k, v in dropdowns.items() if k.endswith("/widen")}
     # one "+": on the first region, a string; none on the second, already an object
-    assert [v for k, v in widened.items() if "protected_regions" in k] == [["axes"]]
+    assert [v for k, v in widened.items() if "frozen_regions" in k] == [["axes"]]
     polyscope.clear_user_callback()
 
 

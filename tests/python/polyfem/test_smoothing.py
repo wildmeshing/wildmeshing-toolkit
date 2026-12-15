@@ -323,7 +323,7 @@ def test_codimension_2_refuses_a_closed_surface_with_no_curve():
 def test_free_selection_frees_only_what_the_selection_holds():
     """free_selection frees the held vertices whose labels satisfy it and nothing else: the
     seam's free vertices stay as they were, the mesh boundary stays fixed (warned about), and a
-    free_selection that frees nothing only warns; one naming an unknown tag is refused."""
+    free_selection that frees nothing is refused, as one naming an unknown tag is."""
     mesh = grid_2d(14, 8, bar)
     before = select_surface(mesh, "left & right")
     assert before["freed"].size == 0
@@ -334,7 +334,8 @@ def test_free_selection_frees_only_what_the_selection_holds():
     assert ends <= freed <= held  # the seam's ends, on the bar's edges, among them
     assert set(surface["frozen"].tolist()) == held - freed
     assert surface["free"].tolist() == before["free"].tolist()
-    with pytest.warns(UserWarning, match="frees no vertex"):
+    with pytest.raises(ValueError, match="free_selection 'left & !right & !ambient' frees no "
+                                         "vertex"):
         select_surface(mesh, "left & right", free_selection="left & !right & !ambient")
     with pytest.raises(ValueError, match="free_selection 'nope' names unknown tag"):
         select_surface(mesh, "left & right", free_selection="nope")

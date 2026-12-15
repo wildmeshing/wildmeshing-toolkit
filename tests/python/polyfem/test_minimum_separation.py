@@ -95,15 +95,15 @@ def test_the_report_says_how_each_solve_and_the_loop_ended_and_can_throw(boxes3d
 
 
 @needs_in_process
-def test_separate_protected_region(boxes3d, tmp_path, monkeypatch):
-    """protected_regions: tag_1 is hard-pinned — tag_0 does all the moving
+def test_separate_frozen_region(boxes3d, tmp_path, monkeypatch):
+    """frozen_regions: tag_1 is hard-pinned — tag_0 does all the moving
     and every node of tag_1's cells stays at rest; separate writes no files."""
     monkeypatch.chdir(tmp_path)   # where PolyFEM's relative outputs would land
     mesh = wm.read_mesh(boxes3d)
     before = sorted(tmp_path.rglob("*"))
     meshes, report = ms.separate(dict(
         OPTIONS, input="m", max_iterations=8, strategy="stiffness",
-        protected_regions=["tag_1"]), {"m": mesh})
+        frozen_regions=["tag_1"]), {"m": mesh})
     assert sorted(tmp_path.rglob("*")) == before
     assert report["gap"] >= SEP
 
@@ -111,7 +111,7 @@ def test_separate_protected_region(boxes3d, tmp_path, monkeypatch):
     V0, V1 = mesh["V"], meshes["mesh"]["V"]
     pinned = select_region_nodes(tagged, ["tag_1"])
     drift = np.abs(V1[pinned] - V0[pinned]).max()
-    assert drift < 1e-9, f"protected tag_1 nodes moved by {drift:.3e}"
+    assert drift < 1e-9, f"frozen tag_1 nodes moved by {drift:.3e}"
     free = select_region_nodes(tagged, ["tag_0"])
     assert np.abs(V1[free] - V0[free]).max() > 0.1, "tag_0 did not move"
 
@@ -144,13 +144,13 @@ def _strip_paths(j):
 
 @needs_in_process
 @needs_polyfem
-@pytest.mark.parametrize("protected", [[], ["tag_1"]])
-def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, protected):
+@pytest.mark.parametrize("frozen", [[], ["tag_1"]])
+def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
     """The loop's first contact solve, which starts from rest, in process and through
     PolyFEM_bin from the files the old file route wrote: the same JSON but for the names of
-    its inputs, and the same deformed mesh. With protected_regions, the hard constraints too."""
+    its inputs, and the same deformed mesh. With frozen_regions, the hard constraints too."""
     p = spec.validate(spec.load_spec("minimum_separation"),
-                      dict(OPTIONS, input="m", protected_regions=protected))
+                      dict(OPTIONS, input="m", frozen_regions=frozen))
     mesh = wm.read_mesh(boxes3d)
     cfg, memory_json, resources, attributes, _ = ms._inputs(p, mesh)
 
@@ -168,12 +168,12 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, protected):
                   "volume": tag_to_volume[name_to_tag[c]]} for c in ("ambient", "body")]
     solution = d / "solution.txt"
     file_json = build_polyfem_json(cfg, reduced, d, materials, dim, solution)
-    if protected:
-        pin = d / "protected_pin.hdf5"
+    if frozen:
+        pin = d / "frozen_pin.hdf5"
         write_pin_constraint_hdf5(
-            str(pin), select_region_nodes(TaggedMesh(str(boxes3d)), protected), dim)
+            str(pin), select_region_nodes(TaggedMesh(str(boxes3d)), frozen), dim)
         file_json.setdefault("constraints", {})["hard"] = [str(pin)]
-        assert memory_json["constraints"]["hard"] == ["protected_pin.hdf5"]
+        assert memory_json["constraints"]["hard"] == ["frozen_pin.hdf5"]
     for j in (file_json, memory_json):
         j["contact"]["dhat"] = DHAT
     assert _strip_paths(file_json) == _strip_paths(memory_json)
