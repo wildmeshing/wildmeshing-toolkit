@@ -87,6 +87,9 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="nested-classes" name="nested-classes"></a>
 Classes</h2></td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_d_d_image.html">DDImage</a></td></tr>
+<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">A point's image by <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#aeca54c678ffd3148cab266698b48042c">apply_dd_all()</a>: its tet and coordinates, and whether a pair mapped it.  <a href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_d_d_image.html#details">More...</a><br /></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html">Pair</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
@@ -104,6 +107,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>apply_q</b> (Tet &amp
 <tr class="separator:aeb30fc35d3c3b0883b94058c354ff96d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afb6d39a11cbf887391ce05cd05a882fe" id="r_afb6d39a11cbf887391ce05cd05a882fe"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#afb6d39a11cbf887391ce05cd05a882fe">apply_dd</a> (Tet &amp;t, DBary &amp;b, const bool forward) const</td></tr>
 <tr class="separator:afb6d39a11cbf887391ce05cd05a882fe"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aeca54c678ffd3148cab266698b48042c" id="r_aeca54c678ffd3148cab266698b48042c"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#aeca54c678ffd3148cab266698b48042c">apply_dd_all</a> (const Tet &amp;t, const DBary &amp;b, const bool forward, std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_d_d_image.html">DDImage</a> &gt; &amp;out) const</td></tr>
+<tr class="separator:aeca54c678ffd3148cab266698b48042c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac5ad7b215b4553be757a719ced225b7e" id="r_ac5ad7b215b4553be757a719ced225b7e"><td class="memTemplParams" colspan="2"><a id="ac5ad7b215b4553be757a719ced225b7e" name="ac5ad7b215b4553be757a719ced225b7e"></a>
 template&lt;typename Step &gt; </td></tr>
 <tr class="memitem:ac5ad7b215b4553be757a719ced225b7e"><td class="memTemplItemLeft" align="right" valign="top">bool&#160;</td><td class="memTemplItemRight" valign="bottom"><b>apply_with</b> (Tet &amp;t, const bool forward, std::vector&lt; const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html">Pair</a> * &gt; *used, const Step &amp;step) const</td></tr>
@@ -167,6 +172,55 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>shared_bytes</b> = 
 </table>
 </div><div class="memdoc">
 <p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#a5a819a3ebb79c48cbfe7146ab588297d" title="Whether a pair mapped the point; used collects the pairs that did.">apply()</a> in double-doubles (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">Pair::map_dd</a>): 1 if a pair mapped the point, 0 if none did, -1 if one could not decide a step (t and b then as they were: map the point exactly). </p>
+
+</div>
+</div>
+<a id="aeca54c678ffd3148cab266698b48042c" name="aeca54c678ffd3148cab266698b48042c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aeca54c678ffd3148cab266698b48042c">&#9670;&#160;</a></span>apply_dd_all()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::VolumeMap::OpMap::apply_dd_all </td>
+          <td>(</td>
+          <td class="paramtype">const Tet &amp;&#160;</td>
+          <td class="paramname"><em>t</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const DBary &amp;&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_d_d_image.html">DDImage</a> &gt; &amp;&#160;</td>
+          <td class="paramname"><em>out</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#afb6d39a11cbf887391ce05cd05a882fe">apply_dd()</a> for a point the bounds may put on a boundary between a pair's pieces: every image it may have, through each pair as <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map.html#afb6d39a11cbf887391ce05cd05a882fe">apply_dd()</a> takes it, each pair's every image (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a9393dff693490a694b03ca612ef99093">Pair::map_dd_all</a>); false where a formula cannot be bounded. </p>
 
 </div>
 </div>

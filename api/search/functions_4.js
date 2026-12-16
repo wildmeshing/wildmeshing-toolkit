@@ -58,7 +58,8 @@ var searchData=
   ['execute_55',['execute',['../structwmtk_1_1_execute_pass.html#ada41231e9a66263fda25d37fc4a383d5',1,'wmtk::ExecutePass']]],
   ['executepass_56',['ExecutePass',['../structwmtk_1_1_execute_pass.html#a922fdd528b06468eafe56f70d0b8d2aa',1,'wmtk::ExecutePass']]],
   ['exit_57',['exit',['../classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a9498b196e529f68a3227187af54e21b6',1,'wmtk::components::tracking::volume::StarPatch']]],
-  ['extend_5fbbox_58',['extend_bbox',['../structwmtk_1_1utils_1_1_feature_inputs.html#afea0918d616a04e6461f7c97d2281d78',1,'wmtk::utils::FeatureInputs']]],
-  ['extract_5fcurve_5fmesh_59',['extract_curve_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tri_mesh.html#a677ffc3e0f6c1b7a009e90933c4c4101',1,'wmtk::components::manifold_extraction::ManExtractTriMesh']]],
-  ['extract_5fsurface_5fmesh_60',['extract_surface_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html#a35d161b8df489c60086efe44e9885b8b',1,'wmtk::components::manifold_extraction::ManExtractTetMesh']]]
+  ['exit_5fdd_58',['exit_dd',['../classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#aa92c266ad1b723116a0dbc97065bac06',1,'wmtk::components::tracking::volume::StarPatch']]],
+  ['extend_5fbbox_59',['extend_bbox',['../structwmtk_1_1utils_1_1_feature_inputs.html#afea0918d616a04e6461f7c97d2281d78',1,'wmtk::utils::FeatureInputs']]],
+  ['extract_5fcurve_5fmesh_60',['extract_curve_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tri_mesh.html#a677ffc3e0f6c1b7a009e90933c4c4101',1,'wmtk::components::manifold_extraction::ManExtractTriMesh']]],
+  ['extract_5fsurface_5fmesh_61',['extract_surface_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html#a35d161b8df489c60086efe44e9885b8b',1,'wmtk::components::manifold_extraction::ManExtractTetMesh']]]
 ];

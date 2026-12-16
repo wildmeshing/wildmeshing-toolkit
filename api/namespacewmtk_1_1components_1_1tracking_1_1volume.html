@@ -253,6 +253,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>inside</b> (const Eig
 <tr class="separator:a5246dcaea10386c3ba0a8eff0f0f86e0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa2b80e1c9a438b3e2073c497462c8574" id="r_aa2b80e1c9a438b3e2073c497462c8574"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#aa2b80e1c9a438b3e2073c497462c8574">dd_where</a> (const bounded::Point &amp;p, const std::array&lt; bounded::Point, 4 &gt; &amp;c, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; *l)</td></tr>
 <tr class="separator:aa2b80e1c9a438b3e2073c497462c8574"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7e0d8d5358873ff3b4a5ffa6250c8fd8" id="r_a7e0d8d5358873ff3b4a5ffa6250c8fd8"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="namespacewmtk_1_1components_1_1tracking_1_1volume.html#a7e0d8d5358873ff3b4a5ffa6250c8fd8">dd_may_hold</a> (const bounded::Point &amp;p, const std::array&lt; bounded::Point, 4 &gt; &amp;c, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &amp;l, int &amp;undecided)</td></tr>
+<tr class="separator:a7e0d8d5358873ff3b4a5ffa6250c8fd8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a7fbe912d8a2c0387714fbb41e9464bdd" id="r_a7fbe912d8a2c0387714fbb41e9464bdd"><td class="memItemLeft" align="right" valign="top"><a id="a7fbe912d8a2c0387714fbb41e9464bdd" name="a7fbe912d8a2c0387714fbb41e9464bdd"></a>
 std::optional&lt; std::pair&lt; Eigen::Vector3d, double &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>chebyshev</b> (const std::vector&lt; Eigen::Vector3d &gt; &amp;N, const std::vector&lt; double &gt; &amp;b, const Eigen::Vector3d &amp;x0, double L, double t_max)</td></tr>
 <tr class="memdesc:a7fbe912d8a2c0387714fbb41e9464bdd"><td class="mdescLeft">&#160;</td><td class="mdescRight">max t subject to N_i . x + t &lt;= b_i, |x - x0|_inf &lt;= L and t &lt;= t_max, by a dense simplex: the largest ball (in the normals' metric) around a point of the polytope. <code>x0</code> need not be inside: the start is t at its most negative. Returns (x, t), nothing if the solver fails. <br /></td></tr>
@@ -524,6 +526,47 @@ template&lt;typename Accept &gt; </td></tr>
       </table>
 </div><div class="memdoc">
 <p>A convex realization of a ball whose boundary holds every vertex but at most the one apex: Tutte on the boundary sphere, Maxwell-Cremona lift, the apex at the centroid. </p>
+
+</div>
+</div>
+<a id="a7e0d8d5358873ff3b4a5ffa6250c8fd8" name="a7e0d8d5358873ff3b4a5ffa6250c8fd8"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7e0d8d5358873ff3b4a5ffa6250c8fd8">&#9670;&#160;</a></span>dd_may_hold()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">int wmtk::components::tracking::volume::dd_may_hold </td>
+          <td>(</td>
+          <td class="paramtype">const bounded::Point &amp;&#160;</td>
+          <td class="paramname"><em>p</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::array&lt; bounded::Point, 4 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>c</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>l</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int &amp;&#160;</td>
+          <td class="paramname"><em>undecided</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>For p the bounds may put on the tet c's boundary: -1 if p is provably outside; 1 if it may be in the tet, with its coordinates there by the tet's formula in <code>l</code> &ndash; within their bounds for every point p stands for, in the tet or not &ndash; and in <code>undecided</code> bit k for each face (the one opposite c[k]) whose side the bounds cannot tell; 0 if the tet is flat to the bounds or a coordinate cannot be bounded. </p>
 
 </div>
 </div>

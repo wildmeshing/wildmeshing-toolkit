@@ -196,12 +196,13 @@ var searchData=
   ['execute_193',['execute',['../structwmtk_1_1_execute_pass.html#ada41231e9a66263fda25d37fc4a383d5',1,'wmtk::ExecutePass']]],
   ['executepass_194',['executepass',['../structwmtk_1_1_execute_pass.html#a922fdd528b06468eafe56f70d0b8d2aa',1,'wmtk::ExecutePass::ExecutePass()'],['../structwmtk_1_1_execute_pass.html',1,'wmtk::ExecutePass&lt; AppMesh &gt;']]],
   ['exit_195',['exit',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html',1,'wmtk::components::tracking::volume::StarPatch::Exit'],['../classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a9498b196e529f68a3227187af54e21b6',1,'wmtk::components::tracking::volume::StarPatch::exit(const Eigen::Vector3d &amp;x, double *min=nullptr) const']]],
-  ['exit_5fno_5ffolds_196',['exit_no_folds',['../structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#af6b06579e164d7960a0061e1c7597b3c',1,'wmtk::components::topological_offset::Parameters']]],
-  ['expansion_197',['Expansion',['../structwmtk_1_1components_1_1tracking_1_1bounded_1_1_expansion.html',1,'wmtk::components::tracking::bounded']]],
-  ['exportstruct_198',['ExportStruct',['../structwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh_1_1_export_struct.html',1,'wmtk::components::tetwild::TetWildMesh']]],
-  ['expression_199',['Expression',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_expression.html',1,'wmtk::components::simwild::expression_parser']]],
-  ['expression_20parser_20for_20tags_200',['Expression Parser for Tags',['../md_components_2simwild_2wmtk_2components_2simwild_2expression__parser_2_r_e_a_d_m_e.html',1,'']]],
-  ['extend_5fbbox_201',['extend_bbox',['../structwmtk_1_1utils_1_1_feature_inputs.html#afea0918d616a04e6461f7c97d2281d78',1,'wmtk::utils::FeatureInputs']]],
-  ['extract_5fcurve_5fmesh_202',['extract_curve_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tri_mesh.html#a677ffc3e0f6c1b7a009e90933c4c4101',1,'wmtk::components::manifold_extraction::ManExtractTriMesh']]],
-  ['extract_5fsurface_5fmesh_203',['extract_surface_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html#a35d161b8df489c60086efe44e9885b8b',1,'wmtk::components::manifold_extraction::ManExtractTetMesh']]]
+  ['exit_5fdd_196',['exit_dd',['../classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#aa92c266ad1b723116a0dbc97065bac06',1,'wmtk::components::tracking::volume::StarPatch']]],
+  ['exit_5fno_5ffolds_197',['exit_no_folds',['../structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#af6b06579e164d7960a0061e1c7597b3c',1,'wmtk::components::topological_offset::Parameters']]],
+  ['expansion_198',['Expansion',['../structwmtk_1_1components_1_1tracking_1_1bounded_1_1_expansion.html',1,'wmtk::components::tracking::bounded']]],
+  ['exportstruct_199',['ExportStruct',['../structwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh_1_1_export_struct.html',1,'wmtk::components::tetwild::TetWildMesh']]],
+  ['expression_200',['Expression',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_expression.html',1,'wmtk::components::simwild::expression_parser']]],
+  ['expression_20parser_20for_20tags_201',['Expression Parser for Tags',['../md_components_2simwild_2wmtk_2components_2simwild_2expression__parser_2_r_e_a_d_m_e.html',1,'']]],
+  ['extend_5fbbox_202',['extend_bbox',['../structwmtk_1_1utils_1_1_feature_inputs.html#afea0918d616a04e6461f7c97d2281d78',1,'wmtk::utils::FeatureInputs']]],
+  ['extract_5fcurve_5fmesh_203',['extract_curve_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tri_mesh.html#a677ffc3e0f6c1b7a009e90933c4c4101',1,'wmtk::components::manifold_extraction::ManExtractTriMesh']]],
+  ['extract_5fsurface_5fmesh_204',['extract_surface_mesh',['../classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html#a35d161b8df489c60086efe44e9885b8b',1,'wmtk::components::manifold_extraction::ManExtractTetMesh']]]
 ];

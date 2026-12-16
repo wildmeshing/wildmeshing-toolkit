@@ -105,6 +105,8 @@ Public Attributes</h2></td></tr>
 <tr class="separator:a7c68bd460b598e7afc9c13a38b0faa62"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a070348d97250545314ea52e9170d8661" id="r_a070348d97250545314ea52e9170d8661"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a070348d97250545314ea52e9170d8661">source_accuracy</a> = 0x1p-50</td></tr>
 <tr class="separator:a070348d97250545314ea52e9170d8661"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a50929209d150792dbb2d32e3f600c9fb" id="r_a50929209d150792dbb2d32e3f600c9fb"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_options.html#a50929209d150792dbb2d32e3f600c9fb">check_fast_bounds</a> = false</td></tr>
+<tr class="separator:a50929209d150792dbb2d32e3f600c9fb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>How a <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html" title="The map between the first and the last state of a tet mesh&#39;s volume, region by region,...">VolumeMap</a> keeps what it builds. </p>
@@ -160,6 +162,21 @@ Public Attributes</h2></td></tr>
       </table>
 </div><div class="memdoc">
 <p>Every mapped point is stored precisely enough to say which point it came from, and that is checked: the stored point (VolumePoint::position and tail) is mapped back and must return to the point it started as, to within <code>source_accuracy</code> of the diagonal of the operations' box; one that does not is stored with one more term, and checked again, until it does (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_stats.html#a72052b99a97282329ca66faa01011b54">VolumeMapStats::tailed</a>, uncertified). Mapping costs about twice as much. Off: a mapped point is stored as its doubles alone. </p>
+
+</div>
+</div>
+<a id="a50929209d150792dbb2d32e3f600c9fb" name="a50929209d150792dbb2d32e3f600c9fb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a50929209d150792dbb2d32e3f600c9fb">&#9670;&#160;</a></span>check_fast_bounds</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::VolumeMapOptions::check_fast_bounds = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>For tests, slow: what certify's double-double bounds decide (map_surfaces' stage 0) is also checked exactly &ndash; each vertex they pass is mapped back exactly, and its exact point and its emitted one must map to within the bounds' claims; one that does not is counted (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a2d9b5f980ad0a7fc977c67b8fad1b94b">VolumeSurfaceStats::stage0_fast_wrong</a>, a warning). </p>
 
 </div>
 </div>

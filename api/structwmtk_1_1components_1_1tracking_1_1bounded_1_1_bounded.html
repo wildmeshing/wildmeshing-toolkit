@@ -81,9 +81,6 @@ $(function() {
 </div><!--header-->
 <div class="contents">
 
-<p>A number known to within a bound: |exact - (v.hi + v.lo)| &lt;= e.  
- <a href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html#details">More...</a></p>
-
 <p><code>#include &lt;<a class="el" href="volume__dd_8hpp_source.html">volume_dd.hpp</a>&gt;</code></p>
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-methods" name="pub-methods"></a>
@@ -98,6 +95,18 @@ Public Member Functions</h2></td></tr>
 <tr class="memitem:a634ad507fe6faf0d3d2b0f2c7ea405eb" id="r_a634ad507fe6faf0d3d2b0f2c7ea405eb"><td class="memItemLeft" align="right" valign="top"><a id="a634ad507fe6faf0d3d2b0f2c7ea405eb" name="a634ad507fe6faf0d3d2b0f2c7ea405eb"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>mag</b> () const</td></tr>
 <tr class="separator:a634ad507fe6faf0d3d2b0f2c7ea405eb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5722ca85ee20d846a4666b7bf25343f5" id="r_a5722ca85ee20d846a4666b7bf25343f5"><td class="memItemLeft" align="right" valign="top"><a id="a5722ca85ee20d846a4666b7bf25343f5" name="a5722ca85ee20d846a4666b7bf25343f5"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>boxed</b> () const</td></tr>
+<tr class="memdesc:a5722ca85ee20d846a4666b7bf25343f5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether it has terms in a box's coordinates. <br /></td></tr>
+<tr class="separator:a5722ca85ee20d846a4666b7bf25343f5"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afbcc6890c4258b6361739842f08c3bbf" id="r_afbcc6890c4258b6361739842f08c3bbf"><td class="memItemLeft" align="right" valign="top"><a id="afbcc6890c4258b6361739842f08c3bbf" name="afbcc6890c4258b6361739842f08c3bbf"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>spread</b> () const</td></tr>
+<tr class="memdesc:afbcc6890c4258b6361739842f08c3bbf"><td class="mdescLeft">&#160;</td><td class="mdescRight">|g[0]| + |g[1]| + |g[2]|: how far the terms in x reach over the box (not rounded up). <br /></td></tr>
+<tr class="separator:afbcc6890c4258b6361739842f08c3bbf"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae9fce7ca1683a337c37e55c772d677ad" id="r_ae9fce7ca1683a337c37e55c772d677ad"><td class="memItemLeft" align="right" valign="top"><a id="ae9fce7ca1683a337c37e55c772d677ad" name="ae9fce7ca1683a337c37e55c772d677ad"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>rad</b> () const</td></tr>
+<tr class="memdesc:ae9fce7ca1683a337c37e55c772d677ad"><td class="mdescLeft">&#160;</td><td class="mdescRight">A bound on |exact - v| over the whole box: e, plus the reach of the terms in x. <br /></td></tr>
+<tr class="separator:ae9fce7ca1683a337c37e55c772d677ad"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad82e04e5c42c05af2d9365af05ea89b1" id="r_ad82e04e5c42c05af2d9365af05ea89b1"><td class="memItemLeft" align="right" valign="top"><a id="ad82e04e5c42c05af2d9365af05ea89b1" name="ad82e04e5c42c05af2d9365af05ea89b1"></a>
 int&#160;</td><td class="memItemRight" valign="bottom"><b>sign</b> () const</td></tr>
 <tr class="memdesc:ad82e04e5c42c05af2d9365af05ea89b1"><td class="mdescLeft">&#160;</td><td class="mdescRight">1 or -1 where the bound proves the sign, 0 where it cannot (an exact zero included). <br /></td></tr>
@@ -122,9 +131,13 @@ Public Attributes</h2></td></tr>
 <tr class="memitem:ab8e3464c831dbb1941b93324c0cda78a" id="r_ab8e3464c831dbb1941b93324c0cda78a"><td class="memItemLeft" align="right" valign="top"><a id="ab8e3464c831dbb1941b93324c0cda78a" name="ab8e3464c831dbb1941b93324c0cda78a"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>e</b> = 0</td></tr>
 <tr class="separator:ab8e3464c831dbb1941b93324c0cda78a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2be0e27ba9c78278ec596a75b52b3c9e" id="r_a2be0e27ba9c78278ec596a75b52b3c9e"><td class="memItemLeft" align="right" valign="top"><a id="a2be0e27ba9c78278ec596a75b52b3c9e" name="a2be0e27ba9c78278ec596a75b52b3c9e"></a>
+std::array&lt; double, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>g</b> = {{0, 0, 0}}</td></tr>
+<tr class="separator:a2be0e27ba9c78278ec596a75b52b3c9e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>A number known to within a bound: |exact - (v.hi + v.lo)| &lt;= e. </p>
+<div class="textblock"><p>A number known to within a bound: |exact - (v.hi + v.lo)| &lt;= e.</p>
+<p>Or, where it was computed from a box (a point known to within its bounds, as a box with coordinates x in [-1, 1]^3), known to first order in x: the exact value at the box's point x is v + g[0] x[0] + g[1] x[1] + g[2] x[2] + d, |d| &lt;= e. An affine (centred) form: an operation carries the terms in x exactly to first order, and only what is beyond them &ndash; their products, the bounds' cross terms, roundings &ndash; goes into e. A computation that stretches the box by s takes its numbers to within about s times the box, where bounding every intermediate value on its own (g folded into e at each operation) loses what the values share and grows by the condition of each formula instead (the dependency problem: hundreds to thousands of times a step of a map, which itself stretches by about 1). Without a box (g = 0: every number but those) each operation is the plain one, bit for bit. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/tracking/wmtk/components/tracking/<a class="el" href="volume__dd_8hpp_source.html">volume_dd.hpp</a></li>
 </ul>

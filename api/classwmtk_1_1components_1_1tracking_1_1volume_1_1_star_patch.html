@@ -78,6 +78,7 @@ $(function() {
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pub-static-methods">Static Public Member Functions</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
+<a href="#pri-methods">Private Member Functions</a> &#124;
 <a href="#pri-attribs">Private Attributes</a> &#124;
 <a href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::components::tracking::volume::StarPatch Class Reference</div></div>
@@ -198,11 +199,14 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>same_centre</b> (cons
 const bounded::Point &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>dd_centre</b> () const</td></tr>
 <tr class="memdesc:a988214d22fb04901a2588d7426aa6ad2"><td class="mdescLeft">&#160;</td><td class="mdescRight">The exact centre as double-doubles. <br /></td></tr>
 <tr class="separator:a988214d22fb04901a2588d7426aa6ad2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7150ac8d0ce4285a64290a1bc0fe4261" id="r_a7150ac8d0ce4285a64290a1bc0fe4261"><td class="memItemLeft" align="right" valign="top"><a id="a7150ac8d0ce4285a64290a1bc0fe4261" name="a7150ac8d0ce4285a64290a1bc0fe4261"></a>
-std::optional&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_d_d_exit.html">DDExit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>exit_dd</b> (const bounded::Point &amp;x) const</td></tr>
-<tr class="separator:a7150ac8d0ce4285a64290a1bc0fe4261"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa92c266ad1b723116a0dbc97065bac06" id="r_aa92c266ad1b723116a0dbc97065bac06"><td class="memItemLeft" align="right" valign="top"><a id="aa92c266ad1b723116a0dbc97065bac06" name="aa92c266ad1b723116a0dbc97065bac06"></a>
+std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_d_d_exit.html">DDExit</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>exit_dd</b> (const bounded::Point &amp;x, bool strict_only=false) const</td></tr>
+<tr class="memdesc:aa92c266ad1b723116a0dbc97065bac06"><td class="mdescLeft">&#160;</td><td class="mdescRight">With strict_only, only a face whose cone provably holds x strictly inside (else none). <br /></td></tr>
+<tr class="separator:aa92c266ad1b723116a0dbc97065bac06"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af241a3f505de41552f2f1f98de200e97" id="r_af241a3f505de41552f2f1f98de200e97"><td class="memItemLeft" align="right" valign="top">std::optional&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#af241a3f505de41552f2f1f98de200e97">locate_dd</a> (const bounded::Point &amp;y) const</td></tr>
 <tr class="separator:af241a3f505de41552f2f1f98de200e97"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a341b810228775b6a6b5bbe51726e9845" id="r_a341b810228775b6a6b5bbe51726e9845"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a341b810228775b6a6b5bbe51726e9845">locate_dd_all</a> (const bounded::Point &amp;y) const</td></tr>
+<tr class="separator:a341b810228775b6a6b5bbe51726e9845"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad2b8085a62114b28a910b430e5dd8fe0" id="r_ad2b8085a62114b28a910b430e5dd8fe0"><td class="memItemLeft" align="right" valign="top"><a id="ad2b8085a62114b28a910b430e5dd8fe0" name="ad2b8085a62114b28a910b430e5dd8fe0"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>bytes</b> () const</td></tr>
 <tr class="memdesc:ad2b8085a62114b28a910b430e5dd8fe0"><td class="mdescLeft">&#160;</td><td class="mdescRight">About the memory it holds, in bytes. <br /></td></tr>
@@ -226,6 +230,11 @@ std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="
 <tr class="memitem:a16a7023825ed3809712687602f8f6f3d" id="r_a16a7023825ed3809712687602f8f6f3d"><td class="memItemLeft" align="right" valign="top"><a id="a16a7023825ed3809712687602f8f6f3d" name="a16a7023825ed3809712687602f8f6f3d"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>corners</b></td></tr>
 <tr class="separator:a16a7023825ed3809712687602f8f6f3d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
+Private Member Functions</h2></td></tr>
+<tr class="memitem:af178cde02ec2d7a6ff7c48c7bf0eaa81" id="r_af178cde02ec2d7a6ff7c48c7bf0eaa81"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#af178cde02ec2d7a6ff7c48c7bf0eaa81">box_meets</a> (size_t k, const Eigen::Vector3d &amp;lo, const Eigen::Vector3d &amp;hi) const</td></tr>
+<tr class="separator:af178cde02ec2d7a6ff7c48c7bf0eaa81"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
@@ -275,6 +284,49 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_centre_double</b> =
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Tets embedded with every one the same way round, and a centre that sees every boundary face from inside: a ray from it leaves the patch through one face, once. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
+<a id="af178cde02ec2d7a6ff7c48c7bf0eaa81" name="af178cde02ec2d7a6ff7c48c7bf0eaa81"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af178cde02ec2d7a6ff7c48c7bf0eaa81">&#9670;&#160;</a></span>box_meets()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tracking::volume::StarPatch::box_meets </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>k</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>lo</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const Eigen::Vector3d &amp;&#160;</td>
+          <td class="paramname"><em>hi</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Whether tet k may hold a point in [lo, hi]: the box meets the tet's exact box, padded outwards against rounding. </p>
+
+</div>
+</div>
 <a id="adad8049635b648cc7e1cb2a0f8f3bae0" name="adad8049635b648cc7e1cb2a0f8f3bae0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#adad8049635b648cc7e1cb2a0f8f3bae0">&#9670;&#160;</a></span>conditioning()</h2>
 
@@ -367,6 +419,25 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_centre_double</b> =
       </table>
 </div><div class="memdoc">
 <p><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a0dadc7daab063604121bb3bd099777a5" title="The same, the coordinates exact.">locate_exact()</a> for y known to within its bounds: the tet holding y strictly inside, provably, and y's coordinates there. </p>
+
+</div>
+</div>
+<a id="a341b810228775b6a6b5bbe51726e9845" name="a341b810228775b6a6b5bbe51726e9845"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a341b810228775b6a6b5bbe51726e9845">&#9670;&#160;</a></span>locate_dd_all()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt; std::pair&lt; size_t, std::array&lt; <a class="el" href="structwmtk_1_1components_1_1tracking_1_1bounded_1_1_bounded.html">bounded::Bounded</a>, 4 &gt; &gt; &gt; wmtk::components::tracking::volume::StarPatch::locate_dd_all </td>
+          <td>(</td>
+          <td class="paramtype">const bounded::Point &amp;&#160;</td>
+          <td class="paramname"><em>y</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p><a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#af241a3f505de41552f2f1f98de200e97">locate_dd()</a> for y the bounds may put on a face between tets: the tet holding y strictly inside, as <a class="el" href="classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#af241a3f505de41552f2f1f98de200e97">locate_dd()</a> finds it, if there is one; else every tet that may hold y, each with y's coordinates by its own formula. Empty where one of their formulas cannot be bounded (or no tet may hold y). </p>
 
 </div>
 </div>

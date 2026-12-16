@@ -94,6 +94,8 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>map</b> (Tet 
 <tr class="separator:a817b67fc5ed74be3d2dae78769963d33"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af6bc14f43262cbc62676a4bbe19eff10" id="r_af6bc14f43262cbc62676a4bbe19eff10"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">map_dd</a> (Tet &amp;t, DBary &amp;b, const bool forward) const</td></tr>
 <tr class="separator:af6bc14f43262cbc62676a4bbe19eff10"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9393dff693490a694b03ca612ef99093" id="r_a9393dff693490a694b03ca612ef99093"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a9393dff693490a694b03ca612ef99093">map_dd_all</a> (const Tet &amp;t, const DBary &amp;b, const bool forward, std::vector&lt; std::pair&lt; Tet, DBary &gt; &gt; &amp;out) const</td></tr>
+<tr class="separator:a9393dff693490a694b03ca612ef99093"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4f0b757c9a016ed0b9ad6d3a9bc534b3" id="r_a4f0b757c9a016ed0b9ad6d3a9bc534b3"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a4f0b757c9a016ed0b9ad6d3a9bc534b3">map_pieces</a> (std::vector&lt; <a class="el" href="struct_piece.html">Piece</a> &gt; &amp;pieces, bool forward, <a class="el" href="struct_piece_context.html">PieceContext</a> &amp;ctx) const</td></tr>
 <tr class="separator:a4f0b757c9a016ed0b9ad6d3a9bc534b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a13ce1080a8e7d358518600a48c41007a" id="r_a13ce1080a8e7d358518600a48c41007a"><td class="memItemLeft" align="right" valign="top"><a id="a13ce1080a8e7d358518600a48c41007a" name="a13ce1080a8e7d358518600a48c41007a"></a>
@@ -151,6 +153,55 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>real</b> = true</td><
 </table>
 </div><div class="memdoc">
 <p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#a817b67fc5ed74be3d2dae78769963d33">map_q()</a> in double-doubles, for coordinates known to within their bounds (summing to 1 exactly): false where the bounds cannot decide a step (nothing changed), for the caller to map the point exactly. By default never. </p>
+
+</div>
+</div>
+<a id="a9393dff693490a694b03ca612ef99093" name="a9393dff693490a694b03ca612ef99093"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9393dff693490a694b03ca612ef99093">&#9670;&#160;</a></span>map_dd_all()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual bool wmtk::components::tracking::VolumeMap::OpMap::Pair::map_dd_all </td>
+          <td>(</td>
+          <td class="paramtype">const Tet &amp;&#160;</td>
+          <td class="paramname"><em>t</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const DBary &amp;&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const bool&#160;</td>
+          <td class="paramname"><em>forward</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::vector&lt; std::pair&lt; Tet, DBary &gt; &gt; &amp;&#160;</td>
+          <td class="paramname"><em>out</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">map_dd()</a> for a point the bounds may put on a boundary between the pair's pieces (or its image on a face between tets): each (tet, coordinates) the point may go to, by each piece the bounds cannot rule out &ndash; the map is continuous there, so they agree to within their bounds; false where a formula cannot be bounded. By default <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_map_1_1_op_map_1_1_pair.html#af6bc14f43262cbc62676a4bbe19eff10">map_dd()</a>'s one. </p>
 
 </div>
 </div>
