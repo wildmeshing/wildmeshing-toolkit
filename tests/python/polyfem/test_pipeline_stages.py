@@ -54,11 +54,32 @@ def test_a_smoothing_stage_smooths_its_input_in_a_process_of_its_own(jagged2d, t
 
 @needs_in_process
 def test_a_minimum_separation_stage_reaches_its_target(boxes3d, tmp_path):
-    sel_b = {"region": "tag_1", "filter": "ambient"}
-    options = {"collision_pairs": [[SKIN_0, sel_b]], "sep": 1.5e-3, "scale": 1e-3, "rtol": 1e-1}
+    options = {"collision_pairs": [["tag_0 & ambient", "tag_1 & ambient"]], "sep": 1.5e-3,
+               "scale": 1e-3, "rtol": 1e-1}
     r = Pipeline([stage("ms", "minimum_separation", options)], str(tmp_path),
                  inputs={"m": boxes3d.name}).run()["ms"]
     assert r["report"]["gap"] >= 1.5e-3 and r["report"]["solves"] >= 1
+
+
+@needs_in_process
+def test_a_minimum_separation_stage_sends_each_solve_as_a_frame(boxes3d, tmp_path):
+    """In a process of its own, a separation stage sends each solve's result as a frame (the mesh
+    at rest once, then each solve's displacement), in memory: its result keeps none."""
+    options = {"collision_pairs": [["tag_0 & ambient", "tag_1 & ambient"]], "sep": 1.5e-3,
+               "scale": 1e-3, "rtol": 1e-1, "strategy": "stiffness", "max_iterations": 2,
+               "max_nl_iterations": 5}
+    p = Pipeline([stage("ms", "minimum_separation", options)], str(tmp_path),
+                 inputs={"m": boxes3d.name})
+    p.process = True
+    frames = []
+    before = files(tmp_path, Path(p.cache))
+    r = p.run(on_frame=lambda name, rest, step, t, u: frames.append((name, step, rest, u)))["ms"]
+    assert files(tmp_path, Path(p.cache)) == before
+    assert [(name, step) for name, step, _, _ in frames] == [("ms", 1), ("ms", 2)]
+    assert frames[0][2] is frames[1][2]  # the mesh at rest, sent once
+    assert "frames" not in r and r["report"]["solves"] == 2
+    np.testing.assert_allclose(frames[-1][3], r["outputs"]["mesh"]["V"] - frames[0][2]["V"],
+                               rtol=0, atol=1e-12)
 
 
 @needs_in_process

@@ -23,11 +23,13 @@ vertex on a region boundary or tracked simplex; the mesh boundary's vertices are
 (outer), as the mesh's own Dirichlet boundary holds them. ValueError if no vertex is free.
 
 free_selection, a second tag expression (empty: none), frees the held vertices whose labels
-satisfy it, the mesh boundary's excepted; it frees nothing else.
+satisfy it, the mesh boundary's excepted; it frees nothing else, and one that frees no vertex is
+refused (ValueError).
 """
 import warnings
 from collections import Counter
 from itertools import combinations
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -57,25 +59,14 @@ def _simplices(cells, k):
     return simplices, index.reshape(-1), np.repeat(np.arange(len(cells)), len(local))
 
 
-def select_surface(mesh, selection="", codimension=1, free_selection=""):
-    """The part of `selection` (a tag expression; empty: every interface) that codimension 1 or 2
-    smooths on the mesh dictionary `mesh`, and the vertices held fixed (see the module
-    docstring), but for those `free_selection` (a tag expression; empty: none) frees: each held
-    vertex whose labels satisfy it, the mesh boundary's excepted. Returns {"dim",
-    "codimension", "simplices": the smoothed simplices (rows of vertex ids: S's facets, or C's
-    edges), "vertices": their vertices, "free": the free ones, "frozen": the vertices held fixed
-    off the mesh boundary, "freed": the ones free_selection freed from it, "outer": the mesh
-    boundary's vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored},
-    each array a sorted int64 array but simplices. ValueError when no vertex is free, for
-    codimension 2 on a 2D mesh, or for an expression naming an unknown tag."""
-    if codimension not in (1, 2):
-        raise ValueError(f"laplacian_smoothing: codimension {codimension!r}: 1 or 2")
+def _index(mesh):
+    """What select_surface and select_faces read off the mesh dictionary `mesh` of dimension d:
+    the cells, their distinct tag sets, the tracked simplices of the lower blocks and the tags
+    of those each vertex and each edge lies on, the facets with the tag sets around each, and
+    the mesh boundary's vertices. A SimpleNamespace."""
     cells_by_kind = mesh["cells"]
     top = "tetrahedron" if "tetrahedron" in cells_by_kind else "triangle"
     d = 3 if top == "tetrahedron" else 2
-    if codimension == 2 and d == 2:
-        raise ValueError("laplacian_smoothing: smooth_dimension codimension_2 smooths curves of a "
-                         "3D mesh; in a 2D mesh its simplices would be points")
     block = cells_by_kind[top]
     C = np.asarray(block["connectivity"], dtype=np.int64)
     n = len(mesh["V"])
@@ -130,47 +121,105 @@ def select_surface(mesh, selection="", codimension=1, free_selection=""):
     outer = np.unique(outer_facets) if len(outer_facets) else np.zeros(0, dtype=np.int64)
 
     known = set().union(*sets, *tracked.values())
+    return SimpleNamespace(d=d, C=C, n=n, sets=sets, v_own=v_own, e_own=e_own,
+                           boundary_simplices=boundary_simplices, facets=facets,
+                           f_distinct=f_distinct, f_around=f_around, f_incident=f_incident,
+                           f_tracked=f_tracked, outer=outer, known=known)
 
-    def compiled(expression, name):
-        """The test of a tag expression on a set of labels, cached; ValueError if it names a tag
-        the mesh does not have."""
-        if "_" in _expr_atoms(expression):
-            raise ValueError(f"{name} {expression!r}: '_' has no meaning here, write 'ambient'")
-        pred, names = parse_expression(expression)
-        unknown = names - known
-        if unknown:
-            raise ValueError(f"{name} {expression!r} names unknown tag(s) {sorted(unknown)}; "
-                             f"the mesh has {sorted(known)}")
-        cache = {}
 
-        def test(labels):
-            if labels not in cache:
-                cache[labels] = bool(pred(labels))
-            return cache[labels]
-        return test
+def _compiled(expression, name, known):
+    """The test of a tag expression on a set of labels, cached; ValueError if it names a tag the
+    mesh does not have (`known`), or '_'."""
+    if "_" in _expr_atoms(expression):
+        raise ValueError(f"{name} {expression!r}: '_' has no meaning here, write 'ambient'")
+    pred, names = parse_expression(expression)
+    unknown = names - known
+    if unknown:
+        raise ValueError(f"{name} {expression!r} names unknown tag(s) {sorted(unknown)}; "
+                         f"the mesh has {sorted(known)}")
+    cache = {}
+
+    def test(labels):
+        if labels not in cache:
+            cache[labels] = bool(pred(labels))
+        return cache[labels]
+    return test
+
+
+def _labels_of(sets, around_ids, extra):
+    """A simplex's labels: the tag sets of the cells around it (by id) and its tracked tags."""
+    out = extra
+    for cs in around_ids:
+        out = out | sets[cs]
+    return out
+
+
+def _held_facets(ix, holds):
+    """The facets of _index `ix` the test `holds` takes, by index: those between two cells, on a
+    region boundary (the cells around carry different tag sets) or tracked, whose labels pass."""
+    chosen = []
+    for i in range(len(ix.facets)):
+        if ix.f_incident[i] != 2:
+            continue
+        own_tags = ix.f_tracked.get(i, frozenset())
+        if ix.f_distinct[i] < 2 and not own_tags:
+            continue
+        if holds(_labels_of(ix.sets, ix.f_around.get(i, []), own_tags)):
+            chosen.append(i)
+    return chosen
+
+
+def select_faces(mesh, selection, name="selection"):
+    """The faces (edges in 2D) the tag expression `selection` holds on in the mesh dictionary
+    `mesh`, as select_surface takes its surface S: those between two cells, on a region boundary
+    or tracked, whose labels satisfy it (empty: every one). Returns (faces, cells): faces, rows of
+    sorted vertex ids, in select_surface's order; cells, the two cells around each face (rows of
+    the top block), in no particular order. ValueError, naming the expression `name`, for a tag
+    the mesh does not have or '_'."""
+    ix = _index(mesh)
+    selection = selection.strip()
+    holds = (lambda labels: True) if not selection else _compiled(selection, name, ix.known)
+    chosen = np.asarray(_held_facets(ix, holds), dtype=np.int64)
+    # the same facets as _index's (_simplices on the same cells), each pair (cell, facet) once
+    _, index, owner = _simplices(ix.C, ix.d - 1)
+    order = np.argsort(index, kind="stable")
+    start = np.cumsum(ix.f_incident) - ix.f_incident
+    cells = np.stack([owner[order[start[chosen]]], owner[order[start[chosen] + 1]]], axis=1)
+    return ix.facets[chosen], cells
+
+
+def select_surface(mesh, selection="", codimension=1, free_selection=""):
+    """The part of `selection` (a tag expression; empty: every interface) that codimension 1 or 2
+    smooths on the mesh dictionary `mesh`, and the vertices held fixed (see the module
+    docstring), but for those `free_selection` (a tag expression; empty: none) frees: each held
+    vertex whose labels satisfy it, the mesh boundary's excepted. Returns {"dim",
+    "codimension", "simplices": the smoothed simplices (rows of vertex ids: S's facets, or C's
+    edges), "vertices": their vertices, "free": the free ones, "frozen": the vertices held fixed
+    off the mesh boundary, "freed": the ones free_selection freed from it, "outer": the mesh
+    boundary's vertices, "ignored_edges", "ignored_vertices": the counts of what was ignored},
+    each array a sorted int64 array but simplices. ValueError when no vertex is free, for
+    codimension 2 on a 2D mesh, for an expression naming an unknown tag, or for a
+    free_selection that frees no vertex."""
+    if codimension not in (1, 2):
+        raise ValueError(f"laplacian_smoothing: codimension {codimension!r}: 1 or 2")
+    d = 3 if "tetrahedron" in mesh["cells"] else 2
+    if codimension == 2 and d == 2:
+        raise ValueError("laplacian_smoothing: smooth_dimension codimension_2 smooths curves of a "
+                         "3D mesh; in a 2D mesh its simplices would be points")
+    ix = _index(mesh)
+    n, sets, v_own, e_own = ix.n, ix.sets, ix.v_own, ix.e_own
+    boundary_simplices, facets, outer = ix.boundary_simplices, ix.facets, ix.outer
 
     selection = selection.strip()
     every = not selection
-    holds = (lambda labels: True) if every else compiled(selection, "selection")
+    holds = (lambda labels: True) if every else _compiled(selection, "selection", ix.known)
     free_selection = free_selection.strip()
-    frees = compiled(free_selection, "free_selection") if free_selection else None
+    frees = _compiled(free_selection, "free_selection", ix.known) if free_selection else None
 
     def labels_of(around_ids, extra):
-        out = extra
-        for cs in around_ids:
-            out = out | sets[cs]
-        return out
+        return _labels_of(sets, around_ids, extra)
 
-    chosen = []
-    for i in range(len(facets)):
-        if f_incident[i] != 2:
-            continue
-        own_tags = f_tracked.get(i, frozenset())
-        if f_distinct[i] < 2 and not own_tags:
-            continue
-        if holds(labels_of(f_around.get(i, []), own_tags)):
-            chosen.append(i)
-    faces = facets[chosen]
+    faces = facets[_held_facets(ix, holds)]
     what = "the empty selection (every interface)" if every else f"selection {selection!r}"
     facet_name = "face" if d == 3 else "edge"
 
@@ -297,9 +346,9 @@ def select_surface(mesh, selection="", codimension=1, free_selection=""):
                           stacklevel=2)
         freed = np.flatnonzero(picked & held).astype(np.int64)
         if not len(freed):
-            warnings.warn(f"laplacian_smoothing: free_selection {free_selection!r} frees no "
-                          f"vertex: it picks none of the {int(held.sum())} vertices {what} "
-                          "holds fixed", stacklevel=2)
+            raise ValueError(f"laplacian_smoothing: free_selection {free_selection!r} frees no "
+                             f"vertex: it picks none of the {int(held.sum())} vertices {what} "
+                             "holds fixed")
         held[freed] = False
     return {"dim": d, "codimension": codimension, "simplices": smoothed, "vertices": on_part,
             "free": free, "frozen": np.flatnonzero(held).astype(np.int64), "freed": freed,

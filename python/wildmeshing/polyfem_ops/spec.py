@@ -61,7 +61,7 @@ def _check(rules, pointer, value):
             _check(rules, f"{pointer}/{i}", v)
     elif isinstance(value, dict) and pointer != "/":
         # Object rules may pin their key set via required/optional; without
-        # them any key is allowed (matched through * rules, e.g. amips_weights).
+        # them any key is allowed (matched through * rules).
         req, opt = rule.get("required"), rule.get("optional")
         if req is not None or opt is not None:
             req, opt = req or [], opt or []

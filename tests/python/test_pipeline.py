@@ -614,3 +614,25 @@ def test_save_frames_is_for_a_simulation_and_a_2d_one_is_written_in_its_plane(tm
     vtu = tmp_path / "f2" / "flat_1.vtu"
     assert np.allclose(vtu_array(vtu, "displacement"), np.tile([0.5, -0.5, 0.0], (4, 1)))
     assert np.allclose(vtu_array(vtu, "Points")[:, 2], 0.0)
+
+
+def test_a_stage_log_takes_each_python_line_as_it_is_printed(tmp_path):
+    """While a component writes its log (pipeline._captured), Python's prints land in the file
+    line by line, as on a terminal, also in a process whose stdout is no terminal: the window
+    reads the file as it grows. Afterwards, sys.stdout buffers as it did before."""
+    import subprocess
+    import sys
+    code = (
+        "import sys\n"
+        "from wildmeshing.pipeline import _captured\n"
+        "before = sys.stdout.line_buffering\n"
+        "with _captured(sys.argv[1]):\n"
+        "    print('first')\n"
+        "    seen = open(sys.argv[1]).read()\n"
+        "sys.stderr.write(repr((seen, before, sys.stdout.line_buffering)))\n")
+    log = tmp_path / "s.log"
+    r = subprocess.run([sys.executable, "-c", code, str(log)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.strip().splitlines()[-1] == repr(("first\n", False, False))
+    assert log.read_text() == "first\n"
+
