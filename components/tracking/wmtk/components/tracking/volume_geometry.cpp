@@ -1118,42 +1118,148 @@ int dd_where(
     return 1;
 }
 
-std::optional<StarPatch::DDExit> StarPatch::exit_dd(const bounded::Point& x) const
+int dd_may_hold(
+    const bounded::Point& p,
+    const std::array<bounded::Point, 4>& c,
+    std::array<bounded::Bounded, 4>& l,
+    int& undecided)
+{
+    // as dd_where(), the same differences, each computed once
+    const std::array<bounded::Point, 4> e0 = {{p - c[0], c[1] - c[0], c[2] - c[0], c[3] - c[0]}};
+    const std::array<bounded::Point, 3> ep = {{c[1] - p, c[2] - p, c[3] - p}};
+    const bounded::Bounded V = bounded::det3(e0[1], e0[2], e0[3]);
+    const int sv = V.sign();
+    if (sv == 0) return 0;
+    std::array<bounded::Bounded, 4> num;
+    undecided = 0;
+    for (int k = 0; k < 4; ++k) {
+        if (k == 0) {
+            num[k] = bounded::det3(ep[0], ep[1], ep[2]);
+        } else {
+            std::array<const bounded::Point*, 3> w = {{&e0[1], &e0[2], &e0[3]}};
+            w[k - 1] = &e0[0];
+            num[k] = bounded::det3(*w[0], *w[1], *w[2]);
+        }
+        const int s = num[k].sign();
+        if (s == -sv) return -1;
+        if (s != sv) undecided |= 1 << k;
+    }
+    for (int k = 0; k < 4; ++k) {
+        if (!bounded::divide(num[k], V, l[k])) return 0;
+    }
+    return 1;
+}
+
+std::vector<StarPatch::DDExit> StarPatch::exit_dd(const bounded::Point& x, const bool strict_only)
+    const
 {
     const bounded::Point& s = m_sdd;
     Eigen::Vector3d xd;
     for (int d = 0; d < 3; ++d) xd[d] = x[d].v.hi;
     const size_t first = exit(xd).face;
-    const auto try_face = [&](const size_t k) -> std::optional<DDExit> {
+    // Face k: nothing if its cone provably does not hold x; false if its formula cannot be
+    // bounded; else x's exit there, and whether the cone provably holds x strictly inside.
+    const auto try_face = [&](const size_t k, DDExit& out, bool& strict) -> std::optional<bool> {
         const Tri& g = m_Fo[k];
         const bounded::Point A = dd_exact(g[0]), B = dd_exact(g[1]), C = dd_exact(g[2]);
         const bounded::Bounded V = bounded::orient(A, B, C, s);
-        if (V.sign() == 0) return std::nullopt;
-        std::array<bounded::Bounded, 3> l;
+        const int sv = V.sign();
+        if (sv == 0) return false;
         const std::array<bounded::Bounded, 3> num = {
             {bounded::orient(x, B, C, s),
              bounded::orient(A, x, C, s),
              bounded::orient(A, B, x, s)}};
+        strict = true;
         for (int i = 0; i < 3; ++i) {
-            if (num[i].sign() != V.sign()) return std::nullopt;
-            if (!bounded::divide(num[i], V, l[i])) return std::nullopt;
+            const int si = num[i].sign();
+            if (si == -sv) return std::nullopt;
+            strict = strict && si == sv;
         }
-        DDExit out;
+        std::array<bounded::Bounded, 3> l;
+        for (int i = 0; i < 3; ++i) {
+            if (!bounded::divide(num[i], V, l[i])) return false;
+        }
         out.face = k;
         out.t = l[0] + l[1] + l[2];
         const Tri& f = m_F[k];
         for (int i = 0; i < 3; ++i) {
             const int at = int(std::find(f.begin(), f.end(), g[i]) - f.begin());
-            if (!bounded::divide(l[i], out.t, out.w[at])) return std::nullopt;
+            if (!bounded::divide(l[i], out.t, out.w[at])) return false;
         }
-        return out;
+        return true;
     };
-    if (auto e = try_face(first)) return e;
+    // One pass, from the face the doubles point to: a face whose cone provably holds x strictly
+    // inside is the only one (the cones' interiors are disjoint); else every face whose cone may
+    // hold x, each by its own formula, in face order; none where one of their formulas cannot be
+    // bounded.
+    std::vector<DDExit> out;
+    bool unbounded = false;
+    const auto visit = [&](const size_t k) {
+        DDExit e;
+        bool strict = false;
+        const auto r = try_face(k, e, strict);
+        if (!r) return false;
+        if (!*r) {
+            unbounded = true;
+            return false;
+        }
+        if (strict) {
+            e.strict = true;
+            out.assign(1, e);
+            return true;
+        }
+        if (!unbounded && !strict_only) out.push_back(e);
+        return false;
+    };
+    if (visit(first)) return out;
     for (size_t k = 0; k < m_Fo.size(); ++k) {
-        if (k == first) continue;
-        if (auto e = try_face(k)) return e;
+        if (k != first && visit(k)) return out;
     }
-    return std::nullopt;
+    if (unbounded || strict_only) return {};
+    std::sort(out.begin(), out.end(), [](const DDExit& a, const DDExit& b) {
+        return a.face < b.face;
+    });
+    return out;
+}
+
+bool StarPatch::box_meets(const size_t k, const Eigen::Vector3d& ylo, const Eigen::Vector3d& yhi)
+    const
+{
+    const Tet& t = m_T[k];
+    Eigen::Vector3d lo = m_P[t[0]], hi = lo;
+    double ev = 0;
+    for (int c = 0; c < 4; ++c) {
+        lo = lo.cwiseMin(m_P[t[c]]);
+        hi = hi.cwiseMax(m_P[t[c]]);
+        if (!m_off.empty()) ev = std::max(ev, m_off[t[c]]);
+    }
+    const Eigen::Vector3d pad(
+        bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[0]), std::abs(hi[0]))),
+        bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[1]), std::abs(hi[1]))),
+        bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[2]), std::abs(hi[2]))));
+    return !((yhi.array() < lo.array() - pad.array()) || (ylo.array() > hi.array() + pad.array()))
+                .any();
+}
+
+std::vector<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::locate_dd_all(
+    const bounded::Point& y) const
+{
+    if (auto r = locate_dd(y)) return {*r};
+    const auto [ylo, yhi] = dd_box(y);
+    std::vector<std::pair<size_t, std::array<bounded::Bounded, 4>>> out;
+    for (size_t k = 0; k < m_T.size(); ++k) {
+        if (!box_meets(k, ylo, yhi)) continue;
+        const Tet& t = m_T[k];
+        const std::array<bounded::Point, 4> c = {
+            {dd_exact(t[0]), dd_exact(t[1]), dd_exact(t[2]), dd_exact(t[3])}};
+        std::array<bounded::Bounded, 4> l;
+        int undecided = 0;
+        const int w = dd_may_hold(y, c, l, undecided);
+        if (w < 0) continue;
+        if (w == 0) return {};
+        out.emplace_back(k, l);
+    }
+    return out;
 }
 
 std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::locate_dd(
@@ -1163,23 +1269,7 @@ std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> StarPatch::loc
     Eigen::Vector3d yd;
     for (int d = 0; d < 3; ++d) yd[d] = y[d].v.hi;
     // whether y may be in tet k: in its exact box, padded outwards against rounding
-    const auto near = [&](const size_t k) {
-        const Tet& t = m_T[k];
-        Eigen::Vector3d lo = m_P[t[0]], hi = lo;
-        double ev = 0;
-        for (int c = 0; c < 4; ++c) {
-            lo = lo.cwiseMin(m_P[t[c]]);
-            hi = hi.cwiseMax(m_P[t[c]]);
-            if (!m_off.empty()) ev = std::max(ev, m_off[t[c]]);
-        }
-        const Eigen::Vector3d pad(
-            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[0]), std::abs(hi[0]))),
-            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[1]), std::abs(hi[1]))),
-            bounded::up(ev + 2 * bounded::kU * std::max(std::abs(lo[2]), std::abs(hi[2]))));
-        return !((yhi.array() < lo.array() - pad.array()) ||
-                 (ylo.array() > hi.array() + pad.array()))
-                    .any();
-    };
+    const auto near = [&](const size_t k) { return box_meets(k, ylo, yhi); };
     const auto try_tet =
         [&](const size_t k) -> std::optional<std::pair<size_t, std::array<bounded::Bounded, 4>>> {
         const Tet& t = m_T[k];

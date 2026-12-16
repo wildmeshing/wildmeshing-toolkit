@@ -601,9 +601,9 @@ TEST_CASE("volume-surfaces-far-and-large-polygon-costs", "[volume_surfaces]")
 TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
 {
     // Stage 0 checks every output vertex its terms do not hold exactly (not only those the
-    // polygons' estimates call ill-conditioned), each by the double-double bounds or exactly;
-    // and a vertex whose check cannot map it back (an operation's map failed) is unresolved, not
-    // passed.
+    // polygons' estimates call ill-conditioned), each by the double-double bounds or exactly --
+    // what the bounds pass, checked exactly too here (check_fast_bounds); and a vertex whose
+    // check cannot map it back (an operation's map failed) is unresolved, not passed.
     Scene sc = Scene::grid(3, 1, 3);
     sc.start();
     const auto done = random_run(sc, 3, 40);
@@ -611,7 +611,9 @@ TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
     const std::vector<Plane> planes = {{0, 1.3}, {1, 1.7}, {2, 1.1}};
     const auto in = planes_in_box(planes, 0, 3, true);
     {
-        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        VolumeMapOptions o = judge_options();
+        o.check_fast_bounds = true;
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), o);
         VolumeSurfaceStats st, sb;
         const auto out = map.surfaces_to_output(in, &st, true);
         const auto back = map.surfaces_to_input(out, &sb, true);
@@ -625,6 +627,8 @@ TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
             CHECK(s->stage0_checked >= two_terms);
             CHECK(s->stage0_checked <= s->tailed);
             CHECK(s->stage0_exact <= s->stage0_checked);
+            CHECK(s->stage0_exact < s->stage0_checked); // the bounds pass some
+            CHECK(s->stage0_fast_wrong == 0);
             CHECK(s->stage0_unresolved == 0);
             CHECK(s->warnings() == 0);
         }
