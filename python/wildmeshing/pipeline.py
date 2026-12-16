@@ -39,8 +39,9 @@ A simulation stage (SIMULATIONS) may name a folder, "save_frames": its result's 
 a ParaView series (write_frames) once per result, whether the stage ran or came from memory, the
 cache or its save; a stage of another component naming one is refused. A stage has only the keys
 STAGE_KEYS (name, component, options, save, save_frames): any other is refused. Neither `save` nor
-`save_frames` is in a key: setting one reruns nothing. While a simulation stage runs, run()'s
-on_frame gets each frame it keeps as soon as it is solved, in its process of its own too: a window
+`save_frames` is in a key: setting one reruns nothing. While a simulation or separation stage
+runs (LIVE_FRAMES), run()'s on_frame gets each frame it keeps -- a simulation's time steps, a
+separation's solves -- as soon as it is solved, in its process of its own too, in memory: a window
 shows the frames so far. Pipeline.load(path, skip) leaves out the
 stages calling a component of `skip`, and the stages reading them, before anything is checked: with
 skip=SIMULATIONS, a module built without PolyFEM runs a pipeline's meshing.
@@ -92,6 +93,9 @@ POLYFEM_OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polyfem_
 # The components that simulate, not mesh: what a headless run's --no-sim leaves out, and the only
 # stages that have frames (save_frames).
 SIMULATIONS = ("polyfem_sim",)
+# The components that send frames while they run (run()'s on_frame), in memory: a simulation its
+# time steps, a separation each solve's result. Only a simulation's are written (save_frames).
+LIVE_FRAMES = SIMULATIONS + ("minimum_separation",)
 # The keys a stage may have: any other is refused, so that a misspelt one (a save_dir for
 # save_frames) does not go unnoticed.
 STAGE_KEYS = ("name", "component", "options", "save", "save_frames")
@@ -220,7 +224,7 @@ class StageStopped(RuntimeError):
 
 def _invoke(component, options, meshes, on_frame=None):
     """The component on `options` and `meshes`, prismatic_mesh's input rebuilt first (OPTIONS); a
-    simulation (SIMULATIONS) given on_frame(mesh at rest, step, time, displacements), its frames
+    component of LIVE_FRAMES given on_frame(mesh at rest, step, time, displacements), its frames
     as it solves them."""
     if component == "prismatic_mesh" and ("input_tags" in options or "offset_tags" in options):
         meshes[options["input"]] = _prismatic_input(
@@ -228,7 +232,7 @@ def _invoke(component, options, meshes, on_frame=None):
     if component in POLYFEM:
         package, function, _ = POLYFEM[component]
         module = importlib.import_module(f"{__package__}.polyfem_ops.{package}")
-        if on_frame is not None and component in SIMULATIONS:
+        if on_frame is not None and component in LIVE_FRAMES:
             return getattr(module, function)(options, meshes, on_frame)
         return getattr(module, function)(options, meshes)
     return getattr(wildmeshing, component)(options, meshes)
@@ -236,9 +240,9 @@ def _invoke(component, options, meshes, on_frame=None):
 
 def _child(component, options, meshes, log, conn, frames=False):
     """A stage's process: _invoke, its stdout and stderr into the file `log`; sends ("done",
-    (outputs, report)), or ("error", the exception). With `frames`, a simulation's frames before
-    that, as it solves them: ("mesh", the mesh at rest) once, then ("frame", (step, time,
-    displacements)) for each."""
+    (outputs, report)), or ("error", the exception). With `frames`, the frames of a component of
+    LIVE_FRAMES before that, as it solves them: ("mesh", the mesh at rest) once, then ("frame",
+    (step, time, displacements)) for each."""
     rest = []
 
     def on_frame(mesh, step, t, displacement):
@@ -560,13 +564,14 @@ class Pipeline:
 
     def _call(self, stage, key, on_start=None, on_frame=None):
         """Run the stage's component on its references, its log into <cache>/<key>.log, and save
-        its checkpoint in the cache; on_start(name, log path) first, and for a simulation
-        on_frame(name, mesh at rest, step, time, displacements) for each frame as it is solved.
+        its checkpoint in the cache; on_start(name, log path) first, and for a component of
+        LIVE_FRAMES on_frame(name, mesh at rest, step, time, displacements) for each frame as it
+        is solved.
         Returns its outputs, its report and the seconds the run took (wall time; with `process`,
         starting its process and passing the meshes included)."""
         meshes = {}
         frames = None
-        if on_frame is not None and stage["component"] in SIMULATIONS:
+        if on_frame is not None and stage["component"] in LIVE_FRAMES:
             frames = lambda *frame: on_frame(stage["name"], *frame)  # noqa: E731
 
         def resolve(ref):

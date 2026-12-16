@@ -1232,7 +1232,8 @@ class Gui:
                 self.message = value
 
     def _live_frame(self, name, mesh, step, time, displacement):
-        """A frame of the simulation stage `name` while it runs. The first of its run shows the
+        """A frame of the simulation or separation stage `name` while it runs (a separation's:
+        each solve's result). The first of its run shows the
         stage alone, at rest, in place of what the viewer showed for it; each frame then goes on
         its slider (viewer.add_frame). The result replaces this view when the stage is done;
         stopped or failed, the frames so far stay."""
@@ -1250,8 +1251,10 @@ class Gui:
 
     def _last_step(self, name):
         """The last step the simulation stage `name` solves (polyfem_sim.time_steps of its
-        options); None when not known."""
+        options); None when not known, as for a separation's solves."""
         try:
+            if self.stage(name)["component"] not in SIMULATIONS:
+                return None
             from .polyfem_ops.polyfem_sim import time_steps
             return time_steps(self.pipeline._resolved(self.stage(name)))
         except (ImportError, ValueError, StopIteration):
@@ -1259,7 +1262,8 @@ class Gui:
 
     def _frame_counter(self, left, right):
         """While a simulation runs: the frame of it the view draws and its last step,
-        "frame 57/400", at the top of the view between the two columns."""
+        "frame 57/400", at the top of the view between the two columns. Not for a separation's
+        frames: its solve counter is there (_solve_counter)."""
         psim = self.psim
         # Text alone: no title bar, sized to it, and clicks go through to the view.
         flags = (psim.ImGuiWindowFlags_NoDecoration | psim.ImGuiWindowFlags_AlwaysAutoResize
@@ -1267,6 +1271,9 @@ class Gui:
                  | psim.ImGuiWindowFlags_NoSavedSettings | psim.ImGuiWindowFlags_NoNav
                  | psim.ImGuiWindowFlags_NoFocusOnAppearing)
         for name in self.live:
+            if next((s["component"] for s in self.pipeline.stages if s["name"] == name),
+                    None) not in SIMULATIONS:
+                continue
             stage = next((s for s in self.viewer.stages if s["name"] == name), None)
             frames = stage["frames"] if stage else None
             if not frames:

@@ -95,6 +95,22 @@ def test_the_report_says_how_each_solve_and_the_loop_ended_and_can_throw(boxes3d
 
 
 @needs_in_process
+def test_separate_sends_each_solve_as_a_frame(boxes3d):
+    """on_frame gets each solve's result as it comes: the input mesh at rest, the solve's number
+    and its displacement, in mesh units; the last one is the result's."""
+    mesh = wm.read_mesh(boxes3d)
+    frames = []
+    meshes, report = ms.separate(
+        dict(OPTIONS, input="m", strategy="stiffness", max_iterations=2, max_nl_iterations=5),
+        {"m": mesh}, on_frame=lambda *frame: frames.append(frame))
+    assert report["solves"] == 2
+    assert [(step, t) for _, step, t, _ in frames] == [(1, 1.0), (2, 2.0)]
+    assert all(rest is mesh for rest, _, _, _ in frames)
+    np.testing.assert_allclose(frames[-1][3], meshes["mesh"]["V"] - mesh["V"], rtol=0,
+                               atol=1e-12)
+
+
+@needs_in_process
 def test_a_frozen_region_may_hold_some_axes(boxes3d):
     """frozen_regions takes a tag expression (every axis held) or {"region", "axes"} (those
     axes): each axes spec its own hard constraint, here every node of tag_1 in x."""

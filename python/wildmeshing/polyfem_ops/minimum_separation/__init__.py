@@ -395,7 +395,7 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     return cfg, sep_json, resources, attributes, tagged
 
 
-def separate(options: dict, meshes: dict) -> tuple:
+def separate(options: dict, meshes: dict, on_frame=None) -> tuple:
     """Separate the tagged mesh dictionary meshes[options["input"]] in this
     process (a wildmeshing built with WMTK_WITH_POLYFEM). Options: spec.json;
     "output" is unused. Returns ({"mesh": the input mesh, its vertices
@@ -406,7 +406,13 @@ def separate(options: dict, meshes: dict) -> tuple:
     "max_iterations", "already separated" or "no contact"), and the
     "max_displacement" in mesh units), as a component's memory interface;
     writes no files. With throw_on_nonconvergence, RuntimeError when a solve
-    stopped at max_nl_iterations or the loop at max_iterations."""
+    stopped at max_nl_iterations or the loop at max_iterations.
+
+    on_frame(mesh, step, time, displacement), when given, is called after each
+    solve, the dhat ramp's probe and discarded solves included: the input mesh
+    at rest (the same dictionary each call), the solve's number from 1 (its
+    time too) and the displacement it found, in mesh units, a row per vertex,
+    so that a window can show each solve's result as it comes."""
     from ... import _core
     if not hasattr(_core, "polyfem_simulate"):
         raise RuntimeError("minimum_separation: this wildmeshing is built without PolyFEM "
@@ -430,6 +436,9 @@ def separate(options: dict, meshes: dict) -> tuple:
             0, result["log"],
             allow_out_of_iterations=j["solver"]["nonlinear"].get("allow_out_of_iterations", False))
         stops.append(polyfem_stop(result["log"]))
+        if on_frame is not None:
+            u = np.asarray(result["displacement"]) / cfg["scale"]   # -> mesh units
+            on_frame(mesh, len(stops), float(len(stops)), u)
         return result
 
     if cfg["strategy"] == "dhat":

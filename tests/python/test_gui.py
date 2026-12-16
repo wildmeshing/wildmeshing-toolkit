@@ -1575,6 +1575,29 @@ def test_a_running_smoothing_or_separation_counts_its_solves(tmp_path, monkeypat
     polyscope.clear_user_callback()
 
 
+def test_a_running_separation_shows_each_solve_without_a_frame_count(tmp_path, monkeypatch):
+    """A separation's frames, one per solve, go on its slider as a simulation's do, the newest
+    shown; the top of the view counts no frames for it (its solve counter is there)."""
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    rest = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+            "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                      "attributes": {}}}}
+    for k in (1, 2):
+        b.queue.put(("frame", "sep", (rest, k, float(k), np.full((4, 3), 0.1 * k))))
+    shown.clear()
+    polyscope.show(1)
+    sep = next(s for s in b.viewer.stages if s["name"] == "sep")
+    assert sep["shown"] and sep["frames"]["steps"] == [1, 2] and sep["frames"]["frame"] == 1
+    assert b.last_step["sep"] is None
+    assert not [t for t in shown if t.startswith("frame ")]
+    polyscope.clear_user_callback()
+
+
 def test_the_plot_tab_shows_newton_iterations_and_the_gap(tmp_path, monkeypatch):
     b = _polyfem_gui(tmp_path, monkeypatch)
     log = tmp_path / "sep.log"
