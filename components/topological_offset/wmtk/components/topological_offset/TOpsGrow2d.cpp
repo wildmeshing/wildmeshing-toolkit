@@ -382,6 +382,19 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_GAP_OPP");
         return e != nullptr && std::string(e) == "1";
     }();
+    // EXPERIMENTAL 12-16 (env WMTK_GROW_GAP_FORB=1, with WMTK_GROW_GAP_CUT; Uday 12-16: keep it,
+    // port to 2D; 3D's rule): the gap cut splits the edge (s, w) of a breaking triangle without a
+    // forbidden edge at s only for w a vertex of a forbidden simplex of the triangle. The piece at
+    // s then holds no forbidden simplex, as with every edge cut (each forbidden simplex off s has
+    // all its vertices cut away from s). It differs from every edge cut only for a triangle
+    // (s, x, y) whose one forbidden simplex is the vertex x: (s, y) is no longer split. Why: the
+    // cut of every edge also bisects the edges from s to its fellow front vertices, refining the
+    // front itself at each halving. MEASURED (3D, mac-mini 12-16, the midpoint cut): r2_c gap-cut
+    // splits 63,434 -> 29,397, 292 s -> 205 s; r10_d_in 44,845 -> 20,792, 249 s -> 121 s.
+    const bool gap_forb = [] {
+        const char* e = std::getenv("WMTK_GROW_GAP_FORB");
+        return e != nullptr && std::string(e) == "1";
+    }();
     // EXPERIMENTAL 12-15 (env WMTK_GROW_FDIST_LEB=1, with WMTK_GROW_FDIST; not agreed): the
     // F-distance cut by longest-edge bisection (see the take).
     const bool fd_leb = [] {
@@ -2399,8 +2412,21 @@ void TopoOffsetTriMesh::t_ops_grow()
                         for (const size_t w : t3) at_s = at_s || (w != s && forb_e(s, w));
                         ++gap_tris;
                         gap_at_s += at_s;
+                        // WMTK_GROW_GAP_FORB (see the switch): the vertices of the triangle's
+                        // forbidden simplices off s.
+                        std::set<size_t> wf;
+                        if (gap_forb && !at_s) {
+                            for (const size_t w : t3) {
+                                if (w != s && forb_v(w)) wf.insert(w);
+                            }
+                            for (int j = 0; j < 3; ++j) {
+                                const size_t a = t3[j], b = t3[(j + 1) % 3];
+                                if (a != s && b != s && forb_e(a, b)) wf.insert({a, b});
+                            }
+                        }
                         for (const size_t w : t3) {
                             if (w == s) continue;
+                            if (gap_forb && !at_s && !wf.empty() && !wf.count(w)) continue;
                             ws.insert(w);
                             if (at_s) near_s.insert(w);
                         }
