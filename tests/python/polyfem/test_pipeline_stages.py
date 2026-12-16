@@ -15,9 +15,11 @@ from wildmeshing.polyfem_ops.polyfem_sim.msh_boundary_extractor import simulatio
 from conftest import needs_in_process
 
 SKIN_0 = {"region": "tag_0", "filter": "ambient"}
-SMOOTHING = {"selection": "tag_0 & ambient", "use_fitting": True, "weight_fitting": 1.0,
-             "use_laplacian": True, "weight_laplacian": 1e3, "normalize_penalties": True,
-             "scale": 1e-3}
+# The default materials 1000 times softer: the Laplacian weighs as the old weight_laplacian 1e3 did.
+SMOOTHING = {"selection": "tag_0 & ambient", "use_laplacian": True, "normalize_penalties": True,
+             "scale": 1e-3,
+             "materials": [{"selection": "!ambient", "E": 5.6e-7, "nu": 0.4},
+                           {"selection": "ambient", "E": 4e-9, "nu": 0.0}]}
 # test_simulate's two bodies: tag_0 held by its skin, tag_1 falling; four steps, every other kept.
 SIMULATION = {
     "bodies": ["tag_0", "tag_1"],

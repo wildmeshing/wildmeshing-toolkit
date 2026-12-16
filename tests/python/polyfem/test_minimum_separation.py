@@ -159,7 +159,7 @@ def _rounded(x):
 
 def _strip_paths(j):
     """The separation JSON without what names its inputs and outputs, its numbers to
-    rounding: the AMIPS weights divide by each class's volume, which the file route sums from
+    rounding: each E divides by its class's volume, which the file route sums from
     the .msh (get_mesh_info) and the memory route from the arrays (reduced_mesh)."""
     j = copy.deepcopy(j)
     j["geometry"][0].pop("mesh")
@@ -194,7 +194,8 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
     reduced = d / "reduced.msh"
     _write_polyfem_reduced_msh(str(boxes3d), str(reduced))
     _, dim, name_to_tag, _, tag_to_volume = get_mesh_info(str(reduced))
-    materials = [{"id": name_to_tag[c], "ambient": c == "ambient", "weight": ms.AMIPS_DEFAULTS[c],
+    materials = [{"id": name_to_tag[c], "ambient": c == "ambient",
+                  "E": ms.MATERIAL_DEFAULTS[c]["E"], "nu": ms.MATERIAL_DEFAULTS[c]["nu"],
                   "volume": tag_to_volume[name_to_tag[c]]} for c in ("ambient", "body")]
     solution = d / "solution.txt"
     file_json = build_polyfem_json(cfg, reduced, d, materials, dim, solution)
@@ -236,15 +237,15 @@ def test_warm_start_starts_at_the_solution(boxes3d):
     assert np.abs(cold - u).max() > 0.1 * np.abs(u).max()
 
 
-@pytest.mark.parametrize("use_nh_body", [False, True])
-def test_the_background_stays_amips_with_neohookean_bodies(tmp_path, use_nh_body):
-    """use_nh_body models the bodies with NeoHookean; the background stays AMIPS either way, as the
-    spec says. The materials' classes tell them apart: until 2026-11 the test was `tag != 0`,
-    which made ambient NeoHookean too."""
-    cfg = {"use_nh_body": use_nh_body, "useFitting": False, "useLaplacian": False}
-    materials = [{"id": 1, "ambient": True, "weight": 1e-6, "volume": 0.0},
-                 {"id": 2, "ambient": False, "weight": 1.0, "volume": 0.0}]
+def test_every_class_is_neohookean_and_the_laplacian_has_weight_1(tmp_path):
+    """The background and the bodies are both NeoHookean, each with its own E and nu; the
+    Laplacian is the only soft term, at weight 1 (no fitting)."""
+    cfg = {"useLaplacian": True}
+    materials = [{"id": 1, "ambient": True, "E": 4e-6, "nu": 0.0, "volume": 0.0},
+                 {"id": 2, "ambient": False, "E": 5.6, "nu": 0.4, "volume": 0.0}]
     j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, materials, 3,
                            tmp_path / "solution.txt")
-    types = {m["id"]: m["type"] for m in j["materials"]}
-    assert types == {1: "AMIPS", 2: "NeoHookean" if use_nh_body else "AMIPS"}
+    assert [(m["id"], m["type"], m["E"], m["nu"]) for m in j["materials"]] == [
+        (1, "NeoHookean", 4e-6, 0.0), (2, "NeoHookean", 5.6, 0.4)]
+    assert j["constraints"]["soft"] == [
+        {"data": str(tmp_path / "interface_constraint_laplacian.hdf5"), "weight": 1.0}]

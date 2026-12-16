@@ -1,5 +1,5 @@
 """minimum_separation — push collision bodies apart to a target separation
-(AMIPS + fitting + Laplacian + GCP contact). Two outer-loop strategies via
+(NeoHookean + Laplacian (weight 1) + GCP contact). Two outer-loop strategies via
 options["strategy"]: "dhat" (default) ramps dhat multiplicatively from the
 measured geometric gap (next dhat = dhat_growth * active) at fixed barrier
 stiffness, binary-searching on overshoot; "stiffness" (experimental) pins
@@ -33,9 +33,10 @@ from ..polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
                              polyfem_stop, reduced_mesh)
 
 
-# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
-# the background soft, so that it absorbs the motion.
-AMIPS_DEFAULTS = {"body": 1.0, "ambient": 1e-6}
+# The NeoHookean materials of a body's cells and of the background's, but where `materials` sets
+# one: the background soft, so that it absorbs the motion. A small change of shape costs what it did
+# under the old AMIPS weights w (1, 1e-6): E = 4 w (1 + nu).
+MATERIAL_DEFAULTS = {"body": {"E": 5.6, "nu": 0.4}, "ambient": {"E": 4e-6, "nu": 0.0}}
 
 
 def _active_distance(log_lines):
@@ -271,18 +272,14 @@ def _normalize_collision_pairs(raw_pairs: list) -> tuple[list, list]:
 
 def _engine_cfg(p: dict) -> dict:
     """The engine keys the loops and build_polyfem_json read, from validated
-    options (spec.json); as the pywmtk wrapper translated them before #1121,
-    plus the NeoHookean body options added since."""
+    options (spec.json); as the pywmtk wrapper translated them before #1121."""
     cfg = {
         "collision_pairs": p["collision_pairs"],
         "sep": p["sep"],
         "scale": p["scale"],
-        "useFitting": p["use_fitting"],
         "useLaplacian": p["use_laplacian"],
         "useGraphLaplacian": p["use_graph_laplacian"],
         "normalizePenalties": p["normalize_penalties"],
-        "weight_fitting": p["weight_fitting"],
-        "weight_laplacian": p["weight_laplacian"],
         "max_iterations": p["max_iterations"],
         "rtol": p["rtol"],
         "nl_max_iterations": p["max_nl_iterations"],
@@ -293,9 +290,6 @@ def _engine_cfg(p: dict) -> dict:
         "strategy": p["strategy"],
         "dhat_growth": p["dhat_growth"],
         "max_stiffness_multiplier": p["max_stiffness_multiplier"],
-        "use_nh_body": p["use_nh_body"],
-        "nh_youngs": p["nh_youngs"],
-        "nh_poisson": p["nh_poisson"],
         "frozen_regions": p["frozen_regions"],
     }
     if p["init_dhat"] > 0:
@@ -369,15 +363,7 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     # solve runs on the 2-body reduction. Collision filtering still works because
     # `contact.collision_pairs` + the collision body ids operate on the
     # collision proxy (vertex/face level, not volumetric body ids).
-    group, materials, matched = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
-    if p["use_nh_body"]:
-        on_bodies = [entry["selection"] for entry, m in zip(p["amips_weights"], matched)
-                     if m["body"]]
-        if on_bodies:
-            raise ValueError(
-                f"minimum_separation: amips_weights {on_bodies} hold on body cells, which "
-                "use_nh_body models with NeoHookean, not AMIPS; narrow them to the background "
-                "or drop use_nh_body")
+    group, materials, _ = reduced_mesh(tagged, MATERIAL_DEFAULTS, p["materials"])
     # out_dir "": the constraints' names are the files' names, here resources.
     sep_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, tagged.mesh_dim,
                                   Path(""))

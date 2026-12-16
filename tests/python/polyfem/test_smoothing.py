@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 import wildmeshing as wm
-from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, laplacian_smoothing,
-                                                       problem, smooth)
+from wildmeshing.polyfem_ops.laplacian_smoothing import (MATERIAL_DEFAULTS, _validated,
+                                                       laplacian_smoothing, problem, smooth)
 from wildmeshing.polyfem_ops.surface_selection import select_surface
 
 from conftest import needs_in_process, needs_polyfem
@@ -19,14 +19,39 @@ from geo import (interface_polyline_2d, polyline_length, roughness_2d,
                  signed_volumes)
 
 SEL = "tag_0 & ambient"
+
+
+def soft(mesh, factor=1e-3):
+    """`materials` that make every class of the mesh `factor` times as stiff as the defaults:
+    at 1e-3, the Laplacian (weight 1) weighs against the elastic energy as the old
+    weight_laplacian 1e3 did."""
+    block = next(b for kind, b in mesh["cells"].items() if kind in ("triangle", "tetrahedron"))
+    tags = block["attributes"]["tags"]
+    labels, values = list(tags["labels"]), np.asarray(tags["values"]) != 0
+    ambient = values[:, labels.index("ambient")] if "ambient" in labels else np.zeros(
+        len(values), dtype=bool)
+    names = " | ".join(label for label in labels if label != "ambient")
+    entries = []
+    if (~ambient).any():
+        entries.append({"selection": f"({names}) & !ambient" if "ambient" in labels else names,
+                        "E": MATERIAL_DEFAULTS["body"]["E"] * factor,
+                        "nu": MATERIAL_DEFAULTS["body"]["nu"]})
+    if ambient.any():
+        entries.append({"selection": "ambient", "E": MATERIAL_DEFAULTS["ambient"]["E"] * factor,
+                        "nu": MATERIAL_DEFAULTS["ambient"]["nu"]})
+    return entries
+
+
+# Both PolyFEM_bin fixtures (jagged2d, boxes3d) have body cells and background cells.
 OPTIONS = {
     "selection": "tag_0 & ambient",
-    "use_fitting": True,
-    "weight_fitting": 1.0,
     "use_laplacian": True,
-    "weight_laplacian": 1e3,
     "normalize_penalties": True,
     "scale": 1e-3,
+    "materials": [{"selection": "!ambient", "E": MATERIAL_DEFAULTS["body"]["E"] * 1e-3,
+                   "nu": MATERIAL_DEFAULTS["body"]["nu"]},
+                  {"selection": "ambient", "E": MATERIAL_DEFAULTS["ambient"]["E"] * 1e-3,
+                   "nu": MATERIAL_DEFAULTS["ambient"]["nu"]}],
 }
 
 
@@ -55,7 +80,7 @@ def test_smoothing_reduces_interface_roughness(jagged2d, tmp_path):
     a1 = signed_volumes(out_msh)
     assert np.all(np.sign(a1) == np.sign(a0))
 
-    # 3. Fitting kept the interface anchored: same topology, bounded motion.
+    # 3. The interface stayed in place: same topology, bounded motion.
     assert edges1.shape == edges0.shape
     moved = np.linalg.norm(coords1 - coords0, axis=1)
     assert moved.max() < 2.0, f"max node displacement {moved.max():.2f}"
@@ -160,7 +185,7 @@ def test_the_surface_moves_and_everything_held_stays():
     surface = select_surface(mesh, "left & right")
     ends = sorted(set(surface["vertices"].tolist()) - set(surface["free"].tolist()))
     assert len(ends) == 2 and {mesh["V"][v][1] for v in ends} == {2.0, 6.0}
-    out, report = smooth({"input": "m", "selection": "left & right", "weight_laplacian": 1e3},
+    out, report = smooth({"input": "m", "selection": "left & right", "materials": soft(mesh)},
                          {"m": mesh})
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
@@ -183,7 +208,7 @@ def test_where_another_boundary_crosses_the_surface_it_stays_free():
     assert len(crossing) == 4 and set(crossing) <= set(surface["free"].tolist())
     band_edge = [v for v in surface["frozen"] if V[v][1] in (3.0, 4.0) and 2 < V[v][0] < 12]
     assert band_edge  # the band's boundary off the seam: held
-    out, _ = smooth({"input": "m", "selection": "left & right", "weight_laplacian": 1e3},
+    out, _ = smooth({"input": "m", "selection": "left & right", "materials": soft(mesh)},
                     {"m": mesh})
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[crossing].max() > 0
@@ -205,7 +230,7 @@ def test_an_empty_selection_smooths_every_interface_and_holds_its_junctions():
 def test_no_selection_given_smooths_every_interface():
     mesh = grid_2d(14, 8, lambda x, y: bar(x, y, crossing=True))
     surface = select_surface(mesh, "")
-    out, report = smooth({"input": "m", "weight_laplacian": 1e3}, {"m": mesh})
+    out, report = smooth({"input": "m", "materials": soft(mesh)}, {"m": mesh})
     assert report["selected"] == len(surface["simplices"]) and report["free"] == len(surface["free"])
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[surface["free"]].max() > 0
@@ -290,7 +315,7 @@ def test_codimension_2_smooths_the_boundary_of_an_open_surface_and_holds_the_res
     assert set(surface["free"].tolist()) == at_points(mesh, rim)
     assert at_points(mesh, [(3, 2, 2)]) <= set(surface["frozen"].tolist())  # the wall's middle
     options = {"input": "m", "selection": "a & b", "smooth_dimension": "codimension_2",
-               "weight_laplacian": 1e3}
+               "materials": soft(mesh)}
     out, report = smooth(options, {"m": mesh})
     d = moved(mesh, out)
     assert d[surface["free"]].max() > 1e-3 and d[surface["frozen"]].max() == 0
@@ -308,7 +333,7 @@ def test_codimension_2_smooths_a_curve_on_no_face():
     assert set(surface["free"].tolist()) == at_points(mesh, [(2, 2, 2), (2, 3, 2)])
     assert at_points(mesh, [(2, 2, 1), (2, 3, 3)]) <= set(surface["frozen"].tolist())  # its ends
     out, _ = smooth({"input": "m", "selection": "a & b & c", "smooth_dimension": "codimension_2",
-                     "weight_laplacian": 1e3}, {"m": mesh})
+                     "materials": soft(mesh)}, {"m": mesh})
     d = moved(mesh, out)
     assert d[surface["free"]].min() > 1e-3 and d[surface["frozen"]].max() == 0
 
@@ -357,7 +382,7 @@ def test_freed_vertices_move_with_no_laplacian_row_of_their_own():
     ends = sorted(set(surface["vertices"].tolist()) - set(surface["free"].tolist()))
     assert surface["freed"].tolist() == ends
     out, report = smooth({"input": "m", "selection": "left & right",
-                          "free_selection": "left & right", "weight_laplacian": 1e3}, {"m": mesh})
+                          "free_selection": "left & right", "materials": soft(mesh)}, {"m": mesh})
     d = moved(mesh, out)
     assert d[ends].min() > 1e-3
     assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
@@ -365,13 +390,14 @@ def test_freed_vertices_move_with_no_laplacian_row_of_their_own():
 
 
 def test_the_curve_energy_is_normalized_like_the_surface_one():
-    """The fitting's weights are the mass over the curves' length (here the wall's rim: eight
-    unit edges, each vertex on two), summing to 1; the Laplacian's Frobenius norm is 1."""
+    """The curve's Laplacian (here the wall's rim: eight unit edges) has Frobenius norm 1, as the
+    surface's has; it is the only soft term, at weight 1."""
     p = _validated({"input": "m", "selection": "a & b", "smooth_dimension": "codimension_2"})
-    _, resources, _, _, info, _ = problem(p, grid_3d(6, 4, 4, two_boxes))
-    fit = resources["interface_constraint.hdf5/A_triplets/values"]
+    sim_json, resources, _, _, info, _ = problem(p, grid_3d(6, 4, 4, two_boxes))
     lap = resources["interface_constraint_laplacian.hdf5/A_triplets/values"]
-    assert np.allclose(fit ** 2, 1 / 8) and np.isclose((lap ** 2).sum(), 1)
+    assert np.isclose((lap ** 2).sum(), 1)
+    assert not any(k.startswith("interface_constraint.hdf5/") for k in resources)
+    assert [soft["weight"] for soft in sim_json["constraints"]["soft"]] == [1.0]
     assert info["selected"] == 8 and info["ignored_edges"] == 0 and info["ignored_vertices"] == 0
 
 
@@ -379,7 +405,10 @@ def test_the_curve_energy_is_normalized_like_the_surface_one():
 def test_the_options_are_checked_together():
     mesh = grid_2d(14, 8, bar)
     for options, message in [
-            ({"selection": "left & right", "weight_fitting": 0.0}, "weight_fitting above 0"),
+            ({"selection": "left & right", "materials": [{"selection": "left", "E": 0.0,
+                                                          "nu": 0.3}]}, "E 0.0 is not above 0"),
+            ({"selection": "left & right", "weight_fitting": 1.0}, "unknown parameter"),
+            ({"selection": "left & right", "weight_laplacian": 1.0}, "unknown parameter"),
             ({"select_all": True}, "unknown parameter"),
             ({"interfaces": ["left"]}, "unknown parameter"),
             ({"selection": "left & right", "smooth_dimension": "curve"}, "not in")]:
@@ -390,7 +419,7 @@ def test_the_options_are_checked_together():
 @needs_in_process
 def test_the_report_says_why_polyfem_stopped_and_the_cap_can_throw():
     mesh = grid_2d(14, 8, bar)
-    capped = {"input": "m", "selection": "left & right", "weight_laplacian": 1e3,
+    capped = {"input": "m", "selection": "left & right", "materials": soft(mesh),
               "max_nl_iterations": 1}
     _, report = smooth(capped, {"m": mesh})
     assert report["stop_reason"] == "Iteration limit reached" and report["iterations"] == 1

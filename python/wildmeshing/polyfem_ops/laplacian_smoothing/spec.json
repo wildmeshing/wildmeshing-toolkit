@@ -11,19 +11,16 @@
             "free_selection",
             "output",
             "scale",
-            "use_fitting",
             "use_laplacian",
             "use_graph_laplacian",
             "normalize_penalties",
-            "weight_fitting",
-            "weight_laplacian",
             "max_nl_iterations",
             "smooth_positions",
             "throw_on_nonconvergence",
             "save_vtu",
-            "amips_weights"
+            "materials"
         ],
-        "doc": "Smooth one surface (3D; a curve in 2D) with one polyfem solve: AMIPS on every cell plus a Laplacian penalty on the surface's free vertices (and an optional fitting penalty); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are (hard constraints), and the mesh boundary too; everything else is free."
+        "doc": "Smooth one surface (3D; a curve in 2D) with one polyfem solve: NeoHookean on every cell (materials) plus a Laplacian penalty (weight 1) on the surface's free vertices; no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are (hard constraints), and the mesh boundary too; everything else is free."
     },
     {
         "pointer": "/input",
@@ -42,14 +39,14 @@
         "type": "string",
         "default": "codimension_1",
         "options": ["codimension_1", "codimension_2"],
-        "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, moves under a Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, moves under a 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass), normalized like the surface one (the fitting by the curves' total length, the Laplacian by its Frobenius norm); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
+        "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, moves under a Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, moves under a 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass), normalized like the surface one (by its Frobenius norm); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
     },
     {
         "pointer": "/free_selection",
         "type": "string",
         "labels": "expression",
         "default": "",
-        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own, keeps its fitting term if it lies on what is smoothed, and otherwise moves under AMIPS alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
+        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own and moves under the NeoHookean energy alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
     },
     {
         "pointer": "/output",
@@ -62,12 +59,6 @@
         "type": "float",
         "default": 0.001,
         "doc": "Mesh-to-solver unit scale."
-    },
-    {
-        "pointer": "/use_fitting",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the fitting penalty (weight_fitting), which holds the surface's nodes near their rest positions."
     },
     {
         "pointer": "/use_laplacian",
@@ -85,19 +76,7 @@
         "pointer": "/normalize_penalties",
         "type": "bool",
         "default": true,
-        "doc": "Normalize the penalty matrices."
-    },
-    {
-        "pointer": "/weight_fitting",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on fitting; above 0 with use_fitting."
-    },
-    {
-        "pointer": "/weight_laplacian",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on the Laplacian."
+        "doc": "Normalize the Laplacian penalty matrix (divide L by its Frobenius norm)."
     },
     {
         "pointer": "/max_nl_iterations",
@@ -124,26 +103,35 @@
         "doc": "Emit paraview output (slow)."
     },
     {
-        "pointer": "/amips_weights",
+        "pointer": "/materials",
         "type": "list",
         "default": [],
-        "doc": "AMIPS weights for the cells a selection holds on, over the defaults: 1e-4 on a body's cells, 1e-6 on the background's (a cell carrying ambient, under overlays or not). A cell several entries hold on takes the highest of their weights, with a warning when they differ. Each weight, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background, so within a kind a cell at weight 100 counts 100 times one at weight 1."
+        "doc": "NeoHookean materials for the cells a selection holds on, over the defaults: E 5.6e-4, nu 0.4 on a body's cells; E 4e-6, nu 0 on the background's (a cell carrying ambient, under overlays or not). The Laplacian penalty has weight 1, so a lower E lets the surface smooth further. A cell several entries hold on takes the entry with the highest E, its nu with it (at equal E, the higher nu), with a warning when they differ. Each E, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background. The defaults give a small change of shape the cost the old AMIPS weights did (E = 4 w (1 + nu))."
     },
     {
-        "pointer": "/amips_weights/*",
+        "pointer": "/materials/*",
         "type": "object",
-        "required": ["selection", "weight"],
-        "doc": "One entry: the cells `selection` holds on take `weight`."
+        "required": [
+            "selection",
+            "E",
+            "nu"
+        ],
+        "doc": "One entry: the cells `selection` holds on take Young's modulus `E` and Poisson ratio `nu`."
     },
     {
-        "pointer": "/amips_weights/*/selection",
+        "pointer": "/materials/*/selection",
         "type": "string",
         "labels": "expression",
         "doc": "A tag expression, tested on each cell's tags (its body tag or ambient, and its overlays), e.g. \"floor\" or \"dragon & box_1\". It must hold on at least one cell."
     },
     {
-        "pointer": "/amips_weights/*/weight",
+        "pointer": "/materials/*/E",
         "type": "float",
-        "doc": "The AMIPS weight of those cells, above 0."
+        "doc": "Young's modulus of those cells, above 0."
+    },
+    {
+        "pointer": "/materials/*/nu",
+        "type": "float",
+        "doc": "Poisson ratio of those cells: in (-1, 0.5) in 3D; in (-1, 1) in 2D, where PolyFEM converts E and nu with plane-stress formulas."
     }
 ]

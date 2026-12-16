@@ -350,7 +350,7 @@ def test_a_frozen_region_takes_axes_in_the_window(tmp_path, monkeypatch):
     rules = b.spec("minimum_separation")[0]
     assert gui._widens(rules["/frozen_regions/*"]) == ["axes"]
     assert gui._widens(rules["/collision_pairs/*/*"]) == []  # a string alone
-    assert gui._widens(rules["/amips_weights/*/selection"]) == []  # a string alone
+    assert gui._widens(rules["/materials/*/selection"]) == []  # a string alone
     assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
     b.set_option("push", "frozen_regions", ["box", {"region": "box", "axes": "z"}])
 

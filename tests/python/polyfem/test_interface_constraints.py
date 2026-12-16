@@ -37,18 +37,11 @@ def test_gap_metric_on_input(boxes3d):
     assert min_separation_3d(boxes3d, "tag_0", "tag_1") == pytest.approx(1.0)
 
 
-def test_fitting_constraint_is_positive_diagonal(artifacts):
-    # Diagonal (rows == cols) with strictly positive per-node mass weights,
-    # zero RHS -> penalizes any displacement of the interface nodes.
-    with h5py.File(artifacts / "interface_constraint.hdf5") as f:
-        n = f["local2global"].shape[0]
-        rows = f["A_triplets/rows"][()]
-        cols = f["A_triplets/cols"][()]
-        vals = f["A_triplets/values"][()]
-        assert np.array_equal(rows, cols)
-        assert (vals > 0).all()
-        assert list(f["A_triplets/shape"][()]) == [n, n]
-        assert not f["b"][()].any()
+def test_the_laplacian_is_the_only_constraint_written(artifacts):
+    # No fitting constraint any more: the Laplacian's file, the collision proxy, its map and ids.
+    assert sorted(p.name for p in artifacts.iterdir()) == [
+        "collision_body_ids.txt", "interface_collision.obj", "interface_constraint_laplacian.hdf5",
+        "interface_linear_map.hdf5"]
 
 
 def test_laplacian_rows_sum_to_zero(artifacts):

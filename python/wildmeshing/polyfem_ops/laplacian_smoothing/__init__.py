@@ -1,9 +1,9 @@
 """laplacian_smoothing -- smooth a selection's surfaces (3D; curves in 2D) or, with
-smooth_dimension codimension_2, its curves in 3D, with a single polyfem solve: AMIPS on every
-cell, a Laplacian penalty on the free vertices of what is smoothed and a fitting penalty (on by
-default). Every other region boundary and tracked simplex, the boundary of what is smoothed and
-its non-manifold vertices are held where they are by hard constraints (surface_selection: which
-vertices); the mesh boundary by a Dirichlet condition, as before.
+smooth_dimension codimension_2, its curves in 3D, with a single polyfem solve: NeoHookean on every
+cell (materials) and a Laplacian penalty (weight 1) on the free vertices of what is smoothed. Every
+other region boundary and tracked simplex, the boundary of what is smoothed and its non-manifold
+vertices are held where they are by hard constraints (surface_selection: which vertices); the mesh
+boundary by a Dirichlet condition, as before.
 
 Options: spec.json here. smooth(options, meshes) runs on a mesh dictionary in this process (a
 wildmeshing built with WMTK_WITH_POLYFEM), as a component's memory interface;
@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import spec as _spec
-from ..constraints import fitting_constraint, laplacian_constraint, pin_constraint, write_hdf5
+from ..constraints import laplacian_constraint, pin_constraint, write_hdf5
 from ..mesh_core import TaggedMesh
 from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, build_polyfem_json, deep_merge,
                              mesh_group_resources, polyfem_bin, polyfem_stop, reduced_mesh,
@@ -26,13 +26,14 @@ from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, build_polyfem_json
 from ..surface_selection import select_surface
 
 
-# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
-# low, so that the fairing wins (the weights share the Laplacian's currency, reduced_mesh).
-AMIPS_DEFAULTS = {"body": 1e-4, "ambient": 1e-6}
+# The NeoHookean materials of a body's cells and of the background's, but where `materials` sets
+# one: soft, so that the fairing wins (E shares the Laplacian's currency, reduced_mesh). A small
+# change of shape costs what it did under the old AMIPS weights w (1e-4, 1e-6): E = 4 w (1 + nu).
+MATERIAL_DEFAULTS = {"body": {"E": 5.6e-4, "nu": 0.4}, "ambient": {"E": 4e-6, "nu": 0.0}}
 # The names the smoothing JSON gives the mesh and the constraints (build_polyfem_json's soft
 # constraints, the hard pin of the fixed vertices).
 _MESH = "smoothing_mesh"
-_FITTING, _LAPLACIAN = "interface_constraint.hdf5", "interface_constraint_laplacian.hdf5"
+_LAPLACIAN = "interface_constraint_laplacian.hdf5"
 _PIN = "fixed_vertices.hdf5"
 
 
@@ -40,12 +41,9 @@ def _engine_cfg(p: dict) -> dict:
     """The engine keys build_polyfem_json reads, from validated options (spec.json)."""
     return {
         "scale": p["scale"],
-        "useFitting": p["use_fitting"],
         "useLaplacian": p["use_laplacian"],
         "useGraphLaplacian": p["use_graph_laplacian"],
         "normalizePenalties": p["normalize_penalties"],
-        "weight_fitting": p["weight_fitting"],
-        "weight_laplacian": p["weight_laplacian"],
         "nl_max_iterations": p["max_nl_iterations"],
         "smoothDisplacementsOrPositions": 1 if p["smooth_positions"] else 0,
         "save_vtu": p["save_vtu"],
@@ -53,13 +51,9 @@ def _engine_cfg(p: dict) -> dict:
 
 
 def _validated(options: dict) -> dict:
-    """The options validated against spec.json, and against each other: a weight above 0 with
-    use_fitting."""
+    """The options validated against spec.json."""
     p = _spec.validate(_spec.load_spec("laplacian_smoothing"), options)
     p["selection"] = p["selection"].strip()
-    if p["use_fitting"] and not p["weight_fitting"] > 0:
-        raise ValueError("laplacian_smoothing: use_fitting needs a weight_fitting above 0 "
-                         f"(got {p['weight_fitting']}); use_fitting false drops fitting")
     return p
 
 
@@ -77,9 +71,9 @@ def problem(p: dict, mesh: dict) -> tuple:
     faces or edges; "free": its free vertices; "frozen": the vertices held off the mesh boundary;
     "freed": the held vertices free_selection lets move, "ignored_edges", "ignored_vertices"),
     surface select_surface()'s result: the Laplacian's rows are its free vertices, in that order;
-    a freed vertex gets no row, keeps its fitting term if it lies on what is smoothed, and else
-    moves under AMIPS alone. Curves (codimension 2, or a 2D mesh's facets) get the
-    1D Laplacian: 1/length weights, half the incident edges' lengths as mass."""
+    a freed vertex gets no row and moves under the NeoHookean energy alone. Curves (codimension 2,
+    or a 2D mesh's facets) get the 1D Laplacian: 1/length weights, half the incident edges'
+    lengths as mass."""
     cfg = _prepare(_engine_cfg(p))
     scale = cfg.get("scale", OPT_DEFAULTS["scale"])
     codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
@@ -101,10 +95,6 @@ def problem(p: dict, mesh: dict) -> tuple:
     rows = [local[int(v)] for v in surface["free"]]
 
     constraints = {}
-    if cfg["useFitting"]:
-        constraints[_FITTING] = fitting_constraint(
-            nodes, dim=dim, coords=tagged.coords, interface_edges=edges, graph=graph,
-            normalize=normalize, interface_faces=triangles)
     if cfg["useLaplacian"] or graph:
         constraints[_LAPLACIAN] = laplacian_constraint(
             nodes, tagged.coords, edges, graph=graph, scale=scale, normalize=normalize,
@@ -113,7 +103,7 @@ def problem(p: dict, mesh: dict) -> tuple:
     else:  # the Laplacian is off
         cfg["useLaplacian"] = cfg["useGraphLaplacian"] = False
 
-    group, materials, _ = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
+    group, materials, _ = reduced_mesh(tagged, MATERIAL_DEFAULTS, p["materials"])
     # out_dir "": the constraints' names are the files' names, here resources.
     sim_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, dim, Path(""))
     sim_json["geometry"][0]["mesh"] = _MESH
@@ -220,7 +210,7 @@ def laplacian_smoothing(options: dict) -> dict:
     mesh = wm.read_mesh(str(Path(p["input"]).resolve()))
     sim_json, resources, attributes, scale, info, _ = problem(p, mesh)
 
-    for name in (_FITTING, _LAPLACIAN, _PIN):
+    for name in (_LAPLACIAN, _PIN):
         fields = {k[len(name) + 1:]: v for k, v in resources.items() if k.startswith(name + "/")}
         if fields:
             write_hdf5(str(sim_in / name), fields)

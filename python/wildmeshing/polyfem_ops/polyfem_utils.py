@@ -1,6 +1,6 @@
 """Shared polyfem machinery for the polyfem ops: process streaming and
 convergence checking, mesh queries, the optimization-JSON builder, the
-polyfem mesh reduction and its AMIPS materials, the interface-constraint step, single solves,
+polyfem mesh reduction and its NeoHookean materials, the interface-constraint step, single solves,
 deformed-mesh write-back, and small helpers (deep merge, tag centroids)."""
 import json
 import os
@@ -261,20 +261,14 @@ _SPEC = _minsep_spec_defaults()
 OPT_DEFAULTS = {
     # ---- derived from minimum_separation/spec.json (single source) ----
     "scale":              _SPEC["scale"],
-    "useFitting":         _SPEC["use_fitting"],
     "useLaplacian":       _SPEC["use_laplacian"],
     "useGraphLaplacian":  _SPEC["use_graph_laplacian"],
     "normalizePenalties": _SPEC["normalize_penalties"],
-    "weight_fitting":     _SPEC["weight_fitting"],
-    "weight_laplacian":   _SPEC["weight_laplacian"],
     "max_iterations":     _SPEC["max_iterations"],
     "rtol":               _SPEC["rtol"],
     "alpha_n":             _SPEC["alpha_n"],
     "alpha_t":             _SPEC["alpha_t"],
     "dhat_growth":        _SPEC["dhat_growth"],
-    "use_nh_body":        _SPEC["use_nh_body"],
-    "nh_youngs":          _SPEC["nh_youngs"],
-    "nh_poisson":         _SPEC["nh_poisson"],
     "save_vtu":           _SPEC["save_vtu"],
     # ---- engine-only knobs (no spec counterpart) ----
     # NOT the spec default (that is -1 = auto): this is the resolved auto
@@ -475,69 +469,38 @@ def geometry_block(mesh_path, scale, transformation=None,
 
 
 def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
-                        materials: list, mesh_dim: int, sol_path: Path) -> dict:
-    """Build the polyfem simulation JSON of minimum separation and laplacian
-    smoothing: the AMIPS materials, soft fitting/Laplacian constraints from
-    out_dir, an optional contact block, quasistatic time, and an all-fixed
-    Dirichlet BC. msh_path is the reduced mesh; `materials` are reduced_mesh's
-    ({"id", "ambient", "weight", "volume"}), each weight divided by its
-    class's rest volume in solver units (volume * scale^mesh_dim)."""
+                       materials: list, mesh_dim: int, sol_path: Path) -> dict:
+    """The polyfem simulation JSON shared by minimum separation and laplacian
+    smoothing: a NeoHookean material per entry of `materials`, the Laplacian
+    soft constraint from out_dir (weight 1), an optional contact block,
+    quasistatic time, and an all-fixed Dirichlet BC. msh_path is the reduced
+    mesh; `materials` are reduced_mesh's ({"id", "ambient", "E", "nu",
+    "volume"}), each E divided by its class's rest volume in solver units
+    (volume * scale^mesh_dim)."""
     scale = cfg.get("scale", OPT_DEFAULTS["scale"])
     sep = cfg.get("sep")
     init_dhat = cfg.get("init_dhat", sep)
     collision_pairs = cfg.get("collision_pairs")
-    use_fitting = cfg.get("useFitting", OPT_DEFAULTS["useFitting"])
     use_laplacian = (cfg.get("useLaplacian", OPT_DEFAULTS["useLaplacian"])
                      or cfg.get("useGraphLaplacian", OPT_DEFAULTS["useGraphLaplacian"]))
-    # AMIPS is integrated over element volumes in SOLVER units, so its raw
-    # magnitude carries a hidden scale^dim factor (1e-6 in 2D, 1e-9 in 3D at
-    # scale=1e-3) relative to the normalized fit/laplacian penalties. Each
-    # weight is divided by its class's rest volume in solver units (all the
-    # body cells, or all the background ones, whatever material they are in),
-    # putting AMIPS in the same currency as the other penalties: a uniform
-    # strain eps costs ~w*eps^2 as a uniform displacement u costs w_fit*u^2.
-    use_nh_body = cfg.get("use_nh_body", OPT_DEFAULTS["use_nh_body"])
-    nh_youngs = cfg.get("nh_youngs", OPT_DEFAULTS["nh_youngs"])
-    nh_poisson = cfg.get("nh_poisson", OPT_DEFAULTS["nh_poisson"])
-
+    # The elastic energy is integrated over element volumes in SOLVER units,
+    # so its raw magnitude carries a hidden scale^dim factor. Each E is
+    # divided by its class's rest volume in solver units (all the body cells,
+    # or all the background ones, whatever material they are in), which
+    # leaves each class's volume-average of the energy density.
     polyfem_materials = []
     for m in materials:
         vol_solver = m["volume"] * scale ** mesh_dim
-        # AMIPS measures element SHAPE only: it is invariant under uniform
-        # scaling, so a body can inflate for free. NeoHookean adds the
-        # missing volumetric term, which is what keeps a body moving rigidly
-        # instead of swelling when contact pushes on all of its sides.
-        # Ambient always stays AMIPS: its job is only to remain well-shaped
-        # while it absorbs the motion.
-        if use_nh_body and not m["ambient"]:
-            E = nh_youngs
-            if vol_solver > 0:
-                E = E / vol_solver      # same currency as the other penalties
-            polyfem_materials.append({
-                "id": m["id"], "type": "NeoHookean", "E": E, "nu": nh_poisson,
-                "rho": 1.0,
-            })
-        else:
-            w = m["weight"]
-            if vol_solver > 0:
-                w = w / vol_solver
-            polyfem_materials.append({
-                "id": m["id"], "type": "AMIPS", "weight": w, "use_rest_pose": True
-            })
-
-    weight_fitting = cfg.get("weight_fitting", OPT_DEFAULTS["weight_fitting"])
-    weight_laplacian = cfg.get("weight_laplacian", OPT_DEFAULTS["weight_laplacian"])
+        E = m["E"] / vol_solver if vol_solver > 0 else m["E"]
+        polyfem_materials.append({
+            "id": m["id"], "type": "NeoHookean", "E": E, "nu": m["nu"], "rho": 1.0,
+        })
 
     soft = []
-    if use_fitting:
-        soft.append({
-            "data": str(out_dir / "interface_constraint.hdf5"),
-            "weight": weight_fitting
-        })
     if use_laplacian:
         soft.append({
             "data": str(out_dir / "interface_constraint_laplacian.hdf5"),
-            "weight": weight_laplacian
+            "weight": 1.0
         })
 
     zero_val = [0.0] * mesh_dim
@@ -639,7 +602,7 @@ def _write_deformed_msh(msh_path: str, deformed: np.ndarray,
 
 
 # ---------------------------------------------------------------------------
-# Polyfem mesh reduction and AMIPS materials (minimum separation, laplacian smoothing)
+# Polyfem mesh reduction and NeoHookean materials (minimum separation, laplacian smoothing)
 # ---------------------------------------------------------------------------
 
 
@@ -662,28 +625,36 @@ def _reduce_prims(prim_tags: dict, prim_nodes: dict) -> tuple:
     return ambient_prims, body_prims
 
 
-def reduced_mesh(mesh, defaults: dict, amips_weights=()) -> tuple:
-    """The polyfem mesh of a TaggedMesh and its AMIPS materials, for minimum
-    separation and laplacian smoothing.
+def _nu_range(dim: int) -> tuple:
+    """The Poisson ratios PolyFEM's E/nu conversion takes: (-1, 0.5) in 3D;
+    (-1, 1) in 2D, where it uses plane-stress formulas (lambda = E nu / (1 - nu^2))."""
+    return (-1.0, 0.5) if dim == 3 else (-1.0, 1.0)
+
+
+def reduced_mesh(mesh, defaults: dict, materials=()) -> tuple:
+    """The polyfem mesh of a TaggedMesh and its NeoHookean materials, for
+    minimum separation and laplacian smoothing.
 
     A cell is in the background class when it carries 'ambient', overlays over
     it or not, else in the body class (_reduce_prims; tagless cells are left
-    out). Its AMIPS weight is its class's default, defaults["ambient"] or
-    defaults["body"], unless entries of `amips_weights` ({"selection": a tag
-    expression tested on the cell's tags, "weight": above 0}) hold on it: then
-    the highest of their weights, and a warning tells the cells whose entries
-    disagree. ValueError for an entry with an empty selection, a weight not
-    above 0, a tag the mesh does not have, or no cell it holds on.
+    out). Its material is its class's default, defaults["ambient"] or
+    defaults["body"] ({"E", "nu"}), unless entries of `materials`
+    ({"selection": a tag expression tested on the cell's tags, "E": above 0,
+    "nu": a Poisson ratio}) hold on it: then the entry with the highest E, its
+    nu with it (at equal E, the highest nu), and a warning tells the cells
+    whose entries disagree. ValueError for an entry with an empty selection,
+    an E not above 0, a nu outside (-1, 0.5) in 3D or (-1, 1) in 2D (PolyFEM's
+    plane stress), a tag the mesh does not have, or no cell it holds on.
 
-    One material per class and weight: 1 the background's default and 2 the
+    One material per class, E and nu: 1 the background's default and 2 the
     bodies' (both always, as the file route writes them), then one per other
-    weight, the background's first, each class's by weight. Returns (group,
-    materials, matched): group, PolyFEM's fem mesh group (every vertex; the
-    cells in material order, each material's as the mesh lists them, so
-    without amips_weights the ambient cells, body 1, then the body cells, body
-    2, as _write_polyfem_reduced_msh writes them); materials, [{"id",
-    "ambient": its class, "weight", "volume": its class's rest volume in mesh
-    units, all the class's cells}]; matched, for each entry of amips_weights,
+    (E, nu), the background's first, each class's by E, then nu. Returns
+    (group, materials, matched): group, PolyFEM's fem mesh group (every
+    vertex; the cells in material order, each material's as the mesh lists
+    them, so without entries the ambient cells, body 1, then the body cells,
+    body 2, as _write_polyfem_reduced_msh writes them); materials, [{"id",
+    "ambient": its class, "E", "nu", "volume": its class's rest volume in mesh
+    units, all the class's cells}]; matched, for each entry of `materials`,
     {"ambient": its background cells, "body": its body cells}."""
     keys = [k for k, tags in mesh.prim_tags.items() if tags]
     sets = [mesh.prim_tags[k] for k in keys]
@@ -696,15 +667,24 @@ def reduced_mesh(mesh, defaults: dict, amips_weights=()) -> tuple:
     set_of = np.array([set_ids.setdefault(tags, len(set_ids)) for tags in sets], dtype=np.int64)
     distinct = list(set_ids)
     known = set(mesh.names)
-    held = np.zeros((len(cells), len(amips_weights)), dtype=bool)
-    weights = np.zeros(len(amips_weights))
-    for i, entry in enumerate(amips_weights):
-        expression, weight = entry["selection"], entry["weight"]
-        name = f"amips_weights[{i}]"
+    low, high = _nu_range(mesh.mesh_dim)
+    held = np.zeros((len(cells), len(materials)), dtype=bool)
+    Es = np.zeros(len(materials))
+    nus = np.zeros(len(materials))
+
+    def number(value):
+        return not isinstance(value, bool) and isinstance(value, (int, float))
+
+    for i, entry in enumerate(materials):
+        expression, E, nu = entry["selection"], entry["E"], entry["nu"]
+        name = f"materials[{i}]"
         if not isinstance(expression, str) or not expression.strip():
             raise ValueError(f"{name}: its selection is empty")
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not weight > 0:
-            raise ValueError(f"{name} ({expression!r}): weight {weight!r} is not above 0")
+        if not number(E) or not E > 0:
+            raise ValueError(f"{name} ({expression!r}): E {E!r} is not above 0")
+        if not number(nu) or not low < nu < high:
+            raise ValueError(f"{name} ({expression!r}): nu {nu!r} is not in ({low:g}, {high:g}) "
+                             f"in {mesh.mesh_dim}D")
         if "_" in _expr_atoms(expression):
             raise ValueError(f"{name} ({expression!r}): '_' has no meaning here, every cell "
                              "carries a tag; write 'ambient'")
@@ -717,54 +697,66 @@ def reduced_mesh(mesh, defaults: dict, amips_weights=()) -> tuple:
         held[:, i] = holds[set_of]
         if not held[:, i].any():
             raise ValueError(f"{name} ({expression!r}) holds on no cell")
-        weights[i] = float(weight)
+        Es[i], nus[i] = float(E), float(nu)
 
-    final = np.where(ambient, float(defaults["ambient"]), float(defaults["body"]))
-    if len(weights):
+    final_E = np.where(ambient, float(defaults["ambient"]["E"]), float(defaults["body"]["E"]))
+    final_nu = np.where(ambient, float(defaults["ambient"]["nu"]), float(defaults["body"]["nu"]))
+    if len(materials):
+        # The entries ranked by (E, nu): a cell takes the highest-ranked entry that holds on it.
+        rank = np.empty(len(materials), dtype=np.int64)
+        rank[np.lexsort((nus, Es))] = np.arange(len(materials))
+        best_rank = np.where(held, rank, -1).max(axis=1)
         count = held.sum(axis=1)
-        highest = np.where(held, weights, -np.inf).max(axis=1)
-        lowest = np.where(held, weights, np.inf).min(axis=1)
-        final = np.where(count > 0, highest, final)
-        conflict = (count > 1) & (highest != lowest)
-        if conflict.any():
-            patterns, sizes = np.unique(held[conflict], axis=0, return_counts=True)
+        winner = np.argsort(rank)[np.maximum(best_rank, 0)]
+        final_E = np.where(count > 0, Es[winner], final_E)
+        final_nu = np.where(count > 0, nus[winner], final_nu)
+        # Entries disagree on a cell when their E or their nu differ there.
+        spread = [np.where(held, v, -np.inf).max(axis=1) != np.where(held, v, np.inf).min(axis=1)
+                  for v in (Es, nus)]
+        disagree = (count > 1) & (spread[0] | spread[1])
+        if disagree.any():
+            patterns, sizes = np.unique(held[disagree], axis=0, return_counts=True)
             for row, size in zip(patterns, sizes):
                 which = np.flatnonzero(row)
-                listed = ", ".join(f"{amips_weights[j]['selection']!r} ({weights[j]:g})"
+                top = which[np.argmax(rank[which])]
+                listed = ", ".join(f"{materials[j]['selection']!r} (E {Es[j]:g}, nu {nus[j]:g})"
                                    for j in which)
-                warnings.warn(f"amips_weights: {size} cells are in {listed}; they take the "
-                              f"highest weight, {weights[which].max():g}")
+                warnings.warn(f"materials: {size} cells are in {listed}; they take the highest "
+                              f"E, {Es[top]:g} (nu {nus[top]:g})")
 
-    ids = {(True, float(defaults["ambient"])): 1, (False, float(defaults["body"])): 2}
-    for pair in sorted({(bool(a), float(w)) for a, w in zip(ambient, final)} - set(ids),
-                       key=lambda pair: (not pair[0], pair[1])):
-        ids[pair] = len(ids) + 1
+    default_key = {True: (True, float(defaults["ambient"]["E"]), float(defaults["ambient"]["nu"])),
+                   False: (False, float(defaults["body"]["E"]), float(defaults["body"]["nu"]))}
+    ids = {default_key[True]: 1, default_key[False]: 2}
+    for key in sorted({(bool(a), float(E), float(nu))
+                       for a, E, nu in zip(ambient, final_E, final_nu)} - set(ids),
+                      key=lambda key: (not key[0], key[1], key[2])):
+        ids[key] = len(ids) + 1
     body_ids = np.zeros(len(cells), dtype=np.int64)
-    for (a, w), i in ids.items():
-        body_ids[(ambient == a) & (final == w)] = i
+    for (a, E, nu), i in ids.items():
+        body_ids[(ambient == a) & (final_E == E) & (final_nu == nu)] = i
 
     volume = {}
     for a in (True, False):
         v = mesh.coords[cells[ambient == a]]          # (cells, npp, dim)
         volume[a] = float(np.abs(np.linalg.det(v[:, 1:] - v[:, :1])).sum()
                           / (6.0 if mesh.mesh_dim == 3 else 2.0)) if len(v) else 0.0
-    materials = [{"id": i, "ambient": a, "weight": w, "volume": volume[a]}
-                 for (a, w), i in ids.items()]
-    print("  AMIPS weights: " + ", ".join(
-        f"{'ambient' if a else 'body'} {w:g} ({int((body_ids == i).sum())} cells)"
-        for (a, w), i in ids.items()))
+    result = [{"id": i, "ambient": a, "E": E, "nu": nu, "volume": volume[a]}
+              for (a, E, nu), i in ids.items()]
+    print("  NeoHookean materials: " + ", ".join(
+        f"{'ambient' if a else 'body'} E {E:g} nu {nu:g} ({int((body_ids == i).sum())} cells)"
+        for (a, E, nu), i in ids.items()))
     matched = [{"ambient": int((held[:, i] & ambient).sum()),
-                "body": int((held[:, i] & ~ambient).sum())} for i in range(len(weights))]
+                "body": int((held[:, i] & ~ambient).sum())} for i in range(len(materials))]
 
     order = np.argsort(body_ids, kind="stable")
     group = {"vertices": mesh.coords, "cells": cells[order], "body_ids": body_ids[order]}
-    return group, materials, matched
+    return group, result, matched
 
 
 def _write_polyfem_reduced_msh(input_msh: str, output_msh: str) -> None:
     """Reduce a multi-tag mesh to a 2-body ("ambient"/"body") polyfem mesh.
     WMTK's `write_msh_groups` writes one copy of each multi-tagged tet per
-    tag; polyfem reads the copies as distinct elements, double-counting AMIPS
+    tag; polyfem reads the copies as distinct elements, double-counting the energy
     and corrupting assembly. Tets are deduped by sorted-vertex-tuple and
     classified by their unioned tag set (_reduce_prims: carrying ambient →
     body id 1, other tags → body id 2, tagless → skipped). All original node
