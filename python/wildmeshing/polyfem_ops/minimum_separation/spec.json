@@ -250,5 +250,16 @@
         "optional": [
             "axes"
         ]
+    },
+    {
+        "pointer": "/frozen_regions/*/region",
+        "labels": "expression",
+        "type": "string",
+        "doc": "A tag expression tested on a cell's tags: the cells whose nodes are held."
+    },
+    {
+        "pointer": "/frozen_regions/*/axes",
+        "type": "string",
+        "doc": "The axes held, any subset of the mesh's (x, y and in 3D z), e.g. \"x\" or \"xz\"; without it, all of them."
     }
 ]

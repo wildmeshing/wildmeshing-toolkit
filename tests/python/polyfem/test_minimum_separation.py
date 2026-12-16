@@ -95,6 +95,20 @@ def test_the_report_says_how_each_solve_and_the_loop_ended_and_can_throw(boxes3d
 
 
 @needs_in_process
+def test_a_frozen_region_may_hold_some_axes(boxes3d):
+    """frozen_regions takes a tag expression (every axis held) or {"region", "axes"} (those
+    axes): each axes spec its own hard constraint, here every node of tag_1 in x."""
+    frozen = ["tag_0", {"region": "tag_1", "axes": "x"}]
+    p = spec.validate(spec.load_spec("minimum_separation"),
+                      dict(OPTIONS, input="m", frozen_regions=frozen))
+    _, j, resources, _, _ = ms._inputs(p, wm.read_mesh(boxes3d))
+    assert j["constraints"]["hard"] == ["frozen_pin.hdf5", "frozen_pin_x.hdf5"]
+    rows = resources["frozen_pin_x.hdf5/A_triplets/cols"]
+    nodes = resources["frozen_pin_x.hdf5/local2global"]
+    assert (np.asarray(rows) % 3 == 0).all() and len(rows) == len(nodes)  # x of each node
+
+
+@needs_in_process
 def test_separate_frozen_region(boxes3d, tmp_path, monkeypatch):
     """frozen_regions: tag_1 is hard-pinned — tag_0 does all the moving
     and every node of tag_1's cells stays at rest; separate writes no files."""
