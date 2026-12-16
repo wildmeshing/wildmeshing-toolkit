@@ -3624,11 +3624,12 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     // The grow loop's remesh split waiting for this check (m_grow_spacing) is recorded if it
     // passes; m_t_ops_join is never set in the grow loop, the only place m_grow_spacing.on is.
     const bool spacing_pending = std::exchange(m_grow_spacing.pending, false);
+    const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // SCRATCH 12-16 night
     if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }
-    if (m_t_ops_grow_check && !m_t_ops_grow_check(tets)) return false;
+    if (m_t_ops_grow_check && !grow_checked && !m_t_ops_grow_check(tets)) return false;
     if (spacing_pending) m_grow_spacing.record(m_grow_spacing.at);
     return true;
 }

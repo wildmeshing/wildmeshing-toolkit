@@ -3652,6 +3652,14 @@ public:
     /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
     /// level set, read by smoothing_position_is_allowed(). As 2D's.
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    /// SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES=1): a role-1 move whose full step the grow
+    /// check refuses tries x0 + 2^-k (y - x0), k < project_line_search_steps, each under the
+    /// engine's tests and the grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag
+    /// m_t_ops_grow_checked says the check already passed on the mesh as it stands.
+    bool m_t_ops_grow_smooth_tries = false;
+    bool m_t_ops_grow_checked = false;
+    bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)
+    size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
     /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
     /// front face at vid further outside delta +- tol than it was at x, read by

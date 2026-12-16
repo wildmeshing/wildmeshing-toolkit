@@ -2104,6 +2104,7 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
     // vertex on a region boundary is not moved: the level set and the boundary leave it no surface
     // to slide on, only a curve. As 2D's.
     // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles. As 2D's.
+    m_t_ops_grow_checked = false; // SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES)
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
@@ -2189,9 +2190,57 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // envelope by smoothing_energy_envelope() like any held vertex.
     if (tetwild_rules()) {
         // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
-        if (m_t_ops_grow_smooth_role)
-            return m_t_ops_grow_smooth_role(vid) == 2 ? smooth_front_on_level_set(t)
-                                                      : TetOptimizerMesh::smooth_after(t);
+        if (m_t_ops_grow_smooth_role) {
+            if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
+            // SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES=1, see m_t_ops_grow_smooth_tries): 2D's
+            // tries. A vertex on a tracked surface or curve keeps the engine's single step (its
+            // tries would leave the input between the start and the projected point).
+            // MEASURED (n48, r2_sphere_convex_c and _d_in, every round from 4 on): each vertex of
+            // the tets above stop_energy that may move had its move accepted by the engine and
+            // refused by (C); offline, moving one of them to its ring's best place takes the worst
+            // tet from 251.7 to 49.8 (122.7 to 34.5, 107 to 20.7).
+            const auto& VA = m_vertex_attribute;
+            const bool held =
+                VA[vid].m_is_on_surface || (m_track_feature_edges && vertex_has_tagged_edge(vid));
+            if (!m_t_ops_grow_smooth_tries || !m_t_ops_grow_check || held)
+                return TetOptimizerMesh::smooth_after(t);
+            const Vector3d x0 = VA[vid].m_posf;
+            const auto locs = get_one_ring_tets_for_vertex(t);
+            double before = 0.;
+            for (const Tuple& loc : locs) {
+                const size_t tid = loc.tid(*this);
+                before = std::max(before, smoothing_cell_energy(tid, cell_quality(tid)));
+            }
+            if (!TetOptimizerMesh::smooth_after(t)) return false;
+            if (m_t_ops_grow_check(locs)) {
+                m_t_ops_grow_checked = true;
+                return true;
+            }
+            const Vector3d y = m_vertex_attribute[vid].m_posf;
+            const int n_tries = std::max(1, m_params.project_line_search_steps);
+            for (int k = 1; k < n_tries; ++k) {
+                const Vector3d z = x0 + std::ldexp(1., -k) * (y - x0);
+                if (!((z - x0).norm() > 0.)) break;
+                m_vertex_attribute[vid].m_posf = z;
+                m_vertex_attribute[vid].set_pos_to_posf();
+                bool ok = smoothing_position_is_allowed(vid, z);
+                for (size_t i = 0; ok && i < locs.size(); ++i) ok = !is_inverted(locs[i]);
+                double after = 0.;
+                for (size_t i = 0; ok && i < locs.size(); ++i) {
+                    const size_t tid = locs[i].tid(*this);
+                    const double q = get_quality(locs[i]);
+                    set_cell_quality(tid, q);
+                    after = std::max(after, smoothing_cell_energy(tid, q));
+                }
+                if (ok && after <= before && m_t_ops_grow_check(locs)) {
+                    ++m_grow_smooth_tries_taken;
+                    m_t_ops_grow_checked = true;
+                    return true;
+                }
+            }
+            ++m_grow_smooth_tries_none;
+            return false; // the engine rolls the position and the stored qualities back
+        }
         // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
         // on the level set (smooth_front_on_level_set()). As 2D's.
         if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&
