@@ -15,8 +15,8 @@ label: tets, prisms, pyramids, hexes, a 2D mesh's triangles; with the numeric ce
 attributes), surface tags (a 3D mesh's tagged triangles), curve tags (its tagged edges) and vertex
 tags (its tagged points; a mesh of vertices alone, every vertex). Each item can be shown, shown
 alone ("only"), and shown with its envelope -- the rows of the envelope the stage returned that
-carry the label, off at start; "ambient", the background, starts hidden, and so do a volume
-mesh's surface, curve and vertex tags (a surface's, a curve's or a point set's own show). A label keeps its colour
+carry the label, off at start; "ambient", the background, starts hidden in 3D (shown in 2D),
+and so do a volume mesh's surface, curve and vertex tags (a surface's, a curve's or a point set's own show). A label keeps its colour
 in every stage: the labels take the palette's colours in the order they first appear, so the
 first ten never share one; an untagged mesh takes the colour of its stage's name, so an input
 matches the tag named after it. Ambient is off-white in 2D and light grey in 3D, colours no other
@@ -509,7 +509,8 @@ def _stage_items(ps, stage, outputs, transform, targets, colour=None):
                                                        block, rows, label_colour, kind, True)
                 for s in env_layers:
                     s.set_position(env_centre)
-                shown = label != "ambient" and group == top
+                # Ambient starts hidden in 3D (it hides the bodies), shown in 2D.
+                shown = (two_d or label != "ambient") and group == top
                 items[group][label] = {
                     "layers": layers, "envelope": env_layers, "show": shown,
                     "default": shown, "env": False, "used": used}

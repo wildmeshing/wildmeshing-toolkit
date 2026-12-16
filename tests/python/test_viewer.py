@@ -104,7 +104,7 @@ def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_col
     assert set(items["volume tags"]) == {"ambient", "a"} and not items["surface tags"]
     (ambient,) = items["volume tags"]["ambient"]["layers"]
     assert np.allclose(ambient.get_color(), viewer.AMBIENT_2D)
-    assert not items["volume tags"]["ambient"]["show"]  # the background starts hidden
+    assert items["volume tags"]["ambient"]["show"]  # the background starts shown in 2D
     mesh = stage()["mesh"]
     mesh["cells"]["tetrahedron"]["attributes"]["tags"] = {
         "values": np.array([[1, 0]] * 3 + [[0, 1]] * 3, np.uint8), "labels": ["ambient", "b"]}
@@ -114,6 +114,7 @@ def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_col
     assert np.allclose(ambient.get_color(), viewer.AMBIENT_3D)
     # The interior faces, which show through at transparency 0.5, too: not polyscope's default.
     assert np.allclose(ambient.get_interior_color(), viewer.AMBIENT_3D)
+    assert not items["volume tags"]["ambient"]["show"]  # and hidden in 3D
     assert "ambient" not in colour.colours  # it takes no palette colour
     for ambient_colour in (viewer.AMBIENT_2D, viewer.AMBIENT_3D):
         assert all(not np.allclose(c, ambient_colour, atol=0.1) for c in viewer.PALETTE)
