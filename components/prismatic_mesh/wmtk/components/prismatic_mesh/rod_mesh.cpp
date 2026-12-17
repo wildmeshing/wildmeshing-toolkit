@@ -138,6 +138,7 @@ PrismaticMeshInput copy_input(const PrismaticMeshInput& input)
     r.optimization_iterations = input.optimization_iterations;
     r.jacobian_smoothing_report = input.jacobian_smoothing_report;
     r.background_remeshing_report = input.background_remeshing_report;
+    r.open_boundary_report = input.open_boundary_report;
     r.rod_state = input.rod_state;
     r.junction_protection = input.junction_protection;
     return r;

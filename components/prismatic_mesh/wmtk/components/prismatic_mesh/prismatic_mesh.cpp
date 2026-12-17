@@ -90,6 +90,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     OptimizationOptions optimization;
     const bool ignore_background = json_params["ignore_background_mesh"].get<bool>();
     optimization.iterations = json_params["iterations"].get<int>();
+    optimization.throw_open_boundary_elements =
+        json_params["throw_open_boundary_elements"].get<bool>();
     optimization.keep_background_mesh =
         json_params["keep_background_mesh"].get<bool>() && !ignore_background;
     optimization.min_tet_volume = json_params["min_tet_volume"].get<double>();
@@ -235,7 +237,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             optimization.min_tet_volume,
             thickness_iterations);
     }
-    if (hybrid) hybrid->report["ignore_background_mesh"] = ignore_background;
+    if (hybrid) {
+        hybrid->report["ignore_background_mesh"] = ignore_background;
+        hybrid->report["open_boundary"] = input.open_boundary_report;
+    }
     if (quality_improvement) {
         improved = rod_mode ? finalize_staged_mixed_mesh(
                                   input,
@@ -290,6 +295,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             &hybrid_report);
         component_io.result.first = io::named_outputs(std::move(raw));
         component_io.result.second = {
+            {"open_boundary", input.open_boundary_report},
             {"jacobian_smoothing", input.jacobian_smoothing_report},
             {"background_remeshing", input.background_remeshing_report}};
         if (hybrid) component_io.result.second["hybrid"] = std::move(hybrid_report);

@@ -1,5 +1,15 @@
 # Prismatic mesh input
 
+`throw_open_boundary_elements` (default `true`) controls the construction-time
+open-boundary element removal in Section 4.2.6. Set it to `false` to retain those
+elements in the shell band for an ablation. Removal reclassifies the selected
+tetrahedra as background; it does not delete them from a retained full-domain
+mesh. This switch is independent of
+`quality_improvement_options.preserve_open_boundary`, which controls curve
+fitting during later quality optimization. The `open_boundary` report records
+the setting, removal count and original construction-tet row IDs. With removal
+disabled, its count is zero and boundary candidates are not evaluated.
+
 `thicknessratio` sets the shell target from the current mean input surface edge length.
 To retain a previously constructed offset's target through reconstruction, set the optional
 `shell_target_thickness` to its absolute single-side normal distance. Zero (the default) uses
