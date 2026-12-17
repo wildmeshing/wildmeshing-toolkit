@@ -569,12 +569,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     if (stall_every_round && !stuck_refine)
         log_and_throw_error("WMTK_GROW_STALL_EVERY_ROUND=1 runs with WMTK_GROW_STUCK_REFINE=1");
     if (stall_every_round) sr_cooldown = m_params.stuck_refine_cooldown;
-    // WMTK_GROW_R3A_LONGEST=1 (SCRATCH 12-16 night): R3a's splits keep the longest-edge order
-    // (m_grow_r3a_longest; EdgeSplittingTet.cpp's split_edge_before() says why).
-    const bool r3a_longest = [] {
-        const char* e = std::getenv("WMTK_GROW_R3A_LONGEST");
-        return e != nullptr && std::string(e) == "1";
-    }();
     // WMTK_GROW_QUALITY_OPS=3 (SCRATCH 12-16): the quality step removes each tet with AMIPS above
     // stop_energy by R3b's collapse of one of its edges (shortest first, both directions), else
     // by R3c's swap of one of its edges or faces, else by the split of its longest edge; first
@@ -1040,13 +1034,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         return any_band(band_t(tid), [&](const int k) { return allowed_tet_k(k, tid); });
     };
 
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored order of a vertex a split here makes
-    // without the engine's split (which writes it, split_edge_after()), by init_vertex_order()'s
-    // rule on the stored faces (compute_vertex_order()): the split edge's order, 1 inside a tracked
-    // face, 0 inside a tet, as the engine's split writes it. Swaps and moves change no vertex's
-    // order, and the engine's collapse keeps it (collapse_apply_cache()).
+    // R3 reads the stored vertex order (m_order). The order of a vertex a split here makes without
+    // the engine's split (which writes it, split_edge_after()), by init_vertex_order()'s rule on
+    // the stored faces (compute_vertex_order()): the split edge's order, 1 inside a tracked face,
+    // 0 inside a tet, as the engine's split writes it. Swaps and moves change no vertex's order,
+    // and the engine's collapse keeps it (collapse_apply_cache()).
     const auto keep_order = [&](const size_t v) {
-        if (m_grow_stored_attrs) m_vertex_attribute[v].m_order = compute_vertex_order(v);
+        m_vertex_attribute[v].m_order = compute_vertex_order(v);
     };
     // The split of edge (s, x) at s + fraction (x - s), exact. As 2D's.
     const auto split_from = [&](const size_t s, const size_t x, const Rational& fraction) {
@@ -2518,8 +2512,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                (u[2] * w[0] - u[0] * w[2]).get_sign() == 0 &&
                (u[0] * w[1] - u[1] * w[0]).get_sign() == 0;
     };
-    // R3's substructures. The domain wall: the faces with one tet (a tracked surface here,
-    // untracked in the engine, as 2D's wall edges). O's: its faces in at most one tet of O (its
+    // The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
+    // envelope check, below). R3's substructure for O: its faces in at most one tet of O (its
     // boundary, the wall included, and its two-dimensional part) and its edges in no face of O
     // (its one-dimensional part); 2D's o_edge_e() (O's edges in at most one triangle of O) one
     // dimension up.
@@ -2538,21 +2532,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         return true;
     };
     // The substructure orders (TetMesh's: 0 off it, 1 on a surface, 2 on a curve, 3 a point) the
-    // engine's link condition reads (m_t_ops_grow_sub). The tracked features: the order of a
-    // simplex is 3 minus its feature's dimension, and a face is in it iff on a tracked surface.
-    // O: an edge is of order 2 on O's one-dimensional part, else by how many faces of O's
-    // substructure it is in (0: 0, 2: 1, else 2, TetMesh::get_order_of_edge()); a vertex of order
-    // 3 on no edge of O (O's zero-dimensional part), else the engine's order from O's
-    // substructure faces (TetMesh::compute_vertex_order(), through the hook), raised by the edges
-    // of the one-dimensional part at it as the engine raises it by its feature edges (two: at
-    // least 2; one or three and more: 3; TetOptimizerMesh::substructure_order_of_vertex()).
+    // engine's link condition reads (m_t_ops_grow_sub), for O: an edge is of order 2 on O's
+    // one-dimensional part, else by how many faces of O's substructure it is in (0: 0, 2: 1, else
+    // 2, TetMesh::get_order_of_edge()); a vertex of order 3 on no edge of O (O's zero-dimensional
+    // part), else the engine's order from O's substructure faces (TetMesh::compute_vertex_order(),
+    // through the hook), raised by the edges of the one-dimensional part at it as the engine
+    // raises it by its feature edges (two: at least 2; one or three and more: 3;
+    // TetOptimizerMesh::substructure_order_of_vertex()).
     using SubFn = std::function<size_t(int, const std::array<size_t, 3>&)>;
-    const SubFn feature_sub = [&](const int dim, const std::array<size_t, 3>& x) -> size_t {
-        if (dim == 2) return feature_dim[size_t(feature_f({{x[0], x[1], x[2]}}))] == 2 ? 1 : 0;
-        const int d = dim == 1 ? feature_dim[size_t(feature_e(x[0], x[1]))]
-                               : feature_dim[size_t(feature_v(x[0]))];
-        return size_t(3 - d);
-    };
     const auto o_order_e = [&](const size_t a, const size_t b) -> size_t {
         if (o_edge1(a, b)) return 2;
         size_t n = 0;
@@ -2619,18 +2606,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             return r;
         };
     };
-    struct Kept2 // the tracked features' answers and O's (R3b's tries)
+    struct Kept2 // O's answers (R3b's tries)
     {
-        SubKept f, o;
+        SubKept o;
     };
     // Exact (12-16 night): R3b keeps the answers through its passes
     // (nothing but its collapses changes the mesh there), and a collapse a -> b drops only those
     // it can change. Each answer reads the closed star of its simplex alone: a vertex's order and
     // whether it is on a face of the substructure read the faces, edges and tets at it; an edge's
-    // order the faces at it and the tets at those; a face's the tets at it (O's labels; the
-    // features, which read the same stars, tracked_feature_v/e/f()). The collapse changes the
-    // stars of the vertices, edges and faces of the tets it removes, and of the edges and faces
-    // with b of the tets it makes (the removed ones with a renamed b, some there before it).
+    // order the faces at it and the tets at those; a face's the tets at it (O's labels). The
+    // collapse changes the stars of the vertices, edges and faces of the tets it removes, and of
+    // the edges and faces with b of the tets it makes (the removed ones with a renamed b, some
+    // there before it).
     // MEASURED (macOS sample, n44 wall, round 1 R3b): the link conditions 19% of the pass, most
     // of it reading again, after each collapse, answers far from it. It also keeps O's vertex
     // order (o_order_v(): St(v) alone; MEASURED, n42 wall, round 1 R3b: compute_vertex_order()
@@ -2655,14 +2642,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                 put(tkey(m));
             }
             const size_t none = size_t(-1);
-            for (SubKept* sk : {&k.f, &k.o}) {
-                for (const size_t v : vs) {
-                    sk->on.erase(v);
-                    sk->sub.erase({0, {{v, none, none}}});
-                }
-                for (const E2& e : es) sk->sub.erase({1, {{e[0], e[1], none}}});
-                for (const F3& f : fs) sk->sub.erase({2, f});
+            for (const size_t v : vs) {
+                k.o.on.erase(v);
+                k.o.sub.erase({0, {{v, none, none}}});
             }
+            for (const E2& e : es) k.o.sub.erase({1, {{e[0], e[1], none}}});
+            for (const F3& f : fs) k.o.sub.erase({2, f});
         };
     const auto sub_clear = [&]() {
         m_t_ops_grow_sub = nullptr;
@@ -2978,34 +2963,31 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // R3a, length splits, the old loop's (t_ops_loop(), length splits): the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s
-    // (split_edge_is_due()), at the exact midpoint (EdgeSplitMode::Midpoint: the split hooks carry
-    // labels and tags). Returns the splits. As 2D's.
-    //
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): through the engine's split
-    // (EdgeSplitMode::Optimization, TetOptimizerMesh::split_edge_before() / _after()), which
-    // keeps the stored state the switch reads: the vertex order (the split edge's), the surface
-    // flag, the box planes, the tags; the labels as the marching split leaves them where O is
-    // closed (split_after_cells(), close_labels()). It brings the component's longest-edge wait
-    // (TopoOffsetTetMesh::split_edge_before()), always on, as WMTK_GROW_R3A_LONGEST=1, and the
-    // engine's containment check on a tracked face's halves, which throws.
+    // (split_edge_is_due()), through the engine's split (EdgeSplitMode::Optimization,
+    // TetOptimizerMesh::split_edge_before() / _after()), which keeps the stored state R3 reads:
+    // the vertex order (the split edge's), the surface flag, the box planes, the tags; the labels
+    // as the marching split leaves them where O is closed (split_after_cells(), close_labels()).
+    // It brings the component's longest-edge wait (TopoOffsetTetMesh::split_edge_before()): a
+    // split is refused while a tet at its edge has a strictly longer edge over the split gate.
+    // Why: MEASURED (double_sphere_through, stall refinement in every round, no quality step, at
+    // the midpoint without the wait), R3a never ended: its longest edge was refused every time,
+    // the shorter due edges of the same tets were split, their new vertices tended to the longest
+    // edge's points at 1/3 and 2/3, and the new edges, under the lowered sizing, stayed over the
+    // gate. It also brings the engine's containment check on a tracked face's halves, which
+    // throws. Returns the splits. As 2D's.
     const auto r3a_split = [&](RemeshStats& rs) {
-        m_edge_split_mode =
-            m_grow_stored_attrs ? EdgeSplitMode::Optimization : EdgeSplitMode::Midpoint;
+        m_edge_split_mode = EdgeSplitMode::Optimization;
         r3_c_refused = &rs.a_C;
         r3_removed.clear();
         const size_t before = get_vertices().size();
         // WMTK_GROW_SPACING: every split here passes m_grow_spacing's test (see its declaration).
         m_grow_spacing.on = spacing;
         const size_t sp_refused0 = m_grow_spacing.refused, sep_m0 = vert_capacity();
-        m_grow_r3a_longest = r3a_longest;
         const long waits0 = m_split_order_waits.load();
         split_all_edges();
-        m_grow_r3a_longest = false;
-        if (r3a_longest) {
-            logger().info(
-                "\t[grow] R3a: {} splits refused by the longest-edge order",
-                m_split_order_waits.load() - waits0);
-        }
+        logger().info(
+            "\t[grow] R3a: {} splits refused by the longest-edge order",
+            m_split_order_waits.load() - waits0);
         for (size_t v = sep_m0; v < vert_capacity(); ++v) {
             if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 4);
         }
@@ -3026,54 +3008,29 @@ void TopoOffsetTetMesh::t_ops_grow()
         // 1. Tracked features held (2D: "that region cannot shrink, it has to be held"): a
         // tracked point is never removed; a vertex of a curve or of a surface only by a collapse
         // along it ((a, b) in a's feature; 2D: a curve vertex onto its neighbour on that curve).
-        // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the same rule on the engine's stored
-        // orders (TetOptimizerMesh::substructure_order_of_vertex() / _of_edge(): the stored faces,
-        // the feature tags, the anchors), which leave the wall out (the box rule below holds it):
-        // a point (order 3) is never removed, a vertex of order 1 or 2 only along an edge of its
-        // order.
-        if (m_grow_stored_attrs) {
-            const size_t oa = substructure_order_of_vertex(a);
-            if (oa == 3) {
-                ++rs.c_point;
-                return false;
-            }
-            if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
-                ++rs.c_off_feature;
-                return false;
-            }
-        } else {
-            const int fa = feature_v(a);
-            const int da = feature_dim[size_t(fa)];
-            if (da == 0) {
-                ++rs.c_point;
-                return false;
-            }
-            if (da <= 2 && feature_e(a, b) != fa) {
-                ++rs.c_off_feature;
-                return false;
-            }
+        // R3 reads the engine's stored orders (TetOptimizerMesh::substructure_order_of_vertex() /
+        // _of_edge(): the stored faces, the feature tags, the anchors), which leave the wall out
+        // (the box rule below holds it): a point (order 3) is never removed, a vertex of order 1
+        // or 2 only along an edge of its order.
+        const size_t oa = substructure_order_of_vertex(a);
+        if (oa == 3) {
+            ++rs.c_point;
+            return false;
         }
-        // The domain wall is in no envelope and stays exact: every wall face at a keeps its plane
-        // with a renamed b (b in that plane, exactly). 2D: a wall vertex only where its two wall
-        // edges are exactly collinear. A wall vertex on one plane of the box moves in it, one on
-        // an edge of the box along it, a box vertex never. WMTK_GROW_STORED_ATTRS: the engine's
-        // box rule (TetOptimizerMesh::collapse_edge_before()), every plane of a a plane of b
-        // (on_bbox_faces, the planes of a vertex's wall faces), the same test.
-        if (m_grow_stored_attrs) {
-            const auto& pb = m_vertex_attribute[b].on_bbox_faces;
-            for (const int k : m_vertex_attribute[a].on_bbox_faces) {
-                if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
-                    ++rs.c_bend;
-                    return false;
-                }
-            }
-        } else {
-            for (const F3& f : faces_at(a)) {
-                if (std::find(f.begin(), f.end(), b) != f.end() || !wall_f(f)) continue;
-                if (!coplanar(f, b)) {
-                    ++rs.c_bend;
-                    return false;
-                }
+        if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
+            ++rs.c_off_feature;
+            return false;
+        }
+        // The domain wall is in no envelope and stays exact: a wall vertex on one plane of the box
+        // moves in it, one on an edge of the box along it, a box vertex never (2D: a wall vertex
+        // only where its two wall edges are exactly collinear). The engine's box rule
+        // (TetOptimizerMesh::collapse_edge_before()): every plane of a a plane of b
+        // (on_bbox_faces, the planes of a vertex's wall faces).
+        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
+        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
+            if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
+                ++rs.c_bend;
+                return false;
             }
         }
         // Each curve held to its tube (2D: the engine's after-check under m_t_ops_hold holds every
@@ -3190,12 +3147,11 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
         }
-        // WMTK_GROW_STORED_ATTRS: the engine's condition on its stored substructure (no hook:
-        // the stored faces, the feature tags, the stored orders and the anchors), the wall left
-        // out; the collapse's classical link condition (TetMesh::collapse_edge()) covers the
-        // wall's link.
-        if (m_grow_stored_attrs ? !substructure_link_condition(tuple_from_edge({{a, b}}))
-                                : !link_ok_with(a, b, feature_sub, kept.f)) {
+        // The link condition with the features: the engine's condition on its stored
+        // substructure (no hook: the stored faces, the feature tags, the stored orders and the
+        // anchors), the wall left out; the collapse's classical link condition
+        // (TetMesh::collapse_edge()) covers the wall's link.
+        if (!substructure_link_condition(tuple_from_edge({{a, b}}))) {
             ++rs.c_feature_link;
             return false;
         }
@@ -3578,27 +3534,25 @@ void TopoOffsetTetMesh::t_ops_grow()
         sp_q_last = sp.q_split;
     };
     // R3c's swap removing the edge (a, b) (3-2, 4-4 or 5-6 by its ring of tets) or the face f
-    // (2-3), if every guard passes: the removed simplices on no tracked surface or curve (the
-    // domain wall included) and the tets of one tracked feature (2D: never an edge of a tracked
-    // curve, both triangles in one feature); none of them in O's substructure (2D: never an edge
-    // of O's boundary or one-dimensional part); the tets of one label, so the new simplices,
-    // which close_labels() labels from the tets, keep O and I. Through the engine's swaps
+    // (2-3), if every guard passes: the removed simplices on no surface or curve (the domain wall
+    // included) and the tets of one region (2D: never an edge of a curve, both triangles in one
+    // region); none of them in O's substructure (2D: never an edge of O's boundary or
+    // one-dimensional part); the tets of one label, so the new simplices, which close_labels()
+    // labels from the tets, keep O and I. Through the engine's swaps
     // (TetMesh::swap_edge(), swap_edge_44(), swap_edge_56(), swap_face()) under TetWild's rules
     // (its AMIPS rule: the worst AMIPS of the new tets strictly below the old ones'; an inverted
     // new tet or an existing new simplex refused), the stored quality refreshed first, as the old
     // loop runs them. 2D tests its AMIPS rule itself on the two new triangles; 3D's 4-4 and 5-6
     // choose among several, which the engine's rule does.
     //
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): from the stored state, an edge may be removed
-    // if of stored order 0 (no tracked face, no feature tag) and off the box (is_edge_on_bbox()),
-    // a face if neither tracked nor on the box; the ring's tets of one tag set (one region).
+    // R3 reads the engine's stored state: an edge may be removed if of stored order 0 (no tracked
+    // face, no feature tag) and off the box (is_edge_on_bbox()), a face if neither tracked nor on
+    // the box; the ring's tets of one tag set (one region).
     const auto edge_free = [&](const size_t a, const size_t b) {
-        if (!m_grow_stored_attrs) return feature_dim[size_t(feature_e(a, b))] == 3;
         return substructure_order_of_edge({{a, b}}) == 0 &&
                !is_edge_on_bbox(tuple_from_edge({{a, b}}));
     };
     const auto face_free = [&](const F3& f) {
-        if (!m_grow_stored_attrs) return feature_dim[size_t(feature_f(f))] == 3;
         const FaceAttributes& fa = m_face_attribute[std::get<1>(tuple_from_face(f))];
         return !fa.m_is_surface_fs && fa.m_is_bbox_fs < 0;
     };
@@ -3612,8 +3566,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             return false;
         }
         for (const size_t r : ring) {
-            if (m_grow_stored_attrs ? m_tet_attribute[r].tag != m_tet_attribute[ring[0]].tag
-                                    : feature_t(r) != feature_t(ring[0])) {
+            if (m_tet_attribute[r].tag != m_tet_attribute[ring[0]].tag) {
                 ++rs.s_feature;
                 return false;
             }
@@ -3944,13 +3897,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     //  - every move refused if a tet inverts, by the engine's quality veto, or if a front vertex
     //    whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check).
     // Its moves are not changes for convergence (a round with R1 quiet ends the run).
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): a vertex's feature dimension is 3 minus its
-    // stored order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box
-    // rule's planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices
-    // too).
+    // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
+    // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
+    // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
     const auto feature_dim_v = [&](const size_t v) {
-        return m_grow_stored_attrs ? 3 - int(substructure_order_of_vertex(v))
-                                   : feature_dim[size_t(feature_v(v))];
+        return 3 - int(substructure_order_of_vertex(v));
     };
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
@@ -3992,9 +3943,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             was[v] = P(v);
             f0[v] = dist(v);
-            bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
-            if (!m_grow_stored_attrs)
-                for (const F3& f : faces_at(v)) wall = wall || wall_f(f);
+            const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
@@ -4427,15 +4376,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         return rows;
     };
     std::map<size_t, std::vector<std::array<int64_t, 19>>> el_skip;
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored vertex order, which nothing on the
-    // grow path set before (init_vertex_order() runs in the repulsion and the optimization only;
-    // MEASURED 12-16 night, m_order 0 on every vertex of every case for the whole run), set once
-    // from the stored faces, m_t_ops off and no hook installed; the splits and collapses keep it
-    // (keep_order(), above).
-    if (m_grow_stored_attrs) {
-        logger().info("\t[grow] WMTK_GROW_STORED_ATTRS: R3 reads the stored state");
-        init_vertex_order();
-    }
+    // R3 reads the stored vertex order, which nothing on the grow path set before
+    // (init_vertex_order() runs in the repulsion and the optimization only; MEASURED 12-16 night,
+    // m_order 0 on every vertex of every case for the whole run), set once from the stored faces,
+    // m_t_ops off and no hook installed; the splits and collapses keep it (keep_order(), above).
+    init_vertex_order();
     for (round = 1; round <= max_rounds; ++round) {
         if (spacing && round == 1) sep_n0 = vert_capacity();
         const double t_round = elapsed();

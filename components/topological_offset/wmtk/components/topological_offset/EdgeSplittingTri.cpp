@@ -79,11 +79,11 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             c.parent_q_max = std::max(c.parent_q_max, get_quality(fid));
             c.parent_flatness = std::min(c.parent_flatness, face_flatness(fid));
         }
-        // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the parents' edges' EdgeExtra2d, the split
+        // The grow loop (EXPERIMENTAL_t_ops_grow): the parents' edges' EdgeExtra2d, the split
         // edge's among them, as the marching split snapshots them, for split_adjust_position().
         // 3D's edge labels are captured in its split too (edge_label_capture()).
         c.edge_extra.clear();
-        if (m_grow_stored_attrs) {
+        if (m_offset_params.t_ops_grow) {
             for (const size_t fid : parents) {
                 const auto vs = oriented_tri_vids(fid);
                 for (size_t j = 0; j < 3; ++j) {
@@ -112,21 +112,6 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             }
         }
         return TriOptimizerMesh::split_edge_before(t);
-    }
-    // SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1): R3a's pass keeps the longest-edge order: a
-    // split is refused while one of the triangles at its edge has a strictly longer edge over the
-    // split gate. As 3D's (EdgeSplittingTet.cpp), which says why.
-    if (m_grow_r3a_longest) {
-        const double l2 = get_length2(t);
-        for (const size_t fid : get_incident_fids_for_edge(t)) {
-            for (int j = 0; j < 3; ++j) {
-                const Tuple f = tuple_from_edge(fid, j);
-                if (get_length2(f) > l2 && split_edge_is_due(f)) {
-                    ++m_grow_r3a_longest_refused;
-                    return false;
-                }
-            }
-        }
     }
     return marching_split_edge_before(t);
 }

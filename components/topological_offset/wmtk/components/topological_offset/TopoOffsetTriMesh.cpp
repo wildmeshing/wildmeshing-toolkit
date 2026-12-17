@@ -1716,12 +1716,6 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // The points, once: the complex is labelled and embedded, and nothing has moved yet. As in
     // 3D, after the envelopes (2D's built at load, init_surfaces_and_boundaries()) and before
     // the repulsion and the march.
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): read before hold_curves_and_points(), which
-    // anchors the points the switch adds. As 3D's.
-    if (m_offset_params.t_ops_grow) {
-        const char* e = std::getenv("WMTK_GROW_STORED_ATTRS");
-        m_grow_stored_attrs = e != nullptr && std::string(e) == "1";
-    }
     hold_curves_and_points();
     // The held curves' patches, before the repulsion and the march. As in 3D.
     if (m_offset_params.optimize_offset) record_held_patches();
@@ -1796,15 +1790,16 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    // PROVISIONAL (WMTK_GROW_STORED_ATTRS; the engine's per-label hold rule awaits approval): a
-    // vertex is held iff holds_order2_vertex() holds its count of tracked segments, or its count
-    // of the segments carrying some label i. anchor_feature_points() above asks the total alone,
-    // so a vertex where two tracked curves of different labels meet, one segment each, is a
-    // point the stored state reads as a curve vertex (order 1, TriMesh::get_order_of_vertex()).
-    // Each such vertex is anchored here, in the order-2 ball, so the engine reads it as a point
-    // (order 2, TriOptimizerMesh::substructure_order_of_vertex()). 3D's twin tags the edges where
-    // two tracked surfaces of different labels meet; 3D's order-2 edges are 2D's points.
-    if (m_grow_stored_attrs) {
+    // PROVISIONAL (EXPERIMENTAL_t_ops_grow, whose R3 reads the stored state; the engine's per-label
+    // hold rule awaits approval): a vertex is held iff holds_order2_vertex() holds its count of
+    // tracked segments, or its count of the segments carrying some label i. anchor_feature_points()
+    // above asks the total alone, so a vertex where two tracked curves of different labels meet,
+    // one segment each, is a point the stored state reads as a curve vertex (order 1,
+    // TriMesh::get_order_of_vertex()). Each such vertex is anchored here, in the order-2 ball, so
+    // the engine reads it as a point (order 2, TriOptimizerMesh::substructure_order_of_vertex()).
+    // 3D's twin tags the edges where two tracked surfaces of different labels meet; 3D's order-2
+    // edges are 2D's points.
+    if (m_offset_params.t_ops_grow) {
         size_t n_label = 0;
         for (const Tuple& t : get_vertices()) {
             const size_t vid = t.vid(*this);
@@ -1824,8 +1819,8 @@ void TopoOffsetTriMesh::hold_curves_and_points()
             n_anchors += anchor_feature_point(vid, order2_eps);
         }
         logger().info(
-            "\t[curves] WMTK_GROW_STORED_ATTRS: {} vertices held by a label's count of tracked "
-            "segments and not by their total, anchored (PROVISIONAL)",
+            "\t[curves] {} vertices held by a label's count of tracked segments and not by their "
+            "total, anchored (PROVISIONAL)",
             n_label);
     }
     if (m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {

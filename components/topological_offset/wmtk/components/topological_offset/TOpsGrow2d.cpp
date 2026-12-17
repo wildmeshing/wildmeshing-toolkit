@@ -218,12 +218,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_SPACING");
         return e != nullptr && std::string(e) == "1";
     }();
-    // WMTK_GROW_R3A_LONGEST=1 (SCRATCH 12-16 night): R3a's splits keep the longest-edge order
-    // (m_grow_r3a_longest; 3D's split_edge_before() says why). As 3D's.
-    const bool r3a_longest = [] {
-        const char* e = std::getenv("WMTK_GROW_R3A_LONGEST");
-        return e != nullptr && std::string(e) == "1";
-    }();
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
     // The take marks dropped once, at the first quiet exit check (see it): ids below
@@ -2122,8 +2116,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     const double fdelta = deltas[0], ftol = tols[0]; // the one entry's
     const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= ftol; };
-    // R3's substructures: the edges of the tracked curves, and O's edges in at most one triangle
-    // of O (its boundary, the domain wall included, and its one-dimensional parts).
+    // The edges of the tracked curves (the envelope check, below), and R3's substructure for O:
+    // O's edges in at most one triangle of O (its boundary, the domain wall included, and its
+    // one-dimensional parts).
     const auto curve_e = [&](const size_t a, const size_t b) {
         return feature_dim[size_t(feature_e(a, b))] == 1;
     };
@@ -2361,21 +2356,15 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     // R3a, length splits, the old loop's (t_ops_loop(), _2_length_split): the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s (split_edge_is_due()),
-    // at the exact midpoint (EdgeSplitMode::Midpoint: the split hooks carry labels and tags, see
-    // the top). Returns the splits.
-    //
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): through the engine's split
-    // (EdgeSplitMode::Optimization, TriOptimizerMesh::split_edge_before() / _after()), which
-    // keeps the stored state the switch reads: the surface flag, the box sides, the tags; the
-    // labels and EdgeExtra2d as the marching split leaves them (split_adjust_position()). It
-    // brings the engine's containment check on a tracked edge's halves, which throws. Where 2D
-    // differs from 3D: 2D's Optimization branch has no longest-edge wait
-    // (TopoOffsetTriMesh::split_edge_before(); the engine's waits in a parallel pass only), so
-    // the serial pass's order is the marching one's without WMTK_GROW_R3A_LONGEST, which the
-    // marching branch alone reads.
+    // through the engine's split (EdgeSplitMode::Optimization,
+    // TriOptimizerMesh::split_edge_before() / _after()), which keeps the stored state R3 reads:
+    // the surface flag, the box sides, the tags; the labels and EdgeExtra2d as the marching split
+    // leaves them (split_adjust_position()). It brings the engine's containment check on a
+    // tracked edge's halves, which throws. Returns the splits. Where 2D differs from 3D: 2D's
+    // Optimization branch has no longest-edge wait (TopoOffsetTriMesh::split_edge_before(); the
+    // engine's waits in a parallel pass only), so the serial pass's order is the marching one's.
     const auto r3a_split = [&](RemeshStats& rs) {
-        m_edge_split_mode =
-            m_grow_stored_attrs ? EdgeSplitMode::Optimization : EdgeSplitMode::Midpoint;
+        m_edge_split_mode = EdgeSplitMode::Optimization;
         r3_c_refused = &rs.a_C;
         const size_t before = get_vertices().size();
         // WMTK_GROW_SPACING: every split here passes m_grow_spacing's test (see its declaration).
@@ -2386,15 +2375,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             sp.a_refused += m_grow_spacing.refused - sp_refused0;
         };
         const size_t sep_m0 = vert_capacity();
-        m_grow_r3a_longest = r3a_longest;
-        const size_t waits0 = m_grow_r3a_longest_refused;
         split_all_edges();
-        m_grow_r3a_longest = false;
-        if (r3a_longest) {
-            logger().info(
-                "\t[grow] R3a: {} splits refused by the longest-edge order",
-                m_grow_r3a_longest_refused - waits0);
-        }
         for (size_t v = sep_m0; v < vert_capacity(); ++v) {
             if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 4);
         }
@@ -2419,73 +2400,45 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         // 1. Tracked features held (Uday 12-13: "that region cannot shrink, it has to be held"):
         // a tracked point is never removed; a vertex of a curve only by a collapse onto its
-        // neighbour on that curve; the link condition with the curves as the substructure. Each
-        // curve held to its envelope, the old loop's (TOpsLoop2d.cpp, _4_length_collapse): the
-        // engine's after-check under m_t_ops_hold holds every tracked edge the collapse leaves
-        // at b inside the tubes of the boundaries it lies on (collapse_edge_after(); the per-tag
-        // tubes of build_boundary_envelopes() at load, eps = envelope_size_rel x the bbox
-        // diagonal). The domain wall is in no tube: a vertex of it only where its two wall edges
-        // are exactly collinear (orient2d 0 at the exact positions: is_inverted() both ways
-        // round), the wall being straight. MEASURED (runs_12-13/remesh, a curve vertex
-        // collapsing along its curve at any angle): the forbidden region R3, a closed curve with
-        // no point, lost 4.8% to 61% of its area, and O grew over part of where it had been; with
-        // every curve held exactly (runs_12-13/remesh2) the curve vertices that could not go
-        // left worse triangles.
-        // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the same rule on the engine's orders
-        // (TriOptimizerMesh::substructure_order_of_vertex(), TriMesh::get_order_of_edge(): the
-        // stored tracked edges, the anchors), which leave the wall out: a point (order 2; 3D's
-        // order 3) is never removed, a curve vertex (order 1) only along a tracked edge; and the
-        // wall by the engine's box rule (TriOptimizerMesh::collapse_edge_before()), every side of
-        // a a side of b (on_bbox_faces, the sides of a vertex's wall edges), the collinear test
-        // where the wall is the box. As 3D's.
-        if (m_grow_stored_attrs) {
-            const size_t oa = substructure_order_of_vertex(a);
-            if (oa == 2) {
-                ++rs.c_point;
+        // neighbour on that curve; the link condition with the curves as the substructure. R3
+        // reads the engine's orders (TriOptimizerMesh::substructure_order_of_vertex(),
+        // TriMesh::get_order_of_edge(): the stored tracked edges, the anchors), which leave the
+        // wall out: a point (order 2; 3D's order 3) is never removed, a curve vertex (order 1)
+        // only along a tracked edge. Each curve held to its envelope, the old loop's
+        // (TOpsLoop2d.cpp, _4_length_collapse): the engine's after-check under m_t_ops_hold holds
+        // every tracked edge the collapse leaves at b inside the tubes of the boundaries it lies on
+        // (collapse_edge_after(); the per-tag tubes of build_boundary_envelopes() at load, eps =
+        // envelope_size_rel x the bbox diagonal). The domain wall is in no tube: the engine's box
+        // rule (TriOptimizerMesh::collapse_edge_before()), every side of a a side of b
+        // (on_bbox_faces, the sides of a vertex's wall edges), the wall being the box. MEASURED
+        // (runs_12-13/remesh, a curve vertex collapsing along its curve at any angle): the
+        // forbidden region R3, a closed curve with no point, lost 4.8% to 61% of its area, and O
+        // grew over part of where it had been; with every curve held exactly
+        // (runs_12-13/remesh2) the curve vertices that could not go left worse triangles. As
+        // 3D's.
+        const size_t oa = substructure_order_of_vertex(a);
+        if (oa == 2) {
+            ++rs.c_point;
+            return false;
+        }
+        if (oa == 1 && get_order_of_edge({{a, b}}) != 1) {
+            ++rs.c_off_curve;
+            return false;
+        }
+        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
+        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
+            if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
+                ++rs.c_bend;
                 return false;
-            }
-            if (oa == 1 && get_order_of_edge({{a, b}}) != 1) {
-                ++rs.c_off_curve;
-                return false;
-            }
-            const auto& pb = m_vertex_attribute[b].on_bbox_faces;
-            for (const int k : m_vertex_attribute[a].on_bbox_faces) {
-                if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
-                    ++rs.c_bend;
-                    return false;
-                }
-            }
-        } else {
-            const int fa = feature_v(a);
-            if (feature_dim[size_t(fa)] == 0) {
-                ++rs.c_point;
-                return false;
-            }
-            if (feature_dim[size_t(fa)] == 1) {
-                if (feature_e(a, b) != fa) {
-                    ++rs.c_off_curve;
-                    return false;
-                }
-                size_t c = a; // the other end of a's other edge of its curve
-                for (const size_t y : link(a)) {
-                    if (y != b && feature_e(a, y) == fa) c = y;
-                }
-                if (get_incident_fids_for_edge(a, b).size() == 1 &&
-                    (c == a || !is_inverted(std::array<size_t, 3>{{c, a, b}}) ||
-                     !is_inverted(std::array<size_t, 3>{{b, a, c}}))) {
-                    ++rs.c_bend;
-                    return false;
-                }
             }
         }
-        // WMTK_GROW_STORED_ATTRS: the engine's condition on its stored substructure
+        // The link condition with the curves: the engine's condition on its stored substructure
         // (TriMesh::substructure_link_condition(), no hook: the stored tracked edges, the
         // anchors), the wall left out. Where 2D differs from 3D: 2D's collapse runs no classical
         // link condition (TriMesh::collapse_edge()); with the box rule above the wall's cone has
         // nothing to refuse (a wall vertex goes only onto a vertex on its sides, along its wall
         // edge).
-        if (m_grow_stored_attrs ? !substructure_link_condition(edge_tuple(a, b))
-                                : !sub_link_ok(a, b, curve_e)) {
+        if (!substructure_link_condition(edge_tuple(a, b))) {
             ++rs.c_curve_link;
             return false;
         }
@@ -2789,20 +2742,18 @@ void TopoOffsetTriMesh::t_ops_grow()
         sp.q_bad_after += bad_tris().size();
         sp_q_last = sp.q_split;
     };
-    // R3c's swap of edge (a, b), if every guard passes: never an edge of a tracked curve (the
-    // domain wall included), of O's boundary or of a one-dimensional part of O; both triangles in
-    // one tracked feature and with one label (so one membership in O, and the new triangles,
-    // which take the old ones' slots, keep I); no new triangle inverted or flat; the worst AMIPS
-    // of the two strictly lower. Through the engine's swap_edge() (the base's swap hooks, under
+    // R3c's swap of edge (a, b), if every guard passes: never an edge of a curve (the domain wall
+    // included), of O's boundary or of a one-dimensional part of O; both triangles in one region
+    // and with one label (so one membership in O, and the new triangles, which take the old ones'
+    // slots, keep I); no new triangle inverted or flat; the worst AMIPS of the two strictly
+    // lower. Through the engine's swap_edge() (the base's swap hooks, under
     // TriWild's rules: its AMIPS rule, no energy rule); edge labels written in its after-check,
     // as above.
     //
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): from the stored state, the edge neither
-    // tracked (edge_is_on_surface()) nor on the box (is_edge_on_bbox()), and the two triangles
-    // of one tag set (one region). As 3D's.
+    // R3 reads the engine's stored state: the edge neither tracked (edge_is_on_surface()) nor on
+    // the box (is_edge_on_bbox()), and the two triangles of one tag set (one region). As 3D's.
     const auto try_swap = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        if (m_grow_stored_attrs ? edge_is_on_surface({{a, b}}) || is_edge_on_bbox({{a, b}})
-                                : curve_e(a, b)) {
+        if (edge_is_on_surface({{a, b}}) || is_edge_on_bbox({{a, b}})) {
             ++rs.s_curve;
             return false;
         }
@@ -2814,8 +2765,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             return false;
         }
         const size_t g1 = t.fid(*this), g2 = opps[0].fid(*this);
-        if (m_grow_stored_attrs ? m_face_attribute[g1].tags != m_face_attribute[g2].tags
-                                : feature_f(g1) != feature_f(g2)) {
+        if (m_face_attribute[g1].tags != m_face_attribute[g2].tags) {
             ++rs.s_feature;
             return false;
         }
@@ -2928,13 +2878,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    vertex whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check, as for
     //    the splits, collapses and swaps).
     // Its moves are not changes for convergence (a round with R1 quiet ends the run).
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): a vertex's feature dimension is 2 minus its
-    // stored order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall
-    // is the box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As
-    // 3D's.
+    // R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its stored
+    // order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall is the
+    // box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
     const auto feature_dim_v = [&](const size_t v) {
-        return m_grow_stored_attrs ? 2 - int(substructure_order_of_vertex(v))
-                                   : feature_dim[size_t(feature_v(v))];
+        return 2 - int(substructure_order_of_vertex(v));
     };
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
@@ -2971,10 +2919,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             was[v] = P(v);
             f0[v] = dist(v);
-            bool wall = m_grow_stored_attrs && !m_vertex_attribute[v].on_bbox_faces.empty();
-            if (!m_grow_stored_attrs)
-                for (const size_t y : link(v))
-                    wall = wall || get_incident_fids_for_edge(v, y).size() == 1;
+            const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
@@ -3303,11 +3248,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         return rows;
     };
     std::map<size_t, std::vector<std::array<int64_t, 10>>> el_skip;
-    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs). Where 2D differs from 3D: no stored vertex
-    // order to set here, 2D's orders being read live from the stored edges
+    // R3 reads the stored state. Where 2D differs from 3D: no stored vertex order to set here
+    // (3D's init_vertex_order()), 2D's orders being read live from the stored edges
     // (TriMesh::get_order_of_vertex()).
-    if (m_grow_stored_attrs)
-        logger().info("\t[grow] WMTK_GROW_STORED_ATTRS: R3 reads the stored state");
     for (round = 1; round <= max_rounds; ++round) {
         if (spacing && round == 1) sep_n0 = vert_capacity();
         const double t_round = elapsed();

@@ -99,26 +99,6 @@ bool TopoOffsetTetMesh::split_edge_before(const Tuple& t)
         // is constructed, and it has to be able to cut through anything.
         return TetOptimizerMesh::split_edge_before(t);
     }
-    // SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1): R3a's pass (the growth loop's length splits,
-    // at the midpoint) keeps the longest-edge order above: a split is refused while one of the
-    // tets at its edge has a strictly longer edge over the split gate. The pass is serial and pops
-    // the longest edge first, so such an edge was tried and refused (by the growth loop's check).
-    // Why: MEASURED (double_sphere_through, stall refinement in every round, no quality step),
-    // R3a never ended. Its longest edge was refused every time; the shorter due edges of the same
-    // tets were split, their new vertices tended to the longest edge's points at 1/3 and 2/3, and
-    // the new edges, under the lowered sizing, stayed over the gate.
-    if (m_grow_r3a_longest) {
-        const double l2 = get_length2(t);
-        for (const Tuple& tet : get_incident_tets_for_edge(t)) {
-            for (int j = 0; j < 6; ++j) {
-                const Tuple f = tuple_from_edge(tet.tid(*this), j);
-                if (get_length2(f) > l2 && split_edge_is_due(f)) {
-                    ++m_split_order_waits;
-                    return false;
-                }
-            }
-        }
-    }
     return marching_split_edge_before(t);
 }
 
@@ -1135,8 +1115,8 @@ bool TopoOffsetTetMesh::split_after_cells(
     // EDGE's membership. split_before_cells() measured that live, before the split. (It used to
     // be the AND of the endpoints' flags, which over-approximates: two surface vertices joined by
     // an edge through the band interior are not a surface edge.)
-    // WMTK_GROW_STORED_ATTRS: never, as refresh_offset_membership() says.
-    ve.m_is_on_offset = !m_grow_stored_attrs && m_opt_split_cache.local().is_edge_on_offset;
+    // The grow loop (EXPERIMENTAL_t_ops_grow): never, as refresh_offset_membership() says.
+    ve.m_is_on_offset = !m_offset_params.t_ops_grow && m_opt_split_cache.local().is_edge_on_offset;
     // The other tag regions, from the edge (split_adjust_position() wrote the same before).
     ve.m_is_on_region = m_opt_split_cache.local().is_edge_on_region;
     // Read by the needle diagnostics.

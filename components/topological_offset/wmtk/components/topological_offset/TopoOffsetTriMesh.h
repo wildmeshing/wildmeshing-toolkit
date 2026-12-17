@@ -1736,7 +1736,7 @@ public:
         bool on_in_complex = false;
         /// The split edge's construction label, for its two halves (split_adjust_position()).
         int split_edge_label = 0;
-        /// The grow loop with WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs) only: the EdgeExtra2d
+        /// The grow loop (EXPERIMENTAL_t_ops_grow) only: the EdgeExtra2d
         /// of the split edge and of the parents' other edges, as the marching split snapshots
         /// them (split_eattr, existing_eattr), for split_adjust_position() to restore.
         std::map<simplex::Edge, EdgeExtra2d> edge_extra;
@@ -3437,19 +3437,6 @@ public:
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
     /// rolls back (connectivity and the attribute groups, labels included).
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1, TOpsGrow2d.cpp): set around R3a's
-    /// split_all_edges(); its Midpoint splits then keep the longest-edge order (3D's
-    /// split_edge_before() says why), each refusal counted. As 3D's.
-    bool m_grow_r3a_longest = false;
-    size_t m_grow_r3a_longest_refused = 0;
-    /// SCRATCH 12-16 night (WMTK_GROW_STORED_ATTRS=1, EXPERIMENTAL_t_ops_grow): R3 reads the
-    /// engine's stored per-simplex state (the tracked edges' flags, the box rule's sides, the
-    /// orders the engine derives from them, the anchors) where it read the loop's tracked
-    /// features, and R3a splits through the engine's split (EdgeSplitMode::Optimization). Read by
-    /// construct_offset() before hold_curves_and_points(), which anchors the points the stored
-    /// edges leave unheld; TOpsGrow2d.cpp, t_ops_grow(), says what each read becomes. Off: the
-    /// loop as before. As 3D's.
-    bool m_grow_stored_attrs = false;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
     /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
     /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex
