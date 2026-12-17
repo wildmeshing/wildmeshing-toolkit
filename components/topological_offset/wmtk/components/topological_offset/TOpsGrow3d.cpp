@@ -2745,10 +2745,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
                c_join = 0, c_rule_v = 0, c_flat = 0, c_engine = 0;
         size_t c_take = 0; // WMTK_GROW_SPACING: a would be a take vertex removed
-        // R3c's refusals: the removed edge or face on a tracked surface or curve; tets of two
-        // tracked features; in O's substructure; tets of two labels; the engine (its AMIPS rule,
-        // an inverted tet, the new simplex already there).
-        size_t s_tracked = 0, s_feature = 0, s_o = 0, s_label = 0, s_engine = 0;
+        // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
+        // tracked surface, of stored order other than 0 or on the box; in O's substructure. The
+        // quality step's swaps also count the engine's refusals (its rules, its AMIPS rule, an
+        // inverted tet, the new simplex already there).
+        size_t s_tracked = 0, s_o = 0, s_engine = 0;
         size_t c_after = 0; // front vertices breaking (C) with size >= l_k after R3
         // (C) kept: operations refused because a front vertex whose star they changed broke (C)
         // after them and not before: R3a split attempts, R3b collapses, R3c swaps. c_stale:
@@ -3409,28 +3410,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             }());
         sp_q_last = sp.q_split;
     };
-    // The quality step's swap removing the edge (a, b) (3-2, 4-4 or 5-6 by its ring of tets) or
-    // the face f (2-3), if every guard passes: the removed simplices on no surface or curve (the
-    // domain wall included) and the tets of one region (2D: never an edge of a curve, both
-    // triangles in one region); none of them in O's substructure (2D: never an edge of O's boundary
-    // or one-dimensional part); the tets of one label, so the new simplices, which close_labels()
-    // labels from the tets, keep O and I. Through the engine's swaps
-    // (TetMesh::swap_edge(), swap_edge_44(), swap_edge_56(), swap_face()) under TetWild's rules
-    // (its AMIPS rule: the worst AMIPS of the new tets strictly below the old ones'; an inverted
-    // new tet or an existing new simplex refused), the stored quality refreshed first, as the old
-    // loop runs them. 2D tests its AMIPS rule itself on the two new triangles; 3D's 4-4 and 5-6
-    // choose among several, which the engine's rule does.
-    //
-    // R3 reads the engine's stored state: an edge may be removed if of stored order 0 (no tracked
-    // face, no feature tag) and off the box (is_edge_on_bbox()), a face if neither tracked nor on
-    // the box; the ring's tets of one tag set (one region).
+    // The swap hook's order-0 rule reads the engine's stored state: an interior edge may be
+    // removed if of stored order 0 (no tracked face, no feature tag) and off the box
+    // (is_edge_on_bbox()).
     const auto edge_free = [&](const size_t a, const size_t b) {
         return substructure_order_of_edge({{a, b}}) == 0 &&
                !is_edge_on_bbox(tuple_from_edge({{a, b}}));
-    };
-    const auto face_free = [&](const F3& f) {
-        const FaceAttributes& fa = m_face_attribute[std::get<1>(tuple_from_face(f))];
-        return !fa.m_is_surface_fs && fa.m_is_bbox_fs < 0;
     };
     // R3c's and the quality step's rule for O (nothing the swap removes in O's substructure: the
     // edge of O's order 0, the face not O's) and the order-0 rule (an edge removed of stored order
@@ -3442,9 +3427,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     //
     // An edge on a tracked surface is not refused in swap_before_surface(): the engine's surface
     // flip decides (prepare_surface_flip(), the component's swap_before_surface(), both new faces
-    // in their envelopes); the rule for O still runs there. The quality step's swaps still refuse
-    // such an edge (try_swap(), edge_free()): R3c's pass alone flips. MEASURED (u9 against u8b,
-    // the hook refusing such an edge, the 8 cases): outputs identical in point, one_edge,
+    // in their envelopes); the rule for O still runs there. MEASURED in R3c's pass (u9 against
+    // u8b, the hook refusing such an edge, the 8 cases): outputs identical in point, one_edge,
     // two_segments (no flip), different in the others; surface flips per round: wall 5/13/0,
     // double_sphere_through 58/12/5, r10_sphere_convex_a_in 11/3, r10_sphere_convex_d_in
     // 99/27/13/4, r2_sphere_convex_c 443/92/40/22. Each converges, in the same rounds but
@@ -3487,55 +3471,52 @@ void TopoOffsetTetMesh::t_ops_grow()
         flip_pending = surface;
         return true;
     };
-    const auto try_swap = [&](const std::vector<size_t>& ring,
-                              const bool removed_ok,
-                              const Tuple& t,
-                              const int kind,
-                              RemeshStats& rs) {
-        if (!removed_ok) {
-            ++rs.s_tracked;
-            return false;
-        }
-        for (const size_t r : ring) {
-            if (m_tet_attribute[r].tag != m_tet_attribute[ring[0]].tag) {
-                ++rs.s_feature;
-                return false;
+    // The quality step's swap removing t's edge (kind 3, 4 or 5: a 3-2, 4-4 or 5-6 by its ring of
+    // tets) or t's face (kind 2: a 2-3): the engine's single swap (TetMesh::swap_edge(),
+    // swap_edge_44(), swap_edge_56(), swap_face()) with the swap hook, under the rules of R3c's
+    // pass, whose operations these are: TetWild's (its AMIPS rule: the worst AMIPS of the new tets
+    // strictly below the old ones'; an inverted new tet or an existing new simplex refused), the
+    // box and the tagged edges, the tracked and box faces, the ring of one tag set and one label
+    // (swap_capture_tag(), so the new simplices, which close_labels() labels from the tets, keep O
+    // and I), an edge on a tracked surface by the engine's surface flip; the ring's stored quality
+    // refreshed first. 2D tests its AMIPS rule itself on the two new triangles; 3D's 4-4 and 5-6
+    // choose among several, which the engine's rule does. Why the engine's flip here too: the
+    // quality step's per-operation rules are R3c's. MEASURED against the quality step's own swap,
+    // which refused every edge on a tracked surface (the 8 3D cases): 7 cases byte-identical;
+    // double_sphere_through flips 6 tracked edges in the quality step (the own swap refused 60),
+    // still converges after 3 rounds with 0 tracked faces outside their labels' envelopes after
+    // every phase and 40 of 40 anchors kept; its final worst AMIPS 83.74 -> 92.52, below
+    // stop_energy 100.
+    const auto try_swap =
+        [&](const std::vector<size_t>& ring, const Tuple& t, const int kind, RemeshStats& rs) {
+            r3_removed.clear();
+            for (const size_t r : ring) {
+                r3_removed.push_back(sorted_tet(r));
+                m_tet_attribute[r].m_quality = get_quality(tuple_from_tet(r));
             }
-        }
-        for (const size_t r : ring) {
-            if (m_tet_attribute[r].label != m_tet_attribute[ring[0]].label) {
-                ++rs.s_label;
-                return false;
+            r3_made.clear();
+            r3_c_refused = &rs.s_C;
+            const size_t s_C0 = rs.s_C;
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TetWild;
+            std::vector<Tuple> made;
+            swap_hook_rs = &rs;
+            swap_hook_refused = false;
+            const bool done = kind == 3   ? swap_edge(t, made)
+                              : kind == 4 ? swap_edge_44(t, made)
+                              : kind == 5 ? swap_edge_56(t, made)
+                                          : swap_face(t, made);
+            swap_hook_rs = nullptr;
+            flip_pending = false;
+            m_op_rules = saved_rules;
+            if (!done) {
+                memo_forget(r3_removed);
+                memo_forget(r3_made);
             }
-        }
-        r3_removed.clear();
-        for (const size_t r : ring) {
-            r3_removed.push_back(sorted_tet(r));
-            m_tet_attribute[r].m_quality = get_quality(tuple_from_tet(r));
-        }
-        r3_made.clear();
-        r3_c_refused = &rs.s_C;
-        const size_t s_C0 = rs.s_C;
-        const OpRules saved_rules = m_op_rules;
-        m_op_rules = OpRules::TetWild;
-        std::vector<Tuple> made;
-        swap_hook_rs = &rs;
-        swap_hook_refused = false;
-        const bool done = kind == 3   ? swap_edge(t, made)
-                          : kind == 4 ? swap_edge_44(t, made)
-                          : kind == 5 ? swap_edge_56(t, made)
-                                      : swap_face(t, made);
-        swap_hook_rs = nullptr;
-        flip_pending = false;
-        m_op_rules = saved_rules;
-        if (!done) {
-            memo_forget(r3_removed);
-            memo_forget(r3_made);
-        }
-        r3_removed.clear();
-        if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
-        return done;
-    };
+            r3_removed.clear();
+            if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
+            return done;
+        };
     // R3c, swaps: the engine's swap passes, once each, as TetWild's loop calls them, on the
     // refreshed stored quality, under TetWild's rules: swap_all_edges_all(), then
     // swap_all_faces(), each to convergence, longest first, with the swap hook (above). The ring
@@ -3586,6 +3567,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         RemeshStats qrs;
         size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_exempt = 0, n_split_C = 0,
                n_split_claim = 0, n_split_other = 0;
+        const size_t flips0 = n_flips;
         std::map<std::string, size_t> where_none;
         const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
         for (const auto& [q, t4] : bad) {
@@ -3625,21 +3607,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (!valid_v(a) || !valid_v(b)) continue;
                     const std::vector<size_t> ring = tids_at_edge(a, b);
                     if (ring.size() < 3 || ring.size() > 5) continue;
-                    const bool removed_ok = edge_free(a, b);
-                    done = try_swap(
-                        ring,
-                        removed_ok,
-                        tuple_from_edge({{a, b}}),
-                        int(ring.size()),
-                        qrs);
+                    done = try_swap(ring, tuple_from_edge({{a, b}}), int(ring.size()), qrs);
                 }
                 if (!done && alive_tet(t4).has_value()) {
                     for (const F3& f : faces_of(t4)) {
                         if (!try_tuple_from_face(f).has_value()) continue;
                         const std::vector<size_t> ring = tids_at_face(f);
                         if (ring.size() != 2) continue;
-                        const bool removed_ok = face_free(f);
-                        done = try_swap(ring, removed_ok, std::get<0>(tuple_from_face(f)), 2, qrs);
+                        done = try_swap(ring, std::get<0>(tuple_from_face(f)), 2, qrs);
                         if (done) break;
                     }
                 }
@@ -3756,8 +3731,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             "{}; after {}; the tets neither removed, "
             "by class (O/I tet, s sliver / n not, v vertices in O, f forbidden vertices): {}; "
             "refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} O-link {} "
-            "join {} rule-V {} flat {} engine {} (C) {}; swaps: tracked {} feature {} label {} "
-            "(C) {} engine {}",
+            "join {} rule-V {} flat {} engine {} (C) {}; swaps: tracked {} O {} (C) {} engine {}, "
+            "surface flips {}",
             m_params.stop_energy,
             bad.size(),
             n_col,
@@ -3786,10 +3761,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             qrs.c_engine,
             qrs.c_C,
             qrs.s_tracked,
-            qrs.s_feature,
-            qrs.s_label,
+            qrs.s_o,
             qrs.s_C,
-            qrs.s_engine);
+            qrs.s_engine,
+            n_flips - flips0);
     };
     // R3d, one smoothing pass, the old loop's (t_ops_loop(), smoothing): the engine's pass
     // (smooth_all_vertices(1)) under TetWild's rules, AMIPS, the stored quality refreshed first,
@@ -4886,8 +4861,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "point of it {}, where it would not be kept {}, a new front face off the tolerance "
                 "band {}, link condition of O {}, b newly on the front off the level set {}, Rule "
                 "V {}, a new tet flat {}, a front vertex newly breaking (C) {}; R3c swaps of edges "
-                "{}, of faces {}, refused: the removed edge on a tracked surface or curve {}, in "
-                "O's substructure {}, a front vertex newly breaking (C) {}; front vertices "
+                "{}, of faces {}, refused: the removed edge off a tracked surface of stored order "
+                "other than 0 or on the box {}, in O's substructure {}, a front vertex newly "
+                "breaking (C) {}; front vertices "
                 "breaking (C) with size >= l_k after R3 {}; vertices whose (C) state as R3 kept it "
                 "disagrees with a fresh reading {} (must be 0); tracked curve edges, the wall left "
                 "out, {}, tracked surface faces, the wall left out, {}, not tested by the held "
