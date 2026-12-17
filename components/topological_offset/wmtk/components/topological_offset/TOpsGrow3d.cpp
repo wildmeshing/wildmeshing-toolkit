@@ -2455,6 +2455,35 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     };
     const bool remesh = env_on("WMTK_GROW_REMESH");
+    // Step 4 (12-17, 3D first): R3 on the engine's passes and the engine's tracked-feature rules
+    // (envelopes, the point ball), one switch per sub-step, each off = the loop as before.
+    // WMTK_GROW_STEP4_LOG=1, log only: what the later sub-steps depend on, read where R3 starts
+    // (step4_log_r3_start(), below) and around R3b and R3d (un-rounded vertices).
+    const bool step4_log = env_on("WMTK_GROW_STEP4_LOG");
+    // WMTK_GROW_ROUND_AFTER=1: R3d ends with the engine's rounding sweep (round_all_vertices()), as
+    // TetWild's local_operations() follows every smoothing pass with it
+    // (TetOptimizerMesh::mesh_improvement()). Without it a vertex rounds only where smooth_before()
+    // visits it, before its move, so one whose rounding inverted a tet there stays exact although
+    // the moves after it may have made its rounding possible. MEASURED (s41, the 8 cases, 30
+    // rounds): the sweep rounded 0 vertices in every round, the outputs byte-identical to the
+    // loop without it; every vertex was rounded where R3b starts and after R3d's smoothing (s40).
+    const bool round_after = env_on("WMTK_GROW_ROUND_AFTER");
+    // WMTK_GROW_SMOOTH_BALL=1: R3d moves an anchored tracked point (stored order 3, a feature point
+    // id) off the wall and off the front as any vertex of its side: the engine's smoother holds it
+    // inside its anchor's ball (smoothing_position_is_allowed(), feature_point_ball_contains()) and
+    // its tracked curves and faces in their tubes and envelopes. A tracked point with no anchor has
+    // no ball and stays frozen. Why: decided (Uday, step 4), the engine's tracked-feature rules
+    // (the point ball) in place of the freeze. MEASURED (s42, the 8 cases, every tracked point
+    // anchored, off the wall and the front): moved per round one_edge 3, 1 of 4; wall 1, 1, 0 of
+    // 2; double_sphere_through 3, 4, 3, 1, 0 of 40; two_segments 2, 0, 0 of 4; none in point,
+    // r10_sphere_convex_a_in, r10_sphere_convex_d_in, r2_sphere_convex_c (outputs identical
+    // there). Most refusals are the engine's position checks (its envelope count: the ball, a
+    // tube, containment): per round 2 of 2 in r10_sphere_convex_a_in, r10_sphere_convex_d_in and
+    // r2_sphere_convex_c, 1 of 3 in point (the other 2 its quality veto). The ball's radius is the
+    // envelope's eps, l / 50, and the smoother refuses a solve that ends outside it rather than
+    // shortening the step. Rounds unchanged, c_stale 0, every anchor kept within its radius
+    // (feature_retention()).
+    const bool smooth_ball = env_on("WMTK_GROW_SMOOTH_BALL");
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
@@ -2775,6 +2804,11 @@ void TopoOffsetTetMesh::t_ops_grow()
                d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
                d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
+        // Step 4: un-rounded vertices where R3b starts and after R3d's smoothing pass
+        // (WMTK_GROW_STEP4_LOG); the vertices R3d's rounding sweep rounded, and the un-rounded
+        // left after it (WMTK_GROW_ROUND_AFTER); anchored tracked points R3d gave a move
+        // (WMTK_GROW_SMOOTH_BALL).
+        size_t ur_b = 0, ur_d = 0, d_rounded = 0, ur_left = 0, d_ball = 0;
         void take_refusals(const RemeshStats& o)
         {
             c_point = o.c_point;
@@ -3903,6 +3937,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto feature_dim_v = [&](const size_t v) {
         return 3 - int(substructure_order_of_vertex(v));
     };
+    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()).
+    const auto anchored_v = [&](const size_t v) {
+        return m_track_feature_points &&
+               m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
+    };
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
         const auto front_off = [&]() {
@@ -3947,7 +3986,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0) {
+            } else if (fd == 0 && !(smooth_ball && anchored_v(v) && !on_front(v))) {
                 ++rs.d_point;
             } else if (on_front(v)) {
                 if (fd <= 2) {
@@ -3972,6 +4011,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             } else {
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : smooth_no_side_off_o ? 0 : 2;
+                rs.d_ball += fd == 0; // WMTK_GROW_SMOOTH_BALL: an anchored tracked point
             }
         }
         // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-move): a move that ends a take vertex
@@ -4065,6 +4105,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         smooth_all_vertices(1);
         m_t_ops_grow_smooth_tries = false;
         m_t_ops_grow_slide_tries = false;
+        if (step4_log) rs.ur_d = count_unrounded();
+        // WMTK_GROW_ROUND_AFTER: the engine's rounding sweep. A rounding moves no double position
+        // (it sets the exact position to it) and is refused if a tet at the vertex inverts; it
+        // asks no invariants(), so it is not checked against (C), as smooth_before()'s rounding
+        // is not; the end of R3 reads every vertex's (C) again (c_stale).
+        if (round_after) {
+            rs.d_rounded = round_all_vertices();
+            rs.ur_left = count_unrounded();
+        }
         qw_flush();
         {
             size_t shown = 0;
@@ -4124,16 +4173,16 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front {}, on a tracked curve or surface {}, tracked points {} (must be "
-            "0); frozen: the domain wall {}, tracked points {}, front vertices on a curve or a "
-            "surface {}, front vertices off the level set by more than tol {}; refused: the side "
-            "of the level set {}, a front vertex newly breaking (C) {}, a front face further "
-            "outside delta +- tol than before the slide (change G') {} positions, the sliding "
-            "vertices it left in place {} (of them with a front face outside delta +- tol where "
-            "the pass started {}; such sliding vertices {}); the engine (its counts include the "
-            "level-set slide's inner solves): accepted {}, pre-inverted {}, envelope {}, inverted "
-            "{}, quality {}; front vertices off the level set by more than tol {} -> {}; R3d "
-            "{:.3f} s",
+            "them on the front {}, on a tracked curve or surface {}, tracked points {} (0 unless "
+            "WMTK_GROW_SMOOTH_BALL); frozen: the domain wall {}, tracked points {}, front vertices "
+            "on a curve or a surface {}, front vertices off the level set by more than tol {}; "
+            "refused: the side of the level set {}, a front vertex newly breaking (C) {}, a front "
+            "face further outside delta +- tol than before the slide (change G') {} positions, the "
+            "sliding vertices it left in place {} (of them with a front face outside delta +- tol "
+            "where the pass started {}; such sliding vertices {}); the engine (its counts include "
+            "the level-set slide's inner solves): accepted {}, pre-inverted {}, envelope {}, "
+            "inverted {}, quality {}; front vertices off the level set by more than tol {} -> {}; "
+            "R3d {:.3f} s",
             round,
             rs.d_moved,
             rs.d_moved_front,
@@ -4157,6 +4206,28 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.d_off_before,
             rs.d_off_after,
             rs.t_smooth);
+        if (round_after) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROUND_AFTER, R3d): the rounding sweep rounded {} "
+                "vertices, un-rounded left {}",
+                round,
+                rs.d_rounded,
+                rs.ur_left);
+        }
+        if (smooth_ball) {
+            double worst = 0.;
+            const auto [kept, total] = feature_retention(&worst);
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_SMOOTH_BALL, R3d): anchored tracked points given a "
+                "move {}, moved {}; anchors with a vertex within their radius {} of {} "
+                "(feature_retention(); the others' worst distance / radius {:.4g})",
+                round,
+                rs.d_ball,
+                rs.d_moved_point,
+                kept,
+                total,
+                worst);
+        }
     };
     // Front vertices breaking (C) with size >= l_k (the take's own test, TAKE_CHECK).
     const auto front_breaking_C = [&]() {
@@ -4221,7 +4292,72 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return sum;
     };
+    // WMTK_GROW_STEP4_LOG=1, log only, where R3 starts: (1) the tracked faces (the stored
+    // tracking, m_is_surface_fs) and those with no envelope in the loop
+    // (surface_envelope_for_face() null: the live offset surface, a face between a tet of O and one
+    // off it), which the engine's after-checks skip; (2) the tracked faces outside their labels'
+    // envelopes (the base's surface_envelope_for_face(), the envelope a held face has), of them
+    // those with no envelope in the loop, and the tracked faces whose labels give no envelope (no
+    // label, or an input with no envelope); (3) the vertices of stored order 3, with an anchor (the
+    // engine's ball) or not (the engine neither balls nor holds them), each on the domain wall, on
+    // the front, or neither. MEASURED (s40, the 8 cases, outputs byte-identical to the loop
+    // without it): tracked faces with no envelope only in r10_sphere_convex_a_in (778 in round 1,
+    // then 466-489) and r10_sphere_convex_d_in (1838, then 1262-1328); of them outside their
+    // labels' envelopes from round 2 on 142-147 and 90-132, every such face one with no envelope
+    // in the loop; every vertex of stored order 3 anchored, none on the wall or the front.
+    const auto step4_log_r3_start = [&]() {
+        size_t nf = 0, f_null = 0, f_out = 0, f_out_null = 0, f_nolab = 0;
+        for (const F3& f : all_faces()) {
+            const FaceAttributes& at = m_face_attribute[fid_of(f)];
+            if (!at.m_is_surface_fs) continue;
+            ++nf;
+            const bool null_env = !surface_envelope_for_face(f, at);
+            f_null += null_env ? 1 : 0;
+            std::shared_ptr<Envelope> env;
+            if (m_input_envelopes.empty()) {
+                env = m_envelope;
+            } else {
+                bool ok = !at.labels().none();
+                for (const LabelId l : at.labels()) ok = ok && size_t(l) < m_input_envelopes.size();
+                if (ok) env = TetOptimizerMesh::surface_envelope_for_face(f, at);
+            }
+            if (!env) {
+                ++f_nolab;
+                continue;
+            }
+            if (env->is_outside(std::array<Vector3d, 3>{{P(f[0]), P(f[1]), P(f[2])}})) {
+                ++f_out;
+                f_out_null += null_env ? 1 : 0;
+            }
+        }
+        std::array<size_t, 3> p_anch{}, p_free{}; // on the wall, on the front, neither
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (substructure_order_of_vertex(v) != 3) continue;
+            const size_t k = !m_vertex_attribute[v].on_bbox_faces.empty() ? 0 : on_front(v) ? 1 : 2;
+            ++(anchored_v(v) ? p_anch : p_free)[k];
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP4_LOG, R3 start): tracked faces {}, with no envelope "
+            "in the loop {}; outside their labels' envelopes {} (of them with no envelope in the "
+            "loop {}), with no label envelope {}; tracked points (stored order 3) with an anchor: "
+            "on the wall {}, on the front {}, neither {}; with no anchor: on the wall {}, on the "
+            "front {}, neither {}",
+            round,
+            nf,
+            f_null,
+            f_out,
+            f_out_null,
+            f_nolab,
+            p_anch[0],
+            p_anch[1],
+            p_anch[2],
+            p_free[0],
+            p_free[1],
+            p_free[2]);
+    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
+        if (step4_log) step4_log_r3_start();
         r3_begin();
         rs.q_start = worst_amips();
         const size_t lg0 = n_long();
@@ -4232,6 +4368,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.q_a = worst_amips();
         const size_t lg_a = n_long();
         const double v_a = vol_O();
+        if (step4_log) rs.ur_b = count_unrounded();
         t0 = elapsed();
         fd_phase = 1;
         r3b_collapse(rs);
@@ -4261,6 +4398,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         fd_phase = 3;
         r3d_smooth(rs);
         fd_phase = 0;
+        if (step4_log) {
+            wmtk::logger().info(
+                "\t[grow] round {} (WMTK_GROW_STEP4_LOG): un-rounded vertices where R3b starts {}, "
+                "after R3d's smoothing pass {}",
+                round,
+                rs.ur_b,
+                rs.ur_d);
+        }
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
             "the quality step {}, R3c {}, R3d {}; R3b collapses refused for an edge left longer "
