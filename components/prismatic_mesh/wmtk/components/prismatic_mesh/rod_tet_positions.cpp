@@ -551,8 +551,26 @@ static void optimize_rod_positions_impl(
             throw std::runtime_error("rod position optimization changed the mapping");
     if (input.tetrahedra != original_tets)
         throw std::runtime_error("rod position optimization changed connectivity");
-    if (after[0] > before[0] + 1e-9 * std::max(1., std::abs(before[0])))
-        throw std::runtime_error("rod position optimization increased total energy");
+    const double allowed_increase = 1e-9 * std::max(1., std::abs(before[0]));
+    if (after[0] > before[0] + allowed_increase) {
+        const auto diagnostic = nlohmann::json{
+            {"stage", report["stage"]},
+            {"energy_terms", report["energy_terms"]},
+            {"energy_before", before},
+            {"energy_after", after},
+            {"geometry_energy_coefficient", coefficient},
+            {"fairing_energy_coefficient", fairing_coefficient},
+            {"laplace_energy_coefficient", laplace_coefficient},
+            {"energy_increase", after[0] - before[0]},
+            {"allowed_increase", allowed_increase},
+            {"accepted_moves", total_moves},
+            {"iterations_completed", report["iterations_completed"]},
+            {"movable_vertices", movable.size()},
+            {"active_tetrahedra", active_cells.size()},
+            {"history", report["history"]}};
+        throw std::runtime_error(
+            "rod position optimization increased total energy: " + diagnostic.dump());
+    }
     if ((joint_pass || coupled_pass) && input.junction_protection) {
         // Connectivity is still protected. Only this explicitly requested
         // geometry stage can replace the coordinate snapshot, after positivity
