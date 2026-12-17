@@ -3380,7 +3380,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         sp = {};
-        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check after R3 passed
+        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
         double t_r3 = 0;
         // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
         // entry's band), in the order (f_k / delta_k, k, f_k, vertex id). A vertex that joins a
@@ -3587,8 +3587,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             drain();
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
             // R1, over the whole front. While a vertex of queue2 is restorable, R2 restores each
-            // restorable vertex of queue2 once and R1 runs again over the whole front. Then R3,
-            // always; then the exit check. As 3D's, which says what each step reads and why.
+            // restorable vertex of queue2 once and R1 runs again over the whole front. Then the
+            // exit check, then R3 unless it passed. As 3D's, which says what each step reads and
+            // why.
             const auto restorable = [&](const size_t s) {
                 if (!on_front(s) || restored.count(s)) return false;
                 const auto it = el_skip.find(s);
@@ -3682,7 +3683,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check {}; growth quiet: {}; R3 runs",
+                "held on re-check {}; growth quiet: {}",
                 round,
                 r1_passes,
                 per_r1,
@@ -3697,12 +3698,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 r1_skipped);
             queue1.clear();
             queue2.clear();
-            if (!stopped) {
-                const double t0 = elapsed();
-                remesh_r3(rs);
-                t_r3 = elapsed() - t0;
-            }
-            // The exit check, after R3. 2D's growth loop has no stall refinement (3D's
+            // The exit check, before R3. 2D's growth loop has no stall refinement (3D's
             // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
             // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
             if (!stopped) {
@@ -3715,7 +3711,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
                 r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
                 logger().info(
-                    "\t[grow] round {} exit check after R3: growth "
+                    "\t[grow] round {} exit check before R3: growth "
                     "quiet {}, triangles above stop_energy {} {} (worst {:.4g}); exit {}",
                     round,
                     growth_quiet ? "yes" : "no",
@@ -3723,6 +3719,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_bad,
                     worst,
                     r12_exit ? "yes" : "no");
+            }
+            if (!stopped && !r12_exit) {
+                const double t0 = elapsed();
+                remesh_r3(rs);
+                t_r3 = elapsed() - t0;
             }
         }
         while (!remaining.empty()) {
@@ -3972,7 +3973,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // stopping at "no claim" alone can end right after a pass that left a simplex breaking (C)
         // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
         // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
-        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, after R3.
+        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, before R3.
         if (remesh ? r12_exit : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;

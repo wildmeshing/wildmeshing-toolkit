@@ -4491,7 +4491,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         sp = {};
-        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check after R3 passed
+        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
         double t_r3 = 0;
         struct FrontV
         {
@@ -4791,13 +4791,21 @@ void TopoOffsetTetMesh::t_ops_grow()
             // R1, over the whole front. While a vertex of queue2 is restorable (on the front, not
             // restored this round, and not skipped: a restore that changed nothing is not repeated
             // until Cl St(s) changes), R2 restores each restorable vertex of queue2 once and R1
-            // runs again over the whole front. Then R3, always; then the exit check: the round
-            // claimed and cut nothing, nothing is restorable, and (WMTK_GROW_QUALITY_EXIT) every
-            // tet has AMIPS <= stop_energy. Why R2 and R1 alternate until nothing is restorable,
-            // whether or not the last R1 claimed: MEASURED (r1a, R2 only after an R1 that claimed
-            // nothing), the R1 after R2 usually claims (the restored vertex takes), so R3 runs and
-            // the vertices the gap cut made wait a round: one halving per round (wall 3 -> 26
-            // rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
+            // runs again over the whole front. Then the exit check: the round claimed, cut and
+            // released nothing, nothing is restorable, and (WMTK_GROW_QUALITY_EXIT) every tet has
+            // AMIPS <= stop_energy; if it passes, the run ends without R3, else R3 runs and the
+            // next round checks again. Why the check before R3 (Uday 12-17): R3 in a run's last
+            // round changes nothing growth reads, and it cost 331 s of the 3D suite's +576 s from
+            // checkpoint 1 to 2 (runs p -> u, phase sums). MEASURED after the move (side by side,
+            // the 9 cases of SUBSET9 and the 65 2D cases): wall 139 -> 118 s and 31.5 -> 28.5 s, R3
+            // in the last round 25.2 -> 0 s and 3.3 -> 0 s; all still converge, rounds +1 in
+            // r2_sphere_convex_a_in only; the exit mesh misses the last R3's polish, worst AMIPS up
+            // in 7 of 9 (r10_prism 18.1 -> 30.4) and 21 of 65 (dd_regions_in 46.8 -> 76.9), all
+            // still within stop_energy. Why R2 and R1 alternate until nothing is
+            // restorable, whether or not the last R1 claimed: MEASURED (r1a, R2 only after an R1
+            // that claimed nothing), the R1 after R2 usually claims (the restored vertex takes), so
+            // R3 runs and the vertices the gap cut made wait a round: one halving per round (wall 3
+            // -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
             const auto restorable = [&](const size_t s) {
                 if (!on_front(s) || restored.count(s)) return false;
                 const auto it = el_skip.find(s);
@@ -4891,7 +4899,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check {}; growth quiet: {}; R3 runs",
+                "held on re-check {}; growth quiet: {}",
                 round,
                 r1_passes,
                 per_r1,
@@ -4906,16 +4914,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 r1_skipped);
             queue1.clear();
             queue2.clear();
-            if (!stopped) {
-                if (round <= 3 && std::getenv("WMTK_GROW_FRAME_BEFORE_R3"))
-                    frame(fmt::format("{}_grow_before_r3_r{}.vtu", out, round), true);
-                const double t0 = elapsed();
-                remesh_r3(rs);
-                t_r3 = elapsed() - t0;
-            }
-            // The exit check, after R3. WMTK_GROW_STUCK_REFINE's stall refinement is read
-            // here too: at a check whose growth was quiet, or (WMTK_GROW_STALL_EVERY_ROUND)
-            // at every check; either way only with tets above stop_energy.
+            // The exit check, before R3 (the round order above says why). WMTK_GROW_STUCK_REFINE's
+            // stall refinement is read here too: at a check whose growth was quiet, or
+            // (WMTK_GROW_STALL_EVERY_ROUND) at every check; either way only with tets above
+            // stop_energy. The longest edges it queues go to this round's R3a.
             if (!stopped) {
                 size_t n_bad = 0;
                 double worst = 0;
@@ -4950,7 +4952,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     sr_prev = worst;
                 }
                 logger().info(
-                    "\t[grow] round {} exit check after R3: growth "
+                    "\t[grow] round {} exit check before R3: growth "
                     "quiet {}, tets above stop_energy {} {} (worst {:.4g}); stall "
                     "refinement: {}; exit {}",
                     round,
@@ -4960,6 +4962,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                     worst,
                     sr_what,
                     r12_exit ? "yes" : "no");
+            }
+            if (!stopped && !r12_exit) {
+                if (round <= 3 && std::getenv("WMTK_GROW_FRAME_BEFORE_R3"))
+                    frame(fmt::format("{}_grow_before_r3_r{}.vtu", out, round), true);
+                const double t0 = elapsed();
+                remesh_r3(rs);
+                t_r3 = elapsed() - t0;
             }
         }
         while (!remaining.empty()) {
@@ -5210,7 +5219,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         band_frame(round);
         if (stopped) break;
         // Stop at a round with no claim and no split. As 2D's. WMTK_GROW_REMESH: its exit check,
-        // after R3.
+        // before R3.
         if (remesh ? r12_exit : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
