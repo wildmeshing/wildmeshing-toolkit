@@ -105,7 +105,10 @@ struct InputFreedom
         for (const auto& [k, f] : rules.kept)
             for (size_t v : f.v) faces[v].push_back(f);
         for (size_t v = 0; v < m.p.size(); ++v) {
-            if (m.outer[v] || m.fixed(v)) tangent[v].setZero();
+            if (m.outer[v] || m.fixed(v)) {
+                tangent[v].setZero();
+                continue;
+            }
             if (!m.input[v]) {
                 if (m.correspondence[v] >= 0 && m.input.at(m.correspondence[v]))
                     children[m.correspondence[v]].push_back(v);
@@ -136,7 +139,8 @@ inline bool mixed_vertex_step(
     double target,
     double thickness_weight,
     Json* detail = nullptr,
-    const ThicknessEnergy* thickness = nullptr)
+    const ThicknessEnergy* thickness = nullptr,
+    const std::function<double(const Mesh&, const std::vector<size_t>&, V*)>& extra = {})
 {
     if (m.outer[v] || m.star[v].empty() || freedom.tangent[v].squaredNorm() < .1) return false;
     std::vector<size_t> group{v};
@@ -167,8 +171,9 @@ inline bool mixed_vertex_step(
         before += thickness_weight * e * e;
         gradient += 2 * thickness_weight * e / reference.height[v] * reference.normal[v];
     }
+    if (extra) before += extra(m, group, &gradient);
     const double unconstrained_norm = gradient.cwiseAbs().maxCoeff();
-    gradient = freedom.tangent[v] * gradient;
+    gradient = reference.tangent(m, v) * freedom.tangent[v] * gradient;
     // Active input patches can have holes where input faces were released into
     // tet components. Preserve their boundary footprint without freezing every
     // interior point; area is affine in a single moved vertex.
@@ -223,7 +228,14 @@ inline bool mixed_vertex_step(
                 delta = candidate - old[0];
         const double slope = gradient.dot(delta);
         if (!(slope < 0)) continue;
-        for (size_t j = 0; j < group.size(); ++j) m.p[group[j]] = old[j] + delta;
+        for (size_t j = 0; j < group.size(); ++j) {
+            const size_t u = group[j];
+            const V raw = old[j] + delta;
+            m.p[u] = reference.boundary_features && u < reference.boundary_binding.size() &&
+                             reference.boundary_binding[u].active()
+                         ? reference.project(m, u, raw)
+                         : raw;
+        }
         bool valid = true;
         std::map<size_t, double> new_area;
         if (m.input[v])
@@ -261,6 +273,7 @@ inline bool mixed_vertex_step(
             const double e = reference.height_error(m, v);
             after += thickness_weight * e * e;
         }
+        if (extra) after += extra(m, group, nullptr);
         if (valid && after < before && after <= before + 1e-4 * slope) {
             size_t j = 0;
             for (size_t ci : patch) m.cells[ci] = std::move(next[j++]);

@@ -218,6 +218,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// maximum marchable distance and "midpoint_fallback" splits every marched edge at its
     /// midpoint. See marching_tris() / marching_tets().
     std::string construction_mode = "max_marchable_fallback";
+    /// Construction-only 3D mixed union: a separate radius for maximal curves/points.
+    /// Zero retains the uniform target_distance. Positive values use a weighted union distance.
+    double construction_curve_target_distance = 0;
     double sphere_trace_target_rel_tol; ///< |d - D| <= tol x D ends the trace (D: see above)
     /// Smoothing passes before the march that push the outer ends of the marched edges out to
     /// 2 x target_distance; they stop early once every outer end is beyond target_distance +
@@ -428,6 +431,7 @@ struct Parameters : public wmtk::OptimizerParameters
         }
         save_offset_correspondence = json_params["save_offset_correspondence"];
         construction_mode = json_params["construction_mode"];
+        construction_curve_target_distance = json_params["construction_curve_target_distance"];
         sphere_trace_target_rel_tol = json_params["sphere_trace_target_rel_tol"];
         repulsion_smoothing_passes = json_params["EXPERIMENTAL_repulsion_smoothing_passes"];
         repulsion_rounds = json_params["EXPERIMENTAL_repulsion_rounds"];
