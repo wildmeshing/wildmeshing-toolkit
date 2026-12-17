@@ -2191,6 +2191,31 @@ void TopoOffsetTriMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    // WMTK_GROW_EXIT_EDGES (EXPERIMENTAL, step 7): the exit check also tests every front edge's
+    // midpoint, and the run ends only when none fails; a failing edge is split at its midpoint.
+    // As 3D's, with edges only: a front edge is an edge of O in a band with a triangle in no band
+    // at it. The values ("every" or "quiet", with or without "-level" and "-after") and the
+    // PROVISIONAL choice, "every-level-after", as 3D's, which says what measured them.
+    const std::string exit_edges_s = [] {
+        const char* e = std::getenv("WMTK_GROW_EXIT_EDGES");
+        return std::string(e == nullptr ? "" : e);
+    }();
+    const bool exit_level = exit_edges_s.find("-level") != std::string::npos;
+    const bool exit_after = exit_edges_s.find("-after") != std::string::npos;
+    std::string exit_when = exit_edges_s;
+    for (const char* t : {"-level", "-after"}) {
+        const size_t i = exit_when.find(t);
+        if (i != std::string::npos) exit_when.erase(i, 6);
+    }
+    if (!exit_when.empty() && exit_when != "every" && exit_when != "quiet")
+        log_and_throw_error(
+            "WMTK_GROW_EXIT_EDGES is \"every\" or \"quiet\", with \"-level\" and \"-after\" or "
+            "not");
+    const int exit_edges = exit_when.empty() ? 0 : exit_when == "every" ? 1 : 2;
+    if (exit_edges && !remesh)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_EXIT_EDGES needs WMTK_GROW_REMESH (its exit "
+            "check)");
     // R3 runs on the engine's passes under the engine's rules for the tracked features (the
     // tubes, the point ball), with the loop's own rules (O, the level set, (C)) as the passes'
     // hooks, as 3D's (TOpsGrow3d.cpp, which says what measured each in 3D); each rule below says
@@ -3234,6 +3259,99 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return sum;
     };
+    // WMTK_GROW_EXIT_EDGES (see the switch): the exit check's test of the front edges' midpoints,
+    // and the splits of those that fail. As 3D's exit_front(), with edges only.
+    struct ExitFront
+    {
+        size_t edges = 0, verts = 0; // front simplices tested
+        size_t e_fail = 0, v_fail = 0; // failing (edges: not exempt)
+        size_t e_small = 0; // failing, exempt by the size floor
+        // Log only: the failing vertices past the level set, and by distance to the forbidden set
+        // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
+        // simplices.
+        size_t v_past = 0, forb = 0;
+        std::array<size_t, 6> v_bin{};
+    };
+    const auto exit_front = [&](const bool split) {
+        ExitFront x;
+        // The forbidden set of each band (allowed_*_k() false) as a spatial tree over the current
+        // mesh: the edges of forbidden triangles not between two of them, and the forbidden
+        // edges and vertices. As 3D's.
+        MatrixXd V = MatrixXd::Zero(Eigen::Index(vert_capacity()), 2);
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            V.row(Eigen::Index(v)) = P(v).transpose();
+        }
+        const auto edges = all_edges();
+        std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh(nb);
+        for (size_t k = 0; k < nb; ++k) {
+            const int kk = int(k);
+            std::vector<std::array<size_t, 2>> es;
+            std::vector<size_t> ps;
+            for (const auto& [a, b] : edges) {
+                const auto fs = get_incident_fids_for_edge(a, b);
+                size_t n_forbidden = 0;
+                for (const size_t f : fs) n_forbidden += !allowed_face_k(kk, f);
+                if (!allowed_edge_k(kk, a, b) ||
+                    (n_forbidden > 0 && (n_forbidden < fs.size() || fs.size() == 1)))
+                    es.push_back({{a, b}});
+            }
+            for (const Tuple& t : get_vertices()) {
+                if (!allowed_vertex_k(kk, t.vid(*this))) ps.push_back(t.vid(*this));
+            }
+            x.forb += es.size() + ps.size();
+            if (es.empty() && ps.empty()) continue;
+            MatrixXi E(Eigen::Index(es.size()), 2), Pm(Eigen::Index(ps.size()), 1);
+            for (size_t i = 0; i < es.size(); ++i)
+                E.row(Eigen::Index(i)) << int(es[i][0]), int(es[i][1]);
+            for (size_t i = 0; i < ps.size(); ++i) Pm(Eigen::Index(i), 0) = int(ps[i]);
+            fbvh[k] = std::make_shared<SimplicialComplexBVH>();
+            fbvh[k]->init(V, MatrixXi(0, 4), MatrixXi(0, 3), E, Pm);
+        }
+        // SCRATCH 12-17 ("-level"): whether v lies on the level set of band k.
+        const auto on_level = [&](const int k, const size_t v) {
+            return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols[size_t(k)];
+        };
+        const auto passes = [&](const int k, const Vector2d& q) {
+            if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
+            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
+        };
+        std::vector<std::array<size_t, 2>> fail_e;
+        for (const auto& [a, b] : edges) {
+            const int k = band_e(a, b);
+            if (k < 0) continue;
+            bool front = false;
+            for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
+            if (!front) continue;
+            ++x.edges;
+            if (exit_level && !(on_level(k, a) && on_level(k, b))) continue;
+            if (passes(k, 0.5 * (P(a) + P(b)))) continue;
+            if ((P(a) - P(b)).norm() < l_term)
+                ++x.e_small;
+            else
+                fail_e.push_back({{a, b}});
+        }
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (!on_front(v)) continue;
+            ++x.verts;
+            const int k = band_v(v);
+            if (passes(k, P(v))) continue;
+            ++x.v_fail;
+            x.v_past += dist_k(k, P(v)) > deltas[size_t(k)] + tols[size_t(k)];
+            if (!fbvh[size_t(k)]) {
+                ++x.v_bin[0];
+                continue;
+            }
+            const double d = std::sqrt(fbvh[size_t(k)]->squared_dist(P(v))) / l_term;
+            ++x.v_bin[d < 2 ? 1 : d < 4 ? 2 : d < 8 ? 3 : d < 16 ? 4 : 5];
+        }
+        x.e_fail = fail_e.size();
+        if (split) {
+            for (const auto& [a, b] : fail_e) split_mid(a, b);
+        }
+        return x;
+    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
         const double t0 = elapsed();
@@ -3698,6 +3816,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 r1_skipped);
             queue1.clear();
             queue2.clear();
+            bool exit_split_after = false; // "-after": the front failed at the check
             // The exit check, before R3. 2D's growth loop has no stall refinement (3D's
             // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
             // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
@@ -3710,6 +3829,37 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_bad += q > m_params.stop_energy;
                 }
                 r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                if (exit_edges == 1 || (exit_edges == 2 && growth_quiet)) {
+                    const double t0 = elapsed();
+                    const ExitFront x = exit_front(!exit_after);
+                    exit_split_after = exit_after && x.e_fail > 0;
+                    r12_exit = r12_exit && x.e_fail == 0;
+                    logger().info(
+                        "\t[grow] round {} exit check, front edges (WMTK_GROW_EXIT_EDGES): edges "
+                        "{} failing {} (shorter than l_k {}), vertices {} failing {}; splits: "
+                        "edges {}; {:.3f} s; failing vertices past the level set {}, by distance "
+                        "to the "
+                        "forbidden set / l_k (none, [1, 2), [2, 4), [4, 8), [8, 16), >= 16) {}; "
+                        "forbidden simplices {}",
+                        round,
+                        x.edges,
+                        x.e_fail,
+                        x.e_small,
+                        x.verts,
+                        x.v_fail,
+                        exit_after ? size_t(0) : x.e_fail,
+                        elapsed() - t0,
+                        x.v_past,
+                        fmt::format(
+                            "{} {} {} {} {} {}",
+                            x.v_bin[0],
+                            x.v_bin[1],
+                            x.v_bin[2],
+                            x.v_bin[3],
+                            x.v_bin[4],
+                            x.v_bin[5]),
+                        x.forb);
+                }
                 logger().info(
                     "\t[grow] round {} exit check before R3: growth "
                     "quiet {}, triangles above stop_energy {} {} (worst {:.4g}); exit {}",
@@ -3724,6 +3874,15 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
+                if (exit_split_after) {
+                    const ExitFront y = exit_front(true);
+                    logger().info(
+                        "\t[grow] round {} after R3, front edges (WMTK_GROW_EXIT_EDGES -after): "
+                        "failing edges {}; after-R3 splits: edges {}",
+                        round,
+                        y.e_fail,
+                        y.e_fail);
+                }
             }
         }
         while (!remaining.empty()) {
