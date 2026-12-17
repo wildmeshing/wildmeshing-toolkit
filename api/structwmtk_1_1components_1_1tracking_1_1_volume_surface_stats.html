@@ -148,6 +148,8 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>stage0_rechecked</b
 <tr class="memitem:ad0570aa85765f126dea906186a47ebbb" id="r_ad0570aa85765f126dea906186a47ebbb"><td class="memItemLeft" align="right" valign="top"><a id="ad0570aa85765f126dea906186a47ebbb" name="ad0570aa85765f126dea906186a47ebbb"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>duplicate_vertices_in_doubles</b> = 0</td></tr>
 <tr class="separator:ad0570aa85765f126dea906186a47ebbb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a37a55f95d81033127198c6c179a97a4d" id="r_a37a55f95d81033127198c6c179a97a4d"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a37a55f95d81033127198c6c179a97a4d">exact_vertices</a> = 0</td></tr>
+<tr class="separator:a37a55f95d81033127198c6c179a97a4d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6920cf5d03072d3cd26cf3cb6aa62b73" id="r_a6920cf5d03072d3cd26cf3cb6aa62b73"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a6920cf5d03072d3cd26cf3cb6aa62b73">stage0_unresolved</a> = 0</td></tr>
 <tr class="separator:a6920cf5d03072d3cd26cf3cb6aa62b73"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2d9b5f980ad0a7fc977c67b8fad1b94b" id="r_a2d9b5f980ad0a7fc977c67b8fad1b94b"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a2d9b5f980ad0a7fc977c67b8fad1b94b">stage0_fast_wrong</a> = 0</td></tr>
@@ -213,6 +215,21 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>seconds</b> = 0</td
       </table>
 </div><div class="memdoc">
 <p>Output triangles with zero area (or repeated corners) in doubles alone (without their expansion tails), and output vertices sharing identical double coordinates with an earlier vertex (separated only by their tails). Both are 0 in the certified exact geometry (position + tail). </p>
+
+</div>
+</div>
+<a id="a37a55f95d81033127198c6c179a97a4d" name="a37a55f95d81033127198c6c179a97a4d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a37a55f95d81033127198c6c179a97a4d">&#9670;&#160;</a></span>exact_vertices</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::tracking::VolumeSurfaceStats::exact_vertices = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Vertices written exactly (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_point.html#a3b9d4ad6e9c6d67980bb1b8c30112350">VolumePoint::exact</a>): no sum of doubles kept them apart from another vertex, or their triangles the right way round. Not a warning. </p>
 
 </div>
 </div>
