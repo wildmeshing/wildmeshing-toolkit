@@ -3129,8 +3129,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
             r3_made.clear();
             for (const Tuple& t : tets) r3_made.push_back(sorted_tet(t.tid(*this)));
-            memo_forget(r3_removed);
-            memo_forget(r3_made);
+            // Exact: R3d's moves (fd_phase 3) change positions only, and a feature reads the tags
+            // and simplices of a closed star, never a position, so a move leaves every entry
+            // true, its rollback too. Why: MEASURED (macOS sample, r10_sphere_convex_d, the run
+            // sampled): tracked_feature_v() 6.2% of the run inside R3d, the entries each move
+            // dropped read again. With the rule, side by side (step 7 off): R3d 38.7 -> 24.1 s
+            // there, 30.4 -> 23.4 s summed over SUBSET9, every out.msh md5-identical. 2D keeps
+            // no feature memo.
+            const bool forget = fd_phase != 3;
+            if (forget) {
+                memo_forget(r3_removed);
+                memo_forget(r3_made);
+            }
             std::set<size_t> vs;
             for (const T4& t4 : r3_made) {
                 if (inO_t(tid_of(t4))) tband[t4] = 0;
@@ -3152,8 +3162,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 const char b = breaks_c_fr(v, fr) ? 1 : 0;
                 if (b && (v >= brk_c.size() || !brk_c[v])) {
                     ++*r3_c_refused;
-                    memo_forget(r3_removed);
-                    memo_forget(r3_made);
+                    if (forget) {
+                        memo_forget(r3_removed);
+                        memo_forget(r3_made);
+                    }
                     return false;
                 }
                 now.push_back({v, b});
@@ -3174,8 +3186,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                         in_qstep ? (c && cuts_nb_fr(v, now_fr[i] != 0) ? 1 : 0) : c;
                     if (refuse_c && (v >= clm_c.size() || !clm_c[v])) {
                         ++ncl_ref[size_t(fd_phase)];
-                        memo_forget(r3_removed);
-                        memo_forget(r3_made);
+                        if (forget) {
+                            memo_forget(r3_removed);
+                            memo_forget(r3_made);
+                        }
                         return false;
                     }
                     now_c.push_back({v, c});
