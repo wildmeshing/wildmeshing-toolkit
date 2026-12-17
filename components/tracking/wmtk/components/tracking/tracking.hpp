@@ -259,8 +259,15 @@ struct TetPoint
 {
     uint64_t tet = kNoId;
     Eigen::Vector4d bary = Eigen::Vector4d::Constant(0.25);
-    /// The low part of bary: the coordinate is bary + lo in double-double.
+    /// The low part of bary: the coordinate is bary + lo in double-double. A point given with a
+    /// low part and no `tail` starts from bary + lo; a mapped point with terms gets the first as
+    /// its low part.
     Eigen::Vector4d lo = Eigen::Vector4d::Zero();
+    /// Further terms of the coordinates, past the doubles of `bary` (as SurfacePoint::lo, and
+    /// VolumePoint::tail for positions): coordinate k is bary[k] + sum of tail[i][k], exactly.
+    /// Empty for most points; a mapped point gets as many as its VolumePoint did (where doubles
+    /// cannot say which point it came from), and a point given with terms starts from that point.
+    std::vector<Eigen::Vector4d> tail;
 };
 
 /**
@@ -326,6 +333,23 @@ public:
         const std::vector<Eigen::Vector3d>& positions_lo = {}) const;
 
     const VolumeMap& map() const { return *m_map; }
+    /// Surfaces through the volume, exactly (VolumeMap::surfaces_to_output / surfaces_to_input).
+    VolumeSurfaceMesh surfaces_to_output(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false,
+        const int num_threads = 0) const
+    {
+        return m_map->surfaces_to_output(s, stats, strict, num_threads);
+    }
+    VolumeSurfaceMesh surfaces_to_input(
+        const VolumeSurfaceMesh& s,
+        VolumeSurfaceStats* stats = nullptr,
+        const bool strict = false,
+        const int num_threads = 0) const
+    {
+        return m_map->surfaces_to_input(s, stats, strict, num_threads);
+    }
     /// The meshes; they throw without them.
     const TetMeshData& input_mesh() const;
     const TetMeshData& output_mesh() const;

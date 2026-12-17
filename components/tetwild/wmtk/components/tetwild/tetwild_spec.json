@@ -491,8 +491,8 @@
   {
     "pointer": "/stuck_refine_min_scalar",
     "type": "float",
-    "default": 0.001,
-    "doc": "Lower bound on the sizing scalar during stuck refinement."
+    "default": -1,
+    "doc": "Lower bound on the sizing scalar during stuck refinement: refinement cannot ask for edges shorter than this times the global length. Negative (the default): min(1e-3, l_min / length), with l_min = eps, so refinement can reach edges as short as eps. That is 1e-3 unless eps_rel is below 1e-3 * length_rel; at the defaults l_min / length is 0.02. A fixed 1e-3 stalled runs at small eps where the inserted surface leaves vertices closer than eps that may not be merged, as under preserve_topology. When a refinement finds every vertex around the worst cells already at the floor, the run logs a warning."
   },
   {
     "pointer": "/stuck_refine_gradation",

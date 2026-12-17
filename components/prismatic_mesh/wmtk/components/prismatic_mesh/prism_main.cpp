@@ -141,7 +141,16 @@ void prism_main(
     validate_background_remeshing_options(optimization.background_remeshing);
     if (optimization.background_remeshing.enabled && !optimization.keep_background_mesh)
         log_and_throw_error("background_remeshing requires keep_background_mesh=true.");
-    handle_open_boundaries(input);
+    if (optimization.throw_open_boundary_elements)
+        handle_open_boundaries(input);
+    else {
+        initialize_junction_protection(input);
+        input.open_boundary_report = {
+            {"throw_open_boundary_elements", false},
+            {"unmarked_tets", 0},
+            {"unmarked_construction_tet_ids", nlohmann::json::array()}};
+        logger().info("Open boundary element removal disabled; retaining the original band.");
+    }
     // With remeshing enabled all background stars must be present, including neighbors
     // of movable interior vertices. Otherwise only offset-incident cells can change.
     // In the default mode, cutting away far background creates no boundary face incident

@@ -112,8 +112,16 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
     const auto refined = utils::apply_sizing_refinement(
         region,
         m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         sizing);
+    utils::warn_if_sizing_at_floor(
+        m_warned_sizing_floor,
+        region.size(),
+        refined.size(),
+        m_params.stuck_refine_floor(),
+        m_params.l,
+        m_params.eps,
+        worst.back().first);
 
     // Grade the refined region into its surroundings (monotone, only lowers).
     gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);

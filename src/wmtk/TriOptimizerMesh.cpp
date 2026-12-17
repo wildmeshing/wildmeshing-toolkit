@@ -59,6 +59,14 @@ void TriOptimizerMesh::mesh_improvement(int max_its)
     double pre_max_metric = std::get<0>(optimization_quality_stats());
     logger().info("max energy {:.6} | stop {:.6}", pre_max_metric, optimization_stop_metric());
     int refine_cooldown = m_params.stuck_refine_cooldown;
+    if (m_params.stuck_refine_min_scalar <= 0 && m_params.stuck_refine_floor() < 1e-3) {
+        logger().info(
+            "stuck refinement may lower the sizing scalar to {:.3g}, following l_min: target "
+            "lengths down to {:.3g} (the fixed floor 1e-3 stops at {:.3g})",
+            m_params.stuck_refine_floor(),
+            m_params.stuck_refine_floor() * m_params.l,
+            1e-3 * m_params.l);
+    }
 
     // The first check of the sizing mesh's stop rule never stops on its progress test.
     m_prev_long_edge_fraction = std::numeric_limits<double>::infinity();
@@ -788,10 +796,16 @@ bool TriOptimizerMesh::is_edge_on_bbox(const std::array<size_t, 2>& vids) const
     return m_edge_attribute[eid].m_is_bbox_fs >= 0;
 }
 
-void TriOptimizerMesh::set_input_curve_points(const MatrixXd& V, const MatrixXi& E)
+void TriOptimizerMesh::set_input_curve_points(
+    const MatrixXd& V,
+    const MatrixXi& E,
+    const std::vector<LabelIds>& E_labels)
 {
+    if (!E_labels.empty() && E_labels.size() != size_t(E.rows())) {
+        log_and_throw_error("{} input curve segments and {} label sets", E.rows(), E_labels.size());
+    }
     // Vertices merged by exact position, so curves of different inputs meet, and each segment
-    // counted once.
+    // counted once, with the labels of every copy.
     std::map<std::array<double, 2>, size_t> id_of;
     std::vector<Vector2d> P;
     const auto id = [&](const Eigen::Index v) {
@@ -800,19 +814,27 @@ void TriOptimizerMesh::set_input_curve_points(const MatrixXd& V, const MatrixXi&
         if (added) P.push_back(p);
         return it->second;
     };
-    std::set<std::array<size_t, 2>> segments;
+    std::map<std::array<size_t, 2>, LabelIds> segments;
     for (Eigen::Index i = 0; i < E.rows(); ++i) {
         const size_t a = id(E(i, 0)), b = id(E(i, 1));
-        if (a != b) segments.insert({{std::min(a, b), std::max(a, b)}});
+        if (a == b) continue;
+        LabelIds& labels = segments[{{std::min(a, b), std::max(a, b)}}];
+        if (!E_labels.empty()) labels.merge(E_labels[i]);
     }
-    std::vector<size_t> valence(P.size(), 0);
-    for (const auto& s : segments) {
-        ++valence[s[0]];
-        ++valence[s[1]];
+    std::vector<std::vector<LabelIds>> at(P.size());
+    for (const auto& [s, labels] : segments) {
+        at[s[0]].push_back(labels);
+        at[s[1]].push_back(labels);
     }
+    // As anchor_feature_points() reads the tracked curves: where one input's curve ends, or the
+    // application's count rule holds.
     std::vector<Vector2d> points;
     for (size_t i = 0; i < P.size(); ++i) {
-        if (valence[i] != 2 && holds_order2_vertex(valence[i])) points.push_back(P[i]);
+        const size_t valence = at[i].size();
+        if (valence == 0) continue;
+        if (some_label_on_one(at[i]) || (valence != 2 && holds_order2_vertex(valence))) {
+            points.push_back(P[i]);
+        }
     }
     logger().info("input's own curves: {} curve ends and junctions", points.size());
     m_input_curve_points = std::move(points);
@@ -857,7 +879,7 @@ size_t TriOptimizerMesh::anchor_feature_points(
 {
     // {vertex, radius, centre}: the order-2 vertices first, then the input points.
     std::vector<std::tuple<size_t, double, Vector2d>> anchors;
-    size_t n_ends = 0, n_junctions = 0, n_free = 0;
+    size_t n_ends = 0, n_junctions = 0, n_input_ends = 0, n_free = 0;
     // With the input's own curve points (m_input_curve_points), an order-2 vertex is the
     // input's only where one of them is in its ball, which is then centred there, as in 3D; any
     // other the simplification made, and its ball is centred where it is. An input point keeps
@@ -878,16 +900,21 @@ size_t TriOptimizerMesh::anchor_feature_points(
     }
     for (const Tuple& t : get_vertices()) {
         const size_t vid = t.vid(*this);
-        size_t n_segments = 0;
+        // Each tracked segment's labels: one input's curve ends where a label is on exactly one
+        // of them (some_label_on_one()), anchored whatever the application's count rule.
+        std::vector<LabelIds> sets;
         for (const Tuple& e : get_one_ring_edges_for_vertex(vid)) {
-            n_segments += is_edge_on_surface(e);
+            if (is_edge_on_surface(e)) sets.push_back(m_edge_attribute[e.eid(*this)].labels());
         }
-        if (n_segments == 0 || n_segments == 2) continue;
-        if (!holds_order2_vertex(n_segments)) {
+        const size_t n_segments = sets.size();
+        if (n_segments == 0) continue;
+        const bool input_ends = some_label_on_one(sets);
+        if (n_segments == 2 && !input_ends) continue;
+        if (!input_ends && !holds_order2_vertex(n_segments)) {
             ++n_free;
             continue;
         }
-        ++(n_segments == 1 ? n_ends : n_junctions);
+        ++(n_segments == 1 ? n_ends : n_segments == 2 ? n_input_ends : n_junctions);
         const Vector2d& p = m_vertex_attribute[vid].m_posf;
         if (m_input_curve_points && !is_input_point[vid]) {
             // The nearest curve point, tested as the anchor will hold it
@@ -977,10 +1004,11 @@ size_t TriOptimizerMesh::anchor_feature_points(
     label_feature_points(input_point_vids);
     logger().info(
         "feature points: {} curve ends, {} junctions ({} more left free by the application's "
-        "rule), {} input points; {} anchored",
+        "rule), {} where one input's curve ends, {} input points; {} anchored",
         n_ends,
         n_junctions,
         n_free,
+        n_input_ends,
         input_point_vids.size(),
         n_anchored);
     return n_anchored;

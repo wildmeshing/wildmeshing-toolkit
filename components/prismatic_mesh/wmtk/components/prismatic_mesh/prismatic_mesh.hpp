@@ -54,6 +54,7 @@ struct OptimizationOptions
     int smoothing_max_backtracks = 40; // try alpha=1, then halve at most this many times
     double relative_tet_volume_floor = 0; // optional per-move floor relative to each star tet
     bool keep_background_mesh = false; // include exterior tets in optimization validity checks
+    bool throw_open_boundary_elements = true; // reclassify open-rim band cells as background
     JacobianSmoothingOptions jacobian_smoothing;
     BackgroundRemeshingOptions background_remeshing;
 };
@@ -129,10 +130,12 @@ struct PrismaticMeshInput
     MatrixXd target_positions; // singular/non-offset entries retain current positions
     double input_average_edge_length = 0; // unique edges of the input surface in the band
     double target_thickness = 0;
+    double target_thickness_override = 0; // positive: fixed absolute shell normal distance
     double relative_tet_volume_floor = 0;
     std::vector<OptimizationIteration> optimization_iterations;
     nlohmann::json jacobian_smoothing_report;
     nlohmann::json background_remeshing_report;
+    nlohmann::json open_boundary_report;
     // Optional rod preparation/targets in the shared mixed-dimensional optimizer.
     std::shared_ptr<RodMeshState> rod_state;
     // Connection-point one-rings; independent of ordinary nonmanifold crossings.

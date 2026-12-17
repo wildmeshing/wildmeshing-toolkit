@@ -149,6 +149,9 @@ public:
     /// non-manifold. Holding them in the tube made that run stop at the 40-iteration cap with
     /// max energy 5.78 (stop 5), against 12 iterations and 4.85 without.
     bool holds_order2_edge(const size_t n_faces) const override { return n_faces == 1; }
+    /// Free, as the non-manifold edges above: sheets touching at a vertex are, like them, ones
+    /// the simplification can make of an input whose triangles have none.
+    bool holds_touching_sheets() const override { return false; }
     // The open boundaries are held by the base: tagged at init (tag_order2_edges()), every
     // tagged edge a collapse keeps, or a smoothing move touches, must stay in
     // m_order2_edge_envelope, no swap removes one, and a collapse that leaves one with other

@@ -183,6 +183,11 @@ public:
     // by tight_seal_geom's march. The engine's m_edge_split_at (TetOptimizerMesh) takes precedence;
     // the fill (tight_seal_fill) sets it.
     std::function<double(const Vector3d&)> m_voronoi_split_fn = nullptr;
+    // When set, and the engine's m_edge_split_at is not, split_adjust_position places every
+    // split's new vertex at this fraction of the edge from its lower-id end
+    // (place_split_vertex_at()). Set to 1/3 around tight_seal_geom's simplicial embedding of R: see
+    // step 0 there for why not the midpoint.
+    std::optional<Rational> m_edge_split_fraction;
 
     SimWildMesh(Parameters& _m_params, double envelope_eps, int _num_threads = 0)
         : wmtk::TetOptimizerMesh(_m_params, nullptr)
@@ -329,6 +334,19 @@ protected:
     bool split_after_cells(size_t v1, size_t v2, size_t v_new, const std::vector<Tuple>& children)
         override;
     bool split_adjust_position(size_t v_new, const std::vector<Tuple>& children) override;
+    /// A face split puts the new vertex at the face's centroid, in doubles, so every corner must
+    /// be rounded. The children of each tet on the face take its attributes; the face's three
+    /// pieces take the face's, the tets' other faces keep theirs, and every old edge keeps its
+    /// feature tags. Refused if a child is inverted. Only tight_seal_geom splits faces (its
+    /// simplicial embedding of R).
+    bool split_face_before(const Tuple& t) override;
+    bool split_face_after(const Tuple& t) override;
+    /// A tet split puts the new vertex at the tet's centroid, in doubles, so every corner must be
+    /// rounded. The four children take the tet's attributes and its four faces and six edges keep
+    /// theirs; the six faces inside it are new. Refused if a child is inverted. Only
+    /// tight_seal_geom splits tets (its simplicial embedding of R).
+    bool split_tet_before(const Tuple& t) override;
+    bool split_tet_after(const Tuple& t) override;
     bool swap_before_interior(const std::vector<size_t>& tids) override;
     bool swap_before_surface(
         const std::vector<size_t>& tids,
@@ -409,13 +427,44 @@ private:
         const std::string& op) const;
     /// tight_seal_geom's `sanity` checks, on the output: throws if a tet is inverted, a filled
     /// tet (filled[id] set) holds none of the `fill_tags` sets, or a part of the filled tets,
-    /// connected through faces, borders fewer than two colors (by color_of).
+    /// connected through faces, borders fewer than `min_regions` colors (by color_of).
     void tight_seal_geom_sanity(
         const std::vector<CellTag>& fill_tags,
         const std::function<int(size_t)>& color_of,
-        const std::vector<char>& filled) const;
+        const std::vector<char>& filled,
+        size_t min_regions) const;
 
     ////// Operations
+
+    // split_face_before() to split_face_after(). Face splits are serial (only tight_seal_geom's
+    // simplicial embedding makes them).
+    struct FaceSplitCache
+    {
+        std::array<size_t, 3> v; // the face
+        FaceAttributes face;
+        std::vector<std::pair<size_t, TetAttributes>> tets; // by each tet's corner off the face
+        std::vector<std::pair<std::array<size_t, 3>, FaceAttributes>> faces; // the tets' others
+        std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
+        Vector3d position;
+        double sizing_scalar = 1;
+        size_t partition_id = 0;
+        std::vector<int> on_bbox_faces;
+    };
+    FaceSplitCache m_face_split_cache;
+    // split_tet_before() to split_tet_after(). Tet splits are serial (only tight_seal_geom's
+    // simplicial embedding makes them).
+    struct TetSplitCache
+    {
+        std::array<size_t, 4> v; // the tet
+        TetAttributes tet;
+        std::vector<std::pair<std::array<size_t, 3>, FaceAttributes>> faces; // its four faces
+        std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
+        Vector3d position;
+        double sizing_scalar = 1;
+        size_t partition_id = 0;
+        std::vector<int> on_bbox_faces;
+    };
+    TetSplitCache m_tet_split_cache;
 
     struct SplitTagCache
     {
@@ -568,8 +617,9 @@ public:
         const std::vector<CellTag>& fill_holes_tags,
         double threshold = std::numeric_limits<double>::infinity());
 
-    /// The march of resolve_overlaps and tight_seal_topo: march_labels with the two labels
-    /// `tag_sets`, region k being the tets including all of tag_sets[k]. `op`: the calling
+    /// The march of resolve_overlaps and tight_seal_topo: march_labels with one label per tag
+    /// set of `tag_sets`, two or more (resolve_overlaps: two), every component taking any of
+    /// them, region k being the tets including all of tag_sets[k]. `op`: the calling
     /// operation, for the log; `removed`: the tags the caller took off the components' tets
     /// before (resolve_overlaps), part of the regions before the operation.
     void seal_connected_components(
@@ -602,6 +652,14 @@ public:
         std::vector<CellTag>& tags_before,
         const std::string& op);
 
+    /// Topological tight seal, for each tag set of `tight_seal_tag_sets` in turn (two or more
+    /// tag sets each, a tag set an intersection of tags): its holes are the largest
+    /// face-connected sets of the tets in none of them. A hole is sealed if it does not touch the
+    /// mesh's boundary, its volume is at most `threshold`, and it shares a face with a tet of
+    /// every tag set; being next to those alone needs no check, as every tet sharing a face with
+    /// a hole is in one. The sealed holes are filled by seal_connected_components, each tet
+    /// gaining the tags of the tag set nearest it. Throws, before filling anything, if a tet
+    /// includes two tag sets of a set (resolve_overlaps separates them).
     void tight_seal_topo(
         const std::vector<std::vector<CellTag>>& tight_seal_tag_sets,
         double threshold = std::numeric_limits<double>::infinity());
@@ -613,7 +671,11 @@ public:
      *
      * J is the closing of R by the ball B of diameter `distance`, minus R: the part of the rest
      * that B cannot reach. R, S and J are the tight seal v2 note's I, D and J
-     * (https://hackmd.io/@Spenbert02/HkX3vAvaGg); the log says I and D. J is found in three
+     * (https://hackmd.io/@Spenbert02/HkX3vAvaGg); the log says I and D. First R is made
+     * simplicially embedded (no tet, face or edge outside R has all its vertices on R;
+     * wmtk/utils/SimplicialEmbedding.hpp): each tet outside R whose four faces lie on R is split
+     * at its centroid, then each face outside R whose three edges do, then each edge outside R
+     * joining two vertices of R at a third of it, from its lower-id end. Then J is found in three
      * steps.
      *  1. The dilation surface S, d(x, R) = distance/2, found on the edges that cross it (sphere
      *     traced, then bisected to the level).
@@ -628,24 +690,26 @@ public:
      *     others not; the new vertex takes no label. R's tets may thus be split. J is the marked
      *     tets outside R.
      *  3. The connected components of J, through faces.
-     * The colors: fill selection k (two or more) is color k; a tet outside J satisfying it has that
+     * The colors: fill selection k (one or more) is color k; a tet outside J satisfying it has that
      * color (a tet of J is no color, whatever its tags). A component borders a color if one of its
      * tets shares a face with a tet of that color, and is filled if it borders `min_regions`
-     * colors or more (2 or more), with those it borders. The operation throws if a tet of the
-     * mesh satisfies several fill selections (checked first, on the input, so that each color's
-     * distance is defined over tets no other color shares), or if a tet of J has a vertex on the
-     * mesh's boundary, in any component, filled or not (R more than distance/2 from the boundary
-     * keeps J off it). Each component to fill (connected through faces, so two touching at an
-     * edge or a vertex are filled separately) is then cut along the level sets
+     * colors or more (1 or more; with 1, a component bordering a single color, a concave
+     * feature of one body, is filled too), with those it borders. The operation throws if a tet
+     * of the mesh satisfies several fill selections (checked first, on the input, so that each
+     * color's distance is defined over tets no other color shares), or if a tet of J has a vertex
+     * on the mesh's boundary, in any component, filled or not (R more than distance/2 from the
+     * boundary keeps J off it). Each component to fill (connected through faces, so two touching
+     * at an edge or a vertex are filled separately) is then cut along the level sets
      * where the distances to two of its colors, linear in each of its tets, are equal, until the
      * corners of each tet share a nearest color; each tet gets that color's tags, `fill_tags[k]`
      * (as many as there are fill selections), added to its own (tight_seal_fill, through
      * march_labels; tight seal v2 note, section 4.2). A color left non-manifold is warned about,
      * not mended.
      *
+     * `min_regions` more than the fill selections fills nothing, with a warning.
+     *
      * `sanity`: afterwards, throw if a tet is inverted, a filled tet holds none of the fill tag
-     * sets, or a part of the filled tets borders fewer than two colors (a concave feature of one
-     * body, filled).
+     * sets, or a part of the filled tets borders fewer than `min_regions` colors.
      */
     void tight_seal_geom(
         const std::vector<ExprPtr>& fill_selections,

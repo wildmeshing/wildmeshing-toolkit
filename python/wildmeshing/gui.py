@@ -43,10 +43,14 @@ follow the installed build, or the PolyFEM operation's spec.json): checkboxes, n
 text, lists item by item and objects field by field as deep as the spec types them (a list it
 bounds, of scalars (a pair) on one line, a matrix of numbers whole; "x" and "+" within its min and
 max; a value of a rule that lists types, as the type it has), JSON for what it does not type and
-for an object whose rule names no fields. An option naming labels (its rule's "labels") has a
-dropdown of the labels the stage can name (Gui.labels), and a red note when its value names one
-the stage's input does not have; a stage naming its inputs (simwild, tetwild, triwild) shows
-`input` and its per-input lists (their rules' "per_input") as one table, a row per input. Only
+for an object whose rule names no fields. A string its rule also takes as an object of one
+required field (a selection of the PolyFEM operations: "tag_0" or {"region": "tag_0", "filter":
+"ambient"}) has "+" under it, a dropdown of that object's optional fields: one chosen makes the
+string that object, its region, so that a filter can be set. An option naming labels (its
+rule's "labels") has a dropdown of the labels the stage can name (Gui.labels), and a red note
+when its value names one the stage's input does not have; a stage naming its inputs (simwild,
+tetwild, triwild) shows `input` and its per-input lists (their rules' "per_input") as one table,
+a row per input. Only
 the options set are written to the pipeline; "other
 options", folded, lists the others -- a filter, each with its default, its doc as its tooltip,
 "+" to set it; EXPERIMENTAL_ and DEBUG_ ones in a group of their own. "ref" turns a value into a
@@ -64,7 +68,8 @@ stage in a background
 thread -- the stages above it from memory or the cache unless they changed; the bindings release
 the GIL, so the window keeps drawing -- and each stage it runs appears in the "view" window,
 shown alone; a simulation as soon as it starts, its slider gaining each frame as it is solved
-(following the newest while on the last), its result replacing the frames so far when it is done.
+(following the newest while on the last), its result replacing the frames so far when it is done;
+while it runs, the top of the view shows the frame drawn and the last step, "frame 57/400".
 Each component runs in a process of its own: a crash fails only its stage, and
 "stop" ends the running one, the stages after it not run. The "log" window holds a stage's log,
 live while it runs, each line in its spdlog level's colour (else its ANSI colour); "clear" hides
@@ -75,7 +80,9 @@ smoothing pass -- on the operation axis, or one after another ("smoothing pass")
 table of the stages' results: vertices, cells, min and max AMIPS, whole and per body, and the
 time its run took (kept with its checkpoint; one saved before the time was recorded has none),
 and for an offset its turns and the remesh passes that ran, from its report. Editing is off
-while a run goes on.
+while a run goes on, the run reading the stages as it goes; the rest stays on: a stage and its
+"other options" fold and unfold, the filter filters, "log", an option's doc, "save checkpoint" and
+"write frames".
 "save" writes the pipeline file, asking first over a file this window has not read, or one
 changed since it read or wrote it; its paths stay relative to the folder the pipeline was loaded
 from (the current folder for a new one). An exception drawing the window shows as its message,
@@ -136,6 +143,24 @@ ENERGY = re.compile(r"^\[energy step\] turn (\d+) (\S+): E (\S+) \| AMIPS term (
                     r"band term (\S+)$")
 SWEPT = "[exact_swept]"  # begins lines a smoothing pass logs under the exact_swept rule alone
 MARKERS = {"splitting": "Up", "collapsing": "Down", "swapping": "Square", "smoothing": "Circle"}
+# A PolyFEM operation's log (laplacian smoothing, minimum separation): the lines its progress
+# reads (_polyfem), each without its spdlog prefix -- PolyFEM's own, and the operation's.
+POLYFEM_OPS = ("laplacian_smoothing", "minimum_separation")
+SOLVE = re.compile(r"^Using variational formulation:")  # each PolyFEM call's
+# The solver's name may hold spaces: "[SparseRegularizedNewton (reg_weight=1000)]".
+NEWTON = re.compile(r"^\[[^\]]+\]\[\w+\] iters=(\d+) .*?‖∇f‖=(\S+)")
+FINISHED = re.compile(r"^\[[^\]]+\]\[\w+\] Finished: (.+?) took [^(]*\(iters=(\d+)"
+                      r"(?: .*?‖∇f‖=(\S+))?")
+DISTANCE = re.compile(r"^Minimum distance during solve: [^,]+, active distance: ([^,\s]+)"
+                      r"(?:, dhat: (\S+))?")
+# (Their Newton caps were nl_max_iterations and max_iterations until 2026-12-15.)
+SEPARATION = re.compile(r"^\[minimum_separation\] strategy (\w+), sep (\S+), max_iterations "
+                        r"(\d+), (?:max_nl|nl_max)_iterations (\d+)")
+SMOOTHING = re.compile(r"^\[laplacian_smoothing\] max(?:_nl)?_iterations (\d+)")
+GAP = re.compile(r"^Current active distance: (\S+)(?:\s+\(kappa=([^)\s]+)\))?")
+PROBE = re.compile(r"^Probe: initial gap ([-+.0-9eE]+|inf)\b")
+ENDS = {"Desired separation achieved": "reached", "Reached maximum iterations": "max_iterations",
+        "No active distance found": "no contact", "Active distance is infinite": "no contact"}
 # The regular tet's and the equilateral triangle's edges from their first vertex, as columns,
 # edge length 1: AMIPS measures a cell's map from them (_amips).
 REGULAR = {4: np.array([[1.0, 0.5, 0.5], [0.0, np.sqrt(3) / 2, np.sqrt(3) / 6],
@@ -183,6 +208,18 @@ def _kind(rule, value=None):
     if not isinstance(kind, list):
         return kind
     return next((k for k in kind if value is not None and HAS_TYPE[k](value)), kind[0])
+
+
+def _widens(rule):
+    """The fields a string value of `rule` can gain by taking its object form: the object's
+    optional fields, for a rule typing both a string and an object whose one required field
+    the string is (a selection: "tag_0" is {"region": "tag_0"}, which can take a filter); []
+    for any other rule."""
+    kind = rule.get("type")
+    if not (isinstance(kind, list) and "string" in kind and "object" in kind) \
+            or len(rule.get("required", [])) != 1:
+        return []
+    return list(rule.get("optional", []))
 
 
 def _one_line(rules, pointer):
@@ -341,6 +378,138 @@ def _passes(steps):
     return out
 
 
+def _number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _polyfem(lines):
+    """The progress a PolyFEM operation's log tells (laplacian smoothing, minimum separation):
+    its solves -- a PolyFEM call each, from its "Using variational formulation" line -- each
+    {"newton": its Newton iterations so far as (iteration, gradient norm), "finished": why and
+    after how many iterations it stopped and its last gradient norm (its "Finished:" line;
+    None while it runs), "active", "dhat": the active distance and dhat PolyFEM measured last in
+    it, and what minimum separation printed after it: "gap" (its "Current active distance", or
+    the probe's initial gap), "kappa", "probe", "overshot" (discarded)}; "sep", "strategy",
+    "solve_cap" and "newton_cap": the operation's settings, from its first line; and "ended":
+    how the separation ended ("reached", "max_iterations", "already separated", "no contact";
+    None while it runs, and for smoothing)."""
+    out = {"solves": [], "sep": None, "strategy": None, "solve_cap": None, "newton_cap": None,
+           "ended": None}
+    for raw in lines:
+        line = SPDLOG.sub("", ANSI.sub("", raw)).strip()
+        if SOLVE.match(line):
+            out["solves"].append({"newton": [], "finished": None, "active": None, "dhat": None,
+                                  "gap": None, "kappa": None, "probe": False, "overshot": False})
+            continue
+        if m := SEPARATION.match(line):
+            out.update(strategy=m[1], sep=_number(m[2]), solve_cap=int(m[3]),
+                       newton_cap=int(m[4]))
+            continue
+        if m := SMOOTHING.match(line):
+            out["newton_cap"] = int(m[1])
+            continue
+        if "already separated" in line:
+            out["ended"] = "already separated"
+        for start, ended in ENDS.items():
+            if line.startswith(start):
+                out["ended"] = ended
+        if not out["solves"]:
+            continue
+        solve = out["solves"][-1]
+        if m := NEWTON.match(line):
+            solve["newton"].append((int(m[1]), _number(m[2])))
+        elif m := FINISHED.match(line):
+            solve["finished"] = (m[1].strip(), int(m[2]), _number(m[3]))
+        elif m := DISTANCE.match(line):
+            solve["active"] = _number(m[1])
+            solve["dhat"] = _number(m[2]) if m[2] is not None else solve["dhat"]
+        elif m := GAP.match(line):
+            solve["gap"], solve["kappa"] = _number(m[1]), _number(m[2])
+        elif m := PROBE.match(line):
+            solve["probe"], solve["gap"] = True, _number(m[1])
+        elif line.startswith("Overshot target separation"):
+            solve["overshot"] = True
+    return out
+
+
+def _progress_title(component, progress, running):
+    """The progress tab's first line: the operation, its settings and how it ended."""
+    if component == "minimum_separation":
+        text = "minimum separation"
+        if progress["strategy"]:
+            text += f", strategy {progress['strategy']}"
+        if progress["sep"] is not None:
+            text += f", target sep {progress['sep']:.4e}"
+    else:
+        text = "laplacian smoothing"
+    if progress["newton_cap"]:
+        text += f", at most {progress['newton_cap']} Newton iterations a solve"
+    end = {"reached": "reached the target sep",
+           "max_iterations": "stopped at max_iterations, short of the target sep",
+           "already separated": "already separated", "no contact": "stopped: no contact"}
+    if running:
+        return text + ": running"
+    return text + (f": {end[progress['ended']]}" if progress["ended"] in end else "")
+
+
+def _solve_columns(component, progress):
+    """The progress table's columns: the separation's step parameter -- kappa under the stiffness
+    strategy, else dhat -- and its gap only for a separation."""
+    if component != "minimum_separation":
+        return ["solve", "Newton iterations", "gradient", "stopped"]
+    step = "kappa" if progress["strategy"] == "stiffness" else "dhat"
+    return ["solve", step, "Newton iterations", "gradient", "stopped", "gap"]
+
+
+def _solve_row(index, solve, columns, running):
+    """A solve's row of the progress table (_polyfem()), under `columns` (_solve_columns()):
+    "solving" for the one running, "unfinished" for one a log ends in without its end."""
+    finished, newton = solve["finished"], solve["newton"]
+    gradient = finished[2] if finished and finished[2] is not None else (
+        newton[-1][1] if newton else None)
+    cells = {"solve": f"{index}" + (" (probe)" if solve["probe"] else ""),
+             "Newton iterations": (str(finished[1]) if finished
+                                   else f"{len(newton)} so far" if newton else ""),
+             "gradient": "" if gradient is None else f"{gradient:.3g}",
+             "stopped": finished[0] if finished else ("solving" if running else "unfinished")}
+    for step in ("kappa", "dhat"):
+        cells[step] = "" if solve[step] is None else f"{solve[step]:.4g}"
+    if solve["gap"] is not None:
+        cells["gap"] = f"{solve['gap']:.4e}" + (", overshot: discarded" if solve["overshot"]
+                                                  else "")
+    elif not finished and running and solve["active"] is not None:
+        cells["gap"] = f"{solve['active']:.4e} (solving)"
+    else:
+        cells["gap"] = ""
+    return [cells[c] for c in columns]
+
+
+def _counter_text(component, progress):
+    """Where a running smoothing or separation is, for the top of the view: "solve 2, Newton
+    37/1000, gap 1.968e-03 / 2.000e-03" (a separation), "Newton 37/1000, gradient 1.2e-04" (a
+    smoothing); None before its first solve."""
+    if not progress["solves"]:
+        return None
+    solve = progress["solves"][-1]
+    done = solve["finished"][1] if solve["finished"] else len(solve["newton"])
+    newton = f"Newton {done}" + (f"/{progress['newton_cap']}" if progress["newton_cap"] else "")
+    if component == "minimum_separation":
+        parts = [f"solve {len(progress['solves'])}" + (" (probe)" if solve["probe"] else ""),
+                 newton]
+        gap = solve["gap"] if solve["gap"] is not None else solve["active"]
+        if gap is not None:
+            parts.append(f"gap {gap:.3e}" + (f" / {progress['sep']:.3e}"
+                                             if progress["sep"] is not None else ""))
+        return ", ".join(parts)
+    finished = solve["finished"]
+    gradient = finished[2] if finished and finished[2] is not None else (
+        solve["newton"][-1][1] if solve["newton"] else None)
+    return newton + (f", gradient {gradient:.3g}" if gradient is not None else "")
+
+
 def _amips(V, cells):
     """Each cell's AMIPS, the engine's quality -- the energy its log reports and stop_energy
     bounds: tr(J^T J) / det(J)^(2/3) of a tet (3 at the regular one; the cube root of
@@ -450,7 +619,7 @@ def _mesh_labels(mesh):
 def _expression_problem(expr, labels):
     """Why the tag expression `expr` selects nothing of `labels`: a syntax error, or a name they
     do not have; None when it parses on them. Cached: the parser logs each problem it meets, and
-    the panel asks every frame."""
+    the panel asks every frame -- for a text no longer typed in (Gui._label)."""
     try:
         unknown = wm.Expression(expr, list(labels)).has_unknown_names()
     except RuntimeError as e:
@@ -475,6 +644,7 @@ class Gui:
         self.viewed = {}  # stage -> the key of the result the viewer shows
         # simulation stage -> the mesh at rest of its run whose frames so far the viewer shows
         self.live = {}
+        self.last_step = {}  # simulation stage -> the last step its run solves (_last_step)
         self.queue = queue.Queue()
         self.thread = None
         self.message = ""
@@ -493,7 +663,7 @@ class Gui:
         self.cleared = {}  # log path -> the size it had at "clear": shown from there on
         self.autoscroll = True
         self.scrolled = None  # the read the log window last scrolled to the end of
-        self.log_tab = "text"  # what the log window shows: "text", "plot" or "stats"
+        self.log_tab = "text"  # what the log window shows: "text", "progress", "plot" or "stats"
         # _operations() of the shown log as last read: (path, size), and its "energy" (_energy())
         self.counts = {"read": None}
         self.refit = False  # the plot fits its axes to the data again: the log grew
@@ -1062,7 +1232,8 @@ class Gui:
                 self.message = value
 
     def _live_frame(self, name, mesh, step, time, displacement):
-        """A frame of the simulation stage `name` while it runs. The first of its run shows the
+        """A frame of the simulation or separation stage `name` while it runs (a separation's:
+        each solve's result). The first of its run shows the
         stage alone, at rest, in place of what the viewer showed for it; each frame then goes on
         its slider (viewer.add_frame). The result replaces this view when the stage is done;
         stopped or failed, the frames so far stay."""
@@ -1074,25 +1245,129 @@ class Gui:
             self.viewer.set_stage(name, {"mesh": mesh}, {}, self._input(name),
                                   folder=self._folder(name))
             self.live[name] = mesh
+            self.last_step[name] = self._last_step(name)
             self.viewed.pop(name, None)  # so that the result replaces this view
         self.viewer.add_frame(name, step, time, displacement)
+
+    def _last_step(self, name):
+        """The last step the simulation stage `name` solves (polyfem_sim.time_steps of its
+        options); None when not known, as for a separation's solves."""
+        try:
+            if self.stage(name)["component"] not in SIMULATIONS:
+                return None
+            from .polyfem_ops.polyfem_sim import time_steps
+            return time_steps(self.pipeline._resolved(self.stage(name)))
+        except (ImportError, ValueError, StopIteration):
+            return None
+
+    def _frame_counter(self, left, right):
+        """While a simulation runs: the frame of it the view draws and its last step,
+        "frame 57/400", at the top of the view between the two columns. Not for a separation's
+        frames: its solve counter is there (_solve_counter)."""
+        psim = self.psim
+        # Text alone: no title bar, sized to it, and clicks go through to the view.
+        flags = (psim.ImGuiWindowFlags_NoDecoration | psim.ImGuiWindowFlags_AlwaysAutoResize
+                 | psim.ImGuiWindowFlags_NoInputs | psim.ImGuiWindowFlags_NoMove
+                 | psim.ImGuiWindowFlags_NoSavedSettings | psim.ImGuiWindowFlags_NoNav
+                 | psim.ImGuiWindowFlags_NoFocusOnAppearing)
+        for name in self.live:
+            if next((s["component"] for s in self.pipeline.stages if s["name"] == name),
+                    None) not in SIMULATIONS:
+                continue
+            stage = next((s for s in self.viewer.stages if s["name"] == name), None)
+            frames = stage["frames"] if stage else None
+            if not frames:
+                continue
+            last = self.last_step.get(name)
+            psim.SetNextWindowPos(((left + right) / 2, MARGIN), psim.ImGuiCond_Always, (0.5, 0.0))
+            psim.Begin(f"##frame{name}", True, flags)
+            psim.TextUnformatted(f"frame {frames['steps'][frames['frame']]}"
+                                 + (f"/{last}" if last is not None else ""))
+            psim.End()
 
     def _log_path(self):
         running = self.pipeline.running
         return running[1] if running else self.logs.get(self.log_stage)
 
     def _counts(self):
-        """_operations() and _energy() of the shown log, all of it, read again when it grows."""
+        """_operations(), _energy() and _polyfem() of the shown log, all of it, read again when
+        it grows."""
         path = self._log_path()
         if not path or not os.path.exists(path):
             return None
         read = (path, os.path.getsize(path))
         if read != self.counts["read"]:
-            with open(path, errors="replace") as f:
+            with open(path, encoding="utf-8", errors="replace") as f:
                 lines = f.read().splitlines()
-            self.counts = {"read": read, **_operations(lines), "energy": _energy(lines)}
+            self.counts = {"read": read, **_operations(lines), "energy": _energy(lines),
+                           "polyfem": _polyfem(lines)}
             self.refit = True
         return self.counts
+
+    def _shown_component(self):
+        """The component of the stage whose log the window shows: the running one's, else the
+        chosen one's; None for none."""
+        running = self.pipeline.running
+        name = running[0] if running else self.log_stage
+        stage = next((s for s in self.pipeline.stages if s["name"] == name), None)
+        return stage["component"] if stage else None
+
+    def _shown_progress(self):
+        """(component, _polyfem() of the shown log) when it is a smoothing's or a separation's
+        and has a solve; else (component, None)."""
+        component = self._shown_component()
+        counts = self._counts() if component in POLYFEM_OPS else None
+        progress = counts["polyfem"] if counts else None
+        return component, progress if progress and progress["solves"] else None
+
+    def _solve_counter(self, left, right):
+        """While a smoothing or a separation runs: where it is (_counter_text()), "solve 2,
+        Newton 37/1000, gap 1.968e-03 / 2.000e-03", at the top of the view between the two
+        columns, as a simulation counts its frames."""
+        if not self.pipeline.running:
+            return
+        component, progress = self._shown_progress()
+        text = _counter_text(component, progress) if progress else None
+        if not text:
+            return
+        psim = self.psim
+        flags = (psim.ImGuiWindowFlags_NoDecoration | psim.ImGuiWindowFlags_AlwaysAutoResize
+                 | psim.ImGuiWindowFlags_NoInputs | psim.ImGuiWindowFlags_NoMove
+                 | psim.ImGuiWindowFlags_NoSavedSettings | psim.ImGuiWindowFlags_NoNav
+                 | psim.ImGuiWindowFlags_NoFocusOnAppearing)
+        psim.SetNextWindowPos(((left + right) / 2, MARGIN), psim.ImGuiCond_Always, (0.5, 0.0))
+        psim.Begin("##solves", True, flags)
+        psim.TextUnformatted(text)
+        psim.End()
+
+    def _progress(self):
+        """The shown log's solves, a smoothing's or a separation's (_polyfem()), a row each:
+        Newton iterations, the last gradient norm, why it stopped, and for a separation its kappa
+        or dhat and the gap after it; above them the operation, its settings and its end."""
+        psim = self.psim
+        component, progress = self._shown_progress()
+        if not progress:
+            psim.TextUnformatted("no smoothing or separation solve in this log")
+            return
+        running = bool(self.pipeline.running)
+        psim.TextUnformatted(_progress_title(component, progress, running))
+        columns = _solve_columns(component, progress)
+        if not psim.BeginTable("progress", len(columns), psim.ImGuiTableFlags_RowBg
+                               | psim.ImGuiTableFlags_BordersInnerV
+                               | psim.ImGuiTableFlags_ScrollY
+                               | psim.ImGuiTableFlags_SizingFixedFit):
+            return
+        psim.TableSetupScrollFreeze(0, 1)
+        for title in columns:
+            psim.TableSetupColumn(title)
+        psim.TableHeadersRow()
+        last = len(progress["solves"])
+        for i, solve in enumerate(progress["solves"], start=1):
+            psim.TableNextRow()
+            for text in _solve_row(i, solve, columns, running and i == last):
+                psim.TableNextColumn()
+                psim.TextUnformatted(text)
+        psim.EndTable()
 
     def _plot(self):
         """The shown log as plots, one under another: a simwild log's operations -- cells, cells
@@ -1107,8 +1382,11 @@ class Gui:
         counts = self._counts()
         ops = counts["ops"] if counts else []
         energy = counts["energy"] if counts else {"steps": []}
-        if not ops and not energy["steps"]:
-            psim.TextUnformatted("no simwild operations or offset energy steps in this log to plot")
+        _, progress = self._shown_progress()
+        newton = progress and any(s["newton"] for s in progress["solves"])
+        if not ops and not energy["steps"] and not newton:
+            psim.TextUnformatted("no simwild operations, offset energy steps or smoothing and "
+                                 "separation solves in this log to plot")
             return
         fit = implot.ImPlotAxisFlags_AutoFit if self.refit else 0
         self.refit = False
@@ -1136,7 +1414,28 @@ class Gui:
             for j, title in enumerate(("E" + bound, "AMIPS term", "band term" + bound)):
                 plots.append((title, x, np.array([s[j + 3] for s in steps], dtype=float), None,
                               lines))
-        shared = not (self.by_pass and ops and energy["steps"])
+        targets = {}  # title -> {name: y}, a horizontal line each
+        if newton:
+            # Each Newton iteration's gradient norm, one solve after another, a line where each
+            # starts; and a separation's gap after each solve, against its target sep.
+            gradients, starts = [], []
+            for solve in progress["solves"]:
+                starts.append(len(gradients))
+                gradients += [np.nan if g is None else g for _, g in solve["newton"]]
+            lines = {"solve": np.array(starts[1:], dtype=float) - 0.5} if len(starts) > 1 else {}
+            plots.append(("gradient norm per Newton iteration",
+                          np.arange(len(gradients), dtype=float),
+                          np.array(gradients, dtype=float), None, lines))
+            gaps = [(i, s["gap"]) for i, s in enumerate(progress["solves"], start=1)
+                    if s["gap"] is not None]
+            if gaps:
+                plots.append(("gap after each solve", np.array([i for i, _ in gaps], dtype=float),
+                              np.array([g for _, g in gaps], dtype=float), None, {}))
+                if progress["sep"] is not None:
+                    targets["gap after each solve"] = {"target sep": progress["sep"]}
+        # The plots share their x axis unless the energy steps follow passes or Newton
+        # iterations and solves are on it.
+        shared = not (self.by_pass and ops and energy["steps"]) and not newton
         if not implot.BeginSubplots("##operations", len(plots), 1, (-1, -1),
                                     implot.ImPlotSubplotFlags_LinkAllX if shared else 0):
             return
@@ -1157,6 +1456,9 @@ class Gui:
                         implot.PlotScatter(kind, x[at], ys[at])
             for name, xs in lines.items():
                 implot.PlotInfLines(name, xs)
+            for name, y in targets.get(title, {}).items():
+                implot.PlotInfLines(name, np.array([y], dtype=float),
+                                    implot.ImPlotInfLinesFlags_Horizontal)
             implot.EndPlot()
         implot.EndSubplots()
 
@@ -1242,7 +1544,8 @@ class Gui:
     # The window.
 
     def _tooltip(self, rule):
-        if rule.get("doc") and self.psim.IsItemHovered():
+        if rule.get("doc") and self.psim.IsItemHovered(
+                self.psim.ImGuiHoveredFlags_AllowWhenDisabled):  # also while a run goes on
             self.psim.SetTooltip(textwrap.fill(rule["doc"], 90))
 
     def _json(self, field, label, value):
@@ -1296,8 +1599,8 @@ class Gui:
     def _label(self, name, label, value, rule):
         """A label option: its text, beside it a dropdown of the labels the stage can name -- one
         chosen replaces an existing label, and joins an expression with |; in red, why the value
-        names one it cannot (label_problem). The text and the dropdown, an arrow, share one
-        item's width, as an item of a row (_row) has."""
+        names one it cannot (label_problem), once the text is no longer typed in. The text and the
+        dropdown, an arrow, share one item's width, as an item of a row (_row) has."""
         psim = self.psim
         labels, _ = self.labels(name)
         arrow = psim.GetFrameHeight()
@@ -1305,6 +1608,10 @@ class Gui:
             psim.PushItemWidth(max(psim.CalcItemWidth() - arrow - psim.GetStyle().ItemSpacing[0],
                                    arrow))
         changed, value = psim.InputText(label, value)
+        # Checked once the box is left, not while typed in: each keystroke makes a new text, which
+        # the parser reads once (_expression_problem's cache), logging every unknown prefix of a
+        # name ("Tag name teeth_mandibl does not exist!") and every half-typed operator.
+        typing = psim.IsItemActive()
         if labels:
             psim.PopItemWidth()
             psim.SameLine()
@@ -1314,7 +1621,7 @@ class Gui:
             if chosen:
                 join = rule["labels"] == "expression" and value.strip()
                 value, changed = f"{value} | {labels[k]}" if join else labels[k], True
-        problem = self.label_problem(name, rule, value)
+        problem = None if typing else self.label_problem(name, rule, value)
         if problem == "unknown label":
             psim.TextColored(RED, f"unknown label: the stage can name {', '.join(labels)}")
         elif problem:
@@ -1636,6 +1943,18 @@ class Gui:
             if psim.SmallButton(f"x##unset{_id(label)}"):
                 unset()
                 return False, value
+        # A string its rule also takes as an object (_widens): "+", a dropdown of that object's
+        # optional fields, as an object's own; one chosen makes the string the object's required
+        # field, beside the chosen one at its new value.
+        widen = _widens(rule) if kind == "string" and isinstance(value, str) else []
+        if widen:
+            psim.PushItemWidth(110)
+            chosen, k = psim.Combo(f"+##{_id(label)}/widen", -1, widen)
+            psim.PopItemWidth()
+            if chosen:
+                value = {rule["required"][0]: value,
+                         widen[k]: _new(rules, f"{pointer}/{widen[k]}")}
+                changed = True
         return changed, value
 
     def _options(self, stage):
@@ -1646,6 +1965,8 @@ class Gui:
         table = isinstance(stage["options"].get("input"), list) \
             and any(r.get("per_input") for r in rules.values())
         keys = self._per_input(name) if table else []
+        busy = self.running()  # the run reads the options as it goes
+        psim.BeginDisabled(busy)
         if table:
             self._inputs_table(stage, keys, rules, required)
         for key in list(stage["options"]):
@@ -1656,6 +1977,7 @@ class Gui:
                                    rules, unset)
             if c:
                 self.set_option(name, key, value)
+        psim.EndDisabled()
         unset = [k for k in required + optional if k not in stage["options"]]
         if not unset or not _viewer._node(psim, f"other options ({len(unset)})##other{name}"):
             return
@@ -1669,8 +1991,10 @@ class Gui:
                 continue
             for key in group_keys:
                 rule = rules.get(f"/{key}", {})
+                psim.BeginDisabled(busy)
                 if psim.SmallButton(f"+##add{name}/{key}"):
                     self.add_option(name, key)
+                psim.EndDisabled()
                 psim.SameLine()
                 psim.TextUnformatted(key)
                 self._tooltip(rule)
@@ -1977,12 +2301,15 @@ class Gui:
         psim.SetNextItemAllowOverlap()
         expanded = _viewer._node(psim, f"{i + 1}. {name}: {stage['component']} [{status}]"
                                        f"###stage{name}")
+        busy = self.running()  # one run at a time, and it reads the stages as it goes
         psim.SameLine()
+        psim.BeginDisabled(busy)
         if psim.SmallButton(f"run##run{name}"):
             self.start(name)
         if psim.IsItemHovered():
             psim.SetTooltip("Run this stage. The stages above it run only if they changed; the\n"
                             "others come from memory or the cache. The stages below wait.")
+        psim.EndDisabled()
         psim.SameLine()
         if psim.SmallButton(f"log##log{name}"):
             self.log_stage, self.unfold_log = name, True
@@ -1991,7 +2318,7 @@ class Gui:
         last = len(self.pipeline.stages) - 1
         for label, up, stuck in (("^", True, i <= 1), ("v", False, i in (0, last))):
             psim.SameLine()
-            psim.BeginDisabled(stuck)
+            psim.BeginDisabled(stuck or busy)
             if psim.SmallButton(f"{label}##{'up' if up else 'down'}{name}"):
                 self._try(self.move_stage, name, up)
             if psim.IsItemHovered(psim.ImGuiHoveredFlags_AllowWhenDisabled):
@@ -2000,7 +2327,9 @@ class Gui:
                                 " inputs and stays first.")
             psim.EndDisabled()
         psim.SameLine()
+        psim.BeginDisabled(busy)
         removed = psim.SmallButton(f"x##remove{name}") and self._try(self.remove, name)
+        psim.EndDisabled()
         if not expanded:
             return
         if not removed:
@@ -2020,7 +2349,9 @@ class Gui:
         own = stage.get(field, "")
         if field == "save" and own:
             own += ".msh"
+        psim.BeginDisabled(self.running())  # the run reads the stage's paths as it goes
         _, typed[name] = psim.InputTextWithHint(f"##{field}{name}", hint, typed.get(name, own))
+        psim.EndDisabled()
         done = typed.pop(name) if psim.IsItemDeactivatedAfterEdit() else None
         if not psim.IsItemActive():
             typed.pop(name, None)  # the stage's own value again
@@ -2199,10 +2530,12 @@ class Gui:
                                 "pipeline file, and add it as an input; place it with \"move\".")
             psim.SameLine()
         psim.NewLine()
+        psim.EndDisabled()
         psim.Separator()
         for i, stage in enumerate(list(self.pipeline.stages)):
-            self._stage(i, stage)
+            self._stage(i, stage)  # editing off while busy, browsing on
         psim.Separator()
+        psim.BeginDisabled(busy)
         self._add()
         psim.EndDisabled()
         pipeline_height = psim.GetWindowHeight()  # its title bar only, when folded
@@ -2217,6 +2550,8 @@ class Gui:
         psim.Begin("view", True, psim.ImGuiWindowFlags_HorizontalScrollbar)
         self.viewer.panel()
         psim.End()
+        self._frame_counter(left, right)
+        self._solve_counter(left, right)
 
         # The log spans the gap between the columns; its height is the one thing to drag.
         span = max(right - MARGIN - left, 200)
@@ -2236,9 +2571,14 @@ class Gui:
             if not shown:
                 psim.TextUnformatted("no log chosen: a stage's \"log\" button")
             for tab, tip in (("text", None),
+                             ("progress", "A smoothing's or a separation's solves, a row each:\n"
+                                          "Newton iterations, the last gradient norm, why it\n"
+                                          "stopped, and a separation's kappa or dhat and gap."),
                              ("plot", "simwild's cells, cells above target and max relative\n"
                                       "quality after each operation; the offset's energy E, its\n"
-                                      "AMIPS term and its band term."),
+                                      "AMIPS term and its band term; a smoothing's or a\n"
+                                      "separation's gradient norm per Newton iteration, and a\n"
+                                      "separation's gap after each solve against its target."),
                              ("stats", "Each stage's result: vertices, cells, min and max AMIPS,\n"
                                        "whole and per body, and the time its run took.")):
                 if tab != "text":
@@ -2260,6 +2600,8 @@ class Gui:
                                     "and a group's start where it differs from the pass before.")
             if self.log_tab == "plot":
                 self._plot()
+            elif self.log_tab == "progress":
+                self._progress()
             elif self.log_tab == "stats":
                 self._stats_table()
             else:

@@ -361,9 +361,11 @@ void TopoOffsetTetMesh::label_offset_boundary()
         // BOTH HELD AND FRONT: a region face the front lies along keeps its region class, and so
         // its tube; it is front by the labels (face_is_offset_surface_live()). As 2D's
         // label_offset_boundary() since 2026-11-17; until 2026-11-20 it took the offset class
-        // here and with it lost its hold, and the held objects' test could not see it.
-        // Under label_growth only (2026-11-20; the loop alone keeps main's rule until agreed).
-        if (m_offset_params.label_growth && face_is_region(fid)) {
+        // here and with it lost its hold, and the held objects' test could not see it. It stays
+        // held (surface_envelope_for_face()): a held face stays inside its envelopes while it is
+        // also front, as in 2D (Uday 2026-12-02). From 2026-11-20 until this change under
+        // label_growth only, and held by nothing while front.
+        if (face_is_region(fid)) {
             ++n_both;
         } else {
             m_face_attribute[fid].m_is_surface_fs = true;
@@ -1987,8 +1989,21 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         if (w == v1_id || w == v2_id) continue;
         refresh_offset_membership(w);
     }
-    m_vertex_extra[v2_id].m_is_on_region =
-        m_vertex_extra.at(v1_id).m_is_on_region || m_vertex_extra.at(v2_id).m_is_on_region;
+    // The region half is not an OR either: re-derived from the region faces, which the base has
+    // written back by now (vertex_has_region_face()), for v2 and for the link. The faces through
+    // the dead edge die with it, and a corner whose last region face was one of them is on no
+    // region boundary any more. MEASURED (aeropress `separate` from image-simulation, a surface
+    // offset both ways across held part interfaces, 6 threads, 2026-12-09): with the OR, the
+    // collapses of the remesh pass after growth left 9 front vertices flagged with no region face
+    // at turn 1; with this, 19 flags cleared by then (18 on the link, 1 on v2) and none left. The
+    // loop's clean-up used to skip every region vertex on the front (ELIGIBILITY), which hid
+    // them; once it could flip there, a flip took such a vertex's last front face, and
+    // compute_vertex_order() threw ("Vertex must have incindent surface faces") at turn 1.
+    m_vertex_extra[v2_id].m_is_on_region = vertex_has_region_face(v2_id);
+    for (const size_t w : m_collapse_edge_link.local()) {
+        if (w == v1_id || w == v2_id) continue;
+        m_vertex_extra[w].m_is_on_region = vertex_has_region_face(w);
+    }
 
     // m_face_extra: the merged faces around the edge (collapse_edge_before()), as the base writes
     // m_face_attribute just after this returns. A face it cannot find makes the base refuse.
@@ -2774,6 +2789,13 @@ void TopoOffsetTetMesh::audit_surface_containment(const std::string& when) const
 
 void TopoOffsetTetMesh::update_attributes()
 {
+    // The engine's hook for re-deriving the tracked faces, called at the start of
+    // local_operations(), after every pass that ran and after each coarsening round that accepted
+    // a collapse. Intentionally empty for now: the offsets force preserve_topology (Parameters),
+    // and under it nothing is re-derived, as simwild's update_attributes() returns at once. Kept
+    // so that a selective topology preservation, with preserve_topology no longer forced, can
+    // re-derive the tracked faces here, as simwild does without it. A front face that is no longer
+    // front is untracked by label_cleanup(), not here.
     TetOptimizerMesh::update_attributes();
     // DEBUG_held_topology: after every pass of the base (split, collapse, swap, smoothing), once
     // the baseline is taken.
@@ -3109,7 +3131,7 @@ void TopoOffsetTetMesh::log_stuck_refine_census(const double max_metric, const d
         bool at_floor = true;
         for (const size_t v : vs)
             at_floor &= m_vertex_attribute[v].m_sizing_scalar <=
-                        m_params.stuck_refine_min_scalar * (1. + 1e-9);
+                        m_params.stuck_refine_floor() * (1. + 1e-9);
         if (at_floor) ++n_at_floor;
 
         const Vector3d ctr = (p[0] + p[1] + p[2] + p[3]) / 4.;
@@ -3220,7 +3242,7 @@ void TopoOffsetTetMesh::log_stuck_refine_census(const double max_metric, const d
         n_max,
         pct(n_below_gate),
         n_at_floor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         pct(n_at_floor));
 
     const size_t split_created = m_deg_split_created.load();
@@ -4497,7 +4519,7 @@ size_t TopoOffsetTetMesh::refine_sizing_around_worst(const double max_metric)
     const auto refined = wmtk::utils::apply_sizing_refinement(
         region,
         m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
     gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 
@@ -4909,10 +4931,9 @@ void TopoOffsetTetMesh::refresh_face_after_relabel(const Tuple& f)
     }
     int& lf = m_face_extra[fid].label;
     if (lf != 1) lf = any_band(sides) ? 2 : 0;
-    // A front face a collapse merged with a region face is a region face too
-    // (SurfaceTagAttributes::merge()), so the last branch does not untrack it.
-    if ((m_offset_params.label_growth || m_t_ops) && face_is_region(fid)) {
-        // held: keeps its class whether or not it is front now
+    if (face_is_region(fid)) {
+        // held: keeps its class whether or not it is front now, as 2D (from 2026-11-20 until
+        // main's 61be724bd2 under label_growth or the loop only)
     } else if (face_is_offset_surface_live(f)) {
         m_face_attribute[fid].m_is_surface_fs = true;
         m_face_attribute[fid].m_surface_class = OFFSET_SURFACE_CLASS;
@@ -4959,6 +4980,29 @@ void TopoOffsetTetMesh::refresh_vertex_after_relabel(const size_t v)
     }
     refresh_offset_membership(v);
     m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
+}
+
+bool TopoOffsetTetMesh::vertex_has_region_face(const size_t vid) const
+{
+    // Reads vid's own tet list and the tets in it, nothing else, as for_each_live_offset_face_at()
+    // and for its reason: the collapse asks this of the dead edge's link, and Tuple::fid() reads
+    // the tet lists of a face's other corners, outside the collapse's lock. Read through fid(),
+    // aeropress `separate` (image-simulation, 32 threads, 2026-12-10) threw "One of the vertices
+    // has an empty tet vector" in the first collapse pass. A face's slot is its lower tet's
+    // tid * 4 + local index (Tuple::fid()); both its tets hold vid and vid's list is sorted, so the
+    // first tet in the list holding the face is the lower one.
+    std::vector<std::array<size_t, 3>> seen;
+    for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
+        for (int j = 0; j < 4; ++j) {
+            auto vs = get_face_vids(tuple_from_face(tid, j));
+            if (vs[0] != vid && vs[1] != vid && vs[2] != vid) continue;
+            std::sort(vs.begin(), vs.end());
+            if (std::find(seen.begin(), seen.end(), vs) != seen.end()) continue;
+            seen.push_back(vs);
+            if (face_is_region(tid * 4 + size_t(j))) return true;
+        }
+    }
+    return false;
 }
 
 bool TopoOffsetTetMesh::vertex_has_tracked_face(const size_t vid) const
@@ -5021,6 +5065,32 @@ void TopoOffsetTetMesh::check_offset_membership(const char* when) const
             when,
             flag_no_tracked,
             tracked_no_flag);
+    }
+    // m_is_on_region, exactly vertex_has_region_face(): vertex_is_on_surface() reads it, and
+    // compute_vertex_order() throws for a vertex vertex_is_on_surface() admits without a tracked
+    // face.
+    size_t region_no_face = 0, face_no_region = 0;
+    for (const Tuple& v : get_vertices()) {
+        const size_t vid = v.vid(*this);
+        const bool face = vertex_has_region_face(vid);
+        const bool flag = m_vertex_extra[vid].m_is_on_region;
+        if (flag && !face) ++region_no_face;
+        if (face && !flag) ++face_no_region;
+    }
+    logger().info(
+        "\t[sanity] m_is_on_region @ {}: flagged without a region face {}, a region face without "
+        "the flag {}",
+        when,
+        region_no_face,
+        face_no_region);
+    if (region_no_face != 0 || face_no_region != 0) {
+        log_and_throw_error(
+            "m_is_on_region is out of step @ {}: {} vertices carry it with no region face, {} "
+            "have a region face without it. An operation changed a region face without "
+            "re-deriving its corners' flag.",
+            when,
+            region_no_face,
+            face_no_region);
     }
     if (flagged_not_live != 0 || live_not_flagged != 0) {
         log_and_throw_error(
@@ -6104,7 +6174,7 @@ void TopoOffsetTetMesh::held_topology_check(const std::string& pass)
             const FeatureEdgeAttributes& attr = m_feature_edge_attribute[e.eid(*this)];
             if (!attr.has(FeatureEdgeAttributes::order2)) continue;
             const std::array<size_t, 2> p{{e.vid(*this), e.switch_vertex(*this).vid(*this)}};
-            if (!holds_order2_edge(get_num_surface_faces_for_edge(p))) ++n_stale;
+            if (!holds_order2_edge_at(p)) ++n_stale;
         }
     }
     if (!m_held_topology) {
@@ -7041,23 +7111,29 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     };
 
     // ELIGIBILITY: two labels only, so that the topology test sees everything t touches. Every
-    // cell sharing a vertex with t is band or non-band (no input-complex cell). And no corner of t
-    // is where a held surface -- a tag boundary or the box (vertex_is_on_region()) -- and the front
-    // already meet (m_is_on_offset). Only the construction makes such contact (the held objects'
-    // test below never lets the loop make it): where the input complex meets another region or the
-    // box. There its faces between band and non-band are both held and front, the construction
-    // gives them the offset surface's class, and the held objects' test cannot see the held surface
-    // they lie on -- until such a face has a class of its own (double_sphere's junction). Every
-    // other corner, on the input complex, a held curve or point, a held surface or the box, the
-    // held objects' test decides (2026-11-10). Until then every corner on the input complex, a
-    // tracked surface, the box or the mesh boundary was refused, because the topology test reads
-    // cells only and a flip it allows can still join the front to the wall at one vertex -- which
-    // the held objects' test reads.
+    // cell sharing a vertex with t is band or non-band (no input-complex cell). A corner where a
+    // held surface -- a tag boundary or the box (vertex_is_on_region()) -- and the front meet
+    // (m_is_on_offset), a crossing vertex, is the label-change test's to decide, in the loop as in
+    // growth: a face a flip makes both held and front keeps its region class (flip()) and stays
+    // held (surface_envelope_for_face()). From 2026-11-10 until this change the loop refused every
+    // cell with such a corner, while such a face took the offset surface's class, or kept its
+    // class but was held by nothing: so the loop never moved a crossing; only growth and the
+    // crossing step (smoothing along the held surface) did. MEASURED (t100033_out 0.5, two held
+    // spheres, EXPERIMENTAL_resolve_crossing, an option since removed, one thread): the front
+    // crossed a sphere 4 - 8 bars from where the level set does, the non-band cells between them
+    // inside the level set never relabelled (turn 9: 338 refused here, 9 flipped), the turn cap
+    // with the ring 1.45x the bar and 26 folds; with this clause dropped and such faces held,
+    // converged at turn 9, 0 folds, 692 s vs 3171 s (t126196_in 0.5, seven held spheres:
+    // converged at turn 10, 0 folds, vs the turn cap with 11). Either change alone fails: the
+    // clause dropped alone threw at turn 7 (surface_envelope_for_face()); such faces held alone,
+    // the turn cap with the ring 2.31x and 51 folds. Every other corner, on the input complex, a
+    // held curve or point, a held surface or the box, the held objects' test decided since
+    // 2026-11-10 (the label-change test since 2026-11-26). Until then every corner on the input
+    // complex, a tracked surface, the box or the mesh boundary was refused, because the topology
+    // test reads cells only and a flip it allows can still join the front to the wall at one
+    // vertex -- which the held objects' test reads.
     const auto eligible = [&](const size_t tid) {
         for (const size_t v : oriented_tet_vids(tid)) {
-            if (!growth_rule && vertex_is_on_region(v) && m_vertex_extra[v].m_is_on_offset) {
-                return false;
-            }
             // Label growth decides region contact by THE REGION TEST below, which sees regions
             // only, and contact with a held curve or point by the held objects' test (LABEL
             // GROWTH'S HELD OBJECTS); a cell with an anchor for a corner or a held curve's edge is
@@ -7121,7 +7197,14 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
         if (!opp) return true; // the box
         if (m_face_extra[f.fid(*this)].label == 1) return true; // the input complex
-        return m_tet_attribute[f.tid(*this)].tag == m_tet_attribute[opp->tid(*this)].tag;
+        // Between cells of one type: one label and one tag set. A band cell beside a non-band
+        // cell of its tag set is a boundary between types, the band's tags not being its regions
+        // (face_bounds_regions()). Until 2026-12-08 the tags alone were read: a flip giving the
+        // band the tag of the region across a held face made that face read as a sheet after it,
+        // and flip()'s check threw (gaussian's "separate", its band tagged ambient;
+        // label-growth-band-takes-the-tag-across-a-wall-3d).
+        const size_t s = f.tid(*this), o = opp->tid(*this);
+        return label_of(s) == label_of(o) && m_tet_attribute[s].tag == m_tet_attribute[o].tag;
     };
     const auto mark_face = [&](const std::array<size_t, 3>& fv) {
         return mark_face_t(std::get<0>(tuple_from_face(fv)));
@@ -7208,7 +7291,17 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // than that makes the level set out of reach (MEASURED, double_sphere with tag_1 held, 4
     // threads, exact_swept: a refused cell's held corner on tag_1's surface 0.001 inside, against
     // front_conv 0.005, threw at turn 5 before this; the held point, 0.05 inside against 0.03,
-    // throws).
+    // throws). A held corner the front already passes through (m_is_on_offset, a crossing vertex)
+    // is left out: the band touches that held object there already, and the crossing moves along
+    // it (the crossing step), so the level set beyond it is not out of reach for want of a new
+    // contact -- the check's own premise (unreachable-level-set-throws: a curve the band crosses
+    // as constructed is reachable by moving the crossing along it). Until this change the loop's
+    // clean-up skipped every cell at a crossing vertex of a region boundary (ELIGIBILITY), so none
+    // reached this count. MEASURED (2026-12-02, loop-moves-a-held-crossing-2d/-3d, B protected,
+    // growth off, delta 0.3): counted, 3D threw at turn 3 once that skip was dropped (1 cell, its
+    // crossing vertex 0.094 inside against front_conv 0.03), and 2D, whose clause never skipped
+    // them, already at turn 2; with the throw off, both converged, the front within 0.54 and
+    // 0.79 front_conv.
     const auto held_depth = [&](const size_t tid) {
         const std::array<size_t, 4> vs = oriented_tet_vids(tid);
         const int piece = place_piece(vs.data(), 4);
@@ -7216,7 +7309,7 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
         double depth = -std::numeric_limits<double>::infinity();
         size_t deepest = vs[0];
         for (const size_t v : vs) {
-            if (!be || !held_object_vertex(v)) continue;
+            if (!be || !held_object_vertex(v) || m_vertex_extra[v].m_is_on_offset) continue;
             const double dv = region_delta(piece) - be->distance(m_vertex_attribute[v].m_posf);
             if (dv > depth) {
                 depth = dv;
@@ -7243,10 +7336,10 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // LabelChangeBall.hpp) takes the other label together: all labels and tags are set first,
     // then the faces, edges and corners are re-derived, so a face between two cells of the group
     // is never front on the way. A held face of the group becoming front is BOTH HELD AND FRONT:
-    // a region boundary, which the types keep (a crossing's contact with it moves; under label
-    // growth it keeps its region class, and so its tube, and is front by the labels; counted,
-    // n_single_held). A held face the label-change test was given becoming front is a bug: rule
-    // M forbids it, so it throws.
+    // a region boundary, which the types keep (a crossing's contact with it moves; it keeps its
+    // region class, and so its tube, and is front by the labels; counted, n_single_held). A held
+    // face the label-change test was given becoming front is a bug: rule M forbids it, so it
+    // throws.
     size_t n_single_held = 0, n_released = 0;
     const auto flip = [&](const std::vector<std::pair<size_t, CellTag>>& group) {
         std::map<size_t, bool> front_before;

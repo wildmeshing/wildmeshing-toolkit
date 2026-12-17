@@ -7,7 +7,9 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
+#include <tuple>
 #include <wmtk/utils/Logger.hpp>
 
 namespace wmtk::components::prismatic_mesh {
@@ -20,6 +22,142 @@ T sorted(T value)
 {
     std::sort(value.begin(), value.end());
     return value;
+}
+
+void verify_junction_snapshot(const PrismaticMeshInput& input)
+{
+    if (!input.junction_protection) return;
+    std::set<Tet> live;
+    for (Eigen::Index i = 0; i < input.tetrahedra.rows(); ++i) {
+        Tet tet;
+        for (size_t j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
+        live.insert(sorted(tet));
+    }
+    for (const auto& tet : input.junction_protection->original_band_cells)
+        if (!live.count(tet))
+            throw std::runtime_error("Connection-point one-ring changed during collapse/unlock");
+    for (const auto& [v, position] : input.junction_protection->offset_positions)
+        if (!(input.vertices.row(v).transpose().array() == position.array()).all())
+            throw std::runtime_error("Protected connection offset vertex moved");
+}
+
+// A link may be retriangulated. Compare its components by Euler characteristic and
+// boundary topology, separately for each material and for the complete star. Valence-two
+// boundary subdivision vertices do not change this signature. Component contacts and
+// boundary branch valences retain existing nonmanifold material junctions as well.
+using LinkComponent = std::tuple<int64_t, size_t, std::vector<size_t>>;
+using LinkTopology = std::pair<std::vector<LinkComponent>, std::vector<size_t>>;
+
+LinkTopology link_topology(const std::vector<Tri>& triangles)
+{
+    std::map<Edge, std::vector<size_t>> users;
+    std::set<Tri> unique;
+    std::vector<size_t> parent(triangles.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&](size_t i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        const auto& f = triangles[i];
+        if (!unique.insert(sorted(f)).second)
+            throw std::runtime_error("Duplicate connection-point link triangle");
+        for (size_t j = 0; j < 3; ++j) users[sorted(Edge{f[j], f[(j + 1) % 3]})].push_back(i);
+    }
+    for (const auto& [edge, faces] : users) {
+        if (faces.size() > 2) throw std::runtime_error("Nonmanifold connection-point link edge");
+        for (size_t i = 1; i < faces.size(); ++i) parent[root(faces[i])] = root(faces[0]);
+    }
+    std::map<size_t, std::vector<size_t>> components;
+    for (size_t i = 0; i < triangles.size(); ++i) components[root(i)].push_back(i);
+    LinkTopology result;
+    std::map<size_t, size_t> vertex_components;
+    for (const auto& [component, faces] : components) {
+        std::set<size_t> vertices;
+        std::map<Edge, size_t> edges;
+        for (size_t i : faces) {
+            const auto& f = triangles[i];
+            vertices.insert(f.begin(), f.end());
+            for (size_t j = 0; j < 3; ++j) ++edges[sorted(Edge{f[j], f[(j + 1) % 3]})];
+        }
+        std::map<size_t, std::vector<size_t>> boundary;
+        for (const auto& [edge, count] : edges)
+            if (count == 1) {
+                boundary[edge[0]].push_back(edge[1]);
+                boundary[edge[1]].push_back(edge[0]);
+            }
+        std::set<size_t> visited;
+        size_t boundary_components = 0;
+        std::vector<size_t> branches;
+        for (const auto& [v, neighbors] : boundary) {
+            if (neighbors.size() != 2) branches.push_back(neighbors.size());
+            if (!visited.insert(v).second) continue;
+            ++boundary_components;
+            std::vector<size_t> pending{v};
+            while (!pending.empty()) {
+                const size_t next = pending.back();
+                pending.pop_back();
+                for (size_t adjacent : boundary.at(next))
+                    if (visited.insert(adjacent).second) pending.push_back(adjacent);
+            }
+        }
+        for (size_t v : vertices) ++vertex_components[v];
+        std::sort(branches.begin(), branches.end());
+        result.first.emplace_back(
+            int64_t(vertices.size()) - int64_t(edges.size()) + int64_t(faces.size()),
+            boundary_components,
+            std::move(branches));
+    }
+    for (const auto& [v, count] : vertex_components)
+        if (count > 1) result.second.push_back(count);
+    std::sort(result.first.begin(), result.first.end());
+    std::sort(result.second.begin(), result.second.end());
+    return result;
+}
+
+struct ReconstructionTopology
+{
+    std::map<size_t, std::map<int, std::vector<Tri>>> links;
+    std::vector<Tet> band_cells;
+    long double volume = 0;
+};
+
+ReconstructionTopology reconstruction_topology(
+    const PrismaticMeshInput& input,
+    const std::set<size_t>& centers)
+{
+    ReconstructionTopology result;
+    for (Eigen::Index i = 0; i < input.tetrahedra.rows(); ++i) {
+        Tet tet;
+        for (size_t j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
+        if (!tet_volume_above_threshold(input.vertices, tet, 0))
+            throw std::runtime_error("Nonpositive tet in connection-point reconstruction");
+        const Eigen::Matrix<long double, 3, 1> a =
+            input.vertices.row(tet[0]).transpose().cast<long double>();
+        const Eigen::Matrix<long double, 3, 1> b =
+            input.vertices.row(tet[1]).transpose().cast<long double>();
+        const Eigen::Matrix<long double, 3, 1> c =
+            input.vertices.row(tet[2]).transpose().cast<long double>();
+        const Eigen::Matrix<long double, 3, 1> d =
+            input.vertices.row(tet[3]).transpose().cast<long double>();
+        result.volume += (b - a).cross(c - a).dot(d - a) / 6;
+        const int material = input.input_cells.at(i) == 1       ? 1
+                             : input.offset_tet_tags.at(i) == 1 ? 2
+                                                                : 3;
+        bool incident = false;
+        for (size_t v : tet) {
+            if (!centers.count(v)) continue;
+            incident = true;
+            Tri link;
+            size_t j = 0;
+            for (size_t u : tet)
+                if (u != v) link[j++] = u;
+            result.links[v][0].push_back(link);
+            result.links[v][material].push_back(link);
+        }
+        if (incident && material == 2) result.band_cells.push_back(sorted(tet));
+    }
+    return result;
 }
 
 } // namespace
@@ -142,19 +280,93 @@ bool junction_collapse_allowed(const PrismaticMeshInput& input, size_t removed)
 void verify_junction_one_rings(PrismaticMeshInput& input)
 {
     if (!input.junction_protection) return;
-    std::set<Tet> live;
-    for (Eigen::Index i = 0; i < input.tetrahedra.rows(); ++i) {
-        Tet tet;
-        for (size_t j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
-        live.insert(sorted(tet));
-    }
-    for (const auto& tet : input.junction_protection->original_band_cells)
-        if (!live.count(tet))
-            throw std::runtime_error("Connection-point one-ring changed during collapse/unlock");
-    for (const auto& [v, position] : input.junction_protection->offset_positions)
-        if (!(input.vertices.row(v).transpose().array() == position.array()).all())
-            throw std::runtime_error("Protected connection offset vertex moved");
+    verify_junction_snapshot(input);
     input.junction_protection->collapse_connectivity_verified = true;
+}
+
+void update_junction_protection_after_reconstruction(
+    const PrismaticMeshInput& before,
+    PrismaticMeshInput& after)
+{
+    if (!before.junction_protection || before.junction_protection->centers.empty()) return;
+    // Never bless a collapse/unlock violation that happened before this reconstruction.
+    verify_junction_snapshot(before);
+    const auto& previous = *before.junction_protection;
+    if (before.source_edges != after.source_edges || before.source_faces != after.source_faces)
+        throw std::runtime_error("Source connections changed during junction reconstruction");
+    const auto same_vertex = [&](size_t v) {
+        return v < size_t(after.vertices.rows()) &&
+               before.source_vertex_ids.at(v) == after.source_vertex_ids.at(v) &&
+               before.vertex_tags.at(v) == after.vertex_tags.at(v) &&
+               before.corr_input_vertex.at(v) == after.corr_input_vertex.at(v) &&
+               (before.vertices.row(v).array() == after.vertices.row(v).array()).all();
+    };
+    for (size_t v : previous.centers)
+        if (!same_vertex(v))
+            throw std::runtime_error("Protected connection center changed during reconstruction");
+    for (size_t v : previous.offset_vertices)
+        if (!same_vertex(v))
+            throw std::runtime_error("Protected connection offset changed during reconstruction");
+    const auto old = reconstruction_topology(before, previous.centers);
+    auto current = reconstruction_topology(after, previous.centers);
+    if (std::abs(current.volume - old.volume) >
+        1e-9L * std::max(std::abs(old.volume), std::abs(current.volume))) {
+        logger().warn(
+            "Connection reconstruction volume: {} -> {} (difference {})",
+            double(old.volume),
+            double(current.volume),
+            double(current.volume - old.volume));
+        throw std::runtime_error("Domain volume changed during junction reconstruction");
+    }
+    if (old.links.size() != current.links.size())
+        throw std::runtime_error("Connection-point star removed during reconstruction");
+    for (const auto& [center, materials] : old.links) {
+        const auto found = current.links.find(center);
+        if (found == current.links.end() || found->second.size() != materials.size())
+            throw std::runtime_error(
+                "Connection-point material incidence changed during reconstruction");
+        for (const auto& [material, triangles] : materials) {
+            const auto next = found->second.find(material);
+            if (next == found->second.end() ||
+                link_topology(triangles) != link_topology(next->second))
+                throw std::runtime_error(
+                    "Connection-point material-link topology changed during reconstruction");
+        }
+    }
+    auto updated = std::make_shared<JunctionProtection>(previous);
+    updated->original_band_cells = std::move(current.band_cells);
+    updated->offset_vertices.clear();
+    updated->offset_positions.clear();
+    for (size_t v : updated->centers)
+        if (after.vertex_tags[v] == 2) {
+            updated->offset_vertices.insert(v);
+            updated->offset_positions.emplace(v, after.vertices.row(v));
+        }
+    for (const auto& tet : updated->original_band_cells)
+        for (size_t v : tet)
+            if (after.vertex_tags[v] == 2) {
+                updated->offset_vertices.insert(v);
+                updated->offset_positions.try_emplace(v, after.vertices.row(v));
+            }
+    ++updated->reconstruction_updates;
+    updated->collapse_connectivity_verified = true;
+    auto frozen = after.rod_state ? after.rod_state->frozen_offset : std::set<size_t>{};
+    for (size_t v : previous.offset_vertices) frozen.erase(v);
+    if (after.rod_state)
+        for (Eigen::Index i = 0; i < after.tetrahedra.rows(); ++i) {
+            if (after.offset_tet_tags.at(i) != 1) continue;
+            bool protected_input = false;
+            for (int j = 0; j < 4; ++j)
+                protected_input |= after.rod_state->protected_input.count(after.tetrahedra(i, j));
+            if (protected_input)
+                for (int j = 0; j < 4; ++j) {
+                    const size_t v = after.tetrahedra(i, j);
+                    if (after.vertex_tags[v] == 2) frozen.insert(v);
+                }
+        }
+    frozen.insert(updated->offset_vertices.begin(), updated->offset_vertices.end());
+    after.junction_protection = std::move(updated);
+    if (after.rod_state) after.rod_state->frozen_offset.swap(frozen);
 }
 
 void apply_junction_targets(PrismaticMeshInput& input)
@@ -203,6 +415,7 @@ nlohmann::json junction_protection_report(const PrismaticMeshInput& input)
         {"protected_center_source_vids", source_ids(state.centers)},
         {"no_collapse_offset_source_vids", source_ids(state.offset_vertices)},
         {"protected_one_ring_cells", state.original_band_cells.size()},
+        {"validated_reconstruction_updates", state.reconstruction_updates},
         {"offset_positions_fixed", positions_fixed},
         {"protected_geometry_snapshot_fixed", snapshot_fixed},
         {"collapse_connectivity_verified", state.collapse_connectivity_verified}};

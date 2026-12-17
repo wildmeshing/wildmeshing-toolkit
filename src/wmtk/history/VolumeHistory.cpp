@@ -13,10 +13,15 @@ namespace wmtk::history {
 
 namespace {
 
-// Layout (version 3; version 2, without low parts, is read too). Counts and ids are unsigned
-// LEB128 varints, a position three f64, a tag a zigzag varint, a surface vertex its id plus one
-// (0: none). A position may have a low part, three more f64: the position is then their
-// double-double sum (wmtk::dd), the exact position of a vertex not rounded yet to 106 bits.
+// Layout (version 4). Counts and ids are unsigned LEB128 varints, a position three f64, a tag a
+// zigzag varint, a surface vertex its id plus one (0: none). A vertex not rounded yet has its
+// exact position after its position: a low part, three more f64, the exact position being the
+// two's double-double sum (what 106 bits hold), or else three rationals, each a sign byte (0:
+// zero, 1: positive, 2: negative) and, unless zero, its numerator's and its denominator's
+// magnitudes as a count of bytes and the bytes, most significant first (round_exact_to_dd()
+// keeps rationals only where 106 bits would flatten or turn over a tet). Version 3 is version
+// 4 without rationals (low parts only, flag 8; a moved vertex tagged local id << 1 | low);
+// version 2 has neither. Both are read still.
 //
 //   "WMTKVOLH" u32 version
 //   surface_edit_offset
@@ -27,12 +32,13 @@ namespace {
 //       u8 op, first_edit, n_edits
 //       n_vertices, then per vertex: its id (zigzag, as the difference from the previous
 //           vertex's id; the first's from 0), u8 flags, and what the flags say follows --
-//           1: its position (else the last one written for the id), and with 8 its low part
-//              after it (version 3; none: zero),
+//           1: its position (else the last one written for the id),
 //           2: its surface vertex before (else the last one written for the id, none at first),
-//           4: its surface vertex after (else the one before)
-//       n_moved, then per moved vertex: local id << 1 | low (version 2: local id), position,
-//           its low part if `low`
+//           4: its surface vertex after (else the one before),
+//           8 (with 1): its exact position, as a low part after the position,
+//           16 (with 1, not with 8): its exact position, as rationals after the position
+//       n_moved, then per moved vertex: local id << 2 | how its exact position follows (0: none,
+//           its position a double; 1: a low part; 2: rationals), its position, then that
 //       n_tets, then per tet: 4 local ids, region
 //       n_op_vertices, their local ids
 //       u8 derived: 1 for a collapse whose tets after are its tets before, those with the removed
@@ -42,8 +48,8 @@ namespace {
 //       n_added, then per added tet: 4 local ids, region
 // A vertex's surface vertex after an edit is what the next edit takes as its last one.
 constexpr char kMagic[8] = {'W', 'M', 'T', 'K', 'V', 'O', 'L', 'H'};
-constexpr uint32_t kVersion = 3;
-/// The oldest version read: 2, without low parts.
+constexpr uint32_t kVersion = 4;
+/// The oldest version read.
 constexpr uint32_t kOldestVersion = 2;
 
 using detail::Reader;
@@ -72,10 +78,162 @@ std::array<size_t, 4> key_of(std::array<size_t, 4> t)
 struct Known
 {
     Eigen::Vector3d position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
-    Eigen::Vector3d lo = Eigen::Vector3d::Zero();
+    std::optional<ExactPoint> exact;
     uint64_t surface = kNoVertex;
     bool written = false;
 };
+
+void put_magnitude(Writer& w, mpz_srcptr z)
+{
+    std::vector<char> buf((mpz_sizeinbase(z, 2) + 7) / 8 + 1);
+    size_t n = 0;
+    mpz_export(buf.data(), &n, 1, 1, 1, 0, z);
+    w.varint(n);
+    w.bytes(buf.data(), n);
+}
+
+void put_exact(Writer& w, const ExactPoint& p)
+{
+    for (const Rational& q : p) {
+        const int s = mpq_sgn(q.value);
+        w.byte(s == 0 ? 0 : (s > 0 ? 1 : 2));
+        if (s == 0) continue;
+        put_magnitude(w, mpq_numref(q.value));
+        put_magnitude(w, mpq_denref(q.value));
+    }
+}
+
+ExactPoint get_exact(Reader& r)
+{
+    ExactPoint p;
+    for (Rational& q : p) {
+        const uint8_t s = r.byte();
+        if (s > 2) r.corrupt();
+        if (s == 0) {
+            q = Rational(0.);
+            continue;
+        }
+        // both magnitudes read before any is made, so a damaged file leaks nothing
+        std::array<std::vector<char>, 2> buf;
+        for (auto& b : buf) {
+            b.resize(r.count());
+            r.bytes(b.data(), b.size());
+            // no leading zero byte: a magnitude is written in as few bytes as it takes
+            if (b.empty() || b[0] == 0) r.corrupt();
+        }
+        mpz_t num, den;
+        mpz_init(num);
+        mpz_init(den);
+        mpz_import(num, buf[0].size(), 1, 1, 1, 0, buf[0].data());
+        mpz_import(den, buf[1].size(), 1, 1, 1, 0, buf[1].data());
+        if (s == 2) mpz_neg(num, num);
+        mpq_set_num(q.value, num);
+        mpq_set_den(q.value, den);
+        mpq_canonicalize(q.value);
+        mpz_clear(num);
+        mpz_clear(den);
+    }
+    return p;
+}
+
+/// x's low part with respect to its double p, if x is exactly p plus a double in each coordinate.
+std::optional<Eigen::Vector3d> low_part(const ExactPoint& x, const Eigen::Vector3d& p)
+{
+    Eigen::Vector3d lo;
+    for (int k = 0; k < 3; ++k) {
+        const Rational r = x[k] - Rational(p[k]);
+        lo[k] = r.to_double();
+        if (!std::isfinite(lo[k]) || !(Rational(lo[k]) == r)) return std::nullopt;
+    }
+    return lo;
+}
+
+ExactPoint with_low(const Eigen::Vector3d& p, const Eigen::Vector3d& lo)
+{
+    return {
+        {Rational(p[0]) + Rational(lo[0]),
+         Rational(p[1]) + Rational(lo[1]),
+         Rational(p[2]) + Rational(lo[2])}};
+}
+
+/// The exact position x of a vertex at the double p, written as flag 8 (a low part) or 16
+/// (rationals): 0 for none.
+uint8_t put_exact_after(
+    Writer& w,
+    const std::optional<ExactPoint>& x,
+    const Eigen::Vector3d& p,
+    const bool write)
+{
+    if (!x) return 0;
+    if (const auto lo = low_part(*x, p)) {
+        if (write) w.position(*lo);
+        return 8;
+    }
+    if (write) put_exact(w, *x);
+    return 16;
+}
+
+/// x's low part with respect to its double p, rounded to a double: x is p plus it to 106 bits.
+Eigen::Vector3d rounded_low(const ExactPoint& x, const Eigen::Vector3d& p)
+{
+    Eigen::Vector3d lo;
+    for (int k = 0; k < 3; ++k) lo[k] = (x[k] - Rational(p[k])).to_double();
+    return lo;
+}
+
+/// Local vertex v's exact position before the edit: its rationals, else its double-double sum
+/// where it has a low part (an edit put together with low parts only), else none.
+std::optional<ExactPoint> exact_before(const VolumeEdit& e, const uint32_t v)
+{
+    if (const auto it = e.exact.find(v); it != e.exact.end()) return it->second;
+    const Eigen::Vector3d lo = e.low(v);
+    if (!lo.isZero(0)) return with_low(e.positions[v], lo);
+    return std::nullopt;
+}
+
+/// The same for where the edit's m-th move takes its vertex.
+std::optional<ExactPoint> exact_moved(const VolumeEdit& e, const size_t m)
+{
+    const auto& [v, x] = e.moved[m];
+    if (const auto it = e.moved_exact.find(v); it != e.moved_exact.end()) return it->second;
+    if (m < e.moved_lo.size() && !e.moved_lo[m].isZero(0)) return with_low(x, e.moved_lo[m]);
+    return std::nullopt;
+}
+
+/// Sets e's low parts (positions_lo, moved_lo) from its exact positions: each exact position
+/// rounded to 106 bits, as the double-double code of the maps takes it. Empty when all zero.
+void fill_low(VolumeEdit& e)
+{
+    const auto all_zero = [](const std::vector<Eigen::Vector3d>& v) {
+        return std::all_of(v.begin(), v.end(), [](const auto& x) { return x.isZero(0); });
+    };
+    e.positions_lo.assign(e.positions.size(), Eigen::Vector3d::Zero());
+    for (const auto& [v, x] : e.exact) e.positions_lo[v] = rounded_low(x, e.positions[v]);
+    if (all_zero(e.positions_lo)) e.positions_lo.clear();
+    e.moved_lo.assign(e.moved.size(), Eigen::Vector3d::Zero());
+    for (size_t m = 0; m < e.moved.size(); ++m) {
+        const auto it = e.moved_exact.find(e.moved[m].first);
+        if (it != e.moved_exact.end()) e.moved_lo[m] = rounded_low(it->second, e.moved[m].second);
+    }
+    if (all_zero(e.moved_lo)) e.moved_lo.clear();
+}
+
+bool same_exact(const std::optional<ExactPoint>& a, const std::optional<ExactPoint>& b)
+{
+    if (a.has_value() != b.has_value()) return false;
+    if (!a) return true;
+    for (int k = 0; k < 3; ++k) {
+        if (!((*a)[k] == (*b)[k])) return false;
+    }
+    return true;
+}
+
+std::optional<ExactPoint> exact_of(const std::map<uint32_t, ExactPoint>& m, const uint32_t v)
+{
+    const auto it = m.find(v);
+    if (it == m.end()) return std::nullopt;
+    return it->second;
+}
 
 /// A collapse's tets removed and added, from its tets before alone: those holding the removed
 /// vertex go; of them, the ones without the kept vertex come back with it in the removed one's
@@ -136,6 +294,9 @@ const char* malformed(const VolumeEdit& e, const size_t n_regions)
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return "repeats a vertex";
     }
+    for (const auto& x : e.positions) {
+        if (!x.allFinite()) return "has a position that is not a number";
+    }
     if (!e.positions_lo.empty() && e.positions_lo.size() != nv) {
         return "has low parts for a different number of positions";
     }
@@ -145,12 +306,21 @@ const char* malformed(const VolumeEdit& e, const size_t n_regions)
     for (const auto& x : e.positions_lo) {
         if (!x.allFinite()) return "has a low part that is not a number";
     }
-    for (const auto& x : e.positions) {
-        if (!x.allFinite()) return "has a position that is not a number";
+    for (const auto& x : e.moved_lo) {
+        if (!x.allFinite()) return "has a low part that is not a number";
     }
     for (const auto& [v, x] : e.moved) {
         if (v >= nv) return "moves a vertex it does not have";
         if (!x.allFinite()) return "moves a vertex to a position that is not a number";
+    }
+    for (const auto& [v, x] : e.exact) {
+        if (v >= nv) return "has an exact position of a vertex it does not have";
+    }
+    for (const auto& [v, x] : e.moved_exact) {
+        const bool moves = std::any_of(e.moved.begin(), e.moved.end(), [target = v](const auto& m) {
+            return m.first == target;
+        });
+        if (!moves) return "has an exact position for a vertex it does not move";
     }
     const auto bad_tet = [nv](const std::array<uint32_t, 4>& t) {
         for (int a = 0; a < 4; ++a) {
@@ -195,9 +365,13 @@ const char* malformed(const VolumeEdit& e, const size_t n_regions)
         if (e.op_vertices.size() != 1) return "is a move not of one vertex";
         if (!e.removed.empty() || !e.added.empty()) return "is a move that changes tets";
         break;
-    default:
+    case VolumeOp::swap_32:
+    case VolumeOp::swap_44:
+    case VolumeOp::swap_56:
+    case VolumeOp::swap_23:
         if (e.removed.empty() || e.added.empty()) return "is a swap that removes or adds no tet";
         break;
+    default: break;
     }
     return nullptr;
 }
@@ -220,37 +394,35 @@ void encode(
         const uint64_t id = ids[v];
         if (id >= known.size()) known.resize(id + 1);
         Known& k = known[id];
-        const Eigen::Vector3d lo = e.low(v);
-        const bool low = !lo.isZero(0);
+        const std::optional<ExactPoint> ex = exact_before(e, uint32_t(v));
         uint8_t flags = 0;
-        if (!k.written || k.position != e.positions[v] || k.lo != lo) flags |= 1;
-        if ((flags & 1) && low) flags |= 8;
+        if (!k.written || k.position != e.positions[v] || !same_exact(k.exact, ex)) flags |= 1;
+        if (flags & 1) flags |= put_exact_after(w, ex, e.positions[v], false);
         if (e.surface_before[v] != k.surface) flags |= 2;
         if (e.surface_after[v] != e.surface_before[v]) flags |= 4;
         w.varint(zigzag(int64_t(id) - int64_t(previous)));
         previous = id;
         w.byte(flags);
         if (flags & 1) w.position(e.positions[v]);
-        if (flags & 8) w.position(lo);
+        if (flags & 24) put_exact_after(w, ex, e.positions[v], true);
         if (flags & 2) w.varint(plus_one(e.surface_before[v]));
         if (flags & 4) w.varint(plus_one(e.surface_after[v]));
         k.written = true;
         k.position = e.positions[v];
-        k.lo = lo;
+        k.exact = ex;
         k.surface = e.surface_after[v];
     }
     // a moved vertex is last where it moved to
     w.varint(e.moved.size());
     for (size_t m = 0; m < e.moved.size(); ++m) {
         const auto& [v, x] = e.moved[m];
-        const Eigen::Vector3d lo =
-            m < e.moved_lo.size() ? e.moved_lo[m] : Eigen::Vector3d(Eigen::Vector3d::Zero());
-        const bool low = !lo.isZero(0);
-        w.varint(uint64_t(v) << 1 | uint64_t(low));
+        const std::optional<ExactPoint> ex = exact_moved(e, m);
+        const uint8_t how = put_exact_after(w, ex, x, false);
+        w.varint(uint64_t(v) << 2 | uint64_t(how == 8 ? 1 : how == 16 ? 2 : 0));
         w.position(x);
-        if (low) w.position(lo);
+        put_exact_after(w, ex, x, true);
         known[ids[v]].position = x;
-        known[ids[v]].lo = lo;
+        known[ids[v]].exact = ex;
     }
     w.varint(e.tets.size());
     for (size_t k = 0; k < e.tets.size(); ++k) {
@@ -273,8 +445,6 @@ void encode(
 VolumeEdit
 decode(Reader& r, std::vector<Known>& known, const size_t n_regions, const uint32_t version)
 {
-    const bool lows = version >= 3;
-    bool any_low = false;
     VolumeEdit e;
     const uint8_t op = r.byte();
     if (op > uint8_t(VolumeOp::smooth)) r.corrupt();
@@ -292,18 +462,26 @@ decode(Reader& r, std::vector<Known>& known, const size_t n_regions, const uint3
         if (id >= known.size()) known.resize(id + 1);
         Known& k = known[id];
         const uint8_t flags = r.byte();
-        if ((flags & 8) && (!lows || !(flags & 1))) r.corrupt();
+        const uint8_t most = version >= 4 ? 31 : version >= 3 ? 15 : 7;
+        if (flags > most || ((flags & 24) && !(flags & 1)) || (flags & 24) == 24) r.corrupt();
         if (flags & 1) {
             k.position = r.position();
-            k.lo = (flags & 8) ? r.position() : Eigen::Vector3d(Eigen::Vector3d::Zero());
+            if (!k.position.allFinite()) r.corrupt();
+            k.exact.reset();
         }
+        if (flags & 8) {
+            // a low part: the exact position is the double-double sum (none if it is zero)
+            const Eigen::Vector3d lo = r.position();
+            if (!lo.allFinite()) r.corrupt();
+            if (!lo.isZero(0)) k.exact = with_low(k.position, lo);
+        }
+        if (flags & 16) k.exact = get_exact(r);
         if (!(flags & 1) && !k.written) r.corrupt();
+        if (k.exact) e.exact[uint32_t(e.positions.size())] = *k.exact;
         const uint64_t before = (flags & 2) ? minus_one(r.varint()) : k.surface;
         const uint64_t after = (flags & 4) ? minus_one(r.varint()) : before;
         e.vertices.push_back(id);
         e.positions.push_back(k.position);
-        e.positions_lo.push_back(k.lo);
-        any_low = any_low || !k.lo.isZero(0);
         e.surface_before.push_back(before);
         e.surface_after.push_back(after);
         k.written = true;
@@ -319,26 +497,28 @@ decode(Reader& r, std::vector<Known>& known, const size_t n_regions, const uint3
         if (g >= n_regions) r.corrupt();
         return uint32_t(g);
     };
-    if (!any_low) e.positions_lo.clear();
     e.moved.resize(r.count(25));
-    std::vector<Eigen::Vector3d> moved_lo(e.moved.size(), Eigen::Vector3d::Zero());
-    bool moved_low = false;
-    for (size_t m = 0; m < e.moved.size(); ++m) {
-        auto& [v, x] = e.moved[m];
+    for (auto& [v, x] : e.moved) {
+        // version 4: local id << 2 | how (0 none, 1 low part, 2 rationals); 3: << 1 | low part
         const uint64_t tagged = r.varint();
-        const bool low = lows && (tagged & 1);
-        const uint64_t lv = lows ? tagged >> 1 : tagged;
-        if (lv >= nv) r.corrupt();
-        v = uint32_t(lv);
+        const int shift = version >= 4 ? 2 : version >= 3 ? 1 : 0;
+        const uint64_t how = tagged & ((uint64_t(1) << shift) - 1);
+        if (how > 2 || (tagged >> shift) >= nv) r.corrupt();
+        v = uint32_t(tagged >> shift);
         x = r.position();
-        if (low) {
-            moved_lo[m] = r.position();
-            moved_low = true;
+        if (!x.allFinite()) r.corrupt();
+        std::optional<ExactPoint> ex;
+        if (how == 1) {
+            const Eigen::Vector3d lo = r.position();
+            if (!lo.allFinite()) r.corrupt();
+            if (!lo.isZero(0)) ex = with_low(x, lo);
+        } else if (how == 2) {
+            ex = get_exact(r);
         }
+        if (ex) e.moved_exact[v] = *ex;
         known[e.vertices[v]].position = x;
-        known[e.vertices[v]].lo = moved_lo[m];
+        known[e.vertices[v]].exact = ex;
     }
-    if (moved_low) e.moved_lo = std::move(moved_lo);
     e.tets.resize(r.count(5));
     e.regions.resize(e.tets.size());
     for (size_t k = 0; k < e.tets.size(); ++k) {
@@ -411,6 +591,7 @@ std::vector<VolumeEdit> decode_all(
     edits.reserve(n);
     for (size_t k = 0; k < n; ++k) {
         edits.push_back(decode(r, known, n_regions, version));
+        fill_low(edits.back());
         if (const char* why = malformed(edits.back(), n_regions)) {
             log_and_throw_error("volume history: {} is corrupt: edit {} {}", name, k, why);
         }
@@ -437,7 +618,7 @@ VolumeHistory parse(const std::vector<uint8_t>& bytes, const std::string& name)
         log_and_throw_error("volume history: {} is not a volume history", name);
     }
     uint32_t version = 0;
-    std::memcpy(&version, bytes.data() + sizeof(kMagic), sizeof(version)); // little-endian hosts
+    std::memcpy(&version, bytes.data() + sizeof(kMagic), sizeof(version));
     Reader r(
         bytes.data() + sizeof(kMagic) + 4,
         bytes.data() + bytes.size(),
@@ -561,6 +742,32 @@ std::vector<Eigen::Vector3d> VolumeEdit::positions_after_lo() const
     return p;
 }
 
+std::vector<ExactPoint> VolumeEdit::exact_positions() const
+{
+    std::vector<ExactPoint> p(positions.size());
+    for (size_t v = 0; v < positions.size(); ++v) {
+        if (const auto it = exact.find(uint32_t(v)); it != exact.end()) {
+            p[v] = it->second;
+        } else {
+            for (int k = 0; k < 3; ++k) p[v][k] = Rational(positions[v][k]);
+        }
+    }
+    return p;
+}
+
+std::vector<ExactPoint> VolumeEdit::exact_positions_after() const
+{
+    std::vector<ExactPoint> p = exact_positions();
+    for (const auto& [v, x] : moved) {
+        if (const auto it = moved_exact.find(v); it != moved_exact.end()) {
+            p[v] = it->second;
+        } else {
+            for (int k = 0; k < 3; ++k) p[v][k] = Rational(x[k]);
+        }
+    }
+    return p;
+}
+
 std::vector<uint8_t> VolumeHistory::to_bytes() const
 {
     // The bytes number the vertices densely, in the order they first appear: the edits' own ids
@@ -643,41 +850,41 @@ void VolumeRecorder::commit(
     e.n_edits = surface_edits[1] - surface_edits[0];
     std::map<size_t, uint32_t> local;
     std::vector<size_t> mesh_vertex;
-    const auto low = [](const Capture& c, const size_t k) {
-        return k < c.positions_lo.size() ? c.positions_lo[k]
-                                         : Eigen::Vector3d(Eigen::Vector3d::Zero());
+    // A captured vertex's exact position: its rationals, else its double-double sum where the
+    // mesh gives a low part only.
+    const auto exact_at = [](const Capture& c, const size_t k) -> std::optional<ExactPoint> {
+        if (!c.exact.empty() && c.exact[k]) return c.exact[k];
+        if (k < c.positions_lo.size() && !c.positions_lo[k].isZero(0)) {
+            return with_low(c.positions[k], c.positions_lo[k]);
+        }
+        return std::nullopt;
     };
-    std::vector<Eigen::Vector3d> moved_lo;
     for (size_t k = 0; k < before.vertices.size(); ++k) {
         local.emplace(before.vertices[k], uint32_t(e.positions.size()));
         mesh_vertex.push_back(before.vertices[k]);
+        if (const auto ex = exact_at(before, k)) e.exact[uint32_t(e.positions.size())] = *ex;
         e.positions.push_back(before.positions[k]);
-        e.positions_lo.push_back(low(before, k));
         e.surface_before.push_back(before.surface[k]);
         e.surface_after.push_back(kNoVertex);
     }
     for (size_t k = 0; k < after.vertices.size(); ++k) {
         const auto [it, fresh] = local.emplace(after.vertices[k], uint32_t(e.positions.size()));
+        const std::optional<ExactPoint> ex = exact_at(after, k);
         if (fresh) { // a vertex only the tets after hold: it was not there before
             mesh_vertex.push_back(after.vertices[k]);
+            if (ex) e.exact[uint32_t(e.positions.size())] = *ex;
             e.positions.push_back(after.positions[k]);
-            e.positions_lo.push_back(low(after, k));
             e.surface_before.push_back(kNoVertex);
             e.surface_after.push_back(after.surface[k]);
             continue;
         }
         e.surface_after[it->second] = after.surface[k];
         if (after.positions[k] != e.positions[it->second] ||
-            low(after, k) != e.positions_lo[it->second]) {
+            !same_exact(ex, exact_of(e.exact, it->second))) {
             e.moved.emplace_back(it->second, after.positions[k]);
-            moved_lo.push_back(low(after, k));
+            if (ex) e.moved_exact[it->second] = *ex;
         }
     }
-    const auto all_zero = [](const std::vector<Eigen::Vector3d>& v) {
-        return std::all_of(v.begin(), v.end(), [](const auto& x) { return x.isZero(0); });
-    };
-    if (all_zero(e.positions_lo)) e.positions_lo.clear();
-    if (!all_zero(moved_lo)) e.moved_lo = std::move(moved_lo);
     const auto to_local = [&local](const std::array<size_t, 4>& t) {
         return std::array<uint32_t, 4>{
             {local.at(t[0]), local.at(t[1]), local.at(t[2]), local.at(t[3])}};
@@ -763,6 +970,178 @@ std::vector<uint8_t> VolumeRecorder::to_bytes(
     write_header(out, surface_edit_offset, surface, m_regions, tag_names, m_count);
     out.bytes(reinterpret_cast<const char*>(m_bytes.data()), m_bytes.size());
     return bytes;
+}
+
+namespace {
+
+int exact_orient(const ExactPoint& a, const ExactPoint& b, const ExactPoint& c, const ExactPoint& d)
+{
+    Rational u[3], v[3], w[3];
+    for (int k = 0; k < 3; ++k) {
+        u[k] = b[k] - a[k];
+        v[k] = c[k] - a[k];
+        w[k] = d[k] - a[k];
+    }
+    const Rational det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) +
+                         u[2] * (v[0] * w[1] - v[1] * w[0]);
+    return det.get_sign();
+}
+
+std::string key_of(const uint64_t id, const ExactPoint& x)
+{
+    std::string k = std::to_string(id);
+    for (const Rational& c : x) {
+        char* str = mpq_get_str(nullptr, 16, c.value);
+        k += ' ';
+        k += str;
+        void (*freefunc)(void*, size_t);
+        mp_get_memory_functions(nullptr, nullptr, &freefunc);
+        freefunc(str, std::strlen(str) + 1);
+    }
+    return k;
+}
+
+} // namespace
+
+size_t round_exact_to_dd(VolumeHistory& h)
+{
+    // low parts given without rationals are exact positions too
+    for (VolumeEdit& e : h.edits) {
+        for (uint32_t v = 0; v < e.positions.size(); ++v) {
+            if (const auto x = exact_before(e, v)) e.exact.emplace(v, *x);
+        }
+        for (size_t m = 0; m < e.moved.size(); ++m) {
+            if (const auto x = exact_moved(e, m)) e.moved_exact.emplace(e.moved[m].first, *x);
+        }
+    }
+    // the candidates: each vertex's exact positions (by id and value), with their roundings
+    struct Candidate
+    {
+        ExactPoint rounded;
+        bool keep = false;
+    };
+    std::map<std::string, Candidate> cand;
+    const auto consider = [&](const uint64_t id, const ExactPoint& x, const Eigen::Vector3d& p) {
+        if (low_part(x, p)) return; // already 106 bits: stored as a low part as it is
+        const std::string k = key_of(id, x);
+        if (cand.count(k)) return;
+        Eigen::Vector3d lo;
+        for (int c = 0; c < 3; ++c) lo[c] = (x[c] - Rational(p[c])).to_double();
+        cand.emplace(k, Candidate{with_low(p, lo), false});
+    };
+    for (const VolumeEdit& e : h.edits) {
+        if (e.vertices.empty()) continue; // no ids to tell a vertex in other edits by: as it is
+        for (const auto& [v, x] : e.exact) consider(e.vertices[v], x, e.positions[v]);
+        for (const auto& [v, x] : e.moved) {
+            if (const auto it = e.moved_exact.find(v); it != e.moved_exact.end()) {
+                consider(e.vertices[v], it->second, x);
+            }
+        }
+    }
+    if (cand.empty()) return 0;
+    // per edit and side, each vertex's candidate key (empty: none) and exact position
+    struct Side
+    {
+        std::vector<std::string> key;
+        std::vector<ExactPoint> exact;
+        std::vector<std::array<uint32_t, 4>> tets;
+    };
+    std::vector<std::array<Side, 2>> sides(h.edits.size());
+    for (size_t k = 0; k < h.edits.size(); ++k) {
+        const VolumeEdit& e = h.edits[k];
+        const std::vector<ExactPoint> X[2] = {e.exact_positions(), e.exact_positions_after()};
+        std::vector<std::string> key[2];
+        for (int s = 0; s < 2; ++s) key[s].assign(e.positions.size(), std::string());
+        if (e.vertices.empty()) continue;
+        for (const auto& [v, x] : e.exact) {
+            const std::string kk = key_of(e.vertices[v], x);
+            if (cand.count(kk)) key[0][v] = key[1][v] = kk;
+        }
+        for (const auto& [v, x] : e.moved) {
+            key[1][v].clear();
+            if (const auto it = e.moved_exact.find(v); it != e.moved_exact.end()) {
+                const std::string kk = key_of(e.vertices[v], it->second);
+                if (cand.count(kk)) key[1][v] = kk;
+            }
+        }
+        std::vector<std::array<uint32_t, 4>> after = e.tets_after();
+        for (int s = 0; s < 2; ++s) {
+            Side& sd = sides[k][s];
+            const auto& T = s == 0 ? e.tets : after;
+            for (const auto& t : T) {
+                bool any = false;
+                for (const uint32_t v : t) any = any || !key[s][v].empty();
+                if (any) sd.tets.push_back(t);
+            }
+            sd.key = std::move(key[s]);
+            sd.exact = X[s];
+        }
+    }
+    // keep a candidate exact wherever rounding it (with the others still rounded) changes a
+    // tet's orientation from the exact one; until none does
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (auto& two : sides) {
+            for (Side& sd : two) {
+                for (const auto& t : sd.tets) {
+                    std::array<ExactPoint, 4> r;
+                    bool rounded_any = false;
+                    for (int c = 0; c < 4; ++c) {
+                        const std::string& kk = sd.key[t[c]];
+                        const auto it = kk.empty() ? cand.end() : cand.find(kk);
+                        if (it != cand.end() && !it->second.keep) {
+                            r[c] = it->second.rounded;
+                            rounded_any = true;
+                        } else {
+                            r[c] = sd.exact[t[c]];
+                        }
+                    }
+                    if (!rounded_any) continue;
+                    const int s0 = exact_orient(
+                        sd.exact[t[0]],
+                        sd.exact[t[1]],
+                        sd.exact[t[2]],
+                        sd.exact[t[3]]);
+                    const int s1 = exact_orient(r[0], r[1], r[2], r[3]);
+                    if (s1 != 0 && s1 == s0) continue;
+                    for (int c = 0; c < 4; ++c) {
+                        const std::string& kk = sd.key[t[c]];
+                        if (kk.empty()) continue;
+                        auto& cd = cand.at(kk);
+                        if (!cd.keep) {
+                            cd.keep = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // the roundings, in place
+    size_t kept = 0;
+    for (const auto& [k, c] : cand) kept += c.keep;
+    for (VolumeEdit& e : h.edits) {
+        if (e.vertices.empty()) continue;
+        const auto apply =
+            [&](std::map<uint32_t, ExactPoint>& m, const uint32_t v, const Eigen::Vector3d& p) {
+                const auto it = m.find(v);
+                if (it == m.end()) return;
+                const auto c = cand.find(key_of(e.vertices[v], it->second));
+                if (c == cand.end() || c->second.keep) return;
+                if (const auto lo = low_part(c->second.rounded, p); lo && lo->isZero(0)) {
+                    m.erase(it); // a double after all
+                } else {
+                    it->second = c->second.rounded;
+                }
+            };
+        std::vector<uint32_t> vs;
+        for (const auto& [v, x] : e.exact) vs.push_back(v);
+        for (const uint32_t v : vs) apply(e.exact, v, e.positions[v]);
+        for (const auto& [v, x] : e.moved) apply(e.moved_exact, v, x);
+    }
+    for (VolumeEdit& e : h.edits) fill_low(e);
+    return kept;
 }
 
 size_t VolumeRecorder::size() const

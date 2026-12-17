@@ -2,8 +2,11 @@
 #include "SimWildMesh.h"
 #include "TightSealGeom.hpp"
 
+#include <wmtk/utils/SimplicialEmbedding.hpp>
+
 #include <array>
 #include <map>
+#include <numeric>
 #include <optional>
 
 
@@ -261,10 +264,13 @@ void SimWildMesh::seal_connected_components(
     const std::string& op,
     const CellTag& removed)
 {
-    // The seal is the march (march_labels) with two labels, region k being the tets including
-    // all of tag_set[k] and a filled tet getting tag_set[k]. Every component may take either.
-    if (tag_set.size() != 2) {
-        log_and_throw_error("seal_connected_components needs two tag sets, got {}", tag_set.size());
+    // The seal is the march (march_labels) with one label per tag set, two or more, region k
+    // being the tets including all of tag_set[k] and a filled tet getting tag_set[k].
+    // Every component may take any of them.
+    if (tag_set.size() < 2) {
+        log_and_throw_error(
+            "seal_connected_components needs two or more tag sets, got {}",
+            tag_set.size());
     }
     for (const CellTag& tags : tag_set) {
         if (tags.empty()) {
@@ -274,7 +280,9 @@ void SimWildMesh::seal_connected_components(
                 op);
         }
     }
-    const std::vector<std::vector<size_t>> labels(components.size(), {0, 1});
+    std::vector<size_t> all(tag_set.size());
+    std::iota(all.begin(), all.end(), size_t(0));
+    const std::vector<std::vector<size_t>> labels(components.size(), all);
     std::vector<char> filled(tet_capacity(), 0);
     std::vector<CellTag> tags_before;
     march_labels(
@@ -429,62 +437,117 @@ void SimWildMesh::tight_seal_topo(
     }
 
     for (const std::vector<CellTag>& tag_set : tight_seal_tag_sets) {
-        if (tag_set.size() != 2) {
+        // Two or more tag sets: the holes next to one alone are fill_holes_topo's.
+        if (tag_set.size() < 2) {
             log_and_throw_error(
-                "Can only create a tight seal between two tags. Input contains {} tags. Input was "
-                "{}",
+                "tight_seal_topo needs two or more tags in a tag set (fill_holes_topo fills the "
+                "holes of one). Input contains {} tags. Input was {}",
                 tag_set.size(),
                 tag_set);
         }
+        // NOTE (2026-12-09): a tag set is an intersection of tags (an expression of & alone,
+        // parsed in simwild.cpp), both what selects its region and what a filled tet gains;
+        // tight_seal_geom takes any expression, with fill tags of its own. This may change.
 
+        // The tag sets may not overlap: a tet including two of them would be part of both
+        // regions, and the march's distances to both would count it. Checked over every tet,
+        // before anything is filled; resolve_overlaps separates them.
+        const auto names = [&](const CellTag& tags) {
+            std::vector<std::string> out;
+            for (const int64_t t : tags) {
+                const auto it = m_tag_id_to_name.find(t);
+                out.push_back(it != m_tag_id_to_name.end() ? it->second : std::to_string(t));
+            }
+            return out;
+        };
+        std::vector<size_t> overlapping;
+        for (const Tuple& t : get_tets()) {
+            const size_t id = t.tid(*this);
+            size_t n_in = 0;
+            for (const CellTag& tags : tag_set) {
+                n_in += has_tags(m_tet_attribute[id].tags, tags, m_overlay_tag_ids) ? 1 : 0;
+            }
+            if (n_in > 1) {
+                overlapping.push_back(id);
+            }
+        }
+        if (!overlapping.empty()) {
+            const size_t id = overlapping.front();
+            std::vector<std::vector<std::string>> set_names;
+            for (const CellTag& tags : tag_set) {
+                set_names.push_back(names(tags));
+            }
+            Vector3d centroid = Vector3d::Zero();
+            for (const size_t v : oriented_tet_vids(id)) {
+                centroid += m_vertex_attribute[v].m_posf / 4.;
+            }
+            log_and_throw_error(
+                "tight_seal_topo: the tag sets {} overlap: {} tets include more than one of "
+                "them, one with tags {} and its centroid at ({}, {}, {}). Run resolve_overlaps on "
+                "them first",
+                set_names,
+                overlapping.size(),
+                names(m_tet_attribute[id].tags),
+                centroid[0],
+                centroid[1],
+                centroid[2]);
+        }
+
+        // The holes: the largest face-connected sets of the tets in no tag set. One is sealed if
+        // it is enclosed (it does not touch the mesh's boundary), within the threshold, and next
+        // to every tag set: a tet of it shares a face with a tet of each. Next to those alone
+        // needs no check: a tet sharing a face with a hole is in a tag set, else it would be in
+        // the hole.
         const std::vector<ConnectedComponent> holes = find_holes(tag_set);
-        // logger().info("Found {} holes in between tags {}", holes.size(), tag_set);
-
-        // find the holes that connect to all tags in tag_set
         std::vector<ConnectedComponent> holes_seal;
+        size_t n_boundary = 0;
+        size_t n_large = 0;
+        size_t n_partial = 0;
         for (const ConnectedComponent& hole : holes) {
             if (hole.touches_boundary) {
+                ++n_boundary;
                 continue;
             }
-
             if (threshold >= 0 && hole.volume > threshold) {
-                continue; // only consider holes smaller than the threshold
+                ++n_large;
+                continue;
             }
-
-            std::vector<bool> found_tag_set(tag_set.size(), false);
-
-            for (const size_t tid : hole.cells) {
+            std::vector<char> next_to(tag_set.size(), 0);
+            size_t n_next_to = 0;
+            for (const size_t id : hole.cells) {
                 for (int j = 0; j < 4; ++j) {
-                    const Tuple edge_tup = tuple_from_face(tid, j);
-                    const auto t_opp = edge_tup.switch_tetrahedron(*this);
+                    const auto t_opp = tuple_from_face(id, j).switch_tetrahedron(*this);
                     if (!t_opp) {
-                        // boundary
                         continue;
                     }
-                    const size_t nbr = t_opp->tid(*this);
-                    const CellTag& ntag = m_tet_attribute[nbr].tags;
+                    const CellTag& ntag = m_tet_attribute[t_opp->tid(*this)].tags;
                     for (size_t i = 0; i < tag_set.size(); ++i) {
-                        if (has_tags(ntag, tag_set[i], m_overlay_tag_ids)) {
-                            found_tag_set[i] = true;
+                        if (!next_to[i] && has_tags(ntag, tag_set[i], m_overlay_tag_ids)) {
+                            next_to[i] = 1;
+                            ++n_next_to;
                         }
                     }
                 }
-
-                bool found_all = true;
-                for (size_t i = 0; i < tag_set.size(); ++i) {
-                    if (!found_tag_set[i]) {
-                        found_all = false;
-                        break;
-                    }
-                }
-                if (found_all) {
-                    holes_seal.push_back(hole);
+                if (n_next_to == tag_set.size()) {
                     break;
                 }
             }
+            if (n_next_to == tag_set.size()) {
+                holes_seal.push_back(hole);
+            } else {
+                ++n_partial;
+            }
         }
 
-        logger().info("Seal {} holes in between tags {}", holes_seal.size(), tag_set);
+        logger().info(
+            "tight_seal_topo: tag sets {}: {} holes, {} of them sealed; left alone: {} touching "
+            "the mesh boundary, {} over the threshold, {} not next to every tag set",
+            tag_set,
+            holes.size(),
+            holes_seal.size(),
+            n_boundary,
+            n_large,
+            n_partial);
 
         if (holes_seal.empty()) {
             continue;
@@ -506,10 +569,8 @@ void SimWildMesh::tight_seal_geom(
     const int64_t min_regions,
     const bool sanity)
 {
-    if (fill_selections.size() < 2) {
-        log_and_throw_error(
-            "tight_seal_geom needs two or more fill selections. Input was {}",
-            fill_selections.size());
+    if (fill_selections.empty()) {
+        log_and_throw_error("tight_seal_geom needs one or more fill selections");
     }
     if (fill_tags.size() != fill_selections.size()) {
         log_and_throw_error(
@@ -518,15 +579,22 @@ void SimWildMesh::tight_seal_geom(
             fill_selections.size(),
             fill_tags.size());
     }
-    if (min_regions < 2) {
+    if (min_regions < 1) {
         log_and_throw_error(
-            "tight_seal_geom: min_regions must be at least 2. Input was {}",
+            "tight_seal_geom: min_regions must be at least 1. Input was {}",
             min_regions);
     }
     // the colors of the fill, one per fill selection, and how many a component must border to be
     // filled
     const size_t n = fill_selections.size();
     const size_t needed = size_t(min_regions);
+    if (needed > n) {
+        logger().warn(
+            "tight_seal_geom: min_regions {} is more than the {} fill selections: no part can "
+            "border that many colors, so nothing is filled",
+            needed,
+            n);
+    }
     if (!(distance > 0)) {
         log_and_throw_error("tight_seal_geom needs a positive distance. Input was {}", distance);
     }
@@ -611,6 +679,92 @@ void SimWildMesh::tight_seal_geom(
         if (in_R(t.tid(*this))) {
             can_seal = true;
             break;
+        }
+    }
+
+    // 0. R is made simplicially embedded (wmtk/utils/SimplicialEmbedding.hpp): each tet outside R
+    // whose four faces lie on R is split at its centroid, then each face outside R whose three
+    // edges do, then each edge outside R joining two vertices of R at a third of it, from its
+    // lower-id end. Then no tet, face or edge outside R has all its vertices on R: a gap one cell
+    // wide between R's vertices gets a vertex inside it, whose label (step 2) decides whether the
+    // gap is in J; without it, the labels of R's own vertices alone would decide.
+    // It comes before S is traced (step 1) because it changes S. With a small distance, a single
+    // edge may join two parts of R across a thin gap: both its ends are on R, so S does not cross
+    // it; once it is split, each half can, and S then runs through the gap. Tracing S changes no
+    // cell, so R is still embedded for the march back (step 2), and that step's splits keep it
+    // so: each child outside R keeps its parent's corner off R.
+    // A third, not the midpoint: the midpoint of an edge joining two bodies lies exactly on their
+    // bisector wherever its ends are their nearest points, and the fill then splits the edges
+    // around it within rounding of it, leaving cells of ulp size. Such cells are tolerated rather
+    // than prevented: a vertex the op leaves exact keeps its rational coordinates (the Python
+    // route hands them on), and a later remeshing step cleans those cells up. The third only
+    // makes them rarer, by not creating such vertices; vertices the mesh already has can still
+    // tie (on a mirror plane, say).
+    if (can_seal) {
+        const wmtk::utils::TetComplex R_complex{
+            [&](const size_t vid) {
+                for (const size_t tid : get_one_ring_tids_for_vertex(vid)) {
+                    if (in_R(tid)) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            [&](const Tuple& e) {
+                for (const Tuple& t :
+                     get_incident_tets_for_edge(e.vid(*this), switch_vertex(e).vid(*this))) {
+                    if (in_R(t.tid(*this))) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            [&](const Tuple& f) {
+                if (in_R(f.tid(*this))) {
+                    return true;
+                }
+                const auto opp = f.switch_tetrahedron(*this);
+                return opp.has_value() && in_R(opp->tid(*this));
+            },
+            [&](const Tuple& t) { return in_R(t.tid(*this)); }};
+        // the vertices before the embedding, so that the debug frame marks the ones it makes
+        std::vector<char> existed;
+        if (m_params.debug_output) {
+            existed.assign(vert_capacity(), 0);
+            for (const Tuple& t : get_vertices()) {
+                existed[t.vid(*this)] = 1;
+            }
+        }
+        m_edge_split_fraction = Rational(1.) / Rational(3.);
+        tight_seal::ClearOnExit<std::optional<Rational>> clear_split_fraction{
+            m_edge_split_fraction};
+        const wmtk::utils::SimplicialEmbeddingStats emb =
+            wmtk::utils::simplicial_embedding(*this, R_complex);
+        logger().info(
+            "tight_seal_geom: simplicial embedding of the regions: split {} tets, {} faces and {} "
+            "edges",
+            emb.tets_split,
+            emb.faces_split,
+            emb.edges_split);
+        if (emb.refused > 0) {
+            logger().warn(
+                "tight_seal_geom: {} splits of the simplicial embedding were refused; a tet "
+                "outside the regions may still have all its corners on them",
+                emb.refused);
+        }
+        // DEBUG_output: the mesh once R is embedded, before S is traced. Vertex field
+        // embedding_vertex: 1 at the vertices the embedding made, 0 elsewhere.
+        if (m_params.debug_output) {
+            std::vector<double> made(vert_capacity(), 0.);
+            for (const Tuple& t : get_vertices()) {
+                const size_t vid = t.vid(*this);
+                made[vid] = vid >= existed.size() || !existed[vid] ? 1. : 0.;
+            }
+            write_vtu(
+                fmt::format("debug_{}_embedded", m_debug_print_counter++),
+                nullptr,
+                {},
+                {{"embedding_vertex", made}});
         }
     }
 
@@ -957,10 +1111,11 @@ void SimWildMesh::tight_seal_geom(
 
     // Sanity checks, on the output alone rather than on the components above: no tet is
     // inverted; each filled tet carries one of the fill tag sets; and each part of the filled
-    // tets, connected through faces, borders two colors or more. A part bordering a
-    // single color would be a concave feature of that body, filled.
+    // tets, connected through faces, borders min_regions colors or more, as the parts filled do.
+    // With min_regions 1, a part bordering a single color, a concave feature of that body, is
+    // filled too.
     if (sanity) {
-        tight_seal_geom_sanity(fill_tags, color_of, filled);
+        tight_seal_geom_sanity(fill_tags, color_of, filled, needed);
     }
 
     // A vertex left exact is written at its double position, at which a tet can be inverted or

@@ -124,9 +124,18 @@ return (prev - cur) <= m_params.stuck_refine_stall_eps * (cur - optimization_sto
 around the worst cells. tetwild's ([`TetWildMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/tetwild/wmtk/components/tetwild/TetWildMesh.cpp))
 picks the cells above a filter energy, marks the longest edge of each for a forced split in the
 next split pass (`stuck_refine_force_split`), multiplies the sizing scalar of their vertices
-(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to `stuck_refine_min_scalar`,
-and grades the result into its surroundings (`stuck_refine_gradation`). After a refinement, the
-next `stuck_refine_cooldown` iterations do not refine.
+(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to the floor
+`OptimizerParameters::stuck_refine_floor()`, and grades the result into its surroundings
+(`stuck_refine_gradation`). After a refinement, the next `stuck_refine_cooldown` iterations do
+not refine.
+
+The floor is `stuck_refine_min_scalar` when that is positive. tetwild, triwild and simwild
+default it to -1, which means `min(1e-3, l_min / l)`: the target length can come down to `l_min`
+(eps, or eps / 2 in simwild). A fixed 1e-3 stops the target length far above eps when eps is
+small. Then cells around vertices the run may not merge, closer together than eps, can never
+be refined, and the run stalls. topological_offset and prismatic_mesh keep 1e-3: they have
+floors of their own. `utils::warn_if_sizing_at_floor()` logs once per run when a refinement
+lowers no vertex of its region because all of them are at the floor.
 
 **A sizing mesh.** With a [sizing mesh](../tutorials/workflows/sizing-mesh.md) (the components'
 `sizing_mesh`, a `SizingMesh` in
