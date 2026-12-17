@@ -2372,15 +2372,42 @@ void TopoOffsetTetMesh::t_ops_grow()
                         }
                     }
                 };
-                for (const F3& f : faces_at(s)) {
-                    if (inO_f(f) || !ds_f(f) || feature_dim[size_t(feature_f(f))] != 2) continue;
-                    if (within(f[0]) && within(f[1]) && within(f[2])) add_third({f[0], f[1], f[2]});
-                }
+                // Exact: the loop below traces an edge only if both its ends are inside, and they
+                // are vertices other than s of the cell that adds it. So only the tets at s with
+                // two such vertices are read, and only the faces at s whose other two are inside
+                // (each lies in such a tet): every cell left out adds only edges the loop skips.
+                // The tests are reads and positions do not change here, so their order changes no
+                // answer, and `third` is the same set. 2D's block keeps the plain filter: 2D's R3
+                // asks no probes. Why: MEASURED (wall, two_segments, r10_prism) the claim test's
+                // probes reached this block 508376 times, with 0.32 third edges each (0.10 with
+                // both ends inside), and spent 9.0 s in it, 24% of the probes' time; with the rule
+                // 2.8 s. SUBSET9 side by side with the binary before (step 7 off): R3 116.3 ->
+                // 108.2 s summed, every out.msh md5-identical, and the 65 2D cases' too.
+                std::vector<F3> fs;
                 for (const size_t tid : tids_at(s)) {
-                    if (inO_t(tid) || !ds_t(tid)) continue;
                     const T4 t = sorted_tet(tid);
+                    std::array<size_t, 3> in{};
+                    size_t n = 0;
+                    for (const size_t v : t) {
+                        if (v != s && f_band(k, v) < dk - tk) in[n++] = v;
+                    }
+                    if (n < 2) continue;
+                    for (size_t i = 0; i < n; ++i) {
+                        for (size_t j = i + 1; j < n; ++j) {
+                            F3 f{{s, in[i], in[j]}};
+                            std::sort(f.begin(), f.end());
+                            fs.push_back(f);
+                        }
+                    }
+                    if (inO_t(tid) || !ds_t(tid)) continue;
                     if (within(t[0]) && within(t[1]) && within(t[2]) && within(t[3]))
                         add_third({t[0], t[1], t[2], t[3]});
+                }
+                std::sort(fs.begin(), fs.end());
+                fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
+                for (const F3& f : fs) {
+                    if (feature_dim[size_t(feature_f(f))] != 2 || inO_f(f) || !ds_f(f)) continue;
+                    if (within(f[0]) && within(f[1]) && within(f[2])) add_third({f[0], f[1], f[2]});
                 }
                 for (const auto& e : third) {
                     const size_t x = e[0], y = e[1];
