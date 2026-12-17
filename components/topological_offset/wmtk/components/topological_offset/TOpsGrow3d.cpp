@@ -535,6 +535,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     }();
     size_t smooth_contact_n = 0; // log: front vertices off the level set given a move, summed
+    // WMTK_GROW_SMOOTH_NO_SIDE_OFF_O=1 (SCRATCH 12-16 night): R3d's side rule for a vertex off O
+    // (f may not fall below min(delta - tol, f where it started)) is dropped; the rule for a
+    // vertex of O (f may not rise above max(delta + tol, f where it started)) stays. Why: Uday
+    // 12-16, run (c), to measure the rounds it costs with today's exit check.
+    const bool smooth_no_side_off_o = [] {
+        const char* e = std::getenv("WMTK_GROW_SMOOTH_NO_SIDE_OFF_O");
+        return e != nullptr && std::string(e) == "1";
+    }();
     // WMTK_GROW_SLIDE_TRIES=1 (SCRATCH 12-16 night): R3d's level-set slides ask (C) and the
     // claim test on each try (m_t_ops_grow_slide_tries, TOpsLoop3d.cpp).
     const bool slide_tries = [] {
@@ -564,6 +572,47 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_R2_LOOP");
         return e != nullptr && std::string(e) == "1";
     }();
+    // WMTK_GROW_R1_AFTER_R2=1 (SCRATCH 12-16 night): the round is R1 over the whole front; while
+    // that R1 claimed nothing and a vertex of queue2 is restorable (on the front, not restored
+    // this round, not skipped by ENFORCE_LAST's rule: a restore that changed nothing is not
+    // repeated until Cl St(s) changes), R2 restores each restorable vertex of queue2 once and R1
+    // runs again over the whole front; then R3, always; then the exit check: the last R1 claimed
+    // nothing, nothing was restorable, and (WMTK_GROW_QUALITY_EXIT) every tet has AMIPS <=
+    // stop_energy. Cuts without a claim do not count as growth. Why: Uday 12-16, "whenever there
+    // are a non-zero number of claims in a round in R1, just do R3, and only when there is an
+    // instance of R1 not having claims, do we call R2, and then recall R1"; the exit check is a
+    // set of predicates read every round, after R3. Not with R2_LOOP, ENFORCE_LAST or SPACING.
+    // WMTK_GROW_R1_AFTER_R2=restore (SCRATCH 12-16 night): as =1, but R2 and R1 alternate while
+    // a vertex of queue2 is restorable, whether or not the last R1 claimed; R3 runs once nothing
+    // is restorable; the exit check needs the whole round to have claimed and cut nothing. Why:
+    // MEASURED (r1a, =1): the R1 after R2 usually claims (the restored vertex takes), so R3 runs
+    // and the vertices the gap cut made, refused in that R1, wait a round: one halving per round
+    // (wall 3 -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30). Uday
+    // 12-16 chose this order for both dimensions.
+    const char* const r1_after_r2_env = std::getenv("WMTK_GROW_R1_AFTER_R2");
+    const bool r1_until_restored =
+        r1_after_r2_env != nullptr && std::string(r1_after_r2_env) == "restore";
+    const bool r1_after_r2 =
+        r1_until_restored || (r1_after_r2_env != nullptr && std::string(r1_after_r2_env) == "1");
+    if (r1_after_r2 && (r2_loop || enforce_last || spacing))
+        log_and_throw_error(
+            "WMTK_GROW_R1_AFTER_R2 runs without WMTK_GROW_R2_LOOP, WMTK_GROW_ENFORCE_LAST and "
+            "WMTK_GROW_SPACING");
+    // WMTK_GROW_STALL_EVERY_ROUND=1 (SCRATCH 12-16 night, with WMTK_GROW_R1_AFTER_R2 and
+    // WMTK_GROW_STUCK_REFINE): the stall refinement is checked as the engine checks it
+    // (TetOptimizerMesh::mesh_improvement()): at the exit check of every round where some tet
+    // has AMIPS above stop_energy, quiet growth or not; the cooldown starts at
+    // stuck_refine_cooldown and the previous worst AMIPS advances at every such check. Without
+    // it, only a check where growth was quiet (WMTK_GROW_STUCK_REFINE's gating).
+    const bool stall_every_round = [] {
+        const char* e = std::getenv("WMTK_GROW_STALL_EVERY_ROUND");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (stall_every_round && !(r1_after_r2 && stuck_refine))
+        log_and_throw_error(
+            "WMTK_GROW_STALL_EVERY_ROUND=1 runs with WMTK_GROW_R1_AFTER_R2=1 and "
+            "WMTK_GROW_STUCK_REFINE=1");
+    if (stall_every_round) sr_cooldown = m_params.stuck_refine_cooldown;
     // WMTK_GROW_QUALITY_OPS=3 (SCRATCH 12-16): the quality step removes each tet with AMIPS above
     // stop_energy by R3b's collapse of one of its edges (shortest first, both directions), else
     // by R3c's swap of one of its edges or faces, else by the split of its longest edge; first
@@ -3916,7 +3965,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             } else {
                 role[v] = 1;
-                side[v] = inO_v(v) ? 1 : 2;
+                side[v] = inO_v(v) ? 1 : smooth_no_side_off_o ? 0 : 2;
             }
         }
         // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-move): a move that ends a take vertex
@@ -4328,6 +4377,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         RemeshStats rs;
         sp = {};
         bool r1_quiet = false;
+        bool r12_exit = false; // WMTK_GROW_R1_AFTER_R2: the exit check after R3 passed
         double t_r3 = 0;
         struct FrontV
         {
@@ -4511,11 +4561,174 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             };
             drain();
+            // WMTK_GROW_R1_AFTER_R2 (see the switch): the drain above is the round's first R1.
+            if (r1_after_r2) {
+                const auto restorable = [&](const size_t s) {
+                    if (!on_front(s) || restored.count(s)) return false;
+                    const auto it = el_skip.find(s);
+                    return it == el_skip.end() || it->second != star_sig(s);
+                };
+                const auto any_restorable = [&]() {
+                    for (const Key& q : queue2)
+                        if (restorable(std::get<3>(q))) return true;
+                    return false;
+                };
+                // st starts the round at 0: the first R1's claims and cuts are st's.
+                bool r1_claimed = st.n_claimed > 0;
+                size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_held = 0, n_nothing = 0;
+                std::string per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R1 pass 1 over the whole front: "
+                    "claims {}, metric cuts {}; queue2 {}",
+                    round,
+                    st.n_claimed,
+                    st.cuts,
+                    queue2.size());
+                while (!stopped && (r1_until_restored || !r1_claimed) && any_restorable()) {
+                    // R2: each restorable vertex of queue2 once.
+                    ++r2_passes;
+                    const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
+                                 nothing0 = n_nothing, claimed0 = st.n_claimed,
+                                 splits00 = st.splits();
+                    const std::vector<Key> q2(queue2.begin(), queue2.end());
+                    for (const Key& q : q2) {
+                        if (stopped) break;
+                        const size_t s = std::get<3>(q);
+                        if (!queue2.count(q) || !restorable(s)) continue;
+                        queue2.erase(q);
+                        if (take_no_split(s)) {
+                            ++n_held;
+                            continue;
+                        }
+                        claimed_vs.clear();
+                        const size_t splits0 = st.splits();
+                        take(s, st, TAKE_RESTORED, claimed_vs);
+                        restored.insert(s);
+                        ++q2_takes;
+                        ++n_restored;
+                        const bool changed = !claimed_vs.empty() || st.splits() != splits0;
+                        if (changed)
+                            el_skip.erase(s);
+                        else
+                            el_skip[s] = star_sig(s);
+                        n_nothing += !changed;
+                        after_take(s, splits0);
+                    }
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R2 pass {}: queue2 {}, "
+                        "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
+                        "claims {}",
+                        round,
+                        r2_passes,
+                        q2_size,
+                        n_restored - restored0,
+                        n_nothing - nothing0,
+                        n_held - held0,
+                        st.splits() - splits00,
+                        st.n_claimed - claimed0);
+                    // R1 again, over the whole front.
+                    queue1.clear();
+                    for (const Tuple& t : get_vertices()) {
+                        const size_t v = t.vid(*this);
+                        if (on_front(v)) queue1.insert(key(v));
+                    }
+                    const size_t c0 = st.n_claimed, k0 = st.cuts;
+                    drain();
+                    ++r1_passes;
+                    r1_claimed = st.n_claimed > c0;
+                    per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R1 pass {} over the whole "
+                        "front: claims {}, metric cuts {}; queue2 {}",
+                        round,
+                        r1_passes,
+                        st.n_claimed - c0,
+                        st.cuts - k0,
+                        queue2.size());
+                }
+                const bool growth_quiet =
+                    !stopped && !any_restorable() &&
+                    (r1_until_restored ? st.n_claimed == 0 && st.cuts == 0 : !r1_claimed);
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2): R1 passes {} (claims/metric cuts "
+                    "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
+                    "held on re-check {}; the last R1 claimed nothing: {}, a vertex restorable "
+                    "after it: {}; R3 runs",
+                    round,
+                    r1_passes,
+                    per_r1,
+                    r2_passes,
+                    n_restored,
+                    n_nothing,
+                    n_held,
+                    r1_claimed ? "no" : "yes",
+                    r1_claimed     ? "not read"
+                    : growth_quiet ? "no"
+                                   : "yes");
+                queue1.clear();
+                queue2.clear();
+                if (!stopped) {
+                    if (round <= 3 && std::getenv("WMTK_GROW_FRAME_BEFORE_R3"))
+                        frame(fmt::format("{}_grow_before_r3_r{}.vtu", out, round), true);
+                    const double t0 = elapsed();
+                    remesh_r3(rs);
+                    t_r3 = elapsed() - t0;
+                }
+                // The exit check, after R3. WMTK_GROW_STUCK_REFINE's stall refinement is read
+                // here too: at a check whose growth was quiet, or (WMTK_GROW_STALL_EVERY_ROUND)
+                // at every check; either way only with tets above stop_energy.
+                if (!stopped) {
+                    size_t n_bad = 0;
+                    double worst = 0;
+                    for (const size_t tid : all_tids()) {
+                        const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
+                        worst = std::max(worst, q);
+                        n_bad += q > m_params.stop_energy;
+                    }
+                    r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                    std::string sr_what = "not read";
+                    if (stuck_refine && quality_exit && n_bad > 0 &&
+                        (stall_every_round || growth_quiet)) {
+                        sr_what = "cooldown";
+                        if (sr_cooldown > 0) {
+                            --sr_cooldown;
+                        } else if (sr_prev > 0. && optimization_stalled(sr_prev, worst)) {
+                            for (const size_t tid : all_tids())
+                                m_tet_attribute[tid].m_quality =
+                                    get_quality(oriented_tet_vids(tid));
+                            const size_t r = refine_sizing_around_worst(worst);
+                            ++sr_calls;
+                            sr_refined += r;
+                            sr_cooldown = m_params.stuck_refine_cooldown;
+                            sr_what = fmt::format(
+                                "worst stalled (before {:.4g}): sizing lowered at {} vertices, {} "
+                                "longest edges queued for the next R3a",
+                                sr_prev,
+                                r,
+                                m_force_split_edges.size());
+                        } else {
+                            sr_what = sr_prev > 0. ? "not stalled" : "no earlier value";
+                        }
+                        sr_prev = worst;
+                    }
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) exit check after R3: growth "
+                        "quiet {}, tets above stop_energy {} {} (worst {:.4g}); stall "
+                        "refinement: {}; exit {}",
+                        round,
+                        growth_quiet ? "yes" : "no",
+                        m_params.stop_energy,
+                        n_bad,
+                        worst,
+                        sr_what,
+                        r12_exit ? "yes" : "no");
+                }
+            }
             // WMTK_GROW_REMESH: the exit check, then R2 (each vertex of queue2 once, as below,
             // without draining queue1 between them; its pushes dropped) and R3. As 2D's.
             // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule, which gives the argument): quiet
             // also needs the last quality step (R3 of the round before) to have split nothing.
-            if (remesh) {
+            if (remesh && !r1_after_r2) {
                 // WMTK_GROW_ENFORCE_LAST (see the switch): a round whose growth claimed or cut
                 // enforces nothing; one whose growth did neither enforces at every vertex of
                 // queue 2 that can be picked (on the front, star changed since an enforcement
@@ -4953,7 +5166,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (stopped) break;
         // Stop at a round with no claim and no split. As 2D's. WMTK_GROW_REMESH: its exit check,
         // after R1 (WMTK_GROW_SPACING: with the last quality step's splits, see it).
-        if (remesh ? r1_quiet : st.n_claimed == 0 && st.splits() == 0) {
+        // WMTK_GROW_R1_AFTER_R2: its exit check, after R3.
+        if (remesh ? (r1_after_r2 ? r12_exit : r1_quiet) : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }
