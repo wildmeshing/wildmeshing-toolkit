@@ -113,8 +113,9 @@ OPS = {
     "replace_tags": ("simwild", {"operation": "replace_tags", "replace_tags_in": ["a & b"],
                                  "replace_tags_out": ["b"]}),
     "tag_priority": ("simwild", {"operation": "tag_priority", "tag_priority": ["a", "b"]}),
+    # a and b overlap in m1, which tight_seal_topo refuses: the part of b outside a is the hole
     "tight_seal_topo": ("simwild", {"operation": "tight_seal_topo",
-                                    "tight_seal_tag_sets": [["a", "b"]]}),
+                                    "tight_seal_tag_sets": [["a", "ambient"]]}),
     "keep_lcc": ("simwild", {"operation": "keep_lcc", "keep_lcc_tags": ["a"]}),
     "fill_holes_topo": ("simwild", {"operation": "fill_holes_topo", "fill_holes_tags": ["a"]}),
     "topological_offset": ("topological_offset", OFFSET),

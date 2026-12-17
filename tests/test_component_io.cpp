@@ -4042,7 +4042,7 @@ TEST_CASE(
         CHECK(frame(name));
     }
     for (const std::string name :
-         {"tet_energy", "amips_term", "band_term", "plastic", "sizing_scalar", "input_distance"}) {
+         {"tet_energy", "amips_term", "band_term", "sizing_scalar", "input_distance"}) {
         INFO(name);
         CHECK(!vtu(name));
         CHECK(frame(name));

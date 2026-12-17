@@ -356,6 +356,10 @@ public:
     /// Collapses refused because they would drop or displace a feature point, in the current
     /// collapse pass. Diagnostic; reported at the end of the pass when nonzero.
     std::atomic<size_t> m_feature_rejects = 0;
+    /// Collapses refused under preserve_topology because they would move a vertex of a tracked
+    /// curve off it (collapse_edge_before()), in the current collapse pass. Diagnostic, as
+    /// m_feature_rejects.
+    std::atomic<size_t> m_off_curve_rejects = 0;
 
     /**
      * @brief True while a pass of the shared operations runs.
@@ -412,6 +416,12 @@ public:
      * anchor_feature_points() anchors those this rule holds. The default holds both; simwild
      * keeps it, its junctions being where the regions it was given meet. triwild holds the
      * ends only, and its override says why.
+     *
+     * The count alone. Every application also anchors a vertex where one input's curve ends,
+     * whatever the count: some label on exactly one of its tracked segments
+     * (some_label_on_one()). With 2 segments, where their labels differ -- an edge tag lying in a
+     * region interface ends at a vertex with two tracked segments, as every vertex inside the
+     * interface has, and until 2026-12 was free there.
      */
     virtual bool holds_order2_vertex(const size_t n_segments) const
     {
@@ -420,9 +430,10 @@ public:
 
     /**
      * @brief Where the input's own curves end or three or more meet, as holds_order2_vertex()
-     * holds them: set when the envelopes are built around the input (envelope_reference "input")
-     * and the curves inserted are not the input -- a simplification ran, and without
-     * preserve_topology it merges junctions and curves passing within its envelope.
+     * holds them, or one input's curve ends (anchor_feature_points()): set when the envelopes are
+     * built around the input (envelope_reference "input") and the curves inserted are not the input
+     * -- a simplification ran, and without preserve_topology it merges junctions and curves passing
+     * within its envelope.
      *
      * The 2D twin of TetOptimizerMesh::InputCurves, which says why. Set, anchor_feature_points()
      * centres the ball of an order-2 vertex on the nearest of these when one lies in it, and at
@@ -431,8 +442,12 @@ public:
      * the input's. Set by the application before init, by set_input_curve_points().
      */
     std::optional<std::vector<Vector2d>> m_input_curve_points;
-    /// Set m_input_curve_points from the input curves `V`, `E`, coincident vertices merged.
-    void set_input_curve_points(const MatrixXd& V, const MatrixXi& E);
+    /// Set m_input_curve_points from the input curves `V`, `E`, coincident vertices merged, each
+    /// segment with its labels (`E_labels`, one per row of E; empty: none).
+    void set_input_curve_points(
+        const MatrixXd& V,
+        const MatrixXi& E,
+        const std::vector<LabelIds>& E_labels);
 
     /**
      * @brief Anchor vertex `vid` at its current position, in a ball of `radius`. A vertex
@@ -445,7 +460,8 @@ public:
 
     /**
      * @brief Anchor the 0-dimensional features, after the tracked curves are final: every
-     * order-2 vertex holds_order2_vertex() holds, in a ball of `order2_radius`, and every
+     * order-2 vertex holds_order2_vertex() holds and every vertex where one input's curve ends
+     * (some label on exactly one of its tracked segments), in a ball of `order2_radius`, and every
      * vertex of `input_point_vids`, in a ball of `feature_radius` (the smaller one for a vertex
      * that is both). Turns feature-point tracking on when there is something to anchor, so a
      * run without any pays no per-operation cost. At init only, as in 3D, whose
@@ -594,6 +610,9 @@ public:
 
     /// Shared TriWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     void mesh_improvement(int max_its = 80);
     std::tuple<double, double> local_operations(
         const std::array<int, 4>& ops,

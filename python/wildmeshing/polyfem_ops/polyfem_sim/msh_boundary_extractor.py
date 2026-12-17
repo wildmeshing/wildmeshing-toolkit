@@ -65,7 +65,7 @@ def _sel_desc(sel: dict) -> str:
     return desc
 
 
-def simulation_mesh(mesh: dict, bodies: list, selections: list) -> dict:
+def simulation_mesh(mesh: dict, bodies: list, selections: list, verbose: bool = True) -> dict:
     """The simulation mesh of a tagged mesh dictionary (wm.read_mesh, wm.load):
     the cells of `bodies`, their vertices renumbered in order, and the faces
     (2D: edges) of each selection as a tag named _sel_desc(selection).
@@ -76,7 +76,8 @@ def simulation_mesh(mesh: dict, bodies: list, selections: list) -> dict:
     writes every tag as a physical group, which PolyFEM reads as body ids
     (cells) and boundary ids (faces); polyfem_sim finds both by name, so no
     selection file or id map is needed. A selection takes no "id": the
-    writer numbers the groups.
+    writer numbers the groups. verbose: print each selection's and the
+    bodies' counts.
     """
     if "tetrahedron" in mesh["cells"]:
         cell, face_cell, k = "tetrahedron", "triangle", 3
@@ -136,12 +137,14 @@ def simulation_mesh(mesh: dict, bodies: list, selections: list) -> dict:
         f = (np.ones(len(C), dtype=bool) if sel["_filter"] is None
              else np.array([sel["_filter"](n) for n in set_names])[cell_set])
         member[:, i] = ((r[a] & ~r[b] & f[b]) | (r[b] & ~r[a] & f[a])) & whole
-        print(f"  Selection ({_sel_desc(sel)}): {int(member[:, i].sum())} "
-              f"{'facets' if k == 3 else 'edges'}")
+        if verbose:
+            print(f"  Selection ({_sel_desc(sel)}): {int(member[:, i].sum())} "
+                  f"{'facets' if k == 3 else 'edges'}")
     faces = member.any(axis=1)
 
-    print(f"  Bodies {list(bodies)}: {int(keep.sum())} of {len(C)} cells, "
-          f"{len(used)} of {len(mesh['V'])} vertices")
+    if verbose:
+        print(f"  Bodies {list(bodies)}: {int(keep.sum())} of {len(C)} cells, "
+              f"{len(used)} of {len(mesh['V'])} vertices")
     cells = {cell: {"connectivity": new_id[C[keep]],
                     "attributes": {"tags": {"values": M[keep][:, body_cols].astype(np.uint8),
                                             "labels": list(bodies)}}}}
@@ -150,6 +153,109 @@ def simulation_mesh(mesh: dict, bodies: list, selections: list) -> dict:
                             "attributes": {"tags": {"values": member[faces],
                                                     "labels": [_sel_desc(s) for s in selections]}}}
     return {"V": np.asarray(mesh["V"])[used], "vertex_attributes": {}, "cells": cells}
+
+
+def obstacle_surfaces(mesh: dict, bodies: list, obstacles: list) -> tuple:
+    """The contact surfaces of `obstacles`, tags of a tagged mesh dictionary held
+    fixed while the cells of `bodies` are simulated, and the bodies' faces (2D:
+    edges) glued to them.
+
+    An obstacle's contact surface is the boundary of all the obstacles' cells
+    where it lies on that obstacle's cells (a face two obstacles share is left
+    out: PolyFEM's obstacles do not collide with each other), less every face
+    with a vertex that a body's cell has too: there the body would start at
+    contact distance 0, which contact cannot start from. A vertex a body shares
+    with an obstacle must be on a face they share, a glued face; a body that
+    touches an obstacle at a vertex or (3D) an edge alone is refused.
+
+    Returns (surfaces, glued). surfaces: {obstacle: {"vertices": (n, dim),
+    "edges" (2D) or "faces" (3D): (m, dim) rows of vertex indices}}, PolyFEM's
+    surface mesh group, in `obstacles`' order; an obstacle with no face left is
+    not in it. glued: [(body, obstacle, number of faces they share)] for each
+    pair that shares faces, the faces selection {"region": body, "filter":
+    obstacle} names.
+    """
+    if "tetrahedron" in mesh["cells"]:
+        cell, k = "tetrahedron", 3
+    elif "triangle" in mesh["cells"]:
+        cell, k = "triangle", 2
+    else:
+        raise ValueError("obstacle_surfaces: the mesh has no tetrahedra or triangles")
+    block = mesh["cells"][cell]
+    C = np.asarray(block["connectivity"], dtype=np.int64)
+    labels = list(block["attributes"]["tags"]["labels"])
+    M = np.asarray(block["attributes"]["tags"]["values"]) != 0
+    V = np.asarray(mesh["V"], dtype=float)
+
+    both = sorted(set(bodies) & set(obstacles))
+    if both:
+        raise ValueError(f"obstacle_surfaces: {both} are both bodies and obstacles")
+    unknown = sorted((set(bodies) | set(obstacles)) - set(labels))
+    if unknown:
+        raise ValueError(f"obstacle_surfaces: {unknown} are not tags of the mesh; tags: {labels}")
+    B = M[:, [labels.index(b) for b in bodies]]
+    O = M[:, [labels.index(o) for o in obstacles]]
+    in_body, in_obstacles = B.any(axis=1), O.sum(axis=1)
+    if (in_obstacles > 1).any():
+        raise ValueError(f"obstacle_surfaces: {int((in_obstacles > 1).sum())} cells are in two "
+                         "obstacles")
+    if (in_body & (in_obstacles > 0)).any():
+        raise ValueError(f"obstacle_surfaces: {int((in_body & (in_obstacles > 0)).sum())} cells "
+                         "are in a body and an obstacle")
+    body_of = np.where(in_body, B.argmax(axis=1), -1)
+    obstacle_of = np.where(in_obstacles > 0, O.argmax(axis=1), -1)
+
+    # Every face once, with the cell it was found in first (a) and the other one (b, -1 on the
+    # mesh's boundary), in the extractor's vertex order.
+    local = list(combinations(range(C.shape[1]), k))
+    F = C[:, local].reshape(-1, k)
+    owner = np.repeat(np.arange(len(C)), len(local))
+    _, inv, count = np.unique(np.sort(F, axis=1), axis=0,
+                              return_inverse=True, return_counts=True)
+    order = np.argsort(inv.reshape(-1), kind="stable")
+    start = np.cumsum(count) - count
+    a = owner[order[start]]
+    b = np.where(count == 2, owner[order[np.minimum(start + 1, len(order) - 1)]], -1)
+    rep = F[order[start]]
+    oa = obstacle_of[a]
+    ob = np.where(b >= 0, obstacle_of[np.maximum(b, 0)], -1)
+    ba = body_of[a]
+    bb = np.where(b >= 0, body_of[np.maximum(b, 0)], -1)
+
+    # Glued: a body's cell on one side, an obstacle's on the other.
+    glued_ab, glued_ba = (ba >= 0) & (ob >= 0), (bb >= 0) & (oa >= 0)
+    glued_body = np.where(glued_ab, ba, bb)[glued_ab | glued_ba]
+    glued_obstacle = np.where(glued_ab, ob, oa)[glued_ab | glued_ba]
+    shared = np.intersect1d(np.unique(C[in_body]), np.unique(C[in_obstacles > 0]))
+    loose = np.setdiff1d(shared, np.unique(rep[glued_ab | glued_ba]))
+    if loose.size:
+        v = loose[0]
+        tags = sorted({labels[j] for c in np.flatnonzero((C == v).any(axis=1))
+                       for j in np.flatnonzero(M[c]) if labels[j] in set(bodies) | set(obstacles)})
+        raise ValueError(
+            f"obstacle_surfaces: {loose.size} vertices of a body touch an obstacle without a "
+            f"face (2D: edge) they share, e.g. vertex {int(v)} at {V[v].tolist()} ({tags}): "
+            "contact cannot start at distance 0; separate them, or simulate the obstacle")
+
+    # The obstacles' boundary, on the obstacle whose cell it is on, less the faces at a body.
+    boundary = (oa >= 0) != (ob >= 0)
+    at_body = np.isin(rep, shared).any(axis=1)
+    on = np.maximum(oa, ob)
+    surfaces = {}
+    for j, name in enumerate(obstacles):
+        faces = rep[boundary & ~at_body & (on == j)]
+        if not len(faces):
+            continue
+        used = np.unique(faces)
+        new_id = np.full(len(V), -1, dtype=np.int64)
+        new_id[used] = np.arange(len(used))
+        surfaces[name] = {"vertices": V[used][:, :k],
+                          ("faces" if k == 3 else "edges"): new_id[faces]}
+    glued = []
+    for bi, j in sorted(set(zip(glued_body.tolist(), glued_obstacle.tolist()))):
+        n = int(((glued_body == bi) & (glued_obstacle == j)).sum())
+        glued.append((bodies[bi], obstacles[j], n))
+    return surfaces, glued
 
 
 def extract_boundary_selection_from_groups(

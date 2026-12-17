@@ -15,8 +15,9 @@ from wildmeshing.polyfem_ops.polyfem_sim.msh_boundary_extractor import simulatio
 from conftest import needs_in_process
 
 SKIN_0 = {"region": "tag_0", "filter": "ambient"}
-SMOOTHING = {"interfaces": [SKIN_0], "use_fitting": True, "use_laplacian": True,
-             "weight_laplacian": 1e3, "normalize_penalties": True, "scale": 1e-3}
+SMOOTHING = {"selection": "tag_0 & ambient", "use_fitting": True, "weight_fitting": 1.0,
+             "use_laplacian": True, "weight_laplacian": 1e3, "normalize_penalties": True,
+             "scale": 1e-3}
 # test_simulate's two bodies: tag_0 held by its skin, tag_1 falling; four steps, every other kept.
 SIMULATION = {
     "bodies": ["tag_0", "tag_1"],
@@ -53,11 +54,32 @@ def test_a_smoothing_stage_smooths_its_input_in_a_process_of_its_own(jagged2d, t
 
 @needs_in_process
 def test_a_minimum_separation_stage_reaches_its_target(boxes3d, tmp_path):
-    sel_b = {"region": "tag_1", "filter": "ambient"}
-    options = {"collision_pairs": [[SKIN_0, sel_b]], "sep": 1.5e-3, "scale": 1e-3, "rtol": 1e-1}
+    options = {"collision_pairs": [["tag_0 & ambient", "tag_1 & ambient"]], "sep": 1.5e-3,
+               "scale": 1e-3, "rtol": 1e-1}
     r = Pipeline([stage("ms", "minimum_separation", options)], str(tmp_path),
                  inputs={"m": boxes3d.name}).run()["ms"]
     assert r["report"]["gap"] >= 1.5e-3 and r["report"]["solves"] >= 1
+
+
+@needs_in_process
+def test_a_minimum_separation_stage_sends_each_solve_as_a_frame(boxes3d, tmp_path):
+    """In a process of its own, a separation stage sends each solve's result as a frame (the mesh
+    at rest once, then each solve's displacement), in memory: its result keeps none."""
+    options = {"collision_pairs": [["tag_0 & ambient", "tag_1 & ambient"]], "sep": 1.5e-3,
+               "scale": 1e-3, "rtol": 1e-1, "strategy": "stiffness", "max_iterations": 2,
+               "max_nl_iterations": 5}
+    p = Pipeline([stage("ms", "minimum_separation", options)], str(tmp_path),
+                 inputs={"m": boxes3d.name})
+    p.process = True
+    frames = []
+    before = files(tmp_path, Path(p.cache))
+    r = p.run(on_frame=lambda name, rest, step, t, u: frames.append((name, step, rest, u)))["ms"]
+    assert files(tmp_path, Path(p.cache)) == before
+    assert [(name, step) for name, step, _, _ in frames] == [("ms", 1), ("ms", 2)]
+    assert frames[0][2] is frames[1][2]  # the mesh at rest, sent once
+    assert "frames" not in r and r["report"]["solves"] == 2
+    np.testing.assert_allclose(frames[-1][3], r["outputs"]["mesh"]["V"] - frames[0][2]["V"],
+                               rtol=0, atol=1e-12)
 
 
 @needs_in_process
@@ -80,6 +102,7 @@ def test_a_simulation_stage_keeps_polyfem_s_frames_and_they_come_back_from_the_c
     steps = {}
     cfg = {k: v for k, v in SIMULATION.items() if k != "bodies"}
     polyfem_sim.simulate(cfg, sim, step_callback=lambda step, d: steps.__setitem__(step, d.copy()))
+    assert sorted(steps) == list(range(polyfem_sim.time_steps(SIMULATION) + 1))  # PolyFEM's count
     mesh = r["outputs"]["mesh"]
     np.testing.assert_array_equal(mesh["V"], sim["V"])  # at rest
     for step in [0, 2, 4]:
@@ -96,3 +119,23 @@ def test_a_simulation_stage_keeps_polyfem_s_frames_and_they_come_back_from_the_c
         np.testing.assert_array_equal(
             np.asarray(again["outputs"]["mesh"]["vertex_attributes"][name]["values"]),
             mesh["vertex_attributes"][name])
+
+
+@needs_in_process
+def test_a_simulation_stage_passes_its_frames_as_it_solves_them(boxes3d, tmp_path):
+    """run()'s on_frame gets each kept frame while the stage runs, in a process of its own (over
+    the pipe) and in this one: the mesh at rest, step, time and displacements its result holds."""
+    for process in (True, False):
+        p = Pipeline([stage("sim", "polyfem_sim", SIMULATION)], str(tmp_path),
+                     f"cache_{process}", {"m": boxes3d.name})
+        p.process = process
+        got = []
+        r = p.run(on_frame=lambda *frame: got.append(frame))["sim"]
+        assert [(name, step) for name, _, step, _, _ in got] == [
+            ("sim", 0), ("sim", 2), ("sim", 4)], process
+        assert [t for _, _, _, t, _ in got] == r["report"]["time"]
+        mesh = r["outputs"]["mesh"]
+        for _, rest, step, _, displacement in got:
+            np.testing.assert_array_equal(rest["V"], mesh["V"])
+            np.testing.assert_array_equal(displacement,
+                                          mesh["vertex_attributes"][f"displacement_{step}"])

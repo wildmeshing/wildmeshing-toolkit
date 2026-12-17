@@ -150,8 +150,12 @@ ExternalProject_Add(
     # tight_seal_geom configs drop tight_seal_geom_input_selection: simwild closes the union of
     # the fill selections and refuses the option. detected_3d closed "!ambient", from which the
     # union of its colors leaves out the tag_0 & tag_1 overlap.
+    # At fd06fbb (2026-12-09, data2 main, on 5affab5) simwild_tight_seal_2d seals one tag set of
+    # three, [tag_0, tag_1, tag_2], instead of two pairs in turn: tight_seal_topo now takes sets of
+    # two or more and refuses a set whose regions overlap, which each pair's fill made for the
+    # other.
     #
-    GIT_TAG 5affab5b8dd8fbb8d702f5073f88d3ae065ac821
+    GIT_TAG fd06fbbce6d5b74b70bcac2497d9f59d3c257c64
 
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""

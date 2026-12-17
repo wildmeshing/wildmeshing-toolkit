@@ -187,9 +187,9 @@ def test_input_selection_is_gone():
         _seal(_four_bodies(), **_colors(TAGS), input_selection="a | b | c | d")
 
 
-def test_needs_two_fill_selections():
-    with pytest.raises(Exception, match="two or more"):
-        _seal(_four_bodies(), fill_selections=["a"], fill_tags=[["a"]])
+def test_needs_a_fill_selection():
+    with pytest.raises(Exception, match="one or more"):
+        _seal(_four_bodies(), fill_selections=[], fill_tags=[])
 
 
 def test_needs_one_fill_tag_set_per_fill_selection():
@@ -212,12 +212,12 @@ def test_overlapping_fill_selections_throw():
               fill_tags=[["a"], ["b"], ["c"], ["d"]])
 
 
-def test_min_regions_below_two_refused():
+def test_min_regions_below_one_refused():
     with pytest.raises(Exception):
-        _seal(_four_bodies(), **_colors(TAGS), min_regions=1)
+        _seal(_four_bodies(), **_colors(TAGS), min_regions=0)
 
 
-@pytest.mark.parametrize("min_regions", [2, 4])
+@pytest.mark.parametrize("min_regions", [1, 2, 4])
 def test_fills_a_part_of_any_number_of_colors(min_regions):
     mesh = _four_bodies()
     out = _seal(mesh, **_colors(TAGS), min_regions=min_regions)
@@ -233,11 +233,56 @@ def test_max_preprocessing_rounds_is_gone():
         _seal(_four_bodies(), **_colors(TAGS), max_preprocessing_rounds=3)
 
 
-def test_min_regions_above_what_a_part_borders_fills_nothing():
+def _slot_tag(x, y, z=3):
+    """Body a, a block (2 < x < 7, 2 < y < 7) with a slot 1 wide cut into it from y = 7 down to
+    y = 4 (4 < x < 5), and body b (12 < x < 14) 5 from it; in 3D both between z = 2 and z = 4.
+    The gap is 2 wider than the seal's distance: at 3, its grid vertices, 1 from a body, are all
+    within distance / 2, the dilation surface is traced on no edge across it, and it is filled."""
+    if not (2 < y < 7 and 2 < z < 4):
+        return None
+    if 2 < x < 7 and not (4 < x < 5 and y > 4):
+        return "a"
+    return "b" if 12 < x < 14 else None
+
+
+def _measure(mesh, tag):
+    """The area (2D) or volume (3D) of the cells with `tag`."""
+    P = _tagged(mesh, tag)
+    E = P[:, 1:] - P[:, :1]
+    if P.shape[1] == 3:
+        return np.abs(E[:, 0, 0] * E[:, 1, 1] - E[:, 0, 1] * E[:, 1, 0]).sum() / 2
+    return np.abs(np.linalg.det(E)).sum() / 6
+
+
+@pytest.mark.parametrize("colors", [["a", "b"], ["a"]])
+@pytest.mark.parametrize("dim", [2, 3])
+def test_min_regions_one_fills_a_concave_feature_of_one_body(dim, colors):
+    # the slot is a part bordering a alone: left alone at the default, 2; filled with a at 1. With
+    # a the one color, b is no color, and the same
+    mesh = (_grid_mesh(16, 9, lambda x, y: _slot_tag(x, y)) if dim == 2
+            else _grid_mesh_3d(16, 9, 6, _slot_tag))
+    kept = _seal(mesh, **_colors(colors))
+    for tag in ["a", "b"]:
+        assert _measure(kept, tag) == pytest.approx(_measure(mesh, tag))
+    out = _seal(mesh, **_colors(colors), min_regions=1)
+    assert _measure(out, "b") == pytest.approx(_measure(mesh, "b"))
+    assert _measure(out, "a") > _measure(mesh, "a") + 0.1
+    # a's cells: its body's, and the fill's, inside the slot
+    for c in _tagged(out, "a").mean(axis=1).tolist():
+        assert _slot_tag(*c[:dim]) == "a" or (4 < c[0] < 5 and 4 < c[1] < 7)
+
+
+def test_min_regions_above_what_a_part_borders_fills_nothing(capfd):
     mesh = _four_bodies()
     out = _seal(mesh, **_colors(TAGS), min_regions=5)
     for tag in TAGS:
         assert _area(out, tag) == pytest.approx(_area(mesh, tag))
+    # more than the fill selections: it warns
+    captured = capfd.readouterr()
+    assert "min_regions 5 is more than the 4 fill selections" in captured.out + captured.err
+    _seal(mesh, **_colors(TAGS), min_regions=4)
+    captured = capfd.readouterr()
+    assert "is more than the" not in captured.out + captured.err
 
 
 @pytest.mark.parametrize("mesh", [_gap_to_the_boundary, _diamond_on_the_boundary])
@@ -362,3 +407,30 @@ def test_fill_takes_each_cell_to_its_nearest_color():
         for other in TAGS:
             if other != tag:
                 assert np.all(d[tag] <= d[other] + 1e-9)
+
+
+def _two_bodies_one_cell_apart(dim):
+    """Bodies a (2 < x < 4) and b (5 < x < 7), a gap one cell wide between them: every vertex of
+    the gap lies on a or b."""
+    if dim == 2:
+        return _grid_mesh(9, 10, lambda x, y: (
+            None if not 2 < y < 8 else "a" if 2 < x < 4 else "b" if 5 < x < 7 else None))
+    return _grid_mesh_3d(9, 6, 6, lambda x, y, z: (
+        None if not (2 < y < 4 and 2 < z < 4) else "a" if 2 < x < 4 else "b" if 5 < x < 7
+        else None))
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_a_gap_the_ball_passes_through_stays_open_though_every_vertex_lies_on_the_regions(dim):
+    # The gap is 1 wide and the ball 0.5: the closing leaves it open. Each cell of the gap has all
+    # its corners on a or b, so their labels alone would mark the gap; the simplicial embedding
+    # puts vertices inside it first, a third of the way across from an edge's lower-id end, and
+    # the dilation surface then runs through it.
+    mesh = _two_bodies_one_cell_apart(dim)
+    out = _seal(mesh, distance=0.5, **_colors(["a", "b"]))
+    for tag in ("a", "b"):
+        assert _measure(out, tag) == pytest.approx(_measure(mesh, tag), abs=1e-9)
+    x = np.asarray(out["V"])[:, 0]
+    in_gap = x[(x > 4 + 1e-9) & (x < 5 - 1e-9)]
+    assert len(in_gap) > 0
+    assert np.all(np.isclose(in_gap, 4 + 1 / 3) | np.isclose(in_gap, 5 - 1 / 3))

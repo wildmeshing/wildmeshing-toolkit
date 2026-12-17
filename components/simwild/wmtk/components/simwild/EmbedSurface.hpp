@@ -100,6 +100,14 @@ public:
      * Note that the inputs then outnumber the files, so `input_names` -- which is applied by
      * position -- no longer lines up with the filenames; components past the end of that list
      * fall back to the generic `tag_N` names.
+     *
+     * @param face_labels The name of a triangle attribute of each memory input holding, per
+     * triangle, the two labels on either side of it (0 the background), as a multi-material
+     * boundary extraction writes them (SurfaceNets' BoundaryLabels). Non-empty: the input
+     * becomes one input per label, every triangle whose pair holds that label, ascending, and
+     * input_labels() says which. A triangle between labels a and b is then in both inputs,
+     * so the crossing walk (tag_from_provenance) moves from a to b across it. Empty (the
+     * default): every input as it is.
      */
     EmbedSurface(
         const std::vector<std::string>& img_filenames,
@@ -108,7 +116,11 @@ public:
         const double tol_abs = -1,
         const bool split_connected_components = false,
         const io::ComponentIO* component_io = nullptr,
-        const bool record_history = false);
+        const bool record_history = false,
+        const std::string& face_labels = "");
+
+    /// With face_labels: the label of each input, in input order. Empty otherwise.
+    const std::vector<int64_t>& input_labels() const { return m_input_labels; }
 
     /**
      * @brief With record_history: the files as read, concatenated, then what became of them on
@@ -268,6 +280,8 @@ private:
 
     // per row of m_F_surface: which input it came from, or SIZE_MAX for none
     std::vector<size_t> m_F_input;
+    // with face_labels: the label of each input (input_labels())
+    std::vector<int64_t> m_input_labels;
 
     // per row of m_F_on_surface: which inputs tile it, from the arrangement's provenance.
     // Only filled when the provenance tagging is asked for.

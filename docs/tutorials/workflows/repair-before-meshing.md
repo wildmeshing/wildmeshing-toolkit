@@ -61,7 +61,9 @@ The input on the left, the result on the right: drag to rotate, scroll to zoom; 
     python -m wildmeshing.gui workflow_repair.json
     ```
 
-    The window runs the stages and shows each one's result; without a window,
+    The window runs the stages and shows each one's result. Without a window,
+    `python -m wildmeshing.gui workflow_repair.json --headless` runs them once, start to finish,
+    each stage from the cache when the window already ran it; in Python,
     `Pipeline.load("workflow_repair.json").run()` from `wildmeshing.pipeline`.
 
 === "C++"

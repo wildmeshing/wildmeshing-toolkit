@@ -11,7 +11,8 @@ as a component's memory interface does; minimum_separation(options) runs on a
 .msh. Both solve in this process (a wildmeshing built with WMTK_WITH_POLYFEM):
 each outer iteration starts from the last accepted solve, and PolyFEM has no
 JSON key for that start in a static solve, so there is no PolyFEM_bin route.
-Selections use the region/filter format from wildmeshing.polyfem_ops.mesh_core.
+A collision side is a tag expression, laplacian smoothing's grammar
+(constraints.load_mesh's sides).
 
 Usage: python -m wildmeshing.polyfem_ops.minimum_separation options.json
 """
@@ -26,10 +27,15 @@ import numpy as np
 
 from .. import spec as _spec
 from ..constraints import interface_resources, parse_axes, pin_constraint
-from ..mesh_core import TaggedMesh, assign_selection_ids, select_region_nodes
+from ..mesh_core import TaggedMesh, select_region_nodes
 from ..polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
                              check_polyfem_success, mesh_group_resources,
-                             reduced_mesh, _resolve_amips_weights)
+                             polyfem_stop, reduced_mesh)
+
+
+# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
+# the background soft, so that it absorbs the motion.
+AMIPS_DEFAULTS = {"body": 1.0, "ambient": 1e-6}
 
 
 def _active_distance(log_lines):
@@ -61,7 +67,9 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
 
     solve(json, start) runs one solve from `start` (an earlier solve's
     "solution"; None: the rest pose) and returns _core.polyfem_simulate's
-    dictionary. Returns (the last solve's result, its active distance)."""
+    dictionary. Returns (the last solve's result, its active distance, how the
+    loop ended: "reached", "max_iterations", "already separated" or "no
+    contact")."""
     sep = cfg["sep"]
     growth = cfg.get("dhat_growth", OPT_DEFAULTS["dhat_growth"])
     init_dhat = cfg.get("init_dhat", sep)
@@ -95,7 +103,7 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
             print(f"Probe: initial gap "
                   f"{'not within dhat' if gap0 == np.inf else f'{gap0:.6e}'}"
                   f" >= sep {sep:.6e} — already separated. Stopping.")
-            return result, gap0
+            return result, gap0, "already separated"
         print(f"Probe: initial gap {gap0:.6e}")
         committed_dhat = gap0
         line_search_step = (growth - 1.0) * gap0
@@ -104,20 +112,24 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
         print(f"Starting dhat ramp at {j['contact']['dhat']:.6e}")
 
     max_iterations = cfg.get("max_iterations", OPT_DEFAULTS["max_iterations"])
+    ended = None
     for _ in range(max_iterations):
         result = solve(j, committed)
         active = _active_distance(result["log"])
         if active is None:
             print("No active distance found in output — contact not triggered. Stopping.")
+            ended = "no contact"
             break
         active_dist = active
         print(f"Current active distance: {active_dist:.6e}")
 
         if active_dist == np.inf:
             print("Active distance is infinite — no contact. Stopping.")
+            ended = "no contact"
             break
         if np.isclose(active_dist, sep, rtol=cfg.get("rtol", OPT_DEFAULTS["rtol"])) and active_dist > sep:
             print(f"Desired separation achieved (active distance {active_dist:.6e} >= {sep:.6e}). Stopping.")
+            ended = "reached"
             break
 
         if active_dist > sep:
@@ -155,7 +167,8 @@ def _ramp_dhat(solve, sep_json: dict, cfg: dict) -> tuple:
     else:
         print(f"Reached maximum iterations ({max_iterations}) without achieving desired "
               f"separation. Final active distance: {active_dist:.6e}")
-    return result, active_dist
+        ended = "max_iterations"
+    return result, active_dist, ended
 
 
 def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
@@ -187,22 +200,26 @@ def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
     result = None
     prev_kappa, prev_deficit = None, None
     max_iterations = cfg.get("max_iterations", OPT_DEFAULTS["max_iterations"])
+    ended = None
     for _ in range(max_iterations):
         j["solver"]["contact"]["barrier_stiffness"] = kappa
         result = solve(j, committed)
         active = _active_distance(result["log"])
         if active is None:
             print("No active distance found in output — contact not triggered. Stopping.")
+            ended = "no contact"
             break
         active_dist = active
         print(f"Current active distance: {active_dist:.6e}  (kappa={kappa:.6e})")
 
         if active_dist == np.inf:
             print("Active distance is infinite — no contact. Stopping.")
+            ended = "no contact"
             break
         if active_dist >= sep:
             print(f"Desired separation achieved (active distance {active_dist:.6e} >= {sep:.6e}, "
                   f"bounded above by dhat={dhat:.6e}). Stopping.")
+            ended = "reached"
             break
 
         # Always commit: the distance is monotone in kappa, no rollback.
@@ -223,28 +240,33 @@ def _raise_stiffness(solve, sep_json: dict, cfg: dict) -> tuple:
     else:
         print(f"Reached maximum iterations ({max_iterations}) without achieving desired "
               f"separation. Final active distance: {active_dist:.6e}")
-    return result, active_dist
+        ended = "max_iterations"
+    return result, active_dist, ended
 
 
 def _normalize_collision_pairs(raw_pairs: list) -> tuple[list, list]:
-    """Turn cfg["collision_pairs"] ([[side_A, side_B], ...], sides per
-    mesh_core.normalize_selection) into (unique_selections, polyfem_pairs).
-    Identical selections are deduped to one collision body; duplicate id
-    pairs collapse."""
+    """cfg["collision_pairs"] ([[side_a, side_b], ...], each side a tag
+    expression) as (sides, polyfem_pairs): the distinct sides, stripped, side
+    i + 1 the i-th (its collision body id), and the pairs of their ids, each
+    pair once."""
+    sides, ids, polyfem_pairs, seen = [], {}, [], set()
     for pair in raw_pairs:
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
             raise ValueError(
-                f"collision_pairs entries must be [side_A, side_B], got {pair!r}")
-    flat = [side for pair in raw_pairs for side in pair]
-    unique, ids = assign_selection_ids(flat)
-    polyfem_pairs, seen = [], set()
-    for i in range(len(raw_pairs)):
-        pair = [ids[2 * i], ids[2 * i + 1]]
-        key = tuple(sorted(pair))
-        if key not in seen:
-            seen.add(key)
-            polyfem_pairs.append(pair)
-    return unique, polyfem_pairs
+                f"collision_pairs entries must be [side_a, side_b], got {pair!r}")
+        pair_ids = []
+        for side in pair:
+            if not isinstance(side, str) or not side.strip():
+                raise ValueError(
+                    f"collision_pairs: a side is a tag expression, not {side!r}")
+            if side.strip() not in ids:
+                ids[side.strip()] = len(sides) + 1
+                sides.append(side.strip())
+            pair_ids.append(ids[side.strip()])
+        if tuple(sorted(pair_ids)) not in seen:
+            seen.add(tuple(sorted(pair_ids)))
+            polyfem_pairs.append(pair_ids)
+    return sides, polyfem_pairs
 
 
 def _engine_cfg(p: dict) -> dict:
@@ -261,10 +283,9 @@ def _engine_cfg(p: dict) -> dict:
         "normalizePenalties": p["normalize_penalties"],
         "weight_fitting": p["weight_fitting"],
         "weight_laplacian": p["weight_laplacian"],
-        "amips_weights": p["amips_weights"],
         "max_iterations": p["max_iterations"],
         "rtol": p["rtol"],
-        "nl_max_iterations": p["nl_max_iterations"],
+        "nl_max_iterations": p["max_nl_iterations"],
         "barrier_stiffness": p["barrier_stiffness"],
         "alpha_n": p["alpha_n"],
         "alpha_t": p["alpha_t"],
@@ -275,32 +296,32 @@ def _engine_cfg(p: dict) -> dict:
         "use_nh_body": p["use_nh_body"],
         "nh_youngs": p["nh_youngs"],
         "nh_poisson": p["nh_poisson"],
-        "protected_regions": p["protected_regions"],
-        "ambient_like_tags": p["ambient_like_tags"],
+        "frozen_regions": p["frozen_regions"],
     }
     if p["init_dhat"] > 0:
         cfg["init_dhat"] = p["init_dhat"]
     return cfg
 
 
-def _protected_pins(protected: list, tagged: TaggedMesh, dim: int) -> dict:
-    """protected_regions as hard constraints: {constraint name: its datasets}.
-    Pin every node of the matching cells exactly at rest (hard constraint via
-    augmented Lagrangian) so the contact pushes only the unprotected side and
-    protected geometry stays bit-identical. Entries are either a bare
-    expression (pin every component) or {"region": expr, "axes": "z"} to hold
-    only some components, which leaves the region free to slide along the
-    others. Regions sharing an axes spec go into one constraint."""
+def _frozen_pins(frozen: list, tagged: TaggedMesh, dim: int) -> dict:
+    """frozen_regions as hard constraints: {constraint name: its datasets}.
+    Pin every node of the matching cells exactly at rest (pin_constraint: a
+    hard constraint, which polyfem keeps exactly by solving without those
+    values), so that the contact moves only what is not frozen and frozen
+    geometry stays bit-identical. Entries are either a bare expression (pin every component)
+    or {"region": expr, "axes": "z"} to hold only some components, which
+    leaves the region free to slide along the others. Regions sharing an axes
+    spec go into one constraint."""
     groups: dict = {}
-    for entry in protected:
+    for entry in frozen:
         if isinstance(entry, dict):
             expr = entry.get("region")
             if expr is None:
-                raise ValueError(f"protected_regions entry {entry!r} needs 'region'")
+                raise ValueError(f"frozen_regions entry {entry!r} needs 'region'")
             extra = set(entry) - {"region", "axes"}
             if extra:
                 raise ValueError(
-                    f"protected_regions entry {entry!r}: unknown key(s) {sorted(extra)}")
+                    f"frozen_regions entry {entry!r}: unknown key(s) {sorted(extra)}")
             axes = parse_axes(entry.get("axes"), dim)
         else:
             expr, axes = entry, None
@@ -309,7 +330,7 @@ def _protected_pins(protected: list, tagged: TaggedMesh, dim: int) -> dict:
     for axes, exprs in groups.items():
         suffix = "" if axes is None else "_" + "".join("xyz"[a] for a in axes)
         data, _ = pin_constraint(select_region_nodes(tagged, exprs), dim, axes=axes)
-        pins[f"protected_pin{suffix}.hdf5"] = data
+        pins[f"frozen_pin{suffix}.hdf5"] = data
     return pins
 
 
@@ -323,7 +344,7 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     resources and attributes for _core.polyfem_simulate, the mesh's
     TaggedMesh). The JSON writes nothing: no solution file, no paraview."""
     cfg = _engine_cfg(p)
-    sides_flat, cfg["collision_pairs"] = _normalize_collision_pairs(cfg["collision_pairs"])
+    sides, cfg["collision_pairs"] = _normalize_collision_pairs(cfg["collision_pairs"])
     if cfg["barrier_stiffness"] <= 0:
         # auto (<=0/unset): the dhat ramp never adjusts kappa, and too-soft
         # stalls at its fixed point, so it starts generous; the stiffness
@@ -335,11 +356,11 @@ def _inputs(p: dict, mesh: dict) -> tuple:
             1.0 if cfg["strategy"] == "stiffness" else OPT_DEFAULTS["barrier_stiffness"])
     scale = cfg["scale"]
 
-    # Interface extraction uses the ORIGINAL mesh — needs the multi-tag info
-    # to identify body-body manifolds for the collision proxy.
+    # The collision sides are faces of the mesh dictionary, picked as laplacian
+    # smoothing picks its surface (select_faces) and oriented out of their body.
     tagged = TaggedMesh.from_mesh(mesh)
     resources, attributes = interface_resources(
-        tagged, selections=sides_flat if sides_flat else None,
+        mesh, sides=sides,
         use_graph=cfg["useGraphLaplacian"], normalize=cfg["normalizePenalties"], scale=scale,
         smooth_positions=cfg.get("smoothDisplacementsOrPositions",
                                  OPT_DEFAULTS["smoothDisplacementsOrPositions"]) == 1,
@@ -348,20 +369,25 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     # solve runs on the 2-body reduction. Collision filtering still works because
     # `contact.collision_pairs` + the collision body ids operate on the
     # collision proxy (vertex/face level, not volumetric body ids).
-    group, material_tags, name_to_tag, tag_to_count, tag_to_volume = reduced_mesh(
-        tagged, cfg["ambient_like_tags"])
-    cfg["amips_weights"] = _resolve_amips_weights(cfg)
+    group, materials, matched = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
+    if p["use_nh_body"]:
+        on_bodies = [entry["selection"] for entry, m in zip(p["amips_weights"], matched)
+                     if m["body"]]
+        if on_bodies:
+            raise ValueError(
+                f"minimum_separation: amips_weights {on_bodies} hold on body cells, which "
+                "use_nh_body models with NeoHookean, not AMIPS; narrow them to the background "
+                "or drop use_nh_body")
     # out_dir "": the constraints' names are the files' names, here resources.
-    sep_json = build_polyfem_json(
-        cfg, Path(_MESH), Path(""), material_tags, tagged.mesh_dim, Path(""),
-        name_to_tag=name_to_tag, tag_to_count=tag_to_count, tag_to_volume=tag_to_volume)
+    sep_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, tagged.mesh_dim,
+                                  Path(""))
     sep_json["geometry"][0]["mesh"] = _MESH
     sep_json["output"] = {"advanced": {"save_time_sequence": False}}
     r, a = mesh_group_resources(_MESH, group)
     resources.update(r)
     attributes.update(a)
 
-    pins = _protected_pins(cfg["protected_regions"], tagged, tagged.mesh_dim)
+    pins = _frozen_pins(cfg["frozen_regions"], tagged, tagged.mesh_dim)
     if pins:
         resources.update({f"{name}/{field}": values
                           for name, data in pins.items() for field, values in data.items()})
@@ -369,13 +395,24 @@ def _inputs(p: dict, mesh: dict) -> tuple:
     return cfg, sep_json, resources, attributes, tagged
 
 
-def separate(options: dict, meshes: dict) -> tuple:
+def separate(options: dict, meshes: dict, on_frame=None) -> tuple:
     """Separate the tagged mesh dictionary meshes[options["input"]] in this
     process (a wildmeshing built with WMTK_WITH_POLYFEM). Options: spec.json;
     "output" is unused. Returns ({"mesh": the input mesh, its vertices
     moved}, report: the final active distance "gap" in solver units, as
-    options["sep"], the number of PolyFEM "solves", and the "max_displacement"
-    in mesh units), as a component's memory interface; writes no files."""
+    options["sep"], the number of PolyFEM "solves", "stop_reasons" and
+    "nl_iterations": why each solve stopped and after how many Newton
+    iterations, "ended": how the outer loop ended ("reached",
+    "max_iterations", "already separated" or "no contact"), and the
+    "max_displacement" in mesh units), as a component's memory interface;
+    writes no files. With throw_on_nonconvergence, RuntimeError when a solve
+    stopped at max_nl_iterations or the loop at max_iterations.
+
+    on_frame(mesh, step, time, displacement), when given, is called after each
+    solve, the dhat ramp's probe and discarded solves included: the input mesh
+    at rest (the same dictionary each call), the solve's number from 1 (its
+    time too) and the displacement it found, in mesh units, a row per vertex,
+    so that a window can show each solve's result as it comes."""
     from ... import _core
     if not hasattr(_core, "polyfem_simulate"):
         raise RuntimeError("minimum_separation: this wildmeshing is built without PolyFEM "
@@ -387,30 +424,50 @@ def separate(options: dict, meshes: dict) -> tuple:
         raise KeyError(f"minimum_separation: no mesh '{p['input']}' in meshes")
     mesh = meshes[p["input"]]
     cfg, sep_json, resources, attributes, tagged = _inputs(p, mesh)
+    # The settings a reader of the log needs (the window's progress, gui._polyfem).
+    print(f"[minimum_separation] strategy {cfg['strategy']}, sep {cfg['sep']:.6e}, "
+          f"max_iterations {cfg['max_iterations']}, max_nl_iterations {cfg['nl_max_iterations']}")
 
-    solves = 0
+    stops = []  # each solve's (why it stopped, its Newton iterations), from its log
 
     def solve(j, start):
-        nonlocal solves
-        solves += 1
         result = _core.polyfem_simulate(j, resources, attributes, initial_solution=start)
         check_polyfem_success(
             0, result["log"],
             allow_out_of_iterations=j["solver"]["nonlinear"].get("allow_out_of_iterations", False))
+        stops.append(polyfem_stop(result["log"]))
+        if on_frame is not None:
+            u = np.asarray(result["displacement"]) / cfg["scale"]   # -> mesh units
+            on_frame(mesh, len(stops), float(len(stops)), u)
         return result
 
     if cfg["strategy"] == "dhat":
-        result, gap = _ramp_dhat(solve, sep_json, cfg)
+        result, gap, ended = _ramp_dhat(solve, sep_json, cfg)
     elif cfg["strategy"] == "stiffness":
-        result, gap = _raise_stiffness(solve, sep_json, cfg)
+        result, gap, ended = _raise_stiffness(solve, sep_json, cfg)
     else:
         raise ValueError(f'strategy must be "dhat" or "stiffness", got {cfg["strategy"]!r}')
+
+    if p["throw_on_nonconvergence"]:
+        capped = [i for i, (reason, _) in enumerate(stops, start=1) if "Iteration limit" in reason]
+        problems = []
+        if capped:
+            problems.append(f"solves {capped} of {len(stops)} stopped at max_nl_iterations "
+                            f"({p['max_nl_iterations']}) without converging")
+        if ended == "max_iterations":
+            problems.append(f"the outer loop stopped at max_iterations ({p['max_iterations']}) "
+                            f"without reaching sep {p['sep']:.6e} (gap {gap:.6e})")
+        if problems:
+            raise RuntimeError("minimum_separation: " + "; ".join(problems) + "; raise them, "
+                               "or unset throw_on_nonconvergence")
 
     u = result["displacement"] / cfg["scale"]   # solver units -> mesh units
     V = np.array(mesh["V"], dtype=np.float64)
     V[:, :tagged.mesh_dim] += u
     return {"mesh": dict(mesh, V=V)}, {
-        "gap": float(gap), "solves": solves, "max_displacement": float(np.abs(u).max())}
+        "gap": float(gap), "solves": len(stops), "stop_reasons": [r for r, _ in stops],
+        "nl_iterations": [n for _, n in stops], "ended": ended,
+        "max_displacement": float(np.abs(u).max())}
 
 
 def minimum_separation(options: dict) -> dict:

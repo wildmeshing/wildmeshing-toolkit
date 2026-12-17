@@ -5,12 +5,23 @@ import sys
 
 import pytest
 
-from wildmeshing.polyfem_ops.polyfem_sim import _selection_desc, run
+from wildmeshing.polyfem_ops.polyfem_sim import _selection_desc, run, time_steps
 
 
 def test_selection_desc():
     assert _selection_desc("bottom", None) == "region='bottom'"
     assert _selection_desc("tag_0", "ambient") == "region='tag_0' filter='ambient'"
+
+
+def test_time_steps_counts_as_polyfem_does():
+    """The last step: time_steps when set, else ceil((tend - t0) / dt) over the defaults' time
+    (tend 0.5, dt 0.01); None for a time with a unit."""
+    assert time_steps({}) == 50
+    assert time_steps({"time": {"tend": 1, "dt": 0.3}}) == 4
+    assert time_steps({"time": {"t0": 0.5, "tend": 1, "dt": 0.1}}) == 5
+    assert time_steps({"time": {"time_steps": 400}}) == 400
+    assert time_steps({"time": {"tend": 1, "dt": None, "time_steps": 7}}) == 7
+    assert time_steps({"time": {"tend": "2s"}}) is None
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in PolyFEM is a shell script")

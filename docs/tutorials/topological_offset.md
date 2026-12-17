@@ -213,12 +213,6 @@ distance is the one from the complex to the nearest far end of an edge that leav
 set by the cells around the selection, and the construction does not change them beforehand: the
 input's resolution decides what the construction can reach.
 
-### The field: `offset_field`
-
-[`offset_field`](../reference/topological_offset.md#offset_field) is the field the front is placed
-on. `euclidean`, the default, is the distance to the complex, and the only one available: `smooth`
-stops with `offset_field "smooth" is not available in 3D`.
-
 ### The optimization: `optimize_offset`, `front_conv_rel`
 
 [`optimize_offset`](../reference/topological_offset.md#optimize_offset) (default true) runs the
@@ -302,10 +296,9 @@ counted before and after the construction, and a change stops the run
   [`throw_on_nonconvergence`](../reference/topological_offset.md#throw_on_nonconvergence) makes it
   an error instead.
 - **The target is beyond the cells.** When the log says the march traces to half of the maximum
-  marchable distance, the constructed front is short of the target, and only the optimization
-  carries it out, which is slow. Pick a target below that distance where the offset allows it;
-  [`growth_mode`](../reference/topological_offset.md#growth_mode) sets how the optimization grows
-  the front.
+  marchable distance, the constructed front is short of the target;
+  [`label_growth`](../reference/topological_offset.md#label_growth), on by default, carries it
+  out to the target before the optimization.
 - **A surface group that does not lie on mesh faces.** The group's faces are found
   geometrically. On `double_sphere.msh`, only 129 of the mesh's faces lie within the group's
   envelope, in 36 pieces, so the complex is a scatter of patches; the log line above says so.
