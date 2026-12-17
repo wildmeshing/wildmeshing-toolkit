@@ -307,9 +307,13 @@ bool TopoOffsetTriMesh::sphere_trace_on_edge(
     // fallback, on the distance to entry k's complex; label growth: a piece's target on the
     // band's distance): d is 1-Lipschitz, so from a point at distance d the level set
     // d = D is at least D - d away in every direction, and stepping exactly that far along the
-    // edge can never cross it. The step is positive while the trace has not converged
-    // (D - d > tol), so t grows by more than tol each time and the loop ends within L / tol
-    // steps, one way or the other. Same as 3D.
+    // edge can never cross it; from a start past the level set (d > D) the same holds with
+    // d - D. The step is |D - d|, more than tol while the trace has not converged, so t grows by
+    // more than tol each time and the loop ends within L / tol steps, one way or the other
+    // (step 6's root rule, STEP6_PLAN.md section 2: every caller before it starts within D + tol,
+    // where |D - d| and D - d agree). No step passes a crossing; a shallow dip that enters the
+    // tol band without reaching D is found only if a step lands in it (PROVISIONAL (Q11): best
+    // effort, since a guarantee needs a stopping tolerance, a knob). Same as 3D.
     const double tol = sphere_trace_tol(D);
     const Vector2d dir = p_out - p_in;
     const double L = dir.norm();
@@ -326,10 +330,9 @@ bool TopoOffsetTriMesh::sphere_trace_on_edge(
             fraction = Rational(t) / Rational(L);
             return true;
         }
-        t += D - d;
-        // Past (or at) the far endpoint: the level set is not on this edge. Behind the near
-        // endpoint: d(p_in) is already beyond the target, the same conclusion.
-        if (t >= L || t < 0.) return false;
+        t += std::abs(D - d);
+        // Past (or at) the far endpoint: the level set is not on this edge.
+        if (t >= L) return false;
     }
 }
 
