@@ -181,9 +181,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // from its boundary, so the derived pass's centroids always pass; h <= tol_k makes "no metric
     // cut within h of s" leave s within tol of the level set. Off, the loop is as before.
     // EXPERIMENTAL 12-15 night (Uday: "We need this guarantee on the result that the amips < stop
-    // energy"): WMTK_GROW_QUALITY_EXIT=1, a check is quiet only if no triangle has AMIPS above
-    // stop_energy as well; the take marks are still dropped at the first check that is quiet
-    // otherwise. A run that cannot get every triangle under stop_energy ends at max_rounds, not
+    // energy"): WMTK_GROW_QUALITY_EXIT=1, the exit check also asks that no triangle has AMIPS
+    // above stop_energy. A run that cannot get every triangle under stop_energy ends at max_rounds,
+    // not
     // converged. MEASURED (runs_12-15/elast64/qgap, before): 7 of 64 converged with a triangle
     // above stop_energy, every quality split there refused by the remesh separation test, all 21
     // such triangles caps (an angle of 147 to 180 degrees) outside O.
@@ -2232,8 +2232,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // 2D has no counterpart of 3D's hold of every tracked face: MEASURED, at no R3 phase a tracked
     // edge with no envelope in the loop or outside its labels' envelopes (up to 1111 tracked
     // edges a case): a region edge the front lies along keeps its class and its tubes
-    // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge), of the
-    // claim test, or of the quality step's collapses and swaps (its quality step splits only).
+    // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge), or of
+    // the quality step's collapses and swaps (its quality step splits only).
     // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
     // old loop reads it (t_ops_loop(), amips_q()).
     const auto amips_q = [&](const std::array<size_t, 3>& vs) {
@@ -2826,7 +2826,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // through R3a's split path (EdgeSplitMode::Midpoint, the split hooks, the (C) after-check)
     // and m_grow_spacing's test. A split is an insertion, so the loop goes on; when every one is
     // refused nothing is counted and the loop can stop. No quality bound follows: a refused
-    // midpoint says nothing about the triangle's shape or size.
+    // midpoint says nothing about the triangle's shape or size. Why the step stays (Uday 12-17; to
+    // be measured again at step 10): MEASURED (side by side, the exit without quiet growth, with
+    // the step and without), dd_d reaches the cap without it: one triangle at AMIPS 161.4 from
+    // round 2 on, which no R3 operation changes, and 2D has no stall refinement; the other 64
+    // cases converge.
     const auto r3q_quality = [&]() {
         const auto bad_tris = [&]() {
             std::vector<std::pair<double, std::array<size_t, 3>>> bad;
@@ -3001,12 +3005,12 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    (G 9.51), cases above 10 26 (G 31), the largest f / delta along a front edge 1.370 (G
     //    1.388), 729 sliding vertices left in place (G 1767);
     //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-    //    started), a vertex off O not below min(delta - tol, f where it started) (the old loop's
-    //    t_ops_side_excess() rule);
+    //    started) (the old loop's t_ops_side_excess() rule; side[v] 1). A vertex off O has no
+    //    such rule (Uday 12-17; as 3D's, which says what measured it);
     //  - every move refused if a triangle inverts, by the engine's quality veto, or if a front
     //    vertex whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check, as for
     //    the splits, collapses and swaps).
-    // Its moves are not changes for convergence (a round with R1 quiet ends the run).
+    // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its stored
     // order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall is the
     // box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
@@ -3037,7 +3041,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
         rs.d_off_before = front_off();
         // Per vertex at the pass's start (labels and connectivity do not change in it, and a
-        // vertex's own f only by its own move): its role, its side (1 O off the front, 2 off O),
+        // vertex's own f only by its own move): its role, its side (1 O off the front, else 0),
         // f and position.
         const size_t nv = vert_capacity();
         std::vector<char> role(nv, 0), side(nv, 0);
@@ -3080,7 +3084,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
             } else {
                 role[v] = 1;
-                side[v] = inO_v(v) ? 1 : 2;
+                side[v] = inO_v(v) ? 1 : 0;
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
@@ -3110,8 +3114,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
             if (v >= nv || side[v] == 0) return true;
             const double f = bx->distance(p);
-            const bool ok = side[v] == 1 ? f <= std::max(fdelta + ftol, f0[v])
-                                         : f >= std::min(fdelta - ftol, f0[v]);
+            const bool ok = f <= std::max(fdelta + ftol, f0[v]);
             rs.d_side += ok ? 0 : 1;
             return ok;
         };
@@ -3755,8 +3758,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
             // R1, over the whole front. While a vertex of queue2 is restorable, R2 restores each
             // restorable vertex of queue2 once and R1 runs again over the whole front. Then the
-            // exit check, then R3 unless it passed. As 3D's, which says what each step reads and
-            // why.
+            // exit check, which does not ask that the round's growth was quiet (Uday 12-17), then
+            // R3 unless it passed. As 3D's, which says what each step reads and why, and what
+            // measured each.
             const auto restorable = [&](const size_t s) {
                 if (!on_front(s) || restored.count(s)) return false;
                 const auto it = el_skip.find(s);
@@ -3838,9 +3842,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            // A release makes the round not quiet (PROVISIONAL (Q6)).
-            const bool growth_quiet = !stopped && !any_restorable() && st.n_claimed == 0 &&
-                                      st.cuts == 0 && st.releases == 0;
             logger().info(
                 "\t[grow] round {}: releases {}, their edges split at a root {}, leaving whole {}",
                 round,
@@ -3850,15 +3851,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check {}; growth quiet: {}",
+                "held on re-check {}",
                 round,
                 r1_passes,
                 per_r1,
                 r2_passes,
                 n_restored,
                 n_nothing,
-                n_held,
-                growth_quiet ? "yes" : "no");
+                n_held);
             logger().info(
                 "\t[grow] round {}: R1 takes skipped, closed star unchanged {}",
                 round,
@@ -3867,8 +3867,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             queue2.clear();
             bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3. 2D's growth loop has no stall refinement (3D's
-            // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
-            // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
+            // WMTK_GROW_STUCK_REFINE), so it reads quality and settle_mark's tests only; quality by
+            // amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
             if (!stopped) {
                 size_t n_bad = 0;
                 double worst = 0;
@@ -3877,7 +3877,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
                 }
-                r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                r12_exit = !quality_exit || n_bad == 0;
                 if (settle_level > 0 && !xw.empty()) { // log only
                     size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
                     for (const size_t v : xw) {
@@ -3935,10 +3935,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                         x.forb);
                 }
                 logger().info(
-                    "\t[grow] round {} exit check before R3: growth "
-                    "quiet {}, triangles above stop_energy {} {} (worst {:.4g}); exit {}",
+                    "\t[grow] round {} exit check before R3: triangles above stop_energy {} {} "
+                    "(worst {:.4g}); exit {}",
                     round,
-                    growth_quiet ? "yes" : "no",
                     m_params.stop_energy,
                     n_bad,
                     worst,

@@ -3600,11 +3600,11 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
         }
         // The grow loop's band rule on the front faces at the vertex (m_t_ops_grow_front_ok).
         if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
-        // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1, m_t_ops_grow_slide_tries): (C) and the
-        // claim test on every try, as 2D's tries ask every test of every try; the invariants do
-        // not ask again of the try that passed. MEASURED (n53, r10_sphere_convex_c, rounds 7-14):
-        // the last tet above stop_energy (101.9) has two level-set vertices whose first passing
-        // try (C) refused after the slide had returned.
+        // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1, m_t_ops_grow_slide_tries): the grow loop's
+        // after-check (m_t_ops_grow_check) on every try, as 2D's tries ask every test of every try;
+        // the invariants do not ask again of the try that passed. MEASURED (n53,
+        // r10_sphere_convex_c, rounds 7-14): the last tet above stop_energy (101.9) has two
+        // level-set vertices whose first passing try (C) refused after the slide had returned.
         if (m_t_ops_grow_slide_tries && m_t_ops_grow_check) {
             if (!m_t_ops_grow_check(ring)) continue;
             m_t_ops_grow_checked = true;

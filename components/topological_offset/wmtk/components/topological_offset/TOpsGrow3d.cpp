@@ -490,9 +490,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     }();
     // SCRATCH 12-15 night, the 2D night's switches one dimension up (2D: TOpsGrow2d.cpp, where
     // each switch's comment gives Uday's words and the measurements).
-    // WMTK_GROW_QUALITY_EXIT=1: a check is quiet only if no tet has AMIPS above stop_energy as
-    // well, and the quality step runs with the spacing rules off (Uday: "We need this guarantee
-    // on the result that the amips < stop energy").
+    // WMTK_GROW_QUALITY_EXIT=1: the exit check also asks that no tet has AMIPS above
+    // stop_energy, and the quality step runs with the spacing rules off (Uday: "We need this
+    // guarantee on the result that the amips < stop energy").
     const bool quality_exit = [] {
         const char* e = std::getenv("WMTK_GROW_QUALITY_EXIT");
         return e != nullptr && std::string(e) == "1";
@@ -528,16 +528,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     }();
     size_t smooth_contact_n = 0; // log: front vertices off the level set given a move, summed
-    // WMTK_GROW_SMOOTH_NO_SIDE_OFF_O=1 (SCRATCH 12-16 night): R3d's side rule for a vertex off O
-    // (f may not fall below min(delta - tol, f where it started)) is dropped; the rule for a
-    // vertex of O (f may not rise above max(delta + tol, f where it started)) stays. Why: Uday
-    // 12-16, run (c), to measure the rounds it costs with today's exit check.
-    const bool smooth_no_side_off_o = [] {
-        const char* e = std::getenv("WMTK_GROW_SMOOTH_NO_SIDE_OFF_O");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // WMTK_GROW_SLIDE_TRIES=1 (SCRATCH 12-16 night): R3d's level-set slides ask (C) and the
-    // claim test on each try (m_t_ops_grow_slide_tries, TOpsLoop3d.cpp).
+    // WMTK_GROW_SLIDE_TRIES=1 (SCRATCH 12-16 night): R3d's level-set slides ask (C) on each try
+    // (m_t_ops_grow_slide_tries, TOpsLoop3d.cpp).
     const bool slide_tries = [] {
         const char* e = std::getenv("WMTK_GROW_SLIDE_TRIES");
         return e != nullptr && std::string(e) == "1";
@@ -557,36 +549,23 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     }();
     size_t collapse_contact_n = 0; // log: such faces that passed the one-sided test
-    // WMTK_GROW_STALL_EVERY_ROUND=1 (SCRATCH 12-16 night, with WMTK_GROW_STUCK_REFINE): the stall
-    // refinement is checked as the engine checks it (TetOptimizerMesh::mesh_improvement()): at the
-    // exit check of every round where some tet has AMIPS above stop_energy, quiet growth or not;
-    // the cooldown starts at stuck_refine_cooldown and the previous worst AMIPS advances at every
-    // such check. Without it, only a check where growth was quiet (WMTK_GROW_STUCK_REFINE's
-    // gating).
-    const bool stall_every_round = [] {
-        const char* e = std::getenv("WMTK_GROW_STALL_EVERY_ROUND");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    if (stall_every_round && !stuck_refine)
-        log_and_throw_error("WMTK_GROW_STALL_EVERY_ROUND=1 runs with WMTK_GROW_STUCK_REFINE=1");
-    if (stall_every_round) sr_cooldown = m_params.stuck_refine_cooldown;
     // WMTK_GROW_QUALITY_OPS=3 (SCRATCH 12-16): the quality step removes each tet with AMIPS above
-    // stop_energy by R3b's collapse of one of its edges (shortest first, both directions), else
-    // by R3c's swap of one of its edges or faces, else by the split of its longest edge; first
-    // under the claim test, then in a pass with claims allowed (WMTK_GROW_R3_NO_CLAIM=qclaim)
-    // that tries the same three operations. Why the collapse and the swap first: 2D's quality
-    // step splits the longest edge, which in 3D keeps the bad shape (a tet with a short edge keeps
-    // it in a child; a flat tet's edge midpoint lies in its plane). MEASURED (n23, q1
-    // two_segments, q1 wall, q4 point): of the splits made, 99% left a new tet above stop_energy,
-    // and the bad tets doubled in each step (point round 12: 127 -> 270; two_segments round 4:
-    // 2165 -> 5008). Why the split at all: MEASURED (s55, double_sphere_through), with collapses
-    // and swaps alone the case never converged (worst AMIPS 210.5 after 90.5 s); with the split
-    // step alone (n49) 5 rounds, 18.5 s. Why the pass with claims allowed tries all three:
-    // MEASURED (kirby n55, r10_sphere_convex_d_in, rounds 5-27): one tet of I with two front
-    // vertices and two forbidden vertices (AMIPS 104.6) that no collapse or swap removes in either
-    // pass, and its split is not made. The other orders (no split; the split last; a split refused
-    // if it raises the worst AMIPS) each capped a suite case (n65-n68; see
-    // WMTK_GROW_STUCK_REFINE above).
+    // stop_energy by R3b's collapse of one of its edges (shortest first, both directions), else by
+    // R3c's swap of one of its edges or faces, else by the split of its longest edge. Why the
+    // collapse and the swap first: 2D's quality step splits the longest edge, which in 3D keeps the
+    // bad shape (a tet with a short edge keeps it in a child; a flat tet's edge midpoint lies in
+    // its plane). MEASURED (n23, q1 two_segments, q1 wall, q4 point): of the splits made, 99% left
+    // a new tet above stop_energy, and the bad tets doubled in each step (point round 12: 127 ->
+    // 270; two_segments round 4: 2165 -> 5008). Why the split at all: MEASURED (s55,
+    // double_sphere_through), with collapses and swaps alone the case never converged (worst AMIPS
+    // 210.5 after 90.5 s); with the split step alone (n49) 5 rounds, 18.5 s. The other orders (no
+    // split; the split last; a split refused if it raises the worst AMIPS) each capped a suite case
+    // (n65-n68; see WMTK_GROW_STUCK_REFINE above). Why the step stays (Uday 12-17; to be measured
+    // again at step 10): MEASURED (side by side, the exit without quiet growth and no claim test,
+    // with the step and without; 2D without its own quality step), SUBSET9 still 9 of 9 (rounds 23
+    // -> 27, double_sphere_through 4 -> 8), but of the 65 2D cases dd_d reaches the cap: one
+    // triangle at AMIPS 161.4 from round 2 on, which no R3 operation changes, and 2D has no stall
+    // refinement.
     const bool quality_ops = [] {
         const char* e = std::getenv("WMTK_GROW_QUALITY_OPS");
         return e != nullptr && std::string(e) == "3";
@@ -1858,7 +1837,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_GAP_CUT");
         return e != nullptr && std::string(e) == "1";
     }();
-    // R3's running operation, for the claim test's refusal counts by kind (ncl_ref): 1 collapses,
+    // R3's running operation, for the refusal counts by kind (r3_forb_refused): 1 collapses,
     // 2 swaps, 3 moves, 0 splits.
     int fd_phase = 0;
     // The distance from a point to a simplex, kept for the vertex-distance test experiment
@@ -1914,19 +1893,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
     // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
-    // TAKE_PROBE_NB (SCRATCH 12-16 night, WMTK_GROW_R3_NO_CLAIM=qclaim): nothing happens; whether
-    // the take would claim or make a metric cut, where the caller has just read that no simplex
-    // breaks (C) (TAKE_CHECK false on the same mesh): breaking() is not read again.
-    // TAKE_PROBE_CUT (the same switch): TAKE_PROBE_NB asking only whether the take would make a
-    // metric cut.
-    enum TakeMode {
-        TAKE_ALL,
-        TAKE_NO_SPLIT,
-        TAKE_RESTORED,
-        TAKE_CHECK,
-        TAKE_PROBE_NB,
-        TAKE_PROBE_CUT
-    };
+    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     const auto take = [&](const size_t s,
                           TakeStats& st,
                           const TakeMode mode,
@@ -2120,8 +2087,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // a split of a link face the tet beyond it, which is why a batch's closed stars are
         // disjoint.
         {
-            const Breaking br =
-                mode == TAKE_PROBE_NB || mode == TAKE_PROBE_CUT ? Breaking{} : breaking();
+            const Breaking br = breaking();
             if (mode == TAKE_CHECK) return br.size() > 0;
             if (br.size() > 0 && mode == TAKE_NO_SPLIT) return false;
             if (br.size() > 0) {
@@ -2280,8 +2246,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             }
         }
-        const Breaking left =
-            mode == TAKE_PROBE_NB || mode == TAKE_PROBE_CUT ? Breaking{} : breaking();
+        const Breaking left = breaking();
         st.left += left.size();
         st.left_diam = std::max(st.left_diam, left.diam / l);
         if (mode == TAKE_RESTORED && left.size() > 0) {
@@ -2297,8 +2262,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // step 6, only those to an x past it). PROVISIONAL (Q1): an x on the level set is not
             // traced, the edge joins unsplit (the 12-10 rule and label growth's). PROVISIONAL (Q2):
             // s on the level set traces nothing; its trace stops at t = 0, so the fraction test
-            // below cuts no edge, and its cells join by the vertex test. The claim test's probes
-            // run this loop, so they ask what the take does (PROVISIONAL (Q10)). MEASURED 12-17
+            // below cuts no edge, and its cells join by the vertex test. MEASURED 12-17
             // (checkpoint 4 settings, max_rounds 10; the step's log, since removed): edges between
             // inside vertices with an interior root, which the claim took whole before S2, in
             // r10_sphere_convex_d_in (3) and two_segments (2) of the 8 3D cases and m6 (4) of the
@@ -2323,7 +2287,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         fraction))
                     continue;
                 if (!(fraction > Rational(0)) || !(fraction < Rational(1))) continue;
-                if (mode == TAKE_PROBE_NB || mode == TAKE_PROBE_CUT) return true;
                 // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's rule): no cut where the crossing q
                 // lies within h of s (f_k is 1-Lipschitz, so f_k(s) >= f_k(q) - h with h <= tol_k:
                 // s stands for the crossing), nor where q lies closer than h to an alive take
@@ -2392,10 +2355,11 @@ void TopoOffsetTetMesh::t_ops_grow()
                 // The tests are reads and positions do not change here, so their order changes no
                 // answer, and `third` is the same set. 2D's block keeps the plain filter: 2D's R3
                 // asks no probes. Why: MEASURED (wall, two_segments, r10_prism) the claim test's
-                // probes reached this block 508376 times, with 0.32 third edges each (0.10 with
-                // both ends inside), and spent 9.0 s in it, 24% of the probes' time; with the rule
-                // 2.8 s. SUBSET9 side by side with the binary before (step 7 off): R3 116.3 ->
-                // 108.2 s summed, every out.msh md5-identical, and the 65 2D cases' too.
+                // probes (R3's, removed 12-17) reached this block 508376 times, with 0.32 third
+                // edges each (0.10 with both ends inside), and spent 9.0 s in it, 24% of the
+                // probes' time; with the rule 2.8 s. SUBSET9 side by side with the binary before
+                // (step 7 off): R3 116.3 -> 108.2 s summed, every out.msh md5-identical, and the 65
+                // 2D cases' too.
                 std::vector<F3> fs;
                 for (const size_t tid : tids_at(s)) {
                     const T4 t = sorted_tet(tid);
@@ -2429,7 +2393,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     Rational a, b;
                     const bool ra = root_from(k, x, y, a), rb = root_from(k, y, x, b);
                     if (!ra && !rb) continue;
-                    if (mode == TAKE_PROBE_NB || mode == TAKE_PROBE_CUT) return true;
                     const double len = (P(y) - P(x)).norm();
                     const auto bin = [&](const Rational& fr) {
                         const double r = fr.to_double();
@@ -2504,31 +2467,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (!C.count(f) && !in_any(f) && allowed_s(f)) C.insert(f);
             }
         };
-        // SCRATCH 12-16 night, exact: a probe asks only whether C below would be nonempty, which
-        // is whether one candidate exists (claim() puts each candidate in C): the same tests,
-        // the distances first, and the first candidate answers. MEASURED (macOS sample, n37
-        // wall, round 1 R3b): the probe 12% of the pass, nearly always answering no.
-        if (mode == TAKE_PROBE_CUT) return false;
-        if (mode == TAKE_PROBE_NB) {
-            if (!within(s)) return false;
-            for (const size_t x : link(s)) {
-                if (within(x) && !inO_e(s, x) && ds_e(s, x) &&
-                    feature_dim[size_t(feature_e(s, x))] == 1)
-                    return true;
-            }
-            for (const F3& f : faces_at(s)) {
-                if (within(f[0]) && within(f[1]) && within(f[2]) && !inO_f(f) && ds_f(f) &&
-                    feature_dim[size_t(feature_f(f))] == 2)
-                    return true;
-            }
-            for (const size_t tid : tids_at(s)) {
-                if (inO_t(tid)) continue;
-                const T4 t = sorted_tet(tid);
-                if (within(t[0]) && within(t[1]) && within(t[2]) && within(t[3]) && ds_t(tid))
-                    return true;
-            }
-            return false;
-        }
         // Contract, which simplices of D(s) the star claims, as 2D's: a simplex is claimed on its
         // own only where its tracked feature has its dimension, a tet (always in a region), a face
         // of a surface, an edge of a curve; every other simplex joins only as a face of a claimed
@@ -3060,62 +2998,21 @@ void TopoOffsetTetMesh::t_ops_grow()
         std::vector<size_t> none_vs;
         return on_front(v) && take(v, none, TAKE_CHECK, none_vs);
     };
-    // SCRATCH 12-16 night (WMTK_GROW_R3_NO_CLAIM=qclaim): an R3 operation is refused if a vertex
-    // of its new tets newly would claim or cut (TAKE_PROBE_NB at a front vertex within the level
-    // set), as (C) is kept: remeshing hands growth no new work, so a round whose growth made none
-    // is followed by a quiet one. The quality step's operations are exempt from the claim and are
-    // refused only for a new metric cut (below). Why: MEASURED (q3rp, n34), front vertices that
-    // would claim, two_segments round 1: R3 start 0, after R3b 27, the quality step 56, R3c 1757;
-    // one_edge 0, 0, 0, 39: R3c's swaps make tets of I with every vertex within the level set,
-    // and the next round claims them. Why the quality step is exempt from the claim: MEASURED
-    // (offline on r2_sphere_convex_c's end mesh), the 4-4 swap of a tet's longest edge takes it
-    // 251.7 -> 45.2, (C) holding, and leaves two tets of I with all four vertices in O within the
-    // level set. The other forms (every operation refused for a claim; R3b, R3c and R3d alone;
-    // all but the quality step's splits; all but the quality step; every operation for a cut
-    // alone) are dropped: qclaim superseded each (n52 below; the cut-only form, two_segments 18
-    // rounds).
-    const bool r3_no_claim = [] {
-        const char* e = std::getenv("WMTK_GROW_R3_NO_CLAIM");
-        return e != nullptr && std::string(e) == "qclaim";
-    }();
-    std::vector<char> clm_c;
-    bool in_qstep = false; // the quality step is running (its operations refused for a cut only)
-    std::array<size_t, 4> ncl_ref{}; // refusals by fd_phase: splits, R3b, R3c, R3d (over the run)
+    // R3 has no claim test (Uday 12-17): an R3 operation may leave a front vertex that would
+    // claim or cut, and the next round's growth takes it. The test (an operation refused if a
+    // vertex of its new tets newly would claim or cut; the quality step's operations refused for
+    // a new metric cut only) existed only to make a round's growth quiet, which the exit no
+    // longer asks (see the exit check). MEASURED (side by side, the exit without quiet growth,
+    // with the test and without): SUBSET9 9 of 9 converge, rounds 22 -> 23, wall 105 -> 100 s,
+    // worst AMIPS 88.6 -> 88.6; the most growth after an R3, two_segments' first R1 pass claims
+    // 388, 161, 68 in rounds 2-4 (with the test 7, 0), decaying, no cycle.
     std::array<size_t, 4> r3_forb_refused{}; // the forbidden-face refusals, by fd_phase, per round
-    // SCRATCH 12-16 night, exact: breaks_c(v), and whether v would claim (TAKE_PROBE_NB) for a
-    // vertex whose breaks_c(v) was just read false on this mesh, with on_front(v) read once and
-    // given (fr). MEASURED (macOS sample, n37 wall, round 1 R3b): on_front() 14% of the pass, about
-    // half of it read a second time for the claim.
-    const auto breaks_c_fr = [&](const size_t v, const bool fr) {
-        TakeStats none;
-        std::vector<size_t> none_vs;
-        return fr && take(v, none, TAKE_CHECK, none_vs);
-    };
-    const auto claims_nb_fr = [&](const size_t v, const bool fr) {
-        TakeStats none;
-        std::vector<size_t> none_vs;
-        return fr && within_k(band_v(v), v) && take(v, none, TAKE_PROBE_NB, none_vs);
-    };
-    const auto cuts_nb_fr = [&](const size_t v, const bool fr) {
-        TakeStats none;
-        std::vector<size_t> none_vs;
-        return fr && within_k(band_v(v), v) && take(v, none, TAKE_PROBE_CUT, none_vs);
-    };
     const auto r3_begin = [&]() {
         assign_bands();
         brk_c.assign(vert_capacity(), 0);
-        std::vector<char> fr0(vert_capacity(), 0);
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
-            fr0[v] = on_front(v) ? 1 : 0;
-            brk_c[v] = breaks_c_fr(v, fr0[v]) ? 1 : 0;
-        }
-        if (r3_no_claim) {
-            clm_c.assign(vert_capacity(), 0);
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                clm_c[v] = !brk_c[v] && claims_nb_fr(v, fr0[v]) ? 1 : 0;
-            }
+            brk_c[v] = breaks_c(v) ? 1 : 0;
         }
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
             r3_made.clear();
@@ -3161,10 +3058,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
             std::vector<std::pair<size_t, char>> now;
-            std::vector<char> now_fr;
             for (const size_t v : vs) {
-                const bool fr = on_front(v);
-                const char b = breaks_c_fr(v, fr) ? 1 : 0;
+                const char b = breaks_c(v) ? 1 : 0;
                 if (b && (v >= brk_c.size() || !brk_c[v])) {
                     ++*r3_c_refused;
                     if (forget) {
@@ -3174,39 +3069,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                     return false;
                 }
                 now.push_back({v, b});
-                now_fr.push_back(fr ? 1 : 0);
-            }
-            std::vector<std::pair<size_t, char>> now_c;
-            // The quality step's operations may leave claims, never a metric cut. Why: a claim
-            // only labels existing simplices and O only grows, so claims handed to growth cannot
-            // repeat without end; a cut makes a vertex. MEASURED (n52, the quality step exempt
-            // from every refusal, r10_sphere_convex_c and _d, rounds 5-30): each round one take
-            // cuts once and claims the tets the last quality swap left, the cut makes the same
-            // tet (AMIPS 107.8 each round), the swap removes it, and so on.
-            if (r3_no_claim) {
-                for (size_t i = 0; i < now.size(); ++i) {
-                    const auto& [v, b] = now[i];
-                    const char c = !b && claims_nb_fr(v, now_fr[i] != 0) ? 1 : 0;
-                    const char refuse_c =
-                        in_qstep ? (c && cuts_nb_fr(v, now_fr[i] != 0) ? 1 : 0) : c;
-                    if (refuse_c && (v >= clm_c.size() || !clm_c[v])) {
-                        ++ncl_ref[size_t(fd_phase)];
-                        if (forget) {
-                            memo_forget(r3_removed);
-                            memo_forget(r3_made);
-                        }
-                        return false;
-                    }
-                    now_c.push_back({v, c});
-                }
             }
             for (const auto& [v, b] : now) {
                 if (v >= brk_c.size()) brk_c.resize(v + 1, 0);
                 brk_c[v] = b;
-            }
-            for (const auto& [v, c] : now_c) {
-                if (v >= clm_c.size()) clm_c.resize(v + 1, 0);
-                clm_c[v] = c;
             }
             // The collapse is accepted (no check runs after this one), so the kept answers it
             // changes go.
@@ -3839,8 +3705,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             return x.first != y.first ? x.first > y.first : x.second < y.second;
         });
         RemeshStats qrs;
-        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_exempt = 0, n_split_C = 0,
-               n_split_claim = 0, n_split_other = 0;
+        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_split_C = 0, n_split_other = 0;
         const size_t flips0 = n_flips;
         std::map<std::string, size_t> where_none;
         const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
@@ -3850,12 +3715,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const E2& e : edges_of_tet(t4))
                 es.push_back({(P(e[0]) - P(e[1])).squaredNorm(), e});
             std::sort(es.begin(), es.end());
-            // SCRATCH 12-16 night (WMTK_GROW_R3_NO_CLAIM=qclaim): each tet gets the operations
-            // under the claim test first; only if none removes it, the same again with claims
-            // allowed. MEASURED (n51, r10_sphere_convex_c and _d, rounds 5-24): with the exemption
-            // tried first, every round's growth claims the tets the last round's quality swap
-            // left, R3's length splits and collapses (about 80 each) make one new tet above
-            // stop_energy, and the loop never has a quiet round.
             int kind = 0;
             const auto attempt = [&]() -> bool {
                 bool done = false;
@@ -3896,10 +3755,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (done) kind = 2;
                 return done;
             };
-            in_qstep = false;
             bool done = attempt();
             // The split of the longest edge, as the split quality step chooses it. SCRATCH log:
-            // its refusals by (C), by the claim test, other.
+            // its refusals by (C), other.
             const auto try_split = [&]() -> bool {
                 const E2 e = es.back().second;
                 if (!valid_v(e[0]) || !valid_v(e[1]) ||
@@ -3911,7 +3769,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 m_grow_spacing.on = spacing;
                 const Tuple t = tuple_from_edge({{e[0], e[1]}});
                 reserve_free_slots(cell_slot_bound(t), 1);
-                const size_t m0 = vert_capacity(), c0 = sp.q_C, n0 = ncl_ref[0];
+                const size_t m0 = vert_capacity(), c0 = sp.q_C;
                 std::vector<Tuple> made;
                 const bool ok = split_edge(t, made);
                 m_grow_spacing.on = false;
@@ -3927,21 +3785,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                     kind = 3;
                 } else if (sp.q_C > c0) {
                     ++n_split_C;
-                } else if (ncl_ref[0] > n0) {
-                    ++n_split_claim;
                 } else {
                     ++n_split_other;
                 }
                 return ok;
             };
             if (!done && alive_tet(t4).has_value()) done = try_split();
-            if (!done && r3_no_claim && alive_tet(t4).has_value()) {
-                in_qstep = true;
-                done = attempt();
-                if (!done && alive_tet(t4).has_value()) done = try_split();
-                in_qstep = false;
-                n_exempt += done ? 1 : 0;
-            }
             if (done) {
                 if (kind != 3) ++(kind == 1 ? n_col : n_swap);
                 continue;
@@ -4000,8 +3849,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         logger().info(
             "\t[grow] SCRATCH quality step (WMTK_GROW_QUALITY_OPS): tets with AMIPS > {} before "
             "{}, "
-            "removed by a collapse {}, by a swap {} (of them with the claim test off {}), split "
-            "{} (refused: (C) {}, claim test {}, other {}), neither "
+            "removed by a collapse {}, by a swap {}, split {} (refused: (C) {}, other {}), neither "
             "{}; after {}; the tets neither removed, "
             "by class (O/I tet, s sliver / n not, v vertices in O, f forbidden vertices): {}; "
             "refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} O-link {} "
@@ -4011,10 +3859,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             bad.size(),
             n_col,
             n_swap,
-            n_exempt,
             n_split,
             n_split_C,
-            n_split_claim,
             n_split_other,
             n_none,
             after,
@@ -4062,10 +3908,16 @@ void TopoOffsetTetMesh::t_ops_grow()
     //    stricter than the zone delta - tol <= f <= delta + tol, and lost quality in 8 of 8 cases
     //    (Uday 12-17);
     //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-    //    started), a vertex off O not below min(delta - tol, f where it started);
+    //    started) (side[v] 1). A vertex off O has no such rule (Uday 12-17): its rule (f not below
+    //    min(delta - tol, f where it started)) existed only to keep the next round's growth
+    //    quiet, which the exit no longer asks. MEASURED (side by side, the exit without quiet
+    //    growth, no claim test, no quality step; with the rule and without): rounds the same in
+    //    all 9 of SUBSET9 and the 65 2D cases, outputs different in 4 and 5, worst AMIPS the same
+    //    in SUBSET9 and lower in 3 2D cases (dd_d_in 60.3 -> 54.9); R3d's side refusals over
+    //    SUBSET9 2888 -> 1674 (the rest by the rule for O);
     //  - every move refused if a tet inverts, by the engine's quality veto, or if a front vertex
     //    whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check).
-    // Its moves are not changes for convergence (a round with R1 quiet ends the run).
+    // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
     // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
     // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
@@ -4160,7 +4012,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             } else {
                 role[v] = 1;
-                side[v] = inO_v(v) ? 1 : smooth_no_side_off_o ? 0 : 2;
+                side[v] = inO_v(v) ? 1 : 0;
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
@@ -4222,8 +4074,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
             const double f = bx->distance(p);
-            const bool ok = side[v] == 1 ? f <= std::max(fdelta + ftol, f0[v])
-                                         : f >= std::min(fdelta - ftol, f0[v]);
+            const bool ok = f <= std::max(fdelta + ftol, f0[v]);
             rs.d_side += ok ? 0 : 1;
             return ok;
         };
@@ -4476,9 +4327,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             r3q_ops();
         } else if ((spacing || quality_exit) && !stuck_refine) { // WMTK_GROW_STUCK_REFINE alone:
                                                                  // the engine's passes only
-            in_qstep = true;
             r3q_quality();
-            in_qstep = false;
         }
         const size_t lg_q = n_long();
         const double v_q = vol_O();
@@ -5126,20 +4975,27 @@ void TopoOffsetTetMesh::t_ops_grow()
             // R1, over the whole front. While a vertex of queue2 is restorable (on the front, not
             // restored this round, and not skipped: a restore that changed nothing is not repeated
             // until Cl St(s) changes), R2 restores each restorable vertex of queue2 once and R1
-            // runs again over the whole front. Then the exit check: the round claimed, cut and
-            // released nothing, nothing is restorable, and (WMTK_GROW_QUALITY_EXIT) every tet has
-            // AMIPS <= stop_energy; if it passes, the run ends without R3, else R3 runs and the
-            // next round checks again. Why the check before R3 (Uday 12-17): R3 in a run's last
-            // round changes nothing growth reads, and it cost 331 s of the 3D suite's +576 s from
-            // checkpoint 1 to 2 (runs p -> u, phase sums). MEASURED after the move (side by side,
-            // the 9 cases of SUBSET9 and the 65 2D cases): wall 139 -> 118 s and 31.5 -> 28.5 s, R3
-            // in the last round 25.2 -> 0 s and 3.3 -> 0 s; all still converge, rounds +1 in
-            // r2_sphere_convex_a_in only; the exit mesh misses the last R3's polish, worst AMIPS up
-            // in 7 of 9 (r10_prism 18.1 -> 30.4) and 21 of 65 (dd_regions_in 46.8 -> 76.9), all
-            // still within stop_energy. Why R2 and R1 alternate until nothing is
-            // restorable, whether or not the last R1 claimed: MEASURED (r1a, R2 only after an R1
-            // that claimed nothing), the R1 after R2 usually claims (the restored vertex takes), so
-            // R3 runs and the vertices the gap cut made wait a round: one halving per round (wall 3
+            // runs again over the whole front. Then the exit check: (WMTK_GROW_QUALITY_EXIT) every
+            // tet has AMIPS <= stop_energy, and settle_mark's tests pass; if it passes, the run
+            // ends without R3, else R3 runs and the next round checks again. The check does not
+            // ask that the round's growth was quiet (claimed, cut and released nothing; Uday
+            // 12-17): after the drain no front vertex can claim or cut, so a quiet round says only
+            // that the last R3 gave growth nothing to do. MEASURED (side by side, quiet growth
+            // asked and not): SUBSET9 9 of 9 converge, rounds 26 -> 22, wall 124 -> 105 s; the
+            // 65 2D cases 65 of 65, rounds 151 -> 75, wall 32 -> 19 s, 56 of them ending in round
+            // 1 with no R3; worst AMIPS up in 3 of 9 (point 19.1 -> 88.0) and 47 of 65, all
+            // within stop_energy (largest 88.6 and 94.7). Why the check before R3 (Uday 12-17): R3
+            // in a run's last round changes nothing growth reads, and it cost 331 s of the 3D
+            // suite's +576 s from checkpoint 1 to 2 (runs p -> u, phase sums). MEASURED after the
+            // move (side by side, the 9 cases of SUBSET9 and the 65 2D cases): wall 139 -> 118 s
+            // and 31.5 -> 28.5 s, R3 in the last round 25.2 -> 0 s and 3.3 -> 0 s; all still
+            // converge, rounds +1 in r2_sphere_convex_a_in only; the exit mesh misses the last R3's
+            // polish, worst AMIPS up in 7 of 9 (r10_prism 18.1 -> 30.4) and 21 of 65
+            // (dd_regions_in 46.8 -> 76.9), all still within stop_energy. Why R2 and R1 alternate
+            // until nothing is restorable, whether or not the last R1 claimed: MEASURED (r1a, R2
+            // only after an R1 that claimed nothing), the R1 after R2 usually claims (the restored
+            // vertex takes), so R3 runs and the vertices the gap cut made wait a round: one halving
+            // per round (wall 3
             // -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
             const auto restorable = [&](const size_t s) {
                 if (!on_front(s) || restored.count(s)) return false;
@@ -5222,9 +5078,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            // A release makes the round not quiet (PROVISIONAL (Q6)).
-            const bool growth_quiet = !stopped && !any_restorable() && st.n_claimed == 0 &&
-                                      st.cuts == 0 && st.releases == 0;
             logger().info(
                 "\t[grow] round {}: releases {}, their edges split at a root {}, leaving whole {}",
                 round,
@@ -5234,15 +5087,14 @@ void TopoOffsetTetMesh::t_ops_grow()
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check {}; growth quiet: {}",
+                "held on re-check {}",
                 round,
                 r1_passes,
                 per_r1,
                 r2_passes,
                 n_restored,
                 n_nothing,
-                n_held,
-                growth_quiet ? "yes" : "no");
+                n_held);
             logger().info(
                 "\t[grow] round {}: R1 takes skipped, closed star unchanged {}",
                 round,
@@ -5251,9 +5103,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             queue2.clear();
             bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3 (the round order above says why). WMTK_GROW_STUCK_REFINE's
-            // stall refinement is read here too: at a check whose growth was quiet, or
-            // (WMTK_GROW_STALL_EVERY_ROUND) at every check; either way only with tets above
-            // stop_energy. The longest edges it queues go to this round's R3a.
+            // stall refinement is read here too, at every check with tets above stop_energy (each
+            // check is one the run can exit at; before 12-17 only at a check whose growth was
+            // quiet, or every check under WMTK_GROW_STALL_EVERY_ROUND, now removed). The longest
+            // edges it queues go to this round's R3a.
             if (!stopped) {
                 size_t n_bad = 0;
                 double worst = 0;
@@ -5262,10 +5115,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
                 }
-                r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                r12_exit = !quality_exit || n_bad == 0;
                 std::string sr_what = "not read";
-                if (stuck_refine && quality_exit && n_bad > 0 &&
-                    (stall_every_round || growth_quiet)) {
+                if (stuck_refine && quality_exit && n_bad > 0) {
                     sr_what = "cooldown";
                     if (sr_cooldown > 0) {
                         --sr_cooldown;
@@ -5355,11 +5207,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                         x.f_star);
                 }
                 logger().info(
-                    "\t[grow] round {} exit check before R3: growth "
-                    "quiet {}, tets above stop_energy {} {} (worst {:.4g}); stall "
-                    "refinement: {}; exit {}",
+                    "\t[grow] round {} exit check before R3: tets above stop_energy {} {} (worst "
+                    "{:.4g}); stall refinement: {}; exit {}",
                     round,
-                    growth_quiet ? "yes" : "no",
                     m_params.stop_energy,
                     n_bad,
                     worst,
@@ -5734,8 +5584,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         "forbidden end bisected {}; WMTK_GROW_SMOOTH_TRIES: moves taken at a shorter try {}, "
         "refused at every try {}; WMTK_GROW_SMOOTH_CONTACT: front vertices off the level set given "
         "a move, summed over the R3d passes {}; WMTK_GROW_COLLAPSE_CONTACT: faces off the level "
-        "set passed {}; WMTK_GROW_R3_NO_CLAIM: operations refused, splits {}, collapses {}, swaps "
-        "{}, moves {}",
+        "set passed {}",
         gap_cut ? "the gap cut, WMTK_GROW_GAP_CUT=1" : "the derived pass",
         pass_why.by_config + pass_why.self_only,
         pass_why.by_config,
@@ -5750,11 +5599,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_grow_smooth_tries_taken,
         m_grow_smooth_tries_none,
         smooth_contact_n,
-        collapse_contact_n,
-        ncl_ref[0],
-        ncl_ref[1],
-        ncl_ref[2],
-        ncl_ref[3]);
+        collapse_contact_n);
     if (end_frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's tets carry entry k's output tags (the loop's add_band()); O's faces,
