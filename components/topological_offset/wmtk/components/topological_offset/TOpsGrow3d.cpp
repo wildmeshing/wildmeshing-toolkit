@@ -1857,7 +1857,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         double left_diam = 0;
         size_t cuts = 0, outside_D = 0;
         size_t no_take = 0;
-        size_t splits() const { return split_t + split_f + split_e + cuts; }
+        size_t third = 0; // step 6 S3's third-edge splits
+        size_t splits() const { return split_t + split_f + split_e + cuts + third; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1872,6 +1873,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             cuts += o.cuts;
             outside_D += o.outside_D;
             no_take += o.no_take;
+            third += o.third;
         }
     };
     TakeStats run_st;
@@ -1922,11 +1924,21 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_ROOT_EDGES");
         return e != nullptr && std::string(e) == "1";
     }();
+    // WMTK_GROW_ROOT_THIRD=1 (S3, measured with S2 on): third-edge splits at roots (the take says
+    // which edges). Per round: the splits, the edges split at one root found from both ends,
+    // and the splits' distance to the nearer end of the edge in l_k bins (as near_mc).
+    const bool root_third = [] {
+        const char* e = std::getenv("WMTK_GROW_ROOT_THIRD");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    size_t third_n = 0, third_same = 0;
+    std::array<size_t, 6> third_bin{};
     struct RootLog
     {
         std::set<size_t> past;
-        size_t b_root = 0, b_whole = 0, c_root = 0, d_stop = 0, e_root = 0;
+        size_t b_root = 0, b_whole = 0, c_root = 0, d_stop = 0, e_root = 0, d_join = 0;
         std::array<size_t, 6> d_bin{}, e_bin{};
+        std::array<size_t, 3> d_fbin{}, e_fbin{};
     } rlog;
     const auto f_band = [&](const int k, const size_t v) {
         return nb == 1 ? dist(v) : dist_k(k, P(v));
@@ -1944,6 +1956,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                    steps,
                    fraction) &&
                fraction > Rational(0) && fraction < Rational(1);
+    };
+    // (d) and (e) in f (log only): the largest |f_k - delta_k| on the segment from a root to the
+    // level-set end that Q1 / Q2 leave unsplit, in tol_k, binned [0, 1], (1, 2], (2, inf). 3D has
+    // no exact min of f on a segment, and the trace cannot measure it (it stops at the root, and
+    // a trace from the level-set end stops at once), so f is sampled at spacing <= tol_k / 10:
+    // f_k is 1-Lipschitz, so the true largest is at most tol_k / 20 above the sampled one.
+    // MEASURED 12-17 (S2 on, the 8 cases): of the roots joined unsplit, (d) 733 and (e) 221, all
+    // but 2 lie within 1 tol (1 above 2 tol in two_segments, 1 at 1-2 tol in
+    // r10_sphere_convex_d_in), though 28% and 40% of them lie more than l_k from the end.
+    const auto f_off_bin = [&](const int k, const Vector3d& a, const Vector3d& b) {
+        const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
+        const size_t n = std::max<size_t>(1, size_t(std::ceil((b - a).norm() / (0.1 * tk))));
+        double m = 0.;
+        for (size_t i = 0; i <= n; ++i)
+            m = std::max(m, std::abs(dist_k(k, a + (double(i) / double(n)) * (b - a)) - dk));
+        return size_t(m <= tk ? 0 : m <= 2. * tk ? 1 : 2);
     };
     // EXPERIMENTAL 12-14 (Uday 12-14, "we can try"), env WMTK_GROW_GAP_CUT=1: restoring (C) by
     // the gap cut in place of the derived pass (the take, below, says what it does and why).
@@ -2385,7 +2413,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         // past the level set, split where f_k crosses delta_k; after each cut, (C) checked (the
         // cut keeps it, PROVEN; a breaking simplex with size >= l_k throws).
         const bool rl_on = root_log && mode != TAKE_PROBE_NB && mode != TAKE_PROBE_CUT;
-        std::vector<std::pair<size_t, double>> rl_b, rl_e; // WMTK_GROW_ROOT_LOG (b), (e)
+        std::vector<std::pair<size_t, double>> rl_b; // WMTK_GROW_ROOT_LOG (b)
+        std::vector<std::pair<size_t, size_t>> rl_d; // (d): x, the bin in f
+        std::vector<std::tuple<size_t, double, size_t>> rl_e; // (e): x, distance, the bin in f
         const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
         if (within(s)) {
             if (rl_on) {
@@ -2398,9 +2428,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (s_in && std::abs(fx - dk) <= tk && root_from(k, s, x, fr)) {
                         ++rlog.d_stop;
                         ++rlog.d_bin[near_bin((1. - fr.to_double()) * len / l)];
+                        const Vector3d r = P(s) + fr.to_double() * (P(x) - P(s));
+                        rl_d.push_back({x, f_off_bin(k, r, P(x))});
                     }
-                    if (!s_in && fx < dk - tk && root_from(k, x, s, fr))
-                        rl_e.push_back({x, (1. - fr.to_double()) * len / l});
+                    if (!s_in && fx < dk - tk && root_from(k, x, s, fr)) {
+                        const Vector3d r = P(x) + fr.to_double() * (P(s) - P(x));
+                        rl_e.push_back({x, (1. - fr.to_double()) * len / l, f_off_bin(k, r, P(s))});
+                    }
                 }
             }
             // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
@@ -2459,6 +2493,89 @@ void TopoOffsetTetMesh::t_ops_grow()
                         after.size(),
                         after.diam / l,
                         s);
+                }
+            }
+            // Step 6 S3 (STEP6_PLAN.md section 4), WMTK_GROW_ROOT_THIRD=1: the third edges of the
+            // joining cells after the cuts (tets at s, faces at s of a surface, every vertex
+            // within; their edges not at s), not in O (PROVISIONAL (Q3)), both ends inside
+            // (PROVISIONAL (Q1)), in sorted order. Each is traced from both ends on the edge as it
+            // is, and split at each interior root: at a from x, then at b from y if its point
+            // lies strictly between that split and y (b < 1 - a; one split if b = 1 - a). One
+            // pass, PROVEN by construction: a split vertex is on the level set, so no edge it ends
+            // is traced again, and a split removes only its own edge. (C) checked after each, as
+            // after a cut. A probe answers yes where a third edge would split (PROVISIONAL (Q10)).
+            // MEASURED 12-17 (S2 on, the 8 cases): outputs change only where S0's (c) > 0
+            // (double_sphere_through, r10_sphere_convex_a_in, r10_sphere_convex_d_in,
+            // two_segments), 35 splits, all >= 0.5 l_k from the nearer end; (c) after the take 0;
+            // rounds unchanged; worst AMIPS 36.5 -> 45.5 in r10_sphere_convex_a_in, else +0.6% at
+            // most; R3 time +13% to +15% in point, one_edge, wall, two_segments (the probes trace
+            // the third edges).
+            if (root_third) {
+                std::set<std::array<size_t, 2>> third;
+                const auto add_third = [&](const std::vector<size_t>& c) {
+                    for (size_t i = 0; i < c.size(); ++i) {
+                        for (size_t j = i + 1; j < c.size(); ++j) {
+                            if (c[i] != s && c[j] != s)
+                                third.insert({{std::min(c[i], c[j]), std::max(c[i], c[j])}});
+                        }
+                    }
+                };
+                for (const F3& f : faces_at(s)) {
+                    if (inO_f(f) || !ds_f(f) || feature_dim[size_t(feature_f(f))] != 2) continue;
+                    if (within(f[0]) && within(f[1]) && within(f[2])) add_third({f[0], f[1], f[2]});
+                }
+                for (const size_t tid : tids_at(s)) {
+                    if (inO_t(tid) || !ds_t(tid)) continue;
+                    const T4 t = sorted_tet(tid);
+                    if (within(t[0]) && within(t[1]) && within(t[2]) && within(t[3]))
+                        add_third({t[0], t[1], t[2], t[3]});
+                }
+                for (const auto& e : third) {
+                    const size_t x = e[0], y = e[1];
+                    if (inO_e(x, y) || !(f_band(k, x) < dk - tk) || !(f_band(k, y) < dk - tk))
+                        continue;
+                    Rational a, b;
+                    const bool ra = root_from(k, x, y, a), rb = root_from(k, y, x, b);
+                    if (!ra && !rb) continue;
+                    if (mode == TAKE_PROBE_NB || mode == TAKE_PROBE_CUT) return true;
+                    const double len = (P(y) - P(x)).norm();
+                    const auto bin = [&](const Rational& fr) {
+                        const double r = fr.to_double();
+                        ++third_bin[near_bin(std::min(r, 1. - r) * len / l)];
+                    };
+                    if (ra) {
+                        const size_t m1 = vert_capacity();
+                        split_mid(x, y, &a);
+                        bin(a);
+                        ++st.third;
+                        ++third_n;
+                        if (rb && b < Rational(1) - a) {
+                            const Rational g = b / (Rational(1) - a);
+                            split_mid(y, m1, &g);
+                            bin(b);
+                            ++st.third;
+                            ++third_n;
+                        } else if (rb)
+                            ++third_same;
+                    } else {
+                        split_mid(y, x, &b);
+                        bin(b);
+                        ++st.third;
+                        ++third_n;
+                    }
+                    if (left.size() > 0) continue;
+                    const Breaking after = breaking();
+                    if (after.size() > 0) {
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: the contract broke (C): the split of third "
+                            "edge ({}, {}) at its roots left {} simplices breaking (C) with size "
+                            ">= l_k (the largest {:.4g} l_k) in the star of {}",
+                            x,
+                            y,
+                            after.size(),
+                            after.diam / l,
+                            s);
+                    }
                 }
             }
         }
@@ -2574,10 +2691,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++rlog.b_root;
             if (C.count({std::min(s, x), std::max(s, x)})) ++rlog.b_whole;
         }
-        for (const auto& [x, r] : rl_e) {
+        for (const auto& [x, fb] : rl_d) {
+            if (!C.count({std::min(s, x), std::max(s, x)})) continue;
+            ++rlog.d_join;
+            ++rlog.d_fbin[fb];
+        }
+        for (const auto& [x, r, fb] : rl_e) {
             if (!C.count({std::min(s, x), std::max(s, x)})) continue;
             ++rlog.e_root;
             ++rlog.e_bin[near_bin(r)];
+            ++rlog.e_fbin[fb];
         }
         if (C.empty()) {
             ++st.n_nothing;
@@ -6014,7 +6137,38 @@ void TopoOffsetTetMesh::t_ops_grow()
                 bins(rlog.d_bin),
                 rlog.e_root,
                 bins(rlog.e_bin));
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROOT_LOG f): joined unsplit, by the largest |f - "
+                "delta| from the root to the level-set end / tol in [0,1], (1,2], (2,inf) (sampled "
+                "at <= tol/10, at most tol/20 low): (d) {} claimed: {} {} {}; (e) {}: {} {} {}",
+                round,
+                rlog.d_join,
+                rlog.d_fbin[0],
+                rlog.d_fbin[1],
+                rlog.d_fbin[2],
+                rlog.e_root,
+                rlog.e_fbin[0],
+                rlog.e_fbin[1],
+                rlog.e_fbin[2]);
             rlog = RootLog{};
+        }
+        if (root_third) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROOT_THIRD): third-edge splits {}, edges split at "
+                "one "
+                "root found from both ends {}, by distance to the nearer end / l_k in "
+                "[0,1e-3,1e-2,.1,.5,1,inf): {} {} {} {} {} {}",
+                round,
+                third_n,
+                third_same,
+                third_bin[0],
+                third_bin[1],
+                third_bin[2],
+                third_bin[3],
+                third_bin[4],
+                third_bin[5]);
+            third_n = third_same = 0;
+            third_bin = {};
         }
         logger().info(
             "\t[grow] SCRATCH round {}: claiming takes of the drains, take vertex at the level set "
