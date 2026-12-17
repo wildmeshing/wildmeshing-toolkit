@@ -184,10 +184,11 @@ def pipeline_spec(output, thickness, embedding_length_rel=.01, thickness_ratio=N
               'envelope': {'from':'embedding','output':'envelope'},
               'envelope_size': {'from':'embedding','report':'eps'},
               'offsets': [{'selection':'rings','output_tags':['shell_band'], 'target_distance': thickness}],
-              'offset_field': 'euclidean', 'construction_mode': 'per_edge_target',
+              'construction_mode': 'per_edge_target',
               'label_growth': False,
               'optimize_offset': False, 'save_offset_correspondence': True,
-              'repulsion_rounds': 0, 'repulsion_smoothing_passes': 0, 'num_threads': 0}
+              'EXPERIMENTAL_repulsion_rounds': 0,
+              'EXPERIMENTAL_repulsion_smoothing_passes': 0, 'num_threads': 0}
     common = {'input': {'from':'offset','output':'mesh'}, 'input_tags':'box & !box',
               'offset_tags':'shell_band', 'iterations': 5, 'prism_dominant': True,
               'keep_background_mesh': True, 'export_input_and_shell': True,

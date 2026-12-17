@@ -98,10 +98,14 @@ class RodDatasetTests(unittest.TestCase):
                 config = json.loads((output / "good" / (stem + ".json")).read_text())
                 offset, prism = [stage["options"] for stage in config["stages"][1:]]
                 self.assertEqual(offset["offsets"][0]["target_distance"], radius)
+                self.assertNotIn("offset_field", offset)
+                self.assertNotIn("sorted_marching", offset)
+                self.assertEqual(offset["EXPERIMENTAL_repulsion_smoothing_passes"], 0)
+                self.assertFalse(offset["label_growth"])
                 self.assertEqual(prism["rod_radius"], radius)
                 self.assertTrue(Path(config["inputs"]["rod"]).is_file())
 
-    def test_sorted_retry_requires_the_current_prism_failure(self):
+    def test_failed_stages_keep_their_logs_without_an_unsupported_marching_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             settings = json.loads((SCRIPTS / "settings.json").read_text())
@@ -110,20 +114,22 @@ class RodDatasetTests(unittest.TestCase):
             failure_log.write_text("rod position optimization: nonfinite initial energy")
             error = RuntimeError("failed")
             error.stage, error.log = "prism", str(failure_log)
-            for stage, text, attempts in [
-                ("prism", "rod position optimization: nonfinite initial energy", 2),
-                ("offset", "rod position optimization: nonfinite initial energy", 1),
-                ("prism", "another error", 1),
+            for stage, text in [
+                ("prism", "rod position optimization: nonfinite initial energy"),
+                ("offset", "rod position optimization: nonfinite initial energy"),
+                ("prism", "another error"),
             ]:
                 error.stage = stage
                 failure_log.write_text(text)
                 pipeline = mock.Mock()
                 pipeline.load.return_value.inputs = {}
-                pipeline.load.return_value.run.side_effect = [error, None]
+                pipeline.load.return_value.run.side_effect = error
                 with contextlib.redirect_stdout(io.StringIO()):
                     result = runner.run_radius(case, root, settings, .025, None, pipeline)
-                self.assertEqual(pipeline.load.call_count, attempts)
-                self.assertEqual(result["state"], "complete" if attempts == 2 else "failed")
+                self.assertEqual(pipeline.load.call_count, 1)
+                self.assertEqual(result["state"], "failed")
+                self.assertEqual(len(result["attempts"]), 1)
+                self.assertEqual(result["attempts"][0]["failed_stage_log"], str(failure_log))
 
     def test_contact_merge_runs_before_resampling_and_has_per_radius_embedding_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -137,8 +143,8 @@ class RodDatasetTests(unittest.TestCase):
             case = {'name': 'contact', 'rod': str(rod), 'box': str(box)}
             with contextlib.redirect_stdout(io.StringIO()):
                 output = runner.prepare_case(case, root/'out', settings)
-                small, _ = runner.pipeline_spec(case, output, settings, .005, False)
-                large, _ = runner.pipeline_spec(case, output, settings, .01, False)
+                small, _ = runner.pipeline_spec(case, output, settings, .005)
+                large, _ = runner.pipeline_spec(case, output, settings, .01)
             a, b = json.loads(small.read_text()), json.loads(large.read_text())
             self.assertNotEqual(a['inputs']['rod'], b['inputs']['rod'])
             self.assertNotEqual(a['stages'][0]['save'], b['stages'][0]['save'])
@@ -149,18 +155,18 @@ class RodDatasetTests(unittest.TestCase):
                 v, e = resample.read_obj(path)
                 self.assertEqual(resample.intersections(v, e), [])
                 self.assertEqual(int((np.bincount(e.ravel()) > 2).sum()), expected)
-            # Matching preprocessing is reused; sorted marching does not change its input.
+            # Repeated preparation reuses the matching per-radius input.
             path = Path(b['inputs']['rod'])
             timestamp = path.stat().st_mtime_ns
             with contextlib.redirect_stdout(io.StringIO()):
-                retry, _ = runner.pipeline_spec(case, output, settings, .01, True)
-            self.assertEqual(json.loads(retry.read_text())['inputs']['rod'], str(path))
+                repeated, _ = runner.pipeline_spec(case, output, settings, .01)
+            self.assertEqual(json.loads(repeated.read_text())['inputs']['rod'], str(path))
             self.assertEqual(path.stat().st_mtime_ns, timestamp)
             # A true crossing, which the old resampler rejects, is repaired first.
             rod.write_text(rod.read_text().replace('0.006', '0'))
             with contextlib.redirect_stdout(io.StringIO()):
                 output = runner.prepare_case(case, root/'crossing', settings)
-                config, _ = runner.pipeline_spec(case, output, settings, .005, False)
+                config, _ = runner.pipeline_spec(case, output, settings, .005)
             prepared = Path(json.loads(config.read_text())['inputs']['rod'])
             v, e = resample.read_obj(prepared)
             self.assertEqual(int((np.bincount(e.ravel()) > 2).sum()), 1)

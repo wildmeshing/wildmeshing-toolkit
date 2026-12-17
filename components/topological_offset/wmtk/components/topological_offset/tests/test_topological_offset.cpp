@@ -773,10 +773,10 @@ TEST_CASE("curve-offset-after-simplicial-face-split", "[offset][3d][split_op]")
     const nlohmann::json options = {
         {"input", "m"},
         {"offsets", nlohmann::json::array({{{"selection", "rod"}, {"target_distance", 0.05}}})},
-        {"offset_field", "euclidean"},
         {"construction_mode", "max_marchable_fallback"},
         {"optimize_offset", false},
-        {"repulsion_smoothing_passes", 0},
+        {"label_growth", false},
+        {"EXPERIMENTAL_repulsion_smoothing_passes", 0},
         {"save_offset_correspondence", true},
         {"num_threads", 1}};
     ComponentResult result;
@@ -10217,6 +10217,7 @@ TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
                {"output_tags", {"band"}},
                {"target_distance", 0.05}}})},
         {"optimize_offset", false},
+        {"label_growth", false},
         {"save_offset_correspondence", true},
         {"num_threads", 1}};
     ComponentResult result;
@@ -10239,7 +10240,7 @@ TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
     CHECK(front_corners > 0);
     CHECK(wire_front_corners > 0);
     auto repulsion = j;
-    repulsion["repulsion_smoothing_passes"] = 1;
+    repulsion["EXPERIMENTAL_repulsion_smoothing_passes"] = 1;
     CHECK_THROWS_WITH(
         components::topological_offset::topological_offset(repulsion, {{"m", m}}),
         Catch::Matchers::ContainsSubstring("mixes primitive kinds"));

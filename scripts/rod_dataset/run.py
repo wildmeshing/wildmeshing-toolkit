@@ -139,18 +139,15 @@ def prepare_radius_input(case, output, settings, radius):
     return path
 
 
-def pipeline_spec(case, output, settings, radius, sorted_marching):
+def pipeline_spec(case, output, settings, radius):
     radius_directory = 'radius_' + format(radius, '.12g').replace('.', 'p')
     directory = radius_directory
-    if sorted_marching:
-        directory += '_sorted'
     embedding = copy.deepcopy(settings['embedding'])
     embedding['input'] = [{'from': 'box', 'output': 'mesh'}, {'from': 'rod', 'output': 'mesh'}]
     offset = copy.deepcopy(settings['offset'])
     offset.update(input={'from': 'embedding', 'output': 'mesh'},
                   envelope={'from': 'embedding', 'output': 'envelope'},
-                  envelope_size={'from': 'embedding', 'report': 'eps'},
-                  sorted_marching=sorted_marching)
+                  envelope_size={'from': 'embedding', 'report': 'eps'})
     offset['offsets'][0]['target_distance'] = radius
     prism = copy.deepcopy(settings['prism'])
     prism.update(input={'from': 'offset', 'output': 'mesh'}, input_tags='box & !box',
@@ -221,72 +218,58 @@ def export_mesh(wm, mesh, path):
 
 
 def run_radius(case, output, settings, radius, wm, Pipeline):
-    attempts = []
-    for sorted_marching in (False, True):
-        config, directory = pipeline_spec(case, output, settings, radius, sorted_marching)
-        spec = json.loads(config.read_text())
-        directory.mkdir(parents=True, exist_ok=True)
-        status = {'radius': radius, 'sorted_marching': sorted_marching,
-                  'config': str(config), 'state': 'running', 'stages': {}}
-        start = time.monotonic()
-        pipeline = Pipeline.load(str(config))
-        pipeline.process = True
-        retryable = False
+    config, directory = pipeline_spec(case, output, settings, radius)
+    spec = json.loads(config.read_text())
+    directory.mkdir(parents=True, exist_ok=True)
+    status = {'radius': radius,
+              'config': str(config), 'state': 'running', 'stages': {}}
+    start = time.monotonic()
+    pipeline = Pipeline.load(str(config))
+    pipeline.process = True
 
-        def completed(name, stage):
-            if name in pipeline.inputs:
-                return
-            status['stages'][name] = {'source': stage['source'], 'log': stage['log']}
-            save_json(directory/f'{name}_report.json', stage['report'])
-            if name == 'embedding':
-                input_report = Path(spec['inputs']['rod']).parent/'report.json'
-                target = json.loads(input_report.read_text())['target_length']
-                save_json(output/Path(spec['stages'][0]['save']).parent/'curve_statistics.json',
-                          embedding_statistics(stage['outputs']['mesh'], target))
-            if name == 'prism':
-                hybrid = stage['report'].get('hybrid', {})
-                quality = hybrid.get('quality_improvement', hybrid)
-                native_quality = quality.get('final_quality', hybrid.get('final_native_quality', {}))
-                status['native_quality_by_region_and_cell_type'] = native_quality
-                construction = quality.get('construction', hybrid)
-                status['construction'] = {key: construction[key] for key in (
-                    'accepted_layers', 'rejected_layers', 'layer_rejections', 'checks'
-                ) if key in construction}
-                for key, stem in [('mesh', 'result_with_background'), ('input_and_shell', 'rod_only')]:
-                    if key in stage['outputs']:
-                        export_mesh(wm, stage['outputs'][key], directory/stem)
-                        status[stem] = mesh_summary(stage['outputs'][key])
-                rod_counts = {kind: row['count'] for kind, row in status.get('rod_only', {}).items()}
-                if sum(rod_counts.values()):
-                    status['rod_prism_count_fraction'] = rod_counts.get('prism', 0) / sum(rod_counts.values())
-            save_json(directory/'status.json', status)
-            print(f"{case['name']} r={radius:g}: {name} {stage['source']}", flush=True)
+    def completed(name, stage):
+        if name in pipeline.inputs:
+            return
+        status['stages'][name] = {'source': stage['source'], 'log': stage['log']}
+        save_json(directory/f'{name}_report.json', stage['report'])
+        if name == 'embedding':
+            input_report = Path(spec['inputs']['rod']).parent/'report.json'
+            target = json.loads(input_report.read_text())['target_length']
+            save_json(output/Path(spec['stages'][0]['save']).parent/'curve_statistics.json',
+                      embedding_statistics(stage['outputs']['mesh'], target))
+        if name == 'prism':
+            hybrid = stage['report'].get('hybrid', {})
+            quality = hybrid.get('quality_improvement', hybrid)
+            native_quality = quality.get('final_quality', hybrid.get('final_native_quality', {}))
+            status['native_quality_by_region_and_cell_type'] = native_quality
+            construction = quality.get('construction', hybrid)
+            status['construction'] = {key: construction[key] for key in (
+                'accepted_layers', 'rejected_layers', 'layer_rejections', 'checks'
+            ) if key in construction}
+            for key, stem in [('mesh', 'result_with_background'), ('input_and_shell', 'rod_only')]:
+                if key in stage['outputs']:
+                    export_mesh(wm, stage['outputs'][key], directory/stem)
+                    status[stem] = mesh_summary(stage['outputs'][key])
+            rod_counts = {kind: row['count'] for kind, row in status.get('rod_only', {}).items()}
+            if sum(rod_counts.values()):
+                status['rod_prism_count_fraction'] = rod_counts.get('prism', 0) / sum(rod_counts.values())
+        save_json(directory/'status.json', status)
+        print(f"{case['name']} r={radius:g}: {name} {stage['source']}", flush=True)
 
-        save_json(directory/'status.json', status)
-        try:
-            pipeline.run(on_stage=completed)
-            status['state'] = 'complete'
-            status['surface_self_intersection_check'] = 'not_run'
-        except Exception as error:
-            status['state'] = 'failed'
-            status['error'] = str(error)
-            failure_log = getattr(error, 'log', None)
-            if failure_log:
-                status['failed_stage_log'] = failure_log
-                retryable = (getattr(error, 'stage', None) == 'prism' and
-                             'rod position optimization: nonfinite initial energy' in
-                             Path(failure_log).read_text(errors='replace'))
-        status['seconds'] = time.monotonic() - start
-        save_json(directory/'status.json', status)
-        attempts.append(status)
-        if status['state'] == 'complete':
-            return {'radius': radius, 'state': 'complete', 'attempts': attempts}
-        # The observed r=.025 failure is in rod position energy initialization.
-        # Retry that failure with a different conforming marching split order.
-        if sorted_marching or not retryable:
-            break
-        print(f"{case['name']} r={radius:g}: retrying with sorted_marching=true", flush=True)
-    return {'radius': radius, 'state': 'failed', 'attempts': attempts}
+    save_json(directory/'status.json', status)
+    try:
+        pipeline.run(on_stage=completed)
+        status['state'] = 'complete'
+        status['surface_self_intersection_check'] = 'not_run'
+    except Exception as error:
+        status['state'] = 'failed'
+        status['error'] = str(error)
+        failure_log = getattr(error, 'log', None)
+        if failure_log:
+            status['failed_stage_log'] = failure_log
+    status['seconds'] = time.monotonic() - start
+    save_json(directory/'status.json', status)
+    return {'radius': radius, 'state': status['state'], 'attempts': [status]}
 
 
 def read_cases(path, selected):
@@ -349,7 +332,7 @@ def main():
             results = []
             for radius in args.radii:
                 if args.prepare_only:
-                    pipeline_spec(case, output, settings, radius, False)
+                    pipeline_spec(case, output, settings, radius)
                 else:
                     results.append(run_radius(case, output, settings, radius, wm, Pipeline))
                     save_json(output/'summary.json', results)
