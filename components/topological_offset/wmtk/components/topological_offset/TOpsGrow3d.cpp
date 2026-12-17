@@ -1196,21 +1196,33 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
     };
 
-    // Check: the band never holds a simplex its tags forbid. As 2D's, with tets.
+    // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
+    // D(s), every face allowed, a vertex included; I may hold forbidden simplices (a forbidden
+    // curve on A's boundary is in O from the start). Whether claimed tet tid (label 2) has a face
+    // its band forbids, a vertex included, by the config's permission (allowed_*_k(); not the
+    // self-touch clause, which is relative to a take vertex). R3 keeps the same rule (the (C)
+    // check below), and the round's log counts these tets. As 2D's, with tets.
+    const auto claimed_forbidden = [&](const size_t tid) {
+        if (m_tet_attribute[tid].label != 2) return false;
+        int k = band_t(tid);
+        if (k < 0 && nb == 1) k = 0;
+        if (k < 0) return false;
+        const T4 t = sorted_tet(tid);
+        if (!allowed_tet_k(k, tid)) return true;
+        for (const F3& f : faces_of(t)) {
+            if (!allowed_face_k(k, f)) return true;
+        }
+        for (const E2& e : edges_of_tet(t)) {
+            if (!allowed_edge_k(k, e[0], e[1])) return true;
+        }
+        for (const size_t v : t) {
+            if (!allowed_vertex_k(k, v)) return true;
+        }
+        return false;
+    };
     const auto forbidden_in_O = [&]() {
         size_t n = 0;
-        for (const Tuple& t : get_vertices()) {
-            if (inO_v(t.vid(*this)) && !allowed_vertex(t.vid(*this))) ++n;
-        }
-        for (const auto& [a, b] : all_edges()) {
-            if (inO_e(a, b) && !allowed_edge(a, b)) ++n;
-        }
-        for (const F3& f : all_faces()) {
-            if (inO_f(f) && !allowed_face(f)) ++n;
-        }
-        for (const size_t tid : all_tids()) {
-            if (inO_t(tid) && !allowed_tet(tid)) ++n;
-        }
+        for (const size_t tid : all_tids()) n += claimed_forbidden(tid) ? 1 : 0;
         return n;
     };
     // The shortest edge in units of l_k: of O, and with an end in O. As 2D's.
@@ -1647,7 +1659,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     size_t forbidden_max = 0;
     logger().info(
         "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}{}, max_rounds {}, the band may "
-        "touch itself: {}; {}; topology {}; forbidden simplices in O {} (must be 0)",
+        "touch itself: {}; {}; topology {}; claimed tets with a face their band forbids {} (must "
+        "be 0)",
         delta,
         tol,
         l_term,
@@ -3091,6 +3104,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::vector<char> clm_c;
     bool in_qstep = false; // the quality step is running (its operations refused for a cut only)
     std::array<size_t, 4> ncl_ref{}; // refusals by fd_phase: splits, R3b, R3c, R3d (over the run)
+    std::array<size_t, 4> r3_forb_refused{}; // the forbidden-face refusals, by fd_phase, per round
     // SCRATCH 12-16 night, exact: breaks_c(v), and whether v would claim (TAKE_PROBE_NB) for a
     // vertex whose breaks_c(v) was just read false on this mesh, with on_front(v) read once and
     // given (fr). MEASURED (macOS sample, n37 wall, round 1 R3b): on_front() 14% of the pass, about
@@ -3154,6 +3168,20 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (inO_v(v)) set_vband(v, 0);
                     vs.insert(v);
                 }
+            }
+            // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
+            // leaves a claimed tet with a face its band forbids is refused. Why: MEASURED (log
+            // only, r2_sphere_convex_c and r10_sphere_convex_c, checkpoint 8 settings) R3b's
+            // collapses made 560 and 586 such tets in round 1 and R3c's swaps 35 each; R1, R2,
+            // R3a, the quality step and R3d made none; 143 and 154 were left after round 1's R3.
+            for (const T4& t4 : r3_made) {
+                if (!claimed_forbidden(tid_of(t4))) continue;
+                ++r3_forb_refused[size_t(fd_phase)];
+                if (forget) {
+                    memo_forget(r3_removed);
+                    memo_forget(r3_made);
+                }
+                return false;
             }
             std::vector<std::pair<size_t, char>> now;
             std::vector<char> now_fr;
@@ -3223,6 +3251,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // every vertex. As 2D's.
     const auto r3_end = [&](RemeshStats& rs) {
         m_t_ops_grow_check = nullptr;
+        logger().info(
+            "\t[grow] round {} (R3): operations refused for leaving a claimed tet with a face its "
+            "band forbids: splits {}, collapses {}, swaps {}, moves {}",
+            round,
+            r3_forb_refused[0],
+            r3_forb_refused[1],
+            r3_forb_refused[2],
+            r3_forb_refused[3]);
+        r3_forb_refused = {};
         assign_bands();
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
@@ -5449,7 +5486,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             "{} nothing to take; restoring (C): {} derived passes, splits of tets {}, of faces {}, "
             "of edges {}; simplices breaking (C) with size >= l_k left when the take runs {} "
             "(summed over the takes; the largest size {:.4g} l_k); metric cuts {}; claimed "
-            "simplices outside D(s) {} (must be 0); forbidden simplices in O {} (must be 0); "
+            "simplices outside D(s) {} (must be 0); claimed tets with a face their band forbids "
+            "{} (must be 0); "
             "topology (components, Euler characteristic; b1, b2) {}; {}; tets not positively "
             "oriented after the batches: {}; round {:.3f} s, total {:.3f} s",
             round,
@@ -5677,9 +5715,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
         "derived passes, splits of tets {}, of faces {}, of edges {}; simplices breaking (C) with "
         "size >= l_k left when the take runs: in the last round {}, the largest size over the "
-        "run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); forbidden "
-        "simplices in O at the start {}, the most after a round {} (must be 0); shortest edge of "
-        "O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
+        "run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); claimed "
+        "tets with a face their band forbids at the start {}, the most after a round {} (must be "
+        "0); shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
         converged ? "converged"
         : stopped ? "stopped"
                   : "round cap",

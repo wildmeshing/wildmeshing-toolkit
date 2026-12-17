@@ -622,19 +622,27 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
     };
 
-    // Check: the band never holds a simplex its tags forbid (O's simplices that are forbidden to
-    // their band, and those with no band recorded, see vband).
+    // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
+    // D(s), every face allowed, a vertex included; I may hold forbidden simplices (a forbidden
+    // curve on A's boundary is in O from the start). Whether claimed triangle fid (label 2) has a
+    // face its band forbids, a vertex included, by the config's permission (allowed_*_k(); not
+    // the self-touch clause, which is relative to a take vertex). R3 keeps the same rule (the (C)
+    // check below), and the round's log counts these triangles. As 3D's, with triangles.
+    const auto claimed_forbidden = [&](const size_t fid) {
+        if (m_face_extra[fid].label != 2) return false;
+        int k = band_f(fid);
+        if (k < 0 && nb == 1) k = 0;
+        if (k < 0) return false;
+        if (!allowed_face_k(k, fid)) return true;
+        const auto t = oriented_tri_vids(fid);
+        for (size_t j = 0; j < 3; ++j) {
+            if (!allowed_edge_k(k, t[j], t[(j + 1) % 3]) || !allowed_vertex_k(k, t[j])) return true;
+        }
+        return false;
+    };
     const auto forbidden_in_O = [&]() {
         size_t n = 0;
-        for (const Tuple& t : get_vertices()) {
-            if (inO_v(t.vid(*this)) && !allowed_vertex(t.vid(*this))) ++n;
-        }
-        for (const auto& [a, b] : all_edges()) {
-            if (inO_e(a, b) && !allowed_edge(a, b)) ++n;
-        }
-        for (const size_t fid : all_fids()) {
-            if (inO_f(fid) && !allowed_face(fid)) ++n;
-        }
+        for (const size_t fid : all_fids()) n += claimed_forbidden(fid) ? 1 : 0;
         return n;
     };
     // The shortest edge in units of l_k: of O, and of the edges
@@ -1251,7 +1259,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     size_t forbidden_max = 0; // the most forbidden simplices in O after a round
     logger().info(
         "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}{}, max_rounds {}, the band may touch "
-        "itself: {}; {}; topology {}; forbidden simplices in O {} (must be 0)",
+        "itself: {}; {}; topology {}; claimed triangles with a face their band forbids {} (must be "
+        "0)",
         delta,
         tol,
         l_term,
@@ -2402,6 +2411,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<size_t> none_vs;
         return on_front(v) && take(v, none, TAKE_CHECK, none_vs);
     };
+    size_t r3_forb_refused = 0; // the forbidden-face refusals of the round's R3
     const auto r3_begin = [&]() {
         assign_bands();
         brk_c.assign(vert_capacity(), 0);
@@ -2431,6 +2441,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
                 if (inO_f(t.fid(*this))) fband[fkey(t.fid(*this))] = 0;
             }
+            // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
+            // leaves a claimed triangle with a face its band forbids is refused. As 3D's. MEASURED
+            // (log only, dd_c and dd_c_in, checkpoint 8 settings): no R3 operation made one.
+            for (const Tuple& t : tris) {
+                if (!claimed_forbidden(t.fid(*this))) continue;
+                ++r3_forb_refused;
+                return false;
+            }
             std::set<size_t> vs;
             for (const Tuple& t : tris) {
                 for (const size_t v : oriented_tri_vids(t)) vs.insert(v);
@@ -2456,6 +2474,12 @@ void TopoOffsetTriMesh::t_ops_grow()
     // every vertex.
     const auto r3_end = [&](RemeshStats& rs) {
         m_t_ops_grow_check = nullptr;
+        logger().info(
+            "\t[grow] round {} (R3): operations refused for leaving a claimed triangle with a face "
+            "its band forbids {}",
+            round,
+            r3_forb_refused);
+        r3_forb_refused = 0;
         assign_bands();
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
@@ -4015,7 +4039,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             "{} nothing to take; restoring (C): {} derived passes, splits of triangles {}, of "
             "edges {}; simplices breaking (C) with diameter >= l_k left when the take runs {} "
             "(summed over the takes; the largest diameter {:.4g} l_k); metric cuts {}; claimed "
-            "simplices outside D(s) {} (must be 0); forbidden simplices in O {} (must be 0); "
+            "simplices outside D(s) {} (must be 0); claimed triangles with a face their band "
+            "forbids {} (must be 0); "
             "topology (components, Euler characteristic) {}; {}; triangles not positively "
             "oriented after the batches: {}; round {:.3f} s, total {:.3f} s",
             round,
@@ -4237,7 +4262,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         "derived passes, splits of triangles {}, of edges {}; simplices breaking (C) with "
         "diameter >= l_k left when the take runs: in the last round {}, the largest diameter "
         "over the run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); "
-        "forbidden simplices in O at the start {}, the most after a round {} (must be 0); "
+        "claimed triangles with a face their band forbids at the start {}, the most after a "
+        "round {} (must be 0); "
         "shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
         converged ? "converged"
         : stopped ? "stopped"
