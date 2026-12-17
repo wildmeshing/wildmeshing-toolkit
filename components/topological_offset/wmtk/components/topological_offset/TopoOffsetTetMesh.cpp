@@ -543,7 +543,7 @@ bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
     // See the declaration. The caller has a tracked face (m_is_surface_fs); the offset surface
     // is surface_envelope_for_face()'s to answer, and is excluded here for vertex_is_held().
     // Every region boundary, the input complex's included, in the loop as in a TetWild pass. The
-    // grow loop with WMTK_GROW_HOLD_TRACKED: every tracked face (m_t_ops_grow_hold_tracked).
+    // grow loop: every tracked face (m_t_ops_grow_hold_tracked).
     return m_t_ops_grow_hold_tracked || !face_is_offset_surface_live(f);
 }
 

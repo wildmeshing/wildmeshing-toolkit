@@ -3597,14 +3597,14 @@ public:
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_COLLAPSE_HOOKS (TOpsGrow3d.cpp): the grow loop's
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
     /// collapse_before_vertex() asks the first (O's faces at v1, the level set, O's order) before
     /// anything else; collapse_edge_before() asks the second (O's link condition) last, after the
     /// base's rules and the link condition with the features. False refuses; the loop counts its
     /// own refusals.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SWAP_HOOK (TOpsGrow3d.cpp): the grow loop's own
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's own
     /// swap rules on the engine's swap, null elsewhere: asked first in swap_before_interior()
     /// (surface false) and in swap_before_surface() (true) with the ring's tets. False refuses;
     /// the loop counts its own refusals.
@@ -3670,8 +3670,8 @@ public:
     /// engine's tests and the grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag
     /// m_t_ops_grow_checked says the check already passed on the mesh as it stands.
     bool m_t_ops_grow_smooth_tries = false;
-    /// EXPERIMENTAL_t_ops_grow, WMTK_GROW_HOLD_TRACKED=1 (TOpsGrow3d.cpp): every tracked face is
-    /// held (face_is_held(), surface_envelope_for_face()), the live offset surface included.
+    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
+    /// surface_envelope_for_face()), the live offset surface included.
     bool m_t_ops_grow_hold_tracked = false;
     bool m_t_ops_grow_checked = false;
     bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)

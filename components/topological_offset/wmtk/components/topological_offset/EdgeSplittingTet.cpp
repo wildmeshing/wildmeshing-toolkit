@@ -565,11 +565,11 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
     // engine's split writes it: the new vertex on the input complex iff its label is 1
     // (mark_input_complex_vertices(), close_labels()), and each new tet's stored quality
     // (TetOptimizerMesh::split_edge_after()); the copies above carry the parent's. MEASURED (s46,
-    // without it, WMTK_GROW_COLLAPSE_ENGINE_RULES): the engine's collapse refused 32 tries for
-    // app_leaves_input onto a vertex of I with the flag unset, and 2 for its AMIPS rule on a
-    // stale stored quality; with it (u4) none, and the output is that of the rules ahead of the
-    // engine's call (u3). Without WMTK_GROW_COLLAPSE_ENGINE_RULES the outputs do not change (u3
-    // identical to s43).
+    // without it, the grow loop's collapses under the engine's rules): the engine's collapse
+    // refused 32 tries for app_leaves_input onto a vertex of I with the flag unset, and 2 for its
+    // AMIPS rule on a stale stored quality; with it (u4) none, and the output is that of the same
+    // rules ahead of the engine's call (u3). With those rules ahead of the call the outputs do not
+    // change (u3 identical to s43).
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
         for (const Tuple& l : locs) set_cell_quality(l.tid(*this), get_quality(l));

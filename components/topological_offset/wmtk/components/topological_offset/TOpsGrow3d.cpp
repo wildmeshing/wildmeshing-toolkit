@@ -518,10 +518,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (f may not rise above max(delta + tol, f where it started)), no inverted tet, the engine's
     // quality veto, and (C) for every front vertex whose star the move changes. Without it such a
     // vertex is frozen. Why: Uday 12-15, "Give remeshing freedom ... envelopes and the tolerance
-    // band are the only holds"; 2D's chart smoothing (608f94d183, Decision 1) frees it too. A move
-    // changes no simplex and no label, so the tets at the vertex keep their forbidden faces, and
-    // (C) keeps them small: no take can claim them after it. MEASURED (n25): the tets above
-    // stop_energy that no collapse or swap removes have 3-4 vertices on such a front.
+    // band are the only holds". A move changes no simplex and no label, so the tets at the vertex
+    // keep their forbidden faces, and (C) keeps them small: no take can claim them after it.
+    // MEASURED (n25): the tets above stop_energy that no collapse or swap removes have 3-4
+    // vertices on such a front.
     const bool smooth_contact = [] {
         const char* e = std::getenv("WMTK_GROW_SMOOTH_CONTACT");
         return e != nullptr && std::string(e) == "1";
@@ -590,19 +590,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_QUALITY_OPS");
         return e != nullptr && std::string(e) == "3";
     }();
-    // WMTK_GROW_COLLAPSE_TRIWILD=1: R3b accepts a collapse whose new tets have worst AMIPS <=
-    // max(stop_energy, the worst of a's star before), TriWild's rule
-    // (TriOptimizerMesh::collapse_quality_allowed(); TetWild's has no stop_energy term). 2D: the
-    // old rule (no rise at all) refused 3633 of 7418 collapse directions in the F-distance strip
-    // by that alone.
-    const bool collapse_triwild = [] {
-        const char* e = std::getenv("WMTK_GROW_COLLAPSE_TRIWILD");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN=1: R3b refuses a collapse that leaves an edge longer than 4/3
-    // of its target (TetOptimizerMesh::collapse_leaves_long_edge(), TetWild's
-    // limit_collapse_length). 2D: with TriWild's AMIPS rule alone, 110-185 such edges per round,
-    // split again by the next round's R3a.
+    // WMTK_GROW_COLLAPSE_LIMIT_LEN=1: R3b's and the quality step's collapses run with TetWild's
+    // limit_collapse_length: the engine refuses a collapse that leaves an edge longer than 4/3 of
+    // its target (TetOptimizerMesh::collapse_leaves_long_edge()). 2D: with TriWild's AMIPS rule
+    // alone, 110-185 such edges per round, split again by the next round's R3a.
     const bool collapse_limit_len = [] {
         const char* e = std::getenv("WMTK_GROW_COLLAPSE_LIMIT_LEN");
         return e != nullptr && std::string(e) == "1";
@@ -2457,250 +2448,35 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     };
     const bool remesh = env_on("WMTK_GROW_REMESH");
-    // Step 4 (12-17, 3D first): R3 on the engine's passes and the engine's tracked-feature rules
-    // (envelopes, the point ball), one switch per sub-step, each off = the loop as before.
-    // WMTK_GROW_STEP4_LOG=1, log only: what the later sub-steps depend on, read where R3 starts
-    // (step4_log_r3_start(), below) and around R3b and R3d (un-rounded vertices).
-    const bool step4_log = env_on("WMTK_GROW_STEP4_LOG");
-    // WMTK_GROW_ROUND_AFTER=1: R3d ends with the engine's rounding sweep (round_all_vertices()), as
-    // TetWild's local_operations() follows every smoothing pass with it
-    // (TetOptimizerMesh::mesh_improvement()). Without it a vertex rounds only where smooth_before()
-    // visits it, before its move, so one whose rounding inverted a tet there stays exact although
-    // the moves after it may have made its rounding possible. MEASURED (s41, the 8 cases, 30
-    // rounds): the sweep rounded 0 vertices in every round, the outputs byte-identical to the
-    // loop without it; every vertex was rounded where R3b starts and after R3d's smoothing (s40).
-    const bool round_after = env_on("WMTK_GROW_ROUND_AFTER");
-    // WMTK_GROW_SMOOTH_BALL=1: R3d moves an anchored tracked point (stored order 3, a feature point
-    // id) off the wall and off the front as any vertex of its side: the engine's smoother holds it
-    // inside its anchor's ball (smoothing_position_is_allowed(), feature_point_ball_contains()) and
-    // its tracked curves and faces in their tubes and envelopes. A tracked point with no anchor has
-    // no ball and stays frozen. Why: decided (Uday, step 4), the engine's tracked-feature rules
-    // (the point ball) in place of the freeze. MEASURED (s42, the 8 cases, every tracked point
-    // anchored, off the wall and the front): moved per round one_edge 3, 1 of 4; wall 1, 1, 0 of
-    // 2; double_sphere_through 3, 4, 3, 1, 0 of 40; two_segments 2, 0, 0 of 4; none in point,
-    // r10_sphere_convex_a_in, r10_sphere_convex_d_in, r2_sphere_convex_c (outputs identical
-    // there). Most refusals are the engine's position checks (its envelope count: the ball, a
-    // tube, containment): per round 2 of 2 in r10_sphere_convex_a_in, r10_sphere_convex_d_in and
-    // r2_sphere_convex_c, 1 of 3 in point (the other 2 its quality veto). The ball's radius is the
-    // envelope's eps, l / 50, and the smoother refuses a solve that ends outside it rather than
-    // shortening the step. Rounds unchanged, c_stale 0, every anchor kept within its radius
-    // (feature_retention()).
-    const bool smooth_ball = env_on("WMTK_GROW_SMOOTH_BALL");
-    // WMTK_GROW_COLLAPSE_ENGINE_AMIPS=1: R3b's AMIPS rule (and the quality step's collapses') is
-    // TetWild's engine rule (TetOptimizerMesh::collapse_quality_allowed()): each new tet no worse
-    // than the worst tet at a before (read fresh, get_quality(), where the engine reads its stored
-    // quality), and no test where a is un-rounded. It replaces WMTK_GROW_COLLAPSE_TRIWILD's
-    // allowance up to stop_energy^3. Why: decided (Uday, step 4), the AMIPS rule per dimension,
-    // each its engine's: 3D's has no stop_energy term, 2D's (TriWild's) has. MEASURED (s43 against
-    // s42, the 8 cases, every output changed): R3b's last pass refuses 10k-65k directions per round
-    // for the AMIPS rise (171-4137 before), and leaves 1.06x (point) to 2.9x
-    // (r10_sphere_convex_a_in) the short edges; rounds the same but two_segments 3 -> 4,
-    // r10_sphere_convex_a_in 8 -> 2; the final worst AMIPS lower in 7 cases (r2_sphere_convex_c
-    // 94.5 -> 60.2), higher in one_edge (38.1 -> 41.7); wall within 10% but r10_sphere_convex_a_in
-    // 33.5 -> 15.0 s.
-    const bool collapse_engine_amips = env_on("WMTK_GROW_COLLAPSE_ENGINE_AMIPS");
-    // WMTK_GROW_COLLAPSE_ENGINE_RULES=1: R3b's collapse (and the quality step's) runs under the
-    // engine's rules, as TetWild's: m_t_ops off (the component's collapse hooks run their rules,
-    // not the bookkeeping alone), TetWild's rules (m_op_rules), limit_collapse_length set as
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN, the engine's after-check on the tracked faces in place of
-    // m_t_ops_hold. The stored quality the engine's AMIPS rule reads is refreshed where R3b and the
-    // quality step start (the operations keep it after that). try_collapse()'s guards stay ahead of
-    // the engine's call, less those the engine asks itself: the wall's planes, the curve tubes,
-    // an inverted tet, an edge left long, the link condition of the tracked features. MEASURED
-    // (s44 against s43, the 8 cases, with WMTK_GROW_COLLAPSE_ENGINE_AMIPS): outputs identical in
-    // 6, different in r10_sphere_convex_d_in and r2_sphere_convex_c (rounds and final worst AMIPS
-    // the same). Two engine-only refusals fired, both only in round 1.
-    // (1) app_leaves_input, in R3b: 2 in r10_sphere_convex_d_in, 30 in r2_sphere_convex_c. In each
-    // of the 14 logged (s46) both ends are vertices of I (label 1), but b's m_is_on_input is 0.
-    // From the code (not logged): close_labels() and mark_input_complex_vertices() write the flag
-    // with the label, the engine-path split (split_edge_after()) gives a new vertex its edge's
-    // label and leaves the flag false; the grow loop does not keep the flag (as 2D's comment,
-    // Optimize2d.cpp, says). The rule reads a stale flag, not a vertex leaving I.
-    // (2) the AMIPS rule on the stored quality, in the quality step: 2 in r2_sphere_convex_c, one
-    // try twice (s47: a front vertex onto a front vertex; worst AMIPS^3 at a stored 8.86e6, fresh
-    // 1.28e7, after 1.04e7): a tet at a changed after the step's refresh and its stored quality
-    // was not updated. surface_leaves_envelope, edge_leaves_envelope, feature_point and
-    // after_order2_chord 0 everywhere. Wall within 8% (r10_sphere_convex_d_in 161.1 -> 173.0 s,
-    // r2_sphere_convex_c 184.9 -> 195.2 s). Since the grow path's splits write m_is_on_input and
-    // the stored quality (marching_split_edge_after(), split_face_after(), split_tet_after()) and
-    // the take's relabel the flag: MEASURED (u4 against u3, the 8 cases, u3 identical to s43):
-    // outputs identical in all 8, app_leaves_input and quality 0 in every round; no vertex's flag
-    // disagrees with its label at any R3 phase (step4_stale()); the stored quality is stale only
-    // at round 1's R3 start, from the construction (21417-43032 tets), so the refresh where R3b
-    // starts matters in round 1 alone (0 stale at every phase of the later rounds).
-    const bool collapse_engine_rules = env_on("WMTK_GROW_COLLAPSE_ENGINE_RULES");
-    // WMTK_GROW_HOLD_TRACKED=1: from the start of the loop every tracked face is held to its
-    // labels' envelopes (m_t_ops_grow_hold_tracked: face_is_held(), surface_envelope_for_face()),
-    // the faces where O's front lies on a tracked surface included, which without it have no
-    // envelope and which no operation's containment check reads. Why: without it R3b's collapses
-    // along a curved input surface leave chords outside the surface's envelope there, and nothing
-    // refuses them (step4_faces(): r10_sphere_convex_a_in 145 faces from round 1's R3b on, worst
-    // point 5.0 eps off the surface; r10_sphere_convex_d_in 90). MEASURED (s45 against s44, the 8
-    // cases, with WMTK_GROW_COLLAPSE_ENGINE_AMIPS and _RULES): the faces outside their labels'
-    // envelopes 0 at every R3 start and after every phase, in every round of every case, and R3a's
-    // containment check never throws; outputs identical in 6, different in r10_sphere_convex_a_in
-    // (rounds 2, final worst AMIPS 35.48 -> 35.56) and r10_sphere_convex_d_in (rounds 4, 73.13 ->
-    // 73.34); wall within 3%. Again with the grow path's splits keeping m_is_on_input and the
-    // stored quality (u5 against s45): identical but r2_sphere_convex_c (rounds 3, final worst
-    // AMIPS 60.16, both unchanged), whose 30 app_leaves_input and 2 AMIPS refusals on the stale
-    // state are gone; the outside count 0 at every R3 start, no throw.
-    const bool hold_tracked = env_on("WMTK_GROW_HOLD_TRACKED");
+    // R3 runs on the engine's passes under the engine's rules for the tracked features (the
+    // envelopes, the curve tubes, the point ball), with the loop's own rules (O, the level set,
+    // (C)) as the passes' hooks (Uday, step 4). Each rule says, where it runs, what measured it.
+    //
+    // Every tracked face is held to its labels' envelopes from the start of the loop
+    // (m_t_ops_grow_hold_tracked: face_is_held(), surface_envelope_for_face()), the faces where
+    // O's front lies on a tracked surface included, which would otherwise have no envelope and
+    // which no operation's containment check would read. Why: without it R3b's collapses along a
+    // curved input surface leave chords outside the surface's envelope there, and nothing refuses
+    // them (r10_sphere_convex_a_in 145 faces from round 1's R3b on, worst point 5.0 eps off the
+    // surface; r10_sphere_convex_d_in 90). MEASURED (s45 against s44, the loop without the hold,
+    // the 8 cases): the faces outside their labels' envelopes 0 at every R3 start and after every
+    // phase, in every round of every case, and R3a's containment check never throws; outputs
+    // identical in 6, different in r10_sphere_convex_a_in (rounds 2, final worst AMIPS 35.48 ->
+    // 35.56) and r10_sphere_convex_d_in (rounds 4, 73.13 -> 73.34); wall within 3%. Again with
+    // the grow path's splits keeping m_is_on_input and the stored quality (u5 against s45):
+    // identical but r2_sphere_convex_c (rounds 3, final worst AMIPS 60.16, both unchanged), whose
+    // 30 app_leaves_input and 2 AMIPS refusals on the stale state are gone; the outside count 0 at
+    // every R3 start, no throw.
     struct HoldReset
     {
         bool& on;
         ~HoldReset() { on = false; }
     } hold_reset{m_t_ops_grow_hold_tracked};
-    m_t_ops_grow_hold_tracked = hold_tracked;
-    // WMTK_GROW_FEATURE_ENGINE=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES and WMTK_GROW_HOLD_TRACKED):
-    // try_collapse() no longer holds the tracked features by their orders (a tracked point never
-    // removed; a vertex of order 1 or 2 only along an edge of its order); the engine's rules for
-    // them decide: the point ball (collapse_breaks_feature_point()), the curves' tubes, every
-    // tracked face left at b in its labels' envelopes, the order-2 chord, the link condition of
-    // the tracked features, and the component's app_leaves_region and app_order2. Why: decided
-    // (Uday, step 4), the engine's tracked-feature rules in place of the order rule. Without
-    // the engine's rules nothing would hold a feature, and without the hold a tracked face where
-    // O's front lies on it would have no envelope. MEASURED (u6 against u5, the 8 cases): the
-    // order rule's refusals (R3b's last pass, summed over rounds: 33-1376 tracked point, 24-81955
-    // off its feature) are 0, and the engine's rules refuse in their place (over R3b and the
-    // quality step: feature_point 39-43 in one_edge and double_sphere_through,
-    // surface_leaves_envelope 92-7108, app_order2 5-723, app_leaves_region 173-276,
-    // app_leaves_input 7-28, edge_leaves_envelope 11-102, feature_leaves_tube 10, substructure_link
-    // 8), the rest by try_collapse()'s other guards. Outputs identical in 7; double_sphere_through
-    // differs (rounds 5, final worst AMIPS 83.95, R3b's collapses per round the same). Every anchor
-    // kept within its radius (feature_retention()), the tracked curve edges and surface faces
-    // counted as without it, the volume of I as without it (double_sphere_through 1.33764
-    // -> 1.33710 against 1.33707, r2_sphere_convex_c 0.45633 -> 0.45584 both), the outside count 0
-    // at every R3 start. Wall within 5%.
-    const bool feature_engine = env_on("WMTK_GROW_FEATURE_ENGINE");
-    if (feature_engine && !(collapse_engine_rules && hold_tracked))
-        log_and_throw_error(
-            "WMTK_GROW_FEATURE_ENGINE runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES and "
-            "WMTK_GROW_HOLD_TRACKED");
-    // WMTK_GROW_COLLAPSE_HOOKS=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES): try_collapse()'s rules
-    // for O and the level set (o_rules_front(), o_rules_sub(), o_rules_link()) run inside the
-    // engine's collapse, through its application hooks (m_t_ops_grow_collapse_vertex: first in
-    // collapse_before_vertex(); m_t_ops_grow_collapse_last: O's link condition, last in
-    // collapse_edge_before()), in place of ahead of its call; try_collapse() keeps its queue and
-    // its other guards. Each rule only reads the mesh, so where it runs decides only which guard
-    // counts a refusal: every one of them, and every engine refusal (c_engine), is a 3-edge guard
-    // of R3b's skip rule, so the skips, and the output, are the same. Why: step 4 runs R3b as
-    // the engine's collapse pass with our rules as its hooks; this moves the rules alone, ahead
-    // of the pass. MEASURED (u7 against u6, the 8 cases): out.msh md5 identical in all 8, rounds
-    // and worst AMIPS the same, wall within 5%.
-    const bool collapse_hooks = env_on("WMTK_GROW_COLLAPSE_HOOKS");
-    if (collapse_hooks && !collapse_engine_rules)
-        log_and_throw_error(
-            "WMTK_GROW_COLLAPSE_HOOKS runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES");
-    // WMTK_GROW_COLLAPSE_PASS=1 (with WMTK_GROW_COLLAPSE_HOOKS): R3b is the engine's collapse pass
-    // (collapse_all_edges(true)) on the refreshed stored quality, under the rules
-    // WMTK_GROW_COLLAPSE_ENGINE_RULES sets, with the hooks: its queue (both directions, shortest
-    // first, the new tets' edges queued again, a refused try retried where the mesh changed) in
-    // place of R3b's passes and their skip rule. The quality step's collapse is the hooks and the
-    // engine's collapse_edge() alone. try_collapse()'s own guards then run nowhere: under the
-    // switches it needs they are the engine's, but for the flat half of 4 (a new tet at
-    // get_quality() >= MAX_ENERGY, which the engine's AMIPS rule admits where a is un-rounded or
-    // its star holds one), which runs first in the hook. The hook also records the try (r3_removed,
-    // a, b) and the (C) check's accept path drops the kept answers the collapse changes. The hooks
-    // keep state (brk_c, the memo, the kept answers) and the engine screens with dry runs only in
-    // its parallel passes: the loop runs at num_threads 0 only (thrown where it starts). Why: step
-    // 4, R3b as the engine's pass with our rules as its hooks. MEASURED (u8 against u7, the 8
-    // cases, every one changed): each converges, in the same rounds but two_segments (4 -> 5);
-    // final worst AMIPS higher in wall (47.49 -> 53.01), two_segments (63.81 -> 72.62),
-    // r10_sphere_convex_d_in (73.34 -> 78.15), r2_sphere_convex_c (60.16 -> 70.3), lower in point,
-    // one_edge, r10_sphere_convex_a_in, the same in double_sphere_through. The edges still shorter
-    // than 4/5 l s after R3b within 1% of u7's (higher by 0.6-1.0% in every round of the two
-    // largest, r10_sphere_convex_d_in and r2_sphere_convex_c, with fewer collapses in round 1:
-    // 22260 -> 22167, 30848 -> 30697; lower in the others); front vertices breaking (C) after R3
-    // as u7 (1 in round 1 of r10_sphere_convex_d_in, else 0). R3b slower in every round after the
-    // first (r10_sphere_convex_d_in 66.3/13.2/8.3/6.4 -> 80.7/26.1/18.7/15.0 s,
-    // r2_sphere_convex_c 85.8/16.4/9.1 -> 97.6/31.1/20.0 s; wall 180.6 -> 225.5 s, 202.7 ->
-    // 236.4 s): the tries 4 refused ahead of the engine's call now reach the engine's rules that
-    // run before its AMIPS rule and the hooks, surface_leaves_envelope among them
-    // (r10_sphere_convex_d_in, round 2: 31339 refusals against 985; inverted 37735 against 5295,
-    // the engine's AMIPS rule 77095 against 0, where u7's 4 refused 173959 for the worst AMIPS
-    // rising in R3b's last pass alone).
-    // It needs WMTK_GROW_FEATURE_ENGINE too: without it the order rules (try_collapse()'s 1),
-    // which only try_collapse() asks, would run nowhere. As 2D's.
-    const bool collapse_pass = env_on("WMTK_GROW_COLLAPSE_PASS");
-    if (collapse_pass && !(collapse_hooks && feature_engine))
-        log_and_throw_error(
-            "WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS and "
-            "WMTK_GROW_FEATURE_ENGINE");
-    // WMTK_GROW_COLLAPSE_PASS_REPEAT=1 (with WMTK_GROW_COLLAPSE_PASS; a measured variant): the
-    // engine's collapse pass is called again while the last call collapsed an edge. Why: the
-    // pass retries a refused try only where an end of it changed, and some of our rules read up
-    // to 3 edges away (the link conditions, O's order, (C)). MEASURED (u8r against u8, the 8
-    // cases): in round 1, where the first call is u8's, the later calls collapse 0-19 edges; rounds
-    // the same, final worst AMIPS the same but wall's (53.01 -> 52.98); the edges still shorter
-    // than 4/5 l s after R3b fewer by 0-0.2% (r10_sphere_convex_d_in, round 1: 104663 -> 104521,
-    // where u7 left 103955); R3b 1.2-2.3 times slower (wall 225.5 -> 305.2 s, 236.4 -> 309.7 s in
-    // the two largest). The localized retry misses little; the difference to u7 is the engine's
-    // order.
-    const bool collapse_pass_repeat = env_on("WMTK_GROW_COLLAPSE_PASS_REPEAT");
-    if (collapse_pass_repeat && !collapse_pass)
-        log_and_throw_error(
-            "WMTK_GROW_COLLAPSE_PASS_REPEAT runs only with WMTK_GROW_COLLAPSE_PASS");
-    // WMTK_GROW_SWAP_HOOK=1: R3c's (and the quality step's) rule for O (nothing the swap removes
-    // in O's substructure: the edge of O's order 0, the face not O's) and the order-0 rule (an edge
-    // removed of stored order 0, off the box; a tracked-surface edge never flipped) run in the
-    // engine's swap through m_t_ops_grow_swap_hook (first in swap_before_interior() and in
-    // swap_before_surface()), instead of before its call; R3c keeps its loop. The hook reads
-    // the removed edge or face as the common vertices of the ring's tets. Why: step 4, the swaps
-    // as the engine's passes with our rules as their hooks. MEASURED (u8a against u8, the 8 cases,
-    // with WMTK_GROW_COLLAPSE_PASS): outputs identical in all 8.
-    const bool swap_hook = env_on("WMTK_GROW_SWAP_HOOK");
-    // WMTK_GROW_SWAP_PASS=1 (with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS): R3c is the
-    // engine's swap passes, once each, on the refreshed stored quality, under TetWild's rules:
-    // swap_all_edges_all(), then swap_all_faces(), each to convergence, longest first, in place of
-    // one pass over the edges and one over the faces. The hook also records the swap
-    // (r3_removed). The ring of one tag set and one label is the engine's (swap_capture_tag()).
-    // MEASURED (u8b against u8, the 8 cases, every one changed): each converges; rounds fewer in
-    // double_sphere_through (5 -> 4) and two_segments (5 -> 3), one more in r2_sphere_convex_c (3
-    // -> 4, its worst AMIPS 70.3 in each of the last three), the same in the others; final worst
-    // AMIPS 13.52-86.44 (u8: 14.2-83.95), higher in one_edge (32.8 -> 44.18), two_segments (72.62
-    // -> 79.45), r10_sphere_convex_d_in (78.15 -> 80.61). Round 1 makes more edge swaps (point
-    // 874 -> 1838, r10_sphere_convex_d_in 7269 -> 11580, r2_sphere_convex_c 12173 -> 19724) and
-    // fewer face swaps (30 -> 0, 470 -> 337, 749 -> 528). The swaps refused for (C) and the
-    // qclaim refusals of swaps rise, the latter over the run 484 -> 915 (wall), 3077 -> 5498
-    // (r10_sphere_convex_d_in), 3367 -> 7133 (r2_sphere_convex_c). R3c 1.2-1.7 times slower in
-    // round 1 (r10_sphere_convex_d_in 5.5 -> 7.3 s, r2_sphere_convex_c 7.9 -> 10.8 s), about as
-    // fast after it.
-    const bool swap_pass = env_on("WMTK_GROW_SWAP_PASS");
-    if (swap_pass && !(swap_hook && collapse_pass))
-        log_and_throw_error(
-            "WMTK_GROW_SWAP_PASS runs only with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS");
-    // WMTK_GROW_SURFACE_FLIP=1 (with WMTK_GROW_SWAP_PASS): the hook no longer refuses an edge on a
-    // tracked surface in swap_before_surface(), so the engine's surface flip decides
-    // (prepare_surface_flip(), the component's swap_before_surface(), both new faces in their
-    // envelopes); the rule for O still runs there. The quality step's swaps still refuse such an
-    // edge (try_swap(), edge_free()): R3c's pass alone flips. MEASURED (u9 against u8b, the 8
-    // cases): outputs identical in point, one_edge, two_segments (no flip), different in the
-    // others; surface flips per round: wall 5/13/0, double_sphere_through 58/12/5,
-    // r10_sphere_convex_a_in 11/3, r10_sphere_convex_d_in 99/27/13/4, r2_sphere_convex_c
-    // 443/92/40/22. Each converges, in the same rounds but double_sphere_through (4 -> 3); final
-    // worst AMIPS the same but double_sphere_through (86.44 -> 83.74) and r10_sphere_convex_a_in
-    // (36.84 -> 36.54); tracked faces outside their labels' envelopes 0 after every R3 phase; every
-    // anchored tracked point keeps a vertex within its radius (feature_retention()); the qclaim
-    // refusals of swaps 5498 -> 5525 (r10_sphere_convex_d_in), 7133 -> 7208 (r2_sphere_convex_c).
-    const bool surface_flip = env_on("WMTK_GROW_SURFACE_FLIP");
-    if (surface_flip && !swap_pass)
-        log_and_throw_error("WMTK_GROW_SURFACE_FLIP runs only with WMTK_GROW_SWAP_PASS");
+    m_t_ops_grow_hold_tracked = true;
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
         log_and_throw_error("WMTK_GROW_SPACING runs only without WMTK_GROW_REMESH");
-    size_t vcap_round0 = 0; // SCRATCH 12-16 afternoon, log only: vertex slots when the round starts
-    // Exact (12-14, 12-16 afternoon): R3b skips the tries that cannot change (r3b_collapse(),
-    // below), and also a direction a -> b refused by a guard that reads only Cl St(a) and the
-    // positions and sizing of a, b and Lk(a) (the guards up to WMTK_GROW_COLLAPSE_LIMIT_LEN's in
-    // try_collapse(): tracked point, off its feature, the wall's planes, the curve tubes, flat or
-    // inverted, the worst AMIPS, an edge left long), unless a collapse since the refusal had a
-    // within 1 edge of its y. A collapse x -> y changes only the tets at y and moves no vertex, so
-    // Cl St(a) changes only for a = y or a in Lk(y); every guard before the refusing one reads the
-    // same, so the same guard refuses and every count is unchanged. Why the 1-edge rule: the
-    // 3-edge rule alone retries about 740k tries in R3b's later passes of r2_c's round 1 (n65,
-    // restricted gap cut: run 1,012,466, skipped 703,690), most refused as flat (97,534 per
-    // direction in the last pass), a guard of St(a) alone.
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
     if (spacing && !remesh)
@@ -2840,14 +2616,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     {
         SubKept o;
     };
-    // Exact (12-16 night): R3b keeps the answers through its passes
+    // Exact (12-16 night): R3b keeps the answers through its pass
     // (nothing but its collapses changes the mesh there), and a collapse a -> b drops only those
     // it can change. Each answer reads the closed star of its simplex alone: a vertex's order and
     // whether it is on a face of the substructure read the faces, edges and tets at it; an edge's
     // order the faces at it and the tets at those; a face's the tets at it (O's labels). The
     // collapse changes the stars of the vertices, edges and faces of the tets it removes, and of
     // the edges and faces with b of the tets it makes (the removed ones with a renamed b, some
-    // there before it).
+    // there before it). A refused collapse rolls the mesh back to what the kept answers read
+    // (their keys are sorted vertex ids, not tet ids), so it drops none.
     // MEASURED (macOS sample, n44 wall, round 1 R3b): the link conditions 19% of the pass, most
     // of it reading again, after each collapse, answers far from it. It also keeps O's vertex
     // order (o_order_v(): St(v) alone; MEASURED, n42 wall, round 1 R3b: compute_vertex_order()
@@ -2957,34 +2734,27 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     struct RemeshStats
     {
-        size_t splits = 0, collapses = 0, passes = 0, short_left = 0, swaps = 0, face_swaps = 0;
-        // R3b's refusals in its last pass (the edges still shorter than 4/5 l s, and why), per
-        // direction tried, by the first guard that refuses in try_collapse()'s order: tracked
-        // features (a tracked point; a vertex of a curve or a surface off it; the domain wall not
-        // kept in its planes; a tracked curve edge outside its tube; the link condition of the
-        // tracked features), O (a vertex of O on no edge of O; a vertex of O's substructure off it,
-        // of order 3 in it, or where it is not kept (not straight, or a face neither kept in its
-        // plane nor of O's boundary); a new front face off the tolerance band; the link condition
-        // of O), the level set (b newly on the front off the level set; Rule V), geometry (a tet
-        // flat or inverted; the worst AMIPS rising), and the engine's collapse itself (a stored
-        // tracked face outside its envelope).
-        size_t c_point = 0, c_off_feature = 0, c_bend = 0, c_tube = 0, c_feature_link = 0,
-               c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
-               c_join = 0, c_rule_v = 0, c_flat = 0, c_amips = 0, c_engine = 0;
+        size_t splits = 0, collapses = 0, short_left = 0, swaps = 0, face_swaps = 0;
+        // R3b's refusals by the loop's own rules, over its pass (the collapse hooks count them):
+        // O (a vertex of O on no edge of O; a vertex of O's substructure off it, of order 3 in it,
+        // or where it is not kept (not straight, or a face neither kept in its plane nor of O's
+        // boundary); a new front face off the tolerance band; the link condition of O), the level
+        // set (b newly on the front off the level set; Rule V), a new tet flat; and, for the
+        // quality step's collapses, the engine's refusals (c_engine). The engine counts its own
+        // (m_collapse_reject).
+        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
+               c_join = 0, c_rule_v = 0, c_flat = 0, c_engine = 0;
         size_t c_take = 0; // WMTK_GROW_SPACING: a would be a take vertex removed
-        size_t c_long = 0; // WMTK_GROW_COLLAPSE_LIMIT_LEN: an edge left longer than 4/3 l s
         // R3c's refusals: the removed edge or face on a tracked surface or curve; tets of two
         // tracked features; in O's substructure; tets of two labels; the engine (its AMIPS rule,
         // an inverted tet, the new simplex already there).
         size_t s_tracked = 0, s_feature = 0, s_o = 0, s_label = 0, s_engine = 0;
         size_t c_after = 0; // front vertices breaking (C) with size >= l_k after R3
         // (C) kept: operations refused because a front vertex whose star they changed broke (C)
-        // after them and not before: R3a split attempts, R3b collapses (last pass; c_C_all over
-        // every pass), R3c swaps. c_stale: vertices whose (C) state as R3 kept it (brk_c)
-        // disagrees with a fresh reading after R3 (must be 0).
-        size_t c_C = 0, c_C_all = 0, s_C = 0, a_C = 0, c_stale = 0;
-        // R3b's tries (r3b_collapse()): run, and skipped as unable to change.
-        size_t b_tried = 0, b_skipped = 0;
+        // after them and not before: R3a split attempts, R3b collapses, R3c swaps. c_stale:
+        // vertices whose (C) state as R3 kept it (brk_c) disagrees with a fresh reading after R3
+        // (must be 0).
+        size_t c_C = 0, s_C = 0, a_C = 0, c_stale = 0;
         // Tracked curve edges and tracked surface faces, the wall left out, after R3: all of
         // them, and those the held collapse does not test (a curve edge with no engine tags, so
         // no tube; a surface face without the stored tracking or an envelope), per feature.
@@ -3005,33 +2775,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
                d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
-        // Step 4: un-rounded vertices where R3b starts and after R3d's smoothing pass
-        // (WMTK_GROW_STEP4_LOG); the vertices R3d's rounding sweep rounded, and the un-rounded
-        // left after it (WMTK_GROW_ROUND_AFTER); anchored tracked points R3d gave a move
-        // (WMTK_GROW_SMOOTH_BALL).
-        size_t ur_b = 0, ur_d = 0, d_rounded = 0, ur_left = 0, d_ball = 0;
-        void take_refusals(const RemeshStats& o)
-        {
-            c_point = o.c_point;
-            c_off_feature = o.c_off_feature;
-            c_bend = o.c_bend;
-            c_tube = o.c_tube;
-            c_feature_link = o.c_feature_link;
-            c_o_alone = o.c_o_alone;
-            c_off_o = o.c_off_o;
-            c_o_branch = o.c_o_branch;
-            c_o_bend = o.c_o_bend;
-            c_band = o.c_band;
-            c_o_link = o.c_o_link;
-            c_join = o.c_join;
-            c_rule_v = o.c_rule_v;
-            c_flat = o.c_flat;
-            c_amips = o.c_amips;
-            c_C = o.c_C;
-            c_engine = o.c_engine;
-            c_take = o.c_take;
-            c_long = o.c_long;
-        }
+        // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
+        // tracked points R3d gave a move.
+        size_t d_rounded = 0, ur_left = 0, d_ball = 0;
     };
     // (C) kept by every R3 operation, as 2D's: a front vertex whose star a split, a collapse, a
     // swap or a move changes may break (C) with size >= l_k after it only if it did before (a
@@ -3048,14 +2794,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // it removes and of the tets it makes, and nothing else: their entries go (memo_forget())
     // before (C) is read on the new mesh, and again after a refusal, whose rollback brings the old
     // closed stars back (and may give a refused split's vertex id to a later one).
-    // The hooks' state (WMTK_GROW_COLLAPSE_HOOKS, WMTK_GROW_SWAP_HOOK; see the switches), for the
-    // operation under way: the counts and kept answers of the running pass or try (null
-    // elsewhere: try_collapse() and try_swap() set them around their engine call, R3b's and R3c's
-    // engine passes around the pass); hook_refused / swap_hook_refused: a hook refused it (counted
-    // there, not as the engine's). WMTK_GROW_COLLAPSE_PASS: the collapse the vertex hook let
-    // through (hook_a onto hook_b, hook_pending), whose kept answers the (C) check's accept path
-    // drops. WMTK_GROW_SURFACE_FLIP: flip_pending, a surface flip the hook let through, counted
-    // (n_flips) in the accept path.
+    // The hooks' state (the collapse hooks and the swap hook, below), for the operation under
+    // way: the counts and kept answers of the running pass or try (null elsewhere: try_collapse()
+    // and try_swap() set them around their engine call, R3b's and R3c's engine passes around the
+    // pass); hook_refused / swap_hook_refused: a hook refused it (counted there, not as the
+    // engine's); the collapse the vertex hook let through (hook_a onto hook_b, hook_pending),
+    // whose kept answers the (C) check's accept path drops; flip_pending, a surface flip the hook
+    // let through, counted (n_flips) in the accept path.
     RemeshStats* hook_rs = nullptr;
     Kept2* hook_kept = nullptr;
     bool hook_refused = false, hook_pending = false;
@@ -3198,8 +2943,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (v >= clm_c.size()) clm_c.resize(v + 1, 0);
                 clm_c[v] = c;
             }
-            // WMTK_GROW_COLLAPSE_PASS: the collapse is accepted (no check runs after this one),
-            // so the kept answers it changes go, as try_collapse() drops them after a collapse.
+            // The collapse is accepted (no check runs after this one), so the kept answers it
+            // changes go.
             if (hook_pending) {
                 hook_pending = false;
                 kept_drop(*hook_kept, r3_removed, hook_a, hook_b);
@@ -3257,9 +3002,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         sp.a_refused += m_grow_spacing.refused - sp_refused0;
         return get_vertices().size() - before;
     };
-    // try_collapse()'s rules for O and the level set (2a, 3, 2 there), as functions of the try,
-    // so that WMTK_GROW_COLLAPSE_HOOKS can ask them inside the engine's collapse. Each returns
-    // false and counts the guard that refused.
+    // The loop's rules for a collapse a -> b on O and the level set (2a, 3, 2 below), which the
+    // collapse hooks ask inside the engine's collapse. Each returns false and counts the rule that
+    // refused.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // 2a. O's faces at a, held (from 2, below): each either keeps its plane with a renamed b,
         // or is a face of O's boundary whose new face lies in the band. A vertex on no face of O's
@@ -3371,8 +3116,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return true;
     };
-    // WMTK_GROW_COLLAPSE_HOOKS (see the switch): the rules above inside the engine's collapse
-    // (hook_rs and the others, declared with the (C) check).
+    // The rules above run inside the engine's collapse, through its application hooks
+    // (m_t_ops_grow_collapse_vertex: first in collapse_before_vertex(), after the test for a new
+    // tet flat, get_quality() >= MAX_ENERGY, which the engine's AMIPS rule admits where a is
+    // un-rounded or its star holds one; m_t_ops_grow_collapse_last: O's link condition, last in
+    // collapse_edge_before()), counting into hook_rs (declared with the (C) check). The vertex
+    // hook also records the try (r3_removed, a, b) for the (C) check, whose accept path drops the
+    // kept answers the collapse changes. The hooks keep state (brk_c, the memo, the kept answers)
+    // and the engine screens with dry runs only in its parallel passes: the loop runs at
+    // num_threads 0 only (thrown where it starts). Each rule only reads the mesh, so where it runs
+    // decides only which guard counts a refusal. MEASURED (u7 against u6, the same rules ahead of
+    // the engine's call, the 8 cases): out.msh md5 identical in all 8, rounds and worst AMIPS the
+    // same, wall within 5%.
     struct HookReset
     {
         TopoOffsetTetMesh& m;
@@ -3383,182 +3138,52 @@ void TopoOffsetTetMesh::t_ops_grow()
             m.m_t_ops_grow_swap_hook = nullptr;
         }
     } hook_reset{*this};
-    if (collapse_hooks) {
-        m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
-            if (hook_rs == nullptr) return true;
-            hook_pending = false;
-            // WMTK_GROW_COLLAPSE_PASS: try_collapse()'s 4, its flat half (see the switch).
-            if (collapse_pass) {
-                for (const size_t t : tids_at(a)) {
-                    T4 ws = oriented_tet_vids(t);
-                    if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
-                    for (size_t& w : ws) {
-                        if (w == a) w = b;
-                    }
-                    if (get_quality(ws) >= MAX_ENERGY) {
-                        ++hook_rs->c_flat;
-                        hook_refused = true;
-                        return false;
-                    }
-                }
+    m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
+        if (hook_rs == nullptr) return true;
+        hook_pending = false;
+        for (const size_t t : tids_at(a)) {
+            T4 ws = oriented_tet_vids(t);
+            if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
+            for (size_t& w : ws) {
+                if (w == a) w = b;
             }
-            hook_refused =
-                !(o_rules_front(a, b, *hook_rs) && o_rules_sub(a, b, *hook_rs, *hook_kept));
-            // WMTK_GROW_COLLAPSE_PASS: the try, for the (C) check (r3_removed: the engine's hook
-            // forgets their entries, memo_forget()) and its accept path (the kept answers).
-            if (!hook_refused && collapse_pass) {
-                r3_removed.clear();
-                for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
-                r3_made.clear();
-                hook_a = a;
-                hook_b = b;
-                hook_pending = true;
+            if (get_quality(ws) >= MAX_ENERGY) {
+                ++hook_rs->c_flat;
+                hook_refused = true;
+                return false;
             }
-            return !hook_refused;
-        };
-        m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
-            if (hook_rs == nullptr) return true;
-            hook_refused = !o_rules_link(a, b, *hook_rs, *hook_kept);
-            return !hook_refused;
-        };
-    }
-    // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
-    // As 2D's try_collapse(), one dimension up; each guard below names its 2D rule.
-    size_t step4_engine_logs = 0; // WMTK_GROW_STEP4_LOG: try_collapse()'s engine refusals logged
+        }
+        hook_refused = !(o_rules_front(a, b, *hook_rs) && o_rules_sub(a, b, *hook_rs, *hook_kept));
+        // The try, for the (C) check (r3_removed: the engine's hook forgets their entries,
+        // memo_forget()) and its accept path (the kept answers).
+        if (!hook_refused) {
+            r3_removed.clear();
+            for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
+            r3_made.clear();
+            hook_a = a;
+            hook_b = b;
+            hook_pending = true;
+        }
+        return !hook_refused;
+    };
+    m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
+        if (hook_rs == nullptr) return true;
+        hook_refused = !o_rules_link(a, b, *hook_rs, *hook_kept);
+        return !hook_refused;
+    };
+    // The quality step's collapse a -> b (b keeps its place): the engine's collapse_edge() under
+    // the rules of R3b's pass (r3b_collapse(), below, which says what measured them), with the
+    // collapse hooks counting into rs; invariants() refuses an inverted tet, then reads (C)
+    // (m_t_ops_grow_check).
     const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-        // 0. WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-del): a take vertex is never removed (b
-        // -> a may still pass). Not one of R3b's skip guards (c_guard): a try it refuses
-        // is always tried again.
+        // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-del): a take vertex is never removed (b
+        // -> a may still pass).
         if (spacing && sp_is_take(a)) {
             ++rs.c_take;
             return false;
         }
-        // 1. Tracked features held (2D: "that region cannot shrink, it has to be held"): a
-        // tracked point is never removed; a vertex of a curve or of a surface only by a collapse
-        // along it ((a, b) in a's feature; 2D: a curve vertex onto its neighbour on that curve).
-        // R3 reads the engine's stored orders (TetOptimizerMesh::substructure_order_of_vertex() /
-        // _of_edge(): the stored faces, the feature tags, the anchors), which leave the wall out
-        // (the box rule below holds it): a point (order 3) is never removed, a vertex of order 1
-        // or 2 only along an edge of its order. WMTK_GROW_FEATURE_ENGINE: the engine's rules in
-        // their place (see the switch).
-        if (!feature_engine) {
-            const size_t oa = substructure_order_of_vertex(a);
-            if (oa == 3) {
-                ++rs.c_point;
-                return false;
-            }
-            if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
-                ++rs.c_off_feature;
-                return false;
-            }
-        }
-        // The domain wall is in no envelope and stays exact: a wall vertex on one plane of the box
-        // moves in it, one on an edge of the box along it, a box vertex never (2D: a wall vertex
-        // only where its two wall edges are exactly collinear). The engine's box rule
-        // (TetOptimizerMesh::collapse_edge_before()): every plane of a a plane of b
-        // (on_bbox_faces, the planes of a vertex's wall faces).
-        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (CollapseReject::bbox), the same test.
-        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
-        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
-            if (collapse_engine_rules) break;
-            if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
-                ++rs.c_bend;
-                return false;
-            }
-        }
-        // Each curve held to its tube (2D: the engine's after-check under m_t_ops_hold holds every
-        // tracked edge the collapse leaves at b in the tubes of its curves): the engine's test,
-        // tagged_edge_leaves_tube(), on every tagged edge (a, y) as the collapse leaves it, (b,
-        // y). 3D's held collapse (m_t_ops_hold, below) holds the tracked faces alone: the old
-        // loop's collapse keeps the curves' tags as bookkeeping (collapse_cache_features(),
-        // rules off). An edge (b, y) that was there keeps its place and its tube.
-        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (collapse_cache_features(), rules on),
-        // the same test, on the merged tags where (a, y) and (b, y) weld.
-        if (m_track_feature_edges && !collapse_engine_rules) {
-            for (const size_t y : link(a)) {
-                if (y == b) continue;
-                const FeatureEdgeAttributes& tags = m_feature_edge_attribute[eid_of(a, y)];
-                if (tags.is_tagged() && tagged_edge_leaves_tube(tags, P(b), P(y)) != 0) {
-                    ++rs.c_tube;
-                    return false;
-                }
-            }
-        }
-        // EXPERIMENTAL 12-14 order (Uday 12-14): every guard reads the mesh and changes nothing, so
-        // their order decides only which guard counts a refusal, never whether the collapse runs.
-        // The cheap ones run first (1 without its link condition, 4, 2a, 3), the two link
-        // conditions last (1, then 2). 2D keeps its order. MEASURED (r2_sphere_convex_c_in with
-        // remeshing, round 1, R3b's last pass in the old order, per direction): 386k of 434k tries
-        // passed 1's cheap guards and paid for the link condition of the tracked features; the
-        // band then refused 135438, a flat tet 70780, the worst AMIPS 49026.
-        // 4. Geometry, the old loop's: no tet the collapse makes inverted or flat (exact
-        // orientation, is_inverted(); and get_quality() below MAX_ENERGY), and their worst AMIPS
-        // no higher than the worst of the tets at a it replaces or removes.
-        double worst_before = 0., worst_after = 0.;
-        bool flat = false;
-        for (const size_t t : tids_at(a)) {
-            const T4 vs = oriented_tet_vids(t);
-            worst_before = std::max(worst_before, get_quality(vs));
-            if (std::find(vs.begin(), vs.end(), b) != vs.end()) continue;
-            T4 ws = vs;
-            for (size_t& w : ws) {
-                if (w == a) w = b;
-            }
-            // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (CollapseReject::inverted), the same
-            // test. The flat half (get_quality() at MAX_ENERGY) stays: the engine's AMIPS rule
-            // admits such a tet where a's star already holds one or a is un-rounded.
-            flat = flat || (!collapse_engine_rules && is_inverted(ws));
-            worst_after = std::max(worst_after, get_quality(ws));
-        }
-        // WMTK_GROW_COLLAPSE_PASS: in the hook (see the switch).
-        if (!collapse_pass && (flat || worst_after >= MAX_ENERGY)) {
-            ++rs.c_flat;
-            return false;
-        }
-        // WMTK_GROW_COLLAPSE_TRIWILD (see the switch): TriWild's allowance, stop_energy, in
-        // get_quality()'s units (AMIPS cubed: 27 on a regular tet, so the bound is
-        // stop_energy^3). TetWild's engine rule has no allowance (collapse_quality_allowed()); 2D
-        // and 3D take the same rule here (Uday: "I really want the same method in 2d and 3d").
-        // WMTK_GROW_COLLAPSE_ENGINE_AMIPS (see the switch): the engine's rule in its place.
-        const double se3 = m_params.stop_energy * m_params.stop_energy * m_params.stop_energy;
-        // WMTK_GROW_COLLAPSE_PASS: the engine's alone, on the stored quality, which the
-        // operations keep (see the switch).
-        if (!collapse_pass &&
-            (collapse_engine_amips
-                 ? !TetOptimizerMesh::collapse_quality_allowed(a, worst_after, worst_before)
-                 : worst_after > (collapse_triwild ? std::max(worst_before, se3) : worst_before))) {
-            ++rs.c_amips;
-            return false;
-        }
-        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (CollapseReject::limit_length), the same
-        // test.
-        if (collapse_limit_len && !collapse_engine_rules && collapse_leaves_long_edge(a, b)) {
-            ++rs.c_long;
-            return false;
-        }
-        // 2a and 3 (o_rules_front()). WMTK_GROW_COLLAPSE_HOOKS: inside the engine's collapse
-        // instead (see the switch).
-        if (!collapse_hooks && !o_rules_front(a, b, rs)) return false;
-        // The link condition with the features: the engine's condition on its stored
-        // substructure (no hook: the stored faces, the feature tags, the stored orders and the
-        // anchors), the wall left out; the collapse's classical link condition
-        // (TetMesh::collapse_edge()) covers the wall's link.
-        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (CollapseReject::substructure_link, and
-        // the component's unconditional call, app_substructure_link), the same test.
-        if (!collapse_engine_rules && !substructure_link_condition(tuple_from_edge({{a, b}}))) {
-            ++rs.c_feature_link;
-            return false;
-        }
-        // 2 (o_rules_sub(), o_rules_link()). WMTK_GROW_COLLAPSE_HOOKS: inside the engine's
-        // collapse instead (see the switch).
-        if (!collapse_hooks && !(o_rules_sub(a, b, rs, kept) && o_rules_link(a, b, rs, kept)))
-            return false;
         r3_removed.clear(); // the engine's hook forgets their entries (memo_forget())
         for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
-        // The engine's collapse_edge() with the old loop's hooks (m_t_ops: the engine's
-        // bookkeeping of the stored state, none of its rules, the labels carried and closed;
-        // m_t_ops_hold: each stored tracked face it leaves at b inside its envelope); invariants()
-        // refuses an inverted tet, then reads (C) (m_t_ops_grow_check).
         Tuple e = tuple_from_edge({{a, b}});
         if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's vertex
         r3_made.clear();
@@ -3567,320 +3192,120 @@ void TopoOffsetTetMesh::t_ops_grow()
         const bool t_ops_was = m_t_ops;
         const OpRules rules_was = m_op_rules;
         const bool limit_was = m_params.limit_collapse_length;
-        if (collapse_engine_rules) { // see the switch
-            m_t_ops = false;
-            m_op_rules = OpRules::TetWild;
-            m_params.limit_collapse_length = collapse_limit_len;
-        } else {
-            m_t_ops = true;
-            m_t_ops_hold.local() = 1;
-        }
-        // WMTK_GROW_STEP4_LOG with WMTK_GROW_COLLAPSE_ENGINE_RULES, log only: a try the engine
-        // refuses for a vertex with m_is_on_input onto one without (app_leaves_input; the first 12
-        // of the run) or for its AMIPS rule on its stored quality (quality; every one), and its
-        // ends. Its phase (R3b or the quality step, both fd_phase 1) is the step4_after() line
-        // after it.
-        const long ali0 = m_collapse_reject[size_t(CollapseReject::app_leaves_input)].load(),
-                   q0 = m_collapse_reject[size_t(CollapseReject::quality)].load();
-        double stored_max = 0.;
-        if (step4_log && collapse_engine_rules) {
-            for (const size_t t : tids_at(a)) {
-                stored_max = std::max(stored_max, m_tet_attribute[t].m_quality);
-            }
-        }
+        m_t_ops = false;
+        m_op_rules = OpRules::TetWild;
+        m_params.limit_collapse_length = collapse_limit_len;
         std::vector<Tuple> made;
-        hook_rs = collapse_hooks ? &rs : nullptr;
+        hook_rs = &rs;
         hook_kept = &kept;
         hook_refused = false;
         const bool done = collapse_edge(e, made);
         hook_rs = nullptr;
         hook_kept = nullptr;
         hook_pending = false;
-        m_t_ops_hold.local() = 0;
         m_t_ops = t_ops_was;
         m_op_rules = rules_was;
         m_params.limit_collapse_length = limit_was;
-        if (step4_log && collapse_engine_rules) {
-            const long ali = m_collapse_reject[size_t(CollapseReject::app_leaves_input)].load() -
-                             ali0,
-                       q = m_collapse_reject[size_t(CollapseReject::quality)].load() - q0;
-            if (q > 0 || (ali > 0 && step4_engine_logs < 12)) {
-                if (q == 0) ++step4_engine_logs;
-                const auto vs = [&](const size_t v) {
-                    const VertexExtra& ve = m_vertex_extra[v];
-                    return fmt::format(
-                        "v{} label {} order {} surface {} region {} input {} front {} f/delta "
-                        "{:.4f} rounded {}",
-                        v,
-                        ve.label,
-                        substructure_order_of_vertex(v),
-                        int(m_vertex_attribute[v].m_is_on_surface),
-                        int(ve.m_is_on_region),
-                        int(ve.m_is_on_input),
-                        int(on_front(v)),
-                        dist(v) / fdelta,
-                        int(m_vertex_attribute[v].m_is_rounded));
-                };
-                logger().info(
-                    "\t[grow] round {} (WMTK_GROW_STEP4_LOG): a collapse refused by the engine for "
-                    "{}: a {}; b {}; worst AMIPS^3 at a before {:.6g} (stored {:.6g}), after "
-                    "{:.6g}",
-                    round,
-                    ali > 0 ? "app_leaves_input" : "quality",
-                    vs(a),
-                    vs(b),
-                    worst_before,
-                    stored_max,
-                    worst_after);
-            }
-        }
-        // SCRATCH 12-16 night, exact: kept only when the mesh changed. A refused collapse rolls
-        // the mesh back to what the kept answers read (their keys are sorted vertex ids, not tet
-        // ids, and no hook is installed during the engine's call), so the try b -> a after a
-        // refused a -> b reads the same link again from them.
-        if (done && !collapse_pass) kept_drop(kept, r3_removed, a, b); // else the check's
         if (!done) {
             memo_forget(r3_removed);
             memo_forget(r3_made);
         }
         r3_removed.clear();
         if (!done && rs.c_C == c_C0 && !hook_refused) ++rs.c_engine;
-        if (done && !collapse_pass) {
-            sep_retire(a); // log only
-            ++sp_since[1];
-        }
         return done;
     };
-    // R3b, length collapses, the old loop's gate and order: the edges shorter than 4/5 l s
-    // (collapsing_l2), shortest first, each tried a -> b, then b -> a; passes until a pass
-    // collapses none. As 2D's.
+    // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
+    // loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
+    // directions, the new tets' edges queued again, a refused try retried where the mesh changed.
+    // Its rules are TetWild's: m_t_ops off (the component's collapse hooks run their rules, not
+    // the bookkeeping alone), TetWild's rules (m_op_rules), limit_collapse_length as
+    // WMTK_GROW_COLLAPSE_LIMIT_LEN, the engine's after-check on the tracked faces; the loop's own
+    // rules run as the collapse hooks (above).
     //
-    // Exact (12-14; the skip above): an edge whose two tries an earlier pass
-    // refused is tried again only if a collapse since then lies within 3 edges of one of its
-    // ends; else each try counts the guard that refused it then. A try (a, b) reads simplices
-    // within 3 edges of a or b:
-    // - the features read a vertex's closed star (tracked_feature_v/e/f);
-    // - the engine's substructure link condition reads the orders in Lk(a) and Lk(b);
-    // - O's order of a vertex x (TetMesh::compute_vertex_order()) asks each neighbour w of x
-    //   whether it is on O's substructure, which reads the tets at the faces at w;
-    // - the level set and geometry guards read the stars of a, b and Lk(a, b);
-    // - (C) reads the closed stars of the new tets' vertices, and brk_c at them.
-    // A collapse x -> y changes only simplices at y (those at x go), brk_c only at the vertices
-    // of the tets at y, and it shortens no distance except through y. So, by induction over the
-    // collapses since the refusal, a try with both ends more than 3 edges from each y (in the
-    // mesh after that collapse) reads what it read then and is refused by the same guard. The
-    // collapses, their order and every count are then those of a run without the skip. Tet ids
-    // differ: the engine never reuses the slots of a collapse it rolled back, so a skip changes
-    // later ids, not their order. 2D does not skip (its R3b is not the cost).
-    const std::array<size_t RemeshStats::*, 18> c_guard{
-        {&RemeshStats::c_point,
-         &RemeshStats::c_off_feature,
-         &RemeshStats::c_bend,
-         &RemeshStats::c_tube,
-         &RemeshStats::c_feature_link,
-         &RemeshStats::c_o_alone,
-         &RemeshStats::c_off_o,
-         &RemeshStats::c_o_branch,
-         &RemeshStats::c_o_bend,
-         &RemeshStats::c_band,
-         &RemeshStats::c_o_link,
-         &RemeshStats::c_join,
-         &RemeshStats::c_rule_v,
-         &RemeshStats::c_flat,
-         &RemeshStats::c_amips,
-         &RemeshStats::c_C,
-         &RemeshStats::c_engine,
-         &RemeshStats::c_long}};
-    const auto guard_counts = [&](const RemeshStats& s) {
-        std::array<size_t, 18> c;
-        for (size_t i = 0; i < c.size(); ++i) c[i] = s.*c_guard[i];
-        return c;
-    };
-    // The guard a refused try counted: the one count that rose, by 1 (else -1, not skipped).
-    const auto guard_of = [&](const std::array<size_t, 18>& before, const RemeshStats& after) {
-        int g = -1;
-        for (size_t i = 0; i < c_guard.size(); ++i) {
-            const size_t d = after.*c_guard[i] - before[i];
-            if (d == 0) continue;
-            if (d != 1 || g >= 0) return -1;
-            g = int(i);
-        }
-        return g;
-    };
+    // The AMIPS rule is TetWild's (TetOptimizerMesh::collapse_quality_allowed()): each new tet no
+    // worse than the worst tet at a before, on the stored quality, refreshed where R3b and the
+    // quality step start (the operations keep it after that), and no test where a is un-rounded.
+    // Why: decided (Uday, step 4), the AMIPS rule per dimension, each its engine's: 3D's has no
+    // stop_energy term, 2D's (TriWild's) has. MEASURED (s43 against s42, TriWild's allowance up to
+    // stop_energy^3, the 8 cases, every output changed): R3b's last pass refuses 10k-65k
+    // directions per round for the AMIPS rise (171-4137 before), and leaves 1.06x (point) to 2.9x
+    // (r10_sphere_convex_a_in) the short edges; rounds the same but two_segments 3 -> 4,
+    // r10_sphere_convex_a_in 8 -> 2; the final worst AMIPS lower in 7 cases (r2_sphere_convex_c
+    // 94.5 -> 60.2), higher in one_edge (38.1 -> 41.7); wall time within 10% but
+    // r10_sphere_convex_a_in 33.5 -> 15.0 s.
+    //
+    // The engine's rules in place of the same tests ahead of its call (the wall's planes, the
+    // curve tubes, an inverted tet, an edge left long, the link condition of the tracked
+    // features): MEASURED (s44 against s43, the 8 cases): outputs identical in 6, different in
+    // r10_sphere_convex_d_in and r2_sphere_convex_c (rounds and final worst AMIPS the same), from
+    // two engine-only refusals that read stale state: app_leaves_input (a vertex of I with
+    // m_is_on_input unset) and the AMIPS rule on a stale stored quality. The grow path's splits
+    // keep that state since (marching_split_edge_after(), which gives the counts): with it (u4
+    // against u3, the tests ahead of the call) outputs identical in all 8; the stored quality is
+    // stale only at round 1's R3 start, from the construction (21417-43032 tets), so the refresh
+    // where R3b starts matters in round 1 alone.
+    //
+    // No order rule holds the tracked features (a tracked point never removed; a vertex of order 1
+    // or 2 only along an edge of its order); the engine's rules for them decide: the point ball
+    // (collapse_breaks_feature_point()), the curves' tubes, every tracked face left at b in its
+    // labels' envelopes (the hold, above), the order-2 chord, the link condition of the tracked
+    // features, and the component's app_leaves_region and app_order2. Why: decided (Uday, step 4),
+    // the engine's tracked-feature rules in place of the order rule. MEASURED (u6 against u5, the
+    // order rule, the 8 cases): the order rule's refusals (R3b's last pass, summed over rounds:
+    // 33-1376 tracked point, 24-81955 off its feature) are 0, and the engine's rules refuse in
+    // their place (over R3b and the quality step: feature_point 39-43 in one_edge and
+    // double_sphere_through, surface_leaves_envelope 92-7108, app_order2 5-723, app_leaves_region
+    // 173-276, app_leaves_input 7-28, edge_leaves_envelope 11-102, feature_leaves_tube 10,
+    // substructure_link 8). Outputs identical in 7; double_sphere_through differs (rounds 5, final
+    // worst AMIPS 83.95, R3b's collapses per round the same). Every anchor kept within its radius
+    // (feature_retention()), the tracked curve edges and surface faces counted as with the order
+    // rule, the volume of I as with it (double_sphere_through 1.33764 -> 1.33710 against 1.33707,
+    // r2_sphere_convex_c 0.45633 -> 0.45584 both), the outside count 0 at every R3 start. Wall
+    // time within 5%.
+    //
+    // The engine's pass in place of R3b's own passes (each short edge tried a -> b, then b -> a,
+    // passes until one collapses none, a refused edge skipped until a collapse came within 3 edges
+    // of it): MEASURED (u8 against u7, the 8 cases, every one changed): each converges, in the
+    // same rounds but two_segments (4 -> 5); final worst AMIPS higher in wall (47.49 -> 53.01),
+    // two_segments (63.81 -> 72.62), r10_sphere_convex_d_in (73.34 -> 78.15), r2_sphere_convex_c
+    // (60.16 -> 70.3), lower in point, one_edge, r10_sphere_convex_a_in, the same in
+    // double_sphere_through. The edges still shorter than 4/5 l s after R3b within 1% of u7's
+    // (higher by 0.6-1.0% in every round of r10_sphere_convex_d_in and r2_sphere_convex_c, lower
+    // in the others); front vertices breaking (C) after R3 as u7. R3b slower in every round after
+    // the first (wall time 180.6 -> 225.5 s in r10_sphere_convex_d_in, 202.7 -> 236.4 s in
+    // r2_sphere_convex_c): the tries the geometry tests (flat, inverted, the AMIPS rule) refused
+    // ahead of the engine's call now reach the engine's rules that run before its AMIPS rule and
+    // the hooks, surface_leaves_envelope among them (r10_sphere_convex_d_in, round 2: 31339
+    // refusals against 985). Called once: the pass retries a refused try only where an end of it
+    // changed, and some of the rules read up to 3 edges away (the link conditions, O's order,
+    // (C)), but MEASURED (u8r against u8, the pass called again while the last call collapsed an
+    // edge, the 8 cases): in round 1 the later calls collapse 0-19 edges; rounds the same, final
+    // worst AMIPS the same but wall's (53.01 -> 52.98); the edges still shorter than 4/5 l s after
+    // R3b fewer by 0-0.2%; R3b 1.2-2.3 times slower (wall time 225.5 -> 305.2 s and 236.4 ->
+    // 309.7 s in the two largest). The localized retry misses little.
     const auto r3b_collapse = [&](RemeshStats& rs) {
-        // WMTK_GROW_COLLAPSE_PASS (see the switch): the engine's pass, its stored quality
-        // refreshed where R3b starts (WMTK_GROW_COLLAPSE_ENGINE_RULES), the hooks counting into rs.
-        if (collapse_pass) {
-            Kept2 kept; // through the pass, as through R3b's passes
-            hook_rs = &rs;
-            hook_kept = &kept;
-            r3_c_refused = &rs.c_C;
-            const bool t_ops_was = m_t_ops;
-            const OpRules rules_was = m_op_rules;
-            const bool limit_was = m_params.limit_collapse_length;
-            m_t_ops = false;
-            m_op_rules = OpRules::TetWild;
-            m_params.limit_collapse_length = collapse_limit_len;
-            while (true) {
-                const size_t nv0 = get_vertices().size();
-                collapse_all_edges(true);
-                ++rs.passes;
-                const size_t n = nv0 - get_vertices().size();
-                rs.collapses += n;
-                if (!collapse_pass_repeat || n == 0) break;
-            }
-            m_t_ops = t_ops_was;
-            m_op_rules = rules_was;
-            m_params.limit_collapse_length = limit_was;
-            hook_rs = nullptr;
-            hook_kept = nullptr;
-            hook_pending = false;
-            rs.c_C_all = rs.c_C;
-            for (const E2& ab : all_edges()) {
-                const double sr = sizing(ab[0], ab[1]), l2 = (P(ab[0]) - P(ab[1])).squaredNorm();
-                if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
-            }
-            return;
-        }
-        struct Refused
-        {
-            size_t at; // the collapses done when both tries were refused
-            std::array<int, 2> guard; // the guard of each, a -> b and b -> a
-        };
-        std::map<E2, Refused> refused;
-        std::vector<size_t> touched(vert_capacity(), 0); // the last collapse within 3 edges
-        std::vector<size_t> touched1(vert_capacity(), 0); // the last collapse within 1 edge
-        size_t collapses = 0;
-        const auto touch = [&](const size_t y) {
-            std::vector<size_t> ring{y};
-            touched[y] = collapses;
-            touched1[y] = collapses;
-            for (int d = 0; d < 3; ++d) {
-                std::vector<size_t> next;
-                for (const size_t v : ring) {
-                    for (const size_t u : get_one_ring_vids_for_vertex(v)) {
-                        if (d == 0) touched1[u] = collapses;
-                        if (touched[u] == collapses) continue;
-                        touched[u] = collapses;
-                        next.push_back(u);
-                    }
-                }
-                ring.swap(next);
-            }
-        };
-        Kept2 kept; // through the passes
-        // SCRATCH 12-16 afternoon, log only: R3b's first pass of the round, its short edges by
-        // class (ends: I off O, O in O off the front, F on the front; ends made this round; length
-        // over the collapse threshold) and each class's outcome (collapsed, refused as flat,
-        // refused otherwise).
-        int pass_no = 0;
-        std::map<std::string, std::array<size_t, 4>> cls;
-        while (true) {
-            RemeshStats pass;
-            std::vector<std::pair<double, E2>> short_edges;
-            for (const E2& ab : all_edges()) {
-                const double sr = sizing(ab[0], ab[1]), l2 = (P(ab[0]) - P(ab[1])).squaredNorm();
-                if (l2 < m_params.collapsing_l2 * sr * sr) short_edges.push_back({l2, ab});
-            }
-            std::sort(short_edges.begin(), short_edges.end());
-            const auto cls_key = [&](const E2& ab, const double l2) {
-                const auto vk = [&](const size_t v) {
-                    return !inO_v(v) ? 'I' : on_front(v) ? 'F' : 'O';
-                };
-                char x = vk(ab[0]), y = vk(ab[1]);
-                if (x > y) std::swap(x, y);
-                const int nnew = int(ab[0] >= vcap_round0) + int(ab[1] >= vcap_round0);
-                const double sr = sizing(ab[0], ab[1]);
-                const double q = std::sqrt(l2 / (m_params.collapsing_l2 * sr * sr));
-                const int bin = q < 0.25 ? 0 : q < 0.5 ? 1 : q < 0.75 ? 2 : 3;
-                return fmt::format("{}{} new{} len{}", x, y, nnew, bin);
-            };
-            size_t done = 0;
-            for (const auto& [l2, ab] : short_edges) {
-                const auto old = refused.find(ab);
-                // The 1-edge rule: c_guard's entries 0-3 and 13, 14, 17 read Cl St(a) alone.
-                const auto dir_same = [&](const Refused& r, const int dir) {
-                    const int g = r.guard[size_t(dir)];
-                    if (g <= 3 || g == 13 || g == 14 || g == 17)
-                        return touched1[ab[size_t(dir)]] <= r.at;
-                    return touched[ab[0]] <= r.at && touched[ab[1]] <= r.at;
-                };
-                const bool same =
-                    old != refused.end() && dir_same(old->second, 0) && dir_same(old->second, 1);
-                if (same) {
-                    for (const int g : old->second.guard) ++(pass.*c_guard[size_t(g)]);
-                    pass.b_skipped += 2;
-                    continue;
-                }
-                std::array<int, 2> guard{{-1, -1}};
-                bool collapsed = false;
-                const size_t flat0 = pass.c_flat;
-                std::string ck;
-                if (pass_no == 0) {
-                    ck = cls_key(ab, l2);
-                    ++cls[ck][0];
-                }
-                for (int dir = 0; dir < 2; ++dir) {
-                    const size_t a = ab[size_t(dir)], b = ab[size_t(1 - dir)];
-                    if (!tuple_from_vertex(a).is_valid(*this) ||
-                        !tuple_from_vertex(b).is_valid(*this) ||
-                        get_incident_tids_for_edge(a, b).empty())
-                        break;
-                    const auto before = guard_counts(pass);
-                    ++pass.b_tried;
-                    if (try_collapse(a, b, pass, kept)) {
-                        ++done;
-                        collapsed = true;
-                        ++collapses;
-                        touch(b);
-                        break;
-                    }
-                    guard[size_t(dir)] = guard_of(before, pass);
-                }
-                if (pass_no == 0) {
-                    if (collapsed)
-                        ++cls[ck][1];
-                    else if (pass.c_flat > flat0)
-                        ++cls[ck][2];
-                    else
-                        ++cls[ck][3];
-                }
-                if (!collapsed && guard[0] >= 0 && guard[1] >= 0) refused[ab] = {collapses, guard};
-            }
-            if (pass_no == 0) {
-                std::vector<std::pair<size_t, std::string>> o;
-                for (const auto& [k, c] : cls) o.push_back({c[0], k});
-                std::sort(o.rbegin(), o.rend());
-                std::string r;
-                for (size_t i = 0; i < o.size() && i < 24; ++i) {
-                    const auto& c = cls[o[i].second];
-                    r += fmt::format(
-                        "{}: {} ({} collapsed, {} flat, {} other); ",
-                        o[i].second,
-                        c[0],
-                        c[1],
-                        c[2],
-                        c[3]);
-                }
-                logger().info(
-                    "\t[grow] SCRATCH R3b first pass, short edges {} by class (I off O, O in O off "
-                    "the front, F front; ends made this round; len 0-3 = length over the threshold "
-                    "in quarters): {}",
-                    short_edges.size(),
-                    r);
-                cls.clear();
-            }
-            ++pass_no;
-            ++rs.passes;
-            rs.collapses += done;
-            rs.c_C_all += pass.c_C;
-            rs.b_tried += pass.b_tried;
-            rs.b_skipped += pass.b_skipped;
-            if (done == 0) {
-                rs.take_refusals(pass);
-                rs.short_left = short_edges.size();
-                return;
-            }
+        Kept2 kept; // through the pass
+        hook_rs = &rs;
+        hook_kept = &kept;
+        r3_c_refused = &rs.c_C;
+        const bool t_ops_was = m_t_ops;
+        const OpRules rules_was = m_op_rules;
+        const bool limit_was = m_params.limit_collapse_length;
+        m_t_ops = false;
+        m_op_rules = OpRules::TetWild;
+        m_params.limit_collapse_length = collapse_limit_len;
+        const size_t nv0 = get_vertices().size();
+        collapse_all_edges(true);
+        rs.collapses += nv0 - get_vertices().size();
+        m_t_ops = t_ops_was;
+        m_op_rules = rules_was;
+        m_params.limit_collapse_length = limit_was;
+        hook_rs = nullptr;
+        hook_kept = nullptr;
+        hook_pending = false;
+        for (const E2& ab : all_edges()) {
+            const double sr = sizing(ab[0], ab[1]), l2 = (P(ab[0]) - P(ab[1])).squaredNorm();
+            if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
         }
     };
     // WMTK_GROW_SPACING, the quality step (EXPERIMENTAL 12-15, 2D's, which says why), once per
@@ -3984,11 +3409,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             }());
         sp_q_last = sp.q_split;
     };
-    // R3c's swap removing the edge (a, b) (3-2, 4-4 or 5-6 by its ring of tets) or the face f
-    // (2-3), if every guard passes: the removed simplices on no surface or curve (the domain wall
-    // included) and the tets of one region (2D: never an edge of a curve, both triangles in one
-    // region); none of them in O's substructure (2D: never an edge of O's boundary or
-    // one-dimensional part); the tets of one label, so the new simplices, which close_labels()
+    // The quality step's swap removing the edge (a, b) (3-2, 4-4 or 5-6 by its ring of tets) or
+    // the face f (2-3), if every guard passes: the removed simplices on no surface or curve (the
+    // domain wall included) and the tets of one region (2D: never an edge of a curve, both
+    // triangles in one region); none of them in O's substructure (2D: never an edge of O's boundary
+    // or one-dimensional part); the tets of one label, so the new simplices, which close_labels()
     // labels from the tets, keep O and I. Through the engine's swaps
     // (TetMesh::swap_edge(), swap_edge_44(), swap_edge_56(), swap_face()) under TetWild's rules
     // (its AMIPS rule: the worst AMIPS of the new tets strictly below the old ones'; an inverted
@@ -4007,47 +3432,61 @@ void TopoOffsetTetMesh::t_ops_grow()
         const FaceAttributes& fa = m_face_attribute[std::get<1>(tuple_from_face(f))];
         return !fa.m_is_surface_fs && fa.m_is_bbox_fs < 0;
     };
-    // WMTK_GROW_SWAP_HOOK (see the switch): the order-0 rule and the rule for O inside the
-    // engine's swap, the removed edge (two common vertices) or face (three) read from the ring.
-    if (swap_hook) {
-        m_t_ops_grow_swap_hook = [&](const std::vector<size_t>& tids, const bool surface) {
-            if (swap_hook_rs == nullptr) return true;
-            flip_pending = false;
-            std::vector<size_t> common;
-            for (const size_t v : oriented_tet_vids(tids[0])) {
-                bool all = true;
-                for (const size_t t : tids) {
-                    const T4 vs = oriented_tet_vids(t);
-                    all = all && std::find(vs.begin(), vs.end(), v) != vs.end();
-                }
-                if (all) common.push_back(v);
+    // R3c's and the quality step's rule for O (nothing the swap removes in O's substructure: the
+    // edge of O's order 0, the face not O's) and the order-0 rule (an edge removed of stored order
+    // 0, off the box) run in the engine's swap through m_t_ops_grow_swap_hook (first in
+    // swap_before_interior() and in swap_before_surface()), counting into swap_hook_rs. The hook
+    // reads the removed edge (two common vertices) or face (three) from the ring, and records the
+    // swap (r3_removed) for the (C) check. MEASURED (u8a against u8, the same rules ahead of the
+    // engine's call, the 8 cases): outputs identical in all 8.
+    //
+    // An edge on a tracked surface is not refused in swap_before_surface(): the engine's surface
+    // flip decides (prepare_surface_flip(), the component's swap_before_surface(), both new faces
+    // in their envelopes); the rule for O still runs there. The quality step's swaps still refuse
+    // such an edge (try_swap(), edge_free()): R3c's pass alone flips. MEASURED (u9 against u8b,
+    // the hook refusing such an edge, the 8 cases): outputs identical in point, one_edge,
+    // two_segments (no flip), different in the others; surface flips per round: wall 5/13/0,
+    // double_sphere_through 58/12/5, r10_sphere_convex_a_in 11/3, r10_sphere_convex_d_in
+    // 99/27/13/4, r2_sphere_convex_c 443/92/40/22. Each converges, in the same rounds but
+    // double_sphere_through (4 -> 3); final worst AMIPS the same but double_sphere_through (86.44
+    // -> 83.74) and r10_sphere_convex_a_in (36.84 -> 36.54); tracked faces outside their labels'
+    // envelopes 0 after every R3 phase; every anchored tracked point keeps a vertex within its
+    // radius (feature_retention()); the qclaim refusals of swaps 5498 -> 5525
+    // (r10_sphere_convex_d_in), 7133 -> 7208 (r2_sphere_convex_c).
+    m_t_ops_grow_swap_hook = [&](const std::vector<size_t>& tids, const bool surface) {
+        if (swap_hook_rs == nullptr) return true;
+        flip_pending = false;
+        std::vector<size_t> common;
+        for (const size_t v : oriented_tet_vids(tids[0])) {
+            bool all = true;
+            for (const size_t t : tids) {
+                const T4 vs = oriented_tet_vids(t);
+                all = all && std::find(vs.begin(), vs.end(), v) != vs.end();
             }
-            std::sort(common.begin(), common.end());
-            swap_hook_refused = true;
-            if (common.size() == 2) {
-                // WMTK_GROW_SURFACE_FLIP: a tracked-surface edge is the engine's flip's to judge.
-                if (surface ? !surface_flip : !edge_free(common[0], common[1])) {
-                    ++swap_hook_rs->s_tracked;
-                    return false;
-                }
-                if (o_order_e(common[0], common[1]) != 0) {
-                    ++swap_hook_rs->s_o;
-                    return false;
-                }
-            } else if (common.size() == 3 && o_face(F3{{common[0], common[1], common[2]}})) {
+            if (all) common.push_back(v);
+        }
+        std::sort(common.begin(), common.end());
+        swap_hook_refused = true;
+        if (common.size() == 2) {
+            if (!surface && !edge_free(common[0], common[1])) {
+                ++swap_hook_rs->s_tracked;
+                return false;
+            }
+            if (o_order_e(common[0], common[1]) != 0) {
                 ++swap_hook_rs->s_o;
                 return false;
             }
-            swap_hook_refused = false;
-            if (swap_pass) { // the swap, for the (C) check (try_swap() sets it itself)
-                r3_removed.clear();
-                for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
-                r3_made.clear();
-            }
-            flip_pending = surface;
-            return true;
-        };
-    }
+        } else if (common.size() == 3 && o_face(F3{{common[0], common[1], common[2]}})) {
+            ++swap_hook_rs->s_o;
+            return false;
+        }
+        swap_hook_refused = false;
+        r3_removed.clear();
+        for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
+        r3_made.clear();
+        flip_pending = surface;
+        return true;
+    };
     const auto try_swap = [&](const std::vector<size_t>& ring,
                               const bool removed_ok,
                               const Tuple& t,
@@ -4080,7 +3519,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TetWild;
         std::vector<Tuple> made;
-        swap_hook_rs = swap_hook ? &rs : nullptr;
+        swap_hook_rs = &rs;
         swap_hook_refused = false;
         const bool done = kind == 3   ? swap_edge(t, made)
                           : kind == 4 ? swap_edge_44(t, made)
@@ -4097,75 +3536,42 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
         return done;
     };
-    // R3c, swaps: one pass over the edges, longest first (2D's), then one pass over the faces,
-    // each by its longest edge, longest first (the old loop's swap_all_edges_all() and
-    // swap_all_faces(); a face swap has no 2D counterpart).
+    // R3c, swaps: the engine's swap passes, once each, as TetWild's loop calls them, on the
+    // refreshed stored quality, under TetWild's rules: swap_all_edges_all(), then
+    // swap_all_faces(), each to convergence, longest first, with the swap hook (above). The ring
+    // of one tag set and one label is the engine's (swap_capture_tag()). MEASURED (u8b against
+    // u8, R3c's own pass over the edges, longest first, then one over the faces, each by its
+    // longest edge, the 8 cases, every one changed): each converges; rounds fewer in
+    // double_sphere_through (5 -> 4) and two_segments (5 -> 3), one more in r2_sphere_convex_c (3
+    // -> 4, its worst AMIPS 70.3 in each of the last three), the same in the others; final worst
+    // AMIPS 13.52-86.44 (u8: 14.2-83.95), higher in one_edge (32.8 -> 44.18), two_segments (72.62
+    // -> 79.45), r10_sphere_convex_d_in (78.15 -> 80.61). Round 1 makes more edge swaps (point
+    // 874 -> 1838, r10_sphere_convex_d_in 7269 -> 11580, r2_sphere_convex_c 12173 -> 19724) and
+    // fewer face swaps (30 -> 0, 470 -> 337, 749 -> 528). The swaps refused for (C) and the
+    // qclaim refusals of swaps rise, the latter over the run 484 -> 915 (wall), 3077 -> 5498
+    // (r10_sphere_convex_d_in), 3367 -> 7133 (r2_sphere_convex_c). R3c 1.2-1.7 times slower in
+    // round 1 (r10_sphere_convex_d_in 5.5 -> 7.3 s, r2_sphere_convex_c 7.9 -> 10.8 s), about as
+    // fast after it.
     const auto r3c_swap = [&](RemeshStats& rs) {
-        // WMTK_GROW_SWAP_PASS (see the switch): the engine's passes, the hook counting into rs.
-        if (swap_pass) {
-            for (const Tuple& t : get_tets()) {
-                m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
-            }
-            swap_hook_rs = &rs;
-            r3_c_refused = &rs.s_C;
-            const OpRules saved_rules = m_op_rules;
-            m_op_rules = OpRules::TetWild;
-            const size_t f0 = n_flips;
-            rs.swaps = swap_all_edges_all();
-            rs.face_swaps = swap_all_faces();
-            m_op_rules = saved_rules;
-            swap_hook_rs = nullptr;
-            flip_pending = false;
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_SWAP_PASS, R3c): edge swaps {}, face swaps {}, of "
-                "them surface flips {}",
-                round,
-                rs.swaps,
-                rs.face_swaps,
-                n_flips - f0);
-            return;
+        for (const Tuple& t : get_tets()) {
+            m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
         }
-        std::vector<std::pair<double, E2>> es;
-        for (const E2& ab : all_edges()) es.push_back({(P(ab[0]) - P(ab[1])).squaredNorm(), ab});
-        std::sort(es.begin(), es.end(), [](const auto& x, const auto& y) {
-            return x.first != y.first ? x.first > y.first : x.second < y.second;
-        });
-        for (const auto& [l2, ab] : es) {
-            const size_t a = ab[0], b = ab[1];
-            if (!tuple_from_vertex(a).is_valid(*this) || !tuple_from_vertex(b).is_valid(*this))
-                continue;
-            const std::vector<size_t> ring = tids_at_edge(a, b);
-            if (ring.size() < 3 || ring.size() > 5) continue;
-            const bool removed_ok = edge_free(a, b);
-            if (!swap_hook && removed_ok && o_order_e(a, b) != 0) { // else the hook's
-                ++rs.s_o;
-                continue;
-            }
-            rs.swaps +=
-                try_swap(ring, removed_ok, tuple_from_edge({{a, b}}), int(ring.size()), rs) ? 1 : 0;
-        }
-        std::vector<std::pair<double, F3>> fs;
-        for (const F3& f : all_faces()) {
-            double l2 = 0;
-            for (const auto& [x, y] : edges_of_face(f))
-                l2 = std::max(l2, (P(x) - P(y)).squaredNorm());
-            fs.push_back({l2, f});
-        }
-        std::sort(fs.begin(), fs.end(), [](const auto& x, const auto& y) {
-            return x.first != y.first ? x.first > y.first : x.second < y.second;
-        });
-        for (const auto& [l2, f] : fs) {
-            if (!try_tuple_from_face(f).has_value()) continue;
-            const std::vector<size_t> ring = tids_at_face(f);
-            if (ring.size() != 2) continue;
-            const bool removed_ok = face_free(f);
-            if (!swap_hook && removed_ok && o_face(f)) { // else the hook's
-                ++rs.s_o;
-                continue;
-            }
-            rs.face_swaps +=
-                try_swap(ring, removed_ok, std::get<0>(tuple_from_face(f)), 2, rs) ? 1 : 0;
-        }
+        swap_hook_rs = &rs;
+        r3_c_refused = &rs.s_C;
+        const OpRules saved_rules = m_op_rules;
+        m_op_rules = OpRules::TetWild;
+        const size_t f0 = n_flips;
+        rs.swaps = swap_all_edges_all();
+        rs.face_swaps = swap_all_faces();
+        m_op_rules = saved_rules;
+        swap_hook_rs = nullptr;
+        flip_pending = false;
+        logger().info(
+            "\t[grow] round {} (R3c): edge swaps {}, face swaps {}, of them surface flips {}",
+            round,
+            rs.swaps,
+            rs.face_swaps,
+            n_flips - f0);
     };
     // WMTK_GROW_QUALITY_OPS (see the switch): the quality step by collapses, swaps and splits.
     const auto r3q_ops = [&]() {
@@ -4220,7 +3626,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const std::vector<size_t> ring = tids_at_edge(a, b);
                     if (ring.size() < 3 || ring.size() > 5) continue;
                     const bool removed_ok = edge_free(a, b);
-                    if (!swap_hook && removed_ok && o_order_e(a, b) != 0) continue;
                     done = try_swap(
                         ring,
                         removed_ok,
@@ -4234,7 +3639,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         const std::vector<size_t> ring = tids_at_face(f);
                         if (ring.size() != 2) continue;
                         const bool removed_ok = face_free(f);
-                        if (!swap_hook && removed_ok && o_face(f)) continue;
                         done = try_swap(ring, removed_ok, std::get<0>(tuple_from_face(f)), 2, qrs);
                         if (done) break;
                     }
@@ -4351,10 +3755,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             "{} (refused: (C) {}, claim test {}, other {}), neither "
             "{}; after {}; the tets neither removed, "
             "by class (O/I tet, s sliver / n not, v vertices in O, f forbidden vertices): {}; "
-            "refusals, collapses: point {} off-feature {} wall {} tube {} feature-link {} "
-            "O-alone {} off-O {} O-branch {} O-bend {} band {} O-link {} join {} rule-V {} flat {} "
-            "AMIPS {} engine {} long {} (C) {}; swaps: tracked {} feature {} label {} (C) {} "
-            "engine {}",
+            "refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} O-link {} "
+            "join {} rule-V {} flat {} engine {} (C) {}; swaps: tracked {} feature {} label {} "
+            "(C) {} engine {}",
             m_params.stop_energy,
             bad.size(),
             n_col,
@@ -4371,11 +3774,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const auto& [k, n] : where_none) r += fmt::format("{} {}, ", k, n);
                 return r;
             }(),
-            qrs.c_point,
-            qrs.c_off_feature,
-            qrs.c_bend,
-            qrs.c_tube,
-            qrs.c_feature_link,
             qrs.c_o_alone,
             qrs.c_off_o,
             qrs.c_o_branch,
@@ -4385,9 +3783,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             qrs.c_join,
             qrs.c_rule_v,
             qrs.c_flat,
-            qrs.c_amips,
             qrs.c_engine,
-            qrs.c_long,
             qrs.c_C,
             qrs.s_tracked,
             qrs.s_feature,
@@ -4397,11 +3793,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // R3d, one smoothing pass, the old loop's (t_ops_loop(), smoothing): the engine's pass
     // (smooth_all_vertices(1)) under TetWild's rules, AMIPS, the stored quality refreshed first,
-    // the frames off, m_t_ops on as around the collapses. The vertex rules read the grow loop's O
+    // the frames off, m_t_ops on as in the old loop. The vertex rules read the grow loop's O
     // (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not the
     // loop's cell-label sides, as 2D's (which says what measured each):
-    //  - the domain wall and the tracked points frozen; a vertex of a tracked curve or surface
-    //    moves by the engine's held move, inside its tube or envelope, as in the old loop;
+    //  - the domain wall frozen, and a tracked point with no anchor or on the front (below); a
+    //    vertex of a tracked curve or surface moves by the engine's held move, inside its tube or
+    //    envelope, as in the old loop;
     //  - a front vertex frozen on a curve or a surface (PROVISIONAL: 2D freezes a front vertex
     //    on a curve, its one tracked dimension below the regions; in 3D the level set and a
     //    tracked surface leave a front vertex a curve to slide on, which the old loop's
@@ -4423,7 +3820,22 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto feature_dim_v = [&](const size_t v) {
         return 3 - int(substructure_order_of_vertex(v));
     };
-    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()).
+    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()). An
+    // anchored tracked point (stored order 3) off the wall and off the front moves as any vertex
+    // of its side: the engine's smoother holds it inside its anchor's ball
+    // (smoothing_position_is_allowed()) and its tracked curves and faces in their tubes and
+    // envelopes. A tracked point with no anchor has no ball and stays frozen. Why: decided (Uday,
+    // step 4), the engine's tracked-feature rules (the point ball) in place of the freeze.
+    // MEASURED (s42 against s41, the freeze, the 8 cases, every tracked point anchored, off the
+    // wall and the front): moved per round one_edge 3, 1 of 4; wall 1, 1, 0 of 2;
+    // double_sphere_through 3, 4, 3, 1, 0 of 40; two_segments 2, 0, 0 of 4; none in point,
+    // r10_sphere_convex_a_in, r10_sphere_convex_d_in, r2_sphere_convex_c (outputs identical
+    // there). Most refusals are the engine's position checks (its envelope count: the ball, a
+    // tube, containment): per round 2 of 2 in r10_sphere_convex_a_in, r10_sphere_convex_d_in and
+    // r2_sphere_convex_c, 1 of 3 in point (the other 2 its quality veto). The ball's radius is the
+    // envelope's eps, l / 50, and the smoother refuses a solve that ends outside it rather than
+    // shortening the step. Rounds unchanged, c_stale 0, every anchor kept within its radius
+    // (feature_retention()).
     const auto anchored_v = [&](const size_t v) {
         return m_track_feature_points &&
                m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
@@ -4472,7 +3884,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0 && !(smooth_ball && anchored_v(v) && !on_front(v))) {
+            } else if (fd == 0 && !(anchored_v(v) && !on_front(v))) {
                 ++rs.d_point;
             } else if (on_front(v)) {
                 if (fd <= 2) {
@@ -4497,7 +3909,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             } else {
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : smooth_no_side_off_o ? 0 : 2;
-                rs.d_ball += fd == 0; // WMTK_GROW_SMOOTH_BALL: an anchored tracked point
+                rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
         // WMTK_GROW_SPACING (EXPERIMENTAL 12-15, 2D's R-move): a move that ends a take vertex
@@ -4591,15 +4003,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         smooth_all_vertices(1);
         m_t_ops_grow_smooth_tries = false;
         m_t_ops_grow_slide_tries = false;
-        if (step4_log) rs.ur_d = count_unrounded();
-        // WMTK_GROW_ROUND_AFTER: the engine's rounding sweep. A rounding moves no double position
-        // (it sets the exact position to it) and is refused if a tet at the vertex inverts; it
-        // asks no invariants(), so it is not checked against (C), as smooth_before()'s rounding
-        // is not; the end of R3 reads every vertex's (C) again (c_stale).
-        if (round_after) {
-            rs.d_rounded = round_all_vertices();
-            rs.ur_left = count_unrounded();
-        }
+        // The engine's rounding sweep (round_all_vertices()), as TetWild's local_operations()
+        // follows every smoothing pass with it (TetOptimizerMesh::mesh_improvement()). Without it
+        // a vertex rounds only where smooth_before() visits it, before its move, so one whose
+        // rounding inverted a tet there stays exact although the moves after it may have made its
+        // rounding possible. A rounding moves no double position (it sets the exact position to
+        // it) and is refused if a tet at the vertex inverts; it asks no invariants(), so it is not
+        // checked against (C), as smooth_before()'s rounding is not; the end of R3 reads every
+        // vertex's (C) again (c_stale). MEASURED (s41 against s40, the 8 cases, 30 rounds): the
+        // sweep rounded 0 vertices in every round, the outputs byte-identical to the loop without
+        // it; every vertex was rounded where R3b starts and after R3d's smoothing (s40).
+        rs.d_rounded = round_all_vertices();
+        rs.ur_left = count_unrounded();
         qw_flush();
         {
             size_t shown = 0;
@@ -4659,9 +4074,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front {}, on a tracked curve or surface {}, tracked points {} (0 unless "
-            "WMTK_GROW_SMOOTH_BALL); frozen: the domain wall {}, tracked points {}, front vertices "
-            "on a curve or a surface {}, front vertices off the level set by more than tol {}; "
+            "them on the front {}, on a tracked curve or surface {}, tracked points {}; frozen: "
+            "the domain wall {}, tracked points {}, front vertices on a curve or a surface {}, "
+            "front vertices off the level set by more than tol {}; "
             "refused: the side of the level set {}, a front vertex newly breaking (C) {}, a front "
             "face further outside delta +- tol than before the slide (change G') {} positions, the "
             "sliding vertices it left in place {} (of them with a front face outside delta +- tol "
@@ -4692,21 +4107,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.d_off_before,
             rs.d_off_after,
             rs.t_smooth);
-        if (round_after) {
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_ROUND_AFTER, R3d): the rounding sweep rounded {} "
-                "vertices, un-rounded left {}",
-                round,
-                rs.d_rounded,
-                rs.ur_left);
-        }
-        if (smooth_ball) {
+        logger().info(
+            "\t[grow] round {} (R3d): the rounding sweep rounded {} vertices, un-rounded left {}",
+            round,
+            rs.d_rounded,
+            rs.ur_left);
+        {
             double worst = 0.;
             const auto [kept, total] = feature_retention(&worst);
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_SMOOTH_BALL, R3d): anchored tracked points given a "
-                "move {}, moved {}; anchors with a vertex within their radius {} of {} "
-                "(feature_retention(); the others' worst distance / radius {:.4g})",
+                "\t[grow] round {} (R3d): anchored tracked points given a move {}, moved {}; "
+                "anchors with a vertex within their radius {} of {} (feature_retention(); the "
+                "others' worst distance / radius {:.4g})",
                 round,
                 rs.d_ball,
                 rs.d_moved_point,
@@ -4767,18 +4179,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const auto& e : get_edges()) n += split_edge_is_due(e);
         return n;
     };
-    // WMTK_GROW_STEP4_LOG, log only: the volume of I alone (the tets of label 1).
-    const auto vol_I = [&]() {
-        double sum = 0.;
-        for (const size_t tid : all_tids()) {
-            if (m_tet_attribute[tid].label != 1) continue;
-            const T4 vs = oriented_tet_vids(tid);
-            const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
-                           z = P(vs[3]) - P(vs[0]);
-            sum += std::abs(u.dot(w.cross(z))) / 6.0;
-        }
-        return sum;
-    };
     const auto vol_O = [&]() {
         double sum = 0.;
         for (const size_t tid : all_tids()) {
@@ -4790,238 +4190,27 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return sum;
     };
-    // WMTK_GROW_STEP4_LOG=1, log only, where R3 starts: (1) the tracked faces (the stored
-    // tracking, m_is_surface_fs) and those with no envelope in the loop
-    // (surface_envelope_for_face() null: the live offset surface, a face between a tet of O and one
-    // off it), which the engine's after-checks skip; (2) the tracked faces outside their labels'
-    // envelopes (the base's surface_envelope_for_face(), the envelope a held face has), of them
-    // those with no envelope in the loop, and the tracked faces whose labels give no envelope (no
-    // label, or an input with no envelope); (3) the vertices of stored order 3, with an anchor (the
-    // engine's ball) or not (the engine neither balls nor holds them), each on the domain wall, on
-    // the front, or neither. MEASURED (s40, the 8 cases, outputs byte-identical to the loop
-    // without it): tracked faces with no envelope only in r10_sphere_convex_a_in (778 in round 1,
-    // then 466-489) and r10_sphere_convex_d_in (1838, then 1262-1328); of them outside their
-    // labels' envelopes from round 2 on 142-147 and 90-132, every such face one with no envelope
-    // in the loop; every vertex of stored order 3 anchored, none on the wall or the front.
-    // The tracked faces, as step4_log_r3_start() counts them. With detail, the faces outside their
-    // labels' envelopes by their labels' names and the two tets at them (the label, O, I or off O,
-    // and the region tags), and each one's worst vertex distance to its labels' input surfaces
-    // (the most of the labels' members, the input set's envelope being their intersection) over
-    // the envelope's eps, and the same at the points of a barycentric grid on it (16 steps a side).
-    // MEASURED (s4i, s4j, r10_sphere_convex_a_in and _d_in): round 1's R3b puts every such face
-    // outside (after R1, R2 and R3a 0; after R3b 145 and 90); after that only R3b changes the
-    // count (round 2: 145 -> 142, 90 -> 97). Each is a face with no envelope in the loop: an input
-    // surface where O's front lies on it (r10_sphere_convex_a_in: 45 faces labelled body between a
-    // tet of O tagged body and one tagged ambient, 100 labelled sphere_0 between body and
-    // body+sphere_0; r10_sphere_convex_d_in: 90 labelled body, against ambient or sphere_0). Their
-    // vertices lie on the input surface
-    // (distance / eps below 3e-14); the faces leave it by up to 5.05 eps (sphere_0's by 2.5):
-    // R3b's collapses along the curved surface leave chords, and its after-check (m_t_ops_hold)
-    // skips a face with no envelope.
-    struct Step4Faces
-    {
-        size_t nf = 0, f_null = 0, f_out = 0, f_out_null = 0, f_nolab = 0;
-    };
-    const auto step4_faces = [&](const bool detail) {
-        Step4Faces c;
-        // faces, worst vertex distance / eps, worst grid point distance / eps
-        std::map<std::string, std::array<double, 3>> kinds;
-        double worst = 0., worst_t = 0.;
-        size_t v_in = 0; // outside faces with every vertex within eps
-        const auto side = [&](const size_t tid) {
-            std::string out = m_tet_attribute[tid].label == 2   ? "O"
-                              : m_tet_attribute[tid].label == 1 ? "I"
-                                                                : "off O";
-            out += " [";
-            bool first = true;
-            for (const int64_t t : m_tet_attribute[tid].tag) {
-                const auto it = m_tag_id_to_name.find(t);
-                out += (first ? "" : ", ") +
-                       (it == m_tag_id_to_name.end() ? std::to_string(t) : it->second);
-                first = false;
-            }
-            return out + "]";
-        };
-        for (const F3& f : all_faces()) {
-            const FaceAttributes& at = m_face_attribute[fid_of(f)];
-            if (!at.m_is_surface_fs) continue;
-            ++c.nf;
-            const bool null_env = !surface_envelope_for_face(f, at);
-            c.f_null += null_env ? 1 : 0;
-            std::shared_ptr<Envelope> env;
-            if (m_input_envelopes.empty()) {
-                env = m_envelope;
-            } else {
-                bool ok = !at.labels().none();
-                for (const LabelId l : at.labels()) ok = ok && size_t(l) < m_input_envelopes.size();
-                if (ok) env = TetOptimizerMesh::surface_envelope_for_face(f, at);
-            }
-            if (!env) {
-                ++c.f_nolab;
-                continue;
-            }
-            if (!env->is_outside(std::array<Vector3d, 3>{{P(f[0]), P(f[1]), P(f[2])}})) continue;
-            ++c.f_out;
-            c.f_out_null += null_env ? 1 : 0;
-            if (!detail) continue;
-            const auto dist_eps = [&](const Vector3d& x) {
-                if (m_input_envelopes.empty())
-                    return std::sqrt(m_envelope->squared_distance(x)) / m_envelope->eps();
-                double d = 0.;
-                for (const LabelId l : at.labels()) {
-                    const auto& m = m_input_envelopes.member(size_t(l));
-                    if (m) d = std::max(d, std::sqrt(m->squared_distance(x)) / m->eps());
-                }
-                return d;
-            };
-            double r = 0., rt = 0.;
-            for (const size_t v : f) r = std::max(r, dist_eps(P(v)));
-            const int n = 16;
-            for (int i = 0; i <= n; ++i) {
-                for (int j = 0; i + j <= n; ++j) {
-                    rt = std::max(
-                        rt,
-                        dist_eps(
-                            (double(i) * P(f[0]) + double(j) * P(f[1]) +
-                             double(n - i - j) * P(f[2])) /
-                            double(n)));
-                }
-            }
-            worst = std::max(worst, r);
-            worst_t = std::max(worst_t, rt);
-            v_in += r <= 1. ? 1 : 0;
-            std::string key = "labels {";
-            bool first = true;
-            for (const LabelId l : at.labels()) {
-                key += (first ? "" : ", ") + label_name(size_t(l));
-                first = false;
-            }
-            const auto ts = tids_at_face(f);
-            key += "}, tets " + side(ts[0]) + " / " + (ts.size() > 1 ? side(ts[1]) : "none") +
-                   (null_env ? ", no envelope in the loop" : "");
-            auto& k = kinds[key];
-            k[0] += 1;
-            k[1] = std::max(k[1], r);
-            k[2] = std::max(k[2], rt);
-        }
-        if (detail && c.f_out > 0) {
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_STEP4_LOG): tracked faces outside their labels' "
-                "envelopes {}, worst vertex distance to the labels' input surfaces / eps {:.4g}, "
-                "with every vertex within eps {}; worst distance on the face (grid) / eps {:.4g}",
-                round,
-                c.f_out,
-                worst,
-                v_in,
-                worst_t);
-            for (const auto& [key, k] : kinds) {
-                logger().info(
-                    "\t[grow] round {} (WMTK_GROW_STEP4_LOG):   {} faces, worst distance / eps of "
-                    "a vertex {:.4g}, on the face {:.4g}: {}",
-                    round,
-                    size_t(k[0]),
-                    k[1],
-                    k[2],
-                    key);
-            }
-        }
-        return c;
-    };
-    // After phase: the tracked faces outside their labels' envelopes (of them with no envelope in
-    // the loop).
-    const auto step4_after = [&](const char* phase) {
-        const Step4Faces c = step4_faces(false);
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_STEP4_LOG): tracked faces outside their labels' "
-            "envelopes after {}: {} (of them with no envelope in the loop {}; tracked faces {}, "
-            "with no envelope in the loop {})",
-            round,
-            phase,
-            c.f_out,
-            c.f_out_null,
-            c.nf,
-            c.f_null);
-    };
-    const auto step4_log_r3_start = [&]() {
-        const Step4Faces c = step4_faces(true);
-        const size_t nf = c.nf, f_null = c.f_null, f_out = c.f_out, f_out_null = c.f_out_null,
-                     f_nolab = c.f_nolab;
-        std::array<size_t, 3> p_anch{}, p_free{}; // on the wall, on the front, neither
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (substructure_order_of_vertex(v) != 3) continue;
-            const size_t k = !m_vertex_attribute[v].on_bbox_faces.empty() ? 0 : on_front(v) ? 1 : 2;
-            ++(anchored_v(v) ? p_anch : p_free)[k];
-        }
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_STEP4_LOG, R3 start): tracked faces {}, with no envelope "
-            "in the loop {}; outside their labels' envelopes {} (of them with no envelope in the "
-            "loop {}), with no label envelope {}; tracked points (stored order 3) with an anchor: "
-            "on the wall {}, on the front {}, neither {}; with no anchor: on the wall {}, on the "
-            "front {}, neither {}",
-            round,
-            nf,
-            f_null,
-            f_out,
-            f_out_null,
-            f_nolab,
-            p_anch[0],
-            p_anch[1],
-            p_anch[2],
-            p_free[0],
-            p_free[1],
-            p_free[2]);
-    };
-    // WMTK_GROW_STEP4_LOG, log only: the state the engine's collapse rules read, against a fresh
-    // read: the tets whose stored quality is not get_quality()'s, the vertices whose
-    // m_is_on_input is not "label 1" (mark_input_complex_vertices()).
-    const auto step4_stale = [&](const char* where) {
-        size_t nq = 0, ni = 0;
-        for (const Tuple& t : get_tets()) {
-            nq += m_tet_attribute[t.tid(*this)].m_quality != get_quality(t) ? 1 : 0;
-        }
-        for (const Tuple& t : get_vertices()) {
-            const VertexExtra& ve = m_vertex_extra[t.vid(*this)];
-            ni += ve.m_is_on_input != (ve.label == 1) ? 1 : 0;
-        }
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_STEP4_LOG): {}: tets with a stale stored quality {}, "
-            "vertices with a stale m_is_on_input {}",
-            round,
-            where,
-            nq,
-            ni);
-    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
-        if (step4_log) step4_log_r3_start();
-        if (step4_log) step4_stale("R3 start");
         r3_begin();
         rs.q_start = worst_amips();
         const size_t lg0 = n_long();
         const double v0 = vol_O();
-        const double vi0 = step4_log ? vol_I() : 0.;
         double t0 = elapsed();
         rs.splits = r3a_split(rs);
         rs.t_a = elapsed() - t0;
         rs.q_a = worst_amips();
         const size_t lg_a = n_long();
         const double v_a = vol_O();
-        if (step4_log) rs.ur_b = count_unrounded();
-        if (step4_log) step4_after("R3a");
-        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the stored quality the engine's AMIPS rule reads, fresh
-        // (see the switch); the engine's collapse refusals over R3b and the quality step, by
-        // reason.
+        // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()); the engine's
+        // collapse refusals over R3b and the quality step, by reason.
         const auto refresh_quality = [&]() {
             for (const Tuple& t : get_tets()) {
                 m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
             }
         };
         std::array<long, size_t(CollapseReject::COUNT)> rej0{};
-        if (step4_log) step4_stale("R3b start");
-        if (collapse_engine_rules) {
-            refresh_quality();
-            for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_collapse_reject[i].load();
-        }
+        refresh_quality();
+        for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_collapse_reject[i].load();
         t0 = elapsed();
         fd_phase = 1;
         r3b_collapse(rs);
@@ -5030,10 +4219,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.q_b = worst_amips();
         const size_t lg_b = n_long();
         const double v_b = vol_O();
-        const double vi_b = step4_log ? vol_I() : 0.;
-        if (step4_log) step4_after("R3b");
-        if (step4_log) step4_stale("the quality step's start");
-        if (collapse_engine_rules) refresh_quality();
+        refresh_quality();
         if (quality_ops) {
             r3q_ops();
         } else if ((spacing || quality_exit) && !stuck_refine) { // WMTK_GROW_STUCK_REFINE alone:
@@ -5044,10 +4230,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         const size_t lg_q = n_long();
         const double v_q = vol_O();
-        const double vi_q = step4_log ? vol_I() : 0.;
-        if (step4_log) step4_after("the quality step");
-        if (step4_log) step4_stale("after the quality step");
-        if (collapse_engine_rules) {
+        {
             std::string by;
             for (size_t i = 0; i < rej0.size(); ++i) {
                 const long d = m_collapse_reject[i].load() - rej0[i];
@@ -5059,8 +4242,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                         d);
             }
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_COLLAPSE_ENGINE_RULES): the engine's collapse "
-                "refusals in R3b and the quality step, by reason: {}",
+                "\t[grow] round {} (R3b): the engine's collapse refusals in R3b and the quality "
+                "step, by reason: {}",
                 round,
                 by.empty() ? "none" : by);
         }
@@ -5072,31 +4255,19 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.q_c = worst_amips();
         const size_t lg_c = n_long();
         const double v_c = vol_O();
-        if (step4_log) step4_after("R3c");
         fd_phase = 3;
         r3d_smooth(rs);
         fd_phase = 0;
-        if (step4_log) {
-            step4_after("R3d");
-            wmtk::logger().info(
-                "\t[grow] round {} (WMTK_GROW_STEP4_LOG): un-rounded vertices where R3b starts {}, "
-                "after R3d's smoothing pass {}",
-                round,
-                rs.ur_b,
-                rs.ur_d);
-        }
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
-            "the quality step {}, R3c {}, R3d {}; R3b collapses refused for an edge left longer "
-            "(WMTK_GROW_COLLAPSE_LIMIT_LEN, last pass, per direction) {}",
+            "the quality step {}, R3c {}, R3d {}",
             round,
             lg0,
             lg_a,
             lg_b,
             lg_q,
             lg_c,
-            n_long(),
-            rs.c_long);
+            n_long());
         wmtk::logger().info(
             "\t[grow] round {} (R3 volume of O and I): before R3 {:.9g}, after R3a {:.9g}, R3b "
             "{:.9g}, the quality step {:.9g}, R3c {:.9g}, R3d {:.9g}",
@@ -5107,16 +4278,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             v_q,
             v_c,
             vol_O());
-        if (step4_log) {
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_STEP4_LOG, R3 volume of I): before R3 {:.9g}, after "
-                "R3b {:.9g}, the quality step {:.9g}, R3d {:.9g}",
-                round,
-                vi0,
-                vi_b,
-                vi_q,
-                vol_I());
-        }
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -5293,7 +4454,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     vert_capacity(),
                     vol_O(),
                     queue1.size());
-                vcap_round0 = vert_capacity();
                 r_claim_ls = r_claim_below = 0;
                 r_cfmin = 1e30;
                 r_cfmax = -1e30;
@@ -5483,7 +4643,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 st.n_claimed,
                 st.cuts,
                 queue2.size());
-            if (step4_log) step4_after("R1 pass 1");
             while (!stopped && any_restorable()) {
                 // R2: each restorable vertex of queue2 once.
                 ++r2_passes;
@@ -5526,7 +4685,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     n_held - held0,
                     st.splits() - splits00,
                     st.n_claimed - claimed0);
-                if (step4_log) step4_after(fmt::format("R2 pass {}", r2_passes).c_str());
                 // R1 again, over the whole front.
                 queue1.clear();
                 for (const Tuple& t : get_vertices()) {
@@ -5545,7 +4703,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     st.n_claimed - c0,
                     st.cuts - k0,
                     queue2.size());
-                if (step4_log) step4_after(fmt::format("R1 pass {}", r1_passes).c_str());
             }
             // st starts the round at 0: its claims and cuts are the round's.
             const bool growth_quiet =
@@ -5723,35 +4880,25 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (!per.empty()) per += ")";
             logger().info(
                 "\t[grow] round {} (WMTK_GROW_REMESH, R3): R3a length splits {}, split attempts "
-                "refused for a front vertex newly breaking (C) {}; R3b length collapses {} in {} "
-                "passes, edges still shorter than 4/5 l s {}, refused in the last pass (per "
-                "direction): tracked point {}, vertex of a curve or a surface off it {}, wall "
-                "vertex whose wall faces would leave their planes {}, tracked curve edge outside "
-                "its tube {}, link condition of the tracked features {}, vertex of O on no edge of "
-                "O {}, vertex of O's substructure off it {}, at a point of it {}, where it would "
-                "not be kept {}, a new front face off the tolerance band {}, link condition of O "
-                "{}, b newly on the front off the level set {}, Rule V {}, a tet flat or inverted "
-                "{}, the worst AMIPS rising {}, a front vertex newly breaking (C) {} (over all "
-                "passes {}), the engine (a stored tracked face outside its envelope) {}; R3c swaps "
-                "of edges {}, of faces {}, refused: the removed simplex on a tracked surface or "
-                "curve {}, two tracked features {}, in O's substructure {}, two labels {}, a front "
-                "vertex newly breaking (C) {}, the engine {}; front vertices breaking (C) with "
-                "size >= l_k after R3 {}; vertices whose (C) state as R3 kept it disagrees with a "
-                "fresh reading {} (must be 0); tracked curve edges, the wall left out, {}, tracked "
-                "surface faces, the wall left out, {}, not tested by the held collapse {}{}; worst "
-                "AMIPS where R3 starts {:.4g}, after R3a {:.4g}, after R3b {:.4g}, after R3c "
-                "{:.4g}; {}; R3 {:.3f} s, R3a {:.3f} s, R3b {:.3f} s, R3c {:.3f} s",
+                "refused for a front vertex newly breaking (C) {}; R3b length collapses {}, edges "
+                "still shorter than 4/5 l s {}, refused by the loop's rules (over the pass, per "
+                "try): vertex of O on no edge of O {}, vertex of O's substructure off it {}, at a "
+                "point of it {}, where it would not be kept {}, a new front face off the tolerance "
+                "band {}, link condition of O {}, b newly on the front off the level set {}, Rule "
+                "V {}, a new tet flat {}, a front vertex newly breaking (C) {}; R3c swaps of edges "
+                "{}, of faces {}, refused: the removed edge on a tracked surface or curve {}, in "
+                "O's substructure {}, a front vertex newly breaking (C) {}; front vertices "
+                "breaking (C) with size >= l_k after R3 {}; vertices whose (C) state as R3 kept it "
+                "disagrees with a fresh reading {} (must be 0); tracked curve edges, the wall left "
+                "out, {}, tracked surface faces, the wall left out, {}, not tested by the held "
+                "collapse {}{}; worst AMIPS where R3 starts {:.4g}, after R3a {:.4g}, after R3b "
+                "{:.4g}, after R3c {:.4g}; {}; R3 {:.3f} s, R3a {:.3f} s, R3b {:.3f} s, R3c {:.3f} "
+                "s",
                 round,
                 rs.splits,
                 rs.a_C,
                 rs.collapses,
-                rs.passes,
                 rs.short_left,
-                rs.c_point,
-                rs.c_off_feature,
-                rs.c_bend,
-                rs.c_tube,
-                rs.c_feature_link,
                 rs.c_o_alone,
                 rs.c_off_o,
                 rs.c_o_branch,
@@ -5761,18 +4908,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.c_join,
                 rs.c_rule_v,
                 rs.c_flat,
-                rs.c_amips,
                 rs.c_C,
-                rs.c_C_all,
-                rs.c_engine,
                 rs.swaps,
                 rs.face_swaps,
                 rs.s_tracked,
-                rs.s_feature,
                 rs.s_o,
-                rs.s_label,
                 rs.s_C,
-                rs.s_engine,
                 rs.c_after,
                 rs.c_stale,
                 rs.env_edges,
@@ -5828,11 +4969,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     m_grow_spacing.recorded,
                     sp_take.size());
             }
-            logger().info(
-                "\t[grow] round {}: R3b tries run {}, skipped as unable to change {}",
-                round,
-                rs.b_tried,
-                rs.b_skipped);
         }
         {
             const size_t nob = no_band();
