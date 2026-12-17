@@ -2100,6 +2100,127 @@ void TopoOffsetTriMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    // Step 4 (12-17), 3D's (TOpsGrow3d.cpp, whose switches say why each exists) in 2D: R3 on the
+    // engine's passes and the engine's tracked-feature rules, one switch per sub-step under 3D's
+    // names, so one run environment drives both dimensions; each off = the loop as before. 2D
+    // has no counterpart of WMTK_GROW_COLLAPSE_ENGINE_AMIPS (with WMTK_GROW_COLLAPSE_TRIWILD R3b's
+    // AMIPS rule already is TriWild's bound, max(worst before, stop_energy),
+    // TriOptimizerMesh::collapse_quality_allowed()), of WMTK_GROW_SURFACE_FLIP (2D swaps no
+    // tracked edge) or of the claim test, and its quality step splits only (no collapse or swap
+    // there to move onto the hooks).
+    // WMTK_GROW_STEP4_LOG=1, log only: what the later sub-steps depend on, read where R3 starts
+    // (step4_log_r3_start()), after each R3 phase (step4_after(), step4_stale()), around R3b and
+    // R3d (un-rounded vertices), and the engine's refusals of R3b's tries.
+    // MEASURED (12-17, the 65 2D cases at max_rounds 100, here and below each sub-step on the ones
+    // before it; outputs byte-identical to the loop without it): at no phase a tracked edge with
+    // no envelope in the loop or outside its labels' envelopes (up to 1111 tracked edges a case),
+    // so 2D has no counterpart of 3D's WMTK_GROW_HOLD_TRACKED: a region edge the front lies along
+    // keeps its class and its tubes (surface_envelope_for_edge()); no un-rounded vertex where R3b
+    // starts or after R3d; every vertex of stored order 2 anchored (up to 2 on the wall, 6 on the
+    // front, 103 neither, a case). Before the split hooks kept the state (EdgeSplittingTri.cpp):
+    // vertices of I with m_is_on_input unset in dd_c, dd_c_in, dd_regions, dd_regions_in, dd_d and
+    // dd_d_in; triangles with a stale stored quality where R3 starts, 158616 summed over round 1's
+    // starts, 145 over the later rounds'.
+    const bool step4_log = env_on("WMTK_GROW_STEP4_LOG");
+    // WMTK_GROW_ROUND_AFTER=1: R3d ends with the engine's rounding sweep (round_all_vertices()), as
+    // TriWild's local_operations() follows every smoothing pass with it. As 3D's. MEASURED: it
+    // rounded no vertex in any round, outputs byte-identical; in 2D R3d's smoothing pass leaves
+    // none un-rounded (WMTK_GROW_STEP4_LOG).
+    const bool round_after = env_on("WMTK_GROW_ROUND_AFTER");
+    // WMTK_GROW_SMOOTH_BALL=1: R3d moves an anchored tracked point (stored order 2, a feature point
+    // id) off the wall and off the front as any vertex of its side: the engine's smoother holds it
+    // inside its anchor's ball (smoothing_position_is_allowed(), feature_point_ball_contains()). A
+    // tracked point with no anchor has no ball and stays frozen. As 3D's. MEASURED: 475 anchored
+    // tracked points given a move (summed over the rounds), 11 moved, every anchor keeping a vertex
+    // within its radius (feature_retention()); 6 outputs changed (dd_regions_contact, m6,
+    // plain_point, point, region, two_points), none in its rounds or its final worst AMIPS.
+    const bool smooth_ball = env_on("WMTK_GROW_SMOOTH_BALL");
+    // WMTK_GROW_COLLAPSE_ENGINE_RULES=1: R3b's collapse runs under the engine's rules, as
+    // TriWild's: m_t_ops off (the component's collapse hooks run their rules, not the
+    // bookkeeping alone), TriWild's rules (m_op_rules), limit_collapse_length set as
+    // WMTK_GROW_COLLAPSE_LIMIT_LEN, the engine's after-check on the tracked edges in place of
+    // m_t_ops_hold. The stored quality the engine's AMIPS rule reads is refreshed where R3b starts
+    // (the operations keep it after that). try_collapse()'s guards stay ahead of the engine's
+    // call, less those the engine asks itself: the box rule, an inverted triangle, an edge left
+    // long, the link condition of the curves; its AMIPS rule becomes the engine's
+    // (TriOptimizerMesh::collapse_quality_allowed() on the fresh AMIPS), the same bound but for the
+    // engine's exemption of an un-rounded a, which 3D's WMTK_GROW_COLLAPSE_ENGINE_AMIPS brought.
+    // MEASURED: outputs byte-identical in all 65; no collapse admitted by the exemption (no vertex
+    // is un-rounded); the engine's refusals of R3b's tries, summed over the passes and rounds, by
+    // RemeshStats::e_why: an edge left long 106295, the box 4242, any other rule 21834.
+    const bool collapse_engine_rules = env_on("WMTK_GROW_COLLAPSE_ENGINE_RULES");
+    // WMTK_GROW_FEATURE_ENGINE=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES): try_collapse() no longer
+    // holds the tracked features by their orders (a tracked point never removed; a curve vertex
+    // only along a tracked edge); the engine's rules for them decide: the point ball
+    // (collapse_breaks_feature_point()), every tracked edge left at b in its tubes, the collapsing
+    // edge in them, a rounded vertex on a tracked edge never onto one off them, the component's
+    // class rules (collapse_before_vertex()) and the link condition of the curves. As 3D's.
+    // MEASURED: outputs byte-identical in all 65, the engine's rules refusing what the order rules
+    // did: the point ball 7442, a on the input complex 8893, a on a region boundary 11757 (the
+    // first failing rule, RemeshStats::e_why), in place of try_collapse()'s refusals.
+    const bool feature_engine = env_on("WMTK_GROW_FEATURE_ENGINE");
+    if (feature_engine && !collapse_engine_rules)
+        log_and_throw_error(
+            "WMTK_GROW_FEATURE_ENGINE runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES");
+    // WMTK_GROW_COLLAPSE_HOOKS=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES): try_collapse()'s rules
+    // for O and the level set (o_rules_sub(), o_rules_front(), o_rules_link()) run inside the
+    // engine's collapse, through its application hooks (m_t_ops_grow_collapse_vertex: first in
+    // collapse_before_vertex(); m_t_ops_grow_collapse_last: O's link condition, last in
+    // collapse_edge_before()), instead of before its call; try_collapse() keeps its queue and its
+    // other guards. Each rule only reads the mesh, so where it runs decides only which guard
+    // counts a refusal (2D's R3b has no skip rule). As 3D's. MEASURED: outputs byte-identical to
+    // WMTK_GROW_FEATURE_ENGINE's in all 65.
+    const bool collapse_hooks = env_on("WMTK_GROW_COLLAPSE_HOOKS");
+    if (collapse_hooks && !collapse_engine_rules)
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_HOOKS runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES");
+    // WMTK_GROW_COLLAPSE_PASS=1 (with WMTK_GROW_COLLAPSE_HOOKS and WMTK_GROW_FEATURE_ENGINE): R3b
+    // is the engine's collapse pass (collapse_all_edges(true)) on the refreshed stored quality,
+    // with the hooks: its queue (both directions, shortest first, the new triangles' edges queued
+    // again, a refused try retried where the mesh changed) in place of R3b's passes.
+    // try_collapse()'s own guards then run nowhere: under the switches it needs they are the
+    // engine's, but for the flat half of 4 (a new triangle at amips_q() >= MAX_ENERGY, which the
+    // engine's AMIPS rule admits where a is un-rounded), which runs first in the hook. The hook
+    // also sets the collapse's label writes (r3_fixup, collapse_fixup()), which 2D's operations
+    // do not carry, from a and b. Where 2D differs from 3D: it needs WMTK_GROW_FEATURE_ENGINE,
+    // since without it the order rules, which only try_collapse() asks, would run nowhere; there
+    // is no quality step's collapse and no kept answers. The loop runs at num_threads 0 only
+    // (thrown where it starts): the hooks keep state and the engine screens with dry runs only in
+    // its parallel passes. MEASURED: all 65 converge; rounds summed 153 -> 162, the largest final
+    // worst AMIPS 83.96 -> 96.8, wall summed 33.9 -> 41.7 s, 60 outputs changed; collapses 60055
+    // -> 60023, in one pass a round (359 passes before). The rounds and the wall are m6's (3 -> 12
+    // rounds, 5.8 -> 13.7 s): R1 and R2 of round 1 leave 40 triangles above stop_energy (worst
+    // 1235); R3 leaves 3 (worst 630.3; without the switch 1, worst 139.2); after rounds 2 to 10,
+    // 2 to 5 (worst 314.2, 210.1, 314.2, 210.1, ... after the quality step, which R3b leaves);
+    // none after round 11 (worst 96.8). dd_d_in ends at worst 94.71 (66.8).
+    const bool collapse_pass = env_on("WMTK_GROW_COLLAPSE_PASS");
+    if (collapse_pass && !(collapse_hooks && feature_engine))
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS and "
+            "WMTK_GROW_FEATURE_ENGINE");
+    // WMTK_GROW_SWAP_HOOK=1: R3c's rules for O and the labels (never an edge of O's boundary or
+    // one-dimensional part; both triangles of one tag set and one label) run in the engine's swap
+    // through m_t_ops_grow_swap_hook (first in swap_edge_before()), instead of before its call;
+    // R3c keeps its loop. Where 2D differs from 3D: the tag-and-label rule is the loop's, not the
+    // engine's: the component asks it only under m_t_ops (swap_edge_before()), which also brings
+    // t_ops_cannot_advance_kept(); the tracked and box edges are the engine's
+    // (TriOptimizerMesh::swap_edge_before()), so the hook has no order-0 rule. MEASURED: outputs
+    // byte-identical to WMTK_GROW_COLLAPSE_PASS's in all 65.
+    const bool swap_hook = env_on("WMTK_GROW_SWAP_HOOK");
+    // WMTK_GROW_SWAP_PASS=1 (with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS): R3c is the
+    // engine's swap pass (swap_all_edges()) on the refreshed stored quality, under TriWild's rules,
+    // to convergence, longest first, in place of one pass over the edges. The hook also asks the
+    // flat half of try_swap()'s geometry rule (a new triangle at amips_q() >= MAX_ENERGY) and sets
+    // the swap's label writes (r3_fixup); the new edge already there, an inverted triangle and the
+    // worst AMIPS not dropping are the engine's (swap_edge_before(), swap_quality_allowed()).
+    // MEASURED: all 65 converge; rounds summed 162 -> 160 (dd_c_in and two_points one fewer), the
+    // largest final worst AMIPS 96.8 (m6, unchanged), wall summed 41.5 -> 42.9 s, 62 outputs
+    // changed; swaps 8279 -> 9163. The hook runs before the engine's refusal of a tracked edge, so
+    // it counts those edges as two tracked features (21155) or as O's.
+    const bool swap_pass = env_on("WMTK_GROW_SWAP_PASS");
+    if (swap_pass && !(swap_hook && collapse_pass))
+        log_and_throw_error(
+            "WMTK_GROW_SWAP_PASS runs only with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS");
     // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
     // old loop reads it (t_ops_loop(), amips_q()).
     const auto amips_q = [&](const std::array<size_t, 3>& vs) {
@@ -2253,6 +2374,21 @@ void TopoOffsetTriMesh::t_ops_grow()
                d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
                d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
+        // Step 4: un-rounded vertices where R3b starts and after R3d's smoothing pass
+        // (WMTK_GROW_STEP4_LOG); the vertices R3d's rounding sweep rounded, and the un-rounded
+        // left after it (WMTK_GROW_ROUND_AFTER); anchored tracked points R3d gave a move
+        // (WMTK_GROW_SMOOTH_BALL).
+        size_t ur_b = 0, ur_d = 0, d_rounded = 0, ur_left = 0, d_ball = 0;
+        // WMTK_GROW_STEP4_LOG with WMTK_GROW_COLLAPSE_ENGINE_RULES, over every R3b pass: the
+        // engine's refusals of try_collapse()'s tries, by the first engine rule whose test, read
+        // again after the refusal, fails (2D's engine counts none per reason; engine_why()): the
+        // point ball, the class rules of collapse_before_vertex() (a on the input complex, on a
+        // region boundary, on the offset), the edge left long, the box, a rounded vertex on a
+        // tracked edge onto one off them, any other (the AMIPS rule on the stored quality, the
+        // envelopes, the link conditions); and the collapses its AMIPS rule admitted only by its
+        // exemption of an un-rounded a.
+        std::array<size_t, 8> e_why{};
+        size_t c_unround = 0;
         void take_refusals(const RemeshStats& o)
         {
             c_point = o.c_point;
@@ -2382,66 +2518,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         sp_off();
         return get_vertices().size() - before;
     };
-    // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
-    // The collapse runs through the engine's collapse_edge() with the old loop's hooks
-    // (m_t_ops: the engine's bookkeeping of the stored state, none of its rules; invariants()
-    // refuses an inverted triangle, exactly). Face labels and tags keep their slots; the edge
-    // labels (EdgeExtra2d, with on_curve, which edge_own_tags_held() reads) and the vertex labels
-    // the hooks do not carry or rewrite from the faces (collapse_after_vertex()) are written in
-    // its after-check (r3_fixup) from merge_label(), read before it, and (C) is read after them.
-    const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        // 0. WMTK_GROW_SPACING (Uday 12-14, R-del): a take vertex is never removed (b -> a may
-        // still pass). MEASURED (WMTK_GROW_SEP_LOG, TERMINATION_QUALITY_PROPOSAL_12-14.md section
-        // 8): R3b removed 54% to 70% of the inserted vertices, the cycle this rule ends (the cut
-        // vertex collapsed onto a front neighbour, the front edge long again; see 2 below).
-        if (spacing && sp_is_take(a)) {
-            ++rs.c_take;
-            return false;
-        }
-        // 1. Tracked features held (Uday 12-13: "that region cannot shrink, it has to be held"):
-        // a tracked point is never removed; a vertex of a curve only by a collapse onto its
-        // neighbour on that curve; the link condition with the curves as the substructure. R3
-        // reads the engine's orders (TriOptimizerMesh::substructure_order_of_vertex(),
-        // TriMesh::get_order_of_edge(): the stored tracked edges, the anchors), which leave the
-        // wall out: a point (order 2; 3D's order 3) is never removed, a curve vertex (order 1)
-        // only along a tracked edge. Each curve held to its envelope, the old loop's
-        // (TOpsLoop2d.cpp, _4_length_collapse): the engine's after-check under m_t_ops_hold holds
-        // every tracked edge the collapse leaves at b inside the tubes of the boundaries it lies on
-        // (collapse_edge_after(); the per-tag tubes of build_boundary_envelopes() at load, eps =
-        // envelope_size_rel x the bbox diagonal). The domain wall is in no tube: the engine's box
-        // rule (TriOptimizerMesh::collapse_edge_before()), every side of a a side of b
-        // (on_bbox_faces, the sides of a vertex's wall edges), the wall being the box. MEASURED
-        // (runs_12-13/remesh, a curve vertex collapsing along its curve at any angle): the
-        // forbidden region R3, a closed curve with no point, lost 4.8% to 61% of its area, and O
-        // grew over part of where it had been; with every curve held exactly
-        // (runs_12-13/remesh2) the curve vertices that could not go left worse triangles. As
-        // 3D's.
-        const size_t oa = substructure_order_of_vertex(a);
-        if (oa == 2) {
-            ++rs.c_point;
-            return false;
-        }
-        if (oa == 1 && get_order_of_edge({{a, b}}) != 1) {
-            ++rs.c_off_curve;
-            return false;
-        }
-        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
-        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
-            if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
-                ++rs.c_bend;
-                return false;
-            }
-        }
-        // The link condition with the curves: the engine's condition on its stored substructure
-        // (TriMesh::substructure_link_condition(), no hook: the stored tracked edges, the
-        // anchors), the wall left out. Where 2D differs from 3D: 2D's collapse runs no classical
-        // link condition (TriMesh::collapse_edge()); with the box rule above the wall's cone has
-        // nothing to refuse (a wall vertex goes only onto a vertex on its sides, along its wall
-        // edge).
-        if (!substructure_link_condition(edge_tuple(a, b))) {
-            ++rs.c_curve_link;
-            return false;
-        }
+    // try_collapse()'s rules for O (2, o_rules_sub(), o_rules_link()) and for the level set (3,
+    // o_rules_front()), each refusal counted in rs; lambdas so the engine's hooks can ask them too
+    // (WMTK_GROW_COLLAPSE_HOOKS).
+    const auto o_rules_sub = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // 2. O: a vertex of O's boundary or one-dimensional part collapses only along them, and
         // a vertex of O on no edge of O (O's zero-dimensional part) has nothing to collapse
         // along; the link condition with them as the substructure. With the curves' rules these
@@ -2504,10 +2584,16 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
             }
         }
+        return true;
+    };
+    const auto o_rules_link = [&](const size_t a, const size_t b, RemeshStats& rs) {
         if (!sub_link_ok(a, b, o_edge_e)) {
             ++rs.c_o_link;
             return false;
         }
+        return true;
+    };
+    const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // 3. The level set, the old loop's two rules (t_ops_loop(), _4_length_collapse) read on
         // O's labels and on_front()'s front: a collapse that puts b on the front needs b on the
         // level set; with b off it, no front vertex nearer the level set than b (on it, or less
@@ -2571,6 +2657,193 @@ void TopoOffsetTriMesh::t_ops_grow()
                 return false;
             }
         }
+        return true;
+    };
+    // The labels after a collapse a -> b, which 2D's hooks do not carry or rewrite from the
+    // triangles (collapse_after_vertex()): b's, and the edges (b, y), merged; the vertices of
+    // Lk(a, b) keep theirs. Read before it, written in its after-check (r3_fixup) before (C).
+    std::map<size_t, EdgeExtra2d> fx_ex;
+    std::vector<std::pair<size_t, int>> fx_opp;
+    size_t fx_b = 0;
+    int fx_label_b = 0;
+    const auto collapse_fixup = [&](const size_t a, const size_t b) {
+        const std::vector<size_t> la = link(a), lb = link(b);
+        fx_ex.clear();
+        for (const size_t y : la) {
+            if (y != b) fx_ex[y] = m_edge_extra[eid_of(a, y)];
+        }
+        for (const size_t y : lb) {
+            if (y == a) continue;
+            const EdgeExtra2d& e = m_edge_extra[eid_of(b, y)];
+            const auto it = fx_ex.find(y);
+            if (it == fx_ex.end()) {
+                fx_ex[y] = e;
+            } else {
+                it->second.label = merge_label(it->second.label, e.label);
+                it->second.on_curve = it->second.on_curve || e.on_curve;
+            }
+        }
+        fx_b = b;
+        fx_label_b = merge_label(m_vertex_extra[a].label, m_vertex_extra[b].label);
+        fx_opp.clear();
+        for (const size_t f : get_incident_fids_for_edge(a, b)) {
+            for (const size_t u : oriented_tri_vids(f)) {
+                if (u != a && u != b) fx_opp.push_back({u, m_vertex_extra[u].label});
+            }
+        }
+        r3_fixup = [&]() {
+            m_vertex_extra[fx_b].label = fx_label_b;
+            for (const auto& [c, l] : fx_opp) m_vertex_extra[c].label = l;
+            for (const auto& [y, x] : fx_ex) m_edge_extra[eid_of(fx_b, y)] = x;
+        };
+    };
+    // WMTK_GROW_STEP4_LOG with WMTK_GROW_COLLAPSE_ENGINE_RULES (RemeshStats::e_why): the first
+    // engine rule, in TriOptimizerMesh::collapse_edge_before()'s order, whose test fails on the
+    // state after the engine refused a -> b and rolled it back (feat0: m_feature_rejects before).
+    const auto engine_why = [&](const size_t a, const size_t b, const size_t feat0) -> size_t {
+        if (m_feature_rejects.load() > feat0) return 0;
+        const VertexExtra2d &A = m_vertex_extra[a], &B = m_vertex_extra[b];
+        if (((A.m_is_on_input || B.m_is_on_input) && (A.m_is_on_offset || B.m_is_on_offset)) ||
+            (!m_collapse_limit_length && A.m_is_on_offset))
+            return 3;
+        if (A.m_is_on_input && !B.m_is_on_input) return 1;
+        if (A.m_is_on_offset && !B.m_is_on_offset) return 3;
+        if (A.m_is_on_region && !B.m_is_on_region) return 2;
+        if (collapse_limit_len && collapse_leaves_long_edge(a, b)) return 4;
+        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
+        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
+            if (std::find(pb.begin(), pb.end(), k) == pb.end()) return 5;
+        }
+        if (m_vertex_attribute[a].m_is_on_surface && m_vertex_attribute[a].m_is_rounded &&
+            !m_vertex_attribute[b].m_is_on_surface)
+            return 6;
+        return 7;
+    };
+    // WMTK_GROW_COLLAPSE_HOOKS (see the switch): the rules above inside the engine's collapse,
+    // for the try or pass under way (hook_rs: try_collapse() and R3b's engine pass set it around
+    // their engine call; null elsewhere). hook_refused: one of them refused it (counted there,
+    // not as the engine's).
+    RemeshStats* hook_rs = nullptr;
+    bool hook_refused = false;
+    // WMTK_GROW_SWAP_HOOK (see the switch): as hook_rs, for the swaps.
+    RemeshStats* swap_hook_rs = nullptr;
+    bool swap_hook_refused = false;
+    struct HookReset
+    {
+        TopoOffsetTriMesh& m;
+        ~HookReset()
+        {
+            m.m_t_ops_grow_collapse_vertex = nullptr;
+            m.m_t_ops_grow_collapse_last = nullptr;
+            m.m_t_ops_grow_swap_hook = nullptr;
+        }
+    } hook_reset{*this};
+    if (collapse_hooks) {
+        m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
+            if (hook_rs == nullptr) return true;
+            // WMTK_GROW_COLLAPSE_PASS: try_collapse()'s 4, its flat half (see the switch).
+            if (collapse_pass) {
+                for (const size_t f : get_one_ring_fids_for_vertex(a)) {
+                    std::array<size_t, 3> ws = oriented_tri_vids(f);
+                    if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
+                    for (size_t& w : ws) {
+                        if (w == a) w = b;
+                    }
+                    if (amips_q(ws) >= MAX_ENERGY) {
+                        ++hook_rs->c_flat;
+                        hook_refused = true;
+                        return false;
+                    }
+                }
+            }
+            hook_refused = !(o_rules_sub(a, b, *hook_rs) && o_rules_front(a, b, *hook_rs));
+            // WMTK_GROW_COLLAPSE_PASS: the collapse's label writes, for the (C) check.
+            if (!hook_refused && collapse_pass) collapse_fixup(a, b);
+            return !hook_refused;
+        };
+        m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
+            if (hook_rs == nullptr) return true;
+            hook_refused = !o_rules_link(a, b, *hook_rs);
+            return !hook_refused;
+        };
+    }
+    // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
+    // The collapse runs through the engine's collapse_edge() with the old loop's hooks
+    // (m_t_ops: the engine's bookkeeping of the stored state, none of its rules; invariants()
+    // refuses an inverted triangle, exactly). Face labels and tags keep their slots; the edge
+    // labels (EdgeExtra2d, with on_curve, which edge_own_tags_held() reads) and the vertex labels
+    // the hooks do not carry or rewrite from the faces (collapse_after_vertex()) are written in
+    // its after-check (r3_fixup) from merge_label(), read before it, and (C) is read after them.
+    const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // 0. WMTK_GROW_SPACING (Uday 12-14, R-del): a take vertex is never removed (b -> a may
+        // still pass). MEASURED (WMTK_GROW_SEP_LOG, TERMINATION_QUALITY_PROPOSAL_12-14.md section
+        // 8): R3b removed 54% to 70% of the inserted vertices, the cycle this rule ends (the cut
+        // vertex collapsed onto a front neighbour, the front edge long again; see 2 below).
+        if (spacing && sp_is_take(a)) {
+            ++rs.c_take;
+            return false;
+        }
+        // 1. Tracked features held (Uday 12-13: "that region cannot shrink, it has to be held"):
+        // a tracked point is never removed; a vertex of a curve only by a collapse onto its
+        // neighbour on that curve; the link condition with the curves as the substructure. R3
+        // reads the engine's orders (TriOptimizerMesh::substructure_order_of_vertex(),
+        // TriMesh::get_order_of_edge(): the stored tracked edges, the anchors), which leave the
+        // wall out: a point (order 2; 3D's order 3) is never removed, a curve vertex (order 1)
+        // only along a tracked edge. Each curve held to its envelope, the old loop's
+        // (TOpsLoop2d.cpp, _4_length_collapse): the engine's after-check under m_t_ops_hold holds
+        // every tracked edge the collapse leaves at b inside the tubes of the boundaries it lies on
+        // (collapse_edge_after(); the per-tag tubes of build_boundary_envelopes() at load, eps =
+        // envelope_size_rel x the bbox diagonal). The domain wall is in no tube: the engine's box
+        // rule (TriOptimizerMesh::collapse_edge_before()), every side of a a side of b
+        // (on_bbox_faces, the sides of a vertex's wall edges), the wall being the box. MEASURED
+        // (runs_12-13/remesh, a curve vertex collapsing along its curve at any angle): the
+        // forbidden region R3, a closed curve with no point, lost 4.8% to 61% of its area, and O
+        // grew over part of where it had been; with every curve held exactly
+        // (runs_12-13/remesh2) the curve vertices that could not go left worse triangles. As
+        // 3D's.
+        // WMTK_GROW_FEATURE_ENGINE: the engine's rules in their place (see the switch).
+        if (!feature_engine) {
+            const size_t oa = substructure_order_of_vertex(a);
+            if (oa == 2) {
+                ++rs.c_point;
+                return false;
+            }
+            if (oa == 1 && get_order_of_edge({{a, b}}) != 1) {
+                ++rs.c_off_curve;
+                return false;
+            }
+        }
+        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (TriOptimizerMesh::collapse_edge_before()),
+        // the same test.
+        const auto& pb = m_vertex_attribute[b].on_bbox_faces;
+        for (const int k : m_vertex_attribute[a].on_bbox_faces) {
+            if (collapse_engine_rules) break;
+            if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
+                ++rs.c_bend;
+                return false;
+            }
+        }
+        // The link condition with the curves: the engine's condition on its stored substructure
+        // (TriMesh::substructure_link_condition(), no hook: the stored tracked edges, the
+        // anchors), the wall left out. Where 2D differs from 3D: 2D's collapse runs no classical
+        // link condition (TriMesh::collapse_edge()); with the box rule above the wall's cone has
+        // nothing to refuse (a wall vertex goes only onto a vertex on its sides, along its wall
+        // edge). WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (the component's unconditional call,
+        // TopoOffsetTriMesh::collapse_edge_before()), the same test.
+        if (!collapse_engine_rules && !substructure_link_condition(edge_tuple(a, b))) {
+            ++rs.c_curve_link;
+            return false;
+        }
+        // 2 and 3 (o_rules_sub(), o_rules_link(), o_rules_front(), above).
+        // WMTK_GROW_COLLAPSE_HOOKS: inside the engine's collapse instead (see the switch).
+        if (!collapse_hooks &&
+            !(o_rules_sub(a, b, rs) && o_rules_link(a, b, rs) && o_rules_front(a, b, rs)))
+            return false;
+        const auto at_ab = [&](const size_t f) {
+            const auto vs = oriented_tri_vids(f);
+            return std::find(vs.begin(), vs.end(), a) != vs.end() &&
+                   std::find(vs.begin(), vs.end(), b) != vs.end();
+        };
         // 4. Geometry, the old loop's: no triangle the collapse makes inverted or flat (exact
         // orientation, is_inverted(); and in doubles, amips_q()), and their worst AMIPS no
         // higher than the worst of the triangles at a it replaces or removes.
@@ -2584,61 +2857,64 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (size_t& w : ws) {
                 if (w == a) w = b;
             }
-            flat = flat || is_inverted(ws);
+            // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (collapse_cache_faces()), the same
+            // test. The flat half (amips_q() at MAX_ENERGY) stays: the engine's AMIPS rule admits
+            // such a triangle where a is un-rounded.
+            flat = flat || (!collapse_engine_rules && is_inverted(ws));
             worst_after = std::max(worst_after, amips_q(ws));
         }
         if (flat || worst_after >= MAX_ENERGY) {
             ++rs.c_flat;
             return false;
         }
-        if (worst_after >
-            (collapse_triwild ? std::max(worst_before, m_params.stop_energy) : worst_before)) {
+        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's rule in its place (see the switch).
+        const bool amips_old =
+            worst_after >
+            (collapse_triwild ? std::max(worst_before, m_params.stop_energy) : worst_before);
+        if (collapse_engine_rules
+                ? !TriOptimizerMesh::collapse_quality_allowed(a, b, worst_after, worst_before)
+                : amips_old) {
             ++rs.c_amips;
             return false;
         }
-        if (collapse_limit_len && collapse_leaves_long_edge(a, b)) {
+        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the engine's (limit_collapse_length), the same test.
+        if (collapse_limit_len && !collapse_engine_rules && collapse_leaves_long_edge(a, b)) {
             ++rs.c_long;
             return false;
         }
-        // The labels after the collapse: b's, and the edges (b, y), merged; the vertices of
-        // Lk(a, b) keep theirs.
-        std::map<size_t, EdgeExtra2d> ex;
-        for (const size_t y : la) {
-            if (y != b) ex[y] = m_edge_extra[eid_of(a, y)];
-        }
-        for (const size_t y : lb) {
-            if (y == a) continue;
-            const EdgeExtra2d& e = m_edge_extra[eid_of(b, y)];
-            const auto it = ex.find(y);
-            if (it == ex.end()) {
-                ex[y] = e;
-            } else {
-                it->second.label = merge_label(it->second.label, e.label);
-                it->second.on_curve = it->second.on_curve || e.on_curve;
-            }
-        }
-        const int label_b = merge_label(m_vertex_extra[a].label, m_vertex_extra[b].label);
-        std::vector<std::pair<size_t, int>> label_opp;
-        for (const size_t c : opp) label_opp.push_back({c, m_vertex_extra[c].label});
+        collapse_fixup(a, b);
         Tuple e = edge_tuple(a, b);
         if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's vertex
-        r3_fixup = [&]() {
-            m_vertex_extra[b].label = label_b;
-            for (const auto& [c, l] : label_opp) m_vertex_extra[c].label = l;
-            for (const auto& [y, x] : ex) m_edge_extra[eid_of(b, y)] = x;
-        };
         r3_c_refused = &rs.c_C;
         const size_t c_C0 = rs.c_C;
         const bool t_ops_was = m_t_ops;
-        m_t_ops = true;
-        m_t_ops_hold.local() = 1;
+        const OpRules rules_was = m_op_rules;
+        const bool limit_was = m_params.limit_collapse_length;
+        if (collapse_engine_rules) { // see the switch
+            m_t_ops = false;
+            m_op_rules = OpRules::TriWild;
+            m_params.limit_collapse_length = collapse_limit_len;
+        } else {
+            m_t_ops = true;
+            m_t_ops_hold.local() = 1;
+        }
+        hook_rs = collapse_hooks ? &rs : nullptr;
+        hook_refused = false;
+        const size_t feat0 = m_feature_rejects.load();
         std::vector<Tuple> made;
         const bool done = collapse_edge(e, made);
+        hook_rs = nullptr;
         m_t_ops_hold.local() = 0;
         m_t_ops = t_ops_was;
+        m_op_rules = rules_was;
+        m_params.limit_collapse_length = limit_was;
         r3_fixup = nullptr;
-        if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        if (!done && rs.c_C == c_C0 && !hook_refused) {
+            ++rs.c_engine;
+            if (step4_log && collapse_engine_rules) ++rs.e_why[engine_why(a, b, feat0)];
+        }
         if (done) {
+            rs.c_unround += collapse_engine_rules && amips_old ? 1 : 0;
             sep_retire(a);
             ++sp_since[1];
         }
@@ -2648,6 +2924,33 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the edges shorter than 4/5 l s (collapsing_l2), shortest first, each tried a -> b, then
     // b -> a; passes until a pass collapses none (each collapse removes a vertex, so it ends).
     const auto r3b_collapse = [&](RemeshStats& rs) {
+        // WMTK_GROW_COLLAPSE_PASS (see the switch): the engine's pass, its stored quality
+        // refreshed where R3b starts (WMTK_GROW_COLLAPSE_ENGINE_RULES), the hooks counting into rs.
+        if (collapse_pass) {
+            hook_rs = &rs;
+            r3_c_refused = &rs.c_C;
+            const bool t_ops_was = m_t_ops;
+            const OpRules rules_was = m_op_rules;
+            const bool limit_was = m_params.limit_collapse_length;
+            m_t_ops = false;
+            m_op_rules = OpRules::TriWild;
+            m_params.limit_collapse_length = collapse_limit_len;
+            const size_t nv0 = get_vertices().size();
+            collapse_all_edges(true);
+            rs.passes = 1;
+            rs.collapses = nv0 - get_vertices().size();
+            m_t_ops = t_ops_was;
+            m_op_rules = rules_was;
+            m_params.limit_collapse_length = limit_was;
+            hook_rs = nullptr;
+            r3_fixup = nullptr;
+            rs.c_C_all = rs.c_C;
+            for (const auto& [a, b] : all_edges()) {
+                const double sr = sizing(a, b), l2 = (P(a) - P(b)).squaredNorm();
+                if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
+            }
+            return;
+        }
         while (true) {
             RemeshStats pass;
             std::vector<std::pair<double, std::array<size_t, 2>>> short_edges;
@@ -2673,6 +2976,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             ++rs.passes;
             rs.collapses += done;
             rs.c_C_all += pass.c_C;
+            for (size_t i = 0; i < rs.e_why.size(); ++i) rs.e_why[i] += pass.e_why[i];
+            rs.c_unround += pass.c_unround;
             if (done == 0) {
                 rs.take_refusals(pass);
                 rs.short_left = short_edges.size();
@@ -2752,6 +3057,64 @@ void TopoOffsetTriMesh::t_ops_grow()
     //
     // R3 reads the engine's stored state: the edge neither tracked (edge_is_on_surface()) nor on
     // the box (is_edge_on_bbox()), and the two triangles of one tag set (one region). As 3D's.
+    // WMTK_GROW_SWAP_HOOK (see the switch): try_swap()'s rules for O and the labels inside the
+    // engine's swap; with WMTK_GROW_SWAP_PASS also its flat half and the swap's label writes
+    // (r3_fixup: the four rim edges keep their records, the new edge takes the triangles' label),
+    // which try_swap() otherwise sets itself.
+    std::vector<std::pair<std::array<size_t, 2>, EdgeExtra2d>> fx_rim;
+    EdgeExtra2d fx_made;
+    std::array<size_t, 2> fx_cd{{0, 0}};
+    if (swap_hook) {
+        m_t_ops_grow_swap_hook = [&](const Tuple& t) {
+            if (swap_hook_rs == nullptr) return true;
+            const auto opps = t.switch_faces(*this);
+            if (opps.size() != 1) return true; // the engine's (TriMesh::swap_edge())
+            const size_t v1 = t.vid(*this), v2 = t.switch_vertex(*this).vid(*this);
+            swap_hook_refused = true;
+            if (o_edge_e(v1, v2)) {
+                ++swap_hook_rs->s_o;
+                return false;
+            }
+            const size_t g1 = t.fid(*this), g2 = opps[0].fid(*this);
+            if (m_face_attribute[g1].tags != m_face_attribute[g2].tags) {
+                ++swap_hook_rs->s_feature;
+                return false;
+            }
+            if (m_face_extra[g1].label != m_face_extra[g2].label) {
+                ++swap_hook_rs->s_label;
+                return false;
+            }
+            if (swap_pass) {
+                // try_swap()'s new triangles: g1 swaps v2 for v3, g2 swaps v1 for v4.
+                const size_t v3 = opps[0].switch_edge(*this).switch_vertex(*this).vid(*this);
+                const size_t v4 = t.switch_edge(*this).switch_vertex(*this).vid(*this);
+                std::array<size_t, 3> n1 = oriented_tri_vids(g1), n2 = oriented_tri_vids(g2);
+                for (size_t& w : n1) {
+                    if (w == v2) w = v3;
+                }
+                for (size_t& w : n2) {
+                    if (w == v1) w = v4;
+                }
+                if (amips_q(n1) >= MAX_ENERGY || amips_q(n2) >= MAX_ENERGY) {
+                    ++swap_hook_rs->s_flat;
+                    return false;
+                }
+                fx_rim.clear();
+                for (const auto& [x, y] : std::array<std::array<size_t, 2>, 4>{
+                         {{{v1, v3}}, {{v2, v3}}, {{v1, v4}}, {{v2, v4}}}})
+                    fx_rim.push_back({{{x, y}}, m_edge_extra[eid_of(x, y)]});
+                fx_made = EdgeExtra2d();
+                fx_made.label = m_face_extra[g1].label;
+                fx_cd = {{v3, v4}};
+                r3_fixup = [&]() {
+                    for (const auto& [xy, x] : fx_rim) m_edge_extra[eid_of(xy[0], xy[1])] = x;
+                    m_edge_extra[eid_of(fx_cd[0], fx_cd[1])] = fx_made;
+                };
+            }
+            swap_hook_refused = false;
+            return true;
+        };
+    }
     const auto try_swap = [&](const size_t a, const size_t b, RemeshStats& rs) {
         if (edge_is_on_surface({{a, b}}) || is_edge_on_bbox({{a, b}})) {
             ++rs.s_curve;
@@ -2760,16 +3123,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         const Tuple t = edge_tuple(a, b);
         const auto opps = t.switch_faces(*this);
         if (opps.size() != 1) return false;
-        if (o_edge_e(a, b)) {
+        // WMTK_GROW_SWAP_HOOK: these three in the hook instead (see the switch).
+        if (!swap_hook && o_edge_e(a, b)) {
             ++rs.s_o;
             return false;
         }
         const size_t g1 = t.fid(*this), g2 = opps[0].fid(*this);
-        if (m_face_attribute[g1].tags != m_face_attribute[g2].tags) {
+        if (!swap_hook && m_face_attribute[g1].tags != m_face_attribute[g2].tags) {
             ++rs.s_feature;
             return false;
         }
-        if (m_face_extra[g1].label != m_face_extra[g2].label) {
+        if (!swap_hook && m_face_extra[g1].label != m_face_extra[g2].label) {
             ++rs.s_label;
             return false;
         }
@@ -2816,15 +3180,33 @@ void TopoOffsetTriMesh::t_ops_grow()
         const size_t s_C0 = rs.s_C;
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TriWild;
+        swap_hook_rs = swap_hook ? &rs : nullptr;
+        swap_hook_refused = false;
         std::vector<Tuple> made;
         const bool done = swap_edge(t, made);
+        swap_hook_rs = nullptr;
         m_op_rules = saved_rules;
         r3_fixup = nullptr;
-        if (!done && rs.s_C == s_C0) ++rs.s_engine;
+        if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
         return done;
     };
     // R3c, swaps: one pass over the edges, longest first.
     const auto r3c_swap = [&](RemeshStats& rs) {
+        // WMTK_GROW_SWAP_PASS (see the switch): the engine's pass, the hook counting into rs.
+        if (swap_pass) {
+            for (const Tuple& f : get_faces()) {
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            }
+            swap_hook_rs = &rs;
+            r3_c_refused = &rs.s_C;
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TriWild;
+            rs.swaps = swap_all_edges();
+            m_op_rules = saved_rules;
+            swap_hook_rs = nullptr;
+            r3_fixup = nullptr;
+            return;
+        }
         std::vector<std::pair<double, std::array<size_t, 2>>> es;
         for (const auto& [a, b] : all_edges()) {
             es.push_back({(P(a) - P(b)).squaredNorm(), {{a, b}}});
@@ -2884,6 +3266,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto feature_dim_v = [&](const size_t v) {
         return 2 - int(substructure_order_of_vertex(v));
     };
+    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()).
+    const auto anchored_v = [&](const size_t v) {
+        return m_track_feature_points &&
+               m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
+    };
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
         const auto front_off = [&]() {
@@ -2923,7 +3310,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0) {
+            } else if (fd == 0 && !(smooth_ball && anchored_v(v) && !on_front(v))) {
                 ++rs.d_point;
             } else if (on_front(v)) {
                 if (fd == 1) {
@@ -2940,6 +3327,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             } else {
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 2;
+                rs.d_ball += fd == 0; // WMTK_GROW_SMOOTH_BALL: an anchored tracked point
             }
         }
         // WMTK_GROW_SPACING (Uday 12-14, R-move): a move that ends a take vertex closer than h to
@@ -2997,6 +3385,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops = true;
         m_params.debug_output = false;
         smooth_all_vertices(1);
+        if (step4_log) rs.ur_d = count_unrounded();
+        // WMTK_GROW_ROUND_AFTER: the engine's rounding sweep. A rounding moves no double position
+        // (it sets the exact position to it) and is refused if a triangle at the vertex inverts;
+        // it asks no invariants(), so it is not checked against (C), as smooth_before()'s rounding
+        // is not; the end of R3 reads every vertex's (C) again (c_stale). As 3D's.
+        if (round_after) {
+            rs.d_rounded = round_all_vertices();
+            rs.ur_left = count_unrounded();
+        }
         m_params.debug_output = frames;
         m_t_ops = t_ops_was;
         m_op_rules = saved_rules;
@@ -3026,7 +3423,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front {}, on a tracked curve {}, tracked points {} (must be 0); frozen: "
+            "them on the front {}, on a tracked curve {}, tracked points {} (0 unless "
+            "WMTK_GROW_SMOOTH_BALL); frozen: "
             "the domain wall {}, tracked points {}, front vertices on a curve {}, front vertices "
             "off the level set by more than tol {}; refused: the side of the level set {}, a "
             "front vertex newly breaking (C) {}, a front edge further outside delta +- tol than "
@@ -3060,6 +3458,28 @@ void TopoOffsetTriMesh::t_ops_grow()
             rs.d_off_before,
             rs.d_off_after,
             rs.t_smooth);
+        if (round_after) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROUND_AFTER, R3d): the rounding sweep rounded {} "
+                "vertices, un-rounded left {}",
+                round,
+                rs.d_rounded,
+                rs.ur_left);
+        }
+        if (smooth_ball) {
+            double worst = 0.;
+            const auto [kept, total] = feature_retention(&worst);
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_SMOOTH_BALL, R3d): anchored tracked points given a "
+                "move {}, moved {}; anchors with a vertex within their radius {} of {} "
+                "(feature_retention(); the others' worst distance / radius {:.4g})",
+                round,
+                rs.d_ball,
+                rs.d_moved_point,
+                kept,
+                total,
+                worst);
+        }
     };
     // Front vertices breaking (C) with diameter >= l_k (the take's own test, TAKE_CHECK).
     const auto front_breaking_C = [&]() {
@@ -3113,7 +3533,120 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return sum;
     };
+    // WMTK_GROW_STEP4_LOG (see the switch), log only: the tracked edges (stored tracking,
+    // m_is_surface_fs), those with no envelope in the loop (surface_envelope_for_edge()), those
+    // outside their labels' envelopes (the engine's, TriOptimizerMesh::surface_envelope_for_edge(),
+    // which the engine's rules hold them to under WMTK_GROW_FEATURE_ENGINE) and of them with no
+    // envelope in the loop, and those with no label envelope (no labels, or a label past the
+    // inputs).
+    struct Step4Edges
+    {
+        size_t ne = 0, e_null = 0, e_out = 0, e_out_null = 0, e_nolab = 0;
+    };
+    const auto step4_edges = [&]() {
+        Step4Edges c;
+        for (const auto& [a, b] : all_edges()) {
+            const EdgeAttributes& at = m_edge_attribute[eid_of(a, b)];
+            if (!at.m_is_surface_fs) continue;
+            ++c.ne;
+            const bool null_env = !surface_envelope_for_edge({{a, b}}, at);
+            c.e_null += null_env ? 1 : 0;
+            std::shared_ptr<Envelope> env;
+            if (m_input_envelopes.empty()) {
+                env = m_envelope;
+            } else {
+                bool ok = !at.labels().none();
+                for (const LabelId l : at.labels()) ok = ok && size_t(l) < m_input_envelopes.size();
+                if (ok) env = TriOptimizerMesh::surface_envelope_for_edge({{a, b}}, at);
+            }
+            if (!env) {
+                ++c.e_nolab;
+                continue;
+            }
+            if (!env->is_outside(std::array<Vector2d, 2>{{P(a), P(b)}})) continue;
+            ++c.e_out;
+            c.e_out_null += null_env ? 1 : 0;
+        }
+        return c;
+    };
+    // After phase: the tracked edges outside their labels' envelopes (of them with no envelope in
+    // the loop), and the triangles above stop_energy and the worst AMIPS (amips_q(), as the exit
+    // check reads them; 3D logs its worst after each phase always, rs.q_a to rs.q_c).
+    const auto step4_after = [&](const char* phase) {
+        const Step4Edges c = step4_edges();
+        size_t above = 0;
+        double qmax = 0.;
+        for (const size_t fid : all_fids()) {
+            const double q = amips_q(oriented_tri_vids(fid));
+            above += q > m_params.stop_energy ? 1 : 0;
+            qmax = std::max(qmax, q);
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP4_LOG): tracked edges outside their labels' "
+            "envelopes after {}: {} (of them with no envelope in the loop {}; tracked edges {}, "
+            "with no envelope in the loop {}); triangles above stop_energy {}, worst AMIPS {:.4g}",
+            round,
+            phase,
+            c.e_out,
+            c.e_out_null,
+            c.ne,
+            c.e_null,
+            above,
+            qmax);
+    };
+    // Where R3 starts: the counts above, and the vertices of stored order 2, with an anchor (the
+    // engine's ball) or not, each on the domain wall, on the front, or neither.
+    const auto step4_log_r3_start = [&]() {
+        const Step4Edges c = step4_edges();
+        std::array<size_t, 3> p_anch{}, p_free{}; // on the wall, on the front, neither
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (substructure_order_of_vertex(v) != 2) continue;
+            const size_t k = !m_vertex_attribute[v].on_bbox_faces.empty() ? 0 : on_front(v) ? 1 : 2;
+            ++(anchored_v(v) ? p_anch : p_free)[k];
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP4_LOG, R3 start): tracked edges {}, with no envelope "
+            "in the loop {}; outside their labels' envelopes {} (of them with no envelope in the "
+            "loop {}), with no label envelope {}; tracked points (stored order 2) with an anchor: "
+            "on the wall {}, on the front {}, neither {}; with no anchor: on the wall {}, on the "
+            "front {}, neither {}",
+            round,
+            c.ne,
+            c.e_null,
+            c.e_out,
+            c.e_out_null,
+            c.e_nolab,
+            p_anch[0],
+            p_anch[1],
+            p_anch[2],
+            p_free[0],
+            p_free[1],
+            p_free[2]);
+    };
+    // The state the engine's collapse rules read, against a fresh read: the triangles whose stored
+    // quality is not get_quality()'s, the vertices whose m_is_on_input is not "label 1". As 3D's.
+    const auto step4_stale = [&](const char* where) {
+        size_t nq = 0, ni = 0;
+        for (const Tuple& t : get_faces()) {
+            nq += m_face_attribute[t.fid(*this)].m_quality != get_quality(t) ? 1 : 0;
+        }
+        for (const Tuple& t : get_vertices()) {
+            const VertexExtra2d& ve = m_vertex_extra[t.vid(*this)];
+            ni += ve.m_is_on_input != (ve.label == 1) ? 1 : 0;
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP4_LOG): {}: triangles with a stale stored quality "
+            "{}, vertices with a stale m_is_on_input {}",
+            round,
+            where,
+            nq,
+            ni);
+    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
+        if (step4_log) step4_log_r3_start();
+        if (step4_log) step4_after("R1 and R2");
+        if (step4_log) step4_stale("R3 start");
         r3_begin();
         const double t0 = elapsed();
         const size_t lg0 = n_long();
@@ -3121,17 +3654,62 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.splits = r3a_split(rs);
         const size_t lg_a = n_long();
         const double ar_a = area_O();
+        if (step4_log) rs.ur_b = count_unrounded();
+        if (step4_log) step4_after("R3a");
+        if (step4_log) step4_stale("R3b start");
+        // WMTK_GROW_COLLAPSE_ENGINE_RULES: the stored quality the engine's AMIPS rule reads, fresh
+        // (see the switch).
+        if (collapse_engine_rules) {
+            for (const Tuple& f : get_faces()) {
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            }
+        }
         r3b_collapse(rs);
         const size_t lg_b = n_long();
         const double ar_b = area_O();
+        if (step4_log) step4_after("R3b");
+        if (step4_log && collapse_engine_rules) {
+            const auto& w = rs.e_why;
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_COLLAPSE_ENGINE_RULES): R3b's tries the engine "
+                "refused, by the first engine rule failing after it: the point ball {}, a on the "
+                "input complex {}, on a region boundary {}, on the offset {}, an edge left long "
+                "{}, the box {}, a rounded vertex on a tracked edge onto one off them {}, other "
+                "{}; collapses admitted only by the AMIPS rule's exemption of an un-rounded a {}; "
+                "the engine's point-ball refusals in its pass (WMTK_GROW_COLLAPSE_PASS) {}",
+                round,
+                w[0],
+                w[1],
+                w[2],
+                w[3],
+                w[4],
+                w[5],
+                w[6],
+                w[7],
+                rs.c_unround,
+                collapse_pass ? m_feature_rejects.load() : 0);
+        }
+        if (step4_log) step4_stale("the quality step's start");
         if (spacing || quality_exit) r3q_quality();
         const size_t lg_q = n_long();
         const double ar_q = area_O();
+        if (step4_log) step4_after("the quality step");
+        if (step4_log) step4_stale("after the quality step");
         r3c_swap(rs);
         const size_t lg_c = n_long();
         const double ar_c = area_O();
+        if (step4_log) step4_after("R3c");
         rs.t_passes += elapsed() - t0;
         r3d_smooth(rs);
+        if (step4_log) {
+            step4_after("R3d");
+            wmtk::logger().info(
+                "\t[grow] round {} (WMTK_GROW_STEP4_LOG): un-rounded vertices where R3b starts {}, "
+                "after R3d's smoothing pass {}",
+                round,
+                rs.ur_b,
+                rs.ur_d);
+        }
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
             "the quality step {}, R3c {}, R3d {}; R3b collapses refused for an edge left longer "

@@ -3437,6 +3437,17 @@ public:
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
     /// rolls back (connectivity and the attribute groups, labels included).
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_COLLAPSE_HOOKS (TOpsGrow2d.cpp): the grow loop's
+    /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
+    /// collapse_before_vertex() asks the first (O's boundary and one-dimensional part at v1, the
+    /// level set) before anything else; collapse_edge_before() asks the second (O's link
+    /// condition) last, after the base's rules and the link condition with the curves. False
+    /// refuses; the loop counts its own refusals. As 3D's.
+    std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SWAP_HOOK (TOpsGrow2d.cpp): the grow loop's own swap
+    /// rules on the engine's swap of t's edge, null elsewhere: asked first in swap_edge_before().
+    /// False refuses; the loop counts its own refusals. As 3D's (there with the ring's tets).
+    std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
     /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
     /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex

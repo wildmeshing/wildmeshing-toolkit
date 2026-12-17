@@ -331,6 +331,8 @@ void TopoOffsetTriMesh::label_offset_boundary()
 
 bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
 {
+    // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
+    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(t)) return false;
     // EXPERIMENTAL_t_ops_loop: a swap gives its two new faces the old faces' slots, so their
     // labels, and the first face's tags (the base's swap_edge_after()): right only when the two
     // faces share both. Outside the loop the base's test below refuses every other edge, a
@@ -637,6 +639,12 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!substructure_link_condition(t)) {
         return false;
     }
+    // The grow loop's last rule (m_t_ops_grow_collapse_last, O's link condition): the expensive
+    // check after every other.
+    if (m_t_ops_grow_collapse_last) {
+        const auto& cc = collapse_cache.local();
+        if (!m_t_ops_grow_collapse_last(cc.v1_id, cc.v2_id)) return false;
+    }
     // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
     // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
     return true;
@@ -671,6 +679,8 @@ void TopoOffsetTriMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, c
 
 bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
 {
+    // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
+    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
     // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
     // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
     // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.

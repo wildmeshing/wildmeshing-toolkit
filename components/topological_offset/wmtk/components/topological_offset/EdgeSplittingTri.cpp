@@ -456,6 +456,22 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         m_grow_spacing.pending = true;
         m_grow_spacing.at = m_vertex_attribute[v_id].m_posf;
     }
+    // The grow loop (EXPERIMENTAL_t_ops_grow) keeps the state the engine's rules read, as the
+    // engine's split writes it: the new vertex on the input complex iff its label is 1
+    // (mark_input_complex_vertices()), and each new triangle's stored quality
+    // (TriOptimizerMesh::split_edge_after()); the copies above carry none of the first and the
+    // parent's second. As 3D's (TopoOffsetTetMesh::marching_split_edge_after()). MEASURED
+    // (WMTK_GROW_STEP4_LOG, the 65 2D cases, before it): vertices of I with the flag unset where
+    // R3 starts, summed over the rounds, in dd_c 106, dd_c_in 140, dd_regions 100, dd_regions_in
+    // 33, dd_d and dd_d_in 4 each (none made by R3a, whose split is the engine's); this split in
+    // the quality step left 60 triangles with a stale stored quality. With it: none, and the
+    // outputs with the step-4 switches off are byte-identical to the loop's without it.
+    if (m_offset_params.t_ops_grow) {
+        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        for (const Tuple& f : get_one_ring_tris_for_vertex(t.switch_vertex(*this))) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
+    }
 
     return true;
 }
@@ -552,6 +568,13 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
         // face
         size_t f_id = tuple_from_simplex(simplex::Face(vs[i], vs[(i + 1) % 3], v_id)).fid(*this);
         restore_face(f_id, cache.split_fattr);
+    }
+    // The grow loop: as marching_split_edge_after().
+    if (m_offset_params.t_ops_grow) {
+        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        for (const Tuple& f : get_one_ring_tris_for_vertex(v_tuple)) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
     }
 
     return true;
