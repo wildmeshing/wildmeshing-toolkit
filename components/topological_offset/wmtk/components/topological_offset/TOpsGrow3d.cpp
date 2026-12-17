@@ -2619,9 +2619,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (r10_sphere_convex_d_in, round 2: 31339 refusals against 985; inverted 37735 against 5295,
     // the engine's AMIPS rule 77095 against 0, where u7's 4 refused 173959 for the worst AMIPS
     // rising in R3b's last pass alone).
+    // It needs WMTK_GROW_FEATURE_ENGINE too: without it the order rules (try_collapse()'s 1),
+    // which only try_collapse() asks, would run nowhere. As 2D's.
     const bool collapse_pass = env_on("WMTK_GROW_COLLAPSE_PASS");
-    if (collapse_pass && !collapse_hooks)
-        log_and_throw_error("WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS");
+    if (collapse_pass && !(collapse_hooks && feature_engine))
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS and "
+            "WMTK_GROW_FEATURE_ENGINE");
     // WMTK_GROW_COLLAPSE_PASS_REPEAT=1 (with WMTK_GROW_COLLAPSE_PASS; a measured variant): the
     // engine's collapse pass is called again while the last call collapsed an edge. Why: the
     // pass retries a refused try only where an end of it changed, and some of our rules read up

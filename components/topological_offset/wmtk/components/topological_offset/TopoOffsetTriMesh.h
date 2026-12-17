@@ -3448,6 +3448,9 @@ public:
     /// rules on the engine's swap of t's edge, null elsewhere: asked first in swap_edge_before().
     /// False refuses; the loop counts its own refusals. As 3D's (there with the ring's tets).
     std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_QUALITY_TRACE (TOpsGrow2d.cpp), log only: told of
+    /// every collapse v1 -> v2 the engine offers, first in collapse_edge_before().
+    std::function<void(size_t, size_t)> m_t_ops_grow_collapse_offered;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
     /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
     /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex

@@ -620,6 +620,9 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
 {
+    // The grow loop's trace (m_t_ops_grow_collapse_offered, log only): every collapse offered.
+    if (m_t_ops_grow_collapse_offered)
+        m_t_ops_grow_collapse_offered(t.vid(*this), t.switch_vertex(*this).vid(*this));
     if (m_t_ops) return TriOptimizerMesh::collapse_edge_bookkeeping_before(t); // see ..._after()
     // The collapse length gate lives in the shared pass, which filters the candidate list against
     // collapsing_l2 scaled by the endpoints' sizing scalars.

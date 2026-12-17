@@ -2198,6 +2198,36 @@ void TopoOffsetTriMesh::t_ops_grow()
         log_and_throw_error(
             "WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS and "
             "WMTK_GROW_FEATURE_ENGINE");
+    // WMTK_GROW_COLLAPSE_PASS_REPEAT=1 (with WMTK_GROW_COLLAPSE_PASS; a measured variant): the
+    // engine's collapse pass is called again while the last call collapsed an edge. Why: the
+    // pass retries a refused try only where an end of it changed, and some of our rules read
+    // further (the link conditions, O's order, (C)). As 3D's. MEASURED (the 65 2D cases, with
+    // WMTK_GROW_COLLAPSE_PASS): all converge; rounds summed 162 and the largest final worst AMIPS
+    // 96.8 (m6), as without it; 41 outputs changed; collapses 60023 -> 60101 in 377 calls (162);
+    // wall summed 41.6 -> 45.8 s. m6, round 1: 861 -> 921 collapses in 4 calls, and R3 leaves the
+    // same three triangles above stop_energy; 12 rounds, as without it.
+    const bool collapse_pass_repeat = env_on("WMTK_GROW_COLLAPSE_PASS_REPEAT");
+    if (collapse_pass_repeat && !collapse_pass)
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_PASS_REPEAT runs only with WMTK_GROW_COLLAPSE_PASS");
+    // WMTK_GROW_QUALITY_TRACE=1, log only: the triangles above stop_energy where R3 starts,
+    // followed through R3's operations (qt_begin(), qt_end()): for each, the operation that
+    // removes it or brings it to stop_energy or below, the triangles above stop_energy the
+    // operations at it make (followed too), and every try at it by kind, edge and outcome.
+    // MEASURED (outputs byte-identical with it, the 65 cases with the switches through
+    // WMTK_GROW_COLLAPSE_HOOKS, and with WMTK_GROW_COLLAPSE_PASS too): m6, round 1, 40 triangles
+    // above stop_energy where R3 starts, in both runs. 30 end by the same operation; 8 by
+    // another collapse in R3b (the engine's queue, which tries each direction as its own entry
+    // and the edges the collapses make at once, took b -> a or another edge first), 2 survive
+    // R3b and go to the quality step; none of these 10 is left after R3. The 3 left after R3 with
+    // the pass (630.3, 210.1, 139.2) are the children of the quality step's split of edge
+    // 2961-2956, made alike in both runs. Without the pass R3d's move of vertex 2991 takes the
+    // first two below stop_energy (to 90.27 and 30.15); with it (C) refuses that move: near 2991
+    // the pass collapsed 2817 -> 2220, 2818 -> 2220 and 2821 -> 2991, where R3b's own passes
+    // collapsed 2818 -> 2817 and 2821 -> 2223 and kept 2817. In rounds 2 to 10 the quality step
+    // splits the triangles above stop_energy, and R3d moves no corner of those it leaves: (C) at
+    // 2961 and 2991, the side of the level set at the new vertices, front vertices off the level
+    // set frozen.
     // WMTK_GROW_SWAP_HOOK=1: R3c's rules for O and the labels (never an edge of O's boundary or
     // one-dimensional part; both triangles of one tag set and one label) run in the engine's swap
     // through m_t_ops_grow_swap_hook (first in swap_edge_before()), instead of before its call;
@@ -2736,10 +2766,339 @@ void TopoOffsetTriMesh::t_ops_grow()
             m.m_t_ops_grow_collapse_vertex = nullptr;
             m.m_t_ops_grow_collapse_last = nullptr;
             m.m_t_ops_grow_swap_hook = nullptr;
+            m.m_t_ops_grow_collapse_offered = nullptr;
         }
     } hook_reset{*this};
+    // WMTK_GROW_QUALITY_TRACE (see the switch), log only. qt: the triangles followed this round
+    // (corners sorted; AMIPS where first seen and now; the triangle whose operation made it, -1
+    // for one above stop_energy where R3 starts; the operation that made it and the one that
+    // ended it; the tries at it). qtt: the try under way (kind 0 collapse a -> b, 1 swap of (a,
+    // b), 2 move of a, 3 split of (a, b); the counters it counts into, as before it; the
+    // engine's point-ball refusals before it; how far into the engine's collapse it came: 1 the
+    // vertex hook, 2 the last hook; the followed triangles it can change).
+    const bool qtrace = env_on("WMTK_GROW_QUALITY_TRACE");
+    struct QtTri
+    {
+        std::array<size_t, 3> vs{};
+        double q0 = 0., q = 0.;
+        int parent = -1;
+        std::string born, end;
+        std::map<std::string, size_t> tries;
+    };
+    std::vector<QtTri> qt;
+    std::string qt_phase;
+    bool qt_in_pass = false;
+    struct QtTry
+    {
+        bool open = false;
+        int kind = 0, stage = 0;
+        size_t a = 0, b = 0, feat = 0;
+        RemeshStats* rs = nullptr;
+        RemeshStats snap;
+        std::array<long, 5> sm{};
+        Vector2d pa = Vector2d::Zero();
+        std::string note;
+        std::vector<size_t> hit;
+    } qtt;
+    const auto qt_face_q = [&](const std::array<size_t, 3>& vs) -> double {
+        for (const size_t v : vs) {
+            if (!tuple_from_vertex(v).is_valid(*this)) return -1.;
+        }
+        if (!try_tuple_from_edge({{vs[0], vs[1]}}).has_value()) return -1.;
+        for (const size_t f : get_incident_fids_for_edge(vs[0], vs[1])) {
+            const auto w = oriented_tri_vids(f);
+            if (std::find(w.begin(), w.end(), vs[2]) != w.end()) return amips_q(w);
+        }
+        return -1.;
+    };
+    // The triangles above stop_energy at the centers' rings not followed yet, followed from now.
+    const auto qt_scan =
+        [&](const std::vector<size_t>& centers, const int parent, const std::string& op) {
+            for (const size_t c : centers) {
+                if (!tuple_from_vertex(c).is_valid(*this)) continue;
+                for (const size_t f : get_one_ring_fids_for_vertex(c)) {
+                    const auto w = oriented_tri_vids(f);
+                    const double q = amips_q(w);
+                    if (!(q > m_params.stop_energy)) continue;
+                    std::array<size_t, 3> k = w;
+                    std::sort(k.begin(), k.end());
+                    bool known = false;
+                    for (const QtTri& t : qt) known = known || (t.end.empty() && t.vs == k);
+                    if (!known) qt.push_back({k, q, q, parent, op, "", {}});
+                }
+            }
+        };
+    const auto qt_eval = [&](const std::string& op, const std::vector<size_t>& centers) {
+        int first = -1;
+        for (size_t i = 0; i < qt.size(); ++i) {
+            if (!qt[i].end.empty()) continue;
+            const double q = qt_face_q(qt[i].vs);
+            if (q >= 0. && q > m_params.stop_energy) {
+                qt[i].q = q;
+                continue;
+            }
+            qt[i].end = q < 0. ? op + " removed it" : fmt::format("{} took it to {:.4g}", op, q);
+            if (first < 0) first = int(i);
+        }
+        qt_scan(centers, first, op);
+    };
+    const auto qt_full_scan = [&](const std::string& op) {
+        std::vector<size_t> all;
+        for (const Tuple& t : get_vertices()) all.push_back(t.vid(*this));
+        qt_eval(op, all);
+    };
+    // The engine's collapse rules between the vertex hook and the last hook, in its order
+    // (TriOptimizerMesh::collapse_edge_before(), TopoOffsetTriMesh::collapse_edge_before()), on
+    // the state after the refusal, which a refusal there leaves unchanged.
+    const auto qt_before_why = [&](const size_t a, const size_t b) -> std::string {
+        const VertexExtra2d &A = m_vertex_extra[a], &B = m_vertex_extra[b];
+        const auto& VA = m_vertex_attribute;
+        if (((A.m_is_on_input || B.m_is_on_input) && (A.m_is_on_offset || B.m_is_on_offset)) ||
+            (!m_collapse_limit_length && A.m_is_on_offset) ||
+            (A.m_is_on_offset && !B.m_is_on_offset))
+            return "engine: class rule, offset";
+        if (A.m_is_on_input && !B.m_is_on_input) return "engine: class rule, input";
+        if (A.m_is_on_region && !B.m_is_on_region) return "engine: class rule, region";
+        if (m_params.limit_collapse_length && collapse_leaves_long_edge(a, b))
+            return "engine: an edge left long";
+        for (const int k : VA[a].on_bbox_faces) {
+            const auto& pb = VA[b].on_bbox_faces;
+            if (std::find(pb.begin(), pb.end(), k) == pb.end()) return "engine: the box";
+        }
+        if (VA[a].m_is_on_surface && VA[a].m_is_rounded && !VA[b].m_is_on_surface)
+            return "engine: the surface rule";
+        double ring = 0.;
+        for (const size_t f : get_one_ring_fids_for_vertex(a)) {
+            ring = std::max(ring, m_face_attribute[f].m_quality);
+        }
+        for (const size_t f : get_one_ring_fids_for_vertex(a)) {
+            std::array<size_t, 3> w = oriented_tri_vids(f);
+            if (std::find(w.begin(), w.end(), b) != w.end()) continue;
+            for (size_t& x : w) {
+                if (x == a) x = b;
+            }
+            if (is_inverted(w)) return "engine: inverted";
+            if (!TriOptimizerMesh::collapse_quality_allowed(a, f, get_quality(w), ring))
+                return "engine: AMIPS on the stored quality";
+        }
+        if (VA[a].m_is_on_surface && VA[b].m_is_on_surface) {
+            const EdgeAttributes& at = m_edge_attribute[eid_of(a, b)];
+            if (!at.m_is_surface_fs && surface_segment_is_outside(a, b, at))
+                return "engine: the collapsing edge outside its envelope";
+        }
+        if (!substructure_link_condition(edge_tuple(a, b)))
+            return "engine: the link condition of the curves";
+        return "engine: before the last hook, unclassified";
+    };
+    using QtCnt = size_t RemeshStats::*;
+    const std::vector<std::pair<const char*, QtCnt>> qt_cnts = {
+        {"tracked point", &RemeshStats::c_point},
+        {"curve vertex off its curve", &RemeshStats::c_off_curve},
+        {"wall not straight", &RemeshStats::c_bend},
+        {"link condition of the curves", &RemeshStats::c_curve_link},
+        {"O: no edge of O", &RemeshStats::c_o_alone},
+        {"O: boundary vertex off it", &RemeshStats::c_off_o},
+        {"O: other than two edges", &RemeshStats::c_o_branch},
+        {"O: not straight", &RemeshStats::c_o_bend},
+        {"O: new front edge off the band", &RemeshStats::c_band},
+        {"O: link condition", &RemeshStats::c_o_link},
+        {"b newly on the front off the level set", &RemeshStats::c_join},
+        {"Rule V", &RemeshStats::c_rule_v},
+        {"flat or inverted", &RemeshStats::c_flat},
+        {"worst AMIPS rising", &RemeshStats::c_amips},
+        {"edge left long", &RemeshStats::c_long},
+        {"(C)", &RemeshStats::c_C},
+        {"swap: tracked curve", &RemeshStats::s_curve},
+        {"swap: O", &RemeshStats::s_o},
+        {"swap: two tracked features", &RemeshStats::s_feature},
+        {"swap: two labels", &RemeshStats::s_label},
+        {"swap: new edge an edge", &RemeshStats::s_exists},
+        {"swap: flat or inverted", &RemeshStats::s_flat},
+        {"swap: worst AMIPS not dropping", &RemeshStats::s_amips},
+        {"swap: (C)", &RemeshStats::s_C},
+        {"swap: the engine", &RemeshStats::s_engine},
+        {"move: side of the level set", &RemeshStats::d_side},
+        {"move: (C)", &RemeshStats::d_C},
+        {"move: front edge off the band", &RemeshStats::d_band}};
+    const auto qt_sm = [&]() {
+        const auto& r = m_smooth_rejects;
+        return std::array<long, 5>{
+            {long(r.accepted.load()),
+             long(r.already_inverted.load()),
+             long(r.envelope.load()),
+             long(r.inverted.load()),
+             long(r.quality.load())}};
+    };
+    const char* qt_kind[] = {"collapse", "swap", "move", "split"};
+    const auto qt_end = [&](const int done_in = -1) {
+        if (!qtt.open) return;
+        qtt.open = false;
+        const size_t a = qtt.a, b = qtt.b;
+        bool done = done_in == 1;
+        if (done_in < 0) {
+            done = qtt.kind == 0   ? !tuple_from_vertex(a).is_valid(*this)
+                   : qtt.kind == 2 ? P(a) != qtt.pa
+                                   : false;
+        }
+        std::string why;
+        if (done) {
+            why = "done";
+        } else if (!qtt.note.empty()) {
+            why = qtt.note;
+        } else {
+            if (qtt.rs) {
+                for (const auto& [name, m] : qt_cnts) {
+                    if ((*qtt.rs).*m != qtt.snap.*m) {
+                        why = name;
+                        break;
+                    }
+                }
+            }
+            if (why.empty() && qtt.kind == 0) {
+                if (m_feature_rejects.load() > qtt.feat) {
+                    why = "engine: the point ball";
+                } else if (qtt.stage == 1) {
+                    why = qt_before_why(a, b);
+                } else if (qtt.stage == 2) {
+                    why = "engine: its after-check, not (C)";
+                } else {
+                    why = "engine: before the vertex hook";
+                }
+            }
+            if (why.empty() && qtt.kind == 2) {
+                const auto sm = qt_sm();
+                const char* names[] = {
+                    "move: the engine accepted, not moved",
+                    "move: the engine, pre-inverted",
+                    "move: the engine, envelope",
+                    "move: the engine, inverted",
+                    "move: the engine, quality"};
+                for (int k = 4; k >= 0 && why.empty(); --k) {
+                    if (sm[size_t(k)] != qtt.sm[size_t(k)]) why = names[k];
+                }
+                if (why.empty()) why = "move: no try";
+            }
+            if (why.empty()) why = "refused";
+        }
+        const std::string op = qtt.kind == 2 ? fmt::format("{}: move {}", qt_phase, a)
+                                             : fmt::format(
+                                                   "{}: {} {}{}{}",
+                                                   qt_phase,
+                                                   qt_kind[qtt.kind],
+                                                   a,
+                                                   qtt.kind == 0 ? "->" : "-",
+                                                   b);
+        for (const size_t i : qtt.hit) {
+            if (qt[i].end.empty()) ++qt[i].tries[op + " " + why];
+        }
+        if (done) {
+            qt_eval(op, qtt.kind == 0 ? std::vector<size_t>{b} : std::vector<size_t>{a, b});
+        }
+    };
+    const auto qt_begin = [&](const int kind,
+                              const size_t a,
+                              const size_t b,
+                              RemeshStats* rs,
+                              const std::string& note) {
+        if (!qtrace) return;
+        qt_end();
+        qtt.hit.clear();
+        for (size_t i = 0; i < qt.size(); ++i) {
+            if (!qt[i].end.empty()) continue;
+            const auto& k = qt[i].vs;
+            const bool ha = std::find(k.begin(), k.end(), a) != k.end();
+            const bool hb = std::find(k.begin(), k.end(), b) != k.end();
+            if ((kind == 0 || kind == 2) ? ha : (ha && hb)) qtt.hit.push_back(i);
+        }
+        if (qtt.hit.empty()) return;
+        qtt.open = true;
+        qtt.kind = kind;
+        qtt.a = a;
+        qtt.b = b;
+        qtt.rs = rs;
+        if (rs) qtt.snap = *rs;
+        qtt.feat = m_feature_rejects.load();
+        qtt.stage = 0;
+        qtt.sm = qt_sm();
+        qtt.pa = P(a);
+        qtt.note = note;
+    };
+    // Where R3 starts: the triangles above stop_energy, followed from now.
+    const auto qt_start = [&]() {
+        qt.clear();
+        qtt.open = false;
+        for (const size_t f : all_fids()) {
+            const auto w = oriented_tri_vids(f);
+            const double q = amips_q(w);
+            if (!(q > m_params.stop_energy)) continue;
+            std::array<size_t, 3> k = w;
+            std::sort(k.begin(), k.end());
+            qt.push_back({k, q, q, -1, "R1 and R2", "", {}});
+        }
+    };
+    // The followed triangles still above stop_energy, each edge's squared length over R3b's
+    // threshold (collapsing_l2 s^2, s the ends' mean sizing scalar).
+    const auto qt_lengths = [&](const char* where) {
+        for (size_t i = 0; i < qt.size(); ++i) {
+            if (!qt[i].end.empty()) continue;
+            const auto& k = qt[i].vs;
+            std::string r;
+            for (int j = 0; j < 3; ++j) {
+                const size_t x = k[size_t(j)], y = k[size_t((j + 1) % 3)];
+                const double sr = sizing(x, y);
+                r += fmt::format(
+                    "{}{}-{} {:.3g}",
+                    j ? ", " : "",
+                    x,
+                    y,
+                    (P(x) - P(y)).squaredNorm() / (m_params.collapsing_l2 * sr * sr));
+            }
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_QUALITY_TRACE) after {}: #{} ({}, {}, {}) AMIPS "
+                "{:.4g}, "
+                "edges l^2 / (collapsing_l2 s^2): {}",
+                round,
+                where,
+                i,
+                k[0],
+                k[1],
+                k[2],
+                qt[i].q,
+                r);
+        }
+    };
+    const auto qt_log = [&]() {
+        for (size_t i = 0; i < qt.size(); ++i) {
+            const QtTri& t = qt[i];
+            std::string tr;
+            for (const auto& [k, n] : t.tries)
+                tr += fmt::format("{}{} x{}", tr.empty() ? "" : "; ", k, n);
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_QUALITY_TRACE): #{} ({}, {}, {}) AMIPS {:.4g} made "
+                "by "
+                "{} (from #{}); {}; tries: {}",
+                round,
+                i,
+                t.vs[0],
+                t.vs[1],
+                t.vs[2],
+                t.q0,
+                t.born,
+                t.parent,
+                t.end.empty() ? fmt::format("still above stop_energy after R3 ({:.4g})", t.q)
+                              : t.end,
+                tr.empty() ? "none" : tr);
+        }
+    };
+    if (qtrace) {
+        m_t_ops_grow_collapse_offered = [&](const size_t v1, const size_t v2) {
+            if (qt_in_pass) qt_begin(0, v1, v2, hook_rs, "");
+        };
+    }
     if (collapse_hooks) {
         m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
+            if (qtt.open && qtt.kind == 0 && qtt.a == a && qtt.b == b)
+                qtt.stage = std::max(qtt.stage, 1);
             if (hook_rs == nullptr) return true;
             // WMTK_GROW_COLLAPSE_PASS: try_collapse()'s 4, its flat half (see the switch).
             if (collapse_pass) {
@@ -2762,6 +3121,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             return !hook_refused;
         };
         m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
+            if (qtt.open && qtt.kind == 0 && qtt.a == a && qtt.b == b) qtt.stage = 2;
             if (hook_rs == nullptr) return true;
             hook_refused = !o_rules_link(a, b, *hook_rs);
             return !hook_refused;
@@ -2935,10 +3295,18 @@ void TopoOffsetTriMesh::t_ops_grow()
             m_t_ops = false;
             m_op_rules = OpRules::TriWild;
             m_params.limit_collapse_length = collapse_limit_len;
-            const size_t nv0 = get_vertices().size();
-            collapse_all_edges(true);
-            rs.passes = 1;
-            rs.collapses = nv0 - get_vertices().size();
+            while (true) {
+                const size_t nv0 = get_vertices().size();
+                if (qtrace) qt_phase = fmt::format("R3b engine pass {}", rs.passes + 1);
+                qt_in_pass = qtrace;
+                collapse_all_edges(true);
+                qt_end();
+                qt_in_pass = false;
+                ++rs.passes;
+                const size_t n = nv0 - get_vertices().size();
+                rs.collapses += n;
+                if (!collapse_pass_repeat || n == 0) break;
+            }
             m_t_ops = t_ops_was;
             m_op_rules = rules_was;
             m_params.limit_collapse_length = limit_was;
@@ -2960,6 +3328,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             std::sort(short_edges.begin(), short_edges.end());
             size_t done = 0;
+            if (qtrace) qt_phase = fmt::format("R3b pass {}", rs.passes + 1);
             for (const auto& [l2, ab] : short_edges) {
                 for (int dir = 0; dir < 2; ++dir) {
                     const size_t a = ab[size_t(dir)], b = ab[size_t(1 - dir)];
@@ -2967,7 +3336,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                         !tuple_from_vertex(b).is_valid(*this) ||
                         !try_tuple_from_edge({{a, b}}).has_value())
                         break;
-                    if (try_collapse(a, b, pass)) {
+                    qt_begin(0, a, b, &pass, "");
+                    const bool ok = try_collapse(a, b, pass);
+                    qt_end(ok ? 1 : 0);
+                    if (ok) {
                         ++done;
                         break;
                     }
@@ -3032,7 +3404,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             reserve_free_slots(cell_slot_bound(e), 1);
             const size_t m0 = vert_capacity(), refused0 = m_grow_spacing.refused, c0 = sp.q_C;
             std::vector<Tuple> made;
-            if (split_edge(e, made)) {
+            qt_begin(3, a, b, nullptr, "");
+            const bool ok = split_edge(e, made);
+            qt_end(ok ? 1 : 0);
+            if (ok) {
                 ++sp.q_split;
                 for (size_t v = m0; v < vert_capacity(); ++v) {
                     if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 5);
@@ -3216,7 +3591,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         });
         for (const auto& [l2, ab] : es) {
             if (!try_tuple_from_edge({{ab[0], ab[1]}}).has_value()) continue;
-            rs.swaps += try_swap(ab[0], ab[1], rs) ? 1 : 0;
+            qt_begin(1, ab[0], ab[1], &rs, "");
+            const bool ok = try_swap(ab[0], ab[1], rs);
+            qt_end(ok ? 1 : 0);
+            rs.swaps += ok ? 1 : 0;
         }
     };
     // R3d, one smoothing pass, the old loop's (TOpsLoop2d.cpp, t_ops_loop(), smoothing; Uday
@@ -3302,6 +3680,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             return true;
         };
         std::vector<char> pre_out(nv, 0);
+        std::vector<char> qt_why(nv, 0); // WMTK_GROW_QUALITY_TRACE: why frozen, as counted
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             was[v] = P(v);
@@ -3310,13 +3689,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
+                qt_why[v] = 1;
             } else if (fd == 0 && !(smooth_ball && anchored_v(v) && !on_front(v))) {
                 ++rs.d_point;
+                qt_why[v] = 2;
             } else if (on_front(v)) {
                 if (fd == 1) {
                     ++rs.d_front_curve;
+                    qt_why[v] = 3;
                 } else if (!on_level_set(v)) {
                     ++rs.d_front_off;
+                    qt_why[v] = 4;
                 } else {
                     role[v] = 2;
                     if (!front_in_band(v, P(v))) {
@@ -3351,6 +3734,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         m_t_ops_grow_smooth_role = [&](const size_t v) {
             sp_cur = v;
+            if (qtrace && (!qtt.open || qtt.a != v)) {
+                const char* frozen[] = {
+                    "",
+                    "move: frozen, the wall",
+                    "move: frozen, a tracked point",
+                    "move: frozen, a front vertex on a curve",
+                    "move: frozen, a front vertex off the level set"};
+                qt_begin(2, v, v, &rs, v < nv ? frozen[int(qt_why[v])] : "");
+            }
             return v < nv ? int(role[v]) : 0;
         };
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
@@ -3385,6 +3777,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops = true;
         m_params.debug_output = false;
         smooth_all_vertices(1);
+        qt_end();
         if (step4_log) rs.ur_d = count_unrounded();
         // WMTK_GROW_ROUND_AFTER: the engine's rounding sweep. A rounding moves no double position
         // (it sets the exact position to it) and is refused if a triangle at the vertex inverts;
@@ -3647,6 +4040,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (step4_log) step4_log_r3_start();
         if (step4_log) step4_after("R1 and R2");
         if (step4_log) step4_stale("R3 start");
+        if (qtrace) qt_start();
         r3_begin();
         const double t0 = elapsed();
         const size_t lg0 = n_long();
@@ -3654,6 +4048,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.splits = r3a_split(rs);
         const size_t lg_a = n_long();
         const double ar_a = area_O();
+        if (qtrace) qt_full_scan("R3a");
         if (step4_log) rs.ur_b = count_unrounded();
         if (step4_log) step4_after("R3a");
         if (step4_log) step4_stale("R3b start");
@@ -3667,6 +4062,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3b_collapse(rs);
         const size_t lg_b = n_long();
         const double ar_b = area_O();
+        if (qtrace) qt_full_scan("R3b, not traced");
+        if (qtrace) qt_lengths("R3b");
         if (step4_log) step4_after("R3b");
         if (step4_log && collapse_engine_rules) {
             const auto& w = rs.e_why;
@@ -3690,17 +4087,24 @@ void TopoOffsetTriMesh::t_ops_grow()
                 collapse_pass ? m_feature_rejects.load() : 0);
         }
         if (step4_log) step4_stale("the quality step's start");
+        if (qtrace) qt_phase = "the quality step";
         if (spacing || quality_exit) r3q_quality();
+        if (qtrace) qt_full_scan("the quality step, not traced");
         const size_t lg_q = n_long();
         const double ar_q = area_O();
         if (step4_log) step4_after("the quality step");
         if (step4_log) step4_stale("after the quality step");
+        if (qtrace) qt_phase = "R3c";
         r3c_swap(rs);
+        if (qtrace) qt_full_scan("R3c, not traced");
         const size_t lg_c = n_long();
         const double ar_c = area_O();
         if (step4_log) step4_after("R3c");
         rs.t_passes += elapsed() - t0;
+        if (qtrace) qt_phase = "R3d";
         r3d_smooth(rs);
+        if (qtrace) qt_full_scan("R3d, not traced");
+        if (qtrace) qt_log();
         if (step4_log) {
             step4_after("R3d");
             wmtk::logger().info(
