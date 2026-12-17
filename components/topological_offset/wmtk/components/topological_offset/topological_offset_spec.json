@@ -465,10 +465,12 @@
       "max",
       "rms",
       "vertex",
-      "vertex_edge"
+      "vertex_edge",
+      "edge",
+      "face"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit. With EXPERIMENTAL_t_ops_grow (the growth loop) the values are vertex, edge, face and max, each adding to the one before, and a growth config must set the key (the default is the offset loop's). vertex: every front vertex within the tolerance of the target distance, or within EXPERIMENTAL_t_ops_growth_termination_len (l) of a simplex forbidden to the band. edge: also every front edge's midpoint. face: also every front face's centroid (2D: as edge). max: every point of every front face (2D: edge), tested exactly. Above vertex, only edges and faces whose vertices all lie within the tolerance are tested, those shorter than l are exempt, and a failure holds the exit and is split after the turn's remeshing, with the sizing halved at its vertices. edge and face are growth-loop values only."
   },
   {
     "pointer": "/remesh_pass_after_growth",

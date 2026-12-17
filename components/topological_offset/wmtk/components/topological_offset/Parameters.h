@@ -400,6 +400,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 area(f) / (2 delta), i.e. the mean over f of (d - delta)^2 cos(theta) exceeds
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
+    /// The growth loop (t_ops_grow) reads "vertex", "edge", "face" and "max" instead, each adding
+    /// to the one before (TopoOffsetTetMesh::t_ops_grow() and 2D's, where it is parsed); "edge" and
+    /// "face" are its values only, and a growth config must set the key.
     std::string settle_mark = "vertex_edge";
     /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
     /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.
@@ -616,9 +619,16 @@ struct Parameters : public wmtk::OptimizerParameters
         foldover_angle = json_params["foldover_angle"];
         settle_mark = json_params["settle_mark"];
         if (settle_mark != "max" && settle_mark != "rms" && settle_mark != "vertex" &&
-            settle_mark != "vertex_edge") {
+            settle_mark != "vertex_edge" && settle_mark != "edge" && settle_mark != "face") {
             log_and_throw_error(
-                "settle_mark is \"max\", \"rms\", \"vertex\" or \"vertex_edge\", not \"{}\"",
+                "settle_mark is \"max\", \"rms\", \"vertex\", \"vertex_edge\", \"edge\" or "
+                "\"face\", not \"{}\"",
+                settle_mark);
+        }
+        // The offset loop reads neither (its tests would take them for "max").
+        if ((settle_mark == "edge" || settle_mark == "face") && !t_ops_grow) {
+            log_and_throw_error(
+                "settle_mark \"{}\" is a growth-loop value (EXPERIMENTAL_t_ops_grow)",
                 settle_mark);
         }
         output_path = json_params["output"];

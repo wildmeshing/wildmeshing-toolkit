@@ -2656,87 +2656,64 @@ void TopoOffsetTetMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
     if (remesh && !envelope_for(-1))
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH needs the input's envelope");
-    // WMTK_GROW_EXIT_EDGES (EXPERIMENTAL, step 7, Uday 12-16 and 12-17): the exit check also
-    // tests every front edge's midpoint and every front face's centroid with the vertices' test
-    // (on the level set, |f_k - delta_k| <= tol_k, or within l_k of the forbidden set), and the
-    // run ends only when none fails. A front edge or face: a simplex of O in a band with a tet in
-    // no band at it (on_front() one dimension up). Exempt (Uday 12-17): an edge shorter than l_k,
-    // a face whose longest edge is. A failing edge is split at its midpoint, a failing face at its
-    // centroid and then each new edge that fails. The distance to the forbidden set (the
-    // simplices whose tags forbid them to the band) is exact (Uday: "exact over sampled"), by a
+    // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, four levels, each
+    // adding to the one before. "vertex": every front vertex on the level set (|f_k - delta_k| <=
+    // tol_k) or within l_k of the forbidden set (the simplices whose tags forbid them to the
+    // band). "edge": also every front edge's midpoint. "face": also every front face's centroid.
+    // "max": every point of every front face in the tolerance band, exactly (in_band() below;
+    // exempt, as under "face", a face whose centroid lies within l_k of the forbidden set). A
+    // front edge or face: a simplex of O in a band with a tet in no band at it (on_front() one
+    // dimension up). Above "vertex" the test runs at every round's check, on the edges and faces
+    // whose vertices all lie on the level set; an edge shorter than l_k and a face whose longest
+    // edge is are exempt (Uday 12-17). A failure holds the exit; after R3, on the mesh R3 leaves,
+    // the sizing scalar is halved at the failing edges' and faces' vertices and each failing edge
+    // is split at its midpoint, each failing face at its centroid and then each new edge that
+    // fails. The distance to the forbidden set is exact (Uday: "exact over sampled"), by a
     // spatial tree over the current mesh's forbidden simplices, built at each check. Why: a front
     // whose vertices all pass can still leave its edges and faces off the level set (a chord
-    // across a curved level set, a face spanning a notch of A).
-    // The value: "every" (the test at every round's check) or "quiet" (only at a check whose
-    // growth was quiet), with or without "-level" (only the edges and faces whose vertices all
-    // lie on the level set are tested; Uday 12-17) and "-after" (the check only tests; the splits
-    // are made after R3, on the mesh R3 leaves, so the next round's R1 reads them before any R3
-    // does; Uday 12-17: trying it). The timing, "every", is PROVISIONAL (for Uday). MEASURED (wall
-    // and two_segments, max_rounds 30): without "-level" neither timing converges: at quiet checks
-    // 689-2597 front vertices fail the same test, and the splits grow each round (wall, every: 3478
-    // -> 7796 in rounds 4 to 12). These are fronts stopped by contact off the level set: wall's
-    // 1-16 l_k from the forbidden surface (663 of 689 with a forbidden simplex in a tet at them);
-    // two_segments' at the band's contact with itself, with no tag-forbidden set (the 2597 front
-    // vertices off the level set that the run without the switch ends with). With "-level" and the
-    // splits before R3 neither converges either: R3b collapses each split vertex before R1 reads it
-    // (wall, quiet, round 20: 12 splits, 12 R3b length collapses; the mesh the same in rounds
-    // 12-30); hence "-after" (Uday 12-17: trying it). With "-level-after", every: wall 3 -> 4
-    // rounds, two_segments 4 -> 6; quiet: 3 -> 7, 4 -> 9. Then side by side, the switch off against
-    // "every-level-after": the 9 cases of SUBSET9, 8 converge, r10_sphere_convex_a_in reaches the
-    // cap (2 -> 30 rounds: 1-3 face splits every other round from round 5 on), rounds up in all 9
-    // (double_sphere_through 3 -> 16), wall 120 -> 342 s; the 65 2D cases, 64 converge,
-    // scene_d0.2_in reaches the cap (2 -> 100 rounds: 1, 2, 3 splits repeating), rounds or worst
-    // AMIPS changed in 42, wall 28.8 -> 63.6 s. Off, the outputs are identical to the loop's
-    // without the switch (9 of 9, 65 of 65).
-    const std::string exit_edges_s = [] {
-        const char* e = std::getenv("WMTK_GROW_EXIT_EDGES");
-        return std::string(e == nullptr ? "" : e);
-    }();
-    const bool exit_level = exit_edges_s.find("-level") != std::string::npos;
-    const bool exit_after = exit_edges_s.find("-after") != std::string::npos;
-    // SCRATCH 12-17 ("-longest", 3D): a failing face splits its longest edge at the midpoint
-    // instead of the face's centroid, so each split shortens the face and the l_k floor ends it.
-    const bool exit_longest = exit_edges_s.find("-longest") != std::string::npos;
-    // SCRATCH 12-17: "-size", the splits as above, and before them the sizing scalar halved at
-    // the failing edges' and faces' vertices (the new vertex takes their mean, the split hooks'
-    // rule), so R3b's collapse gate (4/5 l s) keeps the pieces; "-main", no split here: the
-    // sizing halved alone, at the check, and R3a's length splits (4/3 l s) split them in this
-    // round's R3, as main's stall refinement does (refine_sizing_around_worst()). Why: MEASURED
-    // (every-level-after), the next R3's collapses removed 416 of the 461 split vertices on
-    // r10_sphere_convex_a_in, 1493 of 1610 in double_sphere_through's round 2 (R1 had taken each
-    // off the front first: claimed past, or released past the level set).
-    // PROVISIONAL (for Uday): "every-level-after-size". MEASURED (rounds, wall; against
-    // "every-level-after"): r10_sphere_convex_a_in cap (30) -> 9, 86 -> 30 s; double_sphere_through
-    // 16 -> 10, 81 -> 89 s; wall 4 -> 4; scene_d0.2_in (2D) cap (100) -> 27. "-main": wall
-    // reaches the cap (27 vertices halved in every round from round 7 on), double_sphere_through
-    // stopped at round 9 (about 1300 halved per round, R3a splits rising 1976 -> 6391);
-    // scene_d0.2_in 18. "-longest": r10_sphere_convex_a_in 8, double_sphere_through the cap
-    // (1-3 face splits in every round from round 14 on, worst AMIPS 455.8).
-    // Then side by side, the switch off against "every-level-after-size": the 9 cases of SUBSET9,
-    // all 9 converge (every-level-after: 8), rounds 2-4 -> 4-10 (double_sphere_through 3 -> 10),
-    // worst AMIPS lower in 8 (two_segments 40.3 -> 69.4), wall 120 -> 291 s; the 65 2D cases,
-    // all 65 converge (every-level-after: 64), rounds up to 27 (scene_d0.2_in; m6 3 -> 10), wall
-    // 28.9 -> 60.9 s. Off, the outputs are identical (9 of 9, 65 of 65). Dropped (12-17): the
-    // sizing lowered to L sqrt(tol / err) (clamped to [l_k, L / 2]) instead of halved, MEASURED
-    // against "-size": rounds fewer (double_sphere_through 10 -> 7, two_segments 8 -> 6,
-    // scene_d0.2_in 27 -> 11, m6 10 -> 10) but wall up (79 -> 158 s, 56 -> 77 s, 2.3 -> 1.9 s,
-    // 21 -> 35 s; R3a splits up to 12457 in a round).
-    const bool exit_size = exit_edges_s.find("-size") != std::string::npos;
-    const bool exit_main = exit_edges_s.find("-main") != std::string::npos;
-    std::string exit_when = exit_edges_s;
-    for (const std::string t : {"-level", "-after", "-longest", "-size", "-main"}) {
-        const size_t i = exit_when.find(t);
-        if (i != std::string::npos) exit_when.erase(i, t.size());
-    }
-    if (!exit_when.empty() && exit_when != "every" && exit_when != "quiet")
+    // across a curved level set, a face spanning a notch of A). The growth loop reads only these
+    // four values; the spec's default, "vertex_edge", is the offset loop's, so a growth config
+    // must set the key.
+    // MEASURED (wall and two_segments, max_rounds 30), each part of the rule: testing edges and
+    // faces with a vertex off the level set, neither converges: at quiet checks 689-2597 front
+    // vertices fail the same test, and the splits grow each round (wall: 3478 -> 7796 in rounds 4
+    // to 12). These are fronts stopped by contact off the level set: wall's 1-16 l_k from the
+    // forbidden surface (663 of 689 with a forbidden simplex in a tet at them); two_segments' at
+    // the band's contact with itself, with no tag-forbidden set. Splitting at the check, before
+    // R3, neither converges either: R3b collapses each split vertex before R1 reads it (wall,
+    // round 20: 12 splits, 12 R3b length collapses; the mesh the same in rounds 12-30). Splitting
+    // after R3 without halving the sizing: of the 9 cases of SUBSET9, r10_sphere_convex_a_in
+    // reaches the cap (2 -> 30 rounds: 1-3 face splits every other round from round 5 on), and of
+    // the 65 2D cases scene_d0.2_in (2 -> 100 rounds): the next R3's collapses removed 416 of the
+    // 461 split vertices on r10_sphere_convex_a_in, 1493 of 1610 in double_sphere_through's round
+    // 2. With the halving, every level converges on SUBSET9 and on the 65 2D cases (12-17; rounds,
+    // wall in s, worst AMIPS; "vertex": 26, 118, 83.7 and 151, 31, 94.7): "edge" 47, 233, 95.4
+    // and 298, 63, 94.1; "face" 55, 277, 69.4 (2D: as "edge"); "max" 77, 402, 98.7 and 366, 79,
+    // 94.1. The most rounds: double_sphere_through 4 -> 7, 10, 11 ("edge", "face", "max"),
+    // two_segments 4 -> 6, 8, 15, scene_d0.2_in 2 -> 27, 35 ("edge", "max"). Dropped (12-17),
+    // against the halving: the sizing halved alone, with R3a's length splits doing the splitting,
+    // as the offset loop's stall refinement does (wall reaches the cap, 27 vertices halved in every
+    // round from round 7 on); a failing face split at its longest edge's midpoint
+    // (double_sphere_through reaches the cap, 1-3 face splits in every round from round 14 on); the
+    // sizing lowered to L sqrt(tol / err) (rounds fewer, wall up: double_sphere_through 79 -> 158
+    // s, R3a splits up to 12457 in a round); the split vertices moved onto the level set
+    // (r10_sphere_convex_a_in 9 -> 11 rounds, worst AMIPS 27.9 -> 64.9).
+    const std::string& mark = m_offset_params.settle_mark;
+    const int settle_level = mark == "vertex" ? 0
+                             : mark == "edge" ? 1
+                             : mark == "face" ? 2
+                             : mark == "max"  ? 3
+                                              : -1;
+    if (settle_level < 0)
         log_and_throw_error(
-            "WMTK_GROW_EXIT_EDGES is \"every\" or \"quiet\", with \"-level\" and \"-after\" or "
-            "not");
-    const int exit_edges = exit_when.empty() ? 0 : exit_when == "every" ? 1 : 2;
-    if (exit_edges && !remesh)
+            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
+            "in the growth loop, not \"{}\"; a growth config must set it (the default, "
+            "\"vertex_edge\", is the offset loop's)",
+            mark);
+    if (settle_level > 0 && !remesh)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_EXIT_EDGES needs WMTK_GROW_REMESH (its exit "
-            "check)");
+            "EXPERIMENTAL_t_ops_grow: settle_mark \"{}\" needs WMTK_GROW_REMESH (its exit check)",
+            mark);
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
     const auto sizing = [&](const size_t a, const size_t b) {
         return 0.5 *
@@ -3065,7 +3042,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::vector<char> brk_c;
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     std::vector<T4> r3_removed, r3_made; // the running operation's tets, sorted vertices
-    // Log only (WMTK_GROW_EXIT_EDGES "-after"): the vertices the last after-R3 splits made, and
+    // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made, and
     // how many of them R3's collapses removed since.
     std::unordered_set<size_t> xw;
     std::vector<Vector3d> xf_prev; // log only: the last after-R3 failing points
@@ -4606,9 +4583,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             qmax,
             open);
     };
-    // WMTK_GROW_EXIT_EDGES (see the switch): the exit check's test of the front edges' midpoints
-    // and the front faces' centroids, and the splits of those that fail. The front vertices get
-    // the same test, counted only (a vertex is not split).
+    // settle_mark above "vertex" (see the level's parse): the exit check's test of the front
+    // edges and faces, and the splits of those that fail. The front vertices get the vertices'
+    // test, counted only (a vertex is not split).
     struct ExitFront
     {
         size_t edges = 0, faces = 0, verts = 0; // front simplices tested
@@ -4618,7 +4595,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // Log only: the failing vertices past the level set, and by distance to the forbidden set
         // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
         // simplices.
-        size_t halved = 0; // vertices whose sizing scalar was halved ("-size", "-main")
+        size_t halved = 0; // vertices whose sizing scalar was halved
         size_t v_past = 0, forb = 0, e_past = 0; // e_past: failing edges, midpoint past
         size_t v_star = 0, e_star = 0, f_star = 0; // failing, a forbidden simplex in a tet at it
         std::array<size_t, 6> v_bin{};
@@ -4670,13 +4647,17 @@ void TopoOffsetTetMesh::t_ops_grow()
             fbvh[k] = std::make_shared<SimplicialComplexBVH>();
             fbvh[k]->init(V, MatrixXi(0, 4), F, E, Pm);
         }
-        // "-level" (Uday 12-17): whether v lies on the level set of band k.
+        // Whether v lies on the level set of band k (Uday 12-17: only the edges and faces whose
+        // vertices all do are tested).
         const auto on_level = [&](const int k, const size_t v) {
             return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols[size_t(k)];
         };
+        const auto near_forbidden = [&](const int k, const Vector3d& q) {
+            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
+        };
         const auto passes = [&](const int k, const Vector3d& q) {
             if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
-            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
+            return near_forbidden(k, q);
         };
         const auto front_at = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts) {
@@ -4704,7 +4685,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         // Edge (a, b) of band k: 0 passes, 1 fails, 2 fails and is exempt.
         const auto edge_test = [&](const int k, const size_t a, const size_t b) {
-            if (exit_level && !(on_level(k, a) && on_level(k, b))) return 0;
+            if (!(on_level(k, a) && on_level(k, b))) return 0;
             if (passes(k, 0.5 * (P(a) + P(b)))) return 0;
             return len(a, b) < l_term ? 2 : 1;
         };
@@ -4722,14 +4703,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             x.e_small += r == 2;
         }
+        // "face": the centroid; "max": all of the face (in_band(), one entry: nb == 1 under
+        // WMTK_GROW_REMESH), exempt where the centroid lies within l_k of the forbidden set.
         std::vector<F3> fail_f;
         for (const F3& f : faces) {
+            if (settle_level < 2) break;
             const int k = band_f(f);
             if (k < 0 || !front_at(tids_at_face(f))) continue;
             ++x.faces;
-            if (exit_level && !(on_level(k, f[0]) && on_level(k, f[1]) && on_level(k, f[2])))
+            if (!(on_level(k, f[0]) && on_level(k, f[1]) && on_level(k, f[2]))) continue;
+            const Vector3d c = (P(f[0]) + P(f[1]) + P(f[2])) / 3.;
+            if (settle_level == 2 ? passes(k, c)
+                                  : in_band(P(f[0]), P(f[1]), P(f[2])) || near_forbidden(k, c))
                 continue;
-            if (passes(k, (P(f[0]) + P(f[1]) + P(f[2])) / 3.)) continue;
             if (std::max({len(f[0], f[1]), len(f[0], f[2]), len(f[1], f[2])}) < l_term)
                 ++x.f_small;
             else {
@@ -4763,14 +4749,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         // faces are gone; their pieces are tested at the next check), each followed by its new
         // edges (m, c) that fail.
         if (!split) return x;
-        if (exit_size || exit_main) {
-            std::set<size_t> vs;
-            for (const E2& e : fail_e) vs.insert(e.begin(), e.end());
-            for (const F3& f : fail_f) vs.insert(f.begin(), f.end());
-            for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
-            x.halved = vs.size();
-            if (exit_main) return x;
-        }
+        std::set<size_t> vs;
+        for (const E2& e : fail_e) vs.insert(e.begin(), e.end());
+        for (const F3& f : fail_f) vs.insert(f.begin(), f.end());
+        for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
+        x.halved = vs.size();
         std::set<E2> split_e(fail_e.begin(), fail_e.end());
         for (const E2& e : fail_e) {
             split_mid(e[0], e[1]);
@@ -4781,16 +4764,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const E2& e : edges_of_face(f)) gone = gone || split_e.count(e) > 0;
             if (gone) continue;
             const int k = band_f(f);
-            if (exit_longest) {
-                E2 lo = edges_of_face(f)[0];
-                for (const E2& e : edges_of_face(f)) {
-                    if (len(e[0], e[1]) > len(lo[0], lo[1])) lo = e;
-                }
-                split_mid(lo[0], lo[1]);
-                split_e.insert(lo);
-                ++x.f_split;
-                continue;
-            }
             split_face_c(f);
             ++x.f_split;
             const size_t m = vert_capacity() - 1;
@@ -5276,7 +5249,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 r1_skipped);
             queue1.clear();
             queue2.clear();
-            bool exit_split_after = false; // "-after": the front failed at the check
+            bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3 (the round order above says why). WMTK_GROW_STUCK_REFINE's
             // stall refinement is read here too: at a check whose growth was quiet, or
             // (WMTK_GROW_STALL_EVERY_ROUND) at every check; either way only with tets above
@@ -5314,7 +5287,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     sr_prev = worst;
                 }
-                if (exit_after && !xw.empty()) { // log only
+                if (settle_level > 0 && !xw.empty()) { // log only
                     size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
                     for (const size_t v : xw) {
                         if (!tuple_from_vertex(v).is_valid(*this)) continue;
@@ -5335,14 +5308,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                         on,
                         past);
                 }
-                if (exit_edges == 1 || (exit_edges == 2 && growth_quiet)) {
+                if (settle_level > 0) {
                     const double t0 = elapsed();
-                    const ExitFront x = exit_front(!exit_after || exit_main);
-                    exit_split_after = exit_after && !exit_main && x.e_fail + x.f_fail > 0;
+                    const ExitFront x = exit_front(false);
+                    exit_split_after = x.e_fail + x.f_fail > 0;
                     r12_exit = r12_exit && x.e_fail == 0 && x.f_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front edges and faces "
-                        "(WMTK_GROW_EXIT_EDGES): edges {} failing {} (shorter than l_k {}), faces "
+                        "(settle_mark \"{}\"): edges {} failing {} (shorter than l_k {}), faces "
                         "{} failing {} (longest edge shorter than l_k {}), vertices {} failing {}; "
                         "splits: edges {}, faces {}, their new edges {}, sizing halved at {}; "
                         "{:.3f} s; "
@@ -5353,6 +5326,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         "a "
                         "forbidden simplex in a tet at them: vertices {}, edges {}, faces {}",
                         round,
+                        mark,
                         x.edges,
                         x.e_fail,
                         x.e_small,
@@ -5398,7 +5372,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
-                if (exit_after && xw_n > 0) {
+                if (settle_level > 0 && xw_n > 0) {
                     logger().info(
                         "\t[grow] round {} R3: of the {} vertices the last after-R3 splits made, "
                         "R3's collapses removed {}",
@@ -5432,11 +5406,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                     for (size_t v = cap0; v < vert_capacity(); ++v) xw.insert(v);
                     xw_n = xw.size();
                     logger().info(
-                        "\t[grow] round {} after R3, front edges and faces (WMTK_GROW_EXIT_EDGES "
-                        "-after): failing edges {} (midpoint past the level set {}), faces {}; "
+                        "\t[grow] round {} after R3, front edges and faces (settle_mark \"{}\"): "
+                        "failing edges {} (midpoint past the level set {}), faces {}; "
                         "after-R3 splits: edges {}, faces {}, their new edges {}, sizing halved at "
                         "{}",
                         round,
+                        mark,
                         y.e_fail,
                         y.e_past,
                         y.f_fail,

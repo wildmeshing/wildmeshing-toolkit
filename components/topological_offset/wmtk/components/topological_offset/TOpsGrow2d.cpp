@@ -2200,41 +2200,31 @@ void TopoOffsetTriMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
-    // WMTK_GROW_EXIT_EDGES (EXPERIMENTAL, step 7): the exit check also tests every front edge's
-    // midpoint, and the run ends only when none fails; a failing edge is split at its midpoint.
-    // As 3D's, with edges only: a front edge is an edge of O in a band with a triangle in no band
-    // at it. The values ("every" or "quiet", with or without "-level" and "-after") and the
-    // choice, "every-level-after" ("-level" Uday 12-17; "-after" Uday 12-17: trying it; the
-    // timing PROVISIONAL), as 3D's, which says what measured them.
-    const std::string exit_edges_s = [] {
-        const char* e = std::getenv("WMTK_GROW_EXIT_EDGES");
-        return std::string(e == nullptr ? "" : e);
-    }();
-    const bool exit_level = exit_edges_s.find("-level") != std::string::npos;
-    const bool exit_after = exit_edges_s.find("-after") != std::string::npos;
-    // SCRATCH 12-17 ("-longest", 3D): a failing face splits its longest edge at the midpoint
-    // instead of the face's centroid, so each split shortens the face and the l_k floor ends it.
-    const bool exit_longest = exit_edges_s.find("-longest") != std::string::npos;
-    // SCRATCH 12-17: "-size", the splits as above, and before them the sizing scalar halved at
-    // the failing edges' ends, so R3b's collapse gate keeps the pieces; "-main", the sizing halved
-    // alone, at the check, and R3a's length splits split them. As 3D's, which says what measured
-    // them; PROVISIONAL (for Uday): "every-level-after-size".
-    const bool exit_size = exit_edges_s.find("-size") != std::string::npos;
-    const bool exit_main = exit_edges_s.find("-main") != std::string::npos;
-    std::string exit_when = exit_edges_s;
-    for (const std::string t : {"-level", "-after", "-longest", "-size", "-main"}) {
-        const size_t i = exit_when.find(t);
-        if (i != std::string::npos) exit_when.erase(i, t.size());
-    }
-    if (!exit_when.empty() && exit_when != "every" && exit_when != "quiet")
+    // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
+    // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
+    // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
+    // forbidden set. "edge": also every front edge's midpoint. "face": as "edge". "max": every
+    // point of every front edge in the tolerance band, exactly (min_distance() and
+    // max_distance(); exempt, as under "edge", an edge whose midpoint lies within l_k of the
+    // forbidden set). The rest (only edges whose ends lie on the level set, the l_k floor, the
+    // splits after R3 with the sizing halved, the failures holding the exit) and what measured it
+    // as 3D's.
+    const std::string& mark = m_offset_params.settle_mark;
+    const int settle_level = mark == "vertex" ? 0
+                             : mark == "edge" ? 1
+                             : mark == "face" ? 2
+                             : mark == "max"  ? 3
+                                              : -1;
+    if (settle_level < 0)
         log_and_throw_error(
-            "WMTK_GROW_EXIT_EDGES is \"every\" or \"quiet\", with \"-level\" and \"-after\" or "
-            "not");
-    const int exit_edges = exit_when.empty() ? 0 : exit_when == "every" ? 1 : 2;
-    if (exit_edges && !remesh)
+            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
+            "in the growth loop, not \"{}\"; a growth config must set it (the default, "
+            "\"vertex_edge\", is the offset loop's)",
+            mark);
+    if (settle_level > 0 && !remesh)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_EXIT_EDGES needs WMTK_GROW_REMESH (its exit "
-            "check)");
+            "EXPERIMENTAL_t_ops_grow: settle_mark \"{}\" needs WMTK_GROW_REMESH (its exit check)",
+            mark);
     // R3 runs on the engine's passes under the engine's rules for the tracked features (the
     // tubes, the point ball), with the loop's own rules (O, the level set, (C)) as the passes'
     // hooks, as 3D's (TOpsGrow3d.cpp, which says what measured each in 3D); each rule below says
@@ -3293,8 +3283,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return sum;
     };
-    // WMTK_GROW_EXIT_EDGES (see the switch): the exit check's test of the front edges' midpoints,
-    // and the splits of those that fail. As 3D's exit_front(), with edges only.
+    // settle_mark above "vertex" (see the level's parse): the exit check's test of the front
+    // edges, and the splits of those that fail. As 3D's exit_front(), with edges only.
     struct ExitFront
     {
         size_t edges = 0, verts = 0; // front simplices tested
@@ -3303,7 +3293,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // Log only: the failing vertices past the level set, and by distance to the forbidden set
         // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
         // simplices.
-        size_t halved = 0; // vertices whose sizing scalar was halved ("-size", "-main")
+        size_t halved = 0; // vertices whose sizing scalar was halved
         size_t v_past = 0, forb = 0, e_past = 0; // e_past: failing edges, midpoint past
         std::array<size_t, 6> v_bin{};
         std::vector<Vector2d> pts; // log only: the failing midpoints and centroids
@@ -3345,13 +3335,22 @@ void TopoOffsetTriMesh::t_ops_grow()
             fbvh[k] = std::make_shared<SimplicialComplexBVH>();
             fbvh[k]->init(V, MatrixXi(0, 4), MatrixXi(0, 3), E, Pm);
         }
-        // "-level" (Uday 12-17): whether v lies on the level set of band k.
+        // Whether v lies on the level set of band k (Uday 12-17: only the edges whose ends both
+        // do are tested).
         const auto on_level = [&](const int k, const size_t v) {
             return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols[size_t(k)];
         };
+        const auto near_forbidden = [&](const int k, const Vector2d& q) {
+            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
+        };
         const auto passes = [&](const int k, const Vector2d& q) {
             if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
-            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
+            return near_forbidden(k, q);
+        };
+        // "max": all of edge ab in the tolerance band (one entry: nb == 1 under WMTK_GROW_REMESH).
+        const auto in_band = [&](const size_t a, const size_t b) {
+            return bx->min_distance({{P(a), P(b)}}) >= fdelta - ftol &&
+                   bx->max_distance({{P(a), P(b)}}) <= fdelta + ftol;
         };
         std::vector<std::array<size_t, 2>> fail_e;
         for (const auto& [a, b] : edges) {
@@ -3361,8 +3360,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
             if (!front) continue;
             ++x.edges;
-            if (exit_level && !(on_level(k, a) && on_level(k, b))) continue;
-            if (passes(k, 0.5 * (P(a) + P(b)))) continue;
+            if (!(on_level(k, a) && on_level(k, b))) continue;
+            const Vector2d m = 0.5 * (P(a) + P(b));
+            if (settle_level < 3 ? passes(k, m) : in_band(a, b) || near_forbidden(k, m)) continue;
             if ((P(a) - P(b)).norm() < l_term)
                 ++x.e_small;
             else {
@@ -3389,18 +3389,16 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const auto& [a, b] : fail_e) x.pts.push_back(0.5 * (P(a) + P(b)));
         for (const Vector2d& q : x.pts)
             x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
-        if (split && (exit_size || exit_main)) {
+        if (split) {
             std::set<size_t> vs;
             for (const auto& [a, b] : fail_e) vs.insert({a, b});
             for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
             x.halved = vs.size();
-        }
-        if (split && !exit_main) {
             for (const auto& [a, b] : fail_e) split_mid(a, b);
         }
         return x;
     };
-    // Log only (WMTK_GROW_EXIT_EDGES "-after"): the vertices the last after-R3 splits made.
+    // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made.
     std::vector<size_t> xw;
     std::vector<Vector2d> xf_prev; // log only: the last after-R3 failing points
     const auto remesh_r3 = [&](RemeshStats& rs) {
@@ -3867,7 +3865,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 r1_skipped);
             queue1.clear();
             queue2.clear();
-            bool exit_split_after = false; // "-after": the front failed at the check
+            bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3. 2D's growth loop has no stall refinement (3D's
             // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
             // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
@@ -3880,7 +3878,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_bad += q > m_params.stop_energy;
                 }
                 r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
-                if (exit_after && !xw.empty()) { // log only
+                if (settle_level > 0 && !xw.empty()) { // log only
                     size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
                     for (const size_t v : xw) {
                         if (!tuple_from_vertex(v).is_valid(*this)) continue;
@@ -3901,13 +3899,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                         on,
                         past);
                 }
-                if (exit_edges == 1 || (exit_edges == 2 && growth_quiet)) {
+                if (settle_level > 0) {
                     const double t0 = elapsed();
-                    const ExitFront x = exit_front(!exit_after || exit_main);
-                    exit_split_after = exit_after && !exit_main && x.e_fail > 0;
+                    const ExitFront x = exit_front(false);
+                    exit_split_after = x.e_fail > 0;
                     r12_exit = r12_exit && x.e_fail == 0;
                     logger().info(
-                        "\t[grow] round {} exit check, front edges (WMTK_GROW_EXIT_EDGES): edges "
+                        "\t[grow] round {} exit check, front edges (settle_mark \"{}\"): edges "
                         "{} failing {} (shorter than l_k {}), vertices {} failing {}; splits: "
                         "edges {}, sizing halved at {}; {:.3f} s; failing vertices past the level "
                         "set {}, "
@@ -3916,12 +3914,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                         "forbidden set / l_k (none, [1, 2), [2, 4), [4, 8), [8, 16), >= 16) {}; "
                         "forbidden simplices {}",
                         round,
+                        mark,
                         x.edges,
                         x.e_fail,
                         x.e_small,
                         x.verts,
                         x.v_fail,
-                        exit_after || exit_main ? size_t(0) : x.e_fail,
+                        size_t(0),
                         x.halved,
                         elapsed() - t0,
                         x.v_past,
@@ -3949,7 +3948,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
-                if (exit_after && !xw.empty()) {
+                if (settle_level > 0 && !xw.empty()) {
                     size_t gone = 0;
                     for (const size_t v : xw) gone += !tuple_from_vertex(v).is_valid(*this);
                     logger().info(
@@ -3983,10 +3982,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                     xf_prev = y.pts;
                     for (size_t v = cap0; v < vert_capacity(); ++v) xw.push_back(v);
                     logger().info(
-                        "\t[grow] round {} after R3, front edges (WMTK_GROW_EXIT_EDGES -after): "
+                        "\t[grow] round {} after R3, front edges (settle_mark \"{}\"): "
                         "failing edges {} (midpoint past the level set {}); after-R3 splits: "
                         "edges {}, sizing halved at {}",
                         round,
+                        mark,
                         y.e_fail,
                         y.e_past,
                         y.e_fail,
