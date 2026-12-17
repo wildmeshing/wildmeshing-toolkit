@@ -3580,8 +3580,10 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
     const Vector3d x = va.m_posf;
     const double before = smoothing_ring_energy(ring, false);
     // The engine's solve, for y; its checks are of y and do not decide here (its "smooth:" line
-    // counts them).
+    // counts them). m_t_ops_grow_probe_ctx: log only (WMTK_GROW_ENV_PROBE).
+    m_t_ops_grow_probe_ctx = 1;
     TetOptimizerMesh::smooth_after(t);
+    m_t_ops_grow_probe_ctx = 0;
     const Vector3d y = va.m_posf;
     for (int k = 0; k < m_params.project_line_search_steps; ++k) {
         const Vector3d p = x + std::pow(0.5, k) * (y - x);
@@ -3602,9 +3604,12 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
         // vertex inside its envelope, the smoother's own test (held_faces_outside_at()), so no
         // slide leaves a face outside for a later operation's containment check to fail on (the
         // engine's split of a tracked face throws on halves outside).
-        if (m_t_ops_grow_front_tracked && va.m_is_on_surface &&
-            !held_faces_outside_at(vid, q).empty())
-            continue;
+        if (m_t_ops_grow_front_tracked && va.m_is_on_surface) {
+            m_t_ops_grow_probe_ctx = 2;
+            const bool out = !held_faces_outside_at(vid, q).empty();
+            m_t_ops_grow_probe_ctx = 0;
+            if (out) continue;
+        }
         // The grow loop's band rule on the front faces at the vertex (m_t_ops_grow_front_ok).
         if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
         // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1, m_t_ops_grow_slide_tries): (C) and the

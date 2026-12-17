@@ -3699,6 +3699,10 @@ public:
     /// vertex is on the surface iff it has a tracked face (vertex_is_on_surface()), and held to
     /// m_envelope iff it has one of a region (vertex_is_held()).
     bool m_t_ops_grow_front_tracked = false;
+    /// Log only (WMTK_GROW_ENV_PROBE, TOpsGrow3d.cpp): where in the level-set slide
+    /// (smooth_front_on_level_set()) a query of the front envelope comes from: 1 its engine solve
+    /// (whose checks do not decide), 2 its containment test of the tracked faces; 0 elsewhere.
+    int m_t_ops_grow_probe_ctx = 0;
     bool m_t_ops_grow_checked = false;
     bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
