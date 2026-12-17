@@ -1858,7 +1858,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t cuts = 0, outside_D = 0;
         size_t no_take = 0;
         size_t third = 0; // step 6 S3's third-edge splits
-        size_t splits() const { return split_t + split_f + split_e + cuts + third; }
+        // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
+        size_t releases = 0, release_splits = 0, release_whole = 0;
+        size_t splits() const
+        {
+            return split_t + split_f + split_e + cuts + third + release_splits;
+        }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1874,6 +1879,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             outside_D += o.outside_D;
             no_take += o.no_take;
             third += o.third;
+            releases += o.releases;
+            release_splits += o.release_splits;
+            release_whole += o.release_whole;
         }
     };
     TakeStats run_st;
@@ -1933,6 +1941,26 @@ void TopoOffsetTetMesh::t_ops_grow()
     }();
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
+    // WMTK_GROW_RELEASE=1 (S4, measured with S2 and S3 on): in R1, a front vertex past the level
+    // set releases (the grow loop says how) instead of being skipped. WMTK_GROW_RELEASE_PROBE=1
+    // (S4p, with S4 and WMTK_GROW_R3_NO_CLAIM=qclaim): the claim test also refuses an R3
+    // operation that newly makes a front vertex past the level set (PROVISIONAL (Q7): both
+    // measured). Per round: releases, their splits, the edges leaving whole, the front vertices
+    // still past after R1 and R2, and (S4p) the R3 refusals so far. MEASURED 12-17 (S2 and S3
+    // on, the 8 cases): S4 changes only the cases with S0's (a) > 0 under S3: two_segments
+    // (releases 1, 1, 1 in rounds 1-3; 4 rounds instead of 3; worst AMIPS 79.45 -> 40.3) and
+    // r10_sphere_convex_d_in (1 release, rounds and worst AMIPS unchanged); no front vertex past
+    // after R1 and R2 in any round, O's topology as before. S4p on top: two_segments 1 release,
+    // 4 R3 refusals, 3 rounds, worst AMIPS 93.87; r10_sphere_convex_d_in none, 2 refusals.
+    const bool release = [] {
+        const char* e = std::getenv("WMTK_GROW_RELEASE");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool release_probe = [] {
+        const char* e = std::getenv("WMTK_GROW_RELEASE_PROBE");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    size_t rel_refused = 0;
     struct RootLog
     {
         std::set<size_t> past;
@@ -3184,6 +3212,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "qclaim";
     }();
     std::vector<char> clm_c;
+    std::vector<char> pst_c; // S4p: v is a front vertex past the level set
     bool in_qstep = false; // the quality step is running (its operations refused for a cut only)
     std::array<size_t, 4> ncl_ref{}; // refusals by fd_phase: splits, R3b, R3c, R3d (over the run)
     // SCRATCH 12-16 night, exact: breaks_c(v), and whether v would claim (TAKE_PROBE_NB) for a
@@ -3219,6 +3248,13 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const Tuple& t : get_vertices()) {
                 const size_t v = t.vid(*this);
                 clm_c[v] = !brk_c[v] && claims_nb_fr(v, fr0[v]) ? 1 : 0;
+            }
+        }
+        if (release_probe) {
+            pst_c.assign(vert_capacity(), 0);
+            for (const Tuple& t : get_vertices()) {
+                const size_t v = t.vid(*this);
+                pst_c[v] = fr0[v] && !within_k(band_v(v), v) ? 1 : 0;
             }
         }
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
@@ -3275,6 +3311,26 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     now_c.push_back({v, c});
                 }
+            }
+            // S4p: no operation newly makes a front vertex past the level set (every operation,
+            // the quality step's too).
+            std::vector<std::pair<size_t, char>> now_p;
+            if (release_probe) {
+                for (size_t i = 0; i < now.size(); ++i) {
+                    const size_t v = now[i].first;
+                    const char pv = now_fr[i] && !within_k(band_v(v), v) ? 1 : 0;
+                    if (pv && (v >= pst_c.size() || !pst_c[v])) {
+                        ++rel_refused;
+                        memo_forget(r3_removed);
+                        memo_forget(r3_made);
+                        return false;
+                    }
+                    now_p.push_back({v, pv});
+                }
+            }
+            for (const auto& [v, pv] : now_p) {
+                if (v >= pst_c.size()) pst_c.resize(v + 1, 0);
+                pst_c[v] = pv;
             }
             for (const auto& [v, b] : now) {
                 if (v >= brk_c.size()) brk_c.resize(v + 1, 0);
@@ -5758,6 +5814,61 @@ void TopoOffsetTetMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
+            // Step 6 S4 (STEP6_PLAN.md section 3), WMTK_GROW_RELEASE=1: the release at a front
+            // vertex s past the level set, the inverse of a claim. Each edge (s, y) of O with y off
+            // the level set (PROVISIONAL (Q1)) is traced from s and split at an interior root (the
+            // pieces stay in O with their band), or leaves whole if it has none; then s and every
+            // simplex of St(s) in O leave O, so O minus the open star of s remains, closed. No (C)
+            // is asked of s (PROVISIONAL (Q5)), no third edge is split (PROVISIONAL (Q4)), no
+            // topology guard (PROVISIONAL (Q9); the round's line shows O's topology). A simplex of
+            // I in St(s) throws (s is past, so f(s) > 0 and s is not in I).
+            const auto release_at = [&](const size_t s) {
+                claimed_vs.clear();
+                const size_t splits0 = st.splits();
+                note_pre(s);
+                const int k = band_v(s);
+                const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
+                for (const size_t y : link(s)) {
+                    if (!inO_e(s, y) || std::abs(f_band(k, y) - dk) <= tk) continue;
+                    Rational fr;
+                    if (root_from(k, s, y, fr)) {
+                        split_mid(s, y, &fr);
+                        ++st.release_splits;
+                    } else
+                        ++st.release_whole;
+                }
+                const auto not_I = [&](const int label) {
+                    if (label == 1)
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
+                            s);
+                };
+                for (const size_t tid : tids_at(s)) {
+                    if (!inO_t(tid)) continue;
+                    not_I(m_tet_attribute[tid].label);
+                    m_tet_attribute[tid].label = 0;
+                    tband.erase(sorted_tet(tid));
+                }
+                for (const F3& f : faces_at(s)) {
+                    if (!inO_f(f)) continue;
+                    not_I(m_face_extra[fid_of(f)].label);
+                    m_face_extra[fid_of(f)].label = 0;
+                    fband.erase(fkey(f));
+                }
+                for (const size_t y : link(s)) {
+                    if (!inO_e(s, y)) continue;
+                    not_I(m_edge_attribute[eid_of(s, y)].label);
+                    m_edge_attribute[eid_of(s, y)].label = 0;
+                    eband.erase(ekey(s, y));
+                }
+                not_I(m_vertex_extra[s].label);
+                m_vertex_extra[s].label = 0;
+                set_vband(s, -1);
+                ++st.releases;
+                claimed_vs = link(s);
+                claimed_vs.push_back(s);
+                after_take(s, splits0);
+            };
             size_t q1_pops = 0;
             std::set<size_t> dbg_popped; // SCRATCH, log only
             size_t dbg_claiming = 0, dbg_split_logs = 0;
@@ -5822,6 +5933,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (!on_front(s)) continue;
                     if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
                         if (root_log) rlog.past.insert(s);
+                        if (release) release_at(s);
                         continue;
                     }
                     const size_t dbg_vc0 = vert_capacity(), dbg_cuts0 = st.cuts;
@@ -5978,8 +6090,27 @@ void TopoOffsetTetMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            const bool growth_quiet =
-                !stopped && !any_restorable() && st.n_claimed == 0 && st.cuts == 0;
+            // A release makes the round not quiet (PROVISIONAL (Q6)).
+            const bool growth_quiet = !stopped && !any_restorable() && st.n_claimed == 0 &&
+                                      st.cuts == 0 && st.releases == 0;
+            if (release) {
+                size_t past_left = 0;
+                for (const Tuple& t : get_vertices()) {
+                    const size_t v = t.vid(*this);
+                    if (inO_v(v) && band_v(v) >= 0 && on_front(v) && !within_k(band_v(v), v))
+                        ++past_left;
+                }
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_RELEASE): releases {}, their edges split at a "
+                    "root {}, leaving whole {}; front vertices past the level set after R1 and R2 "
+                    "{}; R3 operations refused for a new one (WMTK_GROW_RELEASE_PROBE) so far {}",
+                    round,
+                    st.releases,
+                    st.release_splits,
+                    st.release_whole,
+                    past_left,
+                    rel_refused);
+            }
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "

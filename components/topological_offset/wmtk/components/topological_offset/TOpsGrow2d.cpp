@@ -1333,7 +1333,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         // >= l_k after the restoring pass.
         size_t no_take = 0;
         size_t third = 0; // step 6 S3's third-edge splits
-        size_t splits() const { return split_f + split_e + cuts + third; }
+        // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
+        size_t releases = 0, release_splits = 0, release_whole = 0;
+        size_t splits() const { return split_f + split_e + cuts + third + release_splits; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1348,6 +1350,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             outside_D += o.outside_D;
             no_take += o.no_take;
             third += o.third;
+            releases += o.releases;
+            release_splits += o.release_splits;
+            release_whole += o.release_whole;
         }
     };
     TakeStats run_st;
@@ -1386,6 +1391,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     }();
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
+    // WMTK_GROW_RELEASE=1 (S4, measured with S2 and S3 on), as 3D's (2D has no claim test, so no
+    // WMTK_GROW_RELEASE_PROBE). MEASURED 12-17 (S2 and S3 on, the 65 cases): only
+    // scene_d0.6_in changes, the one case with S0's (a) > 0 under S3: 1 release, rounds 2 as
+    // before, worst AMIPS 6.82 -> 8.95, no front vertex past after R1 and R2, topology as before.
+    const bool release = [] {
+        const char* e = std::getenv("WMTK_GROW_RELEASE");
+        return e != nullptr && std::string(e) == "1";
+    }();
     struct RootLog
     {
         std::set<size_t> past;
@@ -3570,6 +3583,49 @@ void TopoOffsetTriMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
+            // Step 6 S4, WMTK_GROW_RELEASE=1: the release at a front vertex s past the level set,
+            // as 3D's (TOpsGrow3d.cpp says the rule and the PROVISIONAL answers it takes).
+            const auto release_at = [&](const size_t s) {
+                claimed_vs.clear();
+                const size_t splits0 = st.splits();
+                note_pre(s);
+                const int k = band_v(s);
+                const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
+                for (const size_t y : link(s)) {
+                    if (!inO_e(s, y) || std::abs(dist_k(k, P(y)) - dk) <= tk) continue;
+                    Rational fr;
+                    if (root_from(k, s, y, fr)) {
+                        split_mid(s, y, &fr);
+                        ++st.release_splits;
+                    } else
+                        ++st.release_whole;
+                }
+                const auto not_I = [&](const int label) {
+                    if (label == 1)
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
+                            s);
+                };
+                for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
+                    if (!inO_f(fid)) continue;
+                    not_I(m_face_extra[fid].label);
+                    m_face_extra[fid].label = 0;
+                    fband.erase(fkey(fid));
+                }
+                for (const size_t y : link(s)) {
+                    if (!inO_e(s, y)) continue;
+                    not_I(m_edge_extra[eid_of(s, y)].label);
+                    m_edge_extra[eid_of(s, y)].label = 0;
+                    eband.erase(ekey(s, y));
+                }
+                not_I(m_vertex_extra[s].label);
+                m_vertex_extra[s].label = 0;
+                set_vband(s, -1);
+                ++st.releases;
+                claimed_vs = link(s);
+                claimed_vs.push_back(s);
+                after_take(s, splits0);
+            };
             // queue1, until it is empty: a vertex where (C) breaks goes to queue2, at most once per
             // round (one pass per take; a later round refines again).
             size_t q1_pops = 0;
@@ -3590,6 +3646,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (!on_front(s)) continue;
                     if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
                         if (root_log) rlog.past.insert(s);
+                        if (release) release_at(s);
                         continue;
                     }
                     bool took;
@@ -3716,8 +3773,26 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            const bool growth_quiet =
-                !stopped && !any_restorable() && st.n_claimed == 0 && st.cuts == 0;
+            // A release makes the round not quiet (PROVISIONAL (Q6)).
+            const bool growth_quiet = !stopped && !any_restorable() && st.n_claimed == 0 &&
+                                      st.cuts == 0 && st.releases == 0;
+            if (release) {
+                size_t past_left = 0;
+                for (const Tuple& t : get_vertices()) {
+                    const size_t v = t.vid(*this);
+                    if (inO_v(v) && band_v(v) >= 0 && on_front(v) && !within_k(band_v(v), v))
+                        ++past_left;
+                }
+                logger().info(
+                    "\t[grow] round {} (WMTK_GROW_RELEASE): releases {}, their edges split at a "
+                    "root {}, leaving whole {}; front vertices past the level set after R1 and R2 "
+                    "{}",
+                    round,
+                    st.releases,
+                    st.release_splits,
+                    st.release_whole,
+                    past_left);
+            }
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
