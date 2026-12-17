@@ -1018,8 +1018,9 @@ class Volume(unittest.TestCase):
             [6, 1, 4], [6, 4, 7], [1, 8, 9], [1, 9, 4],  # sheet 1 (x = 0.1)
         ], dtype=np.int64)
         sheets_in = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
-        V_out, F_out, sheets_out, regions_out, tail_out, st = t.surfaces_to_output(
-            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True, strict=True)
+        V_out, F_out, sheets_out, regions_out, tail_out, exact_out, st = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, with_exact=True, stats=True,
+            strict=True)
         self.assertEqual(V_out.dtype, np.float64)
         self.assertEqual(F_out.dtype, np.int64)
         self.assertEqual(sheets_out.dtype, np.int64)
@@ -1027,6 +1028,8 @@ class Volume(unittest.TestCase):
         self.assertEqual(tail_out.ndim, 3)
         self.assertEqual(tail_out.shape[0], len(V_out))
         self.assertEqual(tail_out.shape[2], 3)
+        self.assertIsInstance(exact_out, dict)
+        self.assertEqual(len(exact_out), st["exact_vertices"])
         self.assertEqual(st["ops_failed"], 0)
         self.assertEqual(st["skipped_flat_ops"], 0)
         self.assertEqual(st["inconsistent_vertices"], 0)
@@ -1058,10 +1061,15 @@ class Volume(unittest.TestCase):
         np.testing.assert_array_equal(F_plain, F_out)
         np.testing.assert_array_equal(S_plain, sheets_out)
         np.testing.assert_array_equal(R_plain, regions_out)
-        # Round-trip back to input planes using exact expansion tails.
+        # Round-trip back to input planes using exact expansion tails and exact points. The
+        # tails are the exact output rounded, so the map back cuts the planes a hair off the
+        # pieces' faces they were cut on; on rare histories (tetwild on 4 threads gives a new
+        # one each run; about 1 in 150 on Linux) cuts near those cuts leave vertices closer
+        # together than any sum of doubles says (2^-1074), and those are written exactly
+        # (sb["exact_vertices"]): strict still holds.
         V_back, F_back, sheets_back, regions_back, sb = t.surfaces_to_input(
             V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out,
-            stats=True, strict=True)
+            V_exact=exact_out, stats=True, strict=True)
         self.assertEqual(sb["ops_failed"], 0)
         self.assertEqual(sb["inconsistent_vertices"], 0)
         self.assertEqual(set(sheets_back.tolist()), {0, 1})
