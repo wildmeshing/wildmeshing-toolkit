@@ -2195,17 +2195,27 @@ void TopoOffsetTriMesh::t_ops_grow()
     // midpoint, and the run ends only when none fails; a failing edge is split at its midpoint.
     // As 3D's, with edges only: a front edge is an edge of O in a band with a triangle in no band
     // at it. The values ("every" or "quiet", with or without "-level" and "-after") and the
-    // PROVISIONAL choice, "every-level-after", as 3D's, which says what measured them.
+    // choice, "every-level-after" ("-level" Uday 12-17; "-after" Uday 12-17: trying it; the
+    // timing PROVISIONAL), as 3D's, which says what measured them.
     const std::string exit_edges_s = [] {
         const char* e = std::getenv("WMTK_GROW_EXIT_EDGES");
         return std::string(e == nullptr ? "" : e);
     }();
     const bool exit_level = exit_edges_s.find("-level") != std::string::npos;
     const bool exit_after = exit_edges_s.find("-after") != std::string::npos;
+    // SCRATCH 12-17 ("-longest", 3D): a failing face splits its longest edge at the midpoint
+    // instead of the face's centroid, so each split shortens the face and the l_k floor ends it.
+    const bool exit_longest = exit_edges_s.find("-longest") != std::string::npos;
+    // SCRATCH 12-17: "-size", the splits as above, and before them the sizing scalar halved at
+    // the failing edges' ends, so R3b's collapse gate keeps the pieces; "-main", the sizing halved
+    // alone, at the check, and R3a's length splits split them. As 3D's, which says what measured
+    // them; PROVISIONAL (for Uday): "every-level-after-size".
+    const bool exit_size = exit_edges_s.find("-size") != std::string::npos;
+    const bool exit_main = exit_edges_s.find("-main") != std::string::npos;
     std::string exit_when = exit_edges_s;
-    for (const char* t : {"-level", "-after"}) {
+    for (const std::string t : {"-level", "-after", "-longest", "-size", "-main"}) {
         const size_t i = exit_when.find(t);
-        if (i != std::string::npos) exit_when.erase(i, 6);
+        if (i != std::string::npos) exit_when.erase(i, t.size());
     }
     if (!exit_when.empty() && exit_when != "every" && exit_when != "quiet")
         log_and_throw_error(
@@ -3269,8 +3279,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         // Log only: the failing vertices past the level set, and by distance to the forbidden set
         // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
         // simplices.
-        size_t v_past = 0, forb = 0;
+        size_t halved = 0; // vertices whose sizing scalar was halved ("-size", "-main")
+        size_t v_past = 0, forb = 0, e_past = 0; // e_past: failing edges, midpoint past
         std::array<size_t, 6> v_bin{};
+        std::vector<Vector2d> pts; // log only: the failing midpoints and centroids
+        double dev = 0; // log only: their largest |f - delta| / tol
     };
     const auto exit_front = [&](const bool split) {
         ExitFront x;
@@ -3308,7 +3321,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             fbvh[k] = std::make_shared<SimplicialComplexBVH>();
             fbvh[k]->init(V, MatrixXi(0, 4), MatrixXi(0, 3), E, Pm);
         }
-        // SCRATCH 12-17 ("-level"): whether v lies on the level set of band k.
+        // "-level" (Uday 12-17): whether v lies on the level set of band k.
         const auto on_level = [&](const int k, const size_t v) {
             return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols[size_t(k)];
         };
@@ -3328,8 +3341,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (passes(k, 0.5 * (P(a) + P(b)))) continue;
             if ((P(a) - P(b)).norm() < l_term)
                 ++x.e_small;
-            else
+            else {
                 fail_e.push_back({{a, b}});
+                x.e_past += dist_k(k, 0.5 * (P(a) + P(b))) > deltas[size_t(k)] + tols[size_t(k)];
+            }
         }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
@@ -3347,11 +3362,23 @@ void TopoOffsetTriMesh::t_ops_grow()
             ++x.v_bin[d < 2 ? 1 : d < 4 ? 2 : d < 8 ? 3 : d < 16 ? 4 : 5];
         }
         x.e_fail = fail_e.size();
-        if (split) {
+        for (const auto& [a, b] : fail_e) x.pts.push_back(0.5 * (P(a) + P(b)));
+        for (const Vector2d& q : x.pts)
+            x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
+        if (split && (exit_size || exit_main)) {
+            std::set<size_t> vs;
+            for (const auto& [a, b] : fail_e) vs.insert({a, b});
+            for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
+            x.halved = vs.size();
+        }
+        if (split && !exit_main) {
             for (const auto& [a, b] : fail_e) split_mid(a, b);
         }
         return x;
     };
+    // Log only (WMTK_GROW_EXIT_EDGES "-after"): the vertices the last after-R3 splits made.
+    std::vector<size_t> xw;
+    std::vector<Vector2d> xf_prev; // log only: the last after-R3 failing points
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
         const double t0 = elapsed();
@@ -3829,15 +3856,38 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_bad += q > m_params.stop_energy;
                 }
                 r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                if (exit_after && !xw.empty()) { // log only
+                    size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
+                    for (const size_t v : xw) {
+                        if (!tuple_from_vertex(v).is_valid(*this)) continue;
+                        ++alive;
+                        front += on_front(v);
+                        const double d = dist_k(0, P(v)) - deltas[0];
+                        (d < -tols[0] ? below : d > tols[0] ? past : on) += 1;
+                    }
+                    logger().info(
+                        "\t[grow] round {} check: of the {} vertices the last after-R3 splits "
+                        "made, after R1 alive {}, on the front {}, below the level set {}, on it "
+                        "{}, past it {}",
+                        round,
+                        xw.size(),
+                        alive,
+                        front,
+                        below,
+                        on,
+                        past);
+                }
                 if (exit_edges == 1 || (exit_edges == 2 && growth_quiet)) {
                     const double t0 = elapsed();
-                    const ExitFront x = exit_front(!exit_after);
-                    exit_split_after = exit_after && x.e_fail > 0;
+                    const ExitFront x = exit_front(!exit_after || exit_main);
+                    exit_split_after = exit_after && !exit_main && x.e_fail > 0;
                     r12_exit = r12_exit && x.e_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front edges (WMTK_GROW_EXIT_EDGES): edges "
                         "{} failing {} (shorter than l_k {}), vertices {} failing {}; splits: "
-                        "edges {}; {:.3f} s; failing vertices past the level set {}, by distance "
+                        "edges {}, sizing halved at {}; {:.3f} s; failing vertices past the level "
+                        "set {}, "
+                        "by distance "
                         "to the "
                         "forbidden set / l_k (none, [1, 2), [2, 4), [4, 8), [8, 16), >= 16) {}; "
                         "forbidden simplices {}",
@@ -3847,7 +3897,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                         x.e_small,
                         x.verts,
                         x.v_fail,
-                        exit_after ? size_t(0) : x.e_fail,
+                        exit_after || exit_main ? size_t(0) : x.e_fail,
+                        x.halved,
                         elapsed() - t0,
                         x.v_past,
                         fmt::format(
@@ -3874,14 +3925,48 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
+                if (exit_after && !xw.empty()) {
+                    size_t gone = 0;
+                    for (const size_t v : xw) gone += !tuple_from_vertex(v).is_valid(*this);
+                    logger().info(
+                        "\t[grow] round {} R3: of the {} vertices the last after-R3 splits made, "
+                        "R3 removed {}",
+                        round,
+                        xw.size(),
+                        gone);
+                    xw.clear();
+                }
                 if (exit_split_after) {
+                    const size_t cap0 = vert_capacity();
                     const ExitFront y = exit_front(true);
+                    size_t again = 0; // log only: failing where a failing point was last round
+                    for (const Vector2d& q : y.pts) {
+                        for (const Vector2d& p : xf_prev) {
+                            if ((p - q).norm() < 0.1 * l_term) {
+                                ++again;
+                                break;
+                            }
+                        }
+                    }
+                    logger().info(
+                        "\t[grow] round {} after R3: failing points {}, of them within l_k / 10 of "
+                        "one failing after the last round's R3 {}; largest |f - delta| / tol "
+                        "{:.3g}",
+                        round,
+                        y.pts.size(),
+                        again,
+                        y.dev);
+                    xf_prev = y.pts;
+                    for (size_t v = cap0; v < vert_capacity(); ++v) xw.push_back(v);
                     logger().info(
                         "\t[grow] round {} after R3, front edges (WMTK_GROW_EXIT_EDGES -after): "
-                        "failing edges {}; after-R3 splits: edges {}",
+                        "failing edges {} (midpoint past the level set {}); after-R3 splits: "
+                        "edges {}, sizing halved at {}",
                         round,
                         y.e_fail,
-                        y.e_fail);
+                        y.e_past,
+                        y.e_fail,
+                        y.halved);
                 }
             }
         }
