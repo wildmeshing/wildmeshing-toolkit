@@ -1,4 +1,5 @@
 {
+  "throw_open_boundary_elements": true,
   "rod_mode": false,
   "rod_edge_based": false,
   "rod_position_iterations": 20,
@@ -23,6 +24,7 @@
   "rod_radius": 0.0,
   "input_dir": "",
   "thicknessratio": 0.1,
+  "shell_target_thickness": 0.0,
   "iterations": 5,
   "keep_background_mesh": false,
   "ignore_background_mesh": false,

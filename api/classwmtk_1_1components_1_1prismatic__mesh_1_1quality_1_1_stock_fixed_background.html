@@ -92,7 +92,8 @@ Inheritance diagram for wmtk::components::prismatic_mesh::quality::StockFixedBac
 <area href="classwmtk_1_1_tet_optimizer_mesh.html" title="What tetwild and simwild&#39;s 3D mesh share." alt="wmtk::TetOptimizerMesh" shape="rect" coords="196,56,578,80"/>
 <area href="classwmtk_1_1_tet_mesh.html" alt="wmtk::TetMesh" shape="rect" coords="0,0,382,24"/>
 <area href="classwmtk_1_1_rational_positions.html" title="The rounded/exact bookkeeping shared by every mesh that keeps both coordinates." alt="wmtk::RationalPositions" shape="rect" coords="392,0,774,24"/>
-<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html" alt="wmtk::components::prismatic_mesh::quality::Bulk" shape="rect" coords="196,168,578,192"/>
+<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html" alt="wmtk::components::prismatic_mesh::quality::Bulk" shape="rect" coords="0,168,382,192"/>
+<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html" alt="wmtk::components::prismatic_mesh::quality::TaggedTetPatch" shape="rect" coords="392,168,774,192"/>
   </map>
 </div></div>
 <table class="memberdecls">
@@ -106,6 +107,9 @@ Public Member Functions</h2></td></tr>
 <tr class="memitem:a20e0f330a5dd4b821203a77e2887443e" id="r_a20e0f330a5dd4b821203a77e2887443e"><td class="memItemLeft" align="right" valign="top"><a id="a20e0f330a5dd4b821203a77e2887443e" name="a20e0f330a5dd4b821203a77e2887443e"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>set_budget</b> (size_t limit, std::function&lt; bool()&gt; stop)</td></tr>
 <tr class="separator:a20e0f330a5dd4b821203a77e2887443e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afaefd0cdca20e9c8aeaca4acfe6184e8" id="r_afaefd0cdca20e9c8aeaca4acfe6184e8"><td class="memItemLeft" align="right" valign="top"><a id="afaefd0cdca20e9c8aeaca4acfe6184e8" name="afaefd0cdca20e9c8aeaca4acfe6184e8"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>remaining_split_budget</b> () const</td></tr>
+<tr class="separator:afaefd0cdca20e9c8aeaca4acfe6184e8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a75168a8260e83dc888a0bc5892f9df81" id="r_a75168a8260e83dc888a0bc5892f9df81"><td class="memItemLeft" align="right" valign="top"><a id="a75168a8260e83dc888a0bc5892f9df81" name="a75168a8260e83dc888a0bc5892f9df81"></a>
 &#160;</td><td class="memItemRight" valign="bottom"><b>StockFixedBackground</b> (<a class="el" href="structwmtk_1_1_optimizer_parameters.html">wmtk::OptimizerParameters</a> &amp;params, const std::vector&lt; wmtk::Vector3d &gt; &amp;points, const std::vector&lt; Tet &gt; &amp;cells, const std::vector&lt; uint8_t &gt; &amp;fixed, std::string progress={}, const std::vector&lt; double &gt; &amp;sizing={})</td></tr>
 <tr class="separator:a75168a8260e83dc888a0bc5892f9df81"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -156,9 +160,9 @@ std::set&lt; Face &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>bou
 <tr class="memitem:aa6a0d9283527070dbff0e93a16678128" id="r_aa6a0d9283527070dbff0e93a16678128"><td class="memItemLeft" align="right" valign="top"><a id="aa6a0d9283527070dbff0e93a16678128" name="aa6a0d9283527070dbff0e93a16678128"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>validate_fixed_boundary</b> () const</td></tr>
 <tr class="separator:aa6a0d9283527070dbff0e93a16678128"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af9928a09fdc9be084e192e152af80a19" id="r_af9928a09fdc9be084e192e152af80a19"><td class="memItemLeft" align="right" valign="top"><a id="af9928a09fdc9be084e192e152af80a19" name="af9928a09fdc9be084e192e152af80a19"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>export_data</b> (std::vector&lt; wmtk::Vector3d &gt; &amp;points, std::vector&lt; int64_t &gt; &amp;original, std::vector&lt; Tet &gt; &amp;cells, std::vector&lt; double &gt; *sizing=nullptr, std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; *forced=nullptr) const</td></tr>
-<tr class="separator:af9928a09fdc9be084e192e152af80a19"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a529f07f0045193cb3c62c48d5ca8ad29" id="r_a529f07f0045193cb3c62c48d5ca8ad29"><td class="memItemLeft" align="right" valign="top"><a id="a529f07f0045193cb3c62c48d5ca8ad29" name="a529f07f0045193cb3c62c48d5ca8ad29"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>export_data</b> (std::vector&lt; wmtk::Vector3d &gt; &amp;points, std::vector&lt; int64_t &gt; &amp;original, std::vector&lt; Tet &gt; &amp;cells, std::vector&lt; double &gt; *sizing=nullptr, std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; *forced=nullptr, std::vector&lt; uint8_t &gt; *fixed=nullptr) const</td></tr>
+<tr class="separator:a529f07f0045193cb3c62c48d5ca8ad29"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad7e69a569c0672bef5c0d78cc8c609c3" id="r_ad7e69a569c0672bef5c0d78cc8c609c3"><td class="memItemLeft" align="right" valign="top"><a id="ad7e69a569c0672bef5c0d78cc8c609c3" name="ad7e69a569c0672bef5c0d78cc8c609c3"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>import_forced_edges</b> (const std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; &amp;edges)</td></tr>
 <tr class="separator:ad7e69a569c0672bef5c0d78cc8c609c3"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1843,6 +1847,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5bf5382c6788f0bbf646927c0f279152">wmtk::TetOptimizerMesh</a>.</p>
 
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a7a3dc8cc94ed08900821a2fcf2950d48">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
+
 </div>
 </div>
 <a id="a4d95f9ccf7736edd0011a5eb5fc9caa2" name="a4d95f9ccf7736edd0011a5eb5fc9caa2"></a>
@@ -1974,6 +1980,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_mesh.html#a880ffd0d9e947b37dde0ef1b673cc36e">wmtk::TetMesh</a>.</p>
 
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a2797e7444875ad6b7df9484ad00600ae">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
+
 </div>
 </div>
 <a id="ae5144fabe624231d8f98ac45e46fcd19" name="ae5144fabe624231d8f98ac45e46fcd19"></a>
@@ -2004,6 +2012,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <p>By default a vertex on a tagged curve is pulled toward its tube, the feature tube first (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#afcf86ff9e09cb6d2e2d9c01af9c4f8ab" title="The tube a vertex on a tagged curve is pulled toward while smoothing: the feature tube for a vertex w...">tagged_edge_pull_envelope()</a>). Else, with per-input envelopes, toward the inputs of the vertex's own faces, one real envelope at a time: the member of their union of input sets the vertex is farthest from, since the containment holds every face to its own set, so a vertex where a solid's boundary meets a sheet is pulled to whichever it strays from most. Else, and for a vertex on no tracked face, the union, m_envelope. tetwild's and simwild's, the same code in both, moved here; topological_offset asks it for a held vertex. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a40452cf8648d077712395ffea6898a82">wmtk::TetOptimizerMesh</a>.</p>
+
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a2e7914238fb682644c9a14348aed8397">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
 
 </div>
 </div>
@@ -2045,6 +2055,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a427c093773eb892ab7c0f779bbba4650">wmtk::TetOptimizerMesh</a>.</p>
 
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a52b0718885b891e12ac262651f1dc5ac">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
+
 </div>
 </div>
 <a id="a64b0546845cf35e72fc9ea4288e870d0" name="a64b0546845cf35e72fc9ea4288e870d0"></a>
@@ -2081,6 +2093,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_mesh.html#a89cb180465a9209daee2f99a182c1e10">wmtk::TetMesh</a>.</p>
+
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a98af27f046d1aa7a85ee0a6b444212c1">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
 
 </div>
 </div>

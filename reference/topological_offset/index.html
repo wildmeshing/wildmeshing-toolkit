@@ -2632,6 +2632,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#construction_curve_target_distance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        construction_curve_target_distance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#settle_mark" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4410,6 +4421,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#construction_curve_target_distance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        construction_curve_target_distance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#settle_mark" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4945,11 +4967,11 @@
 <p>Input mesh (.msh): a tet mesh (3D) or a triangle mesh (2D) that fills its bounding box, as tetwild, triwild and simwild write it. Its face tags (2D: edge tags), edge tags and point labels can be named in a selection, are held during the run and are written back.</p>
 <h3 id="offsets"><code>offsets</code><a class="headerlink" href="#offsets" title="Permanent link">&para;</a></h3>
 <p><strong>list of objects</strong> · required</p>
-<p>The offsets to make in one run. Each grows its own band from its own selection to its own distance, as if it were alone. Selections may not overlap, and may touch only if both are 'in'. Example: [{"selection": "tag_0", "target_distance": 0.1}].</p>
+<p>The offsets to make in one run. Each grows its own band from its own selection to its own distance, as if it were alone. Selections may not overlap, and may touch only if both are 'in'. Example: [{"selection": "tag_0", "target_distance": 0.1}]. A single 3D construction-only entry may select a mixed solid/sheet/rod union with optimize_offset=false and EXPERIMENTAL_repulsion_smoothing_passes=EXPERIMENTAL_repulsion_rounds=0.</p>
 <p>Each entry: One offset: what it grows from (selection), on which side (direction), the band's tags (output_tags), and its distance (target_distance or target_distance_rel).</p>
 <p>Each entry is an object with:</p>
 <ul>
-<li><code>selection</code>: <strong>string</strong> · required. Tag expression of what this offset grows from: 'tag_0' (a solid, or a sheet, curve or points if the name is a face tag, edge tag or point label), 'yellow | red', 'yellow &amp; red' (the faces of yellow that bound red). One kind per offset: triangles, or segments and points.</li>
+<li><code>selection</code>: <strong>string</strong> · required. Tag expression of what this offset grows from: 'tag_0' (a solid, or a sheet, curve or points if the name is a face tag, edge tag or point label), 'yellow | red', 'yellow &amp; red' (the faces of yellow that bound red). One kind per offset: triangles, or segments and points. A single 3D construction-only entry may mix primitive kinds when optimize_offset=false and both EXPERIMENTAL_repulsion_smoothing_passes and EXPERIMENTAL_repulsion_rounds are zero.</li>
 <li><code>direction</code>: <strong>string</strong> · default <code>"out"</code> · one of <code>out</code>, <code>in</code>, <code>both</code>. Which side of the selection's boundary the band grows on: 'out' (default) away from the selection's cells, 'in' into them, 'both' both sides. Without cells (a sheet, curve or points) 'out' and 'both' are the same, and an 'in' offset is dropped with a warning.</li>
 <li><code>output_tags</code>: <strong>list of string</strong> · default <code>["newtag"]</code>. Tags the band's cells take: ["ambient"] for the background, or body tags (a new name makes a new tag). Not both, not empty, and no overlay tag; a band cell keeps the overlays it already carries.</li>
 <li><code>target_distance</code>: <strong>float</strong> · default <code>-1.0</code>. Offset distance, in mesh units. &lt;= 0: use target_distance_rel.</li>
@@ -5015,8 +5037,11 @@
 <p><strong>float</strong> · default <code>0.01</code></p>
 <p>How close to the target distance the march (and label growth's splits) place a front vertex, as a fraction of that distance; in (0, 1). Smaller is tighter and slower.</p>
 <h3 id="construction_mode"><code>construction_mode</code><a class="headerlink" href="#construction_mode" title="Permanent link">&para;</a></h3>
-<p><strong>string</strong> · default <code>"max_marchable_fallback"</code> · one of <code>max_marchable_fallback</code>, <code>midpoint_fallback</code></p>
-<p>What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance.</p>
+<p><strong>string</strong> · default <code>"max_marchable_fallback"</code> · one of <code>max_marchable_fallback</code>, <code>midpoint_fallback</code>, <code>per_edge_target</code></p>
+<p>What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance. 'per_edge_target' (3D, construction-only) traces each edge to its requested target, falling back to that edge's midpoint when no root is found; fallback vertices do not guarantee the target distance.</p>
+<h3 id="construction_curve_target_distance"><code>construction_curve_target_distance</code><a class="headerlink" href="#construction_curve_target_distance" title="Permanent link">&para;</a></h3>
+<p><strong>float</strong> · default <code>0.0</code> · min <code>0.0</code></p>
+<p>3D construction-only, one mixed union of solids/sheets and maximal curves/points. Positive: target_distance is the surface offset h and this is the curve radius r; the march queries min(d_surface, (h/r)*d_curve), with a safe max(1,h/r)-Lipschitz sphere-tracing step. Surface boundary edges keep the surface distance; only maximal segments and isolated points use r. Shared attachment vertices stay in the same complex. Input geometry, simplicial embedding and corr_input_vid are retained. Zero keeps the uniform distance and existing behavior. Combine with per_edge_target to avoid a global-minimum fallback, then inspect local midpoint fallbacks. This does not enable mixed-complex optimization.</p>
 <h3 id="settle_mark"><code>settle_mark</code><a class="headerlink" href="#settle_mark" title="Permanent link">&para;</a></h3>
 <p><strong>string</strong> · default <code>"vertex_edge"</code> · one of <code>max</code>, <code>rms</code>, <code>vertex</code>, <code>vertex_edge</code></p>
 <p>What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit.</p>

@@ -101,14 +101,15 @@ Inheritance diagram for wmtk::TetOptimizerMesh:</div>
  <div class="center">
   <img src="classwmtk_1_1_tet_optimizer_mesh.png" usemap="#wmtk::TetOptimizerMesh_map" alt=""/>
   <map id="wmtk::TetOptimizerMesh_map" name="wmtk::TetOptimizerMesh_map">
-<area href="classwmtk_1_1_tet_mesh.html" alt="wmtk::TetMesh" shape="rect" coords="392,0,774,24"/>
-<area href="classwmtk_1_1_rational_positions.html" title="The rounded/exact bookkeeping shared by every mesh that keeps both coordinates." alt="wmtk::RationalPositions" shape="rect" coords="784,0,1166,24"/>
-<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html" alt="wmtk::components::prismatic_mesh::quality::StockFixedBackground" shape="rect" coords="0,112,382,136"/>
-<area href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html" alt="wmtk::components::simwild::SimWildMesh" shape="rect" coords="392,112,774,136"/>
-<area href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html" alt="wmtk::components::tetwild::TetWildMesh" shape="rect" coords="784,112,1166,136"/>
-<area href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html" title="The offset&#39;s tet mesh, on the shared 3D optimizer." alt="wmtk::components::topological_offset::TopoOffsetTetMesh" shape="rect" coords="1176,112,1558,136"/>
+<area href="classwmtk_1_1_tet_mesh.html" alt="wmtk::TetMesh" shape="rect" coords="588,0,970,24"/>
+<area href="classwmtk_1_1_rational_positions.html" title="The rounded/exact bookkeeping shared by every mesh that keeps both coordinates." alt="wmtk::RationalPositions" shape="rect" coords="980,0,1362,24"/>
+<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html" alt="wmtk::components::prismatic_mesh::quality::StockFixedBackground" shape="rect" coords="196,112,578,136"/>
+<area href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html" alt="wmtk::components::simwild::SimWildMesh" shape="rect" coords="588,112,970,136"/>
+<area href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html" alt="wmtk::components::tetwild::TetWildMesh" shape="rect" coords="980,112,1362,136"/>
+<area href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html" title="The offset&#39;s tet mesh, on the shared 3D optimizer." alt="wmtk::components::topological_offset::TopoOffsetTetMesh" shape="rect" coords="1372,112,1754,136"/>
 <area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html" alt="wmtk::components::prismatic_mesh::quality::Bulk" shape="rect" coords="0,168,382,192"/>
-<area href="classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html" alt="wmtk::components::manifold_extraction::ManExtractTetMesh" shape="rect" coords="1176,168,1558,192"/>
+<area href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html" alt="wmtk::components::prismatic_mesh::quality::TaggedTetPatch" shape="rect" coords="392,168,774,192"/>
+<area href="classwmtk_1_1components_1_1manifold__extraction_1_1_man_extract_tet_mesh.html" alt="wmtk::components::manifold_extraction::ManExtractTetMesh" shape="rect" coords="1372,168,1754,192"/>
   </map>
 </div></div>
 <table class="memberdecls">
@@ -2334,7 +2335,7 @@ Additional Inherited Members</h2></td></tr>
 </div><div class="memdoc">
 <p>Non-const: an override may cache what it measured before the collapse so its <code>after</code> counterpart can tell a regression from a defect that was already there. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#a62dd035ed0cb30fd08be3479043ea8e5">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a90b1522f1d7a2516ddd1eeb90d92ecf8">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a7a3dc8cc94ed08900821a2fcf2950d48">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#a62dd035ed0cb30fd08be3479043ea8e5">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a90b1522f1d7a2516ddd1eeb90d92ecf8">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -2563,7 +2564,7 @@ Additional Inherited Members</h2></td></tr>
 
 <p>The envelope a collapsing edge must lie in when both its ends are on the surface and it is on no tracked face (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96" title="User specified preparations and desideratas for an edge collapse before changing the connectivity.">TetOptimizerMesh::collapse_edge_before()</a>); null skips the test. The default is the union, m_envelope, as 2D answers an untracked segment. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a70d46a5502c6801d1ed7a25d3459cde0">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#ad6e32193d808a7d8964a664d558baa0a">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a70d46a5502c6801d1ed7a25d3459cde0">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -4342,7 +4343,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p><a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> a surface vertex is pulled toward while smoothing. A real envelope, never a composite (see <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a2d59177fa56b8142e21ca9d9ee8cb8bb" title="Envelope the smoother checks tracked face face (attributes attr) at the moved vertex vid against; nul...">smoothing_containment_envelope()</a>). </p>
 <p>By default a vertex on a tagged curve is pulled toward its tube, the feature tube first (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#afcf86ff9e09cb6d2e2d9c01af9c4f8ab" title="The tube a vertex on a tagged curve is pulled toward while smoothing: the feature tube for a vertex w...">tagged_edge_pull_envelope()</a>). Else, with per-input envelopes, toward the inputs of the vertex's own faces, one real envelope at a time: the member of their union of input sets the vertex is farthest from, since the containment holds every face to its own set, so a vertex where a solid's boundary meets a sheet is pulled to whichever it strays from most. Else, and for a vertex on no tracked face, the union, m_envelope. tetwild's and simwild's, the same code in both, moved here; topological_offset asks it for a held vertex. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a823346cec868dc9046db538614e9bd02">wmtk::components::topological_offset::TopoOffsetTetMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#ae5144fabe624231d8f98ac45e46fcd19">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a823346cec868dc9046db538614e9bd02">wmtk::components::topological_offset::TopoOffsetTetMesh</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a2e7914238fb682644c9a14348aed8397">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, and <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#ae5144fabe624231d8f98ac45e46fcd19">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>.</p>
 
 </div>
 </div>
@@ -4441,7 +4442,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 </div><div class="memdoc">
 <p>Per-vertex positional constraint, on top of the envelopes &ndash; the 3D counterpart of <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html" title="What triwild and simwild&#39;s 2D mesh share.">TriOptimizerMesh</a>'s hook of the same name. The default is the feature-point ball, which answers true when the anchors are off; an application overriding this while anchoring feature points must AND its own answer with <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aae7258bf6338f518b2beb08e9eb81302">feature_point_ball_contains()</a>. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aec68203f15794cd0520f4ff807549b74">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aec68203f15794cd0520f4ff807549b74">wmtk::components::topological_offset::TopoOffsetTetMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a188d57c21cb2a5c5db7df88a205e6efd">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
 
 </div>
 </div>
@@ -4574,7 +4575,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>Restore application cell data on the children made by a split. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a5f23bc1b21f7194e124e45ac48c35868">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a407fe8b92fcaaf4a18da43a9c3aea1c9">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a6021619646b504b42d72656282cd26e9">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a5f23bc1b21f7194e124e45ac48c35868">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a407fe8b92fcaaf4a18da43a9c3aea1c9">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -4614,7 +4615,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>Application metadata not represented by the shared vertex attributes. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html#a3f72205b6f32e24e6fe2a052056b8604">wmtk::components::prismatic_mesh::quality::Bulk</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#a5773a2bcf9bac40aa38bff39c58d7752">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ab15510c222ac6bdf3a3dc503aabd8151">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html#a3f72205b6f32e24e6fe2a052056b8604">wmtk::components::prismatic_mesh::quality::Bulk</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a52b0718885b891e12ac262651f1dc5ac">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_stock_fixed_background.html#a5773a2bcf9bac40aa38bff39c58d7752">wmtk::components::prismatic_mesh::quality::StockFixedBackground</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ab15510c222ac6bdf3a3dc503aabd8151">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -4691,7 +4692,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>Cache application cell data before a split. TetWild needs none; SimWild caches tags. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a1aa939e2f0148437719cf29e81b01f8e">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#adb7f5ca90fe375c8b6cad5deef8460fe">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a9adf22b1e0f15ff703f1b39e0ae61709">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a1aa939e2f0148437719cf29e81b01f8e">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#adb7f5ca90fe375c8b6cad5deef8460fe">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -4964,7 +4965,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>Asked about tracked faces only: no operation holds an untracked one to an envelope, as in 2D. One with an empty input set throws (<a class="el" href="classwmtk_1_1_input_envelopes.html" title="One envelope per input, and the containment and the pull of an INPUT SET (bit i = input i; see Surfac...">InputEnvelopes</a>): it is an insertion or propagation defect. Until 2026-11 simwild held such a face to m_envelope instead; no simwild configuration of the integration and challenging sets has one.</p>
 <p>Keyed on the vertex ids rather than the fid because every caller is a topological operation asking about the triangles it is ABOUT to create or has just created, where only the vids are known for certain. The attributes come from the caller for the same reason: a new triangle's own slot is written only after the check &ndash; a collapse checks its faces before it writes their attributes back, a split before it writes its halves &ndash; and until then may hold a recycled face's. Every operation knows the face it is deriving the new one from, and passes what it will write. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a76efae98632335b8c970869964f26235">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a01422925b4cedb42a1da8c1cee03a2d9">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a76efae98632335b8c970869964f26235">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>
@@ -5053,7 +5054,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>Propagate application data to the cells made by a successful topological swap. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a0dba8059ec0bf3b3c0ac4fb18aa79262">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae6356112261645497a046a09f3f5d151">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#a0dba8059ec0bf3b3c0ac4fb18aa79262">wmtk::components::simwild::SimWildMesh</a>, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae6356112261645497a046a09f3f5d151">wmtk::components::topological_offset::TopoOffsetTetMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#aed930a5976cdf8b0ec0fa77ad0ff660e">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>.</p>
 
 </div>
 </div>
@@ -5083,7 +5084,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 <p>Application data attached to the old cells. TetWild has none; SimWild caches tags. </p>
 
-<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html#a9185b68208d1ecf9905355b62b789cd7">wmtk::components::prismatic_mesh::quality::Bulk</a>, <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#af555c30daf8b4abd4c06b15e96830241">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aac6753a2f5c74382b0181132c6049004">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
+<p>Reimplemented in <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_bulk.html#a9185b68208d1ecf9905355b62b789cd7">wmtk::components::prismatic_mesh::quality::Bulk</a>, <a class="el" href="classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_tagged_tet_patch.html#a80cd86bc1571957dfb34518cd8d6f1f8">wmtk::components::prismatic_mesh::quality::TaggedTetPatch</a>, <a class="el" href="classwmtk_1_1components_1_1simwild_1_1_sim_wild_mesh.html#af555c30daf8b4abd4c06b15e96830241">wmtk::components::simwild::SimWildMesh</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aac6753a2f5c74382b0181132c6049004">wmtk::components::topological_offset::TopoOffsetTetMesh</a>.</p>
 
 </div>
 </div>

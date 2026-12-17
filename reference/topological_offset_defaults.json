@@ -18,6 +18,7 @@
   "save_offset_correspondence": false,
   "sphere_trace_target_rel_tol": 0.01,
   "construction_mode": "max_marchable_fallback",
+  "construction_curve_target_distance": 0.0,
   "EXPERIMENTAL_repulsion_smoothing_passes": 0,
   "EXPERIMENTAL_repulsion_rounds": 0,
   "EXPERIMENTAL_band_volume_rule": "exact_swept",

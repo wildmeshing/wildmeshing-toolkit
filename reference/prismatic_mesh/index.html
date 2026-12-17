@@ -2670,6 +2670,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#throw_open_boundary_elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        throw_open_boundary_elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#rod_mode" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2905,6 +2916,17 @@
     <span class="md-ellipsis">
       
         rod_radius
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shell_target_thickness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        shell_target_thickness
       
     </span>
   </a>
@@ -4036,6 +4058,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#throw_open_boundary_elements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        throw_open_boundary_elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#rod_mode" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4271,6 +4304,17 @@
     <span class="md-ellipsis">
       
         rod_radius
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shell_target_thickness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        shell_target_thickness
       
     </span>
   </a>
@@ -4556,7 +4600,7 @@
 <h2 id="key-options">Key options<a class="headerlink" href="#key-options" title="Permanent link">&para;</a></h2>
 <h3 id="thicknessratio"><code>thicknessratio</code><a class="headerlink" href="#thicknessratio" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>0.1</code></p>
-<p>Positive target thickness relative to the mean length of unique input surface edges.</p>
+<p>Positive target thickness relative to the mean length of unique input surface edges. Used when shell_target_thickness is zero.</p>
 <h3 id="iterations"><code>iterations</code><a class="headerlink" href="#iterations" title="Permanent link">&para;</a></h3>
 <p><strong>int</strong> · default <code>5</code></p>
 <p>Number of construction collapse/target-smoothing iterations. Zero computes targets without this construction optimization stage; quality_improvement has independent cycle and smoothing settings.</p>
@@ -4567,6 +4611,9 @@
 <p><strong>bool</strong> · default <code>false</code></p>
 <p>Keep exterior background tetrahedra during optimization/output. Background must remain strictly positive. Without background_remeshing only offset vertices move. Targets are computed from the band alone.</p>
 <h2 id="other-options">Other options<a class="headerlink" href="#other-options" title="Permanent link">&para;</a></h2>
+<h3 id="throw_open_boundary_elements"><code>throw_open_boundary_elements</code><a class="headerlink" href="#throw_open_boundary_elements" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>true</code></p>
+<p>Before shell construction, reclassify the open-boundary band elements selected by Section 4.2.6 as background. True retains the existing construction behavior; false keeps those elements in the shell band for ablation. This does not delete tetrahedra from the full mesh and is independent of quality_improvement_options.preserve_open_boundary.</p>
 <h3 id="rod_mode"><code>rod_mode</code><a class="headerlink" href="#rod_mode" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>false</code></p>
 <p>Build rods from original-correspondence offset regions collapsed to vertex rings. Equalize degrees along each path and map matching transported material slots. Construct adjacent-ring prism layers atomically, swap exterior interfaces when needed, and connect retained background through pyramids. Preserve input volume, shell reconstruction and protected attachment stars; invalid layers retain tets. Requires explicit input labels and correspondence.</p>
@@ -4633,6 +4680,9 @@
 <h3 id="rod_radius"><code>rod_radius</code><a class="headerlink" href="#rod_radius" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>0.0</code></p>
 <p>Rod mode only. Absolute target section radius; positive, or zero to use thicknessratio times the mean centerline edge length. Infeasible circular targets retain valid geometry and are reported.</p>
+<h3 id="shell_target_thickness"><code>shell_target_thickness</code><a class="headerlink" href="#shell_target_thickness" title="Permanent link">&para;</a></h3>
+<p><strong>float</strong> · default <code>0.0</code> · min <code>0.0</code></p>
+<p>Absolute target normal distance from input to offset for each side of the shell. Positive values keep this target fixed through construction and shell/rod reconstruction instead of recomputing it from changing edge lengths. Zero uses thicknessratio times the current mean input surface edge length. Independent of rod_radius.</p>
 <h3 id="ignore_background_mesh"><code>ignore_background_mesh</code><a class="headerlink" href="#ignore_background_mesh" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>false</code></p>
 <p>Explicitly discard background tetrahedra before rod preprocessing and joint optimization. Keep input volume and offset band, remove background constraints and background-pyramid reconstruction, and do not reattach the discarded mesh. Overrides keep_background_mesh. Intended for a band-only result or a background-constraint comparison.</p>
@@ -4686,10 +4736,10 @@
 <p>Maximum attempted background swaps/moves per tet iteration; positive.</p>
 <h3 id="quality_improvement"><code>quality_improvement</code><a class="headerlink" href="#quality_improvement" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>false</code></p>
-<p>Enable post-build region remeshing and native AMIPS-plus-thickness smoothing. Requires prism_dominant and a positive target thickness for the shell stage. With rod_mode, reserve rod tets/frames during shell optimization, then run dedicated rod geometry and construction while completed shell cells remain fixed. Replaces the separate Jacobian/background quality stages and transition/thickness smoothing. False disables this postprocess; there is no legacy relocation fallback. Nonzero min_tet_volume or relative_tet_volume_floor are rejected: this stage enforces strict positivity of actual cells.</p>
+<p>Enable post-build shell region remeshing and native AMIPS-plus-thickness smoothing. Requires prism_dominant and a positive target thickness for the shell stage. With rod_mode, reserve rod tets/frames during shell optimization, then run dedicated rod geometry and construction while completed shell cells remain fixed. Replaces the separate Jacobian/background quality stages and transition/thickness smoothing. Final rod joint/background cleanup and quality_improvement_options.rod_tet_remeshing also run with rod_mode and kept background when this flag is false. Nonzero min_tet_volume or relative_tet_volume_floor are rejected: shell quality improvement enforces strict positivity of actual cells.</p>
 <h3 id="quality_improvement_options"><code>quality_improvement_options</code><a class="headerlink" href="#quality_improvement_options" title="Permanent link">&para;</a></h3>
 <p><strong>object</strong> · default <code>{}</code></p>
-<p>Options for quality_improvement. Final output selects the valid stage with the lowest combined AMIPS, point-height and neighbor-height energy. Convergence requires both the quality and enabled thickness criteria; finite budgets do not guarantee these targets. Non-box exterior domains retain fixed source triangulation, including offset boundaries if background was removed.</p>
+<p>Options for shell quality_improvement and final rod cleanup. Shell output selects the valid stage with the lowest combined AMIPS, point-height and neighbor-height energy. Convergence requires both the quality and enabled thickness criteria; finite budgets do not guarantee these targets. Non-box exterior domains retain fixed source triangulation, including offset boundaries if background was removed. rod_tet_remeshing controls an independent post-build rod/BG stage.</p>
 <ul>
 <li><code>cycles</code>: <strong>int</strong> · default <code>4</code>. Maximum outer cycles, in [0,100]. Each has mixed smoothing, native/surface operations, bulk tet remeshing and mixed smoothing. Subsequent cycles halve sizing in one-ring neighborhoods of mixed cells above quality_target.</li>
 <li><code>mixed_smoothing_sweeps</code>: <strong>int</strong> · default <code>120</code>. Maximum gradient smoothing sweeps per mixed stage, in [0,10000]. Active vertices come from actual mixed cells above quality_target and enabled point/neighbor height errors above thickness_tolerance. Stop when no move is accepted or both criteria are met.</li>
@@ -4707,6 +4757,8 @@
 <li><code>thickness_feature_angle</code>: <strong>float</strong> · default <code>30.0</code>. Reference-normal angle in degrees, in (0,90], above which neighboring interface vertices are not coupled by thickness smoothing. Does not add a geometry envelope or change input feature constraints.</li>
 <li><code>thickness_weight</code>: <strong>float</strong> · default <code>100.0</code>. Nonnegative weight on squared relative projection-height error along the original reference direction. thickness_smoothing_weight controls the neighbor term separately. The projection band is max(25%, current error). Zero disables point-height activation and energy.</li>
 <li><code>topology_enabled</code>: <strong>bool</strong> · default <code>true</code>. Enable native/surface and bulk tetrahedral topology operations; false runs the mixed smoothing stages alone.</li>
+<li><code>preserve_open_boundary</code>: <strong>bool</strong> · default <code>false</code>. Constrain referenced open sheet rims to immutable input curves and their two target-thickness translations during shell quality improvement and final native joint smoothing. True enables safe initial fitting and curve projections; infeasible projections retain reported residuals. False disables only these curve constraints and leaves quality improvement, thickness energies, and joint smoothing enabled.</li>
+<li><code>rod_tet_remeshing</code>: <strong>object</strong> · default <code>{}</code>. Final local rod tet plus background quality repair after native reconstruction and background relocation. Requires rod_mode and kept background; also runs when shell quality_improvement is false. By default all rod tet regions and adjacent BG are remeshed using AMIPS plus an embedded-centerline radius field; old-surface projection, envelope and reverse coverage are disabled. Completed shell cells, prisms/pyramids, input centerline edges and the patch cut boundary stay fixed. Rod/BG tet interfaces may split, collapse, swap and move while retaining region topology. Pure projected-gradient relocation precedes the optional collapse/swap warm-up and AMIPS smoothing. Every checkpoint must preserve material topology; the legacy preserve_offset_surface policy additionally checks bidirectional old-surface coverage. Invalid later proposals retain the best earlier result. Remaining bad tets seed bounded single-generation refinement batches; each batch restores the best complete checkpoint and rebuilds fixed-edge sizing floors and grading on the current topology. Stop when the selected patch meets bad_quality_threshold or budgets expire. Reports quality_target_reached and remaining_bad_rod_tets separately from successful checkpoint adoption; finite budgets do not guarantee quality or sizing convergence. topology_enabled=false disables this stage.</li>
 </ul>
 <h2 id="run-control">Run control<a class="headerlink" href="#run-control" title="Permanent link">&para;</a></h2>
 <h3 id="input_dir"><code>input_dir</code><a class="headerlink" href="#input_dir" title="Permanent link">&para;</a></h3>
