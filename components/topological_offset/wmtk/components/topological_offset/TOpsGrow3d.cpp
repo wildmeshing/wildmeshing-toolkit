@@ -1895,6 +1895,56 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto near_bin = [](const double r) {
         return size_t(r < 1e-3 ? 0 : r < 1e-2 ? 1 : r < 0.1 ? 2 : r < 0.5 ? 3 : r < 1 ? 4 : 5);
     };
+    // Step 6, the root rule (STEP6_PLAN.md; 2D's the same). A vertex is inside if f_k < delta_k -
+    // tol_k, on the level set if |f_k - delta_k| <= tol_k, past if f_k > delta_k + tol_k.
+    // WMTK_GROW_ROOT_LOG=1 (S0, log only), per round: (a) front vertices past the level set R1
+    // skipped; at the takes, read before the metric cuts: (b) edges (s, x), s and x inside, not
+    // in O, in D(s), with an interior root from s, and of them those the claim takes whole; (c)
+    // the third edges of the joining cells (edges not at s), not in O, both ends inside, with an
+    // interior root from either end; (d) edges (s, x), s inside, x on the level set, with a root
+    // from s before x, by its distance to x (what PROVISIONAL (Q1) leaves unsplit); (e) at takes by
+    // s on the level set, the claimed edges (s, x) to an inside x with an interior root from x, by
+    // its distance to s (what PROVISIONAL (Q2) leaves). Takes the R1 memo answers are not run, so
+    // not read.
+    const bool root_log = [] {
+        const char* e = std::getenv("WMTK_GROW_ROOT_LOG");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // WMTK_GROW_ROOT_EDGES=1 (S2): the metric cut traces the edges (s, x) to an inside x too, not
+    // only to an x past the level set; an x on the level set is not traced, the edge joins
+    // unsplit (PROVISIONAL (Q1), the 12-10 rule and label growth's). The claim test's probes run
+    // the same loop, so they ask what the take does (PROVISIONAL (Q10)). MEASURED 12-17 (checkpoint
+    // 4 settings, max_rounds 10, 8 cases): outputs change only where S0's (b) > 0
+    // (r10_sphere_convex_d_in, two_segments; point and one_edge identical), and (b)'s edges the
+    // claim took whole go 3 -> 0 and 2 -> 0. Rounds and worst AMIPS unchanged; metric cuts +3 and
+    // +2, all at >= 0.5 l_k from the nearer end; R3 time +0.7% and +1.0%.
+    const bool root_edges = [] {
+        const char* e = std::getenv("WMTK_GROW_ROOT_EDGES");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    struct RootLog
+    {
+        std::set<size_t> past;
+        size_t b_root = 0, b_whole = 0, c_root = 0, d_stop = 0, e_root = 0;
+        std::array<size_t, 6> d_bin{}, e_bin{};
+    } rlog;
+    const auto f_band = [&](const int k, const size_t v) {
+        return nb == 1 ? dist(v) : dist_k(k, P(v));
+    };
+    // The trace from a toward b finds an interior root (0 < fraction < 1, exact).
+    const auto root_from = [&](const int k, const size_t a, const size_t b, Rational& fraction) {
+        Vector3d p;
+        size_t steps = 0;
+        return sphere_trace_on_edge(
+                   [&](const Vector3d& q) { return dist_k(k, q); },
+                   deltas[size_t(k)],
+                   P(a),
+                   P(b),
+                   p,
+                   steps,
+                   fraction) &&
+               fraction > Rational(0) && fraction < Rational(1);
+    };
     // EXPERIMENTAL 12-14 (Uday 12-14, "we can try"), env WMTK_GROW_GAP_CUT=1: restoring (C) by
     // the gap cut in place of the derived pass (the take, below, says what it does and why).
     const bool gap_cut = [] {
@@ -2334,11 +2384,33 @@ void TopoOffsetTetMesh::t_ops_grow()
         // Contract, the metric cut. As 2D's: each edge of D(s) from s, not in O, whose far end is
         // past the level set, split where f_k crosses delta_k; after each cut, (C) checked (the
         // cut keeps it, PROVEN; a breaking simplex with size >= l_k throws).
+        const bool rl_on = root_log && mode != TAKE_PROBE_NB && mode != TAKE_PROBE_CUT;
+        std::vector<std::pair<size_t, double>> rl_b, rl_e; // WMTK_GROW_ROOT_LOG (b), (e)
+        const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
         if (within(s)) {
+            if (rl_on) {
+                const bool s_in = f_band(k, s) < dk - tk; // else on the level set
+                for (const size_t x : link(s)) {
+                    if (inO_e(s, x) || !ds_e(s, x)) continue;
+                    const double fx = f_band(k, x), len = (P(x) - P(s)).norm();
+                    Rational fr;
+                    if (s_in && fx < dk - tk && root_from(k, s, x, fr)) rl_b.push_back({x, 0.});
+                    if (s_in && std::abs(fx - dk) <= tk && root_from(k, s, x, fr)) {
+                        ++rlog.d_stop;
+                        ++rlog.d_bin[near_bin((1. - fr.to_double()) * len / l)];
+                    }
+                    if (!s_in && fx < dk - tk && root_from(k, x, s, fr))
+                        rl_e.push_back({x, (1. - fr.to_double()) * len / l});
+                }
+            }
+            // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
+            // the fraction test below cuts no edge, and its cells join by the vertex test.
             for (const size_t x : link(s)) {
                 // SCRATCH 12-16 night, exact: within(x), a distance, read first (the three are
                 // reads; their order changes no answer).
-                if (within(x) || inO_e(s, x) || !ds_e(s, x)) continue;
+                if ((root_edges ? std::abs(f_band(k, x) - dk) <= tk : within(x)) || inO_e(s, x) ||
+                    !ds_e(s, x))
+                    continue;
                 Vector3d p;
                 size_t steps = 0;
                 Rational fraction;
@@ -2474,10 +2546,38 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::sort(tets.begin(), tets.end());
             cand.insert(cand.end(), faces.begin(), faces.end());
             cand.insert(cand.end(), tets.begin(), tets.end());
+            if (rl_on) { // WMTK_GROW_ROOT_LOG (c); third edges in O skipped (PROVISIONAL (Q3))
+                std::set<std::array<size_t, 2>> third;
+                for (const auto& sigma : cand) {
+                    for (size_t a = 0; a < sigma.size() && sigma.size() > 2; ++a) {
+                        for (size_t b = a + 1; b < sigma.size(); ++b) {
+                            if (sigma[a] == s || sigma[b] == s) continue;
+                            third.insert(
+                                {{std::min(sigma[a], sigma[b]), std::max(sigma[a], sigma[b])}});
+                        }
+                    }
+                }
+                for (const auto& e : third) {
+                    if (inO_e(e[0], e[1]) || !(f_band(k, e[0]) < dk - tk) ||
+                        !(f_band(k, e[1]) < dk - tk))
+                        continue;
+                    Rational fr;
+                    if (root_from(k, e[0], e[1], fr) || root_from(k, e[1], e[0], fr)) ++rlog.c_root;
+                }
+            }
             for (const auto& sigma : cand) claim(sigma);
         }
         for (const auto& t : C) {
             if (!in_D(t)) ++st.outside_D;
+        }
+        for (const auto& [x, r] : rl_b) { // WMTK_GROW_ROOT_LOG (b), (e): after the claim
+            ++rlog.b_root;
+            if (C.count({std::min(s, x), std::max(s, x)})) ++rlog.b_whole;
+        }
+        for (const auto& [x, r] : rl_e) {
+            if (!C.count({std::min(s, x), std::max(s, x)})) continue;
+            ++rlog.e_root;
+            ++rlog.e_bin[near_bin(r)];
         }
         if (C.empty()) {
             ++st.n_nothing;
@@ -5597,7 +5697,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                     queue1.erase(queue1.begin());
                     dbg_popped.insert(s);
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
+                    if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
+                        if (root_log) rlog.past.insert(s);
+                        continue;
+                    }
                     const size_t dbg_vc0 = vert_capacity(), dbg_cuts0 = st.cuts;
                     size_t dbg_nt0 = 0;
                     if (dbg_split_logs < 8)
@@ -5890,6 +5993,29 @@ void TopoOffsetTetMesh::t_ops_grow()
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
+        if (root_log) {
+            const auto bins = [](const std::array<size_t, 6>& b) {
+                return fmt::format("{} {} {} {} {} {}", b[0], b[1], b[2], b[3], b[4], b[5]);
+            };
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROOT_LOG): (a) front vertices past the level set R1 "
+                "skipped {}; (b) edges (s, x), s and x inside, with an interior root from s {}, "
+                "claimed whole {}; (c) third edges, both ends inside, with an interior root {}; "
+                "(d) edges from an inside s to x on the level set with a root before x {}, by its "
+                "distance to x / l_k in [0,1e-3,1e-2,.1,.5,1,inf): {}; (e) at s on the level set, "
+                "claimed edges to an inside x with an interior root from x {}, by its distance to "
+                "s / l_k: {}",
+                round,
+                rlog.past.size(),
+                rlog.b_root,
+                rlog.b_whole,
+                rlog.c_root,
+                rlog.d_stop,
+                bins(rlog.d_bin),
+                rlog.e_root,
+                bins(rlog.e_bin));
+            rlog = RootLog{};
+        }
         logger().info(
             "\t[grow] SCRATCH round {}: claiming takes of the drains, take vertex at the level set "
             "(f/delta >= 1 - 2 tol/delta) {}, below it {}; f/delta {:.4f} to {:.4f}",

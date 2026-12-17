@@ -1359,6 +1359,47 @@ void TopoOffsetTriMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "1";
     }();
     size_t gap_tris = 0, gap_at_s = 0, gap_opp_cuts = 0;
+    // Step 6, the root rule (STEP6_PLAN.md), as 3D's (TOpsGrow3d.cpp says what each item is):
+    // WMTK_GROW_ROOT_LOG=1 (S0, log only), (a)-(e) as 3D's (the joining cells: the triangles at s,
+    // one third edge each), and (f) the claimed edges whose exact max f
+    // (ExactBandIntegral2D::max_distance()) exceeds delta + tol, by both ends on the level set or
+    // not (one band only). WMTK_GROW_ROOT_EDGES=1 (S2): the metric cut traces the edges to an
+    // inside x too; an x on the level set joins unsplit (PROVISIONAL (Q1)). MEASURED 12-17 (the
+    // checkpoint 4 settings, 65 cases): only m6 changes, the one case with S0's (b) > 0. m6:
+    // converged after 3 rounds (12 before), worst AMIPS 50.7 (96.8), (b)'s edges claimed whole 4
+    // -> 0, (f) not both on the level set 17 -> 3, shortest edge of O 2.86 l_k (0.33 l_k), wall
+    // 5.0 s (14.4 s).
+    const bool root_log = [] {
+        const char* e = std::getenv("WMTK_GROW_ROOT_LOG");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool root_edges = [] {
+        const char* e = std::getenv("WMTK_GROW_ROOT_EDGES");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    struct RootLog
+    {
+        std::set<size_t> past;
+        size_t b_root = 0, b_whole = 0, c_root = 0, d_stop = 0, e_root = 0, f_ls = 0, f_other = 0;
+        std::array<size_t, 6> d_bin{}, e_bin{};
+    } rlog;
+    const auto near_bin = [](const double r) {
+        return size_t(r < 1e-3 ? 0 : r < 1e-2 ? 1 : r < 0.1 ? 2 : r < 0.5 ? 3 : r < 1 ? 4 : 5);
+    };
+    // The trace from a toward b finds an interior root (0 < fraction < 1, exact).
+    const auto root_from = [&](const int k, const size_t a, const size_t b, Rational& fraction) {
+        Vector2d p;
+        size_t steps = 0;
+        return sphere_trace_on_edge(
+                   [&](const Vector2d& q) { return dist_k(k, q); },
+                   deltas[size_t(k)],
+                   P(a),
+                   P(b),
+                   p,
+                   steps,
+                   fraction) &&
+               fraction > Rational(0) && fraction < Rational(1);
+    };
     // Kept for the vertex-distance test experiment (12-16): the distance from a point to a
     // vertex, an edge or a triangle (the removed F-distance test's). Unused for now.
     const auto fd_seg = [](const Vector2d& q, const Vector2d& a, const Vector2d& b) {
@@ -1861,9 +1902,31 @@ void TopoOffsetTriMesh::t_ops_grow()
         // D(s), small gives small, forbidden gives forbidden), so where (C) held at s up to l_k
         // before the cuts, a simplex breaking it with diameter >= l_k after a cut throws.
         size_t cuts_here = 0; // log only (WMTK_GROW_TAKE_FRAMES)
+        std::vector<std::pair<size_t, double>> rl_b, rl_e; // WMTK_GROW_ROOT_LOG (b), (e)
+        const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
+        const auto fk = [&](const size_t v) { return dist_k(k, P(v)); };
         if (within(s)) {
+            if (root_log) {
+                const bool s_in = fk(s) < dk - tk; // else on the level set
+                for (const size_t x : link(s)) {
+                    if (inO_e(s, x) || !ds_e(s, x)) continue;
+                    const double fx = fk(x), len = (P(x) - P(s)).norm();
+                    Rational fr;
+                    if (s_in && fx < dk - tk && root_from(k, s, x, fr)) rl_b.push_back({x, 0.});
+                    if (s_in && std::abs(fx - dk) <= tk && root_from(k, s, x, fr)) {
+                        ++rlog.d_stop;
+                        ++rlog.d_bin[near_bin((1. - fr.to_double()) * len / l)];
+                    }
+                    if (!s_in && fx < dk - tk && root_from(k, x, s, fr))
+                        rl_e.push_back({x, (1. - fr.to_double()) * len / l});
+                }
+            }
+            // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
+            // the fraction test below cuts no edge, and its triangles join by the vertex test.
             for (const size_t x : link(s)) {
-                if (inO_e(s, x) || !ds_e(s, x) || within(x)) continue;
+                if (inO_e(s, x) || !ds_e(s, x) ||
+                    (root_edges ? std::abs(fk(x) - dk) <= tk : within(x)))
+                    continue;
                 Vector2d p;
                 size_t steps = 0;
                 Rational fraction;
@@ -1984,6 +2047,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             std::sort(tris.begin(), tris.end());
             cand.insert(cand.end(), tris.begin(), tris.end());
+            if (root_log) { // WMTK_GROW_ROOT_LOG (c); third edges in O skipped (PROVISIONAL (Q3))
+                for (const auto& t : tris) {
+                    std::vector<size_t> e;
+                    for (const size_t v : t)
+                        if (v != s) e.push_back(v);
+                    if (inO_e(e[0], e[1]) || !(fk(e[0]) < dk - tk) || !(fk(e[1]) < dk - tk))
+                        continue;
+                    Rational fr;
+                    if (root_from(k, e[0], e[1], fr) || root_from(k, e[1], e[0], fr)) ++rlog.c_root;
+                }
+            }
             for (const auto& sigma : cand) claim(sigma);
         }
         for (const auto& t : C) {
@@ -1991,6 +2065,24 @@ void TopoOffsetTriMesh::t_ops_grow()
                              : t.size() == 2 ? ds_e(t[0], t[1])
                                              : Ds.f(fid_of(t[0], t[1], t[2]));
             if (!inD) ++st.outside_D;
+        }
+        for (const auto& [x, r] : rl_b) { // WMTK_GROW_ROOT_LOG (b), (e): after the claim
+            ++rlog.b_root;
+            if (C.count({std::min(s, x), std::max(s, x)})) ++rlog.b_whole;
+        }
+        for (const auto& [x, r] : rl_e) {
+            if (!C.count({std::min(s, x), std::max(s, x)})) continue;
+            ++rlog.e_root;
+            ++rlog.e_bin[near_bin(r)];
+        }
+        if (root_log && nb == 1) { // WMTK_GROW_ROOT_LOG (f)
+            for (const auto& t : C) {
+                if (t.size() != 2 || bx->max_distance({{P(t[0]), P(t[1])}}) <= dk + tk) continue;
+                if (std::abs(fk(t[0]) - dk) <= tk && std::abs(fk(t[1]) - dk) <= tk)
+                    ++rlog.f_ls;
+                else
+                    ++rlog.f_other;
+            }
         }
         if (C.empty()) {
             ++st.n_nothing;
@@ -3390,7 +3482,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
+                    if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
+                        if (root_log) rlog.past.insert(s);
+                        continue;
+                    }
                     bool took;
                     if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
@@ -3630,6 +3725,32 @@ void TopoOffsetTriMesh::t_ops_grow()
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
+        if (root_log) {
+            const auto bins = [](const std::array<size_t, 6>& b) {
+                return fmt::format("{} {} {} {} {} {}", b[0], b[1], b[2], b[3], b[4], b[5]);
+            };
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_ROOT_LOG): (a) front vertices past the level set R1 "
+                "skipped {}; (b) edges (s, x), s and x inside, with an interior root from s {}, "
+                "claimed whole {}; (c) third edges, both ends inside, with an interior root {}; "
+                "(d) edges from an inside s to x on the level set with a root before x {}, by its "
+                "distance to x / l_k in [0,1e-3,1e-2,.1,.5,1,inf): {}; (e) at s on the level set, "
+                "claimed edges to an inside x with an interior root from x {}, by its distance to "
+                "s / l_k: {}; (f) claimed edges with max f above delta + tol, both ends on the "
+                "level set {}, not {}",
+                round,
+                rlog.past.size(),
+                rlog.b_root,
+                rlog.b_whole,
+                rlog.c_root,
+                rlog.d_stop,
+                bins(rlog.d_bin),
+                rlog.e_root,
+                bins(rlog.e_bin),
+                rlog.f_ls,
+                rlog.f_other);
+            rlog = RootLog{};
+        }
         if (remesh) {
             logger().info(
                 "\t[grow] round {} ({}): takes from queue1 {}, of them after a "
