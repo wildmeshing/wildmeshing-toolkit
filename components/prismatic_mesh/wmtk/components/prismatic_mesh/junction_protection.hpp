@@ -19,7 +19,9 @@ struct JunctionProtection
     std::set<size_t> layered_centers;
     std::set<size_t> offset_vertices;
     std::map<size_t, Vector3d> offset_positions;
+    // Frozen reference since the most recent validated refinement/reconstruction.
     std::vector<std::array<size_t, 4>> original_band_cells;
+    size_t reconstruction_updates = 0;
     bool collapse_connectivity_verified = false;
 };
 
@@ -30,6 +32,12 @@ void initialize_junction_protection(PrismaticMeshInput& input);
 bool junction_tet_protected(const PrismaticMeshInput& input, const std::array<size_t, 4>& tet);
 bool junction_collapse_allowed(const PrismaticMeshInput& input, size_t removed);
 void verify_junction_one_rings(PrismaticMeshInput& input);
+// After a reconstruction has validated its positive, conforming native-cell partition,
+// accept a new tet reference only if source connections, protected geometry, material-link
+// topology and domain volume are retained. Does not relax the collapse/unlock checks.
+void update_junction_protection_after_reconstruction(
+    const PrismaticMeshInput& before,
+    PrismaticMeshInput& after);
 void apply_junction_targets(PrismaticMeshInput& input);
 nlohmann::json junction_protection_report(const PrismaticMeshInput& input);
 

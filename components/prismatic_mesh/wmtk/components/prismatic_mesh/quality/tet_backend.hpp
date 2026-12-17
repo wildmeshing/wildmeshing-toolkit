@@ -39,6 +39,10 @@ public:
         split_budget = limit;
         should_stop = std::move(stop);
     }
+    size_t remaining_split_budget() const
+    {
+        return splits < split_budget ? split_budget - splits : 0;
+    }
     StockFixedBackground(
         wmtk::OptimizerParameters& params,
         const std::vector<wmtk::Vector3d>& points,
@@ -151,7 +155,7 @@ public:
         const auto refined = wmtk::utils::apply_sizing_refinement(
             region,
             m_params.stuck_refine_factor,
-            m_params.stuck_refine_min_scalar,
+            m_params.stuck_refine_floor(),
             [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
         gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
         refinements.push_back(
@@ -260,7 +264,8 @@ public:
         std::vector<int64_t>& original,
         std::vector<Tet>& cells,
         std::vector<double>* sizing = nullptr,
-        std::vector<std::array<size_t, 2>>* forced = nullptr) const
+        std::vector<std::array<size_t, 2>>* forced = nullptr,
+        std::vector<uint8_t>* fixed = nullptr) const
     {
         std::vector<size_t> numbering(vert_capacity(), size_t(-1));
         for (const auto& v : get_vertices()) {
@@ -269,6 +274,7 @@ public:
             points.push_back(m_vertex_attribute[id].m_posf);
             original.push_back(metadata[id].original);
             if (sizing) sizing->push_back(m_vertex_attribute[id].m_sizing_scalar);
+            if (fixed) fixed->push_back(metadata[id].pinned);
         }
         for (const auto& t : get_tets()) {
             auto c = oriented_tet_vids(t);

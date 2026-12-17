@@ -2,6 +2,8 @@
 
 #include "History.hpp"
 
+#include <wmtk/utils/Rational.hpp>
+
 #include <Eigen/Core>
 
 #include <array>
@@ -14,6 +16,9 @@
 #include <vector>
 
 namespace wmtk::history {
+
+/// A position in exact rationals: an application's vertex not rounded to doubles yet.
+using ExactPoint = std::array<wmtk::Rational, 3>;
 
 /// The tet operations a volume history records.
 enum class VolumeOp : uint8_t {
@@ -48,7 +53,8 @@ struct VolumeEdit
     std::vector<Eigen::Vector3d> positions;
     /// The low parts of `positions` (VertexMove::lo): a position is positions[v] +
     /// positions_lo[v] in double-double, the exact position of a vertex not rounded yet to 106
-    /// bits. Empty when all zero.
+    /// bits. Empty when all zero. Loading sets them from `exact` (rounded to 106 bits); an edit
+    /// put together in memory may give low parts alone, which then count as exact positions.
     std::vector<Eigen::Vector3d> positions_lo;
     std::vector<uint64_t> surface_before, surface_after;
     /// The vertices the operation moved, and where to; with the low parts of where to in
@@ -77,6 +83,19 @@ struct VolumeEdit
     {
         return v < positions_lo.size() ? positions_lo[v] : Eigen::Vector3d(Eigen::Vector3d::Zero());
     }
+
+    /// Exact positions, by local vertex, where a vertex's position is not a double: an
+    /// application's vertex not rounded yet (tetwild's and simwild's after the insertion), whose
+    /// `positions` entry is then its rounding. Its tets are positive at these positions, and may
+    /// be flat or turned over at the roundings. Version 4 of the file (as rationals, or as low
+    /// parts); version 3 has low parts only, version 2 neither.
+    std::map<uint32_t, ExactPoint> exact;
+    /// Where moved vertices moved to, exactly, where that is not a double.
+    std::map<uint32_t, ExactPoint> moved_exact;
+    bool has_exact() const { return !exact.empty() || !moved_exact.empty(); }
+    /// Every vertex's position, exactly, before and after the operation.
+    std::vector<ExactPoint> exact_positions() const;
+    std::vector<ExactPoint> exact_positions_after() const;
 };
 
 /// What a volume history's edits index into: the surface history recorded alongside, by its
@@ -123,6 +142,13 @@ struct VolumeHistory
     static VolumeHistory from_bytes(const std::vector<uint8_t>& bytes);
 };
 
+/// Rounds h's exact positions (VolumeEdit::exact, moved_exact) to 106 bits -- each its double
+/// plus a double low part, which the file stores in 24 bytes -- wherever that keeps every tet
+/// of every edit holding the vertex turned the way its exact positions turn it (never flat):
+/// the same vertex at the same exact position rounds the same way in every edit, and one that
+/// would flatten or turn over a tet keeps its rational. Returns the positions kept exact.
+size_t round_exact_to_dd(VolumeHistory& h);
+
 /// Whether `bytes` are a volume history's, by their header -- what read_history and
 /// write_history take as well as a surface's or curves' history. Throws, `name` in the message,
 /// for a volume history of a version this build does not read.
@@ -141,6 +167,8 @@ struct VolumeCapture
     /// Their low parts (VertexMove::lo); empty when the mesh gives none.
     std::vector<Eigen::Vector3d> positions_lo;
     std::vector<uint64_t> surface;
+    /// Empty, or per vertex its exact position where that is not its double (else none).
+    std::vector<std::optional<ExactPoint>> exact;
 };
 
 /**

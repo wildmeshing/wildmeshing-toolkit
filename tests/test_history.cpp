@@ -464,9 +464,10 @@ TEST_CASE("curve-history-from-3d-feature-files", "[history][curves]")
     // files' vertices, every one at its position in space. The curves are welded by exact
     // position, as the insertion places them: the end of `a` at (1, 0, 1) and the start of `b`
     // there are one vertex, which the joined curve passes. The feature points are where the
-    // curves end or three or more segments meet, a vertex of an edge file on no segment, and every
-    // point. Until 2026-11 the curves were not welded, and (1, 0, 1) was two input vertices, two
-    // curve ends.
+    // curves end or three or more segments meet, where one input's curve ends against another's,
+    // a vertex of an edge file on no segment, and every point. Until 2026-11 the curves were not
+    // welded, and (1, 0, 1) was two input vertices, two curve ends; until 2026-12 the welded
+    // vertex was no feature point.
     const auto edges = [](const std::vector<Eigen::Vector3d>& v,
                           const std::vector<std::array<int64_t, 2>>& e) {
         MeshData m;
@@ -511,11 +512,11 @@ TEST_CASE("curve-history-from-3d-feature-files", "[history][curves]")
     REQUIRE(h.faces.size() == 5);
     CHECK(h.faces[3] == std::array<uint64_t, 2>{{5, 6}});
     CHECK(h.faces[4] == std::array<uint64_t, 2>{{6, 7}});
-    // Ends 0 and 3, the junction 1, 4 on no segment, b's end 7, the point 8; not 2, where a
-    // ends and b starts, nor b's middle 6.
+    // Ends 0 and 3, the junction 1, 2 where `a` ends and `b` starts (each input's curve ends
+    // there), 4 on no segment, b's end 7, the point 8; not b's middle 6.
     std::vector<uint64_t> points;
     for (const auto& f : h.features) points.push_back(f[0]);
-    CHECK(points == std::vector<uint64_t>{0, 1, 3, 4, 7, 8});
+    CHECK(points == std::vector<uint64_t>{0, 1, 2, 3, 4, 7, 8});
     history::CurveReplay r(h);
     r.apply_all(h);
     CHECK(r.vertices()[2] == Eigen::Vector3d(1, 0, 1));

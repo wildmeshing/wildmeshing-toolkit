@@ -157,6 +157,7 @@ bool try_unlock_tau22(PrismaticMeshInput& input, size_t tet_id, int side, double
     candidate.source_faces = input.source_faces;
     candidate.layered_junction_vertices = input.layered_junction_vertices;
     candidate.layered_correspondence_report = input.layered_correspondence_report;
+    candidate.open_boundary_report = input.open_boundary_report;
     candidate.relative_tet_volume_floor = input.relative_tet_volume_floor;
     candidate.corr_input_vid.push_back(input.source_vertex_ids[u]);
     candidate.corr_input_vertex = input.corr_input_vertex;

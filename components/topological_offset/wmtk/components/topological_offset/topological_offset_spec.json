@@ -45,6 +45,7 @@
       "EXPERIMENTAL_stencil_type",
       "save_offset_correspondence",
       "construction_mode",
+      "construction_curve_target_distance",
       "sphere_trace_target_rel_tol",
       "EXPERIMENTAL_repulsion_smoothing_passes",
       "EXPERIMENTAL_repulsion_rounds",
@@ -128,7 +129,7 @@
   {
     "pointer": "/offsets",
     "type": "list",
-    "doc": "The offsets to make in one run. Each grows its own band from its own selection to its own distance, as if it were alone. Selections may not overlap, and may touch only if both are 'in'. Example: [{\"selection\": \"tag_0\", \"target_distance\": 0.1}]."
+    "doc": "The offsets to make in one run. Each grows its own band from its own selection to its own distance, as if it were alone. Selections may not overlap, and may touch only if both are 'in'. Example: [{\"selection\": \"tag_0\", \"target_distance\": 0.1}]. A single 3D construction-only entry may select a mixed solid/sheet/rod union with optimize_offset=false and EXPERIMENTAL_repulsion_smoothing_passes=EXPERIMENTAL_repulsion_rounds=0."
   },
   {
     "pointer": "/offsets/*",
@@ -148,7 +149,7 @@
     "pointer": "/offsets/*/selection",
     "type": "string",
     "labels": "expression",
-    "doc": "Tag expression of what this offset grows from: 'tag_0' (a solid, or a sheet, curve or points if the name is a face tag, edge tag or point label), 'yellow | red', 'yellow & red' (the faces of yellow that bound red). One kind per offset: triangles, or segments and points."
+    "doc": "Tag expression of what this offset grows from: 'tag_0' (a solid, or a sheet, curve or points if the name is a face tag, edge tag or point label), 'yellow | red', 'yellow & red' (the faces of yellow that bound red). One kind per offset: triangles, or segments and points. A single 3D construction-only entry may mix primitive kinds when optimize_offset=false and both EXPERIMENTAL_repulsion_smoothing_passes and EXPERIMENTAL_repulsion_rounds are zero."
   },
   {
     "pointer": "/offsets/*/direction",
@@ -419,9 +420,17 @@
     "default": "max_marchable_fallback",
     "options": [
       "max_marchable_fallback",
-      "midpoint_fallback"
+      "midpoint_fallback",
+      "per_edge_target"
     ],
-    "doc": "What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance."
+    "doc": "What the march does when target_distance is not below the largest distance every marched edge can reach. max_marchable_fallback (default): trace every marched edge to half that distance. midpoint_fallback: split every marched edge at its midpoint. Either way the optimization carries the front out to target_distance. 'per_edge_target' (3D, construction-only) traces each edge to its requested target, falling back to that edge's midpoint when no root is found; fallback vertices do not guarantee the target distance."
+  },
+  {
+    "pointer": "/construction_curve_target_distance",
+    "type": "float",
+    "default": 0.0,
+    "min": 0.0,
+    "doc": "3D construction-only, one mixed union of solids/sheets and maximal curves/points. Positive: target_distance is the surface offset h and this is the curve radius r; the march queries min(d_surface, (h/r)*d_curve), with a safe max(1,h/r)-Lipschitz sphere-tracing step. Surface boundary edges keep the surface distance; only maximal segments and isolated points use r. Shared attachment vertices stay in the same complex. Input geometry, simplicial embedding and corr_input_vid are retained. Zero keeps the uniform distance and existing behavior. Combine with per_edge_target to avoid a global-minimum fallback, then inspect local midpoint fallbacks. This does not enable mixed-complex optimization."
   },
   {
     "pointer": "/EXPERIMENTAL_repulsion_smoothing_passes",

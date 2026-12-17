@@ -38,13 +38,17 @@ SurfaceHistory from_input(
  * application ran on; the input simplification's collapses on that network; and a relabel onto
  * the rows the simplification left. A user's point on the input is then a segment of the files
  * themselves. The feature points are the welded network's vertices with other than two
- * segments -- curve ends, junctions, input points -- each named by the first vertex of the files
- * that became it.
+ * segments -- curve ends, junctions, input points -- and those where one input's curve ends
+ * against another's (a curve input on exactly one segment there, as the anchors read the tagged
+ * curves, TetOptimizerMesh::anchor_feature_points()), each named by the first vertex of the
+ * files that became it.
  *
  * @param read                the files as read -- the curve files' vertices and segments, then
  *                            the point files' vertices -- and where each went in V_in, E_in
  * @param V_in, E_in          the welded network (two or three columns; z is dropped unless
  *                            `keep_z`)
+ * @param E_in_input          per row of E_in, the curve input it came from
+ *                            (utils::FeatureInputs::edge_input); empty: one input
  * @param collapses           utils::simplify_segments' collapses on V_in, E_in; empty if it did
  *                            not run
  * @param V_out, E_out        the network the simplification left, the one inserted
@@ -57,6 +61,7 @@ CurveHistory curves_from_input(
     const io::ReadProvenance& read,
     const MatrixXd& V_in,
     const MatrixXi& E_in,
+    const std::vector<int>& E_in_input,
     const std::vector<Edit>& collapses,
     const MatrixXd& V_out,
     const MatrixXi& E_out,

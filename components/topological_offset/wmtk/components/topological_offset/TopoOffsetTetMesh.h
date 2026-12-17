@@ -46,6 +46,8 @@ class WindingNumberHierarchy;
 
 namespace wmtk::components::topological_offset {
 
+class SimplicialComplexBVH;
+
 const int64_t TEMP_OFFSET_TET_TAG = -1;
 const CellTag TEMP_OFFSET_TET_TAG_SET{TEMP_OFFSET_TET_TAG};
 
@@ -430,10 +432,11 @@ public:
     /**
      * @brief The input complex as loaded, as an envelope of its primitives (the rows of m_phi_F,
      * or of m_phi_E and m_phi_P): built once, by init_input_complex_bvh(), never rebuilt. Every
-     * 3D distance to the input reads it: the euclidean field (m_offset_potential), the repulsion
-     * pass, the band term's searches (OffsetPotential.hpp), the exact integral's box queries
-     * (m_band_exact), the march and the diagnostics (with input_complex_distance()'s inside test
-     * where a distance must be 0 inside the solid).
+     * optimized 3D distance to the input reads it: the euclidean field (m_offset_potential), the
+     * repulsion pass, the band term's searches (OffsetPotential.hpp), the exact integral's box
+     * queries (m_band_exact), the march and the diagnostics (with input_complex_distance()'s inside
+     * test where a distance must be 0 inside the solid). A construction-only mixed union instead
+     * queries m_mixed_construction_bvh so its wires and points are included beside the triangles.
      *
      * init_input_complex_bvh() has one call site, before construct_offset() runs, so this holds
      * the original geometry however the elements representing the complex are later remeshed.
@@ -449,6 +452,13 @@ public:
      * unused.
      */
     std::shared_ptr<Envelope> m_input_complex_envelope;
+    /// Construction-only unions of triangles, wires and points. The optimizer's envelope
+    /// accepts one primitive kind; the march instead queries this complete captured complex.
+    std::shared_ptr<SimplicialComplexBVH> m_mixed_construction_bvh;
+    std::shared_ptr<SimplicialComplexBVH> m_construction_surface_bvh;
+    std::shared_ptr<SimplicialComplexBVH> m_construction_curve_bvh;
+    double m_construction_curve_scale = 1.;
+    double m_construction_distance_lipschitz = 1.;
     /// input_pad() of m_phi_V, computed once beside m_input_complex_envelope: the rounding
     /// allowance of the band term's box searches on it (OffsetPotential.hpp).
     double m_input_complex_pad = 0.;
@@ -610,7 +620,9 @@ public:
      * before anything moves -- after the simplicial embedding, before the repulsion and the march
      * -- and never rebuilt: what they hold is held where it was then, in the loop and in a TetWild
      * pass alike. The offset surface is held by nothing in the loop; only a TetWild pass holds it,
-     * to m_offset_envelope (build_final_envelopes()).
+     * to m_offset_envelope (build_final_envelopes()). A region face the front lies along (BOTH
+     * HELD AND FRONT, label_offset_boundary()) is held as a region face, by its class, in the loop
+     * and in a TetWild pass, as 2D holds a region edge (surface_envelope_for_edge()).
      *
      * Which faces are held, asked live of the mesh (the operations carry the cell labels it
      * reads), never stored: every tracked face but the offset surface, in the loop as in a TetWild
@@ -2015,6 +2027,11 @@ public:
     /// untrack_covered_boundaries() re-derive the flag from it for the corners whose faces they
     /// untrack, and check_offset_membership() compares the two.
     bool vertex_has_tracked_face(size_t vid) const;
+    /// Whether ANY region face (face_is_region(): tracked, not of the offset surface's class) is
+    /// incident to vid: what m_is_on_region says, exactly. The collapse re-derives the flag from
+    /// it for the survivor and the dead edge's link (collapse_after_vertex()), and
+    /// check_offset_membership() compares the two.
+    bool vertex_has_region_face(size_t vid) const;
     /// Every live offset face through vid, from vid's own tet list alone (see
     /// vertex_has_live_offset_face()): fn(sorted vertex triple, its band cell) for each, until fn
     /// returns true; returns whether one did. A band face on the domain boundary counts.
@@ -2046,7 +2063,7 @@ public:
     /// After a cell's label changed, main's rule for its faces, edges and corners (label_cleanup(),
     /// and EXPERIMENTAL_t_ops_loop after each of its operations), as 2D's
     /// refresh_edge_after_relabel() and refresh_vertex_after_relabel(): the face's label; a region
-    /// face keeps its class (held; under label_growth or the loop), a face on the live front takes
+    /// face keeps its class (held), a face on the live front takes
     /// the offset class, an offset face no longer on it is released; the edge's label; the
     /// vertex's label, front membership (refresh_offset_membership()) and surface flag
     /// (vertex_has_tracked_face()). Faces first: the vertex's reads the faces'.
@@ -2788,13 +2805,35 @@ public:
      * after the fact). The offset surface: nothing in the loop, m_offset_envelope in a TetWild
      * pass. A held face (face_is_held()): the base's rule, the envelopes of its labels. Any other
      * tracked face: nothing.
+     *
+     * A face of the offset surface that is a region face by its class (BOTH HELD AND FRONT) is
+     * held as a region face, by the attributes the caller passes -- those the face carries or,
+     * for one an operation is making, those it will -- as 2D's surface_envelope_for_edge() reads
+     * its segment's. Not by the new face's slot: it can hold a recycled face's attributes
+     * (MEASURED 2026-12-02: read there, a turn-0 swap threw "a tracked simplex has no labels").
+     * Until this change every face of the offset surface was held by nothing in the loop, its
+     * class unread, so a region face the front lies along moved with the front, unchecked
+     * (audit_surface_containment() counts only faces with an envelope). MEASURED (t100033_out
+     * 0.5, two held spheres, one thread): 75 of 145 such sphere faces more than envelope_size
+     * from the sphere as loaded at turn 12; and with the loop's clean-up free at crossing
+     * vertices (label_cleanup(), ELIGIBILITY), a flip made one such face held again, already
+     * outside, and the next split of its edge threw (#1217's "containment was broken before this
+     * split", turn 7).
      */
     std::shared_ptr<Envelope> surface_envelope_for_face(
         const std::array<size_t, 3>& vids,
         const FaceAttributes& attr) const override
     {
+        // A region face by the caller's attributes, before the lookup, as 2D's
+        // surface_envelope_for_edge() reads them: the split's verdict asks about its parent face,
+        // gone by then (TetOptimizerMeshSplit.cpp), and the lookup's fallback, m_envelope, is the
+        // union of every held face, which can call a parent inside that is outside its own labels'
+        // envelope. Every other caller asks about an existing face, which this answers as before.
+        if (attr.m_is_surface_fs && attr.m_surface_class != OFFSET_SURFACE_CLASS) {
+            return TetOptimizerMesh::surface_envelope_for_face(vids, attr);
+        }
         const auto found = try_tuple_from_face(vids);
-        if (!found) return m_envelope; // not reached: every caller asks about an existing face
+        if (!found) return m_envelope; // the split's verdict on a parent face of another class
         const Tuple& f = std::get<0>(*found);
         if (!m_t_ops_grow_hold_tracked && f.switch_tetrahedron(*this) &&
             face_is_offset_surface_live(f)) {

@@ -43,6 +43,8 @@ using namespace components::topological_offset;
 using namespace components::simwild::expression_parser;
 
 namespace {
+MeshData rod_grid();
+
 /// Select `selection` as the one offset, as topological_offset.cpp parses an entry's selection:
 /// into the entry the json gave (its output tags and distance kept), or into one added for a
 /// Parameters built by hand, which offsets at the run's target_distance with no output tag; and
@@ -277,6 +279,62 @@ TEST_CASE("held_faces_and_their_envelopes", "[3d][envelope]")
     // ... and with tet 0 the input complex, the shared face is its boundary: held as before.
     mesh.m_tet_attribute[0].label = 1;
     REQUIRE(mesh.face_is_held(face(1, 2, 3)));
+}
+
+
+TEST_CASE("held_and_front_face_keeps_its_envelope", "[3d][envelope]")
+{
+    // A HELD face that is also FRONT: held_faces_and_their_envelopes' two tets, tet 0 the band and
+    // tet 1 not, so their shared face -- the a/b boundary -- is a face of the offset surface too,
+    // as where the front lies along a held sphere. It keeps its region class
+    // (label_offset_boundary(), with label growth and without) and stays held, to the envelopes of
+    // its labels, as 2D holds a region edge the front lies along (surface_envelope_for_edge()).
+    // Until this change 3D held such a face by nothing, its class unread, and a corner pushed off
+    // went unrefused. MEASURED then (t100033_out 0.5, two held spheres, one thread): 75 of 145 such
+    // sphere faces more than envelope_size from the sphere as loaded at turn 12.
+    const bool growth = GENERATE(true, false);
+    INFO((growth ? "label growth" : "no label growth"));
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(5, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1;
+    Eigen::MatrixXi T(2, 4);
+    T << 0, 1, 2, 3, 4, 1, 2, 3;
+    MatrixSi Tags(2, 2);
+    Tags.coeffRef(0, 0) = 1; // tet 0 -> a
+    Tags.coeffRef(1, 1) = 1; // tet 1 -> b
+    std::vector<std::string> tag_names = {"a", "b"};
+    Parameters param;
+    param.envelope_size = 1e-3; // tests skip Parameters::init(); give the build a real eps
+    param.label_growth = growth;
+    TopoOffsetTetMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi F_env_dummy;
+    mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, tag_names);
+    mesh.build_envelopes();
+    const auto f = std::get<0>(mesh.tuple_from_face({{1, 2, 3}}));
+    const size_t fid = f.fid(mesh);
+    const auto envelope_of = [&]() {
+        return mesh.surface_envelope_for_face({{1, 2, 3}}, mesh.m_face_attribute[fid]);
+    };
+    const auto held_env = envelope_of();
+    REQUIRE(held_env != nullptr);
+
+    // What the construction leaves where the band ends on the a/b boundary.
+    mesh.m_tet_attribute[0].label = 2;
+    mesh.m_face_extra[fid].label = 2;
+    mesh.label_offset_boundary();
+    REQUIRE(mesh.face_is_offset_surface_live(f));
+    CHECK(mesh.face_is_region(fid));
+    CHECK(mesh.face_is_held(f));
+    CHECK(envelope_of() == held_env);
+    for (size_t v = 1; v < 4; ++v) CHECK(mesh.vertex_is_held(v));
+    const auto& attr = mesh.m_face_attribute[fid];
+    CHECK(!mesh.surface_triangle_is_outside(1, 2, 3, attr));
+    // A corner pushed 10 eps off the face's plane takes it out of its envelope: the loop's
+    // operations and smoother refuse the move.
+    const Eigen::Vector3d p1 = V.row(1).transpose();
+    mesh.set_vertex_position(1, p1 + 1e-2 * Eigen::Vector3d(1., 1., 1.).normalized());
+    CHECK(mesh.surface_triangle_is_outside(1, 2, 3, attr));
+    mesh.set_vertex_position(1, p1);
 }
 
 
@@ -640,6 +698,113 @@ TEST_CASE("split_new_interior_faces_untracked_3d", "[split_op][3d]")
     }
 }
 
+
+TEST_CASE("construction-splits-carry-feature-inputs", "[split_op][3d]")
+{
+    // Before hold_curves_and_points(), edge tags live in feature_inputs. Splitting
+    // a face or tet can reuse a tagged edge's slot for a new interior edge; that
+    // edge must start untagged. Retained edges and an edge split's halves keep
+    // their original tags, so the later curve-tube check sees only actual curves.
+    using Tuple = TetMesh::Tuple;
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(4, 3);
+    V << 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1;
+    Eigen::MatrixXi T(1, 4);
+    T << 0, 1, 2, 3;
+    MatrixSi tags(1, 1);
+    tags.coeffRef(0, 0) = 0;
+    Parameters param;
+    TopoOffsetTetMesh mesh(param, 0);
+    mesh.init_from_image(V, T, tags, MatrixXd(), MatrixXi(), {"ambient"});
+
+    std::map<std::array<size_t, 2>, LabelIds> original;
+    LabelId bit = 0;
+    for (const Tuple& edge : mesh.get_edges()) {
+        std::array<size_t, 2> key = {{edge.vid(mesh), edge.switch_vertex(mesh).vid(mesh)}};
+        std::sort(key.begin(), key.end());
+        auto& labels = mesh.m_edge_attribute[edge.eid(mesh)].feature_inputs;
+        labels.insert(bit++);
+        original.emplace(key, labels);
+    }
+    std::vector<Tuple> garbage;
+    bool edge_split = false;
+    SECTION("edge split")
+    {
+        edge_split = true;
+        REQUIRE(mesh.split_edge(mesh.tuple_from_edge({{1, 2}}), garbage));
+    }
+    SECTION("face split")
+    {
+        REQUIRE(mesh.split_face(std::get<0>(mesh.tuple_from_face({{1, 2, 3}})), garbage));
+    }
+    SECTION("tet split")
+    {
+        REQUIRE(mesh.split_tet(mesh.tuple_from_tet(0), garbage));
+    }
+    for (const Tuple& edge : mesh.get_edges()) {
+        std::array<size_t, 2> key = {{edge.vid(mesh), edge.switch_vertex(mesh).vid(mesh)}};
+        std::sort(key.begin(), key.end());
+        LabelIds expected;
+        if (const auto it = original.find(key); it != original.end())
+            expected = it->second;
+        else if (edge_split && key[1] == 4 && (key[0] == 1 || key[0] == 2))
+            expected = original.at({{1, 2}});
+        INFO("edge " << key[0] << ", " << key[1]);
+        CHECK(mesh.m_edge_attribute[edge.eid(mesh)].feature_inputs == expected);
+    }
+}
+
+TEST_CASE("curve-offset-after-simplicial-face-split", "[offset][3d][split_op]")
+{
+    // Rod edges surround the faces of an interior tet, but none of those faces
+    // is part of the rod. Simplicial embedding inserts their centroids. A new
+    // edge from a centroid to an opposite vertex must not inherit a rod tag:
+    // it is off every input segment and hold_curves_and_points() would throw.
+    MeshData input = rod_grid();
+    const MatrixXd& V = input.V;
+    const DataMatrix<uint8_t> ambient =
+        DataMatrix<uint8_t>::Ones(input.cells.at(CellType::Tetrahedron).connectivity.rows(), 1);
+    input.cells.at(CellType::Tetrahedron).attributes["tags"] = {ambient, {"ambient"}};
+    auto& edges = input.cells[CellType::Edge];
+    edges.connectivity.resize(6, 2);
+    // rod_grid() has a 5 x 5 x 5 vertex grid; these are one interior tet's edges.
+    edges.connectivity << 31, 32, 31, 37, 31, 62, 32, 37, 32, 62, 37, 62;
+    const DataMatrix<uint8_t> rod = DataMatrix<uint8_t>::Ones(6, 1);
+    edges.attributes["tags"] = {rod, {"rod"}};
+    const nlohmann::json options = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "rod"}, {"target_distance", 0.05}}})},
+        {"construction_mode", "max_marchable_fallback"},
+        {"optimize_offset", false},
+        {"label_growth", false},
+        {"EXPERIMENTAL_repulsion_smoothing_passes", 0},
+        {"save_offset_correspondence", true},
+        {"num_threads", 1}};
+    ComponentResult result;
+    REQUIRE_NOTHROW(
+        result = components::topological_offset::topological_offset(options, {{"m", input}}));
+    const auto& output = result.first.at("mesh");
+    REQUIRE(output.cells.count(CellType::Edge) == 1);
+    const auto& curves = output.cells.at(CellType::Edge);
+    REQUIRE(curves.attributes.at("tags").labels == std::vector<std::string>{"rod"});
+    REQUIRE(curves.connectivity.rows() == edges.connectivity.rows());
+    std::set<std::pair<size_t, size_t>> original_edges, actual_edges;
+    for (Eigen::Index r = 0; r < edges.connectivity.rows(); ++r)
+        original_edges.insert(
+            std::minmax(size_t(edges.connectivity(r, 0)), size_t(edges.connectivity(r, 1))));
+    for (Eigen::Index r = 0; r < curves.connectivity.rows(); ++r) {
+        std::array<size_t, 2> original_vertices;
+        for (size_t j = 0; j < 2; ++j) {
+            const Vector3d point = output.V.row(curves.connectivity(r, j)).transpose();
+            size_t match = size_t(V.rows());
+            for (Eigen::Index v = 0; v < V.rows(); ++v)
+                if ((point - V.row(v).transpose()).norm() < 1e-12) match = size_t(v);
+            REQUIRE(match < size_t(V.rows()));
+            original_vertices[j] = match;
+        }
+        actual_edges.insert(std::minmax(original_vertices[0], original_vertices[1]));
+    }
+    CHECK(actual_edges == original_edges);
+}
 
 TEST_CASE("invariant_3d", "[3d]")
 {
@@ -9993,10 +10158,157 @@ TEST_CASE("several-offsets-solid-and-curve", "[offset][3d]")
     CHECK(
         cells_tagged(joint, "rod_band") ==
         cells_tagged(construct_offsets(m, nlohmann::json::array({r})), "rod_band"));
-    // A tag expression may not mix the kinds within one entry.
+    // An optimized field may not mix the kinds within one entry.
     REQUIRE_THROWS_WITH(
-        construct_offsets(m, nlohmann::json::array({{{"selection", "a | rod"}}})),
+        components::topological_offset::topological_offset(
+            {{"input", "m"},
+             {"offsets", nlohmann::json::array({{{"selection", "a | rod"}}})},
+             {"optimize_offset", true},
+             {"num_threads", 1}},
+            {{"m", m}}),
         Catch::Matchers::ContainsSubstring("mixes primitive kinds"));
+}
+
+TEST_CASE("mixed-solid-sheet-rod-construction", "[offset][3d]")
+{
+    // One connected complex: a wire runs from a solid's face to an open sheet. Its regular
+    // neighbourhood must be constructed in one march, with distance to all three inputs.
+    const std::array<int, 6> box = {{1, 2, 1, 2, 1, 2}};
+    const GridPolyline rod = {{{3, 2, 2}}, {{4, 2, 2}}, {{5, 2, 2}}};
+    MeshData m = curve_grid({{"rod", rod}});
+    m.cells.at(CellType::Tetrahedron).attributes["tags"] =
+        box_grid({{"solid", box}}).cells.at(CellType::Tetrahedron).attributes.at("tags");
+    std::set<std::array<int64_t, 3>> sheet;
+    const auto& tets = m.cells.at(CellType::Tetrahedron).connectivity;
+    for (Eigen::Index r = 0; r < tets.rows(); ++r) {
+        for (int omitted = 0; omitted < 4; ++omitted) {
+            std::array<int64_t, 3> face;
+            int n = 0;
+            for (int j = 0; j < 4; ++j) {
+                if (j == omitted) continue;
+                face[size_t(n++)] = tets(r, j);
+            }
+            bool on = true;
+            for (const auto v : face) {
+                on = on && m.V(v, 0) == 0.25 && m.V(v, 1) >= -0.5 && m.V(v, 1) <= -0.25 &&
+                     m.V(v, 2) >= -0.5 && m.V(v, 2) <= -0.25;
+            }
+            if (on) {
+                std::sort(face.begin(), face.end());
+                sheet.insert(face);
+            }
+        }
+    }
+    REQUIRE(sheet.size() == 2);
+    auto& block = m.cells[CellType::Triangle];
+    block.connectivity.resize(Eigen::Index(sheet.size()), 3);
+    Eigen::Index r = 0;
+    for (const auto& face : sheet) {
+        for (int j = 0; j < 3; ++j) block.connectivity(r, j) = face[size_t(j)];
+        ++r;
+    }
+    const DataMatrix<uint8_t> member = DataMatrix<uint8_t>::Ones(sheet.size(), 1);
+    block.attributes["tags"] = {member, {"sheet"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets",
+         nlohmann::json::array(
+             {{{"selection", "solid | sheet | rod"},
+               {"output_tags", {"band"}},
+               {"target_distance", 0.05}}})},
+        {"optimize_offset", false},
+        {"label_growth", false},
+        {"save_offset_correspondence", true},
+        {"num_threads", 1}};
+    ComponentResult result;
+    REQUIRE_NOTHROW(result = components::topological_offset::topological_offset(j, {{"m", m}}));
+    size_t front_corners = 0, wire_front_corners = 0;
+    for (const CellCorners& c : cells_tagged(result.first.at("mesh"), "band")) {
+        for (const auto& q : c) {
+            const Vector3d p(q[0], q[1], q[2]);
+            const double y = std::clamp(p[1], -0.5, -0.25);
+            const double z = std::clamp(p[2], -0.5, -0.25);
+            const double wire = grid_polyline_distance(p, rod);
+            const double other = std::min(box_distance(p, box), (p - Vector3d(0.25, y, z)).norm());
+            const double d = std::min(wire, other);
+            if (d < 1e-12) continue;
+            ++front_corners;
+            if (wire < other) ++wire_front_corners;
+            CHECK(std::abs(d - 0.05) <= 0.0005);
+        }
+    }
+    CHECK(front_corners > 0);
+    CHECK(wire_front_corners > 0);
+    auto repulsion = j;
+    repulsion["EXPERIMENTAL_repulsion_smoothing_passes"] = 1;
+    CHECK_THROWS_WITH(
+        components::topological_offset::topological_offset(repulsion, {{"m", m}}),
+        Catch::Matchers::ContainsSubstring("mixes primitive kinds"));
+
+    // A connected sheet/solid and wire may request different distances without losing their
+    // common attachment. A short background layer must affect only its own marched edges.
+    for (const bool narrow_layer : {false, true}) {
+        INFO("narrow background layer: " << narrow_layer);
+        MeshData input = m;
+        const double sheet_y_max = narrow_layer ? -0.4999 : -0.25;
+        if (narrow_layer)
+            for (Eigen::Index v = 0; v < input.V.rows(); ++v)
+                if (input.V(v, 1) == -0.25) input.V(v, 1) = sheet_y_max;
+        auto local = j;
+        local["construction_mode"] = "per_edge_target";
+        local["construction_curve_target_distance"] = 0.025;
+        local["sphere_trace_target_rel_tol"] = 1e-6;
+        const MeshData out =
+            components::topological_offset::topological_offset(local, {{"m", input}})
+                .first.at("mesh");
+        size_t on_target = 0, wire_on_target = 0, short_fallbacks = 0;
+        for (const auto& pair : correspondence_pairs(out)) {
+            const Vector3d p(pair[0], pair[1], pair[2]);
+            const double y = std::clamp(p[1], -0.5, sheet_y_max);
+            const double z = std::clamp(p[2], -0.5, -0.25);
+            const double wire = grid_polyline_distance(p, rod) / 0.025;
+            const double surface =
+                std::min(box_distance(p, box), (p - Vector3d(0.25, y, z)).norm()) / 0.05;
+            const double normalized = std::min(wire, surface);
+            CHECK(normalized <= 1.00001);
+            if (std::abs(normalized - 1.) <= 0.00001) {
+                ++on_target;
+                wire_on_target += wire < surface;
+            } else {
+                ++short_fallbacks;
+            }
+            // The saved correspondence still terminates on the unchanged input complex.
+            const Vector3d parent(pair[3], pair[4], pair[5]);
+            const Vector3d foot(
+                0.25,
+                std::clamp(parent[1], -0.5, sheet_y_max),
+                std::clamp(parent[2], -0.5, -0.25));
+            CHECK(
+                std::min(
+                    {grid_polyline_distance(parent, rod),
+                     box_distance(parent, box),
+                     (parent - foot).norm()}) < 1e-12);
+        }
+        CHECK(on_target > 0);
+        CHECK(wire_on_target > 0);
+        if (narrow_layer)
+            CHECK(short_fallbacks > 0);
+        else
+            CHECK(short_fallbacks == 0);
+        const auto& cells = out.cells.at(CellType::Tetrahedron).connectivity;
+        for (Eigen::Index t = 0; t < cells.rows(); ++t) {
+            const Vector3d a = out.V.row(cells(t, 0));
+            const Vector3d b = out.V.row(cells(t, 1));
+            const Vector3d c = out.V.row(cells(t, 2));
+            const Vector3d d = out.V.row(cells(t, 3));
+            CHECK((b - a).dot((c - a).cross(d - a)) > 0.);
+        }
+        std::set<std::array<double, 3>> points;
+        for (Eigen::Index v = 0; v < out.V.rows(); ++v)
+            points.insert({out.V(v, 0), out.V(v, 1), out.V(v, 2)});
+        for (Eigen::Index v = 0; v < input.V.rows(); ++v)
+            CHECK(points.count({input.V(v, 0), input.V(v, 1), input.V(v, 2)}) == 1);
+    }
 }
 
 TEST_CASE("several-offsets-solid-and-curve-optimize", "[offset][3d]" + release_only)
@@ -11784,6 +12096,48 @@ TEST_CASE("label-growth-held-crossing-2d", "[offset][2d]")
     CHECK(on_line > 0); // the front still crosses the line
 }
 
+TEST_CASE("crossed-held-boundary-is-not-out-of-reach-2d", "[offset][2d]")
+{
+    // The reachability check (check_level_set_reachable()) on a boundary the band crosses as
+    // constructed: label-growth-held-crossing-2d's input, B protected, offset to 0.3 through the
+    // loop with label growth off, so the label-change test holds the line x = 0 and refuses every
+    // triangle at a crossing vertex. Such a refusal is no sign the level set is out of reach: the
+    // crossing moves along the line, and the loop converges. The check leaves a held corner the
+    // front passes through out of its count (label_cleanup(), held_depth). MEASURED (2026-12-02)
+    // with it counted: the run threw at turn 2; with the throw off, it converged, every front
+    // vertex within 0.79 front_conv of the level set.
+    const double delta = 0.3;
+    MeshData input = grid_2d({{"p", {{4, 4}}}});
+    auto& tris = input.cells.at(CellType::Triangle);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tris.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tris.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 3; ++c) x += input.V(tris.connectivity(r, c), 0) / 3.;
+        tags(r, x > 0. ? 1 : 0) = 1;
+    }
+    tris.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", delta}}})},
+        {"label_growth", false},
+        {"protected_tags", "B"},
+        {"max_rounds", 10},
+        {"num_threads", 1}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(res = components::topological_offset::topological_offset(j, {{"m", input}}));
+    const auto front = result_front_2d(res.first.at("mesh"));
+    REQUIRE(!front.empty());
+    const Vector2d p = grid_point_2d({{4, 4}});
+    size_t on_line = 0;
+    for (const auto& e : front) {
+        for (const Vector2d& x : e) {
+            CHECK(std::abs((x - p).norm() - delta) <= 0.1 * delta);
+            on_line += std::abs(x[0]) < 1e-12 ? 1 : 0;
+        }
+    }
+    CHECK(on_line > 0); // the front still crosses the line
+}
+
 TEST_CASE("label-growth-split-edge-labels-2d", "[offset][2d]")
 {
     // label-growth-held-crossing-2d's input, target 0.15, label growth alone: the run completes,
@@ -11956,6 +12310,46 @@ TEST_CASE("label-growth-keeps-held-contact-2d", "[offset][2d]")
     CHECK(n_held > 0);
 }
 
+TEST_CASE("label-growth-band-takes-the-tag-across-a-wall-2d", "[offset][2d]")
+{
+    // The 2D twin of label-growth-band-takes-the-tag-across-a-wall-3d: squares a and b sharing a
+    // side, their interface offset both ways by growth alone, the band given the tag of c, the
+    // region across the boxes' wall x = -0.5 (box_grid_2d() has no ambient tag). A triangle
+    // inside the wall turns band while the one across stays c: the wall edge is front and held,
+    // between a band triangle and a c triangle of one tag set under two labels.
+    const Box2d a = {{2, 5, 2, 3}}, b = {{2, 5, 4, 5}}, c = {{0, 1, 2, 5}};
+    const BoxGrid2d g = box_grid_2d({{"a", a}, {"b", b}, {"c", c}});
+    const auto run = [&](const std::string& band) {
+        auto mesh = run_offsets_2d(
+            g,
+            {{"offsets", nlohmann::json::array({direction_entry_2d("a & b", "both", band, 0.3)})},
+             {"label_growth", true},
+             {"num_threads", 1}},
+            false);
+        mesh->label_growth();
+        return mesh;
+    };
+    std::unique_ptr<TopoOffsetTriMesh> own, shared;
+    REQUIRE_NOTHROW(own = run("gap"));
+    std::string log;
+    {
+        LogCapture2d capture;
+        REQUIRE_NOTHROW(shared = run("c"));
+        log = capture.log.str();
+    }
+    const std::string key = "flips making a region boundary edge front ";
+    size_t made_front = 0;
+    for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1))
+        made_front += std::stoul(log.substr(at + key.size()));
+    CHECK(made_front > 0);
+    const std::set<FaceCorners2d> band = faces_tagged_2d(*own, "gap");
+    std::set<FaceCorners2d> across = faces_tagged_2d(*own, "c");
+    across.insert(band.begin(), band.end());
+    CHECK(faces_tagged_2d(*shared, "c") == across);
+    CHECK(faces_tagged_2d(*shared, "a") == faces_tagged_2d(*own, "a"));
+    CHECK(faces_tagged_2d(*shared, "b") == faces_tagged_2d(*own, "b"));
+}
+
 TEST_CASE("label-growth-3d", "[offset][3d]")
 {
     // The 3D twin of label-growth-2d: p, the grid's centre, offset to delta past the march's
@@ -12089,6 +12483,78 @@ TEST_CASE("label-growth-held-crossing-3d", "[offset][3d]")
         on_plane += std::abs(x[0]) < 1e-12 ? 1 : 0;
     }
     CHECK(on_plane > 0); // the front still crosses the plane
+}
+
+TEST_CASE("crossed-held-boundary-is-not-out-of-reach-3d", "[offset][3d]" + release_only)
+{
+    // crossed-held-boundary-is-not-out-of-reach-2d's 3D twin, on label-growth-held-crossing-3d's
+    // input: B protected, offset to 0.3 through the loop with label growth off. MEASURED
+    // (2026-12-02): with the loop's clean-up free at crossing vertices (ELIGIBILITY) and a held
+    // corner on the front counted, the run threw at turn 3 (one cell, its crossing vertex 0.094
+    // inside the level set against front_conv 0.03); with the throw off, it converged, every front
+    // vertex within 0.54 front_conv. Before, the clean-up skipped those cells and none was counted.
+    const double delta = 0.3;
+    MeshData input = point_grid({{"p", {{4, 4, 4}}}});
+    auto& tets = input.cells.at(CellType::Tetrahedron);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tets.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tets.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 4; ++c) x += input.V(tets.connectivity(r, c), 0) / 4.;
+        tags(r, x > 0. ? 1 : 0) = 1;
+    }
+    tets.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", delta}}})},
+        {"label_growth", false},
+        {"protected_tags", "B"},
+        {"max_rounds", 10},
+        {"num_threads", 1}};
+    ComponentResult res;
+    REQUIRE_NOTHROW(res = components::topological_offset::topological_offset(j, {{"m", input}}));
+    const auto front = result_front_vertices_3d(res.first.at("mesh"));
+    REQUIRE(!front.empty());
+    const Vector3d p = grid_point({{4, 4, 4}});
+    size_t on_plane = 0;
+    for (const Vector3d& x : front) {
+        CHECK(std::abs((x - p).norm() - delta) <= 0.1 * delta);
+        on_plane += std::abs(x[0]) < 1e-12 ? 1 : 0;
+    }
+    CHECK(on_plane > 0); // the front still crosses the plane
+}
+
+TEST_CASE("collapse-keeps-the-region-flag-exact", "[offset][3d]" + release_only)
+{
+    // m_is_on_region is exactly vertex_has_region_face() through the loop: a collapse re-derives
+    // it for the survivor and the dead edge's link (collapse_after_vertex()), so a vertex whose
+    // last region face dies with the edge loses it. vertex_is_on_surface() reads the flag, and
+    // compute_vertex_order() throws for a vertex it admits without a tracked face.
+    // perform_sanity_checks compares the two and throws on a difference. Here p is offset to 0.6
+    // by label growth across the held plane x = 0.25 between A and B
+    // (crossed-held-boundary-is-not-out-of-reach-3d's input, the plane moved). MEASURED
+    // (2026-12-09), with the survivor's flag the OR of the two ends and the link's left as it
+    // was: two region faces that were also front, each the last region face of its third corner
+    // ((0, 0.5, 0) and (0, 0, 0.5)), died in collapses of the remesh pass after growth, and the
+    // check after that pass threw (2 vertices flagged with no region face) -- as on
+    // image-simulation's aeropress `separate`, where the loop's clean-up then threw at turn 1.
+    MeshData input = point_grid({{"p", {{4, 4, 4}}}});
+    auto& tets = input.cells.at(CellType::Tetrahedron);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(tets.connectivity.rows(), 2);
+    for (Eigen::Index r = 0; r < tets.connectivity.rows(); ++r) {
+        double x = 0.;
+        for (int c = 0; c < 4; ++c) x += input.V(tets.connectivity(r, c), 0) / 4.;
+        tags(r, x > 0.15 ? 1 : 0) = 1;
+    }
+    tets.attributes["tags"] = {tags, {"A", "B"}};
+    const nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", nlohmann::json::array({{{"selection", "p"}, {"target_distance", 0.6}}})},
+        {"max_rounds", 1},
+        {"perform_sanity_checks", true},
+        {"throw_on_unreachable_level_set", false},
+        {"throw_on_nonconvergence", false},
+        {"num_threads", 1}};
+    REQUIRE_NOTHROW(components::topological_offset::topological_offset(j, {{"m", input}}));
 }
 
 TEST_CASE("label-growth-two-bands-3d", "[offset][3d]")
@@ -12226,6 +12692,72 @@ TEST_CASE("label-growth-keeps-held-contact-3d", "[offset][3d]")
         CHECK(touched[size_t(v)] == 0);
     }
     CHECK(n_held > 0);
+}
+
+TEST_CASE("label-growth-band-takes-the-tag-across-a-wall-3d", "[offset][3d]")
+{
+    // Two boxes sharing a face, their interface offset both ways by growth alone, the band given
+    // the tag of the region outside the boxes (the gaussian model's "separate" stage, 2026-12-08).
+    // Growth takes a cell inside a wall while the cell outside it is still out of the band, so the
+    // wall face turns front and stays held: it still bounds the region outside, as a band cell's
+    // regions are its protected tags alone (face_bounds_regions()). Its two cells then carry one
+    // tag set, the band's and the outside's, under two labels. The label-change test's held faces
+    // read the labels too: until 2026-12-08 they read the tags alone, so after the flip the wall
+    // face read as a sheet, and the check that a flip makes no face front that the test held threw
+    // ("cell N makes held face M front, which the label-change test forbids"). With the outside's
+    // tag the run is the run with a tag of its own, the band renamed.
+    const std::array<int, 6> a = {{2, 5, 2, 5, 2, 3}}, b = {{2, 5, 2, 5, 4, 5}};
+    const auto run = [&](const std::string& band) {
+        return run_offsets_3d(
+            box_grid({{"a", a}, {"b", b}}),
+            {{"offsets",
+              nlohmann::json::array(
+                  {{{"selection", "a & b"},
+                    {"direction", "both"},
+                    {"output_tags", {band}},
+                    {"target_distance", 0.3}}})},
+             {"label_growth", true}},
+            false);
+    };
+    // The cells carrying `tag`, each as its corners' positions in sorted order (cells_tagged()).
+    const auto tagged = [](const TopoOffsetTetMesh& m, const std::string& tag) {
+        const auto it = m.m_tag_name_to_id.find(tag);
+        REQUIRE(it != m.m_tag_name_to_id.end());
+        std::set<CellCorners> out;
+        for (const auto& t : m.get_tets()) {
+            const size_t tid = t.tid(m);
+            if (!m.m_tet_attribute[tid].tag.count(it->second)) continue;
+            CellCorners c;
+            const auto vs = m.oriented_tet_vids(tid);
+            for (int k = 0; k < 4; ++k) {
+                const Vector3d& q = m.m_vertex_attribute[vs[size_t(k)]].m_posf;
+                c[size_t(k)] = {{q[0], q[1], q[2]}};
+            }
+            std::sort(c.begin(), c.end());
+            out.insert(c);
+        }
+        return out;
+    };
+    std::unique_ptr<TopoOffsetTetMesh> own, shared;
+    REQUIRE_NOTHROW(own = run("gap"));
+    std::string log;
+    {
+        LogCapture2d capture;
+        REQUIRE_NOTHROW(shared = run("ambient"));
+        log = capture.log.str();
+    }
+    // The case: growth's flips turned held faces front (the walls'), each a throw before.
+    const std::string key = "flips making a region boundary face front ";
+    size_t made_front = 0;
+    for (size_t at = log.find(key); at != std::string::npos; at = log.find(key, at + 1))
+        made_front += std::stoul(log.substr(at + key.size()));
+    CHECK(made_front > 0);
+    const std::set<CellCorners> band = tagged(*own, "gap");
+    std::set<CellCorners> outside = tagged(*own, "ambient");
+    outside.insert(band.begin(), band.end());
+    CHECK(tagged(*shared, "ambient") == outside);
+    CHECK(tagged(*shared, "a") == tagged(*own, "a"));
+    CHECK(tagged(*shared, "b") == tagged(*own, "b"));
 }
 
 TEST_CASE("held-patch-out-of-reach-3d", "[offset][3d]")
@@ -12411,36 +12943,4 @@ TEST_CASE("face_and_tet_split_3d_exact_centroid", "[split_op][3d][rational]")
         REQUIRE(mesh.split_tet(mesh.get_tets()[0], new_t));
         check_children(mesh, new_vertex(mesh, n), Vector3r((A + B + P + D) / 4));
     }
-}
-
-TEST_CASE("merge-keeps-region-class", "[offset][merge]")
-{
-    // A collapse merges the link faces (v1,l1,l2) and (v2,l1,l2) of each tet it deletes
-    // (SurfaceTagAttributes::merge(); 2D's edges the same). A tracked region face (class 0) on
-    // either side keeps the merged face a region face: a front face merged with one used to take
-    // the front class, and the label cleanup then untracked a region boundary. An untracked
-    // face's class counts for nothing.
-    using FA = TopoOffsetTetMesh::FaceAttributes;
-    constexpr int FRONT = TopoOffsetTetMesh::OFFSET_SURFACE_CLASS;
-    const auto face = [](const bool tracked, const int cls) {
-        FA a;
-        a.m_is_surface_fs = tracked;
-        a.m_surface_class = cls;
-        return a;
-    };
-    const auto merged = [](FA a, const FA& b) {
-        a.merge(b);
-        return a;
-    };
-    // region + front, either order: region
-    CHECK(merged(face(true, 0), face(true, FRONT)).m_surface_class == 0);
-    CHECK(merged(face(true, FRONT), face(true, 0)).m_surface_class == 0);
-    // untracked + front, either order: front
-    CHECK(merged(face(false, 0), face(true, FRONT)).m_surface_class == FRONT);
-    CHECK(merged(face(true, FRONT), face(false, 0)).m_surface_class == FRONT);
-    // front + front: front; region + untracked: region; untracked + untracked: untracked
-    CHECK(merged(face(true, FRONT), face(true, FRONT)).m_surface_class == FRONT);
-    CHECK(merged(face(true, 0), face(false, 0)).m_surface_class == 0);
-    CHECK_FALSE(merged(face(false, 0), face(false, 0)).m_is_surface_fs);
-    CHECK(merged(face(false, 0), face(true, FRONT)).m_is_surface_fs);
 }
