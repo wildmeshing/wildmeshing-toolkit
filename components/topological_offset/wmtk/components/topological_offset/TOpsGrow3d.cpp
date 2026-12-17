@@ -598,6 +598,35 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_COLLAPSE_LIMIT_LEN");
         return e != nullptr && std::string(e) == "1";
     }();
+    // Step 5, O's front as a tracked surface of the engine during R3, held by the engine's exact
+    // envelope of radius tol around the front where R3 starts, built again every round (Uday,
+    // 12-17: "Yes, as proposed"; "engine's! ... exact!"). Each switch needs the one before it.
+    // WMTK_GROW_STEP5_LOG=1, log only (the output is the same with it on or off): where each R3
+    // starts, O's front by kind, the front envelope built and timed, the faces outside it; over
+    // R3b and the quality step, the collapses made that the engine's rules for a tracked vertex
+    // would refuse once the front is tracked (see the log).
+    const bool step5_log = [] {
+        const char* e = std::getenv("WMTK_GROW_STEP5_LOG");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // WMTK_GROW_FRONT_TRACK=1: every untracked front face is tracked of OFFSET_SURFACE_CLASS
+    // where R3 starts and untracked where it ends, so R1, R2 and the exit check read the mesh as
+    // without it (PROVISIONAL, step 5 question Q5: the front tracked during R3 only, or through
+    // R1 and R2 too); the operations hold those faces to the front envelope by the engine's rules
+    // for tracked faces (m_t_ops_grow_front_tracked). The loop's own rules are unchanged, O's
+    // contract in today's forms among them (PROVISIONAL, step 5 question Q3: the contract's form).
+    // MEASURED (the 8 cases, max_rounds 10, against checkpoint 4's runs): every R3 end with no
+    // face of the front's class outside the front envelope or off the front, no front face
+    // untracked, no surface flag or stored order out of step; the worst AMIPS higher in all 8
+    // (point 13.52 -> 45.07); r10_sphere_convex_d_in at the round cap, one tet at AMIPS 125.2
+    // above stop_energy 100 for its last 6 rounds (checkpoint 4: converged after 4), the
+    // smoother's moves refused by an envelope 481 -> 4758 in its round 1.
+    const bool front_track = [] {
+        const char* e = std::getenv("WMTK_GROW_FRONT_TRACK");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (front_track && !step5_log)
+        log_and_throw_error("WMTK_GROW_FRONT_TRACK=1 runs with WMTK_GROW_STEP5_LOG=1");
     double sp_h = 0; // h, set with the bands' tolerances (below)
     size_t gap_opp_cuts = 0; // the gap cut's bisections of edges off s with a forbidden end
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
@@ -2473,6 +2502,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         ~HoldReset() { on = false; }
     } hold_reset{m_t_ops_grow_hold_tracked};
     m_t_ops_grow_hold_tracked = true;
+    HoldReset front_reset{m_t_ops_grow_front_tracked}; // WMTK_GROW_FRONT_TRACK, set in R3 only
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
@@ -2809,6 +2839,19 @@ void TopoOffsetTetMesh::t_ops_grow()
     RemeshStats* swap_hook_rs = nullptr;
     bool swap_hook_refused = false, flip_pending = false;
     size_t n_flips = 0;
+    // WMTK_GROW_STEP5_LOG, per R3: the collapses made (R3b, the quality step) that the engine's
+    // rules would refuse with each vertex of a front face on the tracked surface: a vertex onto
+    // one off it and outside m_envelope (CollapseReject::surface_leaves_envelope, which runs before
+    // the loop's rules); and, were those vertices flagged m_is_on_offset (the route step 5 does
+    // not take), app_both_surfaces, app_front_unlimited, app_leaves_offset. s5_try: the try the
+    // vertex hook let through, added at its accept. MEASURED (the 8 cases, every R3): the first 0,
+    // so a collapse that surface_leaves_envelope refuses with the front tracked is one the loop's
+    // rules refuse too; app_front_unlimited and app_leaves_offset 0; app_both_surfaces up to 707
+    // (r2_sphere_convex_c round 1), collapses the m_is_on_offset route would have lost.
+    struct Step5Would
+    {
+        size_t e1 = 0, both = 0, unlimited = 0, leaves = 0;
+    } s5_would, s5_try;
     std::vector<char> brk_c;
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     std::vector<T4> r3_removed, r3_made; // the running operation's tets, sorted vertices
@@ -2951,6 +2994,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 kept_drop(*hook_kept, r3_removed, hook_a, hook_b);
                 sep_retire(hook_a); // log only
                 ++sp_since[1];
+                s5_would.e1 += s5_try.e1;
+                s5_would.both += s5_try.both;
+                s5_would.unlimited += s5_try.unlimited;
+                s5_would.leaves += s5_try.leaves;
             }
             if (flip_pending) {
                 flip_pending = false;
@@ -3015,6 +3062,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const F3& f : faces_at(a)) {
                 if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
                 if (coplanar(f, b)) continue;
+                // A face of O's two-dimensional part (in no tet of O) keeps its plane, with the
+                // front tracked too (PROVISIONAL, step 5 question Q4: such faces kept to their
+                // plane, or tracked with the front in its envelope). MEASURED (WMTK_GROW_STEP5_LOG,
+                // the 8 cases, every R3 start): such faces 174 in r10_sphere_convex_a_in, 108 to
+                // 112 in r10_sphere_convex_d_in, none in the other six; O's one-dimensional part
+                // has no edge in any.
                 if (o_tets_at(f) != 1) {
                     ++rs.c_o_bend;
                     return false;
@@ -3129,6 +3182,19 @@ void TopoOffsetTetMesh::t_ops_grow()
     // decides only which guard counts a refusal. MEASURED (u7 against u6, the same rules ahead of
     // the engine's call, the 8 cases): out.msh md5 identical in all 8, rounds and worst AMIPS the
     // same, wall within 5%.
+    // Step 5's front face: a face of O in two tets, one in O (the domain wall left out); and a
+    // vertex of one.
+    const auto front_face = [&](const F3& f) {
+        const std::vector<size_t> ts = tids_at_face(f);
+        return ts.size() == 2 && inO_f(f) && inO_t(ts[0]) != inO_t(ts[1]);
+    };
+    const auto on_front_face = [&](const size_t v) {
+        if (!on_front(v)) return false;
+        for (const F3& f : faces_at(v)) {
+            if (front_face(f)) return true;
+        }
+        return false;
+    };
     struct HookReset
     {
         TopoOffsetTetMesh& m;
@@ -3164,6 +3230,17 @@ void TopoOffsetTetMesh::t_ops_grow()
             hook_a = a;
             hook_b = b;
             hook_pending = true;
+        }
+        s5_try = {};
+        if (step5_log && !hook_refused && !m_t_ops_grow_front_tracked) {
+            const auto& VA = m_vertex_attribute;
+            const auto& VE = m_vertex_extra;
+            const bool fa = on_front_face(a), fb = on_front_face(b);
+            s5_try.e1 = !VA[a].m_is_on_surface && fa && !VA[b].m_is_on_surface && !fb &&
+                        (!m_envelope || m_envelope->is_outside(P(b)));
+            s5_try.both = (VE[a].m_is_on_input || VE[b].m_is_on_input) && (fa || fb);
+            s5_try.unlimited = !m_collapse_limit_length && fa;
+            s5_try.leaves = fa && !fb;
         }
         return !hook_refused;
     };
@@ -3792,8 +3869,39 @@ void TopoOffsetTetMesh::t_ops_grow()
     // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
     // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
     // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
+    // With the front tracked (WMTK_GROW_FRONT_TRACK), a vertex of a front face reads the order
+    // without the front: TetMesh::compute_vertex_order() on the region faces alone (through
+    // m_t_ops_grow_sub), raised by the tracked curves and the anchors as
+    // TetOptimizerMesh::substructure_order_of_vertex() raises the stored order, so the roles below
+    // freeze the same front vertices as without the switch, and slide the same ones on the level
+    // set (PROVISIONAL, step 5 question Q2: the slide, or the engine's held move toward the old
+    // front, for a front vertex on the level set).
+    const SubFn region_sub = [&](const int dim, const std::array<size_t, 3>& x) -> size_t {
+        return dim == 2 && face_is_region(fid_of({{x[0], x[1], x[2]}})) ? 1 : 0;
+    };
+    const auto on_front_class = [&](const size_t v) {
+        for (const F3& f : faces_at(v)) {
+            if (face_is_offset(fid_of(f))) return true;
+        }
+        return false;
+    };
     const auto feature_dim_v = [&](const size_t v) {
-        return 3 - int(substructure_order_of_vertex(v));
+        if (!m_t_ops_grow_front_tracked || !on_front_class(v))
+            return 3 - int(substructure_order_of_vertex(v));
+        SubKept k;
+        sub_install(region_sub, k);
+        size_t o = compute_vertex_order(v);
+        sub_clear();
+        if (o < 3 && m_track_feature_points &&
+            m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT)
+            o = 3;
+        if (o < 3 && m_track_feature_edges) {
+            std::vector<size_t> nb;
+            TetOptimizerMesh::substructure_feature_neighbors(v, nb);
+            if (nb.size() == 2) o = std::max<size_t>(o, 2);
+            if (nb.size() == 1 || nb.size() >= 3) o = 3;
+        }
+        return 3 - int(o);
     };
     // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()). An
     // anchored tracked point (stored order 3) off the wall and off the front moves as any vertex
@@ -4165,8 +4273,237 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return sum;
     };
+    // Step 5 (see the switches). The vertices whose surface flag says a tracked face and has none,
+    // the other way round, and whose stored order is not compute_vertex_order()'s (keep_order()).
+    const auto surface_state = [&]() {
+        std::array<size_t, 3> n{};
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            const bool has = vertex_has_tracked_face(v);
+            const bool flag = m_vertex_attribute[v].m_is_on_surface;
+            n[0] += flag && !has;
+            n[1] += has && !flag;
+            n[2] += m_vertex_attribute[v].m_order != (has ? compute_vertex_order(v) : 0);
+        }
+        return n;
+    };
+    // Where R3 starts, with WMTK_GROW_STEP5_LOG: O's faces by kind (the front faces untracked, of
+    // a region, of the front's class; O's faces on the domain wall in a tet of O; O's
+    // two-dimensional part, its faces in no tet of O), the edges of O's one-dimensional part, the
+    // front vertices on a region feature (order 1 or more), else on the level set or off it, the
+    // front faces reaching above delta + tol (tri_hi()) and f / delta over the front faces
+    // (tri_lo(), tri_hi()), surface_state(); the front envelope built from the untracked front
+    // faces, the engine's, exact, of radius tol (PROVISIONAL, step 5 question Q1: whether "width
+    // tol" means radius tol), its build time, the faces outside it and the time to ask them. With
+    // WMTK_GROW_FRONT_TRACK the envelope is kept (m_offset_envelope) and those faces are tracked:
+    // the front's class, no labels (an untracked face carries none,
+    // SurfaceTagAttributes::reset()), the surface flag at their vertices, and those vertices'
+    // order from the faces (keep_order()); a face outside its own envelope throws. MEASURED
+    // (WMTK_GROW_STEP5_LOG, the 8 cases, every R3 start): the build at most 0.0092 s and asking
+    // every face at most 0.51 s (r2_sphere_convex_c round 1, 44362 faces, against its R3 of
+    // 127 s); no face outside; surface_state() 0, 0, 0 at every start, so the untagging's
+    // recomputation of every vertex changes only the front's vertices.
+    std::shared_ptr<Envelope> s5_env_was; // m_offset_envelope outside R3
+    const auto step5_start = [&]() {
+        const double t0 = elapsed();
+        s5_would = {};
+        s5_env_was = m_offset_envelope;
+        size_t f_untracked = 0, f_region = 0, f_class1 = 0, f_wall = 0, f_2d = 0, f_above = 0;
+        double hi_max = 0., lo_min = std::numeric_limits<double>::infinity();
+        std::vector<Eigen::Vector3i> tris;
+        std::vector<size_t> fids;
+        for (const F3& f : all_faces()) {
+            if (!inO_f(f)) continue;
+            const std::vector<size_t> ts = tids_at_face(f);
+            size_t n_o = 0;
+            for (const size_t t : ts) n_o += inO_t(t);
+            if (n_o == 0) {
+                ++f_2d;
+                continue;
+            }
+            if (n_o != 1) continue;
+            if (ts.size() == 1) {
+                ++f_wall;
+                continue;
+            }
+            const size_t fid = fid_of(f);
+            const auto& at = m_face_attribute[fid];
+            if (!at.m_is_surface_fs) {
+                ++f_untracked;
+                tris.emplace_back(int(f[0]), int(f[1]), int(f[2]));
+                fids.push_back(fid);
+            } else if (at.m_surface_class == OFFSET_SURFACE_CLASS) {
+                ++f_class1;
+            } else {
+                ++f_region;
+            }
+            const double hi = tri_hi(P(f[0]), P(f[1]), P(f[2]));
+            f_above += hi > fdelta + ftol;
+            hi_max = std::max(hi_max, hi);
+            lo_min = std::min(lo_min, tri_lo(P(f[0]), P(f[1]), P(f[2])));
+        }
+        size_t e_1d = 0;
+        for (const E2& e : all_edges()) e_1d += o_edge1(e[0], e[1]);
+        size_t v_feature = 0, v_on = 0, v_off = 0;
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            if (!on_front(v)) continue;
+            if (feature_dim_v(v) < 3) {
+                ++v_feature;
+            } else if (on_level_set(v)) {
+                ++v_on;
+            } else {
+                ++v_off;
+            }
+        }
+        const std::array<size_t, 3> ss = surface_state();
+        const double t_counts = elapsed() - t0;
+        double t_build = 0., t_ask = 0.;
+        size_t outside = 0;
+        if (!tris.empty()) {
+            const double tb = elapsed();
+            build_offset_envelope(tris, ftol);
+            t_build = elapsed() - tb;
+            const double tq = elapsed();
+            for (const Eigen::Vector3i& t : tris) {
+                outside += m_offset_envelope->is_outside(
+                    std::array<Vector3d, 3>{{P(size_t(t[0])), P(size_t(t[1])), P(size_t(t[2]))}});
+            }
+            t_ask = elapsed() - tq;
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP5_LOG, R3 start): front faces untracked {}, of a "
+            "region {}, of the front's class {}; O's faces on the domain wall {}, in O's "
+            "two-dimensional part {}; edges of O's one-dimensional part {}; front vertices on a "
+            "region feature {}, on the level set {}, off it {}; front faces above delta + tol {}, "
+            "f / delta over the front faces {:.6g} to {:.6g}; vertices with the surface flag and "
+            "no tracked face {}, a tracked face and no flag {}, the stored order not "
+            "compute_vertex_order()'s {}; the front envelope ({} faces, radius tol): built in "
+            "{:.4f} s, faces outside it {}, asked in {:.4f} s; the counts {:.3f} s",
+            round,
+            f_untracked,
+            f_region,
+            f_class1,
+            f_wall,
+            f_2d,
+            e_1d,
+            v_feature,
+            v_on,
+            v_off,
+            f_above,
+            lo_min / fdelta,
+            hi_max / fdelta,
+            ss[0],
+            ss[1],
+            ss[2],
+            tris.size(),
+            t_build,
+            outside,
+            t_ask,
+            t_counts);
+        if (!front_track) {
+            m_offset_envelope = s5_env_was;
+            return;
+        }
+        if (outside != 0)
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: {} front faces outside their own envelope where R3 "
+                "starts",
+                outside);
+        for (const size_t fid : fids) {
+            auto& at = m_face_attribute[fid];
+            at.m_is_surface_fs = true;
+            at.m_surface_class = OFFSET_SURFACE_CLASS;
+            at.labels_mut().clear();
+        }
+        std::vector<size_t> vs;
+        for (const Eigen::Vector3i& t : tris) {
+            for (int k = 0; k < 3; ++k) {
+                vs.push_back(size_t(t[k]));
+                m_vertex_attribute[size_t(t[k])].m_is_on_surface = true;
+            }
+        }
+        m_t_ops_grow_front_tracked = true;
+        wmtk::vector_unique(vs);
+        for (const size_t v : vs) keep_order(v);
+    };
+    // Where R3 ends, with WMTK_GROW_FRONT_TRACK, before the exit check: the faces of the front's
+    // class outside the front envelope (exact), not front faces; the front faces untracked; f /
+    // delta over the front faces; surface_state() while tracked. Then every face of the front's
+    // class untracked (class 0, as an untracked face is left), the envelope dropped, and every
+    // vertex's surface flag and order from the faces (vertex_has_tracked_face(),
+    // compute_vertex_order()), so R1, R2 and the exit check read the mesh as without the switch;
+    // the vertices that changed, and surface_state() after.
+    const auto step5_end = [&]() {
+        const double t0 = elapsed();
+        size_t n_class1 = 0, n_out = 0, n_not_front = 0, n_untracked = 0;
+        double hi_max = 0., lo_min = std::numeric_limits<double>::infinity();
+        std::vector<size_t> c1;
+        for (const F3& f : all_faces()) {
+            const size_t fid = fid_of(f);
+            const auto& at = m_face_attribute[fid];
+            const bool fr = front_face(f);
+            if (at.m_is_surface_fs && at.m_surface_class == OFFSET_SURFACE_CLASS) {
+                c1.push_back(fid);
+                ++n_class1;
+                n_out +=
+                    m_offset_envelope && m_offset_envelope->is_outside(
+                                             std::array<Vector3d, 3>{{P(f[0]), P(f[1]), P(f[2])}});
+                n_not_front += !fr;
+            }
+            if (fr) {
+                n_untracked += !at.m_is_surface_fs;
+                hi_max = std::max(hi_max, tri_hi(P(f[0]), P(f[1]), P(f[2])));
+                lo_min = std::min(lo_min, tri_lo(P(f[0]), P(f[1]), P(f[2])));
+            }
+        }
+        const std::array<size_t, 3> ss = surface_state();
+        for (const size_t fid : c1) {
+            m_face_attribute[fid].m_is_surface_fs = false;
+            m_face_attribute[fid].m_surface_class = 0;
+        }
+        m_t_ops_grow_front_tracked = false;
+        m_offset_envelope = s5_env_was;
+        size_t changed = 0;
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            const bool has = vertex_has_tracked_face(v);
+            const size_t o = has ? compute_vertex_order(v) : 0;
+            auto& va = m_vertex_attribute[v];
+            changed += va.m_is_on_surface != has || va.m_order != o;
+            va.m_is_on_surface = has;
+            va.m_order = o;
+        }
+        const std::array<size_t, 3> after = surface_state();
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_FRONT_TRACK, R3 end): faces of the front's class {}, "
+            "outside the front envelope {} (must be 0), not front faces {} (must be 0); front "
+            "faces untracked {} (must be 0); f / delta over the front faces {:.6g} to {:.6g}; "
+            "vertices with the surface flag and no tracked face {}, a tracked face and no flag "
+            "{}, the stored order not compute_vertex_order()'s {}; after untracking, vertices "
+            "whose flag or order changed {}, and the three counts {}, {}, {} (must be 0); {:.3f} "
+            "s",
+            round,
+            n_class1,
+            n_out,
+            n_not_front,
+            n_untracked,
+            lo_min / fdelta,
+            hi_max / fdelta,
+            ss[0],
+            ss[1],
+            ss[2],
+            changed,
+            after[0],
+            after[1],
+            after[2],
+            elapsed() - t0);
+    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
+        std::array<long, size_t(SwapReject::COUNT)> srej0{};
+        for (size_t i = 0; i < srej0.size(); ++i) srej0[i] = m_swap_reject[i].load();
+        if (step5_log) step5_start();
         rs.q_start = worst_amips();
         const size_t lg0 = n_long();
         const double v0 = vol_O();
@@ -4253,6 +4590,37 @@ void TopoOffsetTetMesh::t_ops_grow()
             v_q,
             v_c,
             vol_O());
+        if (step5_log) {
+            std::string by;
+            for (size_t i = 0; i < srej0.size(); ++i) {
+                const long d = m_swap_reject[i].load() - srej0[i];
+                if (d != 0)
+                    by += fmt::format(
+                        "{}{} {}",
+                        by.empty() ? "" : ", ",
+                        swap_reject_name(SwapReject(i)),
+                        d);
+            }
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_STEP5_LOG): the engine's swap refusals in the "
+                "quality step and R3c, by reason: {}",
+                round,
+                by.empty() ? "none" : by);
+        }
+        if (step5_log && !front_track) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_STEP5_LOG): collapses made in R3b and the quality "
+                "step that the engine's rules would refuse with each vertex of a front face on "
+                "the tracked surface: onto a vertex off it outside m_envelope {}; with those "
+                "vertices flagged m_is_on_offset, app_both_surfaces {}, app_front_unlimited {}, "
+                "app_leaves_offset {}",
+                round,
+                s5_would.e1,
+                s5_would.both,
+                s5_would.unlimited,
+                s5_would.leaves);
+        }
+        if (front_track) step5_end();
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;

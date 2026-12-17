@@ -237,6 +237,11 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
     // so it reads one step from the edge.
     // The grow loop's length collapses: on a face of its substructure (m_t_ops_grow_sub_on).
     if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
+    // The grow loop's R3 with its front tracked (m_t_ops_grow_front_tracked): on a tracked face,
+    // a region's or the front's; a vertex of the front alone has m_is_on_offset false.
+    if (m_t_ops_grow_front_tracked) {
+        return m_vertex_attribute[vid].m_is_on_surface && vertex_has_tracked_face(vid);
+    }
     // The grow loop reads the stored flags below (EXPERIMENTAL_t_ops_grow: its m_t_ops spans
     // only its collapses and its smoothing); the live reads serve EXPERIMENTAL_t_ops_loop.
     if (m_t_ops && !m_offset_params.t_ops_grow) {
@@ -5215,11 +5220,6 @@ void TopoOffsetTetMesh::build_offset_envelope()
         return;
     }
 
-    std::vector<Eigen::Vector3d> verts(vert_capacity());
-    for (size_t i = 0; i < vert_capacity(); ++i) {
-        verts[i] = m_vertex_attribute[i].m_posf;
-    }
-
     // envelope_size, as init() resolved it: the eps of every held surface's envelope, the offset
     // surface's too (its own key, offset_envelope, went on 2026-10-20).
     // the remesh pass alone holds the front in its own envelope
@@ -5229,8 +5229,7 @@ void TopoOffsetTetMesh::build_offset_envelope()
     const double eps = construction_envelope ? m_construction_envelope_eps
                                              : std::max(m_offset_params.envelope_size, 1e-12);
 
-    m_offset_envelope = std::make_shared<Envelope>(/*exact=*/true);
-    m_offset_envelope->init(verts, tris, eps);
+    build_offset_envelope(tris, eps);
     logger().info(
         "\t[offset envelope] built: {} faces, {} (eps {:.6g} = {})",
         tris.size(),
@@ -5241,6 +5240,18 @@ void TopoOffsetTetMesh::build_offset_envelope()
             : fmt::format(
                   "envelope_size, {:.4} x the bbox diagonal",
                   m_offset_params.envelope_size_rel));
+}
+
+void TopoOffsetTetMesh::build_offset_envelope(
+    const std::vector<Eigen::Vector3i>& tris,
+    const double eps)
+{
+    std::vector<Eigen::Vector3d> verts(vert_capacity());
+    for (size_t i = 0; i < vert_capacity(); ++i) {
+        verts[i] = m_vertex_attribute[i].m_posf;
+    }
+    m_offset_envelope = std::make_shared<Envelope>(/*exact=*/true);
+    m_offset_envelope->init(verts, tris, eps);
 }
 
 namespace {

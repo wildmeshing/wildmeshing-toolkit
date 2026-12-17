@@ -819,6 +819,10 @@ public:
      */
     std::shared_ptr<Envelope> m_offset_envelope;
     void build_offset_envelope();
+    /// m_offset_envelope, exact, of eps around triangles tris (vertex ids, at the current
+    /// positions): build_offset_envelope()'s build, also the grow loop's front envelope
+    /// (m_t_ops_grow_front_tracked).
+    void build_offset_envelope(const std::vector<Eigen::Vector3i>& tris, double eps);
 
     /// Hard error if any vertex is on both the input complex and the offset surface -- a state
     /// no placement satisfies. Called at construction.
@@ -2794,6 +2798,10 @@ public:
         const std::array<size_t, 3>& vids,
         const FaceAttributes& attr) const override
     {
+        // The grow loop's tracked front (m_t_ops_grow_front_tracked): by the face's own record,
+        // which a face an operation is making carries before it is in the mesh.
+        if (m_t_ops_grow_front_tracked && attr.m_surface_class == OFFSET_SURFACE_CLASS)
+            return m_offset_envelope;
         const auto found = try_tuple_from_face(vids);
         if (!found) return m_envelope; // not reached: every caller asks about an existing face
         const Tuple& f = std::get<0>(*found);
@@ -2812,7 +2820,14 @@ public:
     std::shared_ptr<Envelope> collapsing_edge_envelope(size_t v1, size_t v2) const override
     {
         if (m_vertex_extra[v1].m_is_on_offset || m_vertex_extra[v2].m_is_on_offset) return nullptr;
-        return vertex_is_held(v1) && vertex_is_held(v2) ? m_envelope : nullptr;
+        const bool h1 = vertex_is_held(v1), h2 = vertex_is_held(v2);
+        if (h1 && h2) return m_envelope;
+        // The grow loop's tracked front (m_t_ops_grow_front_tracked): both ends on its faces
+        // alone, its envelope, as 2D's front tube (TopoOffsetTriMesh::surface_envelope_for_edge()).
+        if (m_t_ops_grow_front_tracked && !h1 && !h2 && vertex_has_tracked_face(v1) &&
+            vertex_has_tracked_face(v2))
+            return m_offset_envelope;
+        return nullptr;
     }
 
     /// Surface edges may be flipped, as a topology-preserving diagonal flip. Both tracked
@@ -2893,6 +2908,10 @@ public:
         }
         if (vertex_is_held(vid)) return TetOptimizerMesh::smoothing_energy_envelope(vid);
         if (m_tetwild_pass && m_vertex_extra[vid].m_is_on_offset) return m_offset_envelope;
+        // The grow loop's tracked front (m_t_ops_grow_front_tracked): a vertex on its faces
+        // alone, its envelope (the base would pull a vertex of faces with no labels to
+        // m_envelope).
+        if (m_t_ops_grow_front_tracked && vertex_has_tracked_face(vid)) return m_offset_envelope;
         return nullptr;
     }
     /// Whether anything holds this vertex: what FrontSmooth3d asks before reading its faces.
@@ -3673,6 +3692,13 @@ public:
     /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
     /// surface_envelope_for_face()), the live offset surface included.
     bool m_t_ops_grow_hold_tracked = false;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_FRONT_TRACK (TOpsGrow3d.cpp), during R3: O's front
+    /// faces are tracked of OFFSET_SURFACE_CLASS, held to m_offset_envelope (the engine's exact
+    /// envelope of radius tol around them where R3 starts) by their own record
+    /// (surface_envelope_for_face(), collapsing_edge_envelope(), smoothing_energy_envelope()); a
+    /// vertex is on the surface iff it has a tracked face (vertex_is_on_surface()), and held to
+    /// m_envelope iff it has one of a region (vertex_is_held()).
+    bool m_t_ops_grow_front_tracked = false;
     bool m_t_ops_grow_checked = false;
     bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;

@@ -573,6 +573,16 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
         for (const Tuple& l : locs) set_cell_quality(l.tid(*this), get_quality(l));
+        // With the front tracked (m_t_ops_grow_front_tracked, R3), the surface flag on a front
+        // edge too, which the region rule above does not raise: on a tracked face iff the edge
+        // was, as the engine's split writes it. MEASURED (WMTK_GROW_FRONT_TRACK without it,
+        // r2_sphere_convex_c round 1): the quality step's splits left 24 vertices with faces of
+        // the front's class and the flag unset; the engine's smoother and collapse check no face
+        // at a vertex without the flag, and 48 faces of the front's class ended outside the front
+        // envelope.
+        if (m_t_ops_grow_front_tracked) {
+            m_vertex_attribute[v_id].m_is_on_surface = vertex_has_tracked_face(v_id);
+        }
     }
 
     return true;
