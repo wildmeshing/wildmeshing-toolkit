@@ -1778,6 +1778,11 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
     }
+    // The grow loop's O link condition (m_t_ops_grow_collapse_last), last: the expensive check.
+    if (m_t_ops_grow_collapse_last) {
+        const auto& cc = collapse_cache.local();
+        if (!m_t_ops_grow_collapse_last(cc.v1_id, cc.v2_id)) return false;
+    }
     // The energy rule's before-half is taken in collapse_before_vertex().
     return true;
 }
@@ -1840,6 +1845,8 @@ bool TopoOffsetTetMesh::collapse_before_vertex(
     const size_t v2_id,
     const double edge_length)
 {
+    // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
+    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
     // The state collapse_after_vertex() reads: the merged faces, the edge labels, the flattest
     // cell, the edge's link.
     collapse_bookkeeping_before_vertex(v1_id, v2_id);

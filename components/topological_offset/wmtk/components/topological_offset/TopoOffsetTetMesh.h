@@ -3597,6 +3597,13 @@ public:
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_COLLAPSE_HOOKS (TOpsGrow3d.cpp): the grow loop's
+    /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
+    /// collapse_before_vertex() asks the first (O's faces at v1, the level set, O's order) before
+    /// anything else; collapse_edge_before() asks the second (O's link condition) last, after the
+    /// base's rules and the link condition with the features. False refuses; the loop counts its
+    /// own refusals.
+    std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow3d.cpp; EXPERIMENTAL 12-15, the
     /// port of 2D's TopoOffsetTriMesh::GrowSpacing, which says why): the separation test of the
     /// remesh insertions (R3a's length splits, the quality step's splits). While `on`, a midpoint

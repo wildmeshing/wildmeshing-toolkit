@@ -2405,6 +2405,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (t.size() == 1) {
                 if (inO_v(t[0])) ++in_two_bands;
                 m_vertex_extra[t[0]].label = 2;
+                m_vertex_extra[t[0]].m_is_on_input = false; // label 1 iff on I (close_labels())
                 set_vband(t[0], k);
             } else if (t.size() == 2) {
                 if (inO_e(t[0], t[1])) ++in_two_bands;
@@ -2520,7 +2521,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // 1.28e7, after 1.04e7): a tet at a changed after the step's refresh and its stored quality
     // was not updated. surface_leaves_envelope, edge_leaves_envelope, feature_point and
     // after_order2_chord 0 everywhere. Wall within 8% (r10_sphere_convex_d_in 161.1 -> 173.0 s,
-    // r2_sphere_convex_c 184.9 -> 195.2 s).
+    // r2_sphere_convex_c 184.9 -> 195.2 s). Since the grow path's splits write m_is_on_input and
+    // the stored quality (marching_split_edge_after(), split_face_after(), split_tet_after()) and
+    // the take's relabel the flag: MEASURED (u4 against u3, the 8 cases, u3 identical to s43):
+    // outputs identical in all 8, app_leaves_input and quality 0 in every round; no vertex's flag
+    // disagrees with its label at any R3 phase (step4_stale()); the stored quality is stale only
+    // at round 1's R3 start, from the construction (21417-43032 tets), so the refresh where R3b
+    // starts matters in round 1 alone (0 stale at every phase of the later rounds).
     const bool collapse_engine_rules = env_on("WMTK_GROW_COLLAPSE_ENGINE_RULES");
     // WMTK_GROW_HOLD_TRACKED=1: from the start of the loop every tracked face is held to its
     // labels' envelopes (m_t_ops_grow_hold_tracked: face_is_held(), surface_envelope_for_face()),
@@ -2533,7 +2540,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // envelopes 0 at every R3 start and after every phase, in every round of every case, and R3a's
     // containment check never throws; outputs identical in 6, different in r10_sphere_convex_a_in
     // (rounds 2, final worst AMIPS 35.48 -> 35.56) and r10_sphere_convex_d_in (rounds 4, 73.13 ->
-    // 73.34); wall within 3%.
+    // 73.34); wall within 3%. Again with the grow path's splits keeping m_is_on_input and the
+    // stored quality (u5 against s45): identical but r2_sphere_convex_c (rounds 3, final worst
+    // AMIPS 60.16, both unchanged), whose 30 app_leaves_input and 2 AMIPS refusals on the stale
+    // state are gone; the outside count 0 at every R3 start, no throw.
     const bool hold_tracked = env_on("WMTK_GROW_HOLD_TRACKED");
     struct HoldReset
     {
@@ -2541,6 +2551,46 @@ void TopoOffsetTetMesh::t_ops_grow()
         ~HoldReset() { on = false; }
     } hold_reset{m_t_ops_grow_hold_tracked};
     m_t_ops_grow_hold_tracked = hold_tracked;
+    // WMTK_GROW_FEATURE_ENGINE=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES and WMTK_GROW_HOLD_TRACKED):
+    // try_collapse() no longer holds the tracked features by their orders (a tracked point never
+    // removed; a vertex of order 1 or 2 only along an edge of its order); the engine's rules for
+    // them decide: the point ball (collapse_breaks_feature_point()), the curves' tubes, every
+    // tracked face left at b in its labels' envelopes, the order-2 chord, the link condition of
+    // the tracked features, and the component's app_leaves_region and app_order2. Why: decided
+    // (Uday, step 4), the engine's tracked-feature rules in place of the order rule. Without
+    // the engine's rules nothing would hold a feature, and without the hold a tracked face where
+    // O's front lies on it would have no envelope. MEASURED (u6 against u5, the 8 cases): the
+    // order rule's refusals (R3b's last pass, summed over rounds: 33-1376 tracked point, 24-81955
+    // off its feature) are 0, and the engine's rules refuse in their place (over R3b and the
+    // quality step: feature_point 39-43 in one_edge and double_sphere_through,
+    // surface_leaves_envelope 92-7108, app_order2 5-723, app_leaves_region 173-276,
+    // app_leaves_input 7-28, edge_leaves_envelope 11-102, feature_leaves_tube 10, substructure_link
+    // 8), the rest by try_collapse()'s other guards. Outputs identical in 7; double_sphere_through
+    // differs (rounds 5, final worst AMIPS 83.95, R3b's collapses per round the same). Every anchor
+    // kept within its radius (feature_retention()), the tracked curve edges and surface faces
+    // counted as without it, the volume of I as without it (double_sphere_through 1.33764
+    // -> 1.33710 against 1.33707, r2_sphere_convex_c 0.45633 -> 0.45584 both), the outside count 0
+    // at every R3 start. Wall within 5%.
+    const bool feature_engine = env_on("WMTK_GROW_FEATURE_ENGINE");
+    if (feature_engine && !(collapse_engine_rules && hold_tracked))
+        log_and_throw_error(
+            "WMTK_GROW_FEATURE_ENGINE runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES and "
+            "WMTK_GROW_HOLD_TRACKED");
+    // WMTK_GROW_COLLAPSE_HOOKS=1 (with WMTK_GROW_COLLAPSE_ENGINE_RULES): try_collapse()'s rules
+    // for O and the level set (o_rules_front(), o_rules_sub(), o_rules_link()) run inside the
+    // engine's collapse, through its application hooks (m_t_ops_grow_collapse_vertex: first in
+    // collapse_before_vertex(); m_t_ops_grow_collapse_last: O's link condition, last in
+    // collapse_edge_before()), in place of ahead of its call; try_collapse() keeps its queue and
+    // its other guards. Each rule only reads the mesh, so where it runs decides only which guard
+    // counts a refusal: every one of them, and every engine refusal (c_engine), is a 3-edge guard
+    // of R3b's skip rule, so the skips, and the output, are the same. Why: step 4 runs R3b as
+    // the engine's collapse pass with our rules as its hooks; this moves the rules alone, ahead
+    // of the pass. MEASURED (u7 against u6, the 8 cases): out.msh md5 identical in all 8, rounds
+    // and worst AMIPS the same, wall within 5%.
+    const bool collapse_hooks = env_on("WMTK_GROW_COLLAPSE_HOOKS");
+    if (collapse_hooks && !collapse_engine_rules)
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_HOOKS runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES");
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
@@ -3086,6 +3136,148 @@ void TopoOffsetTetMesh::t_ops_grow()
         sp.a_refused += m_grow_spacing.refused - sp_refused0;
         return get_vertices().size() - before;
     };
+    // try_collapse()'s rules for O and the level set (2a, 3, 2 there), as functions of the try,
+    // so that WMTK_GROW_COLLAPSE_HOOKS can ask them inside the engine's collapse. Each returns
+    // false and counts the guard that refused.
+    const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // 2a. O's faces at a, held (from 2, below): each either keeps its plane with a renamed b,
+        // or is a face of O's boundary whose new face lies in the band. A vertex on no face of O's
+        // substructure (off O, on no edge of O, or of order 0 in it) has no such face, so the test
+        // runs on every a as 2 ran it on a of order 1 or more.
+        if (inO_v(a)) {
+            for (const F3& f : faces_at(a)) {
+                if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
+                if (coplanar(f, b)) continue;
+                if (o_tets_at(f) != 1) {
+                    ++rs.c_o_bend;
+                    return false;
+                }
+                std::array<Vector3d, 3> g;
+                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
+                // SCRATCH 12-16 night (WMTK_GROW_COLLAPSE_CONTACT=1): a face of O's boundary
+                // with a vertex off the level set (where O stops before the forbidden set) needs
+                // its new face only inside f <= delta + tol, R3d's side rule for a vertex of O;
+                // no such face lies in the band, so the band froze every collapse there.
+                const bool contact_f =
+                    collapse_contact &&
+                    (!on_level_set(f[0]) || !on_level_set(f[1]) || !on_level_set(f[2]));
+                if (contact_f ? tri_hi(g[0], g[1], g[2]) > fdelta + ftol
+                              : !in_band(g[0], g[1], g[2])) {
+                    ++rs.c_band;
+                    return false;
+                }
+                if (contact_f) ++collapse_contact_n;
+            }
+        }
+        // 3. The level set, the old loop's two rules read on O's labels, as 2D's: a collapse that
+        // puts b on the front needs b on the level set; with b off it, no front vertex nearer the
+        // level set than b (on it, or less far off it) leaves the front for b (Rule V): a, or a
+        // vertex c of Lk(a, b) whose star loses its last simplex off O.
+        std::set<size_t> opp; // the vertices of Lk(a, b)
+        for (const size_t t : tids_at_edge(a, b)) {
+            for (const size_t u : oriented_tet_vids(t)) {
+                if (u != a && u != b) opp.insert(u);
+            }
+        }
+        const bool b_front_after = (inO_v(a) || inO_v(b)) && off_o_after(a, b, b);
+        if (b_front_after && !front_lbl(b) && !on_level_set(b)) {
+            ++rs.c_join;
+            return false;
+        }
+        if (!on_level_set(b)) {
+            const double gap_b = std::abs(dist(b) - fdelta);
+            const auto nearer = [&](const size_t v) {
+                return on_level_set(v) || std::abs(dist(v) - fdelta) < gap_b;
+            };
+            bool sinks = front_lbl(a) && nearer(a);
+            for (const size_t c : opp) {
+                sinks = sinks || (front_lbl(c) && nearer(c) && !(inO_v(c) && off_o_after(a, b, c)));
+            }
+            if (sinks) {
+                ++rs.c_rule_v;
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto o_rules_sub = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
+        // 2. O, as 2D's: a vertex of O on no edge of O has nothing to collapse along; a vertex of
+        // O's substructure collapses only along it (on a surface of it along an edge of its faces,
+        // on a curve of it along that curve), and not at a point of it (order 3: 2D's "other than
+        // two of their edges"); the link condition with O's substructure. Held (2D: removed only
+        // where they are exactly collinear, or, on O's boundary, if the new front edge stays in
+        // the tolerance band): a curve of it only where its two edges at a are exactly collinear;
+        // each face of it at a either keeps its plane with a renamed b (exactly), or is a face of
+        // O's boundary (in one tet of O) whose new face (b, x, y) lies in the band delta +- tol on
+        // all of it. With the features' rules these keep O, and I, complexes of the same topology.
+        if (inO_v(a)) {
+            bool on_edge = false;
+            for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
+            if (!on_edge) {
+                ++rs.c_o_alone;
+                return false;
+            }
+            sub_install(o_sub, kept.o); // o_order_v() reads the engine's order from O's faces
+            const size_t oa = m_t_ops_grow_sub(0, {{a, size_t(-1), size_t(-1)}});
+            sub_clear();
+            if (oa == 3) {
+                ++rs.c_o_branch;
+                return false;
+            }
+            if (oa >= 1) {
+                if (o_order_e(a, b) < oa) {
+                    ++rs.c_off_o;
+                    return false;
+                }
+                if (oa == 2) {
+                    size_t c = a; // the other end of a's other edge of order 2
+                    for (const size_t y : link(a)) {
+                        if (y != b && o_order_e(a, y) == 2) c = y;
+                    }
+                    if (c == a || !collinear(c, a, b)) {
+                        ++rs.c_o_bend;
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    };
+    const auto o_rules_link = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
+        if (inO_v(a) && !link_ok_with(a, b, o_sub, kept.o)) {
+            ++rs.c_o_link;
+            return false;
+        }
+        return true;
+    };
+    // WMTK_GROW_COLLAPSE_HOOKS (see the switch): the rules above inside the engine's collapse,
+    // for the try under way (hook_rs, hook_kept: try_collapse() sets them around its engine call;
+    // null elsewhere). hook_refused: one of them refused it (counted there, not as c_engine).
+    RemeshStats* hook_rs = nullptr;
+    Kept2* hook_kept = nullptr;
+    bool hook_refused = false;
+    struct HookReset
+    {
+        TopoOffsetTetMesh& m;
+        ~HookReset()
+        {
+            m.m_t_ops_grow_collapse_vertex = nullptr;
+            m.m_t_ops_grow_collapse_last = nullptr;
+        }
+    } hook_reset{*this};
+    if (collapse_hooks) {
+        m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
+            if (hook_rs == nullptr) return true;
+            hook_refused =
+                !(o_rules_front(a, b, *hook_rs) && o_rules_sub(a, b, *hook_rs, *hook_kept));
+            return !hook_refused;
+        };
+        m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
+            if (hook_rs == nullptr) return true;
+            hook_refused = !o_rules_link(a, b, *hook_rs, *hook_kept);
+            return !hook_refused;
+        };
+    }
     // R3b's collapse a -> b (b keeps its place), if every guard passes; rs counts the refusals.
     // As 2D's try_collapse(), one dimension up; each guard below names its 2D rule.
     size_t step4_engine_logs = 0; // WMTK_GROW_STEP4_LOG: try_collapse()'s engine refusals logged
@@ -3103,15 +3295,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         // R3 reads the engine's stored orders (TetOptimizerMesh::substructure_order_of_vertex() /
         // _of_edge(): the stored faces, the feature tags, the anchors), which leave the wall out
         // (the box rule below holds it): a point (order 3) is never removed, a vertex of order 1
-        // or 2 only along an edge of its order.
-        const size_t oa = substructure_order_of_vertex(a);
-        if (oa == 3) {
-            ++rs.c_point;
-            return false;
-        }
-        if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
-            ++rs.c_off_feature;
-            return false;
+        // or 2 only along an edge of its order. WMTK_GROW_FEATURE_ENGINE: the engine's rules in
+        // their place (see the switch).
+        if (!feature_engine) {
+            const size_t oa = substructure_order_of_vertex(a);
+            if (oa == 3) {
+                ++rs.c_point;
+                return false;
+            }
+            if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
+                ++rs.c_off_feature;
+                return false;
+            }
         }
         // The domain wall is in no envelope and stays exact: a wall vertex on one plane of the box
         // moves in it, one on an edge of the box along it, a box vertex never (2D: a wall vertex
@@ -3193,64 +3388,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++rs.c_long;
             return false;
         }
-        // 2a. O's faces at a, held (from 2, below): each either keeps its plane with a renamed b,
-        // or is a face of O's boundary whose new face lies in the band. A vertex on no face of O's
-        // substructure (off O, on no edge of O, or of order 0 in it) has no such face, so the test
-        // runs on every a as 2 ran it on a of order 1 or more.
-        if (inO_v(a)) {
-            for (const F3& f : faces_at(a)) {
-                if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
-                if (coplanar(f, b)) continue;
-                if (o_tets_at(f) != 1) {
-                    ++rs.c_o_bend;
-                    return false;
-                }
-                std::array<Vector3d, 3> g;
-                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
-                // SCRATCH 12-16 night (WMTK_GROW_COLLAPSE_CONTACT=1): a face of O's boundary
-                // with a vertex off the level set (where O stops before the forbidden set) needs
-                // its new face only inside f <= delta + tol, R3d's side rule for a vertex of O;
-                // no such face lies in the band, so the band froze every collapse there.
-                const bool contact_f =
-                    collapse_contact &&
-                    (!on_level_set(f[0]) || !on_level_set(f[1]) || !on_level_set(f[2]));
-                if (contact_f ? tri_hi(g[0], g[1], g[2]) > fdelta + ftol
-                              : !in_band(g[0], g[1], g[2])) {
-                    ++rs.c_band;
-                    return false;
-                }
-                if (contact_f) ++collapse_contact_n;
-            }
-        }
-        // 3. The level set, the old loop's two rules read on O's labels, as 2D's: a collapse that
-        // puts b on the front needs b on the level set; with b off it, no front vertex nearer the
-        // level set than b (on it, or less far off it) leaves the front for b (Rule V): a, or a
-        // vertex c of Lk(a, b) whose star loses its last simplex off O.
-        std::set<size_t> opp; // the vertices of Lk(a, b)
-        for (const size_t t : tids_at_edge(a, b)) {
-            for (const size_t u : oriented_tet_vids(t)) {
-                if (u != a && u != b) opp.insert(u);
-            }
-        }
-        const bool b_front_after = (inO_v(a) || inO_v(b)) && off_o_after(a, b, b);
-        if (b_front_after && !front_lbl(b) && !on_level_set(b)) {
-            ++rs.c_join;
-            return false;
-        }
-        if (!on_level_set(b)) {
-            const double gap_b = std::abs(dist(b) - fdelta);
-            const auto nearer = [&](const size_t v) {
-                return on_level_set(v) || std::abs(dist(v) - fdelta) < gap_b;
-            };
-            bool sinks = front_lbl(a) && nearer(a);
-            for (const size_t c : opp) {
-                sinks = sinks || (front_lbl(c) && nearer(c) && !(inO_v(c) && off_o_after(a, b, c)));
-            }
-            if (sinks) {
-                ++rs.c_rule_v;
-                return false;
-            }
-        }
+        // 2a and 3 (o_rules_front()). WMTK_GROW_COLLAPSE_HOOKS: inside the engine's collapse
+        // instead (see the switch).
+        if (!collapse_hooks && !o_rules_front(a, b, rs)) return false;
         // The link condition with the features: the engine's condition on its stored
         // substructure (no hook: the stored faces, the feature tags, the stored orders and the
         // anchors), the wall left out; the collapse's classical link condition
@@ -3261,50 +3401,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++rs.c_feature_link;
             return false;
         }
-        // 2. O, as 2D's: a vertex of O on no edge of O has nothing to collapse along; a vertex of
-        // O's substructure collapses only along it (on a surface of it along an edge of its faces,
-        // on a curve of it along that curve), and not at a point of it (order 3: 2D's "other than
-        // two of their edges"); the link condition with O's substructure. Held (2D: removed only
-        // where they are exactly collinear, or, on O's boundary, if the new front edge stays in
-        // the tolerance band): a curve of it only where its two edges at a are exactly collinear;
-        // each face of it at a either keeps its plane with a renamed b (exactly), or is a face of
-        // O's boundary (in one tet of O) whose new face (b, x, y) lies in the band delta +- tol on
-        // all of it. With the features' rules these keep O, and I, complexes of the same topology.
-        if (inO_v(a)) {
-            bool on_edge = false;
-            for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
-            if (!on_edge) {
-                ++rs.c_o_alone;
-                return false;
-            }
-            sub_install(o_sub, kept.o); // o_order_v() reads the engine's order from O's faces
-            const size_t oa = m_t_ops_grow_sub(0, {{a, size_t(-1), size_t(-1)}});
-            sub_clear();
-            if (oa == 3) {
-                ++rs.c_o_branch;
-                return false;
-            }
-            if (oa >= 1) {
-                if (o_order_e(a, b) < oa) {
-                    ++rs.c_off_o;
-                    return false;
-                }
-                if (oa == 2) {
-                    size_t c = a; // the other end of a's other edge of order 2
-                    for (const size_t y : link(a)) {
-                        if (y != b && o_order_e(a, y) == 2) c = y;
-                    }
-                    if (c == a || !collinear(c, a, b)) {
-                        ++rs.c_o_bend;
-                        return false;
-                    }
-                }
-            }
-            if (!link_ok_with(a, b, o_sub, kept.o)) {
-                ++rs.c_o_link;
-                return false;
-            }
-        }
+        // 2 (o_rules_sub(), o_rules_link()). WMTK_GROW_COLLAPSE_HOOKS: inside the engine's
+        // collapse instead (see the switch).
+        if (!collapse_hooks && !(o_rules_sub(a, b, rs, kept) && o_rules_link(a, b, rs, kept)))
+            return false;
         r3_removed.clear(); // the engine's hook forgets their entries (memo_forget())
         for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
         // The engine's collapse_edge() with the old loop's hooks (m_t_ops: the engine's
@@ -3341,7 +3441,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
         std::vector<Tuple> made;
+        hook_rs = collapse_hooks ? &rs : nullptr;
+        hook_kept = &kept;
+        hook_refused = false;
         const bool done = collapse_edge(e, made);
+        hook_rs = nullptr;
+        hook_kept = nullptr;
         m_t_ops_hold.local() = 0;
         m_t_ops = t_ops_was;
         m_op_rules = rules_was;
@@ -3390,7 +3495,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             memo_forget(r3_made);
         }
         r3_removed.clear();
-        if (!done && rs.c_C == c_C0) ++rs.c_engine;
+        if (!done && rs.c_C == c_C0 && !hook_refused) ++rs.c_engine;
         if (done) {
             sep_retire(a); // log only
             ++sp_since[1];
@@ -4410,6 +4515,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const auto& e : get_edges()) n += split_edge_is_due(e);
         return n;
     };
+    // WMTK_GROW_STEP4_LOG, log only: the volume of I alone (the tets of label 1).
+    const auto vol_I = [&]() {
+        double sum = 0.;
+        for (const size_t tid : all_tids()) {
+            if (m_tet_attribute[tid].label != 1) continue;
+            const T4 vs = oriented_tet_vids(tid);
+            const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
+                           z = P(vs[3]) - P(vs[0]);
+            sum += std::abs(u.dot(w.cross(z))) / 6.0;
+        }
+        return sum;
+    };
     const auto vol_O = [&]() {
         double sum = 0.;
         for (const size_t tid : all_tids()) {
@@ -4603,12 +4720,34 @@ void TopoOffsetTetMesh::t_ops_grow()
             p_free[1],
             p_free[2]);
     };
+    // WMTK_GROW_STEP4_LOG, log only: the state the engine's collapse rules read, against a fresh
+    // read: the tets whose stored quality is not get_quality()'s, the vertices whose
+    // m_is_on_input is not "label 1" (mark_input_complex_vertices()).
+    const auto step4_stale = [&](const char* where) {
+        size_t nq = 0, ni = 0;
+        for (const Tuple& t : get_tets()) {
+            nq += m_tet_attribute[t.tid(*this)].m_quality != get_quality(t) ? 1 : 0;
+        }
+        for (const Tuple& t : get_vertices()) {
+            const VertexExtra& ve = m_vertex_extra[t.vid(*this)];
+            ni += ve.m_is_on_input != (ve.label == 1) ? 1 : 0;
+        }
+        logger().info(
+            "\t[grow] round {} (WMTK_GROW_STEP4_LOG): {}: tets with a stale stored quality {}, "
+            "vertices with a stale m_is_on_input {}",
+            round,
+            where,
+            nq,
+            ni);
+    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         if (step4_log) step4_log_r3_start();
+        if (step4_log) step4_stale("R3 start");
         r3_begin();
         rs.q_start = worst_amips();
         const size_t lg0 = n_long();
         const double v0 = vol_O();
+        const double vi0 = step4_log ? vol_I() : 0.;
         double t0 = elapsed();
         rs.splits = r3a_split(rs);
         rs.t_a = elapsed() - t0;
@@ -4626,6 +4765,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         };
         std::array<long, size_t(CollapseReject::COUNT)> rej0{};
+        if (step4_log) step4_stale("R3b start");
         if (collapse_engine_rules) {
             refresh_quality();
             for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_collapse_reject[i].load();
@@ -4638,7 +4778,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.q_b = worst_amips();
         const size_t lg_b = n_long();
         const double v_b = vol_O();
+        const double vi_b = step4_log ? vol_I() : 0.;
         if (step4_log) step4_after("R3b");
+        if (step4_log) step4_stale("the quality step's start");
         if (collapse_engine_rules) refresh_quality();
         if (quality_ops) {
             r3q_ops();
@@ -4650,7 +4792,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         const size_t lg_q = n_long();
         const double v_q = vol_O();
+        const double vi_q = step4_log ? vol_I() : 0.;
         if (step4_log) step4_after("the quality step");
+        if (step4_log) step4_stale("after the quality step");
         if (collapse_engine_rules) {
             std::string by;
             for (size_t i = 0; i < rej0.size(); ++i) {
@@ -4711,6 +4855,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             v_q,
             v_c,
             vol_O());
+        if (step4_log) {
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_STEP4_LOG, R3 volume of I): before R3 {:.9g}, after "
+                "R3b {:.9g}, the quality step {:.9g}, R3d {:.9g}",
+                round,
+                vi0,
+                vi_b,
+                vi_q,
+                vol_I());
+        }
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
