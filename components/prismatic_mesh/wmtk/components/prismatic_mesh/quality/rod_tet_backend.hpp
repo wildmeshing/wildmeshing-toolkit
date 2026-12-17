@@ -30,6 +30,8 @@ class TaggedTetPatch final : public StockFixedBackground
     std::vector<Vector3d> relocation_origins;
     size_t gradient_attempts = 0, gradient_accepted = 0;
     double radius_coefficient = 0;
+    double face_coefficient = 0;
+    std::map<std::array<size_t, 2>, double> face_refinement_edges;
     size_t priority_splits = 0, priority_bg_splits = 0;
     size_t neighborhood_bg_moves = 0, neighborhood_interface_moves = 0;
 
@@ -41,6 +43,19 @@ class TaggedTetPatch final : public StockFixedBackground
             if (regions[tid] != 2 || std::cbrt(cell_quality(tid)) <= threshold) continue;
             for (size_t v : oriented_tet_vids(tid)) seeds[v] = true;
         }
+        if (geometry && geometry->face_fitting)
+            for (const auto& face : get_faces()) {
+                const auto other = face.switch_tetrahedron(*this);
+                if (!other || regions[face.tid(*this)] == regions[other->tid(*this)]) continue;
+                const auto ids = get_face_vids(face);
+                if (geometry
+                        ->face_radius_sample(
+                            {m_vertex_attribute[ids[0]].m_posf,
+                             m_vertex_attribute[ids[1]].m_posf,
+                             m_vertex_attribute[ids[2]].m_posf})
+                        .maximum_relative_error > geometry->face_distance_tolerance_ratio)
+                    for (size_t v : ids) seeds[v] = true;
+            }
         // Include complete cofaces on BOTH sides of every bad rod vertex. Even
         // a good BG tet may need to move to free the shared interface point.
         for (const auto& t : get_tets()) {
@@ -146,6 +161,9 @@ public:
             radius_coefficient =
                 surface_vertices ? geometry->radius_weight * cells.size() / double(surface_vertices)
                                  : 0;
+            if (geometry->face_fitting)
+                face_coefficient =
+                    geometry->radius_weight * cells.size() / geometry->reference_area;
         }
     }
 
@@ -368,8 +386,16 @@ public:
         std::sort(due.begin(), due.end(), [](const auto& a, const auto& b) {
             return a.first != b.first ? a.first > b.first : a.second < b.second;
         });
+        if (geometry->face_fitting)
+            std::stable_sort(due.begin(), due.end(), [&](const auto& a, const auto& b) {
+                const auto ai = face_refinement_edges.find(a.second);
+                const auto bi = face_refinement_edges.find(b.second);
+                const double ae = ai == face_refinement_edges.end() ? 0 : ai->second;
+                const double be = bi == face_refinement_edges.end() ? 0 : bi->second;
+                return ae > be;
+            });
         result["due_edges"] = due.size();
-        size_t attempted = 0, committed = 0, with_bg = 0;
+        size_t attempted = 0, committed = 0, with_bg = 0, geometry_splits = 0;
         for (const auto& [ratio, ids] : due) {
             if (committed >= limit || !remaining_split_budget() || (cancelled && cancelled()))
                 break;
@@ -381,6 +407,7 @@ public:
             const bool accepted = split_edge(e, children);
             committed += accepted;
             with_bg += accepted && bg;
+            geometry_splits += accepted && face_refinement_edges.count(ids);
             if (result["samples"].size() < 12)
                 result["samples"].push_back(
                     {{"edge", ids},
@@ -391,6 +418,7 @@ public:
         result["attempted"] = attempted;
         result["committed"] = committed;
         result["with_background_cofaces"] = with_bg;
+        result["face_distance_splits"] = geometry_splits;
         return result;
     }
     bool smooth_after(const Tuple& vertex) override
@@ -409,8 +437,21 @@ public:
         const bool surface = radius_mode ? !surface_faces.empty() : positions[v].m_is_on_surface;
         const double radius_before =
             radius_mode && surface ? geometry->radius_sample(origin).residual : 0;
+        double face_energy = 0, face_error = 0;
+        Vector3d face_gradient = Vector3d::Zero();
+        if (surface && geometry && geometry->face_fitting)
+            for (const auto& ids : surface_faces) {
+                const auto sample = geometry->face_radius_sample(
+                    {positions[ids[0]].m_posf, positions[ids[1]].m_posf, positions[ids[2]].m_posf});
+                face_energy += sample.energy;
+                face_error = std::max(face_error, sample.maximum_relative_error);
+                for (int k = 0; k < 3; ++k)
+                    if (ids[k] == v) face_gradient += sample.gradient[k];
+            }
         if (projected_relocation && std::cbrt(maximum) <= relocation_threshold &&
-            (!radius_mode || !surface || std::abs(radius_before) <= .01))
+            (!radius_mode || !surface || std::abs(radius_before) <= .01) &&
+            (!geometry || !geometry->face_fitting ||
+             face_error <= geometry->face_distance_tolerance_ratio))
             return false;
         ++gradient_attempts;
         std::vector<std::array<double, 12>> assembled;
@@ -432,6 +473,8 @@ public:
             const auto sample = geometry->radius_sample(origin);
             gradient += 2 * radius_coefficient * sample.residual * sample.gradient;
             before += radius_coefficient * radius_before * radius_before / scale;
+            gradient += face_coefficient * face_gradient;
+            before += face_coefficient * face_energy / scale;
         }
         if (gradient.size() != 3 || !gradient.allFinite() || !(gradient.stableNorm() > 0))
             return false;
@@ -494,6 +537,16 @@ public:
             if (radius_mode && surface) {
                 const double residual = geometry->radius_sample(candidate).residual;
                 after += radius_coefficient * residual * residual / scale;
+                if (geometry->face_fitting)
+                    for (const auto& ids : surface_faces)
+                        after += face_coefficient *
+                                 geometry
+                                     ->face_radius_sample(
+                                         {positions[ids[0]].m_posf,
+                                          positions[ids[1]].m_posf,
+                                          positions[ids[2]].m_posf})
+                                     .energy /
+                                 scale;
             }
             if (!std::isfinite(after) || (!radius_mode && worst > maximum * (1 + 1e-10)) ||
                 !(after < before - 1e-12 * std::max(1., before)))
@@ -669,6 +722,7 @@ public:
     {
         localized_refinement = true;
         m_force_split_edges.clear();
+        face_refinement_edges.clear();
         const size_t capacity = m_vertex_attribute.size();
         std::vector<uint8_t> active(capacity, false);
         std::vector<std::vector<std::pair<size_t, double>>> neighbors(capacity);
@@ -702,6 +756,46 @@ public:
                 }
             if (longest > 0) m_force_split_edges.insert(wmtk::simplex::Edge(chosen[0], chosen[1]));
         }
+        std::vector<double> face_sizes(capacity, m_params.l);
+        size_t bad_faces = 0;
+        if (geometry && geometry->face_fitting)
+            for (const auto& face : get_faces()) {
+                const auto other = face.switch_tetrahedron(*this);
+                if (!other || regions[face.tid(*this)] == regions[other->tid(*this)]) continue;
+                const auto ids = get_face_vids(face);
+                const double error = geometry
+                                         ->face_radius_sample(
+                                             {m_vertex_attribute[ids[0]].m_posf,
+                                              m_vertex_attribute[ids[1]].m_posf,
+                                              m_vertex_attribute[ids[2]].m_posf})
+                                         .maximum_relative_error;
+                if (error <= geometry->face_distance_tolerance_ratio) continue;
+                ++bad_faces;
+                const double target =
+                    m_params.l * std::clamp(
+                                     std::sqrt(geometry->face_distance_tolerance_ratio / error),
+                                     .125,
+                                     1.);
+                double longest = -1;
+                std::array<size_t, 2> chosen{};
+                for (int k = 0; k < 3; ++k) {
+                    active[ids[k]] = true;
+                    face_sizes[ids[k]] = std::min(face_sizes[ids[k]], target);
+                    const auto edge = tuple_from_edge({ids[k], ids[(k + 1) % 3]});
+                    if (edge.is_boundary_edge(*this) ||
+                        m_feature_edge_attribute[edge.eid(*this)].is_tagged())
+                        continue;
+                    std::array<size_t, 2> key{ids[k], ids[(k + 1) % 3]};
+                    std::sort(key.begin(), key.end());
+                    face_refinement_edges[key] = std::max(face_refinement_edges[key], error);
+                    if (get_length2(edge) > longest) {
+                        longest = get_length2(edge);
+                        chosen = key;
+                    }
+                }
+                if (longest > 0)
+                    m_force_split_edges.insert(wmtk::simplex::Edge(chosen[0], chosen[1]));
+            }
         for (int ring = 0; ring < rings; ++ring) {
             auto grown = active;
             for (const auto& v : get_vertices())
@@ -743,6 +837,8 @@ public:
                 : core[id]
                     ? m_params.l
                     : std::max(m_params.l, m_params.l * m_vertex_attribute[id].m_sizing_scalar);
+            if (geometry && geometry->face_fitting && active[id])
+                sizes[id] = std::min(sizes[id], face_sizes[id]);
         }
         // Reapply immutable-edge floors on the current topology. Collapse takes
         // the smaller endpoint size, and swaps change the grading graph.
@@ -776,7 +872,9 @@ public:
             for (const auto& v : get_vertices()) {
                 const size_t id = v.vid(*this);
                 if (core[id] && !immutable[id])
-                    sizes[id] = std::min(sizes[id], active[id] ? refined_length : m_params.l);
+                    sizes[id] = std::min(
+                        sizes[id],
+                        std::min(active[id] ? refined_length : m_params.l, face_sizes[id]));
             }
             using Entry = std::pair<double, size_t>;
             std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> fine;
@@ -801,6 +899,11 @@ public:
             {"rings", rings},
             {"interior_target_length", refined_length},
             {"immutable_sizing_refreshed", true}};
+        if (geometry && geometry->face_fitting) {
+            result["bad_distance_faces"] = bad_faces;
+            result["face_distance_edges"] = face_refinement_edges.size();
+            result["face_distance_tolerance_ratio"] = geometry->face_distance_tolerance_ratio;
+        }
         if (radius_mode) {
             size_t bg_cells = 0, bg_vertices = 0, free_bg_vertices = 0, fixed_core = 0;
             double free_bg_max = 0;
@@ -911,6 +1014,27 @@ public:
             result.quality["radius_max_relative_error"] = max_error;
             result.quality["optimization_energy"] = result.quality["average_AMIPS"].get<double>() +
                                                     geometry->radius_weight * mean_squared;
+            if (geometry->face_fitting) {
+                double face_energy = 0, area = 0, maximum = 0;
+                size_t bad_faces = 0;
+                for (const auto& f : result.interface_triangles) {
+                    const auto sample = geometry->face_radius_sample(
+                        {result.points[f[0]], result.points[f[1]], result.points[f[2]]});
+                    face_energy += sample.energy;
+                    area += sample.area;
+                    maximum = std::max(maximum, sample.maximum_relative_error);
+                    bad_faces +=
+                        sample.maximum_relative_error > geometry->face_distance_tolerance_ratio;
+                }
+                result.quality["face_radius_energy"] = face_energy / geometry->reference_area;
+                result.quality["face_radius_rms_relative_error"] =
+                    area > 0 ? std::sqrt(face_energy / area) : 0;
+                result.quality["face_radius_max_relative_error"] = maximum;
+                result.quality["face_over_tolerance"] = bad_faces;
+                result.quality["optimization_energy"] =
+                    result.quality["optimization_energy"].get<double>() +
+                    geometry->radius_weight * face_energy / geometry->reference_area;
+            }
         }
         return result;
     }

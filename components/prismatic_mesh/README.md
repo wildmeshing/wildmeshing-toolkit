@@ -1084,6 +1084,35 @@ A broad radial bound prevents runaway positions; the configured radius is a soft
 target, not a guaranteed tolerance. The report records the bound, radius RMS/max errors,
 AMIPS, selected checkpoint and whether the material topology was retained.
 
+`face_fitting=true` (default false) additionally fits the remeshable triangular
+rod/BG interface, including joints. It samples each face's three edge midpoints
+and centroid and measures `distance_to_nearest_centerline / rod_radius - 1`.
+An area-weighted squared face residual, normalized by the fixed entry reference
+area and weighted by `radius_weight`, enters both relocation and checkpoint
+selection. Its gradient includes the sample interpolation and triangle area.
+The initial broad radius bound and later face checks use the same vertices,
+midpoints and centroid; it is not enlarged by later operations.
+
+Faces exceeding `face_distance_tolerance_ratio` (default 0.1, relative to radius)
+trigger refinement even when their tets already meet the AMIPS threshold.
+Their local target length is reduced by `sqrt(tolerance / error)`, clamped to
+between one eighth and one times the usual target, and their eligible interface
+edges take priority in the sizing split queue. The neighboring BG sizing follows
+the same grading and fixed-interface policies. Existing native cells, centerline
+features and patch cuts retain their protections. The face tolerance guides
+refinement rather than imposing a hard acceptance limit; the report separately
+records face RMS/max residuals, faces over tolerance and whether this target was
+met. This sampled fit is not a full-face Hausdorff bound. For example:
+
+```json
+"quality_improvement_options": {
+  "rod_tet_remeshing": {
+    "face_fitting": true,
+    "face_distance_tolerance_ratio": 0.1
+  }
+}
+```
+
 The isotropic sizing field starts at `target_length_ratio * rod_radius` (default 0.25).
 In radius mode this applies to every rod tet and `background_rings` shared-vertex rings
 of BG tets (default 2), including healthy cells. Two additional BG rings form a transition

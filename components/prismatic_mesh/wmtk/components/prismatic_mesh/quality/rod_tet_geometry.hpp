@@ -4,6 +4,7 @@
 #include <wmtk/envelope/Envelope.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -28,12 +29,35 @@ public:
     bool radius_driven;
     double radius_weight;
     double radius_limit;
+    bool face_fitting;
+    double face_distance_tolerance_ratio;
+    double reference_area = 0;
 
     struct RadiusSample
     {
         double residual;
         Point gradient;
     };
+
+    struct FaceRadiusSample
+    {
+        double energy = 0;
+        double area = 0;
+        double maximum_relative_error = 0;
+        std::array<Point, 3> gradient{Point::Zero(), Point::Zero(), Point::Zero()};
+    };
+
+    static std::array<Point, 7> triangle_samples(const Triangle& t)
+    {
+        return {
+            t[0],
+            t[1],
+            t[2],
+            .5 * (t[0] + t[1]),
+            .5 * (t[1] + t[2]),
+            .5 * (t[2] + t[0]),
+            (t[0] + t[1] + t[2]) / 3};
+    }
 
     RodTetGeometry(
         const std::vector<Point>& vertices,
@@ -43,7 +67,9 @@ public:
         double eps,
         const std::vector<std::array<Point, 2>>& segments = {},
         bool use_radius = false,
-        double weight = 100)
+        double weight = 100,
+        bool fit_faces = false,
+        double face_tolerance = .1)
         : points(vertices)
         , faces(triangles)
         , joint_faces(joints)
@@ -52,12 +78,21 @@ public:
         , radius_driven(use_radius)
         , radius_weight(weight)
         , radius_limit(2 * r)
+        , face_fitting(use_radius && fit_faces)
+        , face_distance_tolerance_ratio(face_tolerance)
     {
         if (faces.empty() || faces.size() != joint_faces.size() || !(radius > 0) ||
             !(tolerance > 0))
             throw std::invalid_argument("rod_tet_invalid_geometry_reference");
         if (radius_driven && segments.empty())
             throw std::invalid_argument("rod_tet_radius_field_requires_centerline");
+        for (const auto& f : faces)
+            reference_area +=
+                .5 * (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]).norm();
+        if (face_fitting &&
+            (!(reference_area > 0) || !std::isfinite(face_distance_tolerance_ratio) ||
+             !(face_distance_tolerance_ratio > 0)))
+            throw std::invalid_argument("rod_tet_invalid_face_fitting_reference");
         if (!radius_driven) {
             surface = std::make_shared<Envelope>(true);
             surface->init(points, faces, tolerance);
@@ -75,11 +110,15 @@ public:
             curve = std::make_shared<Envelope>(true);
             curve->init(v, e, radius_driven ? 2 * radius_limit : radius);
             if (radius_driven) {
+                // A face spanning multiple centerline segments can have an
+                // interior sample farther from the curve than its vertices.
+                // Initialize the bound with the same samples used for checks.
                 for (const auto& f : faces)
-                    for (int k = 0; k < 3; ++k)
+                    for (const auto& p :
+                         triangle_samples({points[f[0]], points[f[1]], points[f[2]]}))
                         radius_limit = std::max(
                             radius_limit,
-                            std::sqrt(curve->squared_distance(points[f[k]])) * (1 + 1e-8));
+                            std::sqrt(curve->squared_distance(p)) * (1 + 1e-8));
                 curve->init(v, e, 2 * radius_limit);
             }
         }
@@ -94,6 +133,37 @@ public:
         return {
             length / radius - 1,
             length > 1e-12 * radius ? Point(d / (length * radius)) : Point::Zero()};
+    }
+
+    FaceRadiusSample face_radius_sample(const Triangle& t) const
+    {
+        FaceRadiusSample result;
+        const Point u = t[1] - t[0], v = t[2] - t[0];
+        const Point cross = u.cross(v);
+        const double length = cross.norm();
+        result.area = .5 * length;
+        if (!(length > 0)) return result;
+        const Point normal = cross / length;
+        std::array<Point, 3> area_gradient;
+        area_gradient[1] = .5 * v.cross(normal);
+        area_gradient[2] = .5 * normal.cross(u);
+        area_gradient[0] = -area_gradient[1] - area_gradient[2];
+        // Area weighting makes the objective insensitive to simply duplicating
+        // samples by subdividing a face. Include area derivatives in relocation.
+        const std::array<std::array<double, 3>, 4> barycentric{
+            {{{.5, .5, 0}}, {{0, .5, .5}}, {{.5, 0, .5}}, {{1. / 3, 1. / 3, 1. / 3}}}};
+        double mean_squared = 0;
+        for (const auto& b : barycentric) {
+            const auto sample = radius_sample(b[0] * t[0] + b[1] * t[1] + b[2] * t[2]);
+            mean_squared += .25 * sample.residual * sample.residual;
+            result.maximum_relative_error =
+                std::max(result.maximum_relative_error, std::abs(sample.residual));
+            for (int k = 0; k < 3; ++k)
+                result.gradient[k] += .5 * result.area * b[k] * sample.residual * sample.gradient;
+        }
+        result.energy = result.area * mean_squared;
+        for (int k = 0; k < 3; ++k) result.gradient[k] += mean_squared * area_gradient[k];
+        return result;
     }
 
     bool point_allowed(const Point& p) const
@@ -120,10 +190,9 @@ public:
     bool triangle_allowed(const Triangle& t) const
     {
         if (radius_driven) {
-            for (int i = 0; i < 3; ++i)
-                if (!point_allowed(t[i]) || !point_allowed(.5 * (t[i] + t[(i + 1) % 3])))
-                    return false;
-            return point_allowed((t[0] + t[1] + t[2]) / 3);
+            for (const auto& p : triangle_samples(t))
+                if (!point_allowed(p)) return false;
+            return true;
         }
         if (surface->is_outside(t)) return false;
         return point_allowed(t[0]) && point_allowed(t[1]) && point_allowed(t[2]);

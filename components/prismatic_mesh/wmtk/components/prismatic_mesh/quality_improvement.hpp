@@ -14,6 +14,8 @@ struct RodTetRemeshingOptions
     bool topology_enabled = true;
     bool preserve_offset_surface = false;
     double radius_weight = 100;
+    bool face_fitting = false;
+    double face_distance_tolerance_ratio = 0.1;
     double bad_quality_threshold = 100;
     double target_length_ratio = 0.25;
     int background_rings = 2;

@@ -18,6 +18,8 @@ RodTetRemeshingOptions RodTetRemeshingOptions::from_json(const nlohmann::json& j
     ROD_TET_OPTION(topology_enabled);
     ROD_TET_OPTION(preserve_offset_surface);
     ROD_TET_OPTION(radius_weight);
+    ROD_TET_OPTION(face_fitting);
+    ROD_TET_OPTION(face_distance_tolerance_ratio);
     ROD_TET_OPTION(bad_quality_threshold);
     ROD_TET_OPTION(target_length_ratio);
     ROD_TET_OPTION(background_rings);
@@ -47,6 +49,8 @@ nlohmann::json RodTetRemeshingOptions::json() const
         {"topology_enabled", topology_enabled},
         {"preserve_offset_surface", preserve_offset_surface},
         {"radius_weight", radius_weight},
+        {"face_fitting", face_fitting},
+        {"face_distance_tolerance_ratio", face_distance_tolerance_ratio},
         {"bad_quality_threshold", bad_quality_threshold},
         {"target_length_ratio", target_length_ratio},
         {"background_rings", background_rings},
@@ -61,6 +65,7 @@ nlohmann::json RodTetRemeshingOptions::json() const
 void RodTetRemeshingOptions::validate() const
 {
     if (!std::isfinite(radius_weight) || radius_weight <= 0 ||
+        !std::isfinite(face_distance_tolerance_ratio) || face_distance_tolerance_ratio <= 0 ||
         !std::isfinite(bad_quality_threshold) || bad_quality_threshold <= 3 ||
         !std::isfinite(target_length_ratio) || target_length_ratio <= 0 || background_rings < 1 ||
         background_rings > 10 || passes < 0 || passes > 100 || smoothing_sweeps < 0 ||
@@ -247,7 +252,9 @@ nlohmann::json remesh_rod_tet_regions(
             radius * options.surface_tolerance_ratio,
             centerline,
             !options.preserve_offset_surface,
-            options.radius_weight);
+            options.radius_weight,
+            options.face_fitting,
+            options.face_distance_tolerance_ratio);
         report["geometry_reference"] = {
             {"surface_tolerance", geometry->tolerance},
             {"surface_tolerance_ratio", options.surface_tolerance_ratio},
@@ -262,6 +269,8 @@ nlohmann::json remesh_rod_tet_regions(
                 {"mode", "radius"},
                 {"radius", radius},
                 {"radius_weight", options.radius_weight},
+                {"face_fitting", geometry->face_fitting},
+                {"face_distance_tolerance_ratio", options.face_distance_tolerance_ratio},
                 {"radius_field", "distance_to_embedded_centerline_capsule_union"},
                 {"hard_radius_limit", geometry->radius_limit},
                 {"old_surface_projection", false},
@@ -632,11 +641,14 @@ nlohmann::json remesh_rod_tet_regions(
         report["timed_out"] = deadline.expired();
         report["split_budget_exhausted"] = spent_splits >= options.split_budget;
         report["quality_target_reached"] = best.quality["over_target"].get<size_t>() == 0;
+        report["face_distance_target_reached"] =
+            !geometry->face_fitting || best.quality["face_over_tolerance"].get<size_t>() == 0;
+        report["target_reached"] = report["quality_target_reached"].get<bool>() &&
+                                   report["face_distance_target_reached"].get<bool>();
         report["remaining_bad_rod_tets"] = best.quality["rod_over_target"];
-        report["stop_reason"] = report["quality_target_reached"].get<bool>()
-                                    ? "quality_target_reached"
-                                : deadline.expired()        ? "time_limit"
-                                : !options.topology_enabled ? "relocation_sweeps_exhausted"
+        report["stop_reason"] = report["target_reached"].get<bool>() ? "quality_target_reached"
+                                : deadline.expired()                 ? "time_limit"
+                                : !options.topology_enabled          ? "relocation_sweeps_exhausted"
                                 : spent_splits >= options.split_budget ? "split_budget"
                                                                        : "passes_exhausted";
         if (selected_phase == "initial") {
@@ -788,6 +800,14 @@ nlohmann::json remesh_rod_tet_regions(
                 {"hard_radius_limit", geometry->radius_limit},
                 {"radius_rms_relative_error_movable", best.quality["radius_rms_relative_error"]},
                 {"radius_max_relative_error_movable", best.quality["radius_max_relative_error"]}};
+        if (geometry->face_fitting)
+            report["geometry_preservation"]["face_fitting"] = {
+                {"scope", "remeshable rod/background triangular interfaces, including joints"},
+                {"samples", "three edge midpoints and centroid"},
+                {"relative_tolerance", geometry->face_distance_tolerance_ratio},
+                {"rms_relative_error", best.quality["face_radius_rms_relative_error"]},
+                {"maximum_relative_error", best.quality["face_radius_max_relative_error"]},
+                {"faces_over_tolerance", best.quality["face_over_tolerance"]}};
         const double volume1 = native::volume(final);
         if (std::abs(volume1 - volume0) > 1e-9 * std::abs(volume0))
             throw std::runtime_error("rod_tet_domain_volume_changed");

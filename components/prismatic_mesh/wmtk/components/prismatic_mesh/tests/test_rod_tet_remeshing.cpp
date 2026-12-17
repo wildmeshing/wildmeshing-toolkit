@@ -181,6 +181,8 @@ TEST_CASE(
     REQUIRE(defaults.rod_tet_remeshing.topology_enabled);
     REQUIRE_FALSE(defaults.rod_tet_remeshing.preserve_offset_surface);
     REQUIRE(defaults.rod_tet_remeshing.radius_weight == 100);
+    REQUIRE_FALSE(defaults.rod_tet_remeshing.face_fitting);
+    REQUIRE(defaults.rod_tet_remeshing.face_distance_tolerance_ratio == .1);
     REQUIRE(defaults.rod_tet_remeshing.split_budget == 6000);
     REQUIRE(defaults.rod_tet_remeshing.split_batch_size == 256);
     REQUIRE(defaults.rod_tet_remeshing.surface_tolerance_ratio == .01);
@@ -195,6 +197,8 @@ TEST_CASE(
              {{"split_batch_size", 0}},
              {{"surface_tolerance_ratio", 0}},
              {{"surface_tolerance_ratio", -0.1}},
+             {{"face_distance_tolerance_ratio", 0}},
+             {{"face_distance_tolerance_ratio", -0.1}},
              {{"passes", -1}},
              {{"passes", 101}},
              {{"background_rings", 0}},
@@ -425,6 +429,77 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "radius geometry initializes bounds from the complete face samples",
+    "[prismatic_quality][rod_tet_remeshing]")
+{
+    std::vector<n::V> points;
+    std::vector<std::array<n::V, 2>> curve;
+    SECTION("an edge midpoint is farther than the reference vertices")
+    {
+        points = {{-1, 0, .05}, {0, 1, .05}, {-.9, 0, .05}};
+        curve = {{n::V(-1, 0, 0), n::V(0, 0, 0)}, {n::V(0, 0, 0), n::V(0, 1, 0)}};
+    }
+    SECTION("the face centroid is farther than its edges")
+    {
+        points = {{0, 0, 0}, {1, 0, 0}, {.5, std::sqrt(3.) / 2, 0}};
+        curve = {{points[0], points[1]}, {points[1], points[2]}, {points[2], points[0]}};
+    }
+    const q::RodTetGeometry geometry(points, {{0, 1, 2}}, {0}, .1, .001, curve, true, 100);
+    REQUIRE(geometry.radius_limit > .2);
+    CHECK(geometry.triangle_allowed({points[0], points[1], points[2]}));
+    const double initial_limit = geometry.radius_limit;
+    CHECK_FALSE(geometry.triangle_allowed(
+        {points[0] + n::V(0, 0, 1), points[1] + n::V(0, 0, 1), points[2] + n::V(0, 0, 1)}));
+    CHECK(geometry.radius_limit == initial_limit);
+}
+
+TEST_CASE(
+    "rod face distance energy has the complete area and sample gradient",
+    "[prismatic_quality][rod_tet_remeshing]")
+{
+    const std::vector<n::V> points{{1.1, .2, 0}, {.5, 1.2, .1}, {.9, .6, 1}};
+    const std::vector<std::array<n::V, 2>> curve{{n::V(0, 0, -2), n::V(0, 0, 2)}};
+    const q::RodTetGeometry geometry(points, {{0, 1, 2}}, {0}, 1, .01, curve, true, 100, true);
+    const q::RodTetGeometry::Triangle triangle{points[0], points[1], points[2]};
+    const auto sample = geometry.face_radius_sample(triangle);
+    REQUIRE(sample.energy > 0);
+    REQUIRE(sample.area > 0);
+    for (int v = 0; v < 3; ++v)
+        for (int axis = 0; axis < 3; ++axis) {
+            auto plus = triangle, minus = triangle;
+            plus[v][axis] += 1e-6;
+            minus[v][axis] -= 1e-6;
+            const double numerical = (geometry.face_radius_sample(plus).energy -
+                                      geometry.face_radius_sample(minus).energy) /
+                                     2e-6;
+            CHECK(std::abs(sample.gradient[v][axis] - numerical) < 1e-7);
+        }
+}
+
+TEST_CASE(
+    "rod face distance refines the interface even when AMIPS is below target",
+    "[prismatic_quality][rod_tet_remeshing]")
+{
+    CoupledRodBackgroundPatch fixture;
+    fixture.geometry->face_fitting = true;
+    fixture.geometry->face_distance_tolerance_ratio = .05;
+    auto backend = fixture.backend(false);
+    const auto before = backend->snapshot(1e9);
+    const auto sizing = backend->prepare_quality_refinement(1e9, 1, 0, 2);
+    INFO(sizing.dump(2));
+    CHECK(sizing["bad_tets"] == 0);
+    CHECK(sizing["bad_distance_faces"].get<size_t>() > 0);
+    CHECK(before.quality["face_over_tolerance"].get<size_t>() > 0);
+    backend->set_budget(1, [] { return false; });
+    const auto splits = backend->split_sizing_neighborhood(1);
+    INFO(splits.dump(2));
+    CHECK(splits["committed"] == 1);
+    CHECK(splits["face_distance_splits"] == 1);
+    const auto after = backend->snapshot(1e9);
+    CHECK(after.points.size() == before.points.size() + 1);
+}
+
+TEST_CASE(
     "rod neighborhood smoothing moves free BG vertices and preserves pinned interfaces",
     "[prismatic_quality][rod_tet_remeshing]")
 {
@@ -516,7 +591,7 @@ TEST_CASE(
         {n::V(1, 0, -1), n::V(1, 0, 1)},
         {n::V(0, 1, -1), n::V(0, 1, 1)}};
     auto geometry = std::make_shared<q::RodTetGeometry>(
-        points,
+        std::vector<n::V>{{0, 0, -.1}, {0, 0, .1}, {.05, 0, 0}},
         std::vector<Eigen::Vector3i>{{0, 1, 2}},
         std::vector<uint8_t>{0},
         .1,
@@ -524,7 +599,8 @@ TEST_CASE(
         curve,
         true,
         100);
-    // The vertices fit the radius bound, but the face crosses the gap between rods.
+    // A new face can cross the gap even when its vertices fit the fixed
+    // reference bound. Initializing from full face samples must not bypass it.
     for (size_t v : {0, 1, 2}) REQUIRE(geometry->point_allowed(points[v]));
     REQUIRE_FALSE(geometry->triangle_allowed({points[0], points[1], points[2]}));
     wmtk::OptimizerParameters params;
