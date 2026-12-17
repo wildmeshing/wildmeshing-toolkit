@@ -3596,6 +3596,10 @@ public:
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1, TOpsGrow3d.cpp): set around R3a's
+    /// split_all_edges(); its Midpoint splits then keep the longest-edge order of the
+    /// Optimization branch (split_edge_before() says why). As 2D's.
+    bool m_grow_r3a_longest = false;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow3d.cpp; EXPERIMENTAL 12-15, the
     /// port of 2D's TopoOffsetTriMesh::GrowSpacing, which says why): the separation test of the
     /// remesh insertions (R3a's length splits, the quality step's splits). While `on`, a midpoint

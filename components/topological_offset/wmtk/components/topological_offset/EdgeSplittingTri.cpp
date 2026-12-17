@@ -100,6 +100,21 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
         }
         return TriOptimizerMesh::split_edge_before(t);
     }
+    // SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1): R3a's pass keeps the longest-edge order: a
+    // split is refused while one of the triangles at its edge has a strictly longer edge over the
+    // split gate. As 3D's (EdgeSplittingTet.cpp), which says why.
+    if (m_grow_r3a_longest) {
+        const double l2 = get_length2(t);
+        for (const size_t fid : get_incident_fids_for_edge(t)) {
+            for (int j = 0; j < 3; ++j) {
+                const Tuple f = tuple_from_edge(fid, j);
+                if (get_length2(f) > l2 && split_edge_is_due(f)) {
+                    ++m_grow_r3a_longest_refused;
+                    return false;
+                }
+            }
+        }
+    }
     return marching_split_edge_before(t);
 }
 

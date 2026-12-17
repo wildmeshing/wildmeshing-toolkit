@@ -258,6 +258,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_R1_AFTER_R2 runs without WMTK_GROW_ENFORCE_LAST "
             "and WMTK_GROW_SPACING");
+    // WMTK_GROW_R3A_LONGEST=1 (SCRATCH 12-16 night): R3a's splits keep the longest-edge order
+    // (m_grow_r3a_longest; 3D's split_edge_before() says why). As 3D's.
+    const bool r3a_longest = [] {
+        const char* e = std::getenv("WMTK_GROW_R3A_LONGEST");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // WMTK_GROW_R1_SKIP=1 (SCRATCH 12-16 night, exact): an R1 take is skipped at a vertex whose
+    // closed star is unchanged since its last take there changed nothing. As 3D's, which says why.
+    const bool r1_skip = [] {
+        const char* e = std::getenv("WMTK_GROW_R1_SKIP");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (r1_skip && !r1_after_r2)
+        log_and_throw_error("WMTK_GROW_R1_SKIP=1 runs with WMTK_GROW_R1_AFTER_R2");
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
     // The take marks dropped once, at the first quiet exit check (see it): ids below
@@ -2409,7 +2423,15 @@ void TopoOffsetTriMesh::t_ops_grow()
             sp.a_refused += m_grow_spacing.refused - sp_refused0;
         };
         const size_t sep_m0 = vert_capacity();
+        m_grow_r3a_longest = r3a_longest;
+        const size_t waits0 = m_grow_r3a_longest_refused;
         split_all_edges();
+        m_grow_r3a_longest = false;
+        if (r3a_longest) {
+            logger().info(
+                "\t[grow] R3a: {} splits refused by the longest-edge order",
+                m_grow_r3a_longest_refused - waits0);
+        }
         for (size_t v = sep_m0; v < vert_capacity(); ++v) {
             if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 4);
         }
@@ -3327,6 +3349,18 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::set<Key> queue1, queue2; // each vertex at most once while queued
             std::set<size_t> restored;
             for (const FrontV& x : F) queue1.insert(key(x.v));
+            // WMTK_GROW_R1_SKIP: r1_known[v], the outcome of the last take_no_split(v) of R1 that
+            // changed nothing (1 held, 0 refused by (C)), -1 if none since Cl St(v) last changed.
+            // As 3D's, which says why it is exact, with triangles for tets.
+            std::vector<signed char> r1_known(r1_skip ? vert_capacity() : 0, -1);
+            std::vector<size_t> pre_ring;
+            size_t pre_vcap = 0, r1_skipped = 0;
+            const auto note_pre = [&](const size_t s) {
+                if (!r1_skip) return;
+                pre_ring = link(s);
+                pre_ring.push_back(s);
+                pre_vcap = vert_capacity();
+            };
             // After a take at s that changed the mesh (a claim or a split), every vertex of O in
             // Cl St(s) but s is queued in queue1 and leaves queue2: the claimed vertices and those
             // the pass made included. s itself: its take claimed every simplex of D(s) with its
@@ -3336,6 +3370,17 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++batches;
                 stopped = !positively_oriented(round, batches);
                 if (claimed_vs.empty() && st.splits() == splits0) return;
+                if (r1_skip) {
+                    std::vector<size_t> w = pre_ring;
+                    for (size_t v = pre_vcap; v < vert_capacity(); ++v) {
+                        if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
+                    }
+                    if (r1_known.size() < vert_capacity()) r1_known.resize(vert_capacity(), -1);
+                    for (const size_t x : w) {
+                        r1_known[x] = -1;
+                        for (const size_t y : link(x)) r1_known[y] = -1;
+                    }
+                }
                 for (const size_t v : link(s)) {
                     if (band_v(v) < 0) continue;
                     queue2.erase(key(v));
@@ -3347,6 +3392,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             const auto take_no_split = [&](const size_t s) {
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
+                note_pre(s);
                 if (!take(s, st, TAKE_NO_SPLIT, claimed_vs)) return false;
                 if (q2_pushed.count(s)) q2_no_restore.insert(s);
                 after_take(s, splits0);
@@ -3371,7 +3417,27 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
                     if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
-                    if (take_no_split(s)) {
+                    bool took;
+                    if (r1_skip && s < r1_known.size() && r1_known[s] >= 0) {
+                        // As take_no_split(s) with this outcome: nothing changes.
+                        ++r1_skipped;
+                        took = r1_known[s] == 1;
+                        claimed_vs.clear();
+                        if (took) {
+                            if (q2_pushed.count(s)) q2_no_restore.insert(s);
+                            ++batches;
+                            stopped = !positively_oriented(round, batches);
+                        }
+                    } else {
+                        const size_t sp0 = st.splits();
+                        took = take_no_split(s);
+                        if (r1_skip && claimed_vs.empty() && st.splits() == sp0) {
+                            if (r1_known.size() < vert_capacity())
+                                r1_known.resize(vert_capacity(), -1);
+                            r1_known[s] = took ? 1 : 0;
+                        }
+                    }
+                    if (took) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
                         continue;
@@ -3431,6 +3497,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                         }
                         claimed_vs.clear();
                         const size_t splits0 = st.splits();
+                        note_pre(s);
                         take(s, st, TAKE_RESTORED, claimed_vs);
                         restored.insert(s);
                         ++q2_takes;
@@ -3496,6 +3563,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_held,
                     r1_claimed ? "no" : "yes",
                     restorable_left ? "yes" : "no");
+                if (r1_skip) {
+                    logger().info(
+                        "\t[grow] round {} (WMTK_GROW_R1_SKIP): R1 takes skipped, closed star "
+                        "unchanged {}",
+                        round,
+                        r1_skipped);
+                }
                 queue1.clear();
                 queue2.clear();
                 if (!stopped) {

@@ -3433,6 +3433,11 @@ public:
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
     /// rolls back (connectivity and the attribute groups, labels included).
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// SCRATCH 12-16 night (WMTK_GROW_R3A_LONGEST=1, TOpsGrow2d.cpp): set around R3a's
+    /// split_all_edges(); its Midpoint splits then keep the longest-edge order (3D's
+    /// split_edge_before() says why), each refusal counted. As 3D's.
+    bool m_grow_r3a_longest = false;
+    size_t m_grow_r3a_longest_refused = 0;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
     /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
     /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex
