@@ -2591,6 +2591,96 @@ void TopoOffsetTetMesh::t_ops_grow()
     if (collapse_hooks && !collapse_engine_rules)
         log_and_throw_error(
             "WMTK_GROW_COLLAPSE_HOOKS runs only with WMTK_GROW_COLLAPSE_ENGINE_RULES");
+    // WMTK_GROW_COLLAPSE_PASS=1 (with WMTK_GROW_COLLAPSE_HOOKS): R3b is the engine's collapse pass
+    // (collapse_all_edges(true)) on the refreshed stored quality, under the rules
+    // WMTK_GROW_COLLAPSE_ENGINE_RULES sets, with the hooks: its queue (both directions, shortest
+    // first, the new tets' edges queued again, a refused try retried where the mesh changed) in
+    // place of R3b's passes and their skip rule. The quality step's collapse is the hooks and the
+    // engine's collapse_edge() alone. try_collapse()'s own guards then run nowhere: under the
+    // switches it needs they are the engine's, but for the flat half of 4 (a new tet at
+    // get_quality() >= MAX_ENERGY, which the engine's AMIPS rule admits where a is un-rounded or
+    // its star holds one), which runs first in the hook. The hook also records the try (r3_removed,
+    // a, b) and the (C) check's accept path drops the kept answers the collapse changes. The hooks
+    // keep state (brk_c, the memo, the kept answers) and the engine screens with dry runs only in
+    // its parallel passes: the loop runs at num_threads 0 only (thrown where it starts). Why: step
+    // 4, R3b as the engine's pass with our rules as its hooks. MEASURED (u8 against u7, the 8
+    // cases, every one changed): each converges, in the same rounds but two_segments (4 -> 5);
+    // final worst AMIPS higher in wall (47.49 -> 53.01), two_segments (63.81 -> 72.62),
+    // r10_sphere_convex_d_in (73.34 -> 78.15), r2_sphere_convex_c (60.16 -> 70.3), lower in point,
+    // one_edge, r10_sphere_convex_a_in, the same in double_sphere_through. The edges still shorter
+    // than 4/5 l s after R3b within 1% of u7's (higher by 0.6-1.0% in every round of the two
+    // largest, r10_sphere_convex_d_in and r2_sphere_convex_c, with fewer collapses in round 1:
+    // 22260 -> 22167, 30848 -> 30697; lower in the others); front vertices breaking (C) after R3
+    // as u7 (1 in round 1 of r10_sphere_convex_d_in, else 0). R3b slower in every round after the
+    // first (r10_sphere_convex_d_in 66.3/13.2/8.3/6.4 -> 80.7/26.1/18.7/15.0 s,
+    // r2_sphere_convex_c 85.8/16.4/9.1 -> 97.6/31.1/20.0 s; wall 180.6 -> 225.5 s, 202.7 ->
+    // 236.4 s): the tries 4 refused ahead of the engine's call now reach the engine's rules that
+    // run before its AMIPS rule and the hooks, surface_leaves_envelope among them
+    // (r10_sphere_convex_d_in, round 2: 31339 refusals against 985; inverted 37735 against 5295,
+    // the engine's AMIPS rule 77095 against 0, where u7's 4 refused 173959 for the worst AMIPS
+    // rising in R3b's last pass alone).
+    const bool collapse_pass = env_on("WMTK_GROW_COLLAPSE_PASS");
+    if (collapse_pass && !collapse_hooks)
+        log_and_throw_error("WMTK_GROW_COLLAPSE_PASS runs only with WMTK_GROW_COLLAPSE_HOOKS");
+    // WMTK_GROW_COLLAPSE_PASS_REPEAT=1 (with WMTK_GROW_COLLAPSE_PASS; a measured variant): the
+    // engine's collapse pass is called again while the last call collapsed an edge. Why: the
+    // pass retries a refused try only where an end of it changed, and some of our rules read up
+    // to 3 edges away (the link conditions, O's order, (C)). MEASURED (u8r against u8, the 8
+    // cases): in round 1, where the first call is u8's, the later calls collapse 0-19 edges; rounds
+    // the same, final worst AMIPS the same but wall's (53.01 -> 52.98); the edges still shorter
+    // than 4/5 l s after R3b fewer by 0-0.2% (r10_sphere_convex_d_in, round 1: 104663 -> 104521,
+    // where u7 left 103955); R3b 1.2-2.3 times slower (wall 225.5 -> 305.2 s, 236.4 -> 309.7 s in
+    // the two largest). The localized retry misses little; the difference to u7 is the engine's
+    // order.
+    const bool collapse_pass_repeat = env_on("WMTK_GROW_COLLAPSE_PASS_REPEAT");
+    if (collapse_pass_repeat && !collapse_pass)
+        log_and_throw_error(
+            "WMTK_GROW_COLLAPSE_PASS_REPEAT runs only with WMTK_GROW_COLLAPSE_PASS");
+    // WMTK_GROW_SWAP_HOOK=1: R3c's (and the quality step's) rule for O (nothing the swap removes
+    // in O's substructure: the edge of O's order 0, the face not O's) and the order-0 rule (an edge
+    // removed of stored order 0, off the box; a tracked-surface edge never flipped) run in the
+    // engine's swap through m_t_ops_grow_swap_hook (first in swap_before_interior() and in
+    // swap_before_surface()), instead of before its call; R3c keeps its loop. The hook reads
+    // the removed edge or face as the common vertices of the ring's tets. Why: step 4, the swaps
+    // as the engine's passes with our rules as their hooks. MEASURED (u8a against u8, the 8 cases,
+    // with WMTK_GROW_COLLAPSE_PASS): outputs identical in all 8.
+    const bool swap_hook = env_on("WMTK_GROW_SWAP_HOOK");
+    // WMTK_GROW_SWAP_PASS=1 (with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS): R3c is the
+    // engine's swap passes, once each, on the refreshed stored quality, under TetWild's rules:
+    // swap_all_edges_all(), then swap_all_faces(), each to convergence, longest first, in place of
+    // one pass over the edges and one over the faces. The hook also records the swap
+    // (r3_removed). The ring of one tag set and one label is the engine's (swap_capture_tag()).
+    // MEASURED (u8b against u8, the 8 cases, every one changed): each converges; rounds fewer in
+    // double_sphere_through (5 -> 4) and two_segments (5 -> 3), one more in r2_sphere_convex_c (3
+    // -> 4, its worst AMIPS 70.3 in each of the last three), the same in the others; final worst
+    // AMIPS 13.52-86.44 (u8: 14.2-83.95), higher in one_edge (32.8 -> 44.18), two_segments (72.62
+    // -> 79.45), r10_sphere_convex_d_in (78.15 -> 80.61). Round 1 makes more edge swaps (point
+    // 874 -> 1838, r10_sphere_convex_d_in 7269 -> 11580, r2_sphere_convex_c 12173 -> 19724) and
+    // fewer face swaps (30 -> 0, 470 -> 337, 749 -> 528). The swaps refused for (C) and the
+    // qclaim refusals of swaps rise, the latter over the run 484 -> 915 (wall), 3077 -> 5498
+    // (r10_sphere_convex_d_in), 3367 -> 7133 (r2_sphere_convex_c). R3c 1.2-1.7 times slower in
+    // round 1 (r10_sphere_convex_d_in 5.5 -> 7.3 s, r2_sphere_convex_c 7.9 -> 10.8 s), about as
+    // fast after it.
+    const bool swap_pass = env_on("WMTK_GROW_SWAP_PASS");
+    if (swap_pass && !(swap_hook && collapse_pass))
+        log_and_throw_error(
+            "WMTK_GROW_SWAP_PASS runs only with WMTK_GROW_SWAP_HOOK and WMTK_GROW_COLLAPSE_PASS");
+    // WMTK_GROW_SURFACE_FLIP=1 (with WMTK_GROW_SWAP_PASS): the hook no longer refuses an edge on a
+    // tracked surface in swap_before_surface(), so the engine's surface flip decides
+    // (prepare_surface_flip(), the component's swap_before_surface(), both new faces in their
+    // envelopes); the rule for O still runs there. The quality step's swaps still refuse such an
+    // edge (try_swap(), edge_free()): R3c's pass alone flips. MEASURED (u9 against u8b, the 8
+    // cases): outputs identical in point, one_edge, two_segments (no flip), different in the
+    // others; surface flips per round: wall 5/13/0, double_sphere_through 58/12/5,
+    // r10_sphere_convex_a_in 11/3, r10_sphere_convex_d_in 99/27/13/4, r2_sphere_convex_c
+    // 443/92/40/22. Each converges, in the same rounds but double_sphere_through (4 -> 3); final
+    // worst AMIPS the same but double_sphere_through (86.44 -> 83.74) and r10_sphere_convex_a_in
+    // (36.84 -> 36.54); tracked faces outside their labels' envelopes 0 after every R3 phase; every
+    // anchored tracked point keeps a vertex within its radius (feature_retention()); the qclaim
+    // refusals of swaps 5498 -> 5525 (r10_sphere_convex_d_in), 7133 -> 7208 (r2_sphere_convex_c).
+    const bool surface_flip = env_on("WMTK_GROW_SURFACE_FLIP");
+    if (surface_flip && !swap_pass)
+        log_and_throw_error("WMTK_GROW_SURFACE_FLIP runs only with WMTK_GROW_SWAP_PASS");
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
@@ -2954,6 +3044,21 @@ void TopoOffsetTetMesh::t_ops_grow()
     // it removes and of the tets it makes, and nothing else: their entries go (memo_forget())
     // before (C) is read on the new mesh, and again after a refusal, whose rollback brings the old
     // closed stars back (and may give a refused split's vertex id to a later one).
+    // The hooks' state (WMTK_GROW_COLLAPSE_HOOKS, WMTK_GROW_SWAP_HOOK; see the switches), for the
+    // operation under way: the counts and kept answers of the running pass or try (null
+    // elsewhere: try_collapse() and try_swap() set them around their engine call, R3b's and R3c's
+    // engine passes around the pass); hook_refused / swap_hook_refused: a hook refused it (counted
+    // there, not as the engine's). WMTK_GROW_COLLAPSE_PASS: the collapse the vertex hook let
+    // through (hook_a onto hook_b, hook_pending), whose kept answers the (C) check's accept path
+    // drops. WMTK_GROW_SURFACE_FLIP: flip_pending, a surface flip the hook let through, counted
+    // (n_flips) in the accept path.
+    RemeshStats* hook_rs = nullptr;
+    Kept2* hook_kept = nullptr;
+    bool hook_refused = false, hook_pending = false;
+    size_t hook_a = 0, hook_b = 0;
+    RemeshStats* swap_hook_rs = nullptr;
+    bool swap_hook_refused = false, flip_pending = false;
+    size_t n_flips = 0;
     std::vector<char> brk_c;
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     std::vector<T4> r3_removed, r3_made; // the running operation's tets, sorted vertices
@@ -3088,6 +3193,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const auto& [v, c] : now_c) {
                 if (v >= clm_c.size()) clm_c.resize(v + 1, 0);
                 clm_c[v] = c;
+            }
+            // WMTK_GROW_COLLAPSE_PASS: the collapse is accepted (no check runs after this one),
+            // so the kept answers it changes go, as try_collapse() drops them after a collapse.
+            if (hook_pending) {
+                hook_pending = false;
+                kept_drop(*hook_kept, r3_removed, hook_a, hook_b);
+                sep_retire(hook_a); // log only
+                ++sp_since[1];
+            }
+            if (flip_pending) {
+                flip_pending = false;
+                ++n_flips;
             }
             return true;
         };
@@ -3250,12 +3367,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return true;
     };
-    // WMTK_GROW_COLLAPSE_HOOKS (see the switch): the rules above inside the engine's collapse,
-    // for the try under way (hook_rs, hook_kept: try_collapse() sets them around its engine call;
-    // null elsewhere). hook_refused: one of them refused it (counted there, not as c_engine).
-    RemeshStats* hook_rs = nullptr;
-    Kept2* hook_kept = nullptr;
-    bool hook_refused = false;
+    // WMTK_GROW_COLLAPSE_HOOKS (see the switch): the rules above inside the engine's collapse
+    // (hook_rs and the others, declared with the (C) check).
     struct HookReset
     {
         TopoOffsetTetMesh& m;
@@ -3263,13 +3376,40 @@ void TopoOffsetTetMesh::t_ops_grow()
         {
             m.m_t_ops_grow_collapse_vertex = nullptr;
             m.m_t_ops_grow_collapse_last = nullptr;
+            m.m_t_ops_grow_swap_hook = nullptr;
         }
     } hook_reset{*this};
     if (collapse_hooks) {
         m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
             if (hook_rs == nullptr) return true;
+            hook_pending = false;
+            // WMTK_GROW_COLLAPSE_PASS: try_collapse()'s 4, its flat half (see the switch).
+            if (collapse_pass) {
+                for (const size_t t : tids_at(a)) {
+                    T4 ws = oriented_tet_vids(t);
+                    if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
+                    for (size_t& w : ws) {
+                        if (w == a) w = b;
+                    }
+                    if (get_quality(ws) >= MAX_ENERGY) {
+                        ++hook_rs->c_flat;
+                        hook_refused = true;
+                        return false;
+                    }
+                }
+            }
             hook_refused =
                 !(o_rules_front(a, b, *hook_rs) && o_rules_sub(a, b, *hook_rs, *hook_kept));
+            // WMTK_GROW_COLLAPSE_PASS: the try, for the (C) check (r3_removed: the engine's hook
+            // forgets their entries, memo_forget()) and its accept path (the kept answers).
+            if (!hook_refused && collapse_pass) {
+                r3_removed.clear();
+                for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
+                r3_made.clear();
+                hook_a = a;
+                hook_b = b;
+                hook_pending = true;
+            }
             return !hook_refused;
         };
         m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
@@ -3366,7 +3506,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             flat = flat || (!collapse_engine_rules && is_inverted(ws));
             worst_after = std::max(worst_after, get_quality(ws));
         }
-        if (flat || worst_after >= MAX_ENERGY) {
+        // WMTK_GROW_COLLAPSE_PASS: in the hook (see the switch).
+        if (!collapse_pass && (flat || worst_after >= MAX_ENERGY)) {
             ++rs.c_flat;
             return false;
         }
@@ -3376,9 +3517,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         // and 3D take the same rule here (Uday: "I really want the same method in 2d and 3d").
         // WMTK_GROW_COLLAPSE_ENGINE_AMIPS (see the switch): the engine's rule in its place.
         const double se3 = m_params.stop_energy * m_params.stop_energy * m_params.stop_energy;
-        if (collapse_engine_amips
-                ? !TetOptimizerMesh::collapse_quality_allowed(a, worst_after, worst_before)
-                : worst_after > (collapse_triwild ? std::max(worst_before, se3) : worst_before)) {
+        // WMTK_GROW_COLLAPSE_PASS: the engine's alone, on the stored quality, which the
+        // operations keep (see the switch).
+        if (!collapse_pass &&
+            (collapse_engine_amips
+                 ? !TetOptimizerMesh::collapse_quality_allowed(a, worst_after, worst_before)
+                 : worst_after > (collapse_triwild ? std::max(worst_before, se3) : worst_before))) {
             ++rs.c_amips;
             return false;
         }
@@ -3447,6 +3591,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const bool done = collapse_edge(e, made);
         hook_rs = nullptr;
         hook_kept = nullptr;
+        hook_pending = false;
         m_t_ops_hold.local() = 0;
         m_t_ops = t_ops_was;
         m_op_rules = rules_was;
@@ -3489,14 +3634,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         // the mesh back to what the kept answers read (their keys are sorted vertex ids, not tet
         // ids, and no hook is installed during the engine's call), so the try b -> a after a
         // refused a -> b reads the same link again from them.
-        if (done) kept_drop(kept, r3_removed, a, b);
+        if (done && !collapse_pass) kept_drop(kept, r3_removed, a, b); // else the check's
         if (!done) {
             memo_forget(r3_removed);
             memo_forget(r3_made);
         }
         r3_removed.clear();
         if (!done && rs.c_C == c_C0 && !hook_refused) ++rs.c_engine;
-        if (done) {
+        if (done && !collapse_pass) {
             sep_retire(a); // log only
             ++sp_since[1];
         }
@@ -3559,6 +3704,40 @@ void TopoOffsetTetMesh::t_ops_grow()
         return g;
     };
     const auto r3b_collapse = [&](RemeshStats& rs) {
+        // WMTK_GROW_COLLAPSE_PASS (see the switch): the engine's pass, its stored quality
+        // refreshed where R3b starts (WMTK_GROW_COLLAPSE_ENGINE_RULES), the hooks counting into rs.
+        if (collapse_pass) {
+            Kept2 kept; // through the pass, as through R3b's passes
+            hook_rs = &rs;
+            hook_kept = &kept;
+            r3_c_refused = &rs.c_C;
+            const bool t_ops_was = m_t_ops;
+            const OpRules rules_was = m_op_rules;
+            const bool limit_was = m_params.limit_collapse_length;
+            m_t_ops = false;
+            m_op_rules = OpRules::TetWild;
+            m_params.limit_collapse_length = collapse_limit_len;
+            while (true) {
+                const size_t nv0 = get_vertices().size();
+                collapse_all_edges(true);
+                ++rs.passes;
+                const size_t n = nv0 - get_vertices().size();
+                rs.collapses += n;
+                if (!collapse_pass_repeat || n == 0) break;
+            }
+            m_t_ops = t_ops_was;
+            m_op_rules = rules_was;
+            m_params.limit_collapse_length = limit_was;
+            hook_rs = nullptr;
+            hook_kept = nullptr;
+            hook_pending = false;
+            rs.c_C_all = rs.c_C;
+            for (const E2& ab : all_edges()) {
+                const double sr = sizing(ab[0], ab[1]), l2 = (P(ab[0]) - P(ab[1])).squaredNorm();
+                if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
+            }
+            return;
+        }
         struct Refused
         {
             size_t at; // the collapses done when both tries were refused
@@ -3824,6 +4003,47 @@ void TopoOffsetTetMesh::t_ops_grow()
         const FaceAttributes& fa = m_face_attribute[std::get<1>(tuple_from_face(f))];
         return !fa.m_is_surface_fs && fa.m_is_bbox_fs < 0;
     };
+    // WMTK_GROW_SWAP_HOOK (see the switch): the order-0 rule and the rule for O inside the
+    // engine's swap, the removed edge (two common vertices) or face (three) read from the ring.
+    if (swap_hook) {
+        m_t_ops_grow_swap_hook = [&](const std::vector<size_t>& tids, const bool surface) {
+            if (swap_hook_rs == nullptr) return true;
+            flip_pending = false;
+            std::vector<size_t> common;
+            for (const size_t v : oriented_tet_vids(tids[0])) {
+                bool all = true;
+                for (const size_t t : tids) {
+                    const T4 vs = oriented_tet_vids(t);
+                    all = all && std::find(vs.begin(), vs.end(), v) != vs.end();
+                }
+                if (all) common.push_back(v);
+            }
+            std::sort(common.begin(), common.end());
+            swap_hook_refused = true;
+            if (common.size() == 2) {
+                // WMTK_GROW_SURFACE_FLIP: a tracked-surface edge is the engine's flip's to judge.
+                if (surface ? !surface_flip : !edge_free(common[0], common[1])) {
+                    ++swap_hook_rs->s_tracked;
+                    return false;
+                }
+                if (o_order_e(common[0], common[1]) != 0) {
+                    ++swap_hook_rs->s_o;
+                    return false;
+                }
+            } else if (common.size() == 3 && o_face(F3{{common[0], common[1], common[2]}})) {
+                ++swap_hook_rs->s_o;
+                return false;
+            }
+            swap_hook_refused = false;
+            if (swap_pass) { // the swap, for the (C) check (try_swap() sets it itself)
+                r3_removed.clear();
+                for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
+                r3_made.clear();
+            }
+            flip_pending = surface;
+            return true;
+        };
+    }
     const auto try_swap = [&](const std::vector<size_t>& ring,
                               const bool removed_ok,
                               const Tuple& t,
@@ -3856,23 +4076,51 @@ void TopoOffsetTetMesh::t_ops_grow()
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TetWild;
         std::vector<Tuple> made;
+        swap_hook_rs = swap_hook ? &rs : nullptr;
+        swap_hook_refused = false;
         const bool done = kind == 3   ? swap_edge(t, made)
                           : kind == 4 ? swap_edge_44(t, made)
                           : kind == 5 ? swap_edge_56(t, made)
                                       : swap_face(t, made);
+        swap_hook_rs = nullptr;
+        flip_pending = false;
         m_op_rules = saved_rules;
         if (!done) {
             memo_forget(r3_removed);
             memo_forget(r3_made);
         }
         r3_removed.clear();
-        if (!done && rs.s_C == s_C0) ++rs.s_engine;
+        if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
         return done;
     };
     // R3c, swaps: one pass over the edges, longest first (2D's), then one pass over the faces,
     // each by its longest edge, longest first (the old loop's swap_all_edges_all() and
     // swap_all_faces(); a face swap has no 2D counterpart).
     const auto r3c_swap = [&](RemeshStats& rs) {
+        // WMTK_GROW_SWAP_PASS (see the switch): the engine's passes, the hook counting into rs.
+        if (swap_pass) {
+            for (const Tuple& t : get_tets()) {
+                m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
+            }
+            swap_hook_rs = &rs;
+            r3_c_refused = &rs.s_C;
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TetWild;
+            const size_t f0 = n_flips;
+            rs.swaps = swap_all_edges_all();
+            rs.face_swaps = swap_all_faces();
+            m_op_rules = saved_rules;
+            swap_hook_rs = nullptr;
+            flip_pending = false;
+            logger().info(
+                "\t[grow] round {} (WMTK_GROW_SWAP_PASS, R3c): edge swaps {}, face swaps {}, of "
+                "them surface flips {}",
+                round,
+                rs.swaps,
+                rs.face_swaps,
+                n_flips - f0);
+            return;
+        }
         std::vector<std::pair<double, E2>> es;
         for (const E2& ab : all_edges()) es.push_back({(P(ab[0]) - P(ab[1])).squaredNorm(), ab});
         std::sort(es.begin(), es.end(), [](const auto& x, const auto& y) {
@@ -3885,7 +4133,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const std::vector<size_t> ring = tids_at_edge(a, b);
             if (ring.size() < 3 || ring.size() > 5) continue;
             const bool removed_ok = edge_free(a, b);
-            if (removed_ok && o_order_e(a, b) != 0) {
+            if (!swap_hook && removed_ok && o_order_e(a, b) != 0) { // else the hook's
                 ++rs.s_o;
                 continue;
             }
@@ -3907,7 +4155,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const std::vector<size_t> ring = tids_at_face(f);
             if (ring.size() != 2) continue;
             const bool removed_ok = face_free(f);
-            if (removed_ok && o_face(f)) {
+            if (!swap_hook && removed_ok && o_face(f)) { // else the hook's
                 ++rs.s_o;
                 continue;
             }
@@ -3968,7 +4216,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const std::vector<size_t> ring = tids_at_edge(a, b);
                     if (ring.size() < 3 || ring.size() > 5) continue;
                     const bool removed_ok = edge_free(a, b);
-                    if (removed_ok && o_order_e(a, b) != 0) continue;
+                    if (!swap_hook && removed_ok && o_order_e(a, b) != 0) continue;
                     done = try_swap(
                         ring,
                         removed_ok,
@@ -3982,7 +4230,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         const std::vector<size_t> ring = tids_at_face(f);
                         if (ring.size() != 2) continue;
                         const bool removed_ok = face_free(f);
-                        if (removed_ok && o_face(f)) continue;
+                        if (!swap_hook && removed_ok && o_face(f)) continue;
                         done = try_swap(ring, removed_ok, std::get<0>(tuple_from_face(f)), 2, qrs);
                         if (done) break;
                     }

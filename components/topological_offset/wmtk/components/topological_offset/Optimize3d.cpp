@@ -927,6 +927,8 @@ bool TopoOffsetTetMesh::swap_capture_tag(const std::vector<size_t>& tids)
 
 bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
 {
+    // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
+    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, false)) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -975,6 +977,8 @@ bool TopoOffsetTetMesh::swap_before_surface(
     const size_t c,
     const size_t d)
 {
+    // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
+    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, true)) return false;
     // EXPERIMENTAL_t_ops_loop: no flip of a tracked surface but the loop's front flips (below). A
     // flip gives its new cells the side of a ring vertex they contain
     // (swap_capture_surface_sides()), across faces between different labels or tags: the 3D form

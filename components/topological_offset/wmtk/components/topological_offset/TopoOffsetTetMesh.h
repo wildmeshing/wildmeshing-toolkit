@@ -3604,6 +3604,11 @@ public:
     /// base's rules and the link condition with the features. False refuses; the loop counts its
     /// own refusals.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SWAP_HOOK (TOpsGrow3d.cpp): the grow loop's own
+    /// swap rules on the engine's swap, null elsewhere: asked first in swap_before_interior()
+    /// (surface false) and in swap_before_surface() (true) with the ring's tets. False refuses;
+    /// the loop counts its own refusals.
+    std::function<bool(const std::vector<size_t>&, bool)> m_t_ops_grow_swap_hook;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow3d.cpp; EXPERIMENTAL 12-15, the
     /// port of 2D's TopoOffsetTriMesh::GrowSpacing, which says why): the separation test of the
     /// remesh insertions (R3a's length splits, the quality step's splits). While `on`, a midpoint
