@@ -2797,7 +2797,8 @@ public:
         const auto found = try_tuple_from_face(vids);
         if (!found) return m_envelope; // not reached: every caller asks about an existing face
         const Tuple& f = std::get<0>(*found);
-        if (f.switch_tetrahedron(*this) && face_is_offset_surface_live(f)) {
+        if (!m_t_ops_grow_hold_tracked && f.switch_tetrahedron(*this) &&
+            face_is_offset_surface_live(f)) {
             return m_tetwild_pass ? m_offset_envelope : nullptr;
         }
         return face_is_held(f) ? TetOptimizerMesh::surface_envelope_for_face(vids, attr) : nullptr;
@@ -3657,6 +3658,9 @@ public:
     /// engine's tests and the grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag
     /// m_t_ops_grow_checked says the check already passed on the mesh as it stands.
     bool m_t_ops_grow_smooth_tries = false;
+    /// EXPERIMENTAL_t_ops_grow, WMTK_GROW_HOLD_TRACKED=1 (TOpsGrow3d.cpp): every tracked face is
+    /// held (face_is_held(), surface_envelope_for_face()), the live offset surface included.
+    bool m_t_ops_grow_hold_tracked = false;
     bool m_t_ops_grow_checked = false;
     bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
