@@ -2676,7 +2676,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // all 9 converge (every-level-after: 8), rounds 2-4 -> 4-10 (double_sphere_through 3 -> 10),
     // worst AMIPS lower in 8 (two_segments 40.3 -> 69.4), wall 120 -> 291 s; the 65 2D cases,
     // all 65 converge (every-level-after: 64), rounds up to 27 (scene_d0.2_in; m6 3 -> 10), wall
-    // 28.9 -> 60.9 s. Off, the outputs are identical (9 of 9, 65 of 65).
+    // 28.9 -> 60.9 s. Off, the outputs are identical (9 of 9, 65 of 65). Dropped (12-17): the
+    // sizing lowered to L sqrt(tol / err) (clamped to [l_k, L / 2]) instead of halved, MEASURED
+    // against "-size": rounds fewer (double_sphere_through 10 -> 7, two_segments 8 -> 6,
+    // scene_d0.2_in 27 -> 11, m6 10 -> 10) but wall up (79 -> 158 s, 56 -> 77 s, 2.3 -> 1.9 s,
+    // 21 -> 35 s; R3a splits up to 12457 in a round).
     const bool exit_size = exit_edges_s.find("-size") != std::string::npos;
     const bool exit_main = exit_edges_s.find("-main") != std::string::npos;
     std::string exit_when = exit_edges_s;
