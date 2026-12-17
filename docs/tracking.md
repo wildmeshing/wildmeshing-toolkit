@@ -1031,11 +1031,18 @@ the one it ends at.
     floating-point expansions (`position` + `tail`) with as many further terms as keep every
     vertex apart, keep every triangle turned its way with residual below its altitude, and
     certify via an exact BVH check that truncation introduces no self-intersections or spurious
-    sheet crossings. **Certified exact geometry requires the tails** (`with_tail=True` in
-    Python; `.vsurf` in the file route): rounded doubles alone (`V` without `V_tail`, or
-    `.obj`) can collapse sliver triangles thinner than 1 ULP to zero area and merge nearby
-    vertices (`degenerate_in_doubles`, `duplicate_vertices_in_doubles`; writing `.obj` with
-    tails logs a warning).
+    sheet crossings. A vertex whose next term would be below the doubles' range (2^-1074) is
+    written exactly instead (`VolumePoint::exact`, rationals; `exact_vertices`): no sum of
+    doubles keeps it apart from a vertex that close, or its triangles turned their way, and the
+    output stays the exact image, no vertex welded and no triangle dropped. A map back of a
+    forward map's output can make such vertices, cutting a hair off the faces it was cut on
+    (the forward output's further terms are its exact points rounded) and near those cuts again
+    in later operations, down past 2^-1074 within a few. **Certified exact geometry requires
+    the tails and exact points** (`with_tail=True, with_exact=True` in Python; `.vsurf` in the
+    file route): rounded doubles alone (`V` without `V_tail`, or `.obj`) can collapse sliver
+    triangles thinner than 1 ULP to zero area and merge nearby vertices
+    (`degenerate_in_doubles`, `duplicate_vertices_in_doubles`; writing `.obj` with tails or
+    exact points logs a warning).
     Stage 0 (with `certify`) comes first: every output vertex whose terms leave a residual
     must go back, by the inverse map, to within `source_accuracy` times the diagonal of the
     operations' box of where its exact point goes back (`stage0_checked`). An interval
@@ -1076,7 +1083,8 @@ the one it ends at.
     (`inconsistent_vertices`), vertices put into edges and the grid cells searched for them
     (`edge_cells`, a cost), vertices written with further terms, stage 0's vertices checked,
     checked exactly and checked again (`stage0_checked`, `stage0_exact`, `stage0_rechecked`),
-    `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, and give-up/fallback counters
+    `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, the vertices written exactly
+    (`exact_vertices`, not a warning), and give-up/fallback counters
     (`stage0_unresolved`, `emission_stage1_unresolved`, `emission_stage2_unresolved`,
     `weld_dropped_triangles`, `triangulate_degenerate`, `triangulate_fan_fallback`; in C++,
     with `check_fast_bounds`, `stage0_fast_wrong`). Any nonzero
@@ -1141,11 +1149,12 @@ the one it ends at.
   tets, bary = v.to_output(tets, bary)  # int64 (n,), float64 (n, 4); -1 and NaN for no tet
   tets, bary = v.to_input(tets, bary)
   xyz, region = v.map_positions(xyz, direction="to_output", regions=None)  # -1: no operation took it
-  V_out, F_out, sheets, regions, V_tail, st = v.surfaces_to_output(
-      V, F, sheets=sheets, with_tail=True, stats=True, strict=True,
-      num_threads=4)  # with_tail=True for certified geometry; num_threads: stage 0's checks
+  V_out, F_out, sheets, regions, V_tail, V_exact, st = v.surfaces_to_output(
+      V, F, sheets=sheets, with_tail=True, with_exact=True, stats=True, strict=True,
+      num_threads=4)  # with_tail, with_exact for certified geometry; num_threads: stage 0's checks
+  # V_exact: {vertex: (Fraction, Fraction, Fraction)}, the vertices no expansion says (rare)
   V_back, F_back, sheets, regions = v.surfaces_to_input(
-      V_out, F_out, sheets=sheets, regions=regions, V_tail=V_tail)
+      V_out, F_out, sheets=sheets, regions=regions, V_tail=V_tail, V_exact=V_exact)
   # Without with_tail=True, V_out is rounded doubles only (see st["degenerate_in_doubles"])
   V_out, F_out, sheets, regions = v.surfaces_to_output(V, F, sheets=None, regions=None)
   v.has_meshes, v.regions, v.tag_names, v.stats
@@ -1166,12 +1175,14 @@ the one it ends at.
   and the meshes are keys of the call's). Without `tet_mesh` it builds every operation's map.
   `map_volume` (file route only) maps a file of points, `x y z` or `tet b0 b1 b2 b3`.
   `map_volume_surfaces` (file route only) maps surfaces: `points` is a `.vsurf` file -- lines
-  `v x y z` followed by any further terms of the point, three numbers each, and
-  `f a b c sheet [region]` (0-based corners; region -1 or left out for any) -- and `direction` is
+  `v x y z` followed by any further terms of the point, three numbers each,
+  `f a b c sheet [region]` (0-based corners; region -1 or left out for any), and
+  `e vertex x y z` for a vertex given exactly, its coordinates rationals `p/q` -- and `direction` is
   `to_output` or `to_input` (optional `"strict": true` throws on any warning counter;
   `num_threads`, 0 by default, the tasks stage 0's exact checks run on). It writes
-  `output_points` as `.vsurf` with the certified further terms, or, for a name ending in `.obj`,
-  as an OBJ grouped by sheet (doubles only; warns when tails are dropped), and next to it
+  `output_points` as `.vsurf` with the certified further terms and exact points, or, for a name
+  ending in `.obj`, as an OBJ grouped by sheet (doubles only; warns when tails or exact points
+  are dropped), and next to it
   `<output_points>.json`: the `VolumeSurfaceStats` above, the seconds, and the map's stats.
 - **Known limitations.**
   - **Round trips on coarse inputs** (resolved). With the positions in doubles, tetwild's and

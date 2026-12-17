@@ -40,6 +40,16 @@ struct VolumePoint
     /// the last place of its coordinates); `position` alone is still the point to within a
     /// unit in the last place. A map given a point with terms starts from that point.
     std::vector<Eigen::Vector3d> tail;
+    /// The point exactly, where no sum of doubles says it: set on a surface vertex
+    /// (VolumeMap::surfaces_to_output / surfaces_to_input) that needs terms below the doubles'
+    /// range, 2^-1074 -- one closer to another vertex, or with triangles thinner, than that, as
+    /// a map back of a forward map's output can leave them, cutting near its own cuts. Then
+    /// `position` and `tail` are its rounding (two such vertices may share them), and this is
+    /// the vertex: the output stays the exact image, its vertices apart and its triangles the
+    /// right way round. A surface given vertices with it starts from them exactly; a point map
+    /// (to_output / to_input) starts from it where the point has further terms, else from
+    /// `position`, within 2^-1074 of it. Null for nearly every point.
+    std::shared_ptr<const history::ExactPoint> exact;
 };
 
 /// Surfaces in a tet mesh's volume -- planes, sheets meeting along curves, the boundaries of
@@ -92,6 +102,9 @@ struct VolumeSurfaceStats
     /// vertex (separated only by their tails). Both are 0 in the certified exact geometry
     /// (position + tail).
     size_t degenerate_in_doubles = 0, duplicate_vertices_in_doubles = 0;
+    /// Vertices written exactly (VolumePoint::exact): no sum of doubles kept them apart from
+    /// another vertex, or their triangles the right way round. Not a warning.
+    size_t exact_vertices = 0;
     /// Give-up / fallback counters (all 0 in a clean run):
     /// - stage0_unresolved: vertices that did not map back to source_accuracy with the most
     ///   terms allowed (8), or whose map gave no image to compare;
