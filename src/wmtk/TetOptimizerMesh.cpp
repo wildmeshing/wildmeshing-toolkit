@@ -366,7 +366,10 @@ bool TetOptimizerMesh::smooth_before(const Tuple& t)
     if (m_vertex_attribute[vid].m_is_rounded) return true;
     // try to round.
     // Note: no need to roll back.
-    return r;
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact: its candidate is
+    // projected exactly onto the input (smooth_vertex_3d()). r is true in a dry run, before this
+    // writes the vertex.
+    return r || vertex_kept_exact(vid);
 }
 
 bool TetOptimizerMesh::smooth_after(const Tuple& t)
@@ -695,6 +698,13 @@ bool TetOptimizerMesh::round(const Tuple& v)
             m_vertex_attribute[i].m_exact = old_exact;
             return false;
         }
+    }
+    // Width zero: rounding moves the vertex, and its double may be off the input it is held to
+    // (vertex_kept_exact()). An eps envelope absorbs the rounding step.
+    if (m_params.zero_width_envelope && !held_at_vertex(i)) {
+        m_vertex_attribute[i].m_is_rounded = false;
+        m_vertex_attribute[i].m_exact = old_exact;
+        return false;
     }
 
     return true;
@@ -1538,7 +1548,7 @@ size_t TetOptimizerMesh::tag_feature_edges(
         for (size_t i = 0; i < input->edges.size(); ++i) {
             fe_env[i] = Eigen::Vector2i(int(input->edges[i][0]), int(input->edges[i][1]));
         }
-        m_feature_envelope = std::make_shared<Envelope>(exact);
+        m_feature_envelope = make_input_envelope(exact);
         m_feature_envelope->init(input->edge_vertices, fe_env, eps);
     }
     enable_feature_edge_tracking();
@@ -1787,7 +1797,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
                                      const std::vector<LabelIds>& sets) {
             LabelIds all;
             for (const LabelIds& s : sets) all.merge(s);
-            m_order2_edge_envelope = std::make_shared<Envelope>(exact);
+            m_order2_edge_envelope = make_input_envelope(exact);
             m_order2_edge_envelope->init(V, segments, eps);
             std::vector<std::shared_ptr<Envelope>> members;
             // One input: the union tube is that input's. Shared without per_input_envelopes.
@@ -1802,7 +1812,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
                         members.push_back(nullptr); // no curve of its own, so no edge to hold
                         continue;
                     }
-                    auto env = std::make_shared<Envelope>(exact);
+                    auto env = make_input_envelope(exact);
                     env->init(V, own, eps);
                     members.push_back(std::move(env));
                 }
@@ -1823,10 +1833,9 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
                 FeatureEdgeAttributes only;
                 only.add(FeatureEdgeAttributes::order2);
                 only.labels(FeatureEdgeAttributes::order2) = set;
-                in_tubes = tagged_edge_leaves_tube(
-                               only,
-                               m_vertex_attribute[edges[k][0]].m_posf,
-                               m_vertex_attribute[edges[k][1]].m_posf) == 0;
+                in_tubes =
+                    tagged_edge_leaves_tube(only, {{size_t(edges[k][0]), size_t(edges[k][1])}}) ==
+                    0;
             }
             if (in_tubes) {
                 held.push_back(eids[k]);
@@ -1887,7 +1896,7 @@ size_t TetOptimizerMesh::tag_order2_edges(const double eps, const bool exact)
 
     std::vector<Eigen::Vector3d> v_posf(vert_capacity());
     for (size_t i = 0; i < vert_capacity(); ++i) v_posf[i] = m_vertex_attribute[i].m_posf;
-    m_order2_edge_envelope = std::make_shared<Envelope>(exact);
+    m_order2_edge_envelope = make_input_envelope(exact);
     m_order2_edge_envelope->init(v_posf, edges, eps);
     init_tagged_edge_input_envelopes(FeatureEdgeAttributes::order2, eids, eps, exact);
     return eids.size();
@@ -1950,7 +1959,7 @@ size_t TetOptimizerMesh::init_input_envelopes(
             V_b.insert(V_b.end(), t.begin(), t.end());
             F_b.emplace_back(k, k + 1, k + 2);
         }
-        auto env = std::make_shared<Envelope>(exact);
+        auto env = make_input_envelope(exact);
         env->init(V_b, F_b, eps);
         members.push_back(std::move(env));
     }
@@ -2239,7 +2248,7 @@ void TetOptimizerMesh::init_reference_feature_tubes(const double eps, const bool
     if (held.none()) return;
     std::vector<Eigen::Vector2i> all;
     for (const auto& e : c.edges) all.emplace_back(int(e[0]), int(e[1]));
-    m_feature_envelope = std::make_shared<Envelope>(exact);
+    m_feature_envelope = make_input_envelope(exact);
     m_feature_envelope->init(c.edge_vertices, all, eps);
     // Per input where tag_feature_edges() built them, over the same inputs.
     if (!m_feature_input_envelopes.empty()) {
@@ -2253,7 +2262,7 @@ void TetOptimizerMesh::init_reference_feature_tubes(const double eps, const bool
                 members.push_back(nullptr); // no curve of the label, so no edge carries it
                 continue;
             }
-            auto env = std::make_shared<Envelope>(exact);
+            auto env = make_input_envelope(exact);
             env->init(c.edge_vertices, own, eps);
             members.push_back(std::move(env));
         }
@@ -2385,7 +2394,7 @@ void TetOptimizerMesh::init_tagged_edge_input_envelopes(
             members.push_back(nullptr); // no edge of the kind to hold
             continue;
         }
-        auto env = std::make_shared<Envelope>(exact);
+        auto env = make_input_envelope(exact);
         env->init(v_posf, edges, eps);
         members.push_back(std::move(env));
     }
@@ -2447,10 +2456,7 @@ size_t TetOptimizerMesh::tagged_edges_outside(const FeatureEdgeAttributes::Kind 
         if (!only.has(k)) continue;
         only.m_kinds = k; // in the tubes of its input set, as the operations hold it
         const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
-        n += tagged_edge_leaves_tube(
-                 only,
-                 m_vertex_attribute[a].m_posf,
-                 m_vertex_attribute[b].m_posf) != 0;
+        n += tagged_edge_leaves_tube(only, {{a, b}}) != 0;
     }
     return n;
 }
@@ -2526,34 +2532,130 @@ void TetOptimizerMesh::substructure_feature_neighbors(const size_t vid, std::vec
     }
 }
 
-uint8_t TetOptimizerMesh::tagged_edge_leaves_tube(
-    const FeatureEdgeAttributes& tags,
-    const Eigen::Vector3d& a,
-    const Eigen::Vector3d& b) const
+namespace {
+/// tagged_edge_leaves_tube()'s walk over the kinds and their tubes, asking `outside` of each.
+template <class Outside>
+uint8_t leaves_tube(
+    const TetOptimizerMesh& m,
+    const TetOptimizerMesh::FeatureEdgeAttributes& tags,
+    Outside&& outside)
 {
-    const std::array<Eigen::Vector3d, 2> segment = {{a, b}};
+    using FeatureEdgeAttributes = TetOptimizerMesh::FeatureEdgeAttributes;
     for (const auto k : {FeatureEdgeAttributes::feature, FeatureEdgeAttributes::order2}) {
         if (!tags.has(k)) {
             continue;
         }
         // Every tube of its input set, as a face is held to every envelope of its set. Member
         // by member: the faces' IntersectionEnvelope has no segment test.
-        const InputEnvelopes& per_input = tagged_edge_input_envelopes(k);
+        const InputEnvelopes& per_input = m.tagged_edge_input_envelopes(k);
         const LabelIds& set = tags.labels(k);
         if (!per_input.empty() && !set.none()) {
             for (const LabelId i : set) {
                 if (i >= per_input.size()) continue;
                 const auto& env = per_input.member(i);
-                if (env && env->is_outside(segment)) return k;
+                if (env && outside(*env)) return k;
             }
             continue;
         }
-        const Envelope* env = tagged_edge_envelope(k);
-        if (env && env->is_outside(segment)) {
+        const Envelope* env = m.tagged_edge_envelope(k);
+        if (env && outside(*env)) {
             return k;
         }
     }
     return 0;
+}
+} // namespace
+
+uint8_t TetOptimizerMesh::tagged_edge_leaves_tube(
+    const FeatureEdgeAttributes& tags,
+    const Eigen::Vector3d& a,
+    const Eigen::Vector3d& b) const
+{
+    const std::array<Eigen::Vector3d, 2> segment = {{a, b}};
+    return leaves_tube(*this, tags, [&](const Envelope& env) { return env.is_outside(segment); });
+}
+
+uint8_t TetOptimizerMesh::tagged_edge_leaves_tube(
+    const FeatureEdgeAttributes& tags,
+    const std::array<size_t, 2>& vids) const
+{
+    return leaves_tube(*this, tags, [&](const Envelope& env) {
+        return vertices_outside(env, vids);
+    });
+}
+
+std::shared_ptr<Envelope> TetOptimizerMesh::make_input_envelope(const bool exact) const
+{
+    if (m_params.zero_width_envelope && m_params.smoothing_mode == "penalty") {
+        log_and_throw_error(
+            "zero_width_envelope needs smoothing_mode \"projected\": the "
+            "penalty is in units of eps, which is 0");
+    }
+    auto env = std::make_shared<Envelope>(exact || m_params.zero_width_envelope);
+    env->zero_width = m_params.zero_width_envelope;
+    return env;
+}
+
+bool TetOptimizerMesh::vertices_outside(const Envelope& env, const std::array<size_t, 3>& vids)
+    const
+{
+    const auto& VA = m_vertex_attribute;
+    if (env.zero_width &&
+        !(VA[vids[0]].m_is_rounded && VA[vids[1]].m_is_rounded && VA[vids[2]].m_is_rounded)) {
+        return env.is_outside_exact(
+            std::array<Vector3r, 3>{{VA[vids[0]].pos(), VA[vids[1]].pos(), VA[vids[2]].pos()}});
+    }
+    return env.is_outside(
+        std::array<Eigen::Vector3d, 3>{
+            {VA[vids[0]].m_posf, VA[vids[1]].m_posf, VA[vids[2]].m_posf}});
+}
+
+bool TetOptimizerMesh::vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids)
+    const
+{
+    const auto& VA = m_vertex_attribute;
+    if (env.zero_width && !(VA[vids[0]].m_is_rounded && VA[vids[1]].m_is_rounded)) {
+        return env.is_outside_exact(
+            std::array<Vector3r, 2>{{VA[vids[0]].pos(), VA[vids[1]].pos()}});
+    }
+    return env.is_outside(std::array<Eigen::Vector3d, 2>{{VA[vids[0]].m_posf, VA[vids[1]].m_posf}});
+}
+
+bool TetOptimizerMesh::vertices_outside(const Envelope& env, const size_t vid) const
+{
+    const auto& v = m_vertex_attribute[vid];
+    if (env.zero_width && !v.m_is_rounded) return env.is_outside_exact(v.pos());
+    return env.is_outside(v.m_posf);
+}
+
+bool TetOptimizerMesh::held_at_vertex(const size_t vid) const
+{
+    if (vertex_is_on_surface(vid)) {
+        const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid);
+        for (const simplex::Face& f : surf.faces()) {
+            const auto& fv = f.vertices();
+            const size_t fid = std::get<1>(tuple_from_face(fv));
+            if (surface_triangle_is_outside(fv[0], fv[1], fv[2], m_face_attribute[fid])) {
+                return false;
+            }
+        }
+    }
+    if (!feature_edges_at_vertex_inside(vid)) return false;
+    return feature_point_ball_contains(vid, m_vertex_attribute[vid].m_posf);
+}
+
+bool TetOptimizerMesh::vertex_kept_exact(const size_t vid)
+{
+    auto& v = m_vertex_attribute[vid];
+    if (!m_params.zero_width_envelope || v.m_is_rounded) return false;
+    // Ask held_at_vertex() with the vertex at its double position, as round() would leave it.
+    const auto exact = v.m_exact;
+    v.set_pos_to_posf();
+    v.m_is_rounded = true;
+    const bool held = held_at_vertex(vid);
+    v.m_is_rounded = false;
+    v.m_exact = exact;
+    return !held;
 }
 
 bool TetOptimizerMesh::feature_edges_at_vertex_inside(const size_t vid) const
@@ -2567,10 +2669,7 @@ bool TetOptimizerMesh::feature_edges_at_vertex_inside(const size_t vid) const
             continue;
         }
         const FeatureEdgeAttributes& tags = m_feature_edge_attribute[e.eid(*this)];
-        if (tags.is_tagged() && tagged_edge_leaves_tube(
-                                    tags,
-                                    m_vertex_attribute[vid].m_posf,
-                                    m_vertex_attribute[u].m_posf) != 0) {
+        if (tags.is_tagged() && tagged_edge_leaves_tube(tags, {{vid, u}}) != 0) {
             return false;
         }
     }
@@ -2584,10 +2683,12 @@ bool TetOptimizerMesh::anchor_feature_point(const size_t vid, const double radiu
 
 bool TetOptimizerMesh::anchor_feature_point(
     const size_t vid,
-    const double radius,
+    const double radius_given,
     const Vector3d& centre)
 {
     assert(m_track_feature_points);
+    // Width zero holds a point exactly: the ball is its centre (feature_point_ball_contains()).
+    const double radius = m_params.zero_width_envelope ? 0. : radius_given;
     size_t& f = m_feature_point_attribute[vid].m_feature_point_id;
     if (f != NO_FEATURE_POINT) {
         m_feature_point_radius[f] = std::min(m_feature_point_radius[f], radius);
@@ -2808,6 +2909,11 @@ bool TetOptimizerMesh::collapse_breaks_feature_point(const size_t v1_id, const s
     const size_t f1 = m_feature_point_attribute[v1_id].m_feature_point_id;
     if (f1 == NO_FEATURE_POINT) return false;
     const double r = m_feature_point_radius[f1];
+    // Radius zero holds the centre alone, compared exactly, which a vertex off the doubles is not.
+    if (m_params.zero_width_envelope) {
+        return !m_vertex_attribute[v2_id].m_is_rounded ||
+               m_vertex_attribute[v2_id].m_posf != m_feature_points[f1];
+    }
     return (m_vertex_attribute[v2_id].m_posf - m_feature_points[f1]).squaredNorm() > r * r;
 }
 
@@ -2819,6 +2925,12 @@ bool TetOptimizerMesh::feature_point_ball_contains(const size_t vid, const Vecto
     // A ball, not a pin -- the vertex may move anywhere within the anchor's radius of it,
     // exactly the freedom the envelope gives everywhere else.
     const double r = m_feature_point_radius[f];
+    // Radius zero (zero_width_envelope, anchor_feature_point()) holds the centre alone, compared
+    // exactly: a squared distance underflows to zero short of it. Every caller asks about the
+    // vertex where it now is, and one off the doubles is not at a double centre.
+    if (m_params.zero_width_envelope) {
+        return m_vertex_attribute[vid].m_is_rounded && p == m_feature_points[f];
+    }
     return (p - m_feature_points[f]).squaredNorm() <= r * r;
 }
 

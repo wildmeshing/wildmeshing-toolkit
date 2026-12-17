@@ -193,7 +193,7 @@ void Envelope::init_exact_edges(
     const double _eps)
 {
     m_exact_built = false;
-    if (!use_exact || F.empty()) {
+    if (!use_exact || zero_width || F.empty()) {
         return;
     }
     if (!(_eps > 0)) {
@@ -211,8 +211,10 @@ void Envelope::init_exact_edges(
 void Envelope::init(
     const std::vector<Eigen::Vector3d>& V,
     const std::vector<Eigen::Vector3i>& F,
-    const double _eps)
+    const double eps_given)
 {
+    // Zero width ignores the eps given: its width is zero (see zero_width).
+    const double _eps = zero_width ? 0. : eps_given;
     if (!use_exact) {
         logger().info("Using sample envelope.");
     }
@@ -228,7 +230,8 @@ void Envelope::init(
     // not a crash, just an optimization that silently cannot move. So skip the build and let
     // m_exact_built refuse the query instead.
     m_exact_built = false;
-    if (_eps > 0 && !F.empty()) {
+    init_zero_width();
+    if (!zero_width && _eps > 0 && !F.empty()) {
         exact_envelope.init(V, F, _eps);
         m_exact_built = true;
     }
@@ -280,11 +283,14 @@ void Envelope::init(
 void Envelope::init(
     const std::vector<Eigen::Vector3d>& V,
     const std::vector<Eigen::Vector2i>& F,
-    const double _eps)
+    const double eps_given)
 {
+    // Zero width ignores the eps given: its width is zero (see zero_width).
+    const double _eps = zero_width ? 0. : eps_given;
     m_kind = Kind::Edges3d;
     m_v3 = V;
     m_e3 = F;
+    init_zero_width();
     // The raw _eps, not the shrunk one below: the shrink pays for the sampling lattice and
     // the exact envelope has no lattice. fast-envelope builds a hexahedron of half-width
     // eps/sqrt(3) around each segment, so its corners sit at exactly eps.
@@ -317,11 +323,14 @@ void Envelope::init(
 void Envelope::init(
     const std::vector<Eigen::Vector2d>& V,
     const std::vector<Eigen::Vector2i>& F,
-    const double _eps)
+    const double eps_given)
 {
+    // Zero width ignores the eps given: its width is zero (see zero_width).
+    const double _eps = zero_width ? 0. : eps_given;
     m_kind = Kind::Edges2d;
     m_v2 = V;
     m_e2 = F;
+    init_zero_width();
     // Raw _eps again; see the 3D edge overload. In 2D the conservative shape is a rectangle
     // of half-width eps/sqrt(2) around each segment, extended by the same amount past both
     // ends, so its corners sit at exactly eps.
@@ -408,6 +417,7 @@ bool Envelope::is_outside(const Eigen::Vector3d& pts) const
 {
     if (disabled) return false;
     if (empty()) return true;
+    if (zero_width) return zw_outside(pts);
     if (use_exact) {
         // Points work against either 3D envelope, so both kinds are accepted here; only a 2D
         // one is wrong, and that is what the check catches.
@@ -422,6 +432,7 @@ bool Envelope::is_outside(const Eigen::Vector3d& pts) const
 bool Envelope::is_outside(const Eigen::Vector2d& pts) const
 {
     if (!disabled && empty()) return true;
+    if (!disabled && zero_width) return zw_outside(pts);
     // The 2D exact envelope is its own object, so this cannot go through the 3D overload the
     // way the sampled path does -- that would consult an exact_envelope no 2D init ever
     // filled in, and an empty FastEnvelope answers "outside" for every query.
@@ -479,6 +490,7 @@ bool Envelope::is_outside(const std::array<Eigen::Vector3d, 3>& tri) const
 {
     if (disabled) return false;
     if (empty()) return true;
+    if (zero_width) return zw_outside(tri);
     if (use_exact) {
         require_exact_kind(Kind::Triangles3d, "triangle");
         return exact_envelope.is_outside(tri);
@@ -545,6 +557,7 @@ bool Envelope::is_outside(const std::array<Vector3d, 2>& edge) const
 {
     if (disabled) return false;
     if (empty()) return true;
+    if (zero_width) return zw_outside(edge);
     if (use_exact) {
         // Exact for both 3D envelope kinds: a segment is inside when it is covered by the
         // union of the prisms (Triangles3d) or the hexahedra (Edges3d), which fast-envelope
@@ -584,6 +597,7 @@ bool Envelope::is_outside(const std::array<Vector3d, 2>& edge) const
 bool Envelope::is_outside(const std::array<Vector2d, 2>& edge) const
 {
     if (!disabled && empty()) return true;
+    if (!disabled && zero_width) return zw_outside(edge);
     if (!disabled && use_exact && m_kind == Kind::Edges2d) {
         require_exact_built("2D segment");
         return exact_envelope_2d.is_outside(edge[0], edge[1]);

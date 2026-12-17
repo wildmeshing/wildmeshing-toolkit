@@ -19,6 +19,7 @@
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
+      "zero_width_envelope",
       "order2_envelope_ratio",
       "feature_envelope_ratio",
       "front_conv",
@@ -211,6 +212,12 @@
     "type": "bool",
     "default": true,
     "doc": "Hold each held face to the envelopes of its own labels (each face tag and region), as tetwild and simwild do. false: one shared envelope for all labels, so a face of one label may drift onto another's surface."
+  },
+  {
+    "pointer": "/zero_width_envelope",
+    "type": "bool",
+    "default": false,
+    "doc": "Hold the held surfaces, their rims and the curves where labels meet exactly, at width zero, instead of within envelope_size: a held vertex moves only within its surface or along its curve, an anchor not at all, each decided by exact predicates. A vertex whose double position is off the input keeps its exact position (reported, not an error). envelope_size and the ratios then size nothing held. Needs smoothing_mode projected. The front keeps its width (front_conv)."
   },
   {
     "pointer": "/order2_envelope_ratio",

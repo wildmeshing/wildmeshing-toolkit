@@ -1912,8 +1912,9 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
     // smoothed inside it: with the wall frozen and its edges unsplittable, a tet resting on the box
     // had bisected onto the plane, max AMIPS 6.9e21 against 364 held so (2026-08). Wall edges
     // split now (the base's split_edge_after() keeps the new vertex on the walls both ends share).
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact, as the base's.
     const bool rounded_now = round(t);
-    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
+    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now && !vertex_kept_exact(vid)) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }

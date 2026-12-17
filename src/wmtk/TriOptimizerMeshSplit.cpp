@@ -265,13 +265,25 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
                 break;
             }
         }
+        // Width zero, on a tracked segment: the double midpoint is kept only if it IS the
+        // midpoint. Any other may be off the input (the halves of a segment on a slanted line
+        // leave it by the rounding); the exact one cannot, being a point of the segment, and the
+        // rounding sweep rounds it later wherever its double is still on the input. As 3D.
+        if (m_vertex_attribute[v_id].m_is_rounded && m_params.zero_width_envelope &&
+            cache.old_e_attrs.m_is_surface_fs &&
+            to_rational(m_vertex_attribute[v_id].m_posf) !=
+                Vector2r(
+                    (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) /
+                    Rational(2))) {
+            m_vertex_attribute[v_id].m_is_rounded = false;
+        }
         if (!m_vertex_attribute[v_id].m_is_rounded) {
-            // The rounded (double) midpoint inverts an incident triangle, so place the new vertex
-            // at the EXACT rational midpoint of the two endpoints instead. That midpoint lies on
-            // the shared edge, so it can never invert a previously-valid incident triangle: the
-            // split always succeeds and a stuck region can keep being refined. The vertex stays
-            // un-rounded (exact position stored, m_is_rounded = false) until a later round()
-            // reclaims it.
+            // The rounded (double) midpoint inverts an incident triangle (or, at width zero, may
+            // be off the input: above), so place the new vertex at the EXACT rational midpoint of
+            // the two endpoints instead. That midpoint lies on the shared edge, so it can never
+            // invert a previously-valid incident triangle: the split always succeeds and a stuck
+            // region can keep being refined. The vertex stays un-rounded (exact position stored,
+            // m_is_rounded = false) until a later round() reclaims it.
             //
             // This used to apply only when an endpoint was already rational, to stop a split
             // between two rounded endpoints from reintroducing exact coordinates into a
@@ -286,7 +298,9 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
             // split is the only operation that can un-round a vertex (collapse, swap and
             // smoothing never do), the post-optimization pass is collapse-only, and
             // mesh_improvement does not stop until every vertex is rounded as well as the energy
-            // target being met.
+            // target being met. At width zero (zero_width_envelope) a vertex whose double is off
+            // the input stays exact on purpose and does not hold the loop up (vertex_kept_exact()),
+            // and smoothing may write one too.
             m_vertex_attribute[v_id].set_pos(
                 (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) / 2);
             // Unlike tetwild, keep m_posf in step with the exact position: when an endpoint is
@@ -439,14 +453,17 @@ void TriOptimizerMesh::place_split_vertex_at(
     for (int k = 0; k < exact.size(); ++k) {
         exact[k] = a[k] + (b[k] - a[k]) * fraction;
     }
-    place_split_vertex(v_id, exact, children, posf);
+    const bool held =
+        m_vertex_attribute[from].m_is_on_surface && m_vertex_attribute[to].m_is_on_surface;
+    place_split_vertex(v_id, exact, children, posf, held);
 }
 
 void TriOptimizerMesh::place_split_vertex(
     const size_t v_id,
     const Vector2r& exact,
     const std::vector<Tuple>& children,
-    const Vector2d* posf)
+    const Vector2d* posf,
+    const bool held)
 {
     VertexAttributes& va = m_vertex_attribute[v_id];
     const auto inverts = [&] {
@@ -459,7 +476,8 @@ void TriOptimizerMesh::place_split_vertex(
     va.m_posf = posf ? *posf : to_double(exact);
     va.m_is_rounded = true;
     va.set_pos_to_posf();
-    if (!inverts()) return;
+    const bool off_input = held && m_params.zero_width_envelope && to_rational(va.m_posf) != exact;
+    if (!off_input && !inverts()) return;
     // ... else the exact point itself, m_posf its rounding.
     va.set_pos(exact);
     va.m_posf = to_double(exact);

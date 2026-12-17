@@ -397,6 +397,11 @@ public:
         const FeatureEdgeAttributes& tags,
         const Eigen::Vector3d& a,
         const Eigen::Vector3d& b) const;
+    /// The same for the mesh edge `vids` where it lies now, through vertices_outside(): at the
+    /// vertices' exact positions in a zero-width tube.
+    uint8_t tagged_edge_leaves_tube(
+        const FeatureEdgeAttributes& tags,
+        const std::array<size_t, 2>& vids) const;
     /// Build the per-input tubes of kind `k` (above), of half-width `eps`, around each input's
     /// edges among `eids` as they lie now; leaves them empty when the edges have one input.
     void init_tagged_edge_input_envelopes(
@@ -1347,6 +1352,9 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    /// With zero_width_envelope, a vertex not rounded whose rounding would leave the input
+    /// (held_at_vertex() at its double position): kept exact on purpose.
+    bool vertex_kept_exact(const size_t vid) override;
     void rounded_outside_operations(const std::vector<size_t>& vids) override
     {
         history_record_moves(vids);
@@ -1419,6 +1427,23 @@ public:
         return m_envelope;
     }
 
+    /// A new envelope around the input (a surface envelope, a tube), of the width the parameters
+    /// ask: zero-width with zero_width_envelope (its eps then ignored), else exact as `exact`.
+    /// Every envelope the engine builds around the input comes from here, and an application's
+    /// should too.
+    std::shared_ptr<Envelope> make_input_envelope(bool exact) const;
+    /// Whether the mesh triangle, segment or vertex `vids`, where it lies now, is outside `env`:
+    /// at the vertices' exact positions when `env` is zero-width and one of them is not rounded
+    /// -- its double position is then not where it is, and width zero sees the difference --
+    /// at their doubles otherwise, as every envelope test asked before zero width.
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 3>& vids) const;
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids) const;
+    bool vertices_outside(const Envelope& env, size_t vid) const;
+    /// With zero_width_envelope: do the held objects at `vid` hold it where it is -- each tracked
+    /// face at it in its envelope, each tagged edge at it in its tubes, its anchor's ball? The
+    /// test rounding asks before it moves a vertex, and smoothing after it does.
+    bool held_at_vertex(size_t vid) const;
+
     /// Whether the tracked-surface triangle (a,b,c) with attributes `attr` (see
     /// surface_envelope_for_face()) is outside its containment envelope. False when it has none.
     /// Every surface containment check in the operations goes through here.
@@ -1430,8 +1455,7 @@ public:
     {
         const std::shared_ptr<Envelope> env = surface_envelope_for_face({{a, b, c}}, attr);
         if (!env) return false;
-        const auto& VA = m_vertex_attribute;
-        return env->is_outside({{VA[a].m_posf, VA[b].m_posf, VA[c].m_posf}});
+        return vertices_outside(*env, {{a, b, c}});
     }
 
     bool vertex_is_on_surface(const size_t vid) const override;
@@ -1782,15 +1806,20 @@ protected:
     /// default the rounding of `exact` -- if that inverts no child (is_inverted(): exact whenever
     /// a corner is un-rounded), else at `exact`, un-rounded, m_posf its rounding. A point of the
     /// split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that
-    /// was not inverted already; if `exact` does, this throws.
+    /// was not inverted already; if `exact` does, this throws. `held`: the point lies on a simplex
+    /// the input holds, and with zero_width_envelope its double is kept only if it IS `exact` --
+    /// any other double may be off the input, and an un-rounded vertex the rounding sweep can
+    /// round later, once its faces and edges are written and held_at_vertex() can tell.
     void place_split_vertex(
         size_t v_id,
         const Vector3r& exact,
         const std::vector<Tuple>& children,
-        const Vector3d* posf = nullptr);
+        const Vector3d* posf = nullptr,
+        bool held = false);
     /// place_split_vertex() at `fraction` of the way from vertex `from` to vertex `to` (the split
     /// edge's ends). split_edge_after() calls it when m_edge_split_at is set; a split that does
-    /// not go through split_edge_after() (topological_offset's march) calls it itself.
+    /// not go through split_edge_after() (topological_offset's march) calls it itself. Held, for
+    /// place_split_vertex(), when both ends are on the surface or a tagged curve.
     void place_split_vertex_at(
         size_t v_id,
         size_t from,
@@ -2066,6 +2095,10 @@ protected:
         size_t v2_id = 0;
         double max_energy = 0.;
         double edge_length = 0.;
+        /// The collapse moves v1 onto a different point, so containment is asked. edge_length > 0
+        /// says so, except at width zero: two exact positions an ulp apart can share a double,
+        /// and width zero sees the move (collapse_edge_before()).
+        bool moves = false;
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// The tracked faces (v1,x,y) the collapse moves, as (v2,x,y), each with the attributes
         /// it will carry -- its own, or the merged ones of changed_faces where it becomes one

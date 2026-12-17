@@ -414,11 +414,18 @@ bool smooth_vertex_3d(
     const std::shared_ptr<Envelope> pull_env =
         (VA[vid].m_is_on_surface || on_tagged_curve) ? m.smoothing_energy_envelope(vid) : nullptr;
 
+    // At width zero the candidate is the exact foot on the input (Envelope::exact_foot()), kept
+    // exact where no double is on the input, so the position written below is the rational one.
+    const bool exact_candidate =
+        pull_env && pull_env->zero_width &&
+        opts.smoothing_mode == SmoothVertexOptions::SmoothingMode::Projected;
     if (pull_env && opts.smoothing_mode == SmoothVertexOptions::SmoothingMode::Projected) {
         // Smooth as if the vertex were interior, then walk back onto the input. The ring's value
         // before the move is read here, before the solve moves the vertex (see
         // smoothing_ring_energy()); by default it is max_quality.
         const Vector3d x_orig = VA[vid].m_posf;
+        const auto exact_orig = VA[vid].m_exact;
+        const bool rounded_orig = VA[vid].m_is_rounded;
         const double ring_before = m.smoothing_ring_energy(locs, true);
         total_energy = base_energy;
         solve();
@@ -438,6 +445,25 @@ bool smooth_vertex_3d(
             }
             return m.smoothing_ring_energy(locs, false);
         };
+        // The same at an exact candidate: rounded when its double is the candidate itself.
+        const auto worst_at_exact = [&](const Vector3r& q) {
+            const Vector3d qd = to_double(q);
+            if ((qd - x_orig).norm() > opts.max_step)
+                return std::numeric_limits<double>::infinity();
+            VA[vid].m_posf = qd;
+            VA[vid].m_is_rounded = to_rational(qd) == q;
+            if (VA[vid].m_is_rounded) {
+                VA[vid].set_pos_to_posf();
+            } else {
+                VA[vid].set_pos(q);
+            }
+            for (const Tuple& loc : locs) {
+                if (m.is_inverted(loc)) {
+                    return std::numeric_limits<double>::infinity();
+                }
+            }
+            return m.smoothing_ring_energy(locs, false);
+        };
 
         bool accepted = false;
         std::vector<Vector3d> interp, proj; // kept for the nested pass below
@@ -445,6 +471,13 @@ bool smooth_vertex_3d(
         proj.reserve(opts.project_line_search_steps);
         for (int k = 0; k < opts.project_line_search_steps; ++k) {
             const Vector3d p = x_orig + std::pow(0.5, k) * (x_new - x_orig);
+            if (exact_candidate) {
+                if (worst_at_exact(pull_env->exact_foot(p)) < ring_before) {
+                    accepted = true;
+                    break;
+                }
+                continue;
+            }
             Vector3d q;
             pull_env->nearest_point(p, q);
             interp.push_back(p);
@@ -462,7 +495,9 @@ bool smooth_vertex_3d(
         // so this brackets the boundary and converges up to it from below. Halving s down
         // from 1 instead would cap the result at the midpoint and leave the vertex needlessly
         // far from the input.
-        if (!accepted && opts.project_line_search_nested_steps > 0) {
+        // At width zero the nested pass's candidates, between the input and a point off it, are
+        // off the input, and none would be accepted.
+        if (!accepted && !exact_candidate && opts.project_line_search_nested_steps > 0) {
             for (size_t k = 0; k < proj.size() && !accepted; ++k) {
                 double lo = 0.0, hi = 1.0; // lo: best acceptable so far, hi: known bad
                 Vector3d best;
@@ -489,6 +524,10 @@ bool smooth_vertex_3d(
         if (!accepted) {
             VA[vid].m_posf = x_orig;
             VA[vid].set_pos_to_posf();
+            if (exact_candidate) {
+                VA[vid].m_exact = exact_orig;
+                VA[vid].m_is_rounded = rounded_orig;
+            }
             if (counters) ++counters->quality;
             return false;
         }
@@ -545,8 +584,13 @@ bool smooth_vertex_3d(
     // the default smoothing_ring_energy(), asks the ring's worst element to strictly improve --
     // so the projected step's counts do not change.
 
-    // The rational position must be current before the exact inversion test.
-    VA[vid].set_pos_to_posf();
+    // The rational position must be current before the exact inversion test. An exact candidate
+    // wrote its own.
+    if (!exact_candidate) {
+        VA[vid].set_pos_to_posf();
+    } else if (!VA[vid].m_is_rounded) {
+        m.note_unrounded();
+    }
 
     for (const Tuple& loc : locs) {
         if (m.is_inverted(loc)) {
@@ -572,7 +616,22 @@ bool smooth_vertex_3d(
     // Containment: every surface triangle at this vertex must still be inside -- each in the
     // envelope smoothing_containment_envelope() gives that face, by default its own input set's,
     // which is not necessarily the one the vertex was pulled to.
-    if (VA[vid].m_is_on_surface) {
+    if (VA[vid].m_is_on_surface && m.m_params.zero_width_envelope) {
+        // One face at a time, at its vertices' exact positions (vertices_outside()):
+        // any_outside's queries are doubles.
+        const auto& FA_read = std::as_const(m.m_face_attribute);
+        const simplex::SimplexCollection surf = m.get_surface_faces_for_vertex(vid);
+        for (const simplex::Face& f : surf.faces()) {
+            const auto& fv = f.vertices();
+            const size_t fid = std::get<1>(m.tuple_from_face(fv));
+            const std::shared_ptr<Envelope> check_env =
+                m.smoothing_containment_envelope(vid, fv, FA_read[fid]);
+            if (check_env && m.vertices_outside(*check_env, fv)) {
+                if (counters) ++counters->envelope;
+                return false;
+            }
+        }
+    } else if (VA[vid].m_is_on_surface) {
         const auto& FA_read = std::as_const(m.m_face_attribute);
         const simplex::SimplexCollection surf = m.get_surface_faces_for_vertex(vid);
         // Every face around the vertex inside its containment envelope, asked in
@@ -739,10 +798,18 @@ bool smooth_vertex_2d(
     // The defaults return the old expression, so TriWild and SimWild are unaffected.
     const std::shared_ptr<Envelope> envelope = m.smoothing_energy_envelope(vid);
 
+    // At width zero the candidate is the exact foot on the input (Envelope::exact_foot()), kept
+    // exact where no double is on the input, so the position written below is the rational one.
+    // As 3D.
+    const bool exact_candidate =
+        envelope && envelope->zero_width &&
+        opts.smoothing_mode == SmoothVertexOptions::SmoothingMode::Projected;
     if (envelope && opts.smoothing_mode == SmoothVertexOptions::SmoothingMode::Projected) {
         // As the 3D path: the ring's value before the move is read here, before the solve moves
         // the vertex (see smoothing_ring_energy()); by default it is max_quality.
         const Vector2d x_orig = m.smoothing_position(vid);
+        const auto exact_orig = VA[vid].m_exact;
+        const bool rounded_orig = VA[vid].m_is_rounded;
         const double ring_before = m.smoothing_ring_energy(locs, true);
         total_energy = base_energy;
         solve();
@@ -760,6 +827,23 @@ bool smooth_vertex_2d(
             }
             return m.smoothing_ring_energy(locs, false);
         };
+        // The same at an exact candidate: rounded when its double is the candidate itself.
+        const auto worst_at_exact = [&](const Vector2r& q) {
+            const Vector2d qd = to_double(q);
+            VA[vid].m_posf = qd;
+            VA[vid].m_is_rounded = to_rational(qd) == q;
+            if (VA[vid].m_is_rounded) {
+                VA[vid].set_pos_to_posf();
+            } else {
+                VA[vid].set_pos(q);
+            }
+            for (const size_t fid : locs) {
+                if (m.is_inverted(fid)) {
+                    return std::numeric_limits<double>::infinity();
+                }
+            }
+            return m.smoothing_ring_energy(locs, false);
+        };
 
         bool accepted = false;
         std::vector<Vector2d> interp, proj; // kept for the nested pass below
@@ -767,6 +851,13 @@ bool smooth_vertex_2d(
         proj.reserve(opts.project_line_search_steps);
         for (int k = 0; k < opts.project_line_search_steps; ++k) {
             const Vector2d p = x_orig + std::pow(0.5, k) * (x_new - x_orig);
+            if (exact_candidate) {
+                if (worst_at_exact(envelope->exact_foot(p)) < ring_before) {
+                    accepted = true;
+                    break;
+                }
+                continue;
+            }
             Vector2d q;
             envelope->nearest_point(p, q);
             interp.push_back(p);
@@ -784,7 +875,9 @@ bool smooth_vertex_2d(
         // so this brackets the boundary and converges up to it from below. Halving s down
         // from 1 instead would cap the result at the midpoint and leave the vertex needlessly
         // far from the input.
-        if (!accepted && opts.project_line_search_nested_steps > 0) {
+        // At width zero the nested pass's candidates, between the input and a point off it, are
+        // off the input, and none would be accepted.
+        if (!accepted && !exact_candidate && opts.project_line_search_nested_steps > 0) {
             for (size_t k = 0; k < proj.size() && !accepted; ++k) {
                 double lo = 0.0, hi = 1.0; // lo: best acceptable so far, hi: known bad
                 Vector2d best;
@@ -810,6 +903,10 @@ bool smooth_vertex_2d(
         }
         if (!accepted) {
             m.set_smoothing_position(vid, x_orig);
+            if (exact_candidate) {
+                VA[vid].m_exact = exact_orig;
+                VA[vid].m_is_rounded = rounded_orig;
+            }
             if (counters) ++counters->quality;
             return false;
         }
@@ -849,6 +946,7 @@ bool smooth_vertex_2d(
     // smooth_vertex_3d() and for its reason: the order decides what a refused move costs, never
     // which moves are accepted. Measured on the 16 TriWild [challenging] models, serial,
     // smoothing_mode "penalty": smoothing time 272 s -> 162 s, every output mesh byte-identical.
+    if (exact_candidate && !VA[vid].m_is_rounded) m.note_unrounded();
     for (const size_t fid : locs) {
         if (m.is_inverted(fid)) {
             if (counters) ++counters->inverted;
@@ -880,7 +978,9 @@ bool smooth_vertex_2d(
                 m.smoothing_containment_envelope(vid, surf_edges[i], EA_read[eid]);
             if (!hold_env) continue;
             const std::array<Eigen::Vector2d, 2> edge = {{p, surf_neighbors[i]}};
-            if (hold_env->is_outside(edge)) {
+            // At width zero, at the segment's exact positions (vertices_outside()).
+            if (m.m_params.zero_width_envelope ? m.vertices_outside(*hold_env, surf_edges[i])
+                                               : hold_env->is_outside(edge)) {
                 if (counters) ++counters->envelope;
                 return false;
             }

@@ -118,6 +118,8 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
 
     cache.edge_length =
         (VA[v1_id].m_posf - VA[v2_id].m_posf).norm(); // todo: duplicated computation
+    cache.moves = cache.edge_length > 0 ||
+                  (m_params.zero_width_envelope && VA[v1_id].pos() != VA[v2_id].pos());
 
     // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
     // an edge that is already at target only makes its neighbours longer, so this is where
@@ -153,7 +155,7 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     }
 
     // surface
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
+    if (cache.moves && VA[v1_id].m_is_on_surface) {
         // Moving a surface vertex onto a non-surface one is only safe if the destination is
         // inside the envelope. With no envelope to ask, that cannot be certified, so refuse --
         // which is also what keeps this from dereferencing a null envelope. Both applications
@@ -163,8 +165,7 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         // condition where faces are held to their own inputs (surface_envelope_for_face()): a
         // point outside the union is outside every face's envelope. It stays a cheap prefilter;
         // the faces the survivor keeps are checked against their own sets after the collapse.
-        if (!VA[v2_id].m_is_on_surface &&
-            (!m_envelope || m_envelope->is_outside(VA[v2_id].m_posf))) {
+        if (!VA[v2_id].m_is_on_surface && (!m_envelope || vertices_outside(*m_envelope, v2_id))) {
             return collapse_reject(CollapseReject::surface_leaves_envelope);
         }
     }
@@ -234,11 +235,10 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     // such collapses were tried, refused by the quality gate (976), which the coarsening pass
     // skips, by the inversion test (967) and by the faces' own check (13), none by a rule of
     // their own. After the energies, as in 2D: the exact segment test is the expensive one.
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface &&
+    if (cache.moves && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface &&
         get_num_surface_faces_for_edge({{v1_id, v2_id}}) == 0) {
         const std::shared_ptr<Envelope> env = collapsing_edge_envelope(v1_id, v2_id);
-        if (env &&
-            env->is_outside(std::array<Eigen::Vector3d, 2>{{VA[v1_id].m_posf, VA[v2_id].m_posf}})) {
+        if (env && vertices_outside(*env, std::array<size_t, 2>{{v1_id, v2_id}})) {
             return collapse_reject(CollapseReject::edge_leaves_envelope);
         }
     }
@@ -299,10 +299,7 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
                 if (!tags.is_tagged()) {
                     continue;
                 }
-                const uint8_t left = tagged_edge_leaves_tube(
-                    tags,
-                    m_vertex_attribute[p[0]].m_posf,
-                    m_vertex_attribute[p[1]].m_posf);
+                const uint8_t left = tagged_edge_leaves_tube(tags, p);
                 if (left == FeatureEdgeAttributes::feature) {
                     return collapse_reject(CollapseReject::feature_leaves_tube);
                 }
@@ -484,26 +481,36 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
 
     // surface
     // and open boundary
-    if (cache.edge_length > 0) {
+    if (cache.moves) {
         // surface envelope: every new surface face inside its containment envelope
         // (surface_triangle_is_outside, asked in Envelope::any_outside's order)
-        thread_local std::vector<Envelope::TriangleQuery> queries;
-        thread_local std::vector<std::shared_ptr<Envelope>> envelopes; // keeps them alive
-        queries.clear();
-        envelopes.clear();
-        const auto& VA = m_vertex_attribute;
-        for (const auto& [vids, attr] : cache.surface_faces) {
-            std::shared_ptr<Envelope> env = surface_envelope_for_face(vids, attr);
-            if (!env) continue;
-            queries.emplace_back(
-                env.get(),
-                std::array<Eigen::Vector3d, 3>{
-                    {VA[vids[0]].m_posf, VA[vids[1]].m_posf, VA[vids[2]].m_posf}});
-            envelopes.push_back(std::move(env));
+        if (m_params.zero_width_envelope) {
+            // One face at a time, at its vertices' exact positions (surface_triangle_is_outside()):
+            // any_outside's queries are doubles.
+            for (const auto& [vids, attr] : cache.surface_faces) {
+                if (surface_triangle_is_outside(vids[0], vids[1], vids[2], attr)) {
+                    return collapse_reject(CollapseReject::after_envelope);
+                }
+            }
+        } else {
+            thread_local std::vector<Envelope::TriangleQuery> queries;
+            thread_local std::vector<std::shared_ptr<Envelope>> envelopes; // keeps them alive
+            queries.clear();
+            envelopes.clear();
+            const auto& VA = m_vertex_attribute;
+            for (const auto& [vids, attr] : cache.surface_faces) {
+                std::shared_ptr<Envelope> env = surface_envelope_for_face(vids, attr);
+                if (!env) continue;
+                queries.emplace_back(
+                    env.get(),
+                    std::array<Eigen::Vector3d, 3>{
+                        {VA[vids[0]].m_posf, VA[vids[1]].m_posf, VA[vids[2]].m_posf}});
+                envelopes.push_back(std::move(env));
+            }
+            const bool outside = Envelope::any_outside(queries);
+            envelopes.clear();
+            if (outside) return collapse_reject(CollapseReject::after_envelope);
         }
-        const bool outside = Envelope::any_outside(queries);
-        envelopes.clear();
-        if (outside) return collapse_reject(CollapseReject::after_envelope);
         // The order-2 chord gate: every cached order-2 edge (v1,x), remapped to (v2,x) at
         // caching time, must still BE order-2 substructure -- flags and containment in the
         // order-2 envelope included. Without it a sheet erodes IN-PLANE from its open
