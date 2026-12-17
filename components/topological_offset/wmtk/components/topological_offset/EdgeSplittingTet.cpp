@@ -1135,7 +1135,8 @@ bool TopoOffsetTetMesh::split_after_cells(
     // EDGE's membership. split_before_cells() measured that live, before the split. (It used to
     // be the AND of the endpoints' flags, which over-approximates: two surface vertices joined by
     // an edge through the band interior are not a surface edge.)
-    ve.m_is_on_offset = m_opt_split_cache.local().is_edge_on_offset;
+    // WMTK_GROW_STORED_ATTRS: never, as refresh_offset_membership() says.
+    ve.m_is_on_offset = !m_grow_stored_attrs && m_opt_split_cache.local().is_edge_on_offset;
     // The other tag regions, from the edge (split_adjust_position() wrote the same before).
     ve.m_is_on_region = m_opt_split_cache.local().is_edge_on_region;
     // Read by the needle diagnostics.

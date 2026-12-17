@@ -1040,6 +1040,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         return any_band(band_t(tid), [&](const int k) { return allowed_tet_k(k, tid); });
     };
 
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored order of a vertex a split here makes
+    // without the engine's split (which writes it, split_edge_after()), by init_vertex_order()'s
+    // rule on the stored faces (compute_vertex_order()): the split edge's order, 1 inside a tracked
+    // face, 0 inside a tet, as the engine's split writes it. Swaps and moves change no vertex's
+    // order, and the engine's collapse keeps it (collapse_apply_cache()).
+    const auto keep_order = [&](const size_t v) {
+        if (m_grow_stored_attrs) m_vertex_attribute[v].m_order = compute_vertex_order(v);
+    };
     // The split of edge (s, x) at s + fraction (x - s), exact. As 2D's.
     const auto split_from = [&](const size_t s, const size_t x, const Rational& fraction) {
         const Tuple e = tuple_from_edge({{s, x}});
@@ -1054,6 +1062,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         sep_note(m_t_split.local().new_vertex, 0);
+        keep_order(m_t_split.local().new_vertex);
         return m_t_split.local().new_vertex;
     };
 
@@ -1100,6 +1109,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // WMTK_GROW_SPACING: never closer than h (proven at the switch; counted, not refused).
         if (spacing && !sp_take_far(P(m), m)) ++sp.centroid_close;
         sep_note(m, 1);
+        keep_order(m);
         if (bt < 0) return;
         set_vband(m, bt);
         for (int i = 0; i < 4; ++i) {
@@ -1128,6 +1138,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 f3[2]);
         }
         sep_note(m, 1);
+        keep_order(m);
         if (bf >= 0) {
             set_vband(m, bf);
             for (int i = 0; i < 3; ++i) {
@@ -1178,6 +1189,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         sep_note(m, from_a != nullptr ? 3 : 2);
+        keep_order(m);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -2968,8 +2980,17 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s
     // (split_edge_is_due()), at the exact midpoint (EdgeSplitMode::Midpoint: the split hooks carry
     // labels and tags). Returns the splits. As 2D's.
+    //
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): through the engine's split
+    // (EdgeSplitMode::Optimization, TetOptimizerMesh::split_edge_before() / _after()), which
+    // keeps the stored state the switch reads: the vertex order (the split edge's), the surface
+    // flag, the box planes, the tags; the labels as the marching split leaves them where O is
+    // closed (split_after_cells(), close_labels()). It brings the component's longest-edge wait
+    // (TopoOffsetTetMesh::split_edge_before()), always on, as WMTK_GROW_R3A_LONGEST=1, and the
+    // engine's containment check on a tracked face's halves, which throws.
     const auto r3a_split = [&](RemeshStats& rs) {
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        m_edge_split_mode =
+            m_grow_stored_attrs ? EdgeSplitMode::Optimization : EdgeSplitMode::Midpoint;
         r3_c_refused = &rs.a_C;
         r3_removed.clear();
         const size_t before = get_vertices().size();
@@ -3005,25 +3026,54 @@ void TopoOffsetTetMesh::t_ops_grow()
         // 1. Tracked features held (2D: "that region cannot shrink, it has to be held"): a
         // tracked point is never removed; a vertex of a curve or of a surface only by a collapse
         // along it ((a, b) in a's feature; 2D: a curve vertex onto its neighbour on that curve).
-        const int fa = feature_v(a);
-        const int da = feature_dim[size_t(fa)];
-        if (da == 0) {
-            ++rs.c_point;
-            return false;
-        }
-        if (da <= 2 && feature_e(a, b) != fa) {
-            ++rs.c_off_feature;
-            return false;
+        // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the same rule on the engine's stored
+        // orders (TetOptimizerMesh::substructure_order_of_vertex() / _of_edge(): the stored faces,
+        // the feature tags, the anchors), which leave the wall out (the box rule below holds it):
+        // a point (order 3) is never removed, a vertex of order 1 or 2 only along an edge of its
+        // order.
+        if (m_grow_stored_attrs) {
+            const size_t oa = substructure_order_of_vertex(a);
+            if (oa == 3) {
+                ++rs.c_point;
+                return false;
+            }
+            if (oa >= 1 && substructure_order_of_edge({{a, b}}) != oa) {
+                ++rs.c_off_feature;
+                return false;
+            }
+        } else {
+            const int fa = feature_v(a);
+            const int da = feature_dim[size_t(fa)];
+            if (da == 0) {
+                ++rs.c_point;
+                return false;
+            }
+            if (da <= 2 && feature_e(a, b) != fa) {
+                ++rs.c_off_feature;
+                return false;
+            }
         }
         // The domain wall is in no envelope and stays exact: every wall face at a keeps its plane
         // with a renamed b (b in that plane, exactly). 2D: a wall vertex only where its two wall
         // edges are exactly collinear. A wall vertex on one plane of the box moves in it, one on
-        // an edge of the box along it, a box vertex never.
-        for (const F3& f : faces_at(a)) {
-            if (std::find(f.begin(), f.end(), b) != f.end() || !wall_f(f)) continue;
-            if (!coplanar(f, b)) {
-                ++rs.c_bend;
-                return false;
+        // an edge of the box along it, a box vertex never. WMTK_GROW_STORED_ATTRS: the engine's
+        // box rule (TetOptimizerMesh::collapse_edge_before()), every plane of a a plane of b
+        // (on_bbox_faces, the planes of a vertex's wall faces), the same test.
+        if (m_grow_stored_attrs) {
+            const auto& pb = m_vertex_attribute[b].on_bbox_faces;
+            for (const int k : m_vertex_attribute[a].on_bbox_faces) {
+                if (std::find(pb.begin(), pb.end(), k) == pb.end()) {
+                    ++rs.c_bend;
+                    return false;
+                }
+            }
+        } else {
+            for (const F3& f : faces_at(a)) {
+                if (std::find(f.begin(), f.end(), b) != f.end() || !wall_f(f)) continue;
+                if (!coplanar(f, b)) {
+                    ++rs.c_bend;
+                    return false;
+                }
             }
         }
         // Each curve held to its tube (2D: the engine's after-check under m_t_ops_hold holds every
@@ -3140,7 +3190,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
         }
-        if (!link_ok_with(a, b, feature_sub, kept.f)) {
+        // WMTK_GROW_STORED_ATTRS: the engine's condition on its stored substructure (no hook:
+        // the stored faces, the feature tags, the stored orders and the anchors), the wall left
+        // out; the collapse's classical link condition (TetMesh::collapse_edge()) covers the
+        // wall's link.
+        if (m_grow_stored_attrs ? !substructure_link_condition(tuple_from_edge({{a, b}}))
+                                : !link_ok_with(a, b, feature_sub, kept.f)) {
             ++rs.c_feature_link;
             return false;
         }
@@ -3487,6 +3542,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (size_t v = m0; v < vert_capacity(); ++v) {
                     if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 5);
                     if (!tuple_from_vertex(v).is_valid(*this)) continue;
+                    keep_order(v);
                     for (const size_t h : tids_at(v)) {
                         child_bad = child_bad || std::cbrt(get_quality(oriented_tet_vids(h))) >
                                                      m_params.stop_energy;
@@ -3532,6 +3588,20 @@ void TopoOffsetTetMesh::t_ops_grow()
     // new tet or an existing new simplex refused), the stored quality refreshed first, as the old
     // loop runs them. 2D tests its AMIPS rule itself on the two new triangles; 3D's 4-4 and 5-6
     // choose among several, which the engine's rule does.
+    //
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): from the stored state, an edge may be removed
+    // if of stored order 0 (no tracked face, no feature tag) and off the box (is_edge_on_bbox()),
+    // a face if neither tracked nor on the box; the ring's tets of one tag set (one region).
+    const auto edge_free = [&](const size_t a, const size_t b) {
+        if (!m_grow_stored_attrs) return feature_dim[size_t(feature_e(a, b))] == 3;
+        return substructure_order_of_edge({{a, b}}) == 0 &&
+               !is_edge_on_bbox(tuple_from_edge({{a, b}}));
+    };
+    const auto face_free = [&](const F3& f) {
+        if (!m_grow_stored_attrs) return feature_dim[size_t(feature_f(f))] == 3;
+        const FaceAttributes& fa = m_face_attribute[std::get<1>(tuple_from_face(f))];
+        return !fa.m_is_surface_fs && fa.m_is_bbox_fs < 0;
+    };
     const auto try_swap = [&](const std::vector<size_t>& ring,
                               const bool removed_ok,
                               const Tuple& t,
@@ -3542,7 +3612,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             return false;
         }
         for (const size_t r : ring) {
-            if (feature_t(r) != feature_t(ring[0])) {
+            if (m_grow_stored_attrs ? m_tet_attribute[r].tag != m_tet_attribute[ring[0]].tag
+                                    : feature_t(r) != feature_t(ring[0])) {
                 ++rs.s_feature;
                 return false;
             }
@@ -3592,7 +3663,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 continue;
             const std::vector<size_t> ring = tids_at_edge(a, b);
             if (ring.size() < 3 || ring.size() > 5) continue;
-            const bool removed_ok = feature_dim[size_t(feature_e(a, b))] == 3;
+            const bool removed_ok = edge_free(a, b);
             if (removed_ok && o_order_e(a, b) != 0) {
                 ++rs.s_o;
                 continue;
@@ -3614,7 +3685,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (!try_tuple_from_face(f).has_value()) continue;
             const std::vector<size_t> ring = tids_at_face(f);
             if (ring.size() != 2) continue;
-            const bool removed_ok = feature_dim[size_t(feature_f(f))] == 3;
+            const bool removed_ok = face_free(f);
             if (removed_ok && o_face(f)) {
                 ++rs.s_o;
                 continue;
@@ -3675,7 +3746,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (!valid_v(a) || !valid_v(b)) continue;
                     const std::vector<size_t> ring = tids_at_edge(a, b);
                     if (ring.size() < 3 || ring.size() > 5) continue;
-                    const bool removed_ok = feature_dim[size_t(feature_e(a, b))] == 3;
+                    const bool removed_ok = edge_free(a, b);
                     if (removed_ok && o_order_e(a, b) != 0) continue;
                     done = try_swap(
                         ring,
@@ -3689,7 +3760,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (!try_tuple_from_face(f).has_value()) continue;
                         const std::vector<size_t> ring = tids_at_face(f);
                         if (ring.size() != 2) continue;
-                        const bool removed_ok = feature_dim[size_t(feature_f(f))] == 3;
+                        const bool removed_ok = face_free(f);
                         if (removed_ok && o_face(f)) continue;
                         done = try_swap(ring, removed_ok, std::get<0>(tuple_from_face(f)), 2, qrs);
                         if (done) break;
@@ -3722,7 +3793,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                     ++sp.q_split;
                     ++n_split;
                     for (size_t v = m0; v < vert_capacity(); ++v) {
-                        if (tuple_from_vertex(v).is_valid(*this)) sep_note(v, 5);
+                        if (tuple_from_vertex(v).is_valid(*this)) {
+                            sep_note(v, 5);
+                            keep_order(v);
+                        }
                     }
                     kind = 3;
                 } else if (sp.q_C > c0) {
@@ -3870,6 +3944,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     //  - every move refused if a tet inverts, by the engine's quality veto, or if a front vertex
     //    whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check).
     // Its moves are not changes for convergence (a round with R1 quiet ends the run).
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): a vertex's feature dimension is 3 minus its
+    // stored order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box
+    // rule's planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices
+    // too).
+    const auto feature_dim_v = [&](const size_t v) {
+        return m_grow_stored_attrs ? 3 - int(substructure_order_of_vertex(v))
+                                   : feature_dim[size_t(feature_v(v))];
+    };
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
         const auto front_off = [&]() {
@@ -3911,8 +3993,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             was[v] = P(v);
             f0[v] = dist(v);
             bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
-            for (const F3& f : faces_at(v)) wall = wall || wall_f(f);
-            const int fd = feature_dim[size_t(feature_v(v))];
+            if (!m_grow_stored_attrs)
+                for (const F3& f : faces_at(v)) wall = wall || wall_f(f);
+            const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
             } else if (fd == 0) {
@@ -4050,7 +4133,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     inO_v(v) ? "O" : "-",
                     on_front(v) ? "front" : "",
                     allowed_vertex_k(0, v) ? "" : "F",
-                    feature_dim[size_t(feature_v(v))],
+                    feature_dim_v(v),
                     dist(v) / fdelta,
                     int(role[v]),
                     (P(v) - was[v]).norm() / l_term,
@@ -4084,7 +4167,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
             rs.d_moved_front += role[v] == 2;
-            const int fd = feature_dim[size_t(feature_v(v))];
+            const int fd = feature_dim_v(v);
             rs.d_moved_feature += fd == 1 || fd == 2;
             rs.d_moved_point += fd == 0;
         }
@@ -4344,6 +4427,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         return rows;
     };
     std::map<size_t, std::vector<std::array<int64_t, 19>>> el_skip;
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored vertex order, which nothing on the
+    // grow path set before (init_vertex_order() runs in the repulsion and the optimization only;
+    // MEASURED 12-16 night, m_order 0 on every vertex of every case for the whole run), set once
+    // from the stored faces, m_t_ops off and no hook installed; the splits and collapses keep it
+    // (keep_order(), above).
+    if (m_grow_stored_attrs) {
+        logger().info("\t[grow] WMTK_GROW_STORED_ATTRS: R3 reads the stored state");
+        init_vertex_order();
+    }
     for (round = 1; round <= max_rounds; ++round) {
         if (spacing && round == 1) sep_n0 = vert_capacity();
         const double t_round = elapsed();

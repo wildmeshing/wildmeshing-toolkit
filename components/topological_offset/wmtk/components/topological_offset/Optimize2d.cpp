@@ -210,8 +210,10 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     // faces as they are (t_ops_tags()), or the edge carries a tag of its own, the curve group or
     // an edge tag (edge_own_tags_held()), which the loop never releases: it concatenates, as the
     // faces' tags (Uday, 12-08); an edge of the domain wall, with one face, is not tracked. For
-    // one tag (m_t_ops_entity): its boundary, or an edge carrying it.
-    if (m_t_ops) {
+    // one tag (m_t_ops_entity): its boundary, or an edge carrying it. The grow loop with
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored record below. As 3D's
+    // face_is_on_surface(); 2D's vertex_is_on_surface() reads this, so it follows.
+    if (m_t_ops && !m_grow_stored_attrs) {
         const std::optional<Tuple> other = t.switch_face(*this);
         if (!other) return false;
         const CellTag t1 = t_ops_tags(t.fid(*this));
@@ -899,8 +901,10 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
         // ... but not an In entry's complex, the band's inner interface (c.on_in_complex).
         parents_front = n_band == 1 && n_other == 1 && !c.on_in_complex;
     }
+    // WMTK_GROW_STORED_ATTRS: never, as refresh_offset_membership() says.
     m_vertex_extra[v_id].m_is_on_offset =
-        e.m_is_surface_fs && (e.m_surface_class == OFFSET_SURFACE_CLASS || parents_front);
+        !m_grow_stored_attrs && e.m_is_surface_fs &&
+        (e.m_surface_class == OFFSET_SURFACE_CLASS || parents_front);
     // A midpoint is on the input complex only if the whole edge was: both ends on it AND the edge
     // itself in it -- an edge of an input-complex face (a filled complex), or a tracked edge that
     // is not the front (a curve of the complex; class 0 covers the input complex and every other
@@ -954,8 +958,26 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
         m_edge_extra[eid] = EdgeExtra2d();
         m_edge_extra[eid].label = apex_label;
     }
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the marching split's EdgeExtra2d
+    // (marching_split_edge_after()), which the grow loop reads (the labels for membership in O,
+    // on_curve for its tracked curves): each half the split edge's whole record, the parents'
+    // other edges their own (captured in split_edge_before(): the split moves some of them to
+    // other ids, where the engine restores only its own attributes).
+    if (m_grow_stored_attrs) {
+        const simplex::Edge split(c.v1_id, c.v2_id);
+        for (const auto& [edge, x] : c.edge_extra) {
+            if (!(edge == split)) m_edge_extra[edge_id_from_simplex(edge)] = x;
+        }
+        for (const size_t endpoint : {c.v1_id, c.v2_id})
+            m_edge_extra[std::get<1>(tuple_from_edge({{endpoint, v_id}}))] = c.edge_extra.at(split);
+    }
     // The construction label, from the flags and face labels just set (carried_vertex_label()).
-    m_vertex_extra[v_id].label = carried_vertex_label(v_id);
+    // WMTK_GROW_STORED_ATTRS: the split edge's, the marching split's rule and 3D's
+    // (close_labels()): carried_vertex_label() reads m_is_on_input, which the grow loop does not
+    // keep, and gives 0 at a midpoint of a one-dimensional part of O (an edge of O in no triangle
+    // of O).
+    m_vertex_extra[v_id].label =
+        m_grow_stored_attrs ? c.split_edge_label : carried_vertex_label(v_id);
     // Several entries: a complex vertex the split has just made carries no entry yet, and
     // band_face_entry() and the boundary test read it. The split edge's ends say which entries it
     // can be on: one, and it is that one's; several (it is beside the boundary two In entries
@@ -4185,7 +4207,11 @@ void TopoOffsetTriMesh::refresh_vertex_after_relabel(const size_t v)
 
 void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
 {
-    m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_edge(vid);
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the grow loop tracks no edge as the offset
+    // surface, so no vertex is on it, as 3D's. Where 2D differs: 2D's vertex_is_on_surface()
+    // reads the edges, not this flag, so no order reads it wrong; it is kept false for the
+    // offset rules that read it (surface_envelope_for_edge(), smoothing_energy_envelope()).
+    m_vertex_extra[vid].m_is_on_offset = !m_grow_stored_attrs && vertex_has_live_offset_edge(vid);
 }
 
 bool TopoOffsetTriMesh::vertex_has_tracked_edge(const size_t vid) const

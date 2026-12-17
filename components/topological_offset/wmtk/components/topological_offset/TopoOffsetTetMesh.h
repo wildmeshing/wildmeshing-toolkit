@@ -3600,6 +3600,13 @@ public:
     /// split_all_edges(); its Midpoint splits then keep the longest-edge order of the
     /// Optimization branch (split_edge_before() says why). As 2D's.
     bool m_grow_r3a_longest = false;
+    /// SCRATCH 12-16 night (WMTK_GROW_STORED_ATTRS=1, EXPERIMENTAL_t_ops_grow): R3 reads the
+    /// engine's stored per-simplex state (the tracked faces' flags, the box rule's planes, the
+    /// stored vertex order, the feature tags) where it read the loop's tracked features, and R3a
+    /// splits through the engine's split (EdgeSplitMode::Optimization). Read by construct_offset()
+    /// before hold_curves_and_points(), which tags the curves the stored faces leave untagged;
+    /// TOpsGrow3d.cpp, t_ops_grow(), says what each read becomes. Off: the loop as before.
+    bool m_grow_stored_attrs = false;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow3d.cpp; EXPERIMENTAL 12-15, the
     /// port of 2D's TopoOffsetTriMesh::GrowSpacing, which says why): the separation test of the
     /// remesh insertions (R3a's length splits, the quality step's splits). While `on`, a midpoint

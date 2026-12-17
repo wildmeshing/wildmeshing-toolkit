@@ -79,6 +79,19 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             c.parent_q_max = std::max(c.parent_q_max, get_quality(fid));
             c.parent_flatness = std::min(c.parent_flatness, face_flatness(fid));
         }
+        // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the parents' edges' EdgeExtra2d, the split
+        // edge's among them, as the marching split snapshots them, for split_adjust_position().
+        // 3D's edge labels are captured in its split too (edge_label_capture()).
+        c.edge_extra.clear();
+        if (m_grow_stored_attrs) {
+            for (const size_t fid : parents) {
+                const auto vs = oriented_tri_vids(fid);
+                for (size_t j = 0; j < 3; ++j) {
+                    const simplex::Edge pe(vs[j], vs[(j + 1) % 3]);
+                    c.edge_extra[pe] = m_edge_extra[edge_id_from_simplex(pe)];
+                }
+            }
+        }
         // An In entry's complex has no face to carry it: read it here, on the parents. 3D's
         // faces there carry their 1 through the operations (swap_before_surface()).
         c.on_in_complex = false;

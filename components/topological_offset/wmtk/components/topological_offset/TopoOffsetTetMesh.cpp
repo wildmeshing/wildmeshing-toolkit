@@ -822,6 +822,53 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             input.edge_input.push_back(n_tags);
         }
     }
+    // PROVISIONAL (WMTK_GROW_STORED_ATTRS; the engine's per-label hold rule awaits approval): an
+    // edge is held iff holds_order2_edge() holds its count of tracked faces, or its count of the
+    // faces carrying some label i, the per-label rule set_input_curves() applies to the input.
+    // tag_order2_edges() above asks the total alone, so an edge on two faces of different labels
+    // (two tracked surfaces meeting there) is a curve the stored state does not see, and
+    // drop_stale_order2_tags() would drop an order-2 tag set on it by hand at the first collapse
+    // next to it. So each such edge is tagged here with the feature kind, held in a tube around
+    // itself as it lies now (label n_tags + 1, past the names, not written), and
+    // anchor_feature_points() below anchors its curves' ends and junctions. MEASURED (12-16
+    // night): 249 such edges in double_sphere_through, exactly the loop's curves the stored state
+    // read as order 1 when the loop starts (277 at its end, after the splits); none in point and
+    // wall.
+    std::vector<std::array<size_t, 2>> held_by_label;
+    if (m_grow_stored_attrs) {
+        for (const Tuple& e : get_edges()) {
+            const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
+            std::vector<size_t> ws;
+            for (const size_t t : get_incident_tids_for_edge(u, v)) {
+                for (const size_t w : oriented_tet_vids(t)) {
+                    if (w != u && w != v) ws.push_back(w);
+                }
+            }
+            wmtk::vector_unique(ws);
+            size_t n = 0;
+            std::map<LabelId, size_t> per_label;
+            for (const size_t w : ws) {
+                const FaceAttributes& fa =
+                    m_face_attribute[std::get<1>(tuple_from_face({{u, v, w}}))];
+                if (!fa.m_is_surface_fs) continue;
+                ++n;
+                for (const LabelId i : fa.labels()) ++per_label[i];
+            }
+            if (holds_order2_edge(n)) continue; // tag_order2_edges() tagged it
+            bool held = false;
+            for (const auto& [i, c] : per_label) held = held || holds_order2_edge(c);
+            if (!held) continue;
+            held_by_label.push_back({{u, v}});
+            input.edges.push_back({{input.edge_vertices.size(), input.edge_vertices.size() + 1}});
+            input.edge_vertices.push_back(m_vertex_attribute[u].m_posf);
+            input.edge_vertices.push_back(m_vertex_attribute[v].m_posf);
+            input.edge_input.push_back(n_tags + 1);
+        }
+        logger().info(
+            "\t[curves] WMTK_GROW_STORED_ATTRS: {} edges held by a label's count of tracked faces "
+            "and not by their total, tagged with the feature kind (PROVISIONAL)",
+            held_by_label.size());
+    }
     if (!input.edges.empty()) {
         // Each edge on the input segment it lies on, of each input it tiles: the construction
         // keeps the curves where the input put them (its splits are midpoints of their edges),
@@ -840,6 +887,9 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         };
         utils::EmbedFeaturesResult placed;
         placed.edge_tiling.resize(input.edges.size());
+        for (size_t k = 0; k < held_by_label.size(); ++k) // each tiles its own segment
+            placed.edge_tiling[input.edges.size() - held_by_label.size() + k].push_back(
+                held_by_label[k]);
         std::vector<int64_t> ids;
         for (const Tuple& e : get_edges()) {
             const size_t eid = e.eid(*this);
@@ -885,8 +935,9 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         // reference's feature curves, and every feature edge received inside them, exactly,
         // before anything moves (build_envelopes() checked the faces before the edges were
         // tagged). The curve a tag expression selects is this mesh's, extracted here, with no
-        // curve in the reference: its tube stays around it as extracted.
-        if (expression_curve) {
+        // curve in the reference: its tube stays around it as extracted, as does each edge held
+        // by a label's count (WMTK_GROW_STORED_ATTRS, above), each with its own label.
+        if (expression_curve || !held_by_label.empty()) {
             utils::FeatureInputs& c = m_reference_curves;
             const size_t base = c.edge_vertices.size();
             c.edge_vertices.insert(
@@ -897,7 +948,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
                 c.edges.push_back(
                     {{input.edges[k][0] - m_input_features.edge_vertices.size() + base,
                       input.edges[k][1] - m_input_features.edge_vertices.size() + base}});
-                c.edge_input.push_back(n_tags);
+                c.edge_input.push_back(input.edge_input[k]);
             }
         }
         init_reference_feature_tubes(feature_eps, /*exact=*/true);
@@ -2655,8 +2706,9 @@ size_t TopoOffsetTetMesh::get_order_of_vertex(const size_t vid) const
 {
     // EXPERIMENTAL_t_ops_loop: from the faces as face_is_on_surface() then reads them, from the
     // tags, not the stored order, which the loop does not keep (2D reads its orders live,
-    // TriMesh); cached inside the loop's link condition (m_t_ops_in_link).
-    if (m_t_ops) {
+    // TriMesh); cached inside the loop's link condition (m_t_ops_in_link). The grow loop with
+    // WMTK_GROW_STORED_ATTRS keeps the stored order (m_grow_stored_attrs, TOpsGrow3d.cpp).
+    if (m_t_ops && !m_grow_stored_attrs) {
         if (!m_t_ops_in_link.local()) return compute_vertex_order(vid);
         const int64_t entity = m_t_ops_entity.local();
         std::vector<std::pair<int64_t, size_t>>& at = m_t_ops_order_cache.local()[vid];
@@ -2700,6 +2752,12 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
 
     // THE envelope, once: the complex is labelled and embedded, and nothing has moved yet.
     build_envelopes();
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): read before hold_curves_and_points(), which
+    // tags the curves the switch adds.
+    if (m_offset_params.t_ops_grow) {
+        const char* e = std::getenv("WMTK_GROW_STORED_ATTRS");
+        m_grow_stored_attrs = e != nullptr && std::string(e) == "1";
+    }
     hold_curves_and_points();
     // The held surfaces' patches, from the input's faces and tags, before the repulsion moves a
     // vertex and the march retags (check_held_patches_reachable(), which only an optimized run

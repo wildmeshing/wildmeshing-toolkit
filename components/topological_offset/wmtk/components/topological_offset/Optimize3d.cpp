@@ -237,7 +237,8 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
     // so it reads one step from the edge.
     // The grow loop's length collapses: on a face of its substructure (m_t_ops_grow_sub_on).
     if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
-    if (m_t_ops) {
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the grow loop reads the stored flags below.
+    if (m_t_ops && !m_grow_stored_attrs) {
         return for_each_face_pair_at(
             vid,
             [&](const std::array<size_t, 3>& face, const size_t ta, const size_t tb) {
@@ -267,13 +268,14 @@ bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
     // tag (m_t_ops_entity): its boundary, or a face carrying it. As 2D's edge_is_on_surface().
     // A face's id is its lowest cell's id times 4 plus its local index there
     // (TetMesh::Tuple::fid()). The grow loop's length collapses (m_t_ops_grow_sub): its
-    // substructure.
+    // substructure. The grow loop with WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the stored
+    // flag.
     if (m_t_ops_grow_sub) {
         std::array<size_t, 3> f = get_face_vids(tuple_from_face(fid / 4, int(fid % 4)));
         std::sort(f.begin(), f.end());
         return m_t_ops_grow_sub(2, f) != 0;
     }
-    if (m_t_ops) {
+    if (m_t_ops && !m_grow_stored_attrs) {
         const Tuple f = tuple_from_face(fid / 4, int(fid % 4));
         const std::optional<Tuple> other = f.switch_tetrahedron(*this);
         if (!other) return false;
@@ -4876,7 +4878,12 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
 
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
 {
-    m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
+    // WMTK_GROW_STORED_ATTRS (m_grow_stored_attrs): the grow loop tracks no face as the offset
+    // surface, so no vertex is on it. Why: MEASURED (12-16 night, every case from round 1's R3b),
+    // the collapses' bookkeeping flagged O's front vertices near them; vertex_is_on_surface() then
+    // admits a vertex with no tracked face, and compute_vertex_order() throws on it ("Vertex must
+    // have incindent surface faces").
+    m_vertex_extra[vid].m_is_on_offset = !m_grow_stored_attrs && vertex_has_live_offset_face(vid);
 }
 
 void TopoOffsetTetMesh::refresh_face_after_relabel(const Tuple& f)
