@@ -180,19 +180,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // h = c l_k, c = min(1/3, tol_k / l_k): a centroid of a triangle of size >= l_k lies >= l_k / 3
     // from its boundary, so the derived pass's centroids always pass; h <= tol_k makes "no metric
     // cut within h of s" leave s within tol of the level set. Off, the loop is as before.
-    // EXPERIMENTAL 12-15 (Uday: "growth when we can, then remesh, then check growth again ... only
-    // if Q1 is empty, then we try enforcement"; 12-15 night: "all of queue 2 at a stall"):
-    // WMTK_GROW_ENFORCE_LAST=all. A round whose R1 claimed or cut something skips enforcement (R3
-    // only). A round whose R1 claimed and cut nothing enforces at every vertex of queue2 that can
-    // be picked, the lowest f first, queue1 (the take's re-queued neighbours) drained after each,
-    // then R3. A vertex where enforcement changed nothing is not picked again until its closed
-    // star changes (vertices, triangles or labels; Uday: "skip until its star changes"). Quiet: R1
-    // claimed and cut nothing and no vertex of queue2 can be picked. Its first form, one vertex
-    // of queue2 per stall (=1), was superseded by this one.
-    const bool enforce_last = [] {
-        const char* e = std::getenv("WMTK_GROW_ENFORCE_LAST");
-        return e != nullptr && std::string(e) == "all";
-    }();
     // EXPERIMENTAL 12-15 night (Uday: "We need this guarantee on the result that the amips < stop
     // energy"): WMTK_GROW_QUALITY_EXIT=1, a check is quiet only if no triangle has AMIPS above
     // stop_energy as well; the take marks are still dropped at the first check that is quiet
@@ -231,47 +218,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_SPACING");
         return e != nullptr && std::string(e) == "1";
     }();
-    // WMTK_GROW_R1_AFTER_R2=1 (SCRATCH 12-16 night, 3D's switch, TOpsGrow3d.cpp): the round is R1
-    // over the whole front; while that R1 claimed nothing and a vertex of queue2 is restorable (on
-    // the front, not restored this round, not skipped by ENFORCE_LAST's rule: a restore that
-    // changed nothing is not repeated until Cl St(s) changes), R2 restores each restorable vertex
-    // of queue2 once and R1 runs again over the whole front; then R3, always; then the exit check:
-    // the last R1 claimed nothing, nothing was restorable, and (WMTK_GROW_QUALITY_EXIT) every
-    // triangle has AMIPS <= stop_energy. Cuts without a claim do not count as growth. Why: Uday
-    // 12-16, "whenever there are a non-zero number of claims in a round in R1, just do R3, and
-    // only when there is an instance of R1 not having claims, do we call R2, and then recall R1";
-    // the exit check is a set of predicates read every round, after R3. Not with ENFORCE_LAST or
-    // SPACING (3D also excludes its WMTK_GROW_R2_LOOP, which 2D does not have).
-    // WMTK_GROW_R1_AFTER_R2=restore (SCRATCH 12-16 night): as =1, but R2 and R1 alternate while a
-    // vertex of queue2 is restorable, whether or not the last R1 claimed; R3 runs once nothing is
-    // restorable; the exit check needs the whole round to have claimed and cut nothing. Why:
-    // MEASURED in 3D (r1a, =1): the R1 after R2 usually claims (the restored vertex takes), so R3
-    // runs and the vertices the gap cut made, refused in that R1, wait a round: one halving per
-    // round (wall 3 -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
-    // Uday 12-16 chose this order for both dimensions.
-    const char* const r1_after_r2_env = std::getenv("WMTK_GROW_R1_AFTER_R2");
-    const bool r1_until_restored =
-        r1_after_r2_env != nullptr && std::string(r1_after_r2_env) == "restore";
-    const bool r1_after_r2 =
-        r1_until_restored || (r1_after_r2_env != nullptr && std::string(r1_after_r2_env) == "1");
-    if (r1_after_r2 && (enforce_last || spacing))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_R1_AFTER_R2 runs without WMTK_GROW_ENFORCE_LAST "
-            "and WMTK_GROW_SPACING");
     // WMTK_GROW_R3A_LONGEST=1 (SCRATCH 12-16 night): R3a's splits keep the longest-edge order
     // (m_grow_r3a_longest; 3D's split_edge_before() says why). As 3D's.
     const bool r3a_longest = [] {
         const char* e = std::getenv("WMTK_GROW_R3A_LONGEST");
         return e != nullptr && std::string(e) == "1";
     }();
-    // WMTK_GROW_R1_SKIP=1 (SCRATCH 12-16 night, exact): an R1 take is skipped at a vertex whose
-    // closed star is unchanged since its last take there changed nothing. As 3D's, which says why.
-    const bool r1_skip = [] {
-        const char* e = std::getenv("WMTK_GROW_R1_SKIP");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    if (r1_skip && !r1_after_r2)
-        log_and_throw_error("WMTK_GROW_R1_SKIP=1 runs with WMTK_GROW_R1_AFTER_R2");
     double sp_h = 0; // h, set with the bands' tolerances (below)
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
     // The take marks dropped once, at the first quiet exit check (see it): ids below
@@ -2129,26 +2081,26 @@ void TopoOffsetTriMesh::t_ops_grow()
     // only from queue2 (each vertex once per round), and the metric cut (the contract) is assumed
     // to split finitely; a safety count stops the run if queue1 pops exceed 100 x the vertices in
     // a round.
-    // EXPERIMENTAL 12-13 (env WMTK_GROW_REMESH=1; the loop Uday agreed 12-13), a round of R0, R1,
-    // the exit check, R2 and R3. R0: queue1 = the front, queue2 empty. R1: queue1 drained as the
-    // claim-first order drains it (above), a vertex past the level set (f_k > delta_k + tol_k)
-    // skipped. Exit: R1 claimed nothing and cut nothing and queue2 is empty, so the mesh is the
-    // previous round's R3 output, unchanged since (WMTK_GROW_SPACING: no insertion, collapse or
-    // claim since the previous exit check, and queue2 empty).
-    // R2: each vertex of queue2 once, as claim-first
-    // takes it from queue2 (re-checked; restoring (C) if it still breaks; the take), its pushes
-    // dropped (R0 refills queue1 next round). R3: remeshing of the whole mesh at the old loop's
-    // target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length collapses
-    // (R3b), swaps (R3c) and one smoothing pass (R3d), below. Every R3 operation keeps (C) at the
-    // front vertices it touches (brk_c, below); the round logs how many front vertices break (C)
-    // with a simplex not smaller than l_k after R3. One entry only: R3 changes O's simplices
-    // through the engine's operations, which carry the labels (membership in O) but not the band
-    // maps.
+    // EXPERIMENTAL 12-13 (env WMTK_GROW_REMESH=1), a round of R1 and R2 in the round order (Uday
+    // 12-16; see it, after the first drain), then R3, then the exit check. R1: queue1 = the
+    // front, drained as the claim-first order drains it (above), a vertex past the level set
+    // (f_k > delta_k + tol_k) skipped. R2: each restorable vertex of queue2 once (re-checked;
+    // restoring (C) if it still breaks; the take). R3: remeshing of the whole mesh at the old
+    // loop's target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length
+    // collapses (R3b), swaps (R3c) and one smoothing pass (R3d), below. Every R3 operation keeps
+    // (C) at the front vertices it touches (brk_c, below); the round logs how many front vertices
+    // break (C) with a simplex not smaller than l_k after R3. One entry only: R3 changes O's
+    // simplices through the engine's operations, which carry the labels (membership in O) but not
+    // the band maps.
     const auto env_on = [](const char* name) {
         const char* e = std::getenv(name);
         return e != nullptr && std::string(e) == "1";
     };
     const bool remesh = env_on("WMTK_GROW_REMESH");
+    // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
+    // order below has no port of it. As 3D's.
+    if (spacing && remesh)
+        log_and_throw_error("WMTK_GROW_SPACING runs only without WMTK_GROW_REMESH");
     if (spacing && !remesh)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SPACING needs WMTK_GROW_REMESH (its exit check)");
@@ -3268,8 +3220,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::sqrt(m_params.splitting_l2) / m_params.l,
             std::sqrt(m_params.collapsing_l2) / m_params.l);
     }
-    // WMTK_GROW_ENFORCE_LAST: Cl St(s) by its triangles (sorted vertex ids) and the labels of its
-    // triangles, edges and vertices; the vertices where enforcement changed nothing, with it.
+    // Cl St(s) by its triangles (sorted vertex ids) and the labels of its triangles, edges and
+    // vertices; el_skip: the vertices where a restore changed nothing, with it (R2's skip rule,
+    // restorable()).
     const auto star_sig = [&](const size_t s) {
         std::vector<std::array<int64_t, 10>> rows;
         for (const size_t fid : get_one_ring_fids_for_vertex(s)) {
@@ -3297,8 +3250,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         sp = {};
-        bool r1_quiet = false;
-        bool r12_exit = false; // WMTK_GROW_R1_AFTER_R2: the exit check after R3 passed
+        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check after R3 passed
         double t_r3 = 0;
         // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
         // entry's band), in the order (f_k / delta_k, k, f_k, vertex id). A vertex that joins a
@@ -3349,14 +3301,13 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::set<Key> queue1, queue2; // each vertex at most once while queued
             std::set<size_t> restored;
             for (const FrontV& x : F) queue1.insert(key(x.v));
-            // WMTK_GROW_R1_SKIP: r1_known[v], the outcome of the last take_no_split(v) of R1 that
+            // r1_known[v], the outcome of the last take_no_split(v) of R1 that
             // changed nothing (1 held, 0 refused by (C)), -1 if none since Cl St(v) last changed.
             // As 3D's, which says why it is exact, with triangles for tets.
-            std::vector<signed char> r1_known(r1_skip ? vert_capacity() : 0, -1);
+            std::vector<signed char> r1_known(vert_capacity(), -1);
             std::vector<size_t> pre_ring;
             size_t pre_vcap = 0, r1_skipped = 0;
             const auto note_pre = [&](const size_t s) {
-                if (!r1_skip) return;
                 pre_ring = link(s);
                 pre_ring.push_back(s);
                 pre_vcap = vert_capacity();
@@ -3370,7 +3321,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++batches;
                 stopped = !positively_oriented(round, batches);
                 if (claimed_vs.empty() && st.splits() == splits0) return;
-                if (r1_skip) {
+                {
                     std::vector<size_t> w = pre_ring;
                     for (size_t v = pre_vcap; v < vert_capacity(); ++v) {
                         if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
@@ -3418,7 +3369,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (!on_front(s)) continue;
                     if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
                     bool took;
-                    if (r1_skip && s < r1_known.size() && r1_known[s] >= 0) {
+                    if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
                         ++r1_skipped;
                         took = r1_known[s] == 1;
@@ -3431,7 +3382,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     } else {
                         const size_t sp0 = st.splits();
                         took = take_no_split(s);
-                        if (r1_skip && claimed_vs.empty() && st.splits() == sp0) {
+                        if (claimed_vs.empty() && st.splits() == sp0) {
                             if (r1_known.size() < vert_capacity())
                                 r1_known.resize(vert_capacity(), -1);
                             r1_known[s] = took ? 1 : 0;
@@ -3450,309 +3401,143 @@ void TopoOffsetTriMesh::t_ops_grow()
                     q2_pushed.insert(s);
                 }
             };
-            // Only when queue1 is empty, the first vertex of queue2, re-checked: without restoring
-            // if (C) now holds, else restoring (C) and the take (none if (C) still breaks after
-            // the pass); then queue1 is drained before the next one (Uday 12-13: every take that
-            // can be done goes before any restoring; measured: round 1, takes 137 and 138 left
-            // vertices that could take without restoring while the restoring takes went on).
+            // R2 (below) re-checks a vertex of queue2 without restoring first (the take, if (C) now
+            // holds), else restores (C) and takes (none if (C) still breaks after the pass). Every
+            // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
+            // takes 137 and 138 left vertices that could take without restoring while the
+            // restoring takes went on).
             drain();
-            // WMTK_GROW_R1_AFTER_R2 (see the switch): the drain above is the round's first R1.
-            if (r1_after_r2) {
-                const auto restorable = [&](const size_t s) {
-                    if (!on_front(s) || restored.count(s)) return false;
-                    const auto it = el_skip.find(s);
-                    return it == el_skip.end() || it->second != star_sig(s);
-                };
-                const auto any_restorable = [&]() {
-                    for (const Key& q : queue2)
-                        if (restorable(std::get<3>(q))) return true;
-                    return false;
-                };
-                // st starts the round at 0: the first R1's claims and cuts are st's.
-                bool r1_claimed = st.n_claimed > 0;
-                size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_held = 0, n_nothing = 0;
-                std::string per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
-                logger().info(
-                    "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R1 pass 1 over the whole front: "
-                    "claims {}, metric cuts {}; queue2 {}",
-                    round,
-                    st.n_claimed,
-                    st.cuts,
-                    queue2.size());
-                while (!stopped && (r1_until_restored || !r1_claimed) && any_restorable()) {
-                    // R2: each restorable vertex of queue2 once.
-                    ++r2_passes;
-                    const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
-                                 nothing0 = n_nothing, claimed0 = st.n_claimed,
-                                 splits00 = st.splits();
-                    const std::vector<Key> q2(queue2.begin(), queue2.end());
-                    for (const Key& q : q2) {
-                        if (stopped) break;
-                        const size_t s = std::get<3>(q);
-                        if (!queue2.count(q) || !restorable(s)) continue;
-                        queue2.erase(q);
-                        if (take_no_split(s)) {
-                            ++n_held;
-                            continue;
-                        }
-                        claimed_vs.clear();
-                        const size_t splits0 = st.splits();
-                        note_pre(s);
-                        take(s, st, TAKE_RESTORED, claimed_vs);
-                        restored.insert(s);
-                        ++q2_takes;
-                        ++n_restored;
-                        const bool changed = !claimed_vs.empty() || st.splits() != splits0;
-                        if (changed)
-                            el_skip.erase(s);
-                        else
-                            el_skip[s] = star_sig(s);
-                        n_nothing += !changed;
-                        after_take(s, splits0);
+            // The round order (Uday 12-16, both dimensions): the drain above is the round's first
+            // R1, over the whole front. While a vertex of queue2 is restorable, R2 restores each
+            // restorable vertex of queue2 once and R1 runs again over the whole front. Then R3,
+            // always; then the exit check. As 3D's, which says what each step reads and why.
+            const auto restorable = [&](const size_t s) {
+                if (!on_front(s) || restored.count(s)) return false;
+                const auto it = el_skip.find(s);
+                return it == el_skip.end() || it->second != star_sig(s);
+            };
+            const auto any_restorable = [&]() {
+                for (const Key& q : queue2)
+                    if (restorable(std::get<3>(q))) return true;
+                return false;
+            };
+            size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_held = 0, n_nothing = 0;
+            std::string per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
+            logger().info(
+                "\t[grow] round {} R1 pass 1 over the whole front: "
+                "claims {}, metric cuts {}; queue2 {}",
+                round,
+                st.n_claimed,
+                st.cuts,
+                queue2.size());
+            while (!stopped && any_restorable()) {
+                // R2: each restorable vertex of queue2 once.
+                ++r2_passes;
+                const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
+                             nothing0 = n_nothing, claimed0 = st.n_claimed, splits00 = st.splits();
+                const std::vector<Key> q2(queue2.begin(), queue2.end());
+                for (const Key& q : q2) {
+                    if (stopped) break;
+                    const size_t s = std::get<3>(q);
+                    if (!queue2.count(q) || !restorable(s)) continue;
+                    queue2.erase(q);
+                    if (take_no_split(s)) {
+                        ++n_held;
+                        continue;
                     }
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R2 pass {}: queue2 {}, "
-                        "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
-                        "claims {}",
-                        round,
-                        r2_passes,
-                        q2_size,
-                        n_restored - restored0,
-                        n_nothing - nothing0,
-                        n_held - held0,
-                        st.splits() - splits00,
-                        st.n_claimed - claimed0);
-                    // R1 again, over the whole front.
-                    queue1.clear();
-                    for (const Tuple& t : get_vertices()) {
-                        const size_t v = t.vid(*this);
-                        if (on_front(v)) queue1.insert(key(v));
-                    }
-                    const size_t c0 = st.n_claimed, k0 = st.cuts;
-                    drain();
-                    ++r1_passes;
-                    r1_claimed = st.n_claimed > c0;
-                    per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) R1 pass {} over the whole "
-                        "front: claims {}, metric cuts {}; queue2 {}",
-                        round,
-                        r1_passes,
-                        st.n_claimed - c0,
-                        st.cuts - k0,
-                        queue2.size());
+                    claimed_vs.clear();
+                    const size_t splits0 = st.splits();
+                    note_pre(s);
+                    take(s, st, TAKE_RESTORED, claimed_vs);
+                    restored.insert(s);
+                    ++q2_takes;
+                    ++n_restored;
+                    const bool changed = !claimed_vs.empty() || st.splits() != splits0;
+                    if (changed)
+                        el_skip.erase(s);
+                    else
+                        el_skip[s] = star_sig(s);
+                    n_nothing += !changed;
+                    after_take(s, splits0);
                 }
-                // Read once here for the exit check and the log. 3D's log reads it through
-                // growth_quiet, which under =restore also holds the round's claims and cuts, so
-                // it can print "restorable: yes" when only a claim made the round not quiet.
-                const bool restorable_left = !stopped && any_restorable();
-                const bool growth_quiet =
-                    !stopped && !restorable_left &&
-                    (r1_until_restored ? st.n_claimed == 0 && st.cuts == 0 : !r1_claimed);
                 logger().info(
-                    "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2): R1 passes {} (claims/metric cuts "
-                    "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                    "held on re-check {}; the last R1 claimed nothing: {}, a vertex restorable "
-                    "after it: {}; R3 runs",
+                    "\t[grow] round {} R2 pass {}: queue2 {}, "
+                    "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
+                    "claims {}",
+                    round,
+                    r2_passes,
+                    q2_size,
+                    n_restored - restored0,
+                    n_nothing - nothing0,
+                    n_held - held0,
+                    st.splits() - splits00,
+                    st.n_claimed - claimed0);
+                // R1 again, over the whole front.
+                queue1.clear();
+                for (const Tuple& t : get_vertices()) {
+                    const size_t v = t.vid(*this);
+                    if (on_front(v)) queue1.insert(key(v));
+                }
+                const size_t c0 = st.n_claimed, k0 = st.cuts;
+                drain();
+                ++r1_passes;
+                per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
+                logger().info(
+                    "\t[grow] round {} R1 pass {} over the whole "
+                    "front: claims {}, metric cuts {}; queue2 {}",
                     round,
                     r1_passes,
-                    per_r1,
-                    r2_passes,
-                    n_restored,
-                    n_nothing,
-                    n_held,
-                    r1_claimed ? "no" : "yes",
-                    restorable_left ? "yes" : "no");
-                if (r1_skip) {
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_R1_SKIP): R1 takes skipped, closed star "
-                        "unchanged {}",
-                        round,
-                        r1_skipped);
-                }
-                queue1.clear();
-                queue2.clear();
-                if (!stopped) {
-                    const double t0 = elapsed();
-                    remesh_r3(rs);
-                    t_r3 = elapsed() - t0;
-                }
-                // The exit check, after R3. 2D's growth loop has no stall refinement (3D's
-                // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
-                // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
-                if (!stopped) {
-                    size_t n_bad = 0;
-                    double worst = 0;
-                    for (const size_t fid : all_fids()) {
-                        const double q = amips_q(oriented_tri_vids(fid));
-                        worst = std::max(worst, q);
-                        n_bad += q > m_params.stop_energy;
-                    }
-                    r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_R1_AFTER_R2) exit check after R3: growth "
-                        "quiet {}, triangles above stop_energy {} {} (worst {:.4g}); exit {}",
-                        round,
-                        growth_quiet ? "yes" : "no",
-                        m_params.stop_energy,
-                        n_bad,
-                        worst,
-                        r12_exit ? "yes" : "no");
-                }
+                    st.n_claimed - c0,
+                    st.cuts - k0,
+                    queue2.size());
             }
-            // WMTK_GROW_REMESH: the exit check, then R2 (each vertex of queue2 once, without
-            // draining queue1 between them, its pushes dropped; or WMTK_GROW_ENFORCE_LAST's, see
-            // the switch) and R3.
-            // WMTK_GROW_SPACING (Uday 12-14): quiet also needs the last quality step (R3 of the
-            // round before) to have split nothing, so the loop goes on while it can split a
-            // triangle above stop_energy. The loop provably reaches a quiet check: a check is not
-            // quiet only after a claim, a cut, a quality split, or with queue2 not empty, and
-            // each happens finitely often. Cuts are take insertions and quality splits remesh
-            // insertions, both finitely many under the switch; so are the R3a splits and the
-            // collapses, hence the vertex sets, hence the claims; and a vertex v that R1 pushes
-            // to queue2 at a check with no claim and no cut still breaks (C) at R2 (R1's takes
-            // only cut and claim), so its restoring pass inserts a take vertex (a derived pass
-            // always splits a centroid; a gap cut cuts, or its fallback splits the centroids of
-            // the triangles still breaking). R3a splits and R3b collapses do not keep the loop
-            // going. MEASURED (runs_12-13/spacing64, counting every insertion, collapse and claim
-            // since the previous check instead): 11 of the 64 gap-cut cases that converged hit
-            // the round cap, held by R3a splits and R3b collapses alone, about equal each round
-            // (square_small rounds 6 to 10: 12/12, 8/8, 8/8, 4/4, 4/4), after the claims ended.
-            if (remesh && !r1_after_r2) {
-                const bool grew = st.n_claimed > 0 || st.cuts > 0;
-                size_t el_skipped = 0;
-                // The first vertex of queue2 that can be picked: on the front, and not one where
-                // enforcement changed nothing while its closed star is still the same.
-                const auto el_next = [&]() {
-                    el_skipped = 0;
-                    for (const Key& q : queue2) {
-                        const size_t s = std::get<3>(q);
-                        if (!on_front(s)) continue;
-                        const auto it = el_skip.find(s);
-                        if (it != el_skip.end() && it->second == star_sig(s)) {
-                            ++el_skipped;
-                            continue;
-                        }
-                        return s;
-                    }
-                    return size_t(-1);
-                };
-                const size_t el_pick = enforce_last && !grew ? el_next() : size_t(-1);
-                r1_quiet = !grew && (enforce_last ? el_pick == size_t(-1) : queue2.empty()) &&
-                           (!spacing || sp_q_last == 0);
-                // WMTK_GROW_SPACING, EXPERIMENTAL 12-15 (Uday: "why not just remove the mark
-                // later?"): at the first quiet check every take mark is dropped and the round goes
-                // on with R2 and R3, so R3b may collapse the vertices the takes and their cuts
-                // inserted; the loop then ends at its next quiet check. Once only: from here the
-                // loop is the same loop on the mesh as it is, so the argument above holds again.
-                // MEASURED (runs_12-15/leb64, dd_c): with every mark kept to the end, the last R3b
-                // refused 23011 collapses that would remove a take vertex and left 12058 edges
-                // shorter than its collapse length, deep inside O.
-                if (spacing && r1_quiet && !sp_released && !stopped) {
-                    sp_released = true;
-                    sp_free_below = vert_capacity();
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_SPACING): first quiet check, take marks "
-                        "dropped {}; R2 and R3 run",
-                        round,
-                        sp_take.size());
-                    sp_take.clear();
-                    r1_quiet = false;
+            // st starts the round at 0: its claims and cuts are the round's.
+            const bool growth_quiet =
+                !stopped && !any_restorable() && st.n_claimed == 0 && st.cuts == 0;
+            logger().info(
+                "\t[grow] round {}: R1 passes {} (claims/metric cuts "
+                "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
+                "held on re-check {}; growth quiet: {}; R3 runs",
+                round,
+                r1_passes,
+                per_r1,
+                r2_passes,
+                n_restored,
+                n_nothing,
+                n_held,
+                growth_quiet ? "yes" : "no");
+            logger().info(
+                "\t[grow] round {}: R1 takes skipped, closed star unchanged {}",
+                round,
+                r1_skipped);
+            queue1.clear();
+            queue2.clear();
+            if (!stopped) {
+                const double t0 = elapsed();
+                remesh_r3(rs);
+                t_r3 = elapsed() - t0;
+            }
+            // The exit check, after R3. 2D's growth loop has no stall refinement (3D's
+            // WMTK_GROW_STUCK_REFINE and WMTK_GROW_STALL_EVERY_ROUND), so it reads growth and
+            // quality only; quality by amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
+            if (!stopped) {
+                size_t n_bad = 0;
+                double worst = 0;
+                for (const size_t fid : all_fids()) {
+                    const double q = amips_q(oriented_tri_vids(fid));
+                    worst = std::max(worst, q);
+                    n_bad += q > m_params.stop_energy;
                 }
-                if (spacing) {
-                    sp_at_check = sp_since;
-                    sp_since = {};
-                }
-                if (quality_exit && r1_quiet && !stopped) {
-                    size_t n_bad = 0;
-                    double worst = 0;
-                    for (const size_t fid : all_fids()) {
-                        const double q = amips_q(oriented_tri_vids(fid));
-                        worst = std::max(worst, q);
-                        n_bad += q > m_params.stop_energy;
-                    }
-                    if (n_bad > 0) {
-                        r1_quiet = false;
-                        logger().info(
-                            "\t[grow] round {} (WMTK_GROW_QUALITY_EXIT): quiet otherwise, but {} "
-                            "triangles above stop_energy {} (worst {:.4g}): R2 and R3 run",
-                            round,
-                            n_bad,
-                            m_params.stop_energy,
-                            worst);
-                    }
-                }
-                if (!r1_quiet && !stopped && enforce_last) {
-                    std::string what = grew ? "R1 claimed or cut: no enforcement" : "";
-                    if (!grew && el_pick == size_t(-1)) what = "no vertex of queue2 can be picked";
-                    const size_t q2_size = queue2.size(), skipped0 = el_skipped;
-                    size_t n_enf = 0, n_nothing = 0, n_held = 0;
-                    const size_t claimed0 = st.n_claimed, splits00 = st.splits();
-                    for (size_t s = el_pick; s != size_t(-1) && !stopped; s = el_next()) {
-                        queue2.erase(key(s));
-                        ++n_enf;
-                        if (take_no_split(s)) {
-                            ++n_held;
-                        } else {
-                            claimed_vs.clear();
-                            const size_t splits0 = st.splits();
-                            take(s, st, TAKE_RESTORED, claimed_vs);
-                            restored.insert(s);
-                            ++q2_takes;
-                            const bool changed = !claimed_vs.empty() || st.splits() != splits0;
-                            if (changed)
-                                el_skip.erase(s);
-                            else
-                                el_skip[s] = star_sig(s);
-                            n_nothing += !changed;
-                            after_take(s, splits0);
-                        }
-                        drain();
-                    }
-                    if (n_enf > 0)
-                        what = fmt::format(
-                            "every vertex of queue2: enforced {} (of them (C) held on re-check {}, "
-                            "changed nothing {}), splits {}, claimed simplices with the drains {}; "
-                            "skipped at the end {}",
-                            n_enf,
-                            n_held,
-                            n_nothing,
-                            st.splits() - splits00,
-                            st.n_claimed - claimed0,
-                            el_skipped);
-                    logger().info(
-                        "\t[grow] round {} (WMTK_GROW_ENFORCE_LAST=all): queue2 {}, skipped (star "
-                        "unchanged since an enforcement that changed nothing) {}; {}",
-                        round,
-                        q2_size,
-                        skipped0,
-                        what);
-                    queue1.clear();
-                    queue2.clear();
-                }
-                if (!r1_quiet && !stopped && !enforce_last) {
-                    const std::vector<Key> q2(queue2.begin(), queue2.end());
-                    for (const Key& q : q2) {
-                        if (stopped) break;
-                        const size_t s = std::get<3>(q);
-                        if (!on_front(s)) continue;
-                        if (!take_no_split(s)) {
-                            claimed_vs.clear();
-                            const size_t splits0 = st.splits();
-                            take(s, st, TAKE_RESTORED, claimed_vs);
-                            restored.insert(s);
-                            ++q2_takes;
-                            after_take(s, splits0);
-                        }
-                    }
-                    queue1.clear();
-                    queue2.clear();
-                }
-                if (!r1_quiet && !stopped) {
-                    const double t0 = elapsed();
-                    remesh_r3(rs);
-                    t_r3 = elapsed() - t0;
-                }
+                r12_exit = growth_quiet && (!quality_exit || n_bad == 0);
+                logger().info(
+                    "\t[grow] round {} exit check after R3: growth "
+                    "quiet {}, triangles above stop_energy {} {} (worst {:.4g}); exit {}",
+                    round,
+                    growth_quiet ? "yes" : "no",
+                    m_params.stop_energy,
+                    n_bad,
+                    worst,
+                    r12_exit ? "yes" : "no");
             }
         }
         while (!remaining.empty()) {
@@ -3842,7 +3627,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         if (remesh) {
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_REMESH, R3): {}R3a length splits {}, split "
+                "\t[grow] round {} (WMTK_GROW_REMESH, R3): R3a length splits {}, split "
                 "attempts refused for a front vertex newly breaking (C) {}; R3b length "
                 "collapses {} in {} passes, edges still shorter than 4/5 l s {}, refused in the "
                 "last pass (per direction): tracked point {}, curve vertex off its curve {}, "
@@ -3865,9 +3650,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "wall left out, {}, not tested by the envelope {}{}; {}; R3 {:.3f} s, R3a, R3b and "
                 "R3c alone {:.3f} s",
                 round,
-                r1_quiet ? "R1 claimed and cut nothing, queue2 empty: converged, R2 and R3 not "
-                           "run; "
-                         : "",
                 rs.splits,
                 rs.a_C,
                 rs.collapses,
@@ -4011,12 +3793,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         // stopping at "no claim" alone can end right after a pass that left a simplex breaking (C)
         // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
         // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
-        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, after R1.
-        // WMTK_GROW_SPACING (Uday 12-14): that exit check also needs the last quality step to
-        // have split nothing; the loop provably reaches a quiet check (see it, and
-        // TERMINATION_QUALITY_PROPOSAL_12-14.md section 3). max_rounds stays.
-        // WMTK_GROW_R1_AFTER_R2: its exit check, after R3.
-        if (remesh ? (r1_after_r2 ? r12_exit : r1_quiet) : st.n_claimed == 0 && st.splits() == 0) {
+        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, after R3.
+        if (remesh ? r12_exit : st.n_claimed == 0 && st.splits() == 0) {
             converged = true;
             break;
         }
