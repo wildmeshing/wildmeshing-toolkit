@@ -2622,7 +2622,7 @@ public:
     /// 3D.
     std::shared_ptr<polysolve::nonlinear::Problem> amips3_energy(size_t vid) const;
     /// vid's ring as the shared smoother assembles it (smooth_vertex_2d()): per face 6 doubles,
-    /// vid first, the winding kept. Read by amips3_energy() and smooth_vertex_in_slide_domain().
+    /// vid first, the winding kept. Read by amips3_energy().
     std::vector<std::array<double, 6>> ring_cells(size_t vid) const;
     /// ||grad F|| at front vertex vid along its move direction, F the objective
     /// smooth_vertex_under_energy() minimises at a front vertex. +inf if unmeasurable.
@@ -3488,45 +3488,6 @@ public:
     /// front edge at vid further outside delta +- tol than it was at x, read by
     /// smooth_front_on_level_set().
     std::function<bool(size_t, const Vector2d&, const Vector2d&)> m_t_ops_grow_front_ok;
-    /// The same pass under WMTK_GROW_SMOOTH=chart (Uday 12-14, vertex_take/
-    /// SMOOTHING_PROPOSAL_12-14.md): what holds vertex vid, in place of the role. The tracked
-    /// feature F(v) that holds it (feature_dim, d_F: 0 a point, 1 a curve, 2 a region), for a
-    /// curve its input geometry G(F) (input: F's segments at the loop's start; null otherwise) and
-    /// the other ends of its two edges of F (curve_nbr: v's star restricted to F), and whether the
-    /// level set holds it (a front vertex within tol of delta where the pass starts). The box
-    /// planes come from on_bbox_faces, not from here. Read by smooth_before() and smooth_after(),
-    /// which then call smooth_vertex_in_slide_domain() for every vertex.
-    struct SlideHold
-    {
-        int feature_dim = 2;
-        const ChartSource* input = nullptr;
-        std::array<size_t, 2> curve_nbr{};
-        bool on_level_set = false;
-    };
-    std::function<SlideHold(size_t)> m_t_ops_grow_hold;
-    /// R3d's one rule under m_t_ops_grow_hold (see the definition, Optimize2d.cpp): vertex t moves
-    /// inside its slide domain M(v), the intersection of the sets that hold it, to the first try
-    /// of a Newton solve of its ring's AMIPS in a chart of M(v) that passes every accept test.
-    bool smooth_vertex_in_slide_domain(const Tuple& t);
-    /// What smooth_vertex_in_slide_domain() counts over one pass (R3d resets and logs it): vertices
-    /// with no chart, by why (no segment of the domain under the vertex; a box line's patch that is
-    /// not a simple path; a degenerate segment; on a curve no piece between the neighbours' feet,
-    /// by curve_piece()'s reasons: a walk met an end or a branch of the input first, a walk came
-    /// back to the vertex's foot, both walks met the same neighbour's foot first); the level set
-    /// dropped at an exact tangential meet; vertices with a ring inverted in doubles; vertices with
-    /// no try off the start; tries refused, by the first test that refused them (inverted, the
-    /// worst AMIPS not strictly lower, a tracked edge out of its tube, off a box plane, off the
-    /// level set by more than tol, smoothing_position_is_allowed(), G', (C)); vertices left in
-    /// place with a try refused for a tracked edge out of its tube (Uday 12-14, decision 6: the
-    /// count a held-segment split would be argued from).
-    struct SlideStats
-    {
-        size_t no_segment = 0, not_path = 0, degenerate = 0, piece_end = 0, piece_back = 0,
-               piece_same = 0, tangential = 0, pre_inverted = 0, no_try = 0, inverted = 0,
-               quality = 0, tube = 0, box = 0, off_level_set = 0, not_allowed = 0, front = 0, C = 0,
-               tube_left = 0;
-    };
-    SlideStats m_slide_stats;
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
