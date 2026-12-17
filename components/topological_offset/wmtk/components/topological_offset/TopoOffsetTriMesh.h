@@ -620,7 +620,7 @@ public:
      *
      * Loop (the default; the loop and the repulsion passes): this component's energy E (see
      * tri_energy(), WHERE IT IS COMPARED). Every rule compares the SUM of tri_energy() over the
-     * faces an operation changes, before against after: collapses (collapse_before_vertex() /
+     * faces an operation changes, before against after: collapses (collapse_edge_before() /
      * collapse_edge_after()), swaps (swap_edge_before() / swap_edge_after()), the smoothing veto
      * and the projected step (smoothing_ring_energy()). The engine's AMIPS rules admit everything
      * (collapse_quality_allowed(), swap_quality_allowed()), and the smoother minimises the
@@ -1143,7 +1143,7 @@ public:
      *
      * WHERE IT IS COMPARED: always as the SUM of tri_energy() over the faces an operation changes,
      * before against after, the faces summed in the same order each time:
-     *   - Collapse: before = the sum over v1's ring (collapse_before_vertex()); after = the sum
+     *   - Collapse: before = the sum over v1's ring (collapse_edge_before()); after = the sum
      *     over the survivor's ring less v2's old faces outside v1's ring, which keep their corners
      *     and labels (collapse_edge_after()). Refused unless after <= before (a tie passes, a NaN
      *     refuses).
@@ -1807,7 +1807,7 @@ public:
      * surface or the bbox, which is the right rule for tetwild and simwild but not here: the
      * offset region is a thin band, and a collapse with only one endpoint on the boundary can
      * still pinch its two sides together and make the region non-manifold. The offset asks
-     * unconditionally. The energy rule's before-half is taken in collapse_before_vertex(). As in
+     * unconditionally. The energy rule's before-half is taken in collapse_edge_before(). As in
      * 3D.
      */
     bool collapse_edge_before(const Tuple& t) override;
@@ -1823,7 +1823,7 @@ public:
      * now is.
      */
     bool collapse_edge_after(const Tuple& t) override;
-    /// The collapse energy rule's before-half, per thread (collapse_before_vertex()): the sum of
+    /// The collapse energy rule's before-half, per thread (collapse_edge_before()): the sum of
     /// tri_energy() over v1's ring, the faces the collapse reshapes or removes, and the faces of
     /// v2's ring outside it, sorted, which keep their slots, corners and labels and so their
     /// energy. The 3D twin is CollapseVolume.
@@ -1858,7 +1858,6 @@ public:
     /// the flip made must be STRICTLY below the sum over the two it replaced
     /// (m_swap_energy_before). The 3D twin is swap_after_cells().
     bool swap_edge_after(const Tuple& t) override;
-    bool collapse_before_vertex(size_t v1, size_t v2) override;
     void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
     void collapse_after_vertex(size_t v1, size_t v2) override;
     void split_after_vertex(size_t v_new) override;
@@ -2179,7 +2178,7 @@ public:
     /// The flattest face in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
     /**
-     * @brief The link of the collapsed edge, captured in collapse_before_vertex(): the only
+     * @brief The link of the collapsed edge, captured in collapse_edge_before(): the only
      * vertices besides v2 whose offset membership a collapse can change.
      *
      * The chords that DIE are the ones carrying both endpoints -- in 2D only the edge itself, and
@@ -3093,7 +3092,7 @@ public:
      * @brief In the loop (m_op_rules Loop) admits every collapse: switches off the engine's own
      * AMIPS collapse rule (`q` the AMIPS of a reshaped face, `ring_max` that of v1's ring), so the
      * energy decides in its place -- the sum of tri_energy() over the faces the collapse changes,
-     * before (collapse_before_vertex()) against after (collapse_edge_after()). The AMIPS bound
+     * before (collapse_edge_before()) against after (collapse_edge_after()). The AMIPS bound
      * cannot refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum
      * falls. Under TriWild's rules (a remesh pass), the base's. As 3D's.
      */
@@ -3161,7 +3160,7 @@ public:
     /// TriWild's bare coarsening passes (collapse + swap with no length gate, before the first
     /// iteration of mesh_improvement() and after the last): on under TriWild's rules
     /// (m_op_rules), so in every remesh pass, where the front is held in its tube; a front vertex
-    /// is still not removed by a pass with no length gate (collapse_before_vertex()). Off
+    /// is still not removed by a pass with no length gate (collapse_edge_before()). Off
     /// otherwise: in the loop, with no length gate, the quality test alone demolishes the band,
     /// and the sizing field cannot refuse a collapse. As 3D's.
     bool optimization_bare_coarsen_passes() const override { return triwild_rules(); }
@@ -3439,9 +3438,9 @@ public:
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow2d.cpp): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
-    /// collapse_before_vertex() asks the first (O's boundary and one-dimensional part at v1, the
-    /// level set) before anything else; collapse_edge_before() asks the second (O's link
-    /// condition) last, after the base's rules and the link condition with the curves. False
+    /// collapse_edge_before() asks the first (O's boundary and one-dimensional part at v1, the
+    /// level set) after the base's rules, and the second (O's link condition) last, after the
+    /// link condition with the curves. False
     /// refuses; the loop counts its own refusals. As 3D's.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow2d.cpp): the grow loop's own swap

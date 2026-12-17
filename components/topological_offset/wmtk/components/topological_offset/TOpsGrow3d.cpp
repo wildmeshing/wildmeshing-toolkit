@@ -3249,17 +3249,17 @@ void TopoOffsetTetMesh::t_ops_grow()
         return true;
     };
     // The rules above run inside the engine's collapse, through its application hooks
-    // (m_t_ops_grow_collapse_vertex: first in collapse_before_vertex(), after the test for a new
-    // tet flat, get_quality() >= MAX_ENERGY, which the engine's AMIPS rule admits where a is
-    // un-rounded or its star holds one; m_t_ops_grow_collapse_last: O's link condition, last in
-    // collapse_edge_before()), counting into hook_rs (declared with the (C) check). The vertex
-    // hook also records the try (r3_removed, a, b) for the (C) check, whose accept path drops the
-    // kept answers the collapse changes. The hooks keep state (brk_c, the memo, the kept answers)
-    // and the engine screens with dry runs only in its parallel passes: the loop runs at
-    // num_threads 0 only (thrown where it starts). Each rule only reads the mesh, so where it runs
-    // decides only which guard counts a refusal. MEASURED (u7 against u6, the same rules ahead of
-    // the engine's call, the 8 cases): out.msh md5 identical in all 8, rounds and worst AMIPS the
-    // same, wall within 5%.
+    // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
+    // after the base's; it starts with the test for a new tet flat, get_quality() >= MAX_ENERGY,
+    // which the engine's AMIPS rule admits where a is un-rounded or its star holds one;
+    // m_t_ops_grow_collapse_last: O's link condition, last in collapse_edge_before()), counting
+    // into hook_rs (declared with the (C) check). The vertex hook also records the try (r3_removed,
+    // a, b) for the (C) check, whose accept path drops the kept answers the collapse changes. The
+    // hooks keep state (brk_c, the memo, the kept answers) and the engine screens with dry runs
+    // only in its parallel passes: the loop runs at num_threads 0 only (thrown where it starts).
+    // Each rule only reads the mesh, so where it runs decides only which guard counts a refusal.
+    // MEASURED (u7 against u6, the same rules ahead of the engine's call, the 8 cases): out.msh md5
+    // identical in all 8, rounds and worst AMIPS the same, wall within 5%.
     struct HookReset
     {
         TopoOffsetTetMesh& m;

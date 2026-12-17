@@ -2652,15 +2652,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
     } hook_reset{*this};
     // The rules above run inside the engine's collapse, through its application hooks
-    // (m_t_ops_grow_collapse_vertex: first in collapse_before_vertex(), after the test for a new
-    // triangle flat, amips_q() >= MAX_ENERGY, which the engine's AMIPS rule admits where a is
-    // un-rounded; m_t_ops_grow_collapse_last: O's link condition, last in
-    // collapse_edge_before()), counting into hook_rs. The vertex hook also sets the collapse's
-    // label writes (r3_fixup, collapse_fixup()), which 2D's operations do not carry, from a and b.
-    // The hooks keep state and the engine screens with dry runs only in its parallel passes: the
-    // loop runs at num_threads 0 only (thrown where it starts). Each rule only reads the mesh, so
-    // where it runs decides only which guard counts a refusal. As 3D's. MEASURED: outputs
-    // byte-identical to the same rules ahead of the engine's call in all 65.
+    // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
+    // after the base's; it starts with the test for a new triangle flat, amips_q() >= MAX_ENERGY,
+    // which the engine's AMIPS rule admits where a is un-rounded; m_t_ops_grow_collapse_last: O's
+    // link condition, last in collapse_edge_before()), counting into hook_rs. The vertex hook also
+    // sets the collapse's label writes (r3_fixup, collapse_fixup()), which 2D's operations do not
+    // carry, from a and b. The hooks keep state and the engine screens with dry runs only in its
+    // parallel passes: the loop runs at num_threads 0 only (thrown where it starts). Each rule only
+    // reads the mesh, so where it runs decides only which guard counts a refusal. As 3D's.
+    // MEASURED: outputs byte-identical to the same rules ahead of the engine's call in all 65.
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         for (const size_t f : get_one_ring_fids_for_vertex(a)) {
@@ -2713,7 +2713,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // boundaries it lies on (the per-tag tubes of build_boundary_envelopes() at load, eps =
     // envelope_size_rel x the bbox diagonal), the collapsing edge in them, a rounded vertex on a
     // tracked edge never onto one off them, the component's class rules
-    // (collapse_before_vertex()), the box rule (every side of a a side of b, the wall being the
+    // (collapse_edge_before()), the box rule (every side of a a side of b, the wall being the
     // box) and the link condition of the curves (the component's unconditional call,
     // TopoOffsetTriMesh::collapse_edge_before(); 2D's collapse runs no classical link condition,
     // and with the box rule the wall's cone has nothing to refuse). Why the curves are held (Uday

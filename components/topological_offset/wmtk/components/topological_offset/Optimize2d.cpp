@@ -567,7 +567,7 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
-    // (collapse_before_vertex()). A tie passes, as in TriWild's collapse rule, which
+    // (collapse_edge_before()). A tie passes, as in TriWild's collapse rule, which
     // collapse_quality_allowed() switches off; a NaN refuses.
     //
     // HERE, first, before the base's after-hook: TriMesh::collapse_edge() has committed the
@@ -626,94 +626,13 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!TriOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
-    {
-        const auto& cc = collapse_cache.local();
-        m_collapse_region_pre.local() = std::max(
-            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
-            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
-    }
-    // Applied unconditionally, where the base asks only when both endpoints already sit on a
-    // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
-    // interior can still pinch its two sides together while every tracked surface survives.
-    if (!substructure_link_condition(t)) {
-        return false;
-    }
-    // The grow loop's last rule (m_t_ops_grow_collapse_last, O's link condition): the expensive
-    // check after every other.
-    if (m_t_ops_grow_collapse_last) {
-        const auto& cc = collapse_cache.local();
-        if (!m_t_ops_grow_collapse_last(cc.v1_id, cc.v2_id)) return false;
-    }
-    // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
-    // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
-    return true;
-}
-
-void TopoOffsetTriMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, const size_t v2_id)
-{
-    // Diagnostic: the flattest face this collapse is about to reshape, read back by
-    // record_flatness() in collapse_after_vertex().
-    {
-        double f = 1.;
-        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
-            f = std::min(f, face_flatness(fid));
-        }
-        m_collapse_parent_flatness.local() = f;
-    }
-
-    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
-    // membership this collapse can change. Captured here because the edge no longer exists in
-    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
-    {
-        std::vector<size_t>& link = m_collapse_edge_link.local();
-        link.clear();
-        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
-            for (const size_t w : oriented_tri_vids(fid)) {
-                if (w != v1_id && w != v2_id) link.push_back(w);
-            }
-        }
-        wmtk::vector_unique(link);
-    }
-}
-
-bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
-{
+    const auto& cc = collapse_cache.local();
+    const size_t v1_id = cc.v1_id, v2_id = cc.v2_id;
+    // The component's rules, then the state its after-hooks read, after every rule of the base
+    // and not in collapse_before_vertex(), which the base asks before its cheap rules, as 3D's
+    // (TopoOffsetTetMesh::collapse_edge_before() says why the order changes no answer).
     // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
     if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
-    // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
-    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
-    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
-    if (!triwild_rules()) {
-        std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
-        CollapseVolume& cv = m_collapse_volume.local();
-        // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
-        // faces are ring1's faces without v2, in their own slots with their own labels.
-        cv.band_cancels = band_term_cancels(ring1);
-        cv.before = tri_energy_sum(ring1, !cv.band_cancels);
-        // "exact_swept": v1's boundary edges of each B_r, for the band term's change, v1 moving
-        // onto v2 in all its faces (EXACT SWEPT CHANGE; the faces through v2 go flat), and the
-        // pieces of v1's band faces. The collapse changes no face's label: v1's other faces keep
-        // theirs in their own slots; their pieces can change, v2 replacing v1 among their
-        // corners (band_relabel_change()). As 3D.
-        cv.swept_edges.clear();
-        cv.swept_pieces.clear();
-        if (swept_rule()) {
-            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
-            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
-            band_swept_edges(v1_id, cv.swept_x1, cv.swept_edges);
-            cv.swept_pieces = band_face_pieces(ring1);
-        }
-        std::sort(ring1.begin(), ring1.end());
-        cv.v2_only.clear();
-        for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
-            if (!std::binary_search(ring1.begin(), ring1.end(), fid)) cv.v2_only.push_back(fid);
-        }
-        std::sort(cv.v2_only.begin(), cv.v2_only.end());
-    }
-    // The state collapse_after_vertex() reads: the flattest face, the edge's link.
-    collapse_bookkeeping_before_vertex(v1_id, v2_id);
-
     const auto& VE = m_vertex_extra;
 
     // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
@@ -752,7 +671,80 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
     if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
         return false;
     }
+    // Applied unconditionally, where the base asks only when both endpoints already sit on a
+    // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
+    // interior can still pinch its two sides together while every tracked surface survives.
+    if (!substructure_link_condition(t)) {
+        return false;
+    }
+    // The grow loop's last rule (m_t_ops_grow_collapse_last, O's link condition): the expensive
+    // check after every other.
+    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
+    // The state, for the tries every rule passed: the region sides' excess at the two ends
+    // (collapse_edge_after()), the energy rule's before-half, and what collapse_after_vertex()
+    // reads (the flattest face, the edge's link).
+    m_collapse_region_pre.local() = std::max(
+        region_excess(v1_id, m_vertex_attribute[v1_id].m_posf),
+        region_excess(v2_id, m_vertex_attribute[v2_id].m_posf));
+    // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
+    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
+    if (!triwild_rules()) {
+        std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
+        CollapseVolume& cv = m_collapse_volume.local();
+        // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
+        // faces are ring1's faces without v2, in their own slots with their own labels.
+        cv.band_cancels = band_term_cancels(ring1);
+        cv.before = tri_energy_sum(ring1, !cv.band_cancels);
+        // "exact_swept": v1's boundary edges of each B_r, for the band term's change, v1 moving
+        // onto v2 in all its faces (EXACT SWEPT CHANGE; the faces through v2 go flat), and the
+        // pieces of v1's band faces. The collapse changes no face's label: v1's other faces keep
+        // theirs in their own slots; their pieces can change, v2 replacing v1 among their
+        // corners (band_relabel_change()). As 3D.
+        cv.swept_edges.clear();
+        cv.swept_pieces.clear();
+        if (swept_rule()) {
+            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
+            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
+            band_swept_edges(v1_id, cv.swept_x1, cv.swept_edges);
+            cv.swept_pieces = band_face_pieces(ring1);
+        }
+        std::sort(ring1.begin(), ring1.end());
+        cv.v2_only.clear();
+        for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
+            if (!std::binary_search(ring1.begin(), ring1.end(), fid)) cv.v2_only.push_back(fid);
+        }
+        std::sort(cv.v2_only.begin(), cv.v2_only.end());
+    }
+    collapse_bookkeeping_before_vertex(v1_id, v2_id);
     return true;
+}
+
+void TopoOffsetTriMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, const size_t v2_id)
+{
+    // Diagnostic: the flattest face this collapse is about to reshape, read back by
+    // record_flatness() in collapse_after_vertex().
+    {
+        double f = 1.;
+        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
+            f = std::min(f, face_flatness(fid));
+        }
+        m_collapse_parent_flatness.local() = f;
+    }
+
+    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
+    // membership this collapse can change. Captured here because the edge no longer exists in
+    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
+    {
+        std::vector<size_t>& link = m_collapse_edge_link.local();
+        link.clear();
+        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
+            for (const size_t w : oriented_tri_vids(fid)) {
+                if (w != v1_id && w != v2_id) link.push_back(w);
+            }
+        }
+        wmtk::vector_unique(link);
+    }
 }
 
 void TopoOffsetTriMesh::collapse_pass_begin()

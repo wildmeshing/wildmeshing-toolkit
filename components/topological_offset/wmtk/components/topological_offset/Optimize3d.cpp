@@ -1769,13 +1769,61 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!TetOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    // the region sides' excess at the two ends before (collapse_edge_after())
+    const auto& cc = collapse_cache.local();
+    const size_t v1_id = cc.v1_id, v2_id = cc.v2_id;
+    // The component's rules, then the state its after-hooks read, here after every rule of the
+    // base and not in collapse_before_vertex(), which the base asks before its cheap rules (the
+    // length limit, no tet inverted, the quality gate): each rule only reads the mesh, and no
+    // rule reads the state, so the order changes no answer, only which guard counts a refusal.
+    // MEASURED (r10_prism, macOS sample, checkpoint 4 binary): asked first, the rules and state
+    // took 83% of R3b, and the base's cheap rules then refused 10.1M of about 24M tries. After
+    // the move (the 9 cases of SUBSET9, side by side, num_threads 0): out.msh identical, R3b
+    // summed 95.9 -> 32.4 s, wall summed 201 -> 140 s.
+    // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
+    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
+    const auto& VE = m_vertex_extra;
+
+    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
+    // vertex on any tracked boundary may be removed provided it merges onto a vertex of the same
+    // class, the result stays inside its tags' envelopes, and the substructure link condition
+    // survives. That is TetWild's rule for its input surface, applied uniformly.
+
+    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
+    // and is asked to sit at target_distance from it at once. Refused here, and asserted
+    // independently by check_no_vertex_on_both_surfaces().
     {
-        const auto& cc = collapse_cache.local();
-        m_collapse_region_pre.local() = std::max(
-            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
-            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
+        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
+        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
+        if (input && offset) {
+            return collapse_reject(CollapseReject::app_both_surfaces);
+        }
     }
+
+    // The front is always length-limited, whatever the pass says: it deliberately has no
+    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
+    // The coarsening sweeps (no length gate) never remove a front vertex.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
+        return collapse_reject(CollapseReject::app_front_unlimited);
+    }
+
+    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
+    // the particular surface it belongs to, and each class is checked separately.
+    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
+        return collapse_reject(CollapseReject::app_leaves_input);
+    }
+    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
+        return collapse_reject(CollapseReject::app_leaves_offset);
+    }
+    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
+        return collapse_reject(CollapseReject::app_leaves_region);
+    }
+
+    // open boundary: an order-2 vertex may not merge into a lower-order one.
+    if (cc.edge_length > 0 && m_vertex_attribute[v1_id].m_order == 2 &&
+        m_vertex_attribute[v2_id].m_order < 2) {
+        return collapse_reject(CollapseReject::app_order2);
+    }
+
     // Applied unconditionally, where the base asks only when both endpoints already sit on a
     // tracked simplex: the offset region is a thin shell, so a collapse with one endpoint in the
     // interior can still pinch its two sides together while every tracked surface survives.
@@ -1783,11 +1831,44 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
         return collapse_reject(CollapseReject::app_substructure_link);
     }
     // The grow loop's O link condition (m_t_ops_grow_collapse_last), last: the expensive check.
-    if (m_t_ops_grow_collapse_last) {
-        const auto& cc = collapse_cache.local();
-        if (!m_t_ops_grow_collapse_last(cc.v1_id, cc.v2_id)) return false;
+    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
+    // The state, for the tries every rule passed: the region sides' excess at the two ends
+    // (collapse_edge_after()), what collapse_after_vertex() reads (the merged faces, the edge
+    // labels, the flattest cell, the edge's link), and the energy rule's before-half.
+    m_collapse_region_pre.local() = std::max(
+        region_excess(v1_id, m_vertex_attribute[v1_id].m_posf),
+        region_excess(v2_id, m_vertex_attribute[v2_id].m_posf));
+    collapse_bookkeeping_before_vertex(v1_id, v2_id);
+    // The energy rule's before-half (see CollapseVolume): the sum of tet_energy() over v1's ring,
+    // the cells the collapse changes, and v2's other cells, which it does not. Not under TetWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides.
+    if (!tetwild_rules()) {
+        std::vector<size_t> ring1 = get_one_ring_tids_for_vertex(v1_id);
+        CollapseVolume& cv = m_collapse_volume.local();
+        // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): the new
+        // cells are ring1's cells without v2, in their own slots with their own labels.
+        cv.band_cancels = band_term_cancels(ring1);
+        cv.before = tet_energy_sum(ring1, !cv.band_cancels);
+        // "exact_swept": v1's boundary faces of each B_r, for the band term's change, v1 moving
+        // onto v2 in all its cells (EXACT SWEPT CHANGE; the cells through v2 go flat), and the
+        // pieces of v1's band cells. The collapse changes no cell's label: v1's other cells keep
+        // theirs in their own slots; their pieces can change, v2 replacing v1 among their corners
+        // (band_relabel_change()).
+        cv.swept_faces.clear();
+        cv.swept_pieces.clear();
+        if (swept_rule()) {
+            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
+            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
+            band_swept_faces(v1_id, cv.swept_x1, cv.swept_faces);
+            cv.swept_pieces = band_cell_pieces(ring1);
+        }
+        std::sort(ring1.begin(), ring1.end());
+        cv.v2_only.clear();
+        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
+            if (!std::binary_search(ring1.begin(), ring1.end(), tid)) cv.v2_only.push_back(tid);
+        }
+        std::sort(cv.v2_only.begin(), cv.v2_only.end());
     }
-    // The energy rule's before-half is taken in collapse_before_vertex().
     return true;
 }
 
@@ -1844,93 +1925,6 @@ void TopoOffsetTetMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, c
     }
 }
 
-bool TopoOffsetTetMesh::collapse_before_vertex(
-    const size_t v1_id,
-    const size_t v2_id,
-    const double edge_length)
-{
-    // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
-    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
-    // The state collapse_after_vertex() reads: the merged faces, the edge labels, the flattest
-    // cell, the edge's link.
-    collapse_bookkeeping_before_vertex(v1_id, v2_id);
-
-    // The energy rule's before-half (see CollapseVolume): the sum of tet_energy() over v1's ring,
-    // the cells the collapse changes, and v2's other cells, which it does not. Not under TetWild's
-    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides.
-    if (!tetwild_rules()) {
-        std::vector<size_t> ring1 = get_one_ring_tids_for_vertex(v1_id);
-        CollapseVolume& cv = m_collapse_volume.local();
-        // Without the band term when it cancels (tet_energy(), BAND TERM THAT CANCELS): the new
-        // cells are ring1's cells without v2, in their own slots with their own labels.
-        cv.band_cancels = band_term_cancels(ring1);
-        cv.before = tet_energy_sum(ring1, !cv.band_cancels);
-        // "exact_swept": v1's boundary faces of each B_r, for the band term's change, v1 moving
-        // onto v2 in all its cells (EXACT SWEPT CHANGE; the cells through v2 go flat), and the
-        // pieces of v1's band cells. The collapse changes no cell's label: v1's other cells keep
-        // theirs in their own slots; their pieces can change, v2 replacing v1 among their corners
-        // (band_relabel_change()).
-        cv.swept_faces.clear();
-        cv.swept_pieces.clear();
-        if (swept_rule()) {
-            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
-            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
-            band_swept_faces(v1_id, cv.swept_x1, cv.swept_faces);
-            cv.swept_pieces = band_cell_pieces(ring1);
-        }
-        std::sort(ring1.begin(), ring1.end());
-        cv.v2_only.clear();
-        for (const size_t tid : get_one_ring_tids_for_vertex(v2_id)) {
-            if (!std::binary_search(ring1.begin(), ring1.end(), tid)) cv.v2_only.push_back(tid);
-        }
-        std::sort(cv.v2_only.begin(), cv.v2_only.end());
-    }
-    const auto& VE = m_vertex_extra;
-
-    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
-    // vertex on any tracked boundary may be removed provided it merges onto a vertex of the same
-    // class, the result stays inside its tags' envelopes, and the substructure link condition
-    // survives. That is TetWild's rule for its input surface, applied uniformly.
-
-    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
-    // and is asked to sit at target_distance from it at once. Refused here, and asserted
-    // independently by check_no_vertex_on_both_surfaces().
-    {
-        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
-        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
-        if (input && offset) {
-            return collapse_reject(CollapseReject::app_both_surfaces);
-        }
-    }
-
-    // The front is always length-limited, whatever the pass says: it deliberately has no
-    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    // The coarsening sweeps (no length gate) never remove a front vertex.
-    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
-        return collapse_reject(CollapseReject::app_front_unlimited);
-    }
-
-    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
-    // the particular surface it belongs to, and each class is checked separately.
-    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
-        return collapse_reject(CollapseReject::app_leaves_input);
-    }
-    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
-        return collapse_reject(CollapseReject::app_leaves_offset);
-    }
-    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
-        return collapse_reject(CollapseReject::app_leaves_region);
-    }
-
-    // open boundary: an order-2 vertex may not merge into a lower-order one.
-    if (edge_length > 0 && m_vertex_attribute[v1_id].m_order == 2 &&
-        m_vertex_attribute[v2_id].m_order < 2) {
-        return collapse_reject(CollapseReject::app_order2);
-    }
-
-    return true;
-}
-
 bool TopoOffsetTetMesh::collapse_after_connectivity(
     const size_t,
     const size_t v2_id,
@@ -1939,7 +1933,7 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     // THE ENERGY RULE for a collapse (see tet_energy()): the sum of tet_energy() over the cells
     // the collapse changed -- the survivor's ring less v2's old cells outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
-    // (collapse_before_vertex()). A tie passes, as in TetWild's collapse rule, which
+    // (collapse_edge_before()). A tie passes, as in TetWild's collapse rule, which
     // collapse_quality_allowed() switches off; a NaN refuses.
     //
     // HERE: the connectivity is final, the cells the collapse keeps keep their slots and labels,
@@ -1996,14 +1990,14 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
     m_vertex_extra[v2_id].m_is_on_region =
         m_vertex_extra.at(v1_id).m_is_on_region || m_vertex_extra.at(v2_id).m_is_on_region;
 
-    // m_face_extra: the merged faces around the edge (collapse_before_vertex()), as the base writes
+    // m_face_extra: the merged faces around the edge (collapse_edge_before()), as the base writes
     // m_face_attribute just after this returns. A face it cannot find makes the base refuse.
     for (const auto& [fe, l] : m_face_extra_collapse.local()) {
         if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
             m_face_extra[std::get<1>(found.value())] = fe;
         }
     }
-    // The edge label (collapse_before_vertex()), then the closure over v2's ring -- which is
+    // The edge label (collapse_edge_before()), then the closure over v2's ring -- which is
     // where v2 gets v1's label when v1 carried more.
     const std::vector<size_t> ring2 = get_one_ring_tids_for_vertex(v2_id);
     edge_label_assign(ring2, m_edge_label_collapse.local());
