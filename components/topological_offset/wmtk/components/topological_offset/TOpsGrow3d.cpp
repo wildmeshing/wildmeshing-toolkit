@@ -101,22 +101,6 @@ struct SimplexHash
     }
     size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
 };
-// Log only (WMTK_GROW_ENV_PROBE): the engine's exact envelope, built and asked as it is, that hands
-// every triangle it finds outside to on_outside. Envelope::any_outside() asks an exact envelope's
-// triangles through is_outside() alone (first_sample_outside() answers false for it), so every
-// refusal of a triangle reaches on_outside.
-class ProbeEnvelope : public Envelope
-{
-public:
-    using Envelope::is_outside;
-    std::function<void(const std::array<Eigen::Vector3d, 3>&)> on_outside;
-    bool is_outside(const std::array<Eigen::Vector3d, 3>& tri) const override
-    {
-        const bool out = Envelope::is_outside(tri);
-        if (out && on_outside) on_outside(tri);
-        return out;
-    }
-};
 } // namespace
 
 int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
@@ -613,81 +597,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     const bool collapse_limit_len = [] {
         const char* e = std::getenv("WMTK_GROW_COLLAPSE_LIMIT_LEN");
         return e != nullptr && std::string(e) == "1";
-    }();
-    // Step 5, O's front as a tracked surface of the engine during R3, held by the engine's exact
-    // envelope of radius tol around the front where R3 starts, built again every round (Uday,
-    // 12-17: "Yes, as proposed"; "engine's! ... exact!"). Each switch needs the one before it.
-    // WMTK_GROW_STEP5_LOG=1, log only (the output is the same with it on or off): where each R3
-    // starts, O's front by kind, the front envelope built and timed, the faces outside it; over
-    // R3b and the quality step, the collapses made that the engine's rules for a tracked vertex
-    // would refuse once the front is tracked (see the log).
-    const bool step5_log = [] {
-        const char* e = std::getenv("WMTK_GROW_STEP5_LOG");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // WMTK_GROW_FRONT_TRACK=1: every untracked front face is tracked of OFFSET_SURFACE_CLASS
-    // where R3 starts and untracked where it ends, so R1, R2 and the exit check read the mesh as
-    // without it (PROVISIONAL, step 5 question Q5: the front tracked during R3 only, or through
-    // R1 and R2 too); the operations hold those faces to the front envelope by the engine's rules
-    // for tracked faces (m_t_ops_grow_front_tracked). The loop's own rules are unchanged, O's
-    // contract in today's forms among them (PROVISIONAL, step 5 question Q3: the contract's form).
-    // MEASURED (the 8 cases, max_rounds 10, against checkpoint 4's runs): every R3 end with no
-    // face of the front's class outside the front envelope or off the front, no front face
-    // untracked, no surface flag or stored order out of step; the worst AMIPS higher in all 8
-    // (point 13.52 -> 45.07); r10_sphere_convex_d_in at the round cap, one tet at AMIPS 125.2
-    // above stop_energy 100 for its last 6 rounds (checkpoint 4: converged after 4), the
-    // smoother's moves refused by an envelope 481 -> 4758 in its round 1.
-    const bool front_track = [] {
-        const char* e = std::getenv("WMTK_GROW_FRONT_TRACK");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    if (front_track && !step5_log)
-        log_and_throw_error("WMTK_GROW_FRONT_TRACK=1 runs with WMTK_GROW_STEP5_LOG=1");
-    // WMTK_GROW_ENV_PROBE=1, log only, with WMTK_GROW_FRONT_TRACK: the front envelope's refusals
-    // of a triangle during R3 (ProbeEnvelope), by the operation that asked (a collapse's
-    // after-check in R3b and the quality step; in R3d the smoother's containment, the level-set
-    // slide's engine solve, whose checks do not decide, and the slide's containment test), by the
-    // kind of the face before the operation (its three vertices within tol of the level set; else
-    // one below delta - tol; else one above delta + tol), whether a vertex of it was within l_k of
-    // a forbidden vertex (at its position where R3 starts), and whether after the operation its
-    // three vertices lie in the band delta - tol <= f <= delta + tol, and whether the loop's band
-    // rule (change G', m_t_ops_grow_front_ok) accepts the face. A collapse and the smoother stop at
-    // the first face outside (one per refused try); the slide's test asks every face. MEASURED
-    // (the 8 cases, round 1): faces of kind (i), all in the band after: collapses 4808 (G' accepts
-    // all), the slide's test 247353 (G' 95%); of kind (ii) below: collapses 36588 (G' 99%), the
-    // smoother 10663 (G' 76%), the slide's test 7198 (G' 99%); within l_k of F 2199, 501, 420.
-    const bool env_probe = [] {
-        const char* e = std::getenv("WMTK_GROW_ENV_PROBE");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    if (env_probe && !front_track)
-        log_and_throw_error("WMTK_GROW_ENV_PROBE=1 runs with WMTK_GROW_FRONT_TRACK=1");
-    // WMTK_GROW_WATCH=x,y,z,r, log only, with WMTK_GROW_STEP5_LOG: after each R3 step, the worst
-    // tet and the worst of the tets with a vertex or the centroid within r of (x, y, z) (the ball);
-    // every operation the loop's check accepts with a tet in the ball (in R3d, those that change
-    // the ball's worst AMIPS); R3d's tries at the ball's vertices; where R3c starts, the engine's
-    // swap of each edge of the ball's worst tet as a dry run (watch_swaps()); with
-    // WMTK_GROW_ENV_PROBE, every refusal of a face with a vertex in the ball, with its distance
-    // from the front envelope's faces in tol.
-    const std::array<double, 4> watch = [] {
-        std::array<double, 4> w{{0., 0., 0., -1.}};
-        const char* e = std::getenv("WMTK_GROW_WATCH");
-        if (e != nullptr && std::sscanf(e, "%lf,%lf,%lf,%lf", &w[0], &w[1], &w[2], &w[3]) != 4)
-            w[3] = -1.;
-        return w;
-    }();
-    const bool watch_on = watch[3] > 0.;
-    const Vector3d watch_c(watch[0], watch[1], watch[2]);
-    if (watch_on && !step5_log)
-        log_and_throw_error("WMTK_GROW_WATCH runs with WMTK_GROW_STEP5_LOG=1");
-    // WMTK_GROW_WATCH_COLLAPSE=a,b, log only, with WMTK_GROW_WATCH: where R3b starts and ends, the
-    // engine's collapse of va onto vb as a dry run under R3b's rules and hooks
-    // (watch_collapse_try()).
-    const std::array<long, 2> watch_collapse = [] {
-        std::array<long, 2> w{{-1, -1}};
-        const char* e = std::getenv("WMTK_GROW_WATCH_COLLAPSE");
-        if (e != nullptr && std::sscanf(e, "%ld,%ld", &w[0], &w[1]) != 2) w = {{-1, -1}};
-        return w;
     }();
     double sp_h = 0; // h, set with the bands' tolerances (below)
     size_t gap_opp_cuts = 0; // the gap cut's bisections of edges off s with a forbidden end
@@ -1906,68 +1815,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         return size_t(r < 1e-3 ? 0 : r < 1e-2 ? 1 : r < 0.1 ? 2 : r < 0.5 ? 3 : r < 1 ? 4 : 5);
     };
     // Step 6, the root rule (STEP6_PLAN.md; 2D's the same). A vertex is inside if f_k < delta_k -
-    // tol_k, on the level set if |f_k - delta_k| <= tol_k, past if f_k > delta_k + tol_k.
-    // WMTK_GROW_ROOT_LOG=1 (S0, log only), per round: (a) front vertices past the level set R1
-    // skipped; at the takes, read before the metric cuts: (b) edges (s, x), s and x inside, not
-    // in O, in D(s), with an interior root from s, and of them those the claim takes whole; (c)
-    // the third edges of the joining cells (edges not at s), not in O, both ends inside, with an
-    // interior root from either end; (d) edges (s, x), s inside, x on the level set, with a root
-    // from s before x, by its distance to x (what PROVISIONAL (Q1) leaves unsplit); (e) at takes by
-    // s on the level set, the claimed edges (s, x) to an inside x with an interior root from x, by
-    // its distance to s (what PROVISIONAL (Q2) leaves). Takes the R1 memo answers are not run, so
-    // not read.
-    const bool root_log = [] {
-        const char* e = std::getenv("WMTK_GROW_ROOT_LOG");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // WMTK_GROW_ROOT_EDGES=1 (S2): the metric cut traces the edges (s, x) to an inside x too, not
-    // only to an x past the level set; an x on the level set is not traced, the edge joins
-    // unsplit (PROVISIONAL (Q1), the 12-10 rule and label growth's). The claim test's probes run
-    // the same loop, so they ask what the take does (PROVISIONAL (Q10)). MEASURED 12-17 (checkpoint
-    // 4 settings, max_rounds 10, 8 cases): outputs change only where S0's (b) > 0
-    // (r10_sphere_convex_d_in, two_segments; point and one_edge identical), and (b)'s edges the
-    // claim took whole go 3 -> 0 and 2 -> 0. Rounds and worst AMIPS unchanged; metric cuts +3 and
-    // +2, all at >= 0.5 l_k from the nearer end; R3 time +0.7% and +1.0%.
-    const bool root_edges = [] {
-        const char* e = std::getenv("WMTK_GROW_ROOT_EDGES");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // WMTK_GROW_ROOT_THIRD=1 (S3, measured with S2 on): third-edge splits at roots (the take says
-    // which edges). Per round: the splits, the edges split at one root found from both ends,
-    // and the splits' distance to the nearer end of the edge in l_k bins (as near_mc).
-    const bool root_third = [] {
-        const char* e = std::getenv("WMTK_GROW_ROOT_THIRD");
-        return e != nullptr && std::string(e) == "1";
-    }();
+    // tol_k, on the level set if |f_k - delta_k| <= tol_k, past if f_k > delta_k + tol_k. The take
+    // says the metric cut's rule (S2) and the third-edge splits (S3), R1 the release (S4). Per
+    // round, the third-edge splits, those of an edge with one root found from both ends, and their
+    // distance to the nearer end of the edge in l_k bins (as near_mc).
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
-    // WMTK_GROW_RELEASE=1 (S4, measured with S2 and S3 on): in R1, a front vertex past the level
-    // set releases (the grow loop says how) instead of being skipped. WMTK_GROW_RELEASE_PROBE=1
-    // (S4p, with S4 and WMTK_GROW_R3_NO_CLAIM=qclaim): the claim test also refuses an R3
-    // operation that newly makes a front vertex past the level set (PROVISIONAL (Q7): both
-    // measured). Per round: releases, their splits, the edges leaving whole, the front vertices
-    // still past after R1 and R2, and (S4p) the R3 refusals so far. MEASURED 12-17 (S2 and S3
-    // on, the 8 cases): S4 changes only the cases with S0's (a) > 0 under S3: two_segments
-    // (releases 1, 1, 1 in rounds 1-3; 4 rounds instead of 3; worst AMIPS 79.45 -> 40.3) and
-    // r10_sphere_convex_d_in (1 release, rounds and worst AMIPS unchanged); no front vertex past
-    // after R1 and R2 in any round, O's topology as before. S4p on top: two_segments 1 release,
-    // 4 R3 refusals, 3 rounds, worst AMIPS 93.87; r10_sphere_convex_d_in none, 2 refusals.
-    const bool release = [] {
-        const char* e = std::getenv("WMTK_GROW_RELEASE");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    const bool release_probe = [] {
-        const char* e = std::getenv("WMTK_GROW_RELEASE_PROBE");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    size_t rel_refused = 0;
-    struct RootLog
-    {
-        std::set<size_t> past;
-        size_t b_root = 0, b_whole = 0, c_root = 0, d_stop = 0, e_root = 0, d_join = 0;
-        std::array<size_t, 6> d_bin{}, e_bin{};
-        std::array<size_t, 3> d_fbin{}, e_fbin{};
-    } rlog;
     const auto f_band = [&](const int k, const size_t v) {
         return nb == 1 ? dist(v) : dist_k(k, P(v));
     };
@@ -1984,22 +1837,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                    steps,
                    fraction) &&
                fraction > Rational(0) && fraction < Rational(1);
-    };
-    // (d) and (e) in f (log only): the largest |f_k - delta_k| on the segment from a root to the
-    // level-set end that Q1 / Q2 leave unsplit, in tol_k, binned [0, 1], (1, 2], (2, inf). 3D has
-    // no exact min of f on a segment, and the trace cannot measure it (it stops at the root, and
-    // a trace from the level-set end stops at once), so f is sampled at spacing <= tol_k / 10:
-    // f_k is 1-Lipschitz, so the true largest is at most tol_k / 20 above the sampled one.
-    // MEASURED 12-17 (S2 on, the 8 cases): of the roots joined unsplit, (d) 733 and (e) 221, all
-    // but 2 lie within 1 tol (1 above 2 tol in two_segments, 1 at 1-2 tol in
-    // r10_sphere_convex_d_in), though 28% and 40% of them lie more than l_k from the end.
-    const auto f_off_bin = [&](const int k, const Vector3d& a, const Vector3d& b) {
-        const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
-        const size_t n = std::max<size_t>(1, size_t(std::ceil((b - a).norm() / (0.1 * tk))));
-        double m = 0.;
-        for (size_t i = 0; i <= n; ++i)
-            m = std::max(m, std::abs(dist_k(k, a + (double(i) / double(n)) * (b - a)) - dk));
-        return size_t(m <= tk ? 0 : m <= 2. * tk ? 1 : 2);
     };
     // EXPERIMENTAL 12-14 (Uday 12-14, "we can try"), env WMTK_GROW_GAP_CUT=1: restoring (C) by
     // the gap cut in place of the derived pass (the take, below, says what it does and why).
@@ -2440,39 +2277,25 @@ void TopoOffsetTetMesh::t_ops_grow()
         // Contract, the metric cut. As 2D's: each edge of D(s) from s, not in O, whose far end is
         // past the level set, split where f_k crosses delta_k; after each cut, (C) checked (the
         // cut keeps it, PROVEN; a breaking simplex with size >= l_k throws).
-        const bool rl_on = root_log && mode != TAKE_PROBE_NB && mode != TAKE_PROBE_CUT;
-        std::vector<std::pair<size_t, double>> rl_b; // WMTK_GROW_ROOT_LOG (b)
-        std::vector<std::pair<size_t, size_t>> rl_d; // (d): x, the bin in f
-        std::vector<std::tuple<size_t, double, size_t>> rl_e; // (e): x, distance, the bin in f
         const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
         if (within(s)) {
-            if (rl_on) {
-                const bool s_in = f_band(k, s) < dk - tk; // else on the level set
-                for (const size_t x : link(s)) {
-                    if (inO_e(s, x) || !ds_e(s, x)) continue;
-                    const double fx = f_band(k, x), len = (P(x) - P(s)).norm();
-                    Rational fr;
-                    if (s_in && fx < dk - tk && root_from(k, s, x, fr)) rl_b.push_back({x, 0.});
-                    if (s_in && std::abs(fx - dk) <= tk && root_from(k, s, x, fr)) {
-                        ++rlog.d_stop;
-                        ++rlog.d_bin[near_bin((1. - fr.to_double()) * len / l)];
-                        const Vector3d r = P(s) + fr.to_double() * (P(x) - P(s));
-                        rl_d.push_back({x, f_off_bin(k, r, P(x))});
-                    }
-                    if (!s_in && fx < dk - tk && root_from(k, x, s, fr)) {
-                        const Vector3d r = P(x) + fr.to_double() * (P(s) - P(x));
-                        rl_e.push_back({x, (1. - fr.to_double()) * len / l, f_off_bin(k, r, P(s))});
-                    }
-                }
-            }
-            // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
-            // the fraction test below cuts no edge, and its cells join by the vertex test.
+            // Step 6 S2: the edges (s, x) to an x inside or past the level set are traced (before
+            // step 6, only those to an x past it). PROVISIONAL (Q1): an x on the level set is not
+            // traced, the edge joins unsplit (the 12-10 rule and label growth's). PROVISIONAL (Q2):
+            // s on the level set traces nothing; its trace stops at t = 0, so the fraction test
+            // below cuts no edge, and its cells join by the vertex test. The claim test's probes
+            // run this loop, so they ask what the take does (PROVISIONAL (Q10)). MEASURED 12-17
+            // (checkpoint 4 settings, max_rounds 10; the step's log, since removed): edges between
+            // inside vertices with an interior root, which the claim took whole before S2, in
+            // r10_sphere_convex_d_in (3) and two_segments (2) of the 8 3D cases and m6 (4) of the
+            // 65 2D cases; S2 changed only those 3 cases (m6: 3 rounds instead of 12). The roots Q1
+            // and Q2 leave unsplit, (d) 733 and (e) 221 in 3D: all but 2 lie within 1 tol of the
+            // level set up to the end (sampled at tol / 10), though 28% and 40% lie more than l_k
+            // from it.
             for (const size_t x : link(s)) {
                 // SCRATCH 12-16 night, exact: within(x), a distance, read first (the three are
                 // reads; their order changes no answer).
-                if ((root_edges ? std::abs(f_band(k, x) - dk) <= tk : within(x)) || inO_e(s, x) ||
-                    !ds_e(s, x))
-                    continue;
+                if (std::abs(f_band(k, x) - dk) <= tk || inO_e(s, x) || !ds_e(s, x)) continue;
                 Vector3d p;
                 size_t steps = 0;
                 Rational fraction;
@@ -2523,7 +2346,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         s);
                 }
             }
-            // Step 6 S3 (STEP6_PLAN.md section 4), WMTK_GROW_ROOT_THIRD=1: the third edges of the
+            // Step 6 S3 (STEP6_PLAN.md section 4): the third edges of the
             // joining cells after the cuts (tets at s, faces at s of a surface, every vertex
             // within; their edges not at s), not in O (PROVISIONAL (Q3)), both ends inside
             // (PROVISIONAL (Q1)), in sorted order. Each is traced from both ends on the edge as it
@@ -2538,7 +2361,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // rounds unchanged; worst AMIPS 36.5 -> 45.5 in r10_sphere_convex_a_in, else +0.6% at
             // most; R3 time +13% to +15% in point, one_edge, wall, two_segments (the probes trace
             // the third edges).
-            if (root_third) {
+            {
                 std::set<std::array<size_t, 2>> third;
                 const auto add_third = [&](const std::vector<size_t>& c) {
                     for (size_t i = 0; i < c.size(); ++i) {
@@ -2691,44 +2514,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::sort(tets.begin(), tets.end());
             cand.insert(cand.end(), faces.begin(), faces.end());
             cand.insert(cand.end(), tets.begin(), tets.end());
-            if (rl_on) { // WMTK_GROW_ROOT_LOG (c); third edges in O skipped (PROVISIONAL (Q3))
-                std::set<std::array<size_t, 2>> third;
-                for (const auto& sigma : cand) {
-                    for (size_t a = 0; a < sigma.size() && sigma.size() > 2; ++a) {
-                        for (size_t b = a + 1; b < sigma.size(); ++b) {
-                            if (sigma[a] == s || sigma[b] == s) continue;
-                            third.insert(
-                                {{std::min(sigma[a], sigma[b]), std::max(sigma[a], sigma[b])}});
-                        }
-                    }
-                }
-                for (const auto& e : third) {
-                    if (inO_e(e[0], e[1]) || !(f_band(k, e[0]) < dk - tk) ||
-                        !(f_band(k, e[1]) < dk - tk))
-                        continue;
-                    Rational fr;
-                    if (root_from(k, e[0], e[1], fr) || root_from(k, e[1], e[0], fr)) ++rlog.c_root;
-                }
-            }
             for (const auto& sigma : cand) claim(sigma);
         }
         for (const auto& t : C) {
             if (!in_D(t)) ++st.outside_D;
-        }
-        for (const auto& [x, r] : rl_b) { // WMTK_GROW_ROOT_LOG (b), (e): after the claim
-            ++rlog.b_root;
-            if (C.count({std::min(s, x), std::max(s, x)})) ++rlog.b_whole;
-        }
-        for (const auto& [x, fb] : rl_d) {
-            if (!C.count({std::min(s, x), std::max(s, x)})) continue;
-            ++rlog.d_join;
-            ++rlog.d_fbin[fb];
-        }
-        for (const auto& [x, r, fb] : rl_e) {
-            if (!C.count({std::min(s, x), std::max(s, x)})) continue;
-            ++rlog.e_root;
-            ++rlog.e_bin[near_bin(r)];
-            ++rlog.e_fbin[fb];
         }
         if (C.empty()) {
             ++st.n_nothing;
@@ -2815,7 +2604,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         ~HoldReset() { on = false; }
     } hold_reset{m_t_ops_grow_hold_tracked};
     m_t_ops_grow_hold_tracked = true;
-    HoldReset front_reset{m_t_ops_grow_front_tracked}; // WMTK_GROW_FRONT_TRACK, set in R3 only
     // WMTK_GROW_SPACING ran with the earlier round orders only (removed 12-16 night); the round
     // order below has no port of it.
     if (spacing && remesh)
@@ -3152,31 +2940,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     RemeshStats* swap_hook_rs = nullptr;
     bool swap_hook_refused = false, flip_pending = false;
     size_t n_flips = 0;
-    // WMTK_GROW_STEP5_LOG, per R3: the collapses made (R3b, the quality step) that the engine's
-    // rules would refuse with each vertex of a front face on the tracked surface: a vertex onto
-    // one off it and outside m_envelope (CollapseReject::surface_leaves_envelope, which runs before
-    // the loop's rules); and, were those vertices flagged m_is_on_offset (the route step 5 does
-    // not take), app_both_surfaces, app_front_unlimited, app_leaves_offset. s5_try: the try the
-    // vertex hook let through, added at its accept. MEASURED (the 8 cases, every R3): the first 0,
-    // so a collapse that surface_leaves_envelope refuses with the front tracked is one the loop's
-    // rules refuse too; app_front_unlimited and app_leaves_offset 0; app_both_surfaces up to 707
-    // (r2_sphere_convex_c round 1), collapses the m_is_on_offset route would have lost.
-    struct Step5Would
-    {
-        size_t e1 = 0, both = 0, unlimited = 0, leaves = 0;
-    } s5_would, s5_try;
-    // WMTK_GROW_ENV_PROBE and WMTK_GROW_WATCH (log only, see the switches). probe_phase: 1 R3a, 2
-    // R3b, 3 the quality step, 4 R3c, 5 R3d, 0 outside R3. The collapse the vertex hook let through
-    // (its survivor, where its removed vertex was); the vertex R3d moves and where it was. The
-    // refusals by [asker][kind][within l_k of F][in the band after].
-    int probe_phase = 0;
-    size_t probe_a = 0, probe_b = 0, probe_v = size_t(-1);
-    Vector3d probe_pa = Vector3d::Zero(), probe_x0 = Vector3d::Zero();
-    std::array<size_t, 5 * 3 * 2 * 2> probe_n{};
-    std::array<size_t, 5 * 3 * 2> probe_g{}; // of them, those the band rule G' accepts
-    size_t probe_unmatched = 0, probe_lines = 0, watch_lines = 0;
-    double watch_last = -1.;
-    std::function<void(const std::vector<Tuple>&, bool)> watch_op;
     std::vector<char> brk_c;
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     std::vector<T4> r3_removed, r3_made; // the running operation's tets, sorted vertices
@@ -3212,7 +2975,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         return e != nullptr && std::string(e) == "qclaim";
     }();
     std::vector<char> clm_c;
-    std::vector<char> pst_c; // S4p: v is a front vertex past the level set
     bool in_qstep = false; // the quality step is running (its operations refused for a cut only)
     std::array<size_t, 4> ncl_ref{}; // refusals by fd_phase: splits, R3b, R3c, R3d (over the run)
     // SCRATCH 12-16 night, exact: breaks_c(v), and whether v would claim (TAKE_PROBE_NB) for a
@@ -3248,13 +3010,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const Tuple& t : get_vertices()) {
                 const size_t v = t.vid(*this);
                 clm_c[v] = !brk_c[v] && claims_nb_fr(v, fr0[v]) ? 1 : 0;
-            }
-        }
-        if (release_probe) {
-            pst_c.assign(vert_capacity(), 0);
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                pst_c[v] = fr0[v] && !within_k(band_v(v), v) ? 1 : 0;
             }
         }
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
@@ -3312,26 +3067,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     now_c.push_back({v, c});
                 }
             }
-            // S4p: no operation newly makes a front vertex past the level set (every operation,
-            // the quality step's too).
-            std::vector<std::pair<size_t, char>> now_p;
-            if (release_probe) {
-                for (size_t i = 0; i < now.size(); ++i) {
-                    const size_t v = now[i].first;
-                    const char pv = now_fr[i] && !within_k(band_v(v), v) ? 1 : 0;
-                    if (pv && (v >= pst_c.size() || !pst_c[v])) {
-                        ++rel_refused;
-                        memo_forget(r3_removed);
-                        memo_forget(r3_made);
-                        return false;
-                    }
-                    now_p.push_back({v, pv});
-                }
-            }
-            for (const auto& [v, pv] : now_p) {
-                if (v >= pst_c.size()) pst_c.resize(v + 1, 0);
-                pst_c[v] = pv;
-            }
             for (const auto& [v, b] : now) {
                 if (v >= brk_c.size()) brk_c.resize(v + 1, 0);
                 brk_c[v] = b;
@@ -3342,22 +3077,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             // The collapse is accepted (no check runs after this one), so the kept answers it
             // changes go.
-            const bool accepted_collapse = hook_pending; // log only (WMTK_GROW_WATCH)
             if (hook_pending) {
                 hook_pending = false;
                 kept_drop(*hook_kept, r3_removed, hook_a, hook_b);
                 sep_retire(hook_a); // log only
                 ++sp_since[1];
-                s5_would.e1 += s5_try.e1;
-                s5_would.both += s5_try.both;
-                s5_would.unlimited += s5_try.unlimited;
-                s5_would.leaves += s5_try.leaves;
             }
             if (flip_pending) {
                 flip_pending = false;
                 ++n_flips;
             }
-            if (watch_op) watch_op(tets, accepted_collapse);
             return true;
         };
     };
@@ -3417,12 +3146,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const F3& f : faces_at(a)) {
                 if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
                 if (coplanar(f, b)) continue;
-                // A face of O's two-dimensional part (in no tet of O) keeps its plane, with the
-                // front tracked too (PROVISIONAL, step 5 question Q4: such faces kept to their
-                // plane, or tracked with the front in its envelope). MEASURED (WMTK_GROW_STEP5_LOG,
-                // the 8 cases, every R3 start): such faces 174 in r10_sphere_convex_a_in, 108 to
-                // 112 in r10_sphere_convex_d_in, none in the other six; O's one-dimensional part
-                // has no edge in any.
                 if (o_tets_at(f) != 1) {
                     ++rs.c_o_bend;
                     return false;
@@ -3537,19 +3260,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // decides only which guard counts a refusal. MEASURED (u7 against u6, the same rules ahead of
     // the engine's call, the 8 cases): out.msh md5 identical in all 8, rounds and worst AMIPS the
     // same, wall within 5%.
-    // Step 5's front face: a face of O in two tets, one in O (the domain wall left out); and a
-    // vertex of one.
-    const auto front_face = [&](const F3& f) {
-        const std::vector<size_t> ts = tids_at_face(f);
-        return ts.size() == 2 && inO_f(f) && inO_t(ts[0]) != inO_t(ts[1]);
-    };
-    const auto on_front_face = [&](const size_t v) {
-        if (!on_front(v)) return false;
-        for (const F3& f : faces_at(v)) {
-            if (front_face(f)) return true;
-        }
-        return false;
-    };
     struct HookReset
     {
         TopoOffsetTetMesh& m;
@@ -3585,20 +3295,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             hook_a = a;
             hook_b = b;
             hook_pending = true;
-            probe_a = a;
-            probe_b = b;
-            probe_pa = P(a);
-        }
-        s5_try = {};
-        if (step5_log && !hook_refused && !m_t_ops_grow_front_tracked) {
-            const auto& VA = m_vertex_attribute;
-            const auto& VE = m_vertex_extra;
-            const bool fa = on_front_face(a), fb = on_front_face(b);
-            s5_try.e1 = !VA[a].m_is_on_surface && fa && !VA[b].m_is_on_surface && !fb &&
-                        (!m_envelope || m_envelope->is_outside(P(b)));
-            s5_try.both = (VE[a].m_is_on_input || VE[b].m_is_on_input) && (fa || fb);
-            s5_try.unlimited = !m_collapse_limit_length && fa;
-            s5_try.leaves = fa && !fb;
         }
         return !hook_refused;
     };
@@ -4218,7 +3914,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     //    O) further outside [delta - tol, delta + tol] than it was before the slide, on either
     //    side: with g_min and g_max the least and greatest f on all of the face (tri_lo(),
     //    tri_hi()), a position is accepted iff after the move g_min >= min(delta - tol, g_min
-    //    before) and g_max <= max(delta + tol, g_max before) (m_t_ops_grow_front_ok);
+    //    before) and g_max <= max(delta + tol, g_max before) (m_t_ops_grow_front_ok). The front
+    //    envelope was measured in its place and dropped (step 5, a04bef6612 and a930ca6a1e): it is
+    //    stricter than the zone delta - tol <= f <= delta + tol, and lost quality in 8 of 8 cases
+    //    (Uday 12-17);
     //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
     //    started), a vertex off O not below min(delta - tol, f where it started);
     //  - every move refused if a tet inverts, by the engine's quality veto, or if a front vertex
@@ -4227,39 +3926,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
     // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
     // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
-    // With the front tracked (WMTK_GROW_FRONT_TRACK), a vertex of a front face reads the order
-    // without the front: TetMesh::compute_vertex_order() on the region faces alone (through
-    // m_t_ops_grow_sub), raised by the tracked curves and the anchors as
-    // TetOptimizerMesh::substructure_order_of_vertex() raises the stored order, so the roles below
-    // freeze the same front vertices as without the switch, and slide the same ones on the level
-    // set (PROVISIONAL, step 5 question Q2: the slide, or the engine's held move toward the old
-    // front, for a front vertex on the level set).
-    const SubFn region_sub = [&](const int dim, const std::array<size_t, 3>& x) -> size_t {
-        return dim == 2 && face_is_region(fid_of({{x[0], x[1], x[2]}})) ? 1 : 0;
-    };
-    const auto on_front_class = [&](const size_t v) {
-        for (const F3& f : faces_at(v)) {
-            if (face_is_offset(fid_of(f))) return true;
-        }
-        return false;
-    };
     const auto feature_dim_v = [&](const size_t v) {
-        if (!m_t_ops_grow_front_tracked || !on_front_class(v))
-            return 3 - int(substructure_order_of_vertex(v));
-        SubKept k;
-        sub_install(region_sub, k);
-        size_t o = compute_vertex_order(v);
-        sub_clear();
-        if (o < 3 && m_track_feature_points &&
-            m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT)
-            o = 3;
-        if (o < 3 && m_track_feature_edges) {
-            std::vector<size_t> nb;
-            TetOptimizerMesh::substructure_feature_neighbors(v, nb);
-            if (nb.size() == 2) o = std::max<size_t>(o, 2);
-            if (nb.size() == 1 || nb.size() >= 3) o = 3;
-        }
-        return 3 - int(o);
+        return 3 - int(substructure_order_of_vertex(v));
     };
     // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()). An
     // anchored tracked point (stored order 3) off the wall and off the front moves as any vertex
@@ -4379,14 +4047,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const size_t v : oriented_tet_vids(tid)) qwatch[v] = 1;
             }
         }
-        // WMTK_GROW_WATCH (log only): the ball's vertices, read the same way.
-        std::vector<char> wwatch(nv, 0);
-        if (watch_on) {
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                wwatch[v] = (P(v) - watch_c).norm() <= watch[3] ? 1 : 0;
-            }
-        }
         size_t qw_cur = size_t(-1);
         std::array<size_t, 7> qw_at{};
         std::map<size_t, std::array<size_t, 7>> qw_delta;
@@ -4401,7 +4061,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                  m_smooth_rejects.accepted.load()}};
         };
         const auto qw_flush = [&]() {
-            if (qw_cur < nv && (qwatch[qw_cur] || wwatch[qw_cur])) {
+            if (qw_cur < nv && qwatch[qw_cur]) {
                 const auto s = qw_snap();
                 auto& d = qw_delta[qw_cur];
                 for (size_t k = 0; k < 7; ++k) d[k] += s[k] - qw_at[k];
@@ -4409,10 +4069,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         m_t_ops_grow_smooth_role = [&](const size_t v) {
             sp_cur = v;
-            if (v != probe_v) {
-                probe_v = v;
-                probe_x0 = P(v);
-            }
             if (v != qw_cur) {
                 qw_flush();
                 qw_cur = v;
@@ -4497,33 +4153,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     d[5],
                     d[6]);
             }
-        }
-        for (size_t v = 0; watch_on && v < nv; ++v) {
-            if (!wwatch[v] || !tuple_from_vertex(v).is_valid(*this)) continue;
-            const auto it = qw_delta.find(v);
-            const std::array<size_t, 7> d =
-                it == qw_delta.end() ? std::array<size_t, 7>{} : it->second;
-            logger().info(
-                "\t[grow] round {} WATCH R3d vertex v{} {}{}{} fd {} f/delta {:.4f} role {} moved "
-                "{:.3g} l_k (to f/delta {:.4f}); refused: side {} (C) {} pre-inverted {} envelope "
-                "{} inverted {} quality {}; accepted {}",
-                round,
-                v,
-                inO_v(v) ? "O" : "-",
-                on_front(v) ? "front" : "",
-                allowed_vertex_k(0, v) ? "" : "F",
-                feature_dim_v(v),
-                f0[v] / fdelta,
-                int(role[v]),
-                (P(v) - was[v]).norm() / l_term,
-                dist(v) / fdelta,
-                d[0],
-                d[1],
-                d[2],
-                d[3],
-                d[4],
-                d[5],
-                d[6]);
         }
         m_params.debug_output = frames_on;
         m_t_ops = t_ops_was;
@@ -4670,816 +4299,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return sum;
     };
-    // Step 5 (see the switches). The vertices whose surface flag says a tracked face and has none,
-    // the other way round, and whose stored order is not compute_vertex_order()'s (keep_order()).
-    const auto surface_state = [&]() {
-        std::array<size_t, 3> n{};
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            const bool has = vertex_has_tracked_face(v);
-            const bool flag = m_vertex_attribute[v].m_is_on_surface;
-            n[0] += flag && !has;
-            n[1] += has && !flag;
-            n[2] += m_vertex_attribute[v].m_order != (has ? compute_vertex_order(v) : 0);
-        }
-        return n;
-    };
-    // Where R3 starts, with WMTK_GROW_STEP5_LOG: O's faces by kind (the front faces untracked, of
-    // a region, of the front's class; O's faces on the domain wall in a tet of O; O's
-    // two-dimensional part, its faces in no tet of O), the edges of O's one-dimensional part, the
-    // front vertices on a region feature (order 1 or more), else on the level set or off it, the
-    // front faces reaching above delta + tol (tri_hi()) and f / delta over the front faces
-    // (tri_lo(), tri_hi()), surface_state(); the front envelope built from the untracked front
-    // faces, the engine's, exact, of radius tol (PROVISIONAL, step 5 question Q1: whether "width
-    // tol" means radius tol), its build time, the faces outside it and the time to ask them. With
-    // WMTK_GROW_FRONT_TRACK the envelope is kept (m_offset_envelope) and those faces are tracked:
-    // the front's class, no labels (an untracked face carries none,
-    // SurfaceTagAttributes::reset()), the surface flag at their vertices, and those vertices'
-    // order from the faces (keep_order()); a face outside its own envelope throws. MEASURED
-    // (WMTK_GROW_STEP5_LOG, the 8 cases, every R3 start): the build at most 0.0092 s and asking
-    // every face at most 0.51 s (r2_sphere_convex_c round 1, 44362 faces, against its R3 of
-    // 127 s); no face outside; surface_state() 0, 0, 0 at every start, so the untagging's
-    // recomputation of every vertex changes only the front's vertices.
-    // WMTK_GROW_ENV_PROBE and WMTK_GROW_WATCH (log only, see the switches). The forbidden vertices
-    // where R3 starts, by cell of side l_k: a face is within l_k of F when a vertex of it (before
-    // the operation) is within l_k of one (the 3D loop has no distance to F of its own; (C) reads
-    // F by the tets that hold it).
-    std::unordered_map<std::array<size_t, 3>, std::vector<Vector3d>, SimplexHash> probe_F;
-    const auto probe_cell = [&](const Vector3d& p, const int dx, const int dy, const int dz) {
-        return std::array<size_t, 3>{
-            {size_t(int64_t(std::floor(p[0] / l_term)) + dx),
-             size_t(int64_t(std::floor(p[1] / l_term)) + dy),
-             size_t(int64_t(std::floor(p[2] / l_term)) + dz)}};
-    };
-    const auto probe_near_F = [&](const Vector3d& p) {
-        for (int dx = -1; dx <= 1; ++dx)
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dz = -1; dz <= 1; ++dz) {
-                    const auto it = probe_F.find(probe_cell(p, dx, dy, dz));
-                    if (it == probe_F.end()) continue;
-                    for (const Vector3d& q : it->second)
-                        if ((q - p).norm() <= l_term) return true;
-                }
-        return false;
-    };
-    const auto in_ball = [&](const Vector3d& p) { return (p - watch_c).norm() <= watch[3]; };
-    const auto tet_amips = [&](const size_t tid) {
-        return std::cbrt(get_quality(oriented_tet_vids(tid)));
-    };
-    // A tet is in the ball when a vertex of it or its centroid is.
-    const auto tet_in_ball = [&](const size_t tid) {
-        const auto vs = oriented_tet_vids(tid);
-        return in_ball(P(vs[0])) || in_ball(P(vs[1])) || in_ball(P(vs[2])) || in_ball(P(vs[3])) ||
-               in_ball((P(vs[0]) + P(vs[1]) + P(vs[2]) + P(vs[3])) / 4.);
-    };
-    const std::array<const char*, 6> phase_name{
-        {"outside R3", "R3a", "R3b", "the quality step", "R3c", "R3d"}};
-    const std::array<const char*, 5> asker_name{
-        {"a collapse's after-check",
-         "the smoother's containment",
-         "the slide's engine solve",
-         "the slide's containment test",
-         "another operation"}};
-    const std::array<const char*, 3> kind_name{{"(i)", "(ii) below", "(ii) above"}};
-    // A refusal: the asker, the face before the operation (the moved vertex where it was), its
-    // kind, F nearby, the band after; in the ball, a line with the face and its distance (the
-    // largest over samples ftol / 4 apart) from the front envelope's faces.
-    const auto probe_hit = [&](const std::array<Vector3d, 3>& tri) {
-        if (probe_phase == 0) return;
-        const size_t asker = probe_phase == 2 || probe_phase == 3 ? 0
-                             : probe_phase != 5                   ? 4
-                             : m_t_ops_grow_probe_ctx == 1        ? 2
-                             : m_t_ops_grow_probe_ctx == 2        ? 3
-                                                                  : 1;
-        const size_t mv = asker == 0 ? probe_b : probe_v;
-        const Vector3d was = asker == 0 ? probe_pa : probe_x0;
-        std::array<Vector3d, 3> pre = tri;
-        int at = -1;
-        for (int i = 0; i < 3 && mv < vert_capacity(); ++i) {
-            if (tri[size_t(i)] == P(mv)) at = i;
-        }
-        if (at < 0) {
-            ++probe_unmatched;
-        } else {
-            pre[size_t(at)] = was;
-        }
-        std::array<double, 3> f0{}, f1{};
-        for (size_t i = 0; i < 3; ++i) {
-            f0[i] = bx->distance(pre[i]);
-            f1[i] = bx->distance(tri[i]);
-        }
-        size_t kind = 0;
-        for (size_t i = 0; i < 3; ++i) kind = f0[i] < fdelta - ftol ? 1 : kind;
-        for (size_t i = 0; i < 3 && kind == 0; ++i) kind = f0[i] > fdelta + ftol ? 2 : kind;
-        bool band = true, near_f = false;
-        for (size_t i = 0; i < 3; ++i) {
-            band = band && std::abs(f1[i] - fdelta) <= ftol;
-            near_f = near_f || probe_near_F(pre[i]);
-        }
-        ++probe_n[((asker * 3 + kind) * 2 + (near_f ? 1 : 0)) * 2 + (band ? 1 : 0)];
-        // The loop's band rule on the face (change G', m_t_ops_grow_front_ok): no further outside
-        // [delta - tol, delta + tol] on all of it than before.
-        const bool g_ok = tri_lo(tri[0], tri[1], tri[2]) >=
-                              std::min(fdelta - ftol, tri_lo(pre[0], pre[1], pre[2])) &&
-                          tri_hi(tri[0], tri[1], tri[2]) <=
-                              std::max(fdelta + ftol, tri_hi(pre[0], pre[1], pre[2]));
-        probe_g[(asker * 3 + kind) * 2 + (near_f ? 1 : 0)] += g_ok ? 1 : 0;
-        if (!watch_on || probe_lines >= 600 ||
-            !(in_ball(tri[0]) || in_ball(tri[1]) || in_ball(tri[2])))
-            return;
-        ++probe_lines;
-        std::string ids = "?";
-        for (const F3& f : faces_at(mv)) {
-            bool all = true;
-            for (const size_t x : f)
-                all = all && (P(x) == tri[0] || P(x) == tri[1] || P(x) == tri[2]);
-            if (all) {
-                ids = fmt::format("[{}, {}, {}]", f[0], f[1], f[2]);
-                break;
-            }
-        }
-        std::vector<Vector3d> ps;
-        sampleTriangle(tri, ps, ftol / 4.);
-        double dmax = 0.;
-        for (const Vector3d& p : ps) dmax = std::max(dmax, m_offset_envelope->squared_distance(p));
-        const std::string op =
-            asker == 0
-                ? fmt::format("the collapse of v{} onto v{}", probe_a, probe_b)
-                : fmt::format("the move of v{} by {:.3g} l_k", mv, (P(mv) - was).norm() / l_term);
-        logger().info(
-            "\t[grow] round {} WATCH {}, refused by the front envelope in {}: {}; face {}, f / "
-            "delta before {:.4f} {:.4f} {:.4f}, after {:.4f} {:.4f} {:.4f}; kind {}, within l_k of "
-            "F {}, in the band after {}, accepted by G' {}; its distance from the front envelope's "
-            "faces {:.3g} tol",
-            round,
-            phase_name[size_t(probe_phase)],
-            asker_name[asker],
-            op,
-            ids,
-            f0[0] / fdelta,
-            f0[1] / fdelta,
-            f0[2] / fdelta,
-            f1[0] / fdelta,
-            f1[1] / fdelta,
-            f1[2] / fdelta,
-            kind_name[kind],
-            near_f ? "yes" : "no",
-            band ? "yes" : "no",
-            g_ok ? "yes" : "no",
-            std::sqrt(dmax) / ftol);
-    };
-    const auto probe_report = [&]() {
-        std::string by;
-        for (size_t c = 0; c < 5; ++c) {
-            size_t tot = 0;
-            std::string ks;
-            for (size_t k = 0; k < 3; ++k) {
-                const auto n = [&](const size_t nf, const size_t b) {
-                    return probe_n[((c * 3 + k) * 2 + nf) * 2 + b];
-                };
-                tot += n(0, 0) + n(0, 1) + n(1, 0) + n(1, 1);
-                ks += fmt::format(
-                    "{}{} {}+{} band {}+{} G' {}+{}",
-                    k == 0 ? "" : ", ",
-                    kind_name[k],
-                    n(0, 0) + n(0, 1),
-                    n(1, 0) + n(1, 1),
-                    n(0, 1),
-                    n(1, 1),
-                    probe_g[(c * 3 + k) * 2],
-                    probe_g[(c * 3 + k) * 2 + 1]);
-            }
-            by += fmt::format("{}{} {}: {}", c == 0 ? "" : "; ", asker_name[c], tot, ks);
-        }
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_ENV_PROBE): the front envelope's refusals of a face, by "
-            "asker, total, then per kind of the face before the operation ((i) its vertices "
-            "within tol of the level set, (ii) below: one below delta - tol, (ii) above: one above "
-            "delta + tol) the count not within l_k of F + within, of them with the face's "
-            "vertices in the band after, and those the band rule G' accepts: {}; moved vertex not "
-            "found in the face {}",
-            round,
-            by,
-            probe_unmatched);
-    };
-    const auto vdesc = [&](const size_t v) {
-        return fmt::format(
-            "v{} {}{}{} f/delta {:.4f}",
-            v,
-            inO_v(v) ? "O" : "-",
-            on_front(v) ? "front" : "",
-            allowed_vertex_k(0, v) ? "" : "F",
-            dist(v) / fdelta);
-    };
-    const auto watch_state = [&](const char* name) {
-        if (!watch_on) return;
-        size_t worst = size_t(-1), wworst = size_t(-1), n_ball = 0, n_above = 0;
-        double q = 0., qw = 0.;
-        for (const size_t tid : all_tids()) {
-            const double a = tet_amips(tid);
-            if (a > q) {
-                q = a;
-                worst = tid;
-            }
-            if (!tet_in_ball(tid)) continue;
-            ++n_ball;
-            n_above += a > m_params.stop_energy ? 1 : 0;
-            if (a > qw) {
-                qw = a;
-                wworst = tid;
-            }
-        }
-        const auto tdesc = [&](const size_t tid) {
-            if (tid == size_t(-1)) return std::string("none");
-            const auto vs = oriented_tet_vids(tid);
-            Vector3d c = Vector3d::Zero();
-            std::string t;
-            for (const size_t v : vs) {
-                t += (t.empty() ? "" : "; ") + vdesc(v);
-                c += P(v) / 4.;
-            }
-            return fmt::format(
-                "{} at ({:.6g}, {:.6g}, {:.6g}): {}",
-                inO_t(tid) ? "in O" : "off O",
-                c[0],
-                c[1],
-                c[2],
-                t);
-        };
-        watch_last = qw;
-        logger().info(
-            "\t[grow] round {} WATCH after {}: worst AMIPS {:.4g}, tet {}; the ball: tets {}, "
-            "above stop_energy {}, worst {:.4g}, tet {}",
-            round,
-            name,
-            q,
-            tdesc(worst),
-            n_ball,
-            n_above,
-            qw,
-            tdesc(wworst));
-    };
-    watch_op = [&](const std::vector<Tuple>& tets, const bool collapse) {
-        if (!watch_on || probe_phase == 0) return;
-        bool touch = false;
-        double qn = 0.;
-        for (const Tuple& t : tets) {
-            const size_t tid = t.tid(*this);
-            touch = touch || tet_in_ball(tid);
-            qn = std::max(qn, tet_amips(tid));
-        }
-        if (!touch) return;
-        double qw = 0.;
-        for (const size_t tid : all_tids()) {
-            if (tet_in_ball(tid)) qw = std::max(qw, tet_amips(tid));
-        }
-        if (qw == watch_last && probe_phase == 5) return; // R3a-R3c: every operation in the ball
-        std::string op;
-        if (probe_phase == 5) {
-            op = fmt::format(
-                "the move of v{} by {:.3g} l_k (f/delta {:.4f} -> {:.4f})",
-                probe_v,
-                (P(probe_v) - probe_x0).norm() / l_term,
-                bx->distance(probe_x0) / fdelta,
-                bx->distance(P(probe_v)) / fdelta);
-        } else if ((probe_phase == 2 || probe_phase == 3) && collapse) {
-            op = fmt::format(
-                "the collapse of v{} onto v{} (length {:.3g} l_k)",
-                probe_a,
-                probe_b,
-                (probe_pa - P(probe_b)).norm() / l_term);
-        } else if (!r3_removed.empty()) {
-            // A swap (R3c, the quality step; a split clears r3_removed): the swap hook set
-            // r3_removed to the tets it removes, whose common vertices are the removed edge (two)
-            // or face (three).
-            std::vector<size_t> common(r3_removed[0].begin(), r3_removed[0].end());
-            for (const T4& t : r3_removed) {
-                common.erase(
-                    std::remove_if(
-                        common.begin(),
-                        common.end(),
-                        [&](const size_t v) {
-                            return std::find(t.begin(), t.end(), v) == t.end();
-                        }),
-                    common.end());
-            }
-            std::string cv;
-            for (const size_t v : common) cv += fmt::format("{}v{}", cv.empty() ? "" : " ", v);
-            op = fmt::format(
-                "the swap of {} tets around [{}] into {} tets",
-                r3_removed.size(),
-                cv,
-                tets.size());
-        } else {
-            std::vector<size_t> common; // the new vertex: the one all of a split's tets hold
-            for (const size_t v : oriented_tet_vids(tets[0].tid(*this))) {
-                bool all = true;
-                for (const Tuple& t : tets) {
-                    const auto vs = oriented_tet_vids(t.tid(*this));
-                    all = all && std::find(vs.begin(), vs.end(), v) != vs.end();
-                }
-                if (all) common.push_back(v);
-            }
-            op = fmt::format(
-                "a split making {} tets at v{}",
-                tets.size(),
-                common.size() == 1 ? common[0] : size_t(-1));
-        }
-        if (watch_lines++ < 600)
-            logger().info(
-                "\t[grow] round {} WATCH {}: {} accepted, its tets' worst AMIPS {:.4g}; the ball's "
-                "worst {:.4g} -> {:.4g}",
-                round,
-                phase_name[size_t(probe_phase)],
-                op,
-                qn,
-                watch_last,
-                qw);
-        watch_last = qw;
-    };
-    // WMTK_GROW_WATCH, log only: where R3c starts, each edge of the ball's worst tet (its tets
-    // around it, its tracked faces, its order in O's substructure) and the engine's swap of it by
-    // its ring (3-2, 4-4, 5-6) as a dry run under R3c's rules and swap hook, with the refusal
-    // reasons the dry run counted (the engine's and the hook's). The counters it moved and the
-    // hook's state are put back.
-    const auto watch_swaps = [&]() {
-        if (!watch_on) return;
-        size_t w = size_t(-1);
-        double qw = 0.;
-        for (const size_t tid : all_tids()) {
-            if (tet_in_ball(tid) && tet_amips(tid) > qw) {
-                qw = tet_amips(tid);
-                w = tid;
-            }
-        }
-        if (w == size_t(-1)) return;
-        static const std::array<const char*, size_t(OpEvent::COUNT)> ev_name = {
-            {"attempt",
-             "before_hook",
-             "link_condition",
-             "no_return_tet",
-             "duplicate_tet",
-             "topology",
-             "valence",
-             "boundary",
-             "exists",
-             "no_case_allowed",
-             "no_better_case",
-             "out_of_slots",
-             "after_hook",
-             "invariants",
-             "committed",
-             "screened"}};
-        const auto each = [&](auto&& f) {
-            for (auto& x : m_swap_reject) f(x);
-            for (auto& x : m_swap_stage) f(x);
-            for (auto& r : m_op_events)
-                for (auto& x : r) f(x);
-            for (auto& r : m_swap_reject_by_kind)
-                for (auto& x : r) f(x);
-        };
-        const auto vs = oriented_tet_vids(w);
-        for (int i = 0; i < 4; ++i) {
-            for (int j = i + 1; j < 4; ++j) {
-                const size_t a = vs[i], b = vs[j];
-                const Tuple e = tuple_from_edge({{a, b}});
-                const size_t ring = get_incident_tids_for_edge(e).size();
-                std::set<size_t> ring_v; // the ring's vertices other than a and b
-                for (const size_t t : get_incident_tids_for_edge(e)) {
-                    for (const size_t v : oriented_tet_vids(t))
-                        if (v != a && v != b) ring_v.insert(v);
-                }
-                std::string rvs;
-                for (const size_t v : ring_v)
-                    rvs += fmt::format("{}v{}", rvs.empty() ? "" : " ", v);
-                const int n_surf = edge_incident_surface_face_count(e);
-                std::vector<long> keep;
-                each([&](std::atomic<long>& x) { keep.push_back(x.load()); });
-                RemeshStats dummy;
-                const OpRules rules = m_op_rules;
-                RemeshStats* const hrs = swap_hook_rs;
-                size_t* const crf = r3_c_refused;
-                const std::vector<T4> rem = r3_removed, made = r3_made;
-                const bool fp = flip_pending, shr = swap_hook_refused;
-                m_op_rules = OpRules::TetWild;
-                swap_hook_rs = &dummy;
-                r3_c_refused = &dummy.s_C;
-                bool pass = false;
-                {
-                    OperationDryRunScope dry;
-                    std::vector<Tuple> nt;
-                    if (ring == 3) pass = swap_edge(e, nt);
-                    if (ring == 4) pass = swap_edge_44(e, nt);
-                    if (ring == 5) pass = swap_edge_56(e, nt);
-                }
-                std::string why;
-                for (size_t k = 0; k < m_swap_reject.size(); ++k) {
-                    if (m_swap_reject[k].load() != keep[k])
-                        why += fmt::format(
-                            "{}{}",
-                            why.empty() ? "" : ", ",
-                            swap_reject_name(SwapReject(k)));
-                }
-                const size_t off = m_swap_reject.size() + m_swap_stage.size();
-                for (size_t k = 0; k < m_op_events.size(); ++k) {
-                    for (size_t ev = 1; ev < m_op_events[k].size(); ++ev) {
-                        if (m_op_events[k][ev].load() != keep[off + k * m_op_events[k].size() + ev])
-                            why += fmt::format("{}{}", why.empty() ? "" : ", ", ev_name[ev]);
-                    }
-                }
-                if (dummy.s_tracked != 0) why += ", the hook: edge not free";
-                if (dummy.s_o != 0) why += ", the hook: in O's substructure";
-                size_t idx = 0;
-                each([&](std::atomic<long>& x) { x.store(keep[idx++]); });
-                m_op_rules = rules;
-                swap_hook_rs = hrs;
-                r3_c_refused = crf;
-                r3_removed = rem;
-                r3_made = made;
-                flip_pending = fp;
-                swap_hook_refused = shr;
-                logger().info(
-                    "\t[grow] round {} WATCH R3c starts, the ball's worst tet ({:.4g}), its edge "
-                    "v{} v{}: length {:.3g} l_k, tets around it {} (their other vertices {}), "
-                    "tracked faces on it {}, order in O's substructure {}; the engine's swap as a "
-                    "dry run {} ({})",
-                    round,
-                    qw,
-                    a,
-                    b,
-                    (P(a) - P(b)).norm() / l_term,
-                    ring,
-                    rvs,
-                    n_surf,
-                    o_order_e(a, b),
-                    ring < 3 || ring > 5 ? "not tried"
-                    : pass               ? "passes"
-                                         : "refused",
-                    why.empty() ? "-" : why);
-            }
-        }
-    };
-    // WMTK_GROW_WATCH_COLLAPSE (see the switch), log only: whether va and vb are on the tracked
-    // surface, the tracked faces on their edge, and the collapse as a dry run with the refusal
-    // reasons it counted (the engine's, the loop's hooks'). A dry run stops before the change, so
-    // an after-check refusal (the envelope, quality, (C)) shows as "passes". The counters, the
-    // hooks' state and the memo are put back.
-    const auto watch_collapse_try = [&](const char* when) {
-        if (!watch_on || watch_collapse[0] < 0 || watch_collapse[1] < 0) return;
-        const size_t a = size_t(watch_collapse[0]), b = size_t(watch_collapse[1]);
-        if (!tuple_from_vertex(a).is_valid(*this) || !tuple_from_vertex(b).is_valid(*this) ||
-            get_incident_tids_for_edge(a, b).empty()) {
-            logger().info(
-                "\t[grow] round {} WATCH {}, the collapse of v{} onto v{}: no such edge",
-                round,
-                when,
-                a,
-                b);
-            return;
-        }
-        Tuple e = tuple_from_edge({{a, b}});
-        if (e.vid(*this) != a) e = e.switch_vertex(*this);
-        const int n_surf = edge_incident_surface_face_count(e);
-        // va's tets' worst AMIPS, and the worst of the tets the collapse would make (va -> vb)
-        double q_old = 0., q_new = 0.;
-        T4 w_new{};
-        for (const size_t t : tids_at(a)) {
-            q_old = std::max(q_old, tet_amips(t));
-            T4 ws = oriented_tet_vids(t);
-            if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
-            for (size_t& w : ws) {
-                if (w == a) w = b;
-            }
-            const double q = std::cbrt(get_quality(ws));
-            if (q > q_new) {
-                q_new = q;
-                w_new = ws;
-            }
-        }
-        std::string wn;
-        for (const size_t v : w_new) wn += (wn.empty() ? "" : "; ") + vdesc(v);
-        std::vector<long> keep;
-        const auto each = [&](auto&& f) {
-            for (auto& x : m_collapse_reject) f(x);
-            for (auto& r : m_op_events)
-                for (auto& x : r) f(x);
-        };
-        each([&](std::atomic<long>& x) { keep.push_back(x.load()); });
-        const auto memo_t0 = memo_t;
-        const auto memo_f0 = memo_f;
-        const std::vector<T4> rem = r3_removed, made = r3_made;
-        const size_t ha = hook_a, hb = hook_b, pa = probe_a, pb = probe_b;
-        const bool hp = hook_pending, hr = hook_refused;
-        const Vector3d ppa = probe_pa;
-        const Step5Would s5t = s5_try;
-        const bool t_ops_was = m_t_ops;
-        const OpRules rules_was = m_op_rules;
-        const bool limit_was = m_params.limit_collapse_length;
-        size_t* const crf = r3_c_refused;
-        RemeshStats* const hrs = hook_rs;
-        Kept2* const hk = hook_kept;
-        RemeshStats dummy;
-        Kept2 dummy_kept;
-        m_t_ops = false;
-        m_op_rules = OpRules::TetWild;
-        m_params.limit_collapse_length = collapse_limit_len;
-        hook_rs = &dummy;
-        hook_kept = &dummy_kept;
-        r3_c_refused = &dummy.c_C;
-        bool pass = false;
-        {
-            OperationDryRunScope dry;
-            std::vector<Tuple> nt;
-            pass = collapse_edge(e, nt);
-        }
-        std::string why;
-        for (size_t k = 0; k < m_collapse_reject.size(); ++k) {
-            if (m_collapse_reject[k].load() != keep[k])
-                why += fmt::format(
-                    "{}{}",
-                    why.empty() ? "" : ", ",
-                    collapse_reject_name(CollapseReject(k)));
-        }
-        const std::array<std::pair<const char*, size_t>, 10> hooks = {
-            {{"c_o_alone", dummy.c_o_alone},
-             {"c_off_o", dummy.c_off_o},
-             {"c_o_branch", dummy.c_o_branch},
-             {"c_o_bend", dummy.c_o_bend},
-             {"c_band", dummy.c_band},
-             {"c_o_link", dummy.c_o_link},
-             {"c_join", dummy.c_join},
-             {"c_rule_v", dummy.c_rule_v},
-             {"c_flat", dummy.c_flat},
-             {"c_C", dummy.c_C}}};
-        for (const auto& [name, n] : hooks) {
-            if (n != 0) why += fmt::format("{}the loop's {}", why.empty() ? "" : ", ", name);
-        }
-        size_t idx = 0;
-        each([&](std::atomic<long>& x) { x.store(keep[idx++]); });
-        memo_t = memo_t0;
-        memo_f = memo_f0;
-        r3_removed = rem;
-        r3_made = made;
-        hook_a = ha;
-        hook_b = hb;
-        probe_a = pa;
-        probe_b = pb;
-        hook_pending = hp;
-        hook_refused = hr;
-        probe_pa = ppa;
-        s5_try = s5t;
-        m_t_ops = t_ops_was;
-        m_op_rules = rules_was;
-        m_params.limit_collapse_length = limit_was;
-        hook_rs = hrs;
-        hook_kept = hk;
-        r3_c_refused = crf;
-        logger().info(
-            "\t[grow] round {} WATCH {}, the collapse of v{} onto v{} (length {:.3g} l_k): "
-            "on the tracked surface {} {}, tracked faces on the edge {}; as a dry run {} ({}); "
-            "worst AMIPS of va's tets {:.4g}, of the tets it would make {:.4g}: {}",
-            round,
-            when,
-            a,
-            b,
-            (P(a) - P(b)).norm() / l_term,
-            m_vertex_attribute[a].m_is_on_surface ? "yes" : "no",
-            m_vertex_attribute[b].m_is_on_surface ? "yes" : "no",
-            n_surf,
-            pass ? "passes" : "refused",
-            why.empty() ? "-" : why,
-            q_old,
-            q_new,
-            wn);
-    };
-    std::shared_ptr<Envelope> s5_env_was; // m_offset_envelope outside R3
-    const auto step5_start = [&]() {
-        const double t0 = elapsed();
-        s5_would = {};
-        s5_env_was = m_offset_envelope;
-        size_t f_untracked = 0, f_region = 0, f_class1 = 0, f_wall = 0, f_2d = 0, f_above = 0;
-        double hi_max = 0., lo_min = std::numeric_limits<double>::infinity();
-        std::vector<Eigen::Vector3i> tris;
-        std::vector<size_t> fids;
-        for (const F3& f : all_faces()) {
-            if (!inO_f(f)) continue;
-            const std::vector<size_t> ts = tids_at_face(f);
-            size_t n_o = 0;
-            for (const size_t t : ts) n_o += inO_t(t);
-            if (n_o == 0) {
-                ++f_2d;
-                continue;
-            }
-            if (n_o != 1) continue;
-            if (ts.size() == 1) {
-                ++f_wall;
-                continue;
-            }
-            const size_t fid = fid_of(f);
-            const auto& at = m_face_attribute[fid];
-            if (!at.m_is_surface_fs) {
-                ++f_untracked;
-                tris.emplace_back(int(f[0]), int(f[1]), int(f[2]));
-                fids.push_back(fid);
-            } else if (at.m_surface_class == OFFSET_SURFACE_CLASS) {
-                ++f_class1;
-            } else {
-                ++f_region;
-            }
-            const double hi = tri_hi(P(f[0]), P(f[1]), P(f[2]));
-            f_above += hi > fdelta + ftol;
-            hi_max = std::max(hi_max, hi);
-            lo_min = std::min(lo_min, tri_lo(P(f[0]), P(f[1]), P(f[2])));
-        }
-        size_t e_1d = 0;
-        for (const E2& e : all_edges()) e_1d += o_edge1(e[0], e[1]);
-        size_t v_feature = 0, v_on = 0, v_off = 0;
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!on_front(v)) continue;
-            if (feature_dim_v(v) < 3) {
-                ++v_feature;
-            } else if (on_level_set(v)) {
-                ++v_on;
-            } else {
-                ++v_off;
-            }
-        }
-        const std::array<size_t, 3> ss = surface_state();
-        const double t_counts = elapsed() - t0;
-        double t_build = 0., t_ask = 0.;
-        size_t outside = 0;
-        if (!tris.empty()) {
-            const double tb = elapsed();
-            build_offset_envelope(tris, ftol);
-            t_build = elapsed() - tb;
-            const double tq = elapsed();
-            for (const Eigen::Vector3i& t : tris) {
-                outside += m_offset_envelope->is_outside(
-                    std::array<Vector3d, 3>{{P(size_t(t[0])), P(size_t(t[1])), P(size_t(t[2]))}});
-            }
-            t_ask = elapsed() - tq;
-        }
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_STEP5_LOG, R3 start): front faces untracked {}, of a "
-            "region {}, of the front's class {}; O's faces on the domain wall {}, in O's "
-            "two-dimensional part {}; edges of O's one-dimensional part {}; front vertices on a "
-            "region feature {}, on the level set {}, off it {}; front faces above delta + tol {}, "
-            "f / delta over the front faces {:.6g} to {:.6g}; vertices with the surface flag and "
-            "no tracked face {}, a tracked face and no flag {}, the stored order not "
-            "compute_vertex_order()'s {}; the front envelope ({} faces, radius tol): built in "
-            "{:.4f} s, faces outside it {}, asked in {:.4f} s; the counts {:.3f} s",
-            round,
-            f_untracked,
-            f_region,
-            f_class1,
-            f_wall,
-            f_2d,
-            e_1d,
-            v_feature,
-            v_on,
-            v_off,
-            f_above,
-            lo_min / fdelta,
-            hi_max / fdelta,
-            ss[0],
-            ss[1],
-            ss[2],
-            tris.size(),
-            t_build,
-            outside,
-            t_ask,
-            t_counts);
-        if (!front_track) {
-            m_offset_envelope = s5_env_was;
-            return;
-        }
-        if (outside != 0)
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: {} front faces outside their own envelope where R3 "
-                "starts",
-                outside);
-        for (const size_t fid : fids) {
-            auto& at = m_face_attribute[fid];
-            at.m_is_surface_fs = true;
-            at.m_surface_class = OFFSET_SURFACE_CLASS;
-            at.labels_mut().clear();
-        }
-        std::vector<size_t> vs;
-        for (const Eigen::Vector3i& t : tris) {
-            for (int k = 0; k < 3; ++k) {
-                vs.push_back(size_t(t[k]));
-                m_vertex_attribute[size_t(t[k])].m_is_on_surface = true;
-            }
-        }
-        m_t_ops_grow_front_tracked = true;
-        wmtk::vector_unique(vs);
-        for (const size_t v : vs) keep_order(v);
-        if (env_probe && !tris.empty()) {
-            auto pe = std::make_shared<ProbeEnvelope>();
-            std::vector<Eigen::Vector3d> verts(vert_capacity());
-            for (size_t i = 0; i < vert_capacity(); ++i) verts[i] = m_vertex_attribute[i].m_posf;
-            pe->init(verts, tris, ftol);
-            pe->on_outside = probe_hit;
-            m_offset_envelope = pe;
-            probe_n = {};
-            probe_g = {};
-            probe_unmatched = 0;
-            probe_F.clear();
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                bool forb = false;
-                for (size_t k = 0; k < nb; ++k) forb = forb || !allowed_vertex_k(int(k), v);
-                if (forb) probe_F[probe_cell(P(v), 0, 0, 0)].push_back(P(v));
-            }
-        }
-    };
-    // Where R3 ends, with WMTK_GROW_FRONT_TRACK, before the exit check: the faces of the front's
-    // class outside the front envelope (exact), not front faces; the front faces untracked; f /
-    // delta over the front faces; surface_state() while tracked. Then every face of the front's
-    // class untracked (class 0, as an untracked face is left), the envelope dropped, and every
-    // vertex's surface flag and order from the faces (vertex_has_tracked_face(),
-    // compute_vertex_order()), so R1, R2 and the exit check read the mesh as without the switch;
-    // the vertices that changed, and surface_state() after.
-    const auto step5_end = [&]() {
-        const double t0 = elapsed();
-        size_t n_class1 = 0, n_out = 0, n_not_front = 0, n_untracked = 0;
-        double hi_max = 0., lo_min = std::numeric_limits<double>::infinity();
-        std::vector<size_t> c1;
-        for (const F3& f : all_faces()) {
-            const size_t fid = fid_of(f);
-            const auto& at = m_face_attribute[fid];
-            const bool fr = front_face(f);
-            if (at.m_is_surface_fs && at.m_surface_class == OFFSET_SURFACE_CLASS) {
-                c1.push_back(fid);
-                ++n_class1;
-                n_out +=
-                    m_offset_envelope && m_offset_envelope->is_outside(
-                                             std::array<Vector3d, 3>{{P(f[0]), P(f[1]), P(f[2])}});
-                n_not_front += !fr;
-            }
-            if (fr) {
-                n_untracked += !at.m_is_surface_fs;
-                hi_max = std::max(hi_max, tri_hi(P(f[0]), P(f[1]), P(f[2])));
-                lo_min = std::min(lo_min, tri_lo(P(f[0]), P(f[1]), P(f[2])));
-            }
-        }
-        const std::array<size_t, 3> ss = surface_state();
-        for (const size_t fid : c1) {
-            m_face_attribute[fid].m_is_surface_fs = false;
-            m_face_attribute[fid].m_surface_class = 0;
-        }
-        m_t_ops_grow_front_tracked = false;
-        m_offset_envelope = s5_env_was;
-        size_t changed = 0;
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            const bool has = vertex_has_tracked_face(v);
-            const size_t o = has ? compute_vertex_order(v) : 0;
-            auto& va = m_vertex_attribute[v];
-            changed += va.m_is_on_surface != has || va.m_order != o;
-            va.m_is_on_surface = has;
-            va.m_order = o;
-        }
-        const std::array<size_t, 3> after = surface_state();
-        logger().info(
-            "\t[grow] round {} (WMTK_GROW_FRONT_TRACK, R3 end): faces of the front's class {}, "
-            "outside the front envelope {} (must be 0), not front faces {} (must be 0); front "
-            "faces untracked {} (must be 0); f / delta over the front faces {:.6g} to {:.6g}; "
-            "vertices with the surface flag and no tracked face {}, a tracked face and no flag "
-            "{}, the stored order not compute_vertex_order()'s {}; after untracking, vertices "
-            "whose flag or order changed {}, and the three counts {}, {}, {} (must be 0); {:.3f} "
-            "s",
-            round,
-            n_class1,
-            n_out,
-            n_not_front,
-            n_untracked,
-            lo_min / fdelta,
-            hi_max / fdelta,
-            ss[0],
-            ss[1],
-            ss[2],
-            changed,
-            after[0],
-            after[1],
-            after[2],
-            elapsed() - t0);
-    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
-        std::array<long, size_t(SwapReject::COUNT)> srej0{};
-        for (size_t i = 0; i < srej0.size(); ++i) srej0[i] = m_swap_reject[i].load();
-        if (step5_log) step5_start();
-        watch_state("R3 starts");
         rs.q_start = worst_amips();
         const size_t lg0 = n_long();
         const double v0 = vol_O();
         double t0 = elapsed();
-        probe_phase = 1;
         rs.splits = r3a_split(rs);
-        watch_state("R3a");
-        watch_collapse_try("R3b starts");
         rs.t_a = elapsed() - t0;
         rs.q_a = worst_amips();
         const size_t lg_a = n_long();
@@ -5496,11 +4322,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_collapse_reject[i].load();
         t0 = elapsed();
         fd_phase = 1;
-        probe_phase = 2;
         r3b_collapse(rs);
-        watch_state("R3b");
-        watch_collapse_try("R3b ends");
-        probe_phase = 3;
         fd_phase = 0;
         rs.t_b = elapsed() - t0;
         rs.q_b = worst_amips();
@@ -5515,8 +4337,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             r3q_quality();
             in_qstep = false;
         }
-        watch_state("the quality step");
-        watch_swaps();
         const size_t lg_q = n_long();
         const double v_q = vol_O();
         {
@@ -5538,19 +4358,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         t0 = elapsed();
         fd_phase = 2;
-        probe_phase = 4;
         r3c_swap(rs);
-        watch_state("R3c");
         fd_phase = 0;
         rs.t_c = elapsed() - t0;
         rs.q_c = worst_amips();
         const size_t lg_c = n_long();
         const double v_c = vol_O();
         fd_phase = 3;
-        probe_phase = 5;
         r3d_smooth(rs);
-        watch_state("R3d");
-        probe_phase = 0;
         fd_phase = 0;
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
@@ -5572,38 +4387,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             v_q,
             v_c,
             vol_O());
-        if (step5_log) {
-            std::string by;
-            for (size_t i = 0; i < srej0.size(); ++i) {
-                const long d = m_swap_reject[i].load() - srej0[i];
-                if (d != 0)
-                    by += fmt::format(
-                        "{}{} {}",
-                        by.empty() ? "" : ", ",
-                        swap_reject_name(SwapReject(i)),
-                        d);
-            }
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_STEP5_LOG): the engine's swap refusals in the "
-                "quality step and R3c, by reason: {}",
-                round,
-                by.empty() ? "none" : by);
-        }
-        if (step5_log && !front_track) {
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_STEP5_LOG): collapses made in R3b and the quality "
-                "step that the engine's rules would refuse with each vertex of a front face on "
-                "the tracked surface: onto a vertex off it outside m_envelope {}; with those "
-                "vertices flagged m_is_on_offset, app_both_surfaces {}, app_front_unlimited {}, "
-                "app_leaves_offset {}",
-                round,
-                s5_would.e1,
-                s5_would.both,
-                s5_would.unlimited,
-                s5_would.leaves);
-        }
-        if (env_probe) probe_report();
-        if (front_track) step5_end();
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -5814,14 +4597,21 @@ void TopoOffsetTetMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
-            // Step 6 S4 (STEP6_PLAN.md section 3), WMTK_GROW_RELEASE=1: the release at a front
-            // vertex s past the level set, the inverse of a claim. Each edge (s, y) of O with y off
+            // Step 6 S4 (STEP6_PLAN.md section 3): the release at a front vertex s past the level
+            // set, the inverse of a claim. Each edge (s, y) of O with y off
             // the level set (PROVISIONAL (Q1)) is traced from s and split at an interior root (the
             // pieces stay in O with their band), or leaves whole if it has none; then s and every
             // simplex of St(s) in O leave O, so O minus the open star of s remains, closed. No (C)
             // is asked of s (PROVISIONAL (Q5)), no third edge is split (PROVISIONAL (Q4)), no
             // topology guard (PROVISIONAL (Q9); the round's line shows O's topology). A simplex of
-            // I in St(s) throws (s is past, so f(s) > 0 and s is not in I).
+            // I in St(s) throws (s is past, so f(s) > 0 and s is not in I). PROVISIONAL (Q7): no
+            // claim-test refusal of R3 operations that newly make a past front vertex (S4p,
+            // measured and removed). MEASURED 12-17 (S2 and S3 on, max_rounds 10; S4 then S4p on
+            // top): S4 changed only two_segments (releases in rounds 1-3, 4 rounds instead of 3,
+            // worst AMIPS 79.45 -> 40.3) and r10_sphere_convex_d_in (1 release) of the 8 3D cases,
+            // and scene_d0.6_in (1 release) of the 65 2D cases; no front vertex was past after R1
+            // and R2 in any round, O's topology as before. S4p: two_segments 3 rounds, worst AMIPS
+            // 93.87.
             const auto release_at = [&](const size_t s) {
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
@@ -5932,8 +4722,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     dbg_popped.insert(s);
                     if (!on_front(s)) continue;
                     if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
-                        if (root_log) rlog.past.insert(s);
-                        if (release) release_at(s);
+                        release_at(s);
                         continue;
                     }
                     const size_t dbg_vc0 = vert_capacity(), dbg_cuts0 = st.cuts;
@@ -6093,24 +4882,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             // A release makes the round not quiet (PROVISIONAL (Q6)).
             const bool growth_quiet = !stopped && !any_restorable() && st.n_claimed == 0 &&
                                       st.cuts == 0 && st.releases == 0;
-            if (release) {
-                size_t past_left = 0;
-                for (const Tuple& t : get_vertices()) {
-                    const size_t v = t.vid(*this);
-                    if (inO_v(v) && band_v(v) >= 0 && on_front(v) && !within_k(band_v(v), v))
-                        ++past_left;
-                }
-                logger().info(
-                    "\t[grow] round {} (WMTK_GROW_RELEASE): releases {}, their edges split at a "
-                    "root {}, leaving whole {}; front vertices past the level set after R1 and R2 "
-                    "{}; R3 operations refused for a new one (WMTK_GROW_RELEASE_PROBE) so far {}",
-                    round,
-                    st.releases,
-                    st.release_splits,
-                    st.release_whole,
-                    past_left,
-                    rel_refused);
-            }
+            logger().info(
+                "\t[grow] round {}: releases {}, their edges split at a root {}, leaving whole {}",
+                round,
+                st.releases,
+                st.release_splits,
+                st.release_whole);
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
@@ -6247,60 +5024,21 @@ void TopoOffsetTetMesh::t_ops_grow()
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
-        if (root_log) {
-            const auto bins = [](const std::array<size_t, 6>& b) {
-                return fmt::format("{} {} {} {} {} {}", b[0], b[1], b[2], b[3], b[4], b[5]);
-            };
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_ROOT_LOG): (a) front vertices past the level set R1 "
-                "skipped {}; (b) edges (s, x), s and x inside, with an interior root from s {}, "
-                "claimed whole {}; (c) third edges, both ends inside, with an interior root {}; "
-                "(d) edges from an inside s to x on the level set with a root before x {}, by its "
-                "distance to x / l_k in [0,1e-3,1e-2,.1,.5,1,inf): {}; (e) at s on the level set, "
-                "claimed edges to an inside x with an interior root from x {}, by its distance to "
-                "s / l_k: {}",
-                round,
-                rlog.past.size(),
-                rlog.b_root,
-                rlog.b_whole,
-                rlog.c_root,
-                rlog.d_stop,
-                bins(rlog.d_bin),
-                rlog.e_root,
-                bins(rlog.e_bin));
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_ROOT_LOG f): joined unsplit, by the largest |f - "
-                "delta| from the root to the level-set end / tol in [0,1], (1,2], (2,inf) (sampled "
-                "at <= tol/10, at most tol/20 low): (d) {} claimed: {} {} {}; (e) {}: {} {} {}",
-                round,
-                rlog.d_join,
-                rlog.d_fbin[0],
-                rlog.d_fbin[1],
-                rlog.d_fbin[2],
-                rlog.e_root,
-                rlog.e_fbin[0],
-                rlog.e_fbin[1],
-                rlog.e_fbin[2]);
-            rlog = RootLog{};
-        }
-        if (root_third) {
-            logger().info(
-                "\t[grow] round {} (WMTK_GROW_ROOT_THIRD): third-edge splits {}, edges split at "
-                "one "
-                "root found from both ends {}, by distance to the nearer end / l_k in "
-                "[0,1e-3,1e-2,.1,.5,1,inf): {} {} {} {} {} {}",
-                round,
-                third_n,
-                third_same,
-                third_bin[0],
-                third_bin[1],
-                third_bin[2],
-                third_bin[3],
-                third_bin[4],
-                third_bin[5]);
-            third_n = third_same = 0;
-            third_bin = {};
-        }
+        logger().info(
+            "\t[grow] round {}: third-edge splits {}, edges split at one root found from both "
+            "ends {}, by distance to the nearer end / l_k in "
+            "[0,1e-3,1e-2,.1,.5,1,inf): {} {} {} {} {} {}",
+            round,
+            third_n,
+            third_same,
+            third_bin[0],
+            third_bin[1],
+            third_bin[2],
+            third_bin[3],
+            third_bin[4],
+            third_bin[5]);
+        third_n = third_same = 0;
+        third_bin = {};
         logger().info(
             "\t[grow] SCRATCH round {}: claiming takes of the drains, take vertex at the level set "
             "(f/delta >= 1 - 2 tol/delta) {}, below it {}; f/delta {:.4f} to {:.4f}",

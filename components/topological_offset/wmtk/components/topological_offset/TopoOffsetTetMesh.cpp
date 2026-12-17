@@ -557,8 +557,6 @@ bool TopoOffsetTetMesh::vertex_is_held(const size_t vid) const
             const Tuple f = tuple_from_face(tid, j);
             const size_t fid = f.fid(*this);
             if (!m_face_attribute[fid].m_is_surface_fs) continue;
-            // The grow loop's tracked front is held to its own envelope, not to m_envelope.
-            if (m_t_ops_grow_front_tracked && face_is_offset(fid)) continue;
             const auto vs = get_face_vids(f);
             if (vs[0] != vid && vs[1] != vid && vs[2] != vid) continue;
             if (face_is_held(f)) return true;
