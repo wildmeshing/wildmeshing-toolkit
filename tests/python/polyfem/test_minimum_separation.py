@@ -180,7 +180,7 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
     PolyFEM_bin from the files the old file route wrote: the same JSON but for the names of
     its inputs, and the same deformed mesh. With frozen_regions, the hard constraints too."""
     p = spec.validate(spec.load_spec("minimum_separation"),
-                      dict(OPTIONS, input="m", frozen_regions=frozen))
+                      dict(OPTIONS, input="m", frozen_regions=frozen, strategy="dhat"))
     mesh = wm.read_mesh(boxes3d)
     cfg, memory_json, resources, attributes, _ = ms._inputs(p, mesh)
 
@@ -218,8 +218,10 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
 @needs_in_process
 def test_warm_start_starts_at_the_solution(boxes3d):
     """A solve started from an earlier solve's solution starts where that one ended: one
-    Newton iteration from it gives that displacement; one from rest does not."""
-    p = spec.validate(spec.load_spec("minimum_separation"), dict(OPTIONS, input="m"))
+    Newton iteration from it gives that displacement; one from rest does not. (The dhat ramp's
+    barrier stiffness, 1e6, moves the boxes far enough for that.)"""
+    p = spec.validate(spec.load_spec("minimum_separation"),
+                      dict(OPTIONS, input="m", strategy="dhat"))
     _, j, resources, attributes, _ = ms._inputs(p, wm.read_mesh(boxes3d))
     j["contact"]["dhat"] = DHAT
     converged = wm._core.polyfem_simulate(j, resources, attributes)

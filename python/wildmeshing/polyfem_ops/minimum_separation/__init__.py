@@ -1,10 +1,10 @@
 """minimum_separation — push collision bodies apart to a target separation
 (NeoHookean + GCP contact). Two outer-loop strategies via
-options["strategy"]: "dhat" (default) ramps dhat multiplicatively from the
-measured geometric gap (next dhat = dhat_growth * active) at fixed barrier
-stiffness, binary-searching on overshoot; "stiffness" (experimental) pins
-dhat at sep*(1+rtol) and raises the barrier stiffness until the separation
-clears sep.
+options["strategy"]: "stiffness" (default) pins dhat at sep*(1+rtol) and
+raises the barrier stiffness until the separation clears sep; "dhat" ramps
+dhat multiplicatively from the measured geometric gap (next dhat =
+dhat_growth * active) at fixed barrier stiffness, binary-searching on
+overshoot.
 
 Options: spec.json here. separate(options, meshes) runs on a mesh dictionary,
 as a component's memory interface does; minimum_separation(options) runs on a

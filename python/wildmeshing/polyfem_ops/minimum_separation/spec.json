@@ -134,7 +134,7 @@
         "pointer": "/barrier_stiffness",
         "type": "float",
         "default": -1.0,
-        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat; transfers across resolutions with normalize_penalties). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
+        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
     },
     {
         "pointer": "/alpha_n",
@@ -157,12 +157,12 @@
     {
         "pointer": "/strategy",
         "type": "string",
-        "default": "dhat",
+        "default": "stiffness",
         "options": [
             "dhat",
             "stiffness"
         ],
-        "doc": "Outer loop: \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot; \"stiffness\" (experimental) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction)."
+        "doc": "Outer loop: \"stiffness\" (the default) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction); \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot."
     },
     {
         "pointer": "/dhat_growth",
