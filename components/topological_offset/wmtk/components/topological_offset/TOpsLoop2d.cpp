@@ -2977,4 +2977,69 @@ bool TopoOffsetTriMesh::smooth_front_on_level_set(const Tuple& t)
     return false;
 }
 
+bool TopoOffsetTriMesh::smooth_front_to_forbidden(const Tuple& t)
+{
+    // See the declaration; 3D's says why the quality bound is max(stop_energy, the ring's worst).
+    const size_t vid = t.vid(*this);
+    const Vector2d y = m_t_ops_grow_contact_target(vid);
+    const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);
+    std::vector<Tuple> locs;
+    locs.reserve(ring.size());
+    for (const size_t fid : ring) locs.push_back(tuple_from_tri(fid));
+    const Vector2d x = smoothing_position(vid);
+    double bound = m_params.stop_energy;
+    for (const size_t fid : ring) bound = std::max(bound, get_quality(fid));
+    // EXPERIMENTAL step 8, seventh try, as 3D's: a vertex the engine pulls
+    // (smoothing_energy_envelope()) takes its held move, each try projected onto that envelope
+    // and its tracked edges kept in their containment envelopes, as smooth_vertex_2d()'s
+    // projected step; a refusal there counts as the position's.
+    const std::shared_ptr<Envelope> pull = smoothing_energy_envelope(vid);
+    const auto contained = [&]() {
+        if (!m_vertex_attribute[vid].m_is_on_surface) return true;
+        const simplex::SimplexCollection es = get_surface_edges_for_vertex(vid);
+        for (const simplex::Edge& e : es.edges()) {
+            const auto& evs = e.vertices();
+            const size_t eid = std::get<1>(tuple_from_edge(evs));
+            const std::shared_ptr<Envelope> env =
+                smoothing_containment_envelope(vid, evs, m_edge_attribute[eid]);
+            const size_t u = evs[0] != vid ? evs[0] : evs[1];
+            if (env && env->is_outside(
+                           std::array<Eigen::Vector2d, 2>{
+                               {smoothing_position(vid), smoothing_position(u)}}))
+                return false;
+        }
+        return true;
+    };
+    int mask = 0;
+    for (int k = 0; k < m_params.project_line_search_steps; ++k) {
+        Vector2d p = x + std::ldexp(1., -k) * (y - x);
+        if (pull) {
+            Vector2d q;
+            pull->nearest_point(p, q);
+            p = q;
+        }
+        set_smoothing_position(vid, p);
+        int why = -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i) why = is_inverted(ring[i]) ? 0 : -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i)
+            why = get_quality(ring[i]) <= bound ? -1 : 1;
+        if (why < 0 && (!smoothing_position_is_allowed(vid, p) || !contained())) why = 2;
+        if (why < 0 && m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, p)) why = 3;
+        // The grow check on each try, as 3D's (step 10 brought 2D the flag that tells the
+        // invariants the check already passed, m_t_ops_grow_checked).
+        if (why < 0 && m_t_ops_grow_check && !m_t_ops_grow_check(locs)) why = 4;
+        if (why >= 0) {
+            if (k == 0) ++m_grow_contact_why[size_t(why)];
+            mask |= 1 << why;
+            continue;
+        }
+        if (m_t_ops_grow_check) m_t_ops_grow_checked = true;
+        for (const size_t fid : ring) m_face_attribute[fid].m_quality = get_quality(fid);
+        return true;
+    }
+    if (m_t_ops_grow_contact_refused) m_t_ops_grow_contact_refused(vid, mask);
+    set_smoothing_position(vid, x);
+    return false;
+}
+
 } // namespace wmtk::components::topological_offset

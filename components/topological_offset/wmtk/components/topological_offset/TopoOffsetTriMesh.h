@@ -3467,6 +3467,16 @@ public:
     bool m_t_ops_grow_checked = false;
     bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop2d.cpp)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
+    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
+    /// of a vertex of role 3, read by smooth_front_to_forbidden(). As 3D's.
+    std::function<Vector2d(size_t)> m_t_ops_grow_contact_target;
+    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
+    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
+    std::array<size_t, 5> m_grow_contact_why{};
+    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
+    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
+    /// m_grow_contact_why's reasons).
+    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
     /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
     /// front edge at vid further outside delta +- tol than it was at x, read by
@@ -3486,6 +3496,10 @@ public:
     /// worst AMIPS of the ring (smoothing_ring_energy()) and passes
     /// smoothing_position_is_allowed() is taken; none, and the vertex stays.
     bool smooth_front_on_level_set(const Tuple& t);
+    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target, as 3D's
+    /// smooth_front_to_forbidden(), the grow check asked on each try (m_t_ops_grow_checked), as
+    /// smooth_front_on_level_set() asks it under m_t_ops_grow_slide_tries.
+    bool smooth_front_to_forbidden(const Tuple& t);
     /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
     CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end

@@ -171,6 +171,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     double sr_prev = 0.;
     int sr_cooldown = 0;
     size_t smooth_contact_n = 0; // log: R3d's front vertices off the level set given a move, summed
+    size_t smooth_contact_band_n = 0; // log: of their tries, those the front rule refused, summed
     size_t collapse_contact_n = 0; // log: R3b's front edges off the level set that passed the band
     // Per band: delta_k, its tolerance (sphere_trace_target_rel_tol x delta_k), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
@@ -2921,8 +2922,59 @@ void TopoOffsetTriMesh::t_ops_grow()
         return m_track_feature_points &&
                m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
     };
+    // The forbidden set of each band as a spatial tree (exit_front(), and the front rule's F zone
+    // in R3d, EXPERIMENTAL step 8, sixth try); forb counts its simplices. As 3D's.
+    const auto forbidden_trees = [&](const decltype(all_edges())& edges, size_t& forb) {
+        // The forbidden set of each band (allowed_*_k() false) as a spatial tree over the current
+        // mesh: the edges of forbidden triangles not between two of them, and the forbidden
+        // edges and vertices. As 3D's.
+        MatrixXd V = MatrixXd::Zero(Eigen::Index(vert_capacity()), 2);
+        for (const Tuple& t : get_vertices()) {
+            const size_t v = t.vid(*this);
+            V.row(Eigen::Index(v)) = P(v).transpose();
+        }
+        std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh(nb);
+        for (size_t k = 0; k < nb; ++k) {
+            const int kk = int(k);
+            std::vector<std::array<size_t, 2>> es;
+            std::vector<size_t> ps;
+            for (const auto& [a, b] : edges) {
+                const auto fs = get_incident_fids_for_edge(a, b);
+                size_t n_forbidden = 0;
+                for (const size_t f : fs) n_forbidden += !allowed_face_k(kk, f);
+                if (!allowed_edge_k(kk, a, b) ||
+                    (n_forbidden > 0 && (n_forbidden < fs.size() || fs.size() == 1)))
+                    es.push_back({{a, b}});
+            }
+            for (const Tuple& t : get_vertices()) {
+                if (!allowed_vertex_k(kk, t.vid(*this))) ps.push_back(t.vid(*this));
+            }
+            forb += es.size() + ps.size();
+            if (es.empty() && ps.empty()) continue;
+            MatrixXi E(Eigen::Index(es.size()), 2), Pm(Eigen::Index(ps.size()), 1);
+            for (size_t i = 0; i < es.size(); ++i)
+                E.row(Eigen::Index(i)) << int(es[i][0]), int(es[i][1]);
+            for (size_t i = 0; i < ps.size(); ++i) Pm(Eigen::Index(i), 0) = int(ps[i]);
+            fbvh[k] = std::make_shared<SimplicialComplexBVH>();
+            fbvh[k]->init(V, MatrixXi(0, 4), MatrixXi(0, 3), E, Pm);
+        }
+        return fbvh;
+    };
+    // EXPERIMENTAL step 8, fourth try (the contact slide), as 3D's: the failing front vertices of
+    // the round's exit check with their targets, and the vertices R3d's contact slide moved.
+    std::map<size_t, Vector2d> contact_to;
+    // EXPERIMENTAL step 8, seventh try: the fallback halves at a failing vertex whose slide was
+    // refused at every try, whatever the reason, or that is frozen (a tracked point or the
+    // domain wall); not at one that took a shorter try, one R3 removed, or one never offered.
+    std::set<size_t> contact_halve;
+    // Log only: each vertex the contact slide moved, its distance to the forbidden set where R3d
+    // ends (a tree over the positions then), and whether it took the target itself.
+    std::map<size_t, std::pair<double, bool>> slid_end;
+    // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
+    size_t cap_r3s = 0, cap_r3e = 0;
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
+        const size_t band1_0 = smooth_contact_band_n;
         const auto front_off = [&]() {
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
@@ -2936,7 +2988,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // vertex's own f only by its own move): its role, its side (1 O off the front, else 0),
         // f and position.
         const size_t nv = vert_capacity();
-        std::vector<char> role(nv, 0), side(nv, 0);
+        std::vector<char> role(nv, 0), side(nv, 0), front1(nv, 0);
         std::vector<double> f0(nv, 0.);
         std::vector<Vector2d> was(nv);
         // Whether each front edge at v (o_edge_e()), v at position q, lies inside delta +- tol on
@@ -2963,7 +3015,12 @@ void TopoOffsetTriMesh::t_ops_grow()
             } else if (fd == 0 && !(anchored_v(v) && !on_front(v))) {
                 ++rs.d_point;
             } else if (on_front(v)) {
-                if (fd == 1) {
+                if (contact_to.count(v)) {
+                    // EXPERIMENTAL step 8, fourth try, as 3D's (smooth_front_to_forbidden()); since
+                    // the seventh, one on a tracked curve too, by the held move.
+                    role[v] = 3;
+                    side[v] = 1;
+                } else if (fd == 1) {
                     ++rs.d_front_curve;
                 } else if (!on_level_set(v)) {
                     // A front vertex more than tol off the level set (a front stopped by contact
@@ -2976,8 +3033,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                     // passes; rounds the same; 5 outputs changed (dd_c, dd_c_in, dd_d, dd_d_in,
                     // dd_regions), the worst AMIPS down in 2 (dd_c_in 63.3 -> 49.3), up in 2
                     // (dd_c 79.5 -> 84.1), all below stop_energy.
+                    // EXPERIMENTAL step 8, eighth try: such a move answers to the front rule too
+                    // (m_t_ops_grow_front_ok, the two zones, as roles 2 and 3; in the side hook
+                    // below), as 3D's (TOpsGrow3d.cpp, R3d, which says what measured it there).
                     role[v] = 1;
                     side[v] = 1;
+                    front1[v] = 1;
                     ++smooth_contact_n;
                 } else {
                     role[v] = 2;
@@ -2998,16 +3059,45 @@ void TopoOffsetTriMesh::t_ops_grow()
             const double f = bx->distance(p);
             const bool ok = f <= std::max(fdelta + ftol, f0[v]);
             rs.d_side += ok ? 0 : 1;
-            return ok;
+            if (!ok || !front1[v]) return ok;
+            const bool front_ok = m_t_ops_grow_front_ok(v, was[v], p);
+            smooth_contact_band_n += front_ok ? 0 : 1;
+            return front_ok;
         };
         std::vector<char> band_refused(nv, 0);
+        // EXPERIMENTAL step 8, sixth try: the front rule over the exit's two zones. For a front
+        // edge at v, out_LS = max(0, delta - tol - g_min, g_max - delta - tol) and out_F =
+        // max(0, d_F(v) - l_k), d_F the distance to the forbidden set (PROVISIONAL: at v alone,
+        // the tree over the positions where the pass starts; none: infinite). After the move,
+        // where out_F < out_LS the edge may end no further outside the union of the zones than
+        // before (out_F' <= min(out_LS, out_F)); elsewhere G' as before. fz_n: edges the F zone
+        // decided, fz_ok: of them accepted (log only).
+        size_t forb_n = 0, fz_n = 0, fz_ok = 0;
+        const auto ftree = forbidden_trees(all_edges(), forb_n);
+        const auto out_F = [&](const size_t v, const Vector2d& p) {
+            const auto& t = ftree[size_t(std::max(0, band_v(v)))];
+            if (!t) return std::numeric_limits<double>::infinity();
+            return std::max(0., std::sqrt(t->squared_dist(p)) - l_term);
+        };
         m_t_ops_grow_front_ok = [&](const size_t v, const Vector2d& x, const Vector2d& q) {
+            const double of0 = out_F(v, x), of1 = out_F(v, q);
             for (const size_t u : link(v)) {
                 if (!o_edge_e(v, u)) continue;
-                const double lo = std::min(fdelta - ftol, bx->min_distance({{x, P(u)}}));
-                const double hi = std::max(fdelta + ftol, bx->max_distance({{x, P(u)}}));
-                if (bx->min_distance({{q, P(u)}}) >= lo && bx->max_distance({{q, P(u)}}) <= hi)
-                    continue;
+                const double lo0 = bx->min_distance({{x, P(u)}}),
+                             hi0 = bx->max_distance({{x, P(u)}});
+                const double lo1 = bx->min_distance({{q, P(u)}}),
+                             hi1 = bx->max_distance({{q, P(u)}});
+                const double ol0 = std::max({0., fdelta - ftol - lo0, hi0 - fdelta - ftol});
+                const double ol1 = std::max({0., fdelta - ftol - lo1, hi1 - fdelta - ftol});
+                bool ok;
+                if (of1 < ol1) {
+                    ++fz_n;
+                    ok = of1 <= std::min(ol0, of0);
+                    fz_ok += ok;
+                } else {
+                    ok = lo1 >= std::min(fdelta - ftol, lo0) && hi1 <= std::max(fdelta + ftol, hi0);
+                }
+                if (ok) continue;
                 ++rs.d_band;
                 if (v < nv) band_refused[v] = 1;
                 return false;
@@ -3034,9 +3124,204 @@ void TopoOffsetTriMesh::t_ops_grow()
         // changed, rounds and worst AMIPS the same.
         m_t_ops_grow_smooth_tries = true;
         m_t_ops_grow_slide_tries = true;
+        m_grow_contact_why = {};
+        m_t_ops_grow_contact_target = [&](const size_t v) { return contact_to.at(v); };
+        std::map<size_t, int> refused_why;
+        m_t_ops_grow_contact_refused = [&](const size_t v, const int mask) {
+            refused_why[v] = mask;
+        };
         smooth_all_vertices(1);
+        // EXPERIMENTAL step 8, tenth try: the contact slide offered again in the same R3d, after
+        // the pass's other moves, as the engine's smoothing iterates, to each vertex v whose last
+        // move took it closer to its target t by at least the shortest try's share and that is
+        // still farther than l_k / 2 from t and farther than l_k from the forbidden set (the tree
+        // where the pass started), until no vertex is offered. A move's rules are unchanged, and
+        // so is the fallback (a vertex the pass moved is not halved). The offers end: t is fixed
+        // for the pass (the exit check's, within l_k / 2 of the forbidden set there) and only v's
+        // own slide moves v between offers; an offer either stops v or has moved it closer to t
+        // by the factor 1 - 2^-K at least (K the slide's tries: a free try x + 2^-k (t - x), k <
+        // K, shrinks |x - t| by 1 - 2^-k; a held vertex's try is projected onto its curve or
+        // surface, so the factor is asked of it), so v is offered at most log(|x0 - t| /
+        // (l_k / 2)) / -log(1 - 2^-K) + 1 times, and every offer but the last moves some vertex.
+        // The bound needs the test at l_k / 2 from t: the tree alone is built after R3a-c, which
+        // can move the forbidden set away from t. MEASURED (s8v8, without the offers):
+        // r10_sphere_convex_c_in took 30 rounds (c10: 3); its failing vertices in rounds 15-29 lay
+        // within [1, 2) l_k of F, nearly all slid at a shorter try, and from round 19 on none was
+        // refused at every try. one_edge took 27 rounds: one vertex took a shorter try in rounds
+        // 4-7, 10-15 and 19-22, each run ending only when every try was refused.
+        size_t again_offers = 0, again_n = 0, again_moved = 0, again_near = 0;
+        {
+            const double keep =
+                1. - std::ldexp(1., -std::max(1, m_params.project_line_search_steps));
+            const auto again_ok = [&](const size_t v, const Vector2d& from) {
+                const Vector2d& t = contact_to.at(v);
+                const double d1 = (P(v) - t).norm();
+                return d1 <= keep * (from - t).norm() && d1 > 0.5 * l_term && out_F(v, P(v)) > 0;
+            };
+            std::vector<size_t> set;
+            for (const auto& [v, tg] : contact_to) {
+                if (v < nv && role[v] == 3 && tuple_from_vertex(v).is_valid(*this) &&
+                    again_ok(v, was[v]))
+                    set.push_back(v);
+            }
+            const std::vector<char> role0 = role;
+            const auto why0 = m_grow_contact_why; // the log's first-try reasons: the first offer
+            std::set<size_t> offered;
+            while (!set.empty()) {
+                std::fill(role.begin(), role.end(), char(0));
+                std::vector<Vector2d> at;
+                for (const size_t v : set) {
+                    role[v] = 3;
+                    at.push_back(P(v));
+                }
+                ++again_offers;
+                again_n += set.size();
+                offered.insert(set.begin(), set.end());
+                smooth_all_vertices(1);
+                std::vector<size_t> next;
+                for (size_t i = 0; i < set.size(); ++i) {
+                    const size_t v = set[i];
+                    if (!tuple_from_vertex(v).is_valid(*this) || P(v) == at[i]) continue;
+                    ++again_moved;
+                    if (again_ok(v, at[i])) next.push_back(v);
+                }
+                set.swap(next);
+            }
+            role = role0;
+            m_grow_contact_why = why0;
+            for (const size_t v : offered) {
+                if (tuple_from_vertex(v).is_valid(*this)) again_near += out_F(v, P(v)) == 0;
+            }
+            logger().info(
+                "\t[grow] round {} (R3d) contact slide offered again: offers {}, vertices offered "
+                "{} (distinct {}), moves taken {}, of the offered within l_k of the forbidden set "
+                "where the pass ends {}",
+                round,
+                again_offers,
+                again_n,
+                offered.size(),
+                again_moved,
+                again_near);
+        }
+        m_t_ops_grow_contact_target = nullptr;
+        m_t_ops_grow_contact_refused = nullptr;
         m_t_ops_grow_smooth_tries = false;
         m_t_ops_grow_slide_tries = false;
+        // EXPERIMENTAL step 8, fourth try, log, as 3D's.
+        {
+            contact_halve.clear();
+            size_t at_t = 0, shorter = 0, refused = 0, over = 0, gone = 0, off = 0, frozen = 0;
+            // Refused at every try: for quality alone, for inversion alone, otherwise.
+            size_t r_quality = 0, r_inverted = 0, r_other = 0;
+            // Log only: refused at every try, by a reason met at some try (bits as the mask's),
+            // with no reason reported, and for inversion and quality alone.
+            std::array<size_t, 5> r_bit{};
+            size_t r_none = 0, r_inv_q = 0;
+            // Tracked vertices (on a tracked curve or surface) given the slide, moved, refused.
+            const auto tracked = [&](const size_t v) { return size_t(feature_dim_v(v) == 1); };
+            size_t t_given = 0, t_moved = 0, t_refused = 0;
+            slid_end.clear();
+            std::vector<double> qs;
+            for (const auto& [v, tg] : contact_to) {
+                if (v >= nv || !tuple_from_vertex(v).is_valid(*this)) {
+                    ++gone;
+                    continue;
+                }
+                if (role[v] != 3) {
+                    if (on_front(v)) contact_halve.insert(v);
+                    (on_front(v) ? frozen : off) += 1;
+                    continue;
+                }
+                t_given += tracked(v);
+                if (P(v) == was[v]) {
+                    ++refused;
+                    const auto it = refused_why.find(v);
+                    const int mask = it == refused_why.end() ? -1 : it->second;
+                    contact_halve.insert(v);
+                    t_refused += tracked(v);
+                    (mask == 2 ? r_quality : mask == 1 ? r_inverted : r_other) += 1;
+                    for (size_t b = 0; b < 5; ++b) r_bit[b] += mask >= 0 && (mask >> b) & 1;
+                    r_none += mask < 0;
+                    r_inv_q += mask == 3;
+                    continue;
+                }
+                const bool hit = (P(v) - tg).norm() <= 0.25 * (tg - was[v]).norm();
+                (hit ? at_t : shorter) += 1;
+                t_moved += tracked(v);
+                slid_end[v] = {0., hit};
+                double q = 0;
+                for (const size_t fid : get_one_ring_fids_for_vertex(v))
+                    q = std::max(q, amips_q(oriented_tri_vids(fid)));
+                qs.push_back(q);
+                over += q > m_params.stop_energy;
+            }
+            // Log only: of the moves to the target, those farther than l_k from the forbidden
+            // set where R3d ends, and of them those within l_k by the tree where it started (the
+            // forbidden set moved by the pass's later moves).
+            size_t far_end = 0, far_moved = 0, forb_end = 0;
+            {
+                const auto tree_end = forbidden_trees(all_edges(), forb_end);
+                for (auto& [v, de] : slid_end) {
+                    const size_t k = size_t(std::max(0, band_v(v)));
+                    const double inf = std::numeric_limits<double>::infinity();
+                    de.first = tree_end[k] ? std::sqrt(tree_end[k]->squared_dist(P(v))) : inf;
+                    if (!de.second || de.first <= l_term) continue;
+                    ++far_end;
+                    far_moved += ftree[k] && std::sqrt(ftree[k]->squared_dist(P(v))) <= l_term;
+                }
+            }
+            std::sort(qs.begin(), qs.end());
+            logger().info(
+                "\t[grow] round {} (R3d) contact slide: failing front vertices {} (removed by R3 "
+                "{}, off the front {}, "
+                "frozen {}), given the "
+                "slide {}; taken at t {}, at a shorter try {}, refused at every try {} (for "
+                "quality alone {}, inversion alone {}, "
+                "otherwise {}; a reason at some try: inverted {}, quality {}, position {}, front "
+                "rule {}, (C) {}; none reported {}; inversion and quality alone {}); the first "
+                "try "
+                "refused: inverted {}, quality {}, position {}, front rule {}, (C) {}; the worst "
+                "AMIPS of a moved vertex's triangles: median {:.4g}, max {:.4g}, above "
+                "stop_energy {}; the front rule's F zone decided {}, accepted {}; tracked vertices "
+                "given the slide "
+                "{}, moved {}, refused at every try (halved) {}; moves to the target farther than "
+                "l_k from the forbidden set where R3d ends {}, of them within l_k where it "
+                "started {}",
+                round,
+                contact_to.size(),
+                gone,
+                off,
+                frozen,
+                at_t + shorter + refused,
+                at_t,
+                shorter,
+                refused,
+                r_quality,
+                r_inverted,
+                r_other,
+                r_bit[0],
+                r_bit[1],
+                r_bit[2],
+                r_bit[3],
+                r_bit[4],
+                r_none,
+                r_inv_q,
+                m_grow_contact_why[0],
+                m_grow_contact_why[1],
+                m_grow_contact_why[2],
+                m_grow_contact_why[3],
+                m_grow_contact_why[4],
+                qs.empty() ? 0. : qs[qs.size() / 2],
+                qs.empty() ? 0. : qs.back(),
+                over,
+                fz_n,
+                fz_ok,
+                t_given,
+                t_moved,
+                t_refused,
+                far_end,
+                far_moved);
+        }
         // The engine's rounding sweep (round_all_vertices()), as TriWild's local_operations()
         // follows every smoothing pass with it. A rounding moves no double position (it sets the
         // exact position to it) and is refused if a triangle at the vertex inverts; it asks no
@@ -3078,9 +3363,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             "the domain wall {}, tracked points {}, front vertices on a curve {}; refused: the "
             "side of the level set {}, a "
             "front vertex newly breaking (C) {}, a front edge further outside delta +- tol than "
-            "before the slide (change G') {} positions, the sliding vertices it left in place {} "
-            "(of them with a front edge "
-            "outside delta +- tol where the pass started {}; such sliding vertices {}); the engine "
+            "before the slide (change G') {} positions (of them AMIPS moves of front vertices off "
+            "the level set {}), the sliding vertices it left in place {} (of them with a front "
+            "edge outside delta +- tol where the pass started {}; such sliding vertices {}); the "
+            "engine "
             "(its counts include "
             "the level-set "
             "slide's inner solves): accepted {}, pre-inverted {}, envelope {}, inverted {}, "
@@ -3096,6 +3382,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             rs.d_side,
             rs.d_C,
             rs.d_band,
+            smooth_contact_band_n - band1_0,
             rs.d_band_v,
             rs.d_band_v_pre,
             rs.d_band_pre,
@@ -3186,6 +3473,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t edges = 0, verts = 0; // front simplices tested
         size_t e_fail = 0, v_fail = 0; // failing (edges: not exempt)
         size_t e_small = 0; // failing, exempt by the size floor
+        size_t v_small = 0; // vertices failing, exempt by the size floor (every edge < l_k)
+        size_t v_self = 0; // vertices failing, skipped: no forbidden simplex in Cl St(v)
+        size_t v_kept = 0; // failing after R3, not halved: not in the fallback's set
+        // Log only: failing vertices the last R3d's contact slide moved; of them those that
+        // took the target, and those within l_k of the forbidden set where that R3d ended.
+        size_t v_again = 0, v_again_t = 0, v_again_near = 0;
+        // Log only: failing vertices made by the last R3 (its splits), and made after it.
+        size_t v_new_r3 = 0, v_new_after = 0;
         // Log only: the failing vertices past the level set, and by distance to the forbidden set
         // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
         // simplices.
@@ -3197,40 +3492,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     const auto exit_front = [&](const bool split) {
         ExitFront x;
-        // The forbidden set of each band (allowed_*_k() false) as a spatial tree over the current
-        // mesh: the edges of forbidden triangles not between two of them, and the forbidden
-        // edges and vertices. As 3D's.
-        MatrixXd V = MatrixXd::Zero(Eigen::Index(vert_capacity()), 2);
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            V.row(Eigen::Index(v)) = P(v).transpose();
-        }
+        if (!split) contact_to.clear();
         const auto edges = all_edges();
-        std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh(nb);
-        for (size_t k = 0; k < nb; ++k) {
-            const int kk = int(k);
-            std::vector<std::array<size_t, 2>> es;
-            std::vector<size_t> ps;
-            for (const auto& [a, b] : edges) {
-                const auto fs = get_incident_fids_for_edge(a, b);
-                size_t n_forbidden = 0;
-                for (const size_t f : fs) n_forbidden += !allowed_face_k(kk, f);
-                if (!allowed_edge_k(kk, a, b) ||
-                    (n_forbidden > 0 && (n_forbidden < fs.size() || fs.size() == 1)))
-                    es.push_back({{a, b}});
-            }
-            for (const Tuple& t : get_vertices()) {
-                if (!allowed_vertex_k(kk, t.vid(*this))) ps.push_back(t.vid(*this));
-            }
-            x.forb += es.size() + ps.size();
-            if (es.empty() && ps.empty()) continue;
-            MatrixXi E(Eigen::Index(es.size()), 2), Pm(Eigen::Index(ps.size()), 1);
-            for (size_t i = 0; i < es.size(); ++i)
-                E.row(Eigen::Index(i)) << int(es[i][0]), int(es[i][1]);
-            for (size_t i = 0; i < ps.size(); ++i) Pm(Eigen::Index(i), 0) = int(ps[i]);
-            fbvh[k] = std::make_shared<SimplicialComplexBVH>();
-            fbvh[k]->init(V, MatrixXi(0, 4), MatrixXi(0, 3), E, Pm);
-        }
+        const std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh =
+            forbidden_trees(edges, x.forb);
         // Whether v lies on the level set of band k (Uday 12-17: only the edges whose ends both
         // do are tested).
         const auto on_level = [&](const int k, const size_t v) {
@@ -3250,6 +3515,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
         std::vector<std::array<size_t, 2>> fail_e;
         for (const auto& [a, b] : edges) {
+            if (settle_level < 1) break;
             const int k = band_e(a, b);
             if (k < 0) continue;
             bool front = false;
@@ -3266,28 +3532,94 @@ void TopoOffsetTriMesh::t_ops_grow()
                 x.e_past += dist_k(k, 0.5 * (P(a) + P(b))) > deltas[size_t(k)] + tols[size_t(k)];
             }
         }
+        // EXPERIMENTAL step 8, third try (Uday's 12-16 test at the vertices, at every level): a
+        // front vertex v of band k fails iff f_k(v) < delta_k - tol_k (inside the level set), v
+        // lies farther than l_k from the forbidden set (none: farther), and some edge at v is at
+        // least l_k long (below that v is exempt, the size floor, as the edges' e_small). A vertex
+        // past the level set is counted only. A failing vertex holds the exit; after R3 the
+        // sizing is halved at it and at the vertices of its triangles in no band (below).
+        // A simplex of Cl St(v) forbidden to band k (allowed_*_k() false).
+        const auto star_forbidden = [&](const size_t v, const int k) {
+            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                if (!allowed_face_k(k, fid)) return true;
+                const auto vs = oriented_tri_vids(fid);
+                for (size_t i = 0; i < 3; ++i) {
+                    if (!allowed_vertex_k(k, vs[i]) || !allowed_edge_k(k, vs[i], vs[(i + 1) % 3]))
+                        return true;
+                }
+            }
+            return false;
+        };
+        std::vector<size_t> fail_v;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
             const int k = band_v(v);
             if (passes(k, P(v))) continue;
-            ++x.v_fail;
-            x.v_past += dist_k(k, P(v)) > deltas[size_t(k)] + tols[size_t(k)];
-            if (!fbvh[size_t(k)]) {
-                ++x.v_bin[0];
+            if (dist_k(k, P(v)) > deltas[size_t(k)] + tols[size_t(k)]) {
+                ++x.v_past;
                 continue;
             }
-            const double d = std::sqrt(fbvh[size_t(k)]->squared_dist(P(v))) / l_term;
+            // The size floor reads the edges at v that the halving below shortens: those of
+            // v's triangles in no band, and v's edges in no band (PROVISIONAL, 12-17: with every
+            // edge at v, an edge into O, whose far end is never halved, kept v failing; MEASURED,
+            // two_points 19 rounds, the gap refined far below l_k).
+            bool small = true;
+            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                if (band_f(fid) >= 0) continue;
+                for (const size_t u : oriented_tri_vids(fid))
+                    small = small && (u == v || (P(u) - P(v)).norm() < l_term);
+            }
+            for (const size_t u : link(v))
+                small = small && (band_e(v, u) >= 0 || (P(u) - P(v)).norm() < l_term);
+            if (small) {
+                ++x.v_small;
+                continue;
+            }
+            // EXPERIMENTAL step 8, fourth try, as 3D's: only a front vertex with a forbidden
+            // simplex in Cl St(v) is tested; the closest point q of the forbidden set gives its
+            // target.
+            if (!star_forbidden(v, k) || !fbvh[size_t(k)]) {
+                ++x.v_self;
+                continue;
+            }
+            fail_v.push_back(v);
+            const Vector2d q = fbvh[size_t(k)]->nearest_point(P(v)).head<2>();
+            const double d = (P(v) - q).norm() / l_term;
             ++x.v_bin[d < 2 ? 1 : d < 4 ? 2 : d < 8 ? 3 : d < 16 ? 4 : 5];
+            if (!split) contact_to[v] = q + (P(v) - q) * (0.5 / d);
+            x.v_new_r3 += cap_r3s <= v && v < cap_r3e;
+            x.v_new_after += cap_r3e > 0 && v >= cap_r3e;
+            if (const auto it = slid_end.find(v); it != slid_end.end()) {
+                ++x.v_again;
+                x.v_again_t += it->second.second;
+                x.v_again_near += it->second.first <= l_term;
+            }
         }
         x.e_fail = fail_e.size();
+        x.v_fail = fail_v.size();
         for (const auto& [a, b] : fail_e) x.pts.push_back(0.5 * (P(a) + P(b)));
         for (const Vector2d& q : x.pts)
             x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
         if (split) {
             std::set<size_t> vs;
             for (const auto& [a, b] : fail_e) vs.insert({a, b});
+            for (const size_t v : fail_v) {
+                // EXPERIMENTAL step 8, fifth try: the halving is the fallback, as 3D's.
+                if (!contact_halve.count(v)) {
+                    ++x.v_kept;
+                    continue;
+                }
+                vs.insert(v);
+                for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
+                    if (band_f(fid) >= 0) continue;
+                    for (const size_t u : oriented_tri_vids(fid)) vs.insert(u);
+                }
+                for (const size_t u : link(v)) {
+                    if (band_e(v, u) < 0) vs.insert(u);
+                }
+            }
             for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
             x.halved = vs.size();
             for (const auto& [a, b] : fail_e) split_mid(a, b);
@@ -3826,14 +4158,18 @@ void TopoOffsetTriMesh::t_ops_grow()
                         on,
                         past);
                 }
-                if (settle_level > 0) {
+                {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front(false);
-                    exit_split_after = x.e_fail > 0;
-                    r12_exit = r12_exit && x.e_fail == 0;
+                    exit_split_after = x.e_fail > 0 || x.v_fail > 0;
+                    r12_exit = r12_exit && x.e_fail == 0 && x.v_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front edges (settle_mark \"{}\"): edges "
-                        "{} failing {} (shorter than l_k {}), vertices {} failing {}; splits: "
+                        "{} failing {} (shorter than l_k {}), vertices {} failing {} (every edge "
+                        "shorter than l_k {}, skipped: no forbidden simplex in Cl St(v) {}; "
+                        "moved by the last contact slide {}, of them to the target {}, within "
+                        "l_k where that R3d ended {}; made by the last R3 {}, after it {}); "
+                        "splits: "
                         "edges {}, sizing halved at {}; {:.3f} s; failing vertices past the level "
                         "set {}, "
                         "by distance "
@@ -3847,6 +4183,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                         x.e_small,
                         x.verts,
                         x.v_fail,
+                        x.v_small,
+                        x.v_self,
+                        x.v_again,
+                        x.v_again_t,
+                        x.v_again_near,
+                        x.v_new_r3,
+                        x.v_new_after,
                         size_t(0),
                         x.halved,
                         elapsed() - t0,
@@ -3873,7 +4216,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             if (!stopped && !r12_exit) {
                 const double t0 = elapsed();
+                cap_r3s = vert_capacity();
                 remesh_r3(rs);
+                cap_r3e = vert_capacity();
                 t_r3 = elapsed() - t0;
                 if (settle_level > 0 && !xw.empty()) {
                     size_t gone = 0;
@@ -3910,12 +4255,26 @@ void TopoOffsetTriMesh::t_ops_grow()
                     for (size_t v = cap0; v < vert_capacity(); ++v) xw.push_back(v);
                     logger().info(
                         "\t[grow] round {} after R3, front edges (settle_mark \"{}\"): "
-                        "failing edges {} (midpoint past the level set {}); after-R3 splits: "
-                        "edges {}, sizing halved at {}",
+                        "failing edges {} (midpoint past the level set {}), failing vertices {} "
+                        "(every edge shorter than l_k {}, skipped {}, moved by this R3's contact "
+                        "slide {} "
+                        "(to the target {}, within l_k where R3d ended {}; made by this R3 {}), "
+                        "not in the fallback's "
+                        "set, "
+                        "not "
+                        "halved {}); after-R3 splits: edges {}, sizing halved at {}",
                         round,
                         mark,
                         y.e_fail,
                         y.e_past,
+                        y.v_fail,
+                        y.v_small,
+                        y.v_self,
+                        y.v_again,
+                        y.v_again_t,
+                        y.v_again_near,
+                        y.v_new_r3,
+                        y.v_kept,
                         y.e_fail,
                         y.halved);
                 }
@@ -4175,14 +4534,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         "\t[grow] restoring (C) over the run (the gap cut): breaking triangles restored {}, with a "
         "forbidden edge at s {}; edges off s with a forbidden end bisected {}; R3d's tries: moves "
         "taken at a shorter try {}, refused at every try {}; R3d: front vertices off the level "
-        "set given a move, summed over the R3d passes {}; R3b: front edges off the level set "
-        "passed {}",
+        "set given a move, summed over the R3d passes {}, their tries refused by the front rule "
+        "{}; R3b: front edges off the level set passed {}",
         gap_tris,
         gap_at_s,
         gap_opp_cuts,
         m_grow_smooth_tries_taken,
         m_grow_smooth_tries_none,
         smooth_contact_n,
+        smooth_contact_band_n,
         collapse_contact_n);
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 

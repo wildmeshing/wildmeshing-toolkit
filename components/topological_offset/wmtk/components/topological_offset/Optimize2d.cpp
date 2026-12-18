@@ -1305,6 +1305,7 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
         // The grow loop's smoothing pass: a front vertex on the level set slides on it.
         if (m_t_ops_grow_smooth_role) {
             if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
+            if (m_t_ops_grow_smooth_role(vid) == 3) return smooth_front_to_forbidden(t);
             // m_t_ops_grow_smooth_tries (the grow loop's R3d sets it): a move whose full step the
             // grow check refuses tries x0 + 2^-k (y - x0), each under the engine's tests (the
             // position rules, no inverted triangle, the ring's worst no higher than before) and

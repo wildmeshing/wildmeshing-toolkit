@@ -3672,6 +3672,16 @@ public:
     /// front face at vid further outside delta +- tol than it was at x, read by
     /// smooth_front_on_level_set(). As 2D's, with front faces for front edges.
     std::function<bool(size_t, const Vector3d&, const Vector3d&)> m_t_ops_grow_front_ok;
+    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
+    /// of a vertex of role 3, read by smooth_front_to_forbidden().
+    std::function<Vector3d(size_t)> m_t_ops_grow_contact_target;
+    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
+    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
+    std::array<size_t, 5> m_grow_contact_why{};
+    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
+    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
+    /// m_grow_contact_why's reasons).
+    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
@@ -3715,6 +3725,13 @@ public:
     /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
     /// smoothing_position_is_allowed() is taken.
     bool smooth_front_on_level_set(const Tuple& t);
+    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target y
+    /// (m_t_ops_grow_contact_target): each candidate x + 2^-k (y - x), k <
+    /// project_line_search_steps, as smooth_front_on_level_set()'s tries; the first that inverts
+    /// no tet, leaves every tet of the ring at AMIPS at most max(stop_energy, the ring's worst
+    /// before), passes smoothing_position_is_allowed(), the front rule (m_t_ops_grow_front_ok) and
+    /// the grow check (m_t_ops_grow_check) is taken.
+    bool smooth_front_to_forbidden(const Tuple& t);
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is

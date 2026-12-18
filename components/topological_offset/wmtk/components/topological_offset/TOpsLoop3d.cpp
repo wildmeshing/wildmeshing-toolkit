@@ -3618,4 +3618,75 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
     return false;
 }
 
+bool TopoOffsetTetMesh::smooth_front_to_forbidden(const Tuple& t)
+{
+    // See the declaration. The quality bound is the quality exit's (stop_energy), or the ring's
+    // worst where it is already above it: a layer l_k / 2 thick at the forbidden set is thin
+    // against the cells, so a rule of no worse quality would refuse every move.
+    const size_t vid = t.vid(*this);
+    const Vector3d y = m_t_ops_grow_contact_target(vid);
+    const std::vector<Tuple> ring = get_one_ring_tets_for_vertex(t);
+    VertexAttributes& va = m_vertex_attribute[vid];
+    const Vector3d x = va.m_posf;
+    double bound = m_params.stop_energy;
+    for (const Tuple& loc : ring) bound = std::max(bound, std::cbrt(get_quality(loc)));
+    // EXPERIMENTAL step 8, seventh try: a vertex on a tracked surface or curve takes the
+    // engine's held move (smooth_vertex_3d()'s projected step): each try projected onto its pull
+    // envelope (smoothing_energy_envelope()), its tracked edges kept in their tubes
+    // (feature_edges_at_vertex_inside()) and its tracked faces in their envelopes
+    // (smoothing_containment_envelope()); a refusal there counts as the position's.
+    const bool on_curve = m_track_feature_edges && vertex_has_tagged_edge(vid);
+    const bool on_surface = va.m_is_on_surface;
+    const std::shared_ptr<Envelope> pull =
+        on_surface || on_curve ? smoothing_energy_envelope(vid) : nullptr;
+    const auto contained = [&]() {
+        if (on_curve && !feature_edges_at_vertex_inside(vid)) return false;
+        if (!on_surface) return true;
+        const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid);
+        for (const simplex::Face& f : surf.faces()) {
+            const auto& fv = f.vertices();
+            const size_t fid = std::get<1>(tuple_from_face(fv));
+            const std::shared_ptr<Envelope> env =
+                smoothing_containment_envelope(vid, fv, m_face_attribute[fid]);
+            if (env && env->is_outside(
+                           std::array<Vector3d, 3>{
+                               {m_vertex_attribute[fv[0]].m_posf,
+                                m_vertex_attribute[fv[1]].m_posf,
+                                m_vertex_attribute[fv[2]].m_posf}}))
+                return false;
+        }
+        return true;
+    };
+    int mask = 0;
+    for (int k = 0; k < m_params.project_line_search_steps; ++k) {
+        Vector3d p = x + std::ldexp(1., -k) * (y - x);
+        if (pull) {
+            Vector3d q;
+            pull->nearest_point(p, q);
+            p = q;
+        }
+        va.m_posf = p;
+        va.set_pos_to_posf();
+        int why = -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i) why = is_inverted(ring[i]) ? 0 : -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i)
+            why = std::cbrt(get_quality(ring[i])) <= bound ? -1 : 1;
+        if (why < 0 && (!smoothing_position_is_allowed(vid, p) || !contained())) why = 2;
+        if (why < 0 && m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, p)) why = 3;
+        if (why < 0 && m_t_ops_grow_check && !m_t_ops_grow_check(ring)) why = 4;
+        if (why >= 0) {
+            if (k == 0) ++m_grow_contact_why[size_t(why)];
+            mask |= 1 << why;
+            continue;
+        }
+        if (m_t_ops_grow_check) m_t_ops_grow_checked = true;
+        for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);
+        return true;
+    }
+    if (m_t_ops_grow_contact_refused) m_t_ops_grow_contact_refused(vid, mask);
+    va.m_posf = x;
+    va.set_pos_to_posf();
+    return false;
+}
+
 } // namespace wmtk::components::topological_offset

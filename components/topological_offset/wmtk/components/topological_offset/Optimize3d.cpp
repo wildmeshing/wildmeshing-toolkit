@@ -2214,6 +2214,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
         if (m_t_ops_grow_smooth_role) {
             if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
+            if (m_t_ops_grow_smooth_role(vid) == 3) return smooth_front_to_forbidden(t);
             // m_t_ops_grow_smooth_tries (12-16 night; the grow loop's R3d sets it, the only path
             // since 12-17, before it env WMTK_GROW_SMOOTH_TRIES=1): 2D's tries. A vertex on a
             // tracked surface or curve keeps the engine's single step (its tries would leave the
