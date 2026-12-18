@@ -94,6 +94,8 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>max_energy</b> = 0.
 <tr class="memitem:a5868c34f500b184b954f0c72c5649f78" id="r_a5868c34f500b184b954f0c72c5649f78"><td class="memItemLeft" align="right" valign="top"><a id="a5868c34f500b184b954f0c72c5649f78" name="a5868c34f500b184b954f0c72c5649f78"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>edge_length</b> = 0.</td></tr>
 <tr class="separator:a5868c34f500b184b954f0c72c5649f78"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af5567006f65111248c15d6ac894395f3" id="r_af5567006f65111248c15d6ac894395f3"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_collapse_info_cache.html#af5567006f65111248c15d6ac894395f3">moves</a> = false</td></tr>
+<tr class="separator:af5567006f65111248c15d6ac894395f3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9c2051cc180aef90249626542ba42e09" id="r_a9c2051cc180aef90249626542ba42e09"><td class="memItemLeft" align="right" valign="top"><a id="a9c2051cc180aef90249626542ba42e09" name="a9c2051cc180aef90249626542ba42e09"></a>
 std::vector&lt; std::pair&lt; <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">FaceAttributes</a>, std::array&lt; size_t, 3 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>changed_faces</b></td></tr>
 <tr class="separator:a9c2051cc180aef90249626542ba42e09"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -118,6 +120,21 @@ std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_t
 <tr class="separator:a95de59c32a3f9c04a0e803b279b570db"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <h2 class="groupheader">Member Data Documentation</h2>
+<a id="af5567006f65111248c15d6ac894395f3" name="af5567006f65111248c15d6ac894395f3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af5567006f65111248c15d6ac894395f3">&#9670;&#160;</a></span>moves</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::CollapseInfoCache::moves = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The collapse moves v1 onto a different point, so containment is asked. edge_length &gt; 0 says so, except at width zero: two exact positions an ulp apart can share a double, and width zero sees the move (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96" title="User specified preparations and desideratas for an edge collapse before changing the connectivity.">collapse_edge_before()</a>). </p>
+
+</div>
+</div>
 <a id="a95de59c32a3f9c04a0e803b279b570db" name="a95de59c32a3f9c04a0e803b279b570db"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a95de59c32a3f9c04a0e803b279b570db">&#9670;&#160;</a></span>region_max_rel_before</h2>
 

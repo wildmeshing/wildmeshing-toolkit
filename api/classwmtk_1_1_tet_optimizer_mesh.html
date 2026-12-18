@@ -244,6 +244,8 @@ const <a class="el" href="classwmtk_1_1_input_envelopes.html">InputEnvelopes</a>
 <tr class="separator:a22055efe6cddf15118c33393259e321a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0ccdb28131156599f8772e80eed094af" id="r_a0ccdb28131156599f8772e80eed094af"><td class="memItemLeft" align="right" valign="top">uint8_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a0ccdb28131156599f8772e80eed094af">tagged_edge_leaves_tube</a> (const <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &amp;tags, const Eigen::Vector3d &amp;a, const Eigen::Vector3d &amp;b) const</td></tr>
 <tr class="separator:a0ccdb28131156599f8772e80eed094af"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a550250ee3a1d251fa5b09a7bd46768af" id="r_a550250ee3a1d251fa5b09a7bd46768af"><td class="memItemLeft" align="right" valign="top">uint8_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a550250ee3a1d251fa5b09a7bd46768af">tagged_edge_leaves_tube</a> (const <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &amp;tags, const std::array&lt; size_t, 2 &gt; &amp;vids) const</td></tr>
+<tr class="separator:a550250ee3a1d251fa5b09a7bd46768af"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a31171ed25ca89a6dcbdeeabcc6924cb1" id="r_a31171ed25ca89a6dcbdeeabcc6924cb1"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a31171ed25ca89a6dcbdeeabcc6924cb1">init_tagged_edge_input_envelopes</a> (FeatureEdgeAttributes::Kind k, const std::vector&lt; size_t &gt; &amp;eids, double eps, bool exact)</td></tr>
 <tr class="separator:a31171ed25ca89a6dcbdeeabcc6924cb1"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaaa78cb6f0e78ab754c535f96f7a6e0f" id="r_aaaa78cb6f0e78ab754c535f96f7a6e0f"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aaaa78cb6f0e78ab754c535f96f7a6e0f">enable_feature_edge_tracking</a> ()</td></tr>
@@ -457,6 +459,18 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_edge_on_bbox</b> (
 <tr class="memitem:a00a956c8612b7e5b7564179b9c393964" id="r_a00a956c8612b7e5b7564179b9c393964"><td class="memItemLeft" align="right" valign="top">virtual std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a00a956c8612b7e5b7564179b9c393964">collapsing_edge_envelope</a> (size_t, size_t) const</td></tr>
 <tr class="memdesc:a00a956c8612b7e5b7564179b9c393964"><td class="mdescLeft">&#160;</td><td class="mdescRight">The envelope a collapsing edge must lie in when both its ends are on the surface and it is on no tracked face (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96" title="User specified preparations and desideratas for an edge collapse before changing the connectivity.">TetOptimizerMesh::collapse_edge_before()</a>); null skips the test. The default is the union, m_envelope, as 2D answers an untracked segment.  <br /></td></tr>
 <tr class="separator:a00a956c8612b7e5b7564179b9c393964"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4dc44b20f569b84ff680b7bcbabae7a8" id="r_a4dc44b20f569b84ff680b7bcbabae7a8"><td class="memItemLeft" align="right" valign="top">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4dc44b20f569b84ff680b7bcbabae7a8">make_input_envelope</a> (bool exact) const</td></tr>
+<tr class="separator:a4dc44b20f569b84ff680b7bcbabae7a8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1f24fc3b32f4d5e29788dca8311b2fde" id="r_a1f24fc3b32f4d5e29788dca8311b2fde"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1f24fc3b32f4d5e29788dca8311b2fde">vertices_outside</a> (const <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &amp;env, const std::array&lt; size_t, 3 &gt; &amp;vids) const</td></tr>
+<tr class="separator:a1f24fc3b32f4d5e29788dca8311b2fde"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab324423a1e6fe04daab2a3bd56c47c07" id="r_ab324423a1e6fe04daab2a3bd56c47c07"><td class="memItemLeft" align="right" valign="top"><a id="ab324423a1e6fe04daab2a3bd56c47c07" name="ab324423a1e6fe04daab2a3bd56c47c07"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>vertices_outside</b> (const <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &amp;env, const std::array&lt; size_t, 2 &gt; &amp;vids) const</td></tr>
+<tr class="separator:ab324423a1e6fe04daab2a3bd56c47c07"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5a7b3dd0cd0668e63d6a781c66a20dc8" id="r_a5a7b3dd0cd0668e63d6a781c66a20dc8"><td class="memItemLeft" align="right" valign="top"><a id="a5a7b3dd0cd0668e63d6a781c66a20dc8" name="a5a7b3dd0cd0668e63d6a781c66a20dc8"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>vertices_outside</b> (const <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &amp;env, size_t vid) const</td></tr>
+<tr class="separator:a5a7b3dd0cd0668e63d6a781c66a20dc8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a204c8c75586e7ac08b751c5e5bfd86bd" id="r_a204c8c75586e7ac08b751c5e5bfd86bd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a204c8c75586e7ac08b751c5e5bfd86bd">held_at_vertex</a> (size_t vid) const</td></tr>
+<tr class="separator:a204c8c75586e7ac08b751c5e5bfd86bd"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a91a631b12e0bb9c41d0b8ccc6b730ed4" id="r_a91a631b12e0bb9c41d0b8ccc6b730ed4"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a91a631b12e0bb9c41d0b8ccc6b730ed4">surface_triangle_is_outside</a> (const size_t a, const size_t b, const size_t c, const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">FaceAttributes</a> &amp;attr) const</td></tr>
 <tr class="separator:a91a631b12e0bb9c41d0b8ccc6b730ed4"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1c216b0a1b2f288f2d01fdaa4145b232" id="r_a1c216b0a1b2f288f2d01fdaa4145b232"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1c216b0a1b2f288f2d01fdaa4145b232">vertex_is_on_surface</a> (const size_t vid) const override</td></tr>
@@ -1027,6 +1041,10 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>cell_storage_capaci
 <tr class="separator:a8a66355e7ed81acdace2d133b2af432a inherit pub_methods_classwmtk_1_1_rational_positions"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aab248f12cf6995217d3790ef1691c384 inherit pub_methods_classwmtk_1_1_rational_positions" id="r_aab248f12cf6995217d3790ef1691c384"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aab248f12cf6995217d3790ef1691c384">count_unrounded</a> () const</td></tr>
 <tr class="separator:aab248f12cf6995217d3790ef1691c384 inherit pub_methods_classwmtk_1_1_rational_positions"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aaee0b50313e1c972754e33c2836b215b inherit pub_methods_classwmtk_1_1_rational_positions" id="r_aaee0b50313e1c972754e33c2836b215b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aaee0b50313e1c972754e33c2836b215b">note_unrounded</a> ()</td></tr>
+<tr class="separator:aaee0b50313e1c972754e33c2836b215b inherit pub_methods_classwmtk_1_1_rational_positions"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0e87eed0306021b262f1dac528ee5999 inherit pub_methods_classwmtk_1_1_rational_positions" id="r_a0e87eed0306021b262f1dac528ee5999"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#a0e87eed0306021b262f1dac528ee5999">count_kept_exact</a> ()</td></tr>
+<tr class="separator:a0e87eed0306021b262f1dac528ee5999 inherit pub_methods_classwmtk_1_1_rational_positions"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-static-methods" name="pub-static-methods"></a>
 Static Public Member Functions</h2></td></tr>
@@ -1381,6 +1399,8 @@ Protected Member Functions</h2></td></tr>
 <tr class="separator:af50fb94f6f5108968cbca1d7e4fbc8b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8a9acf13f8f9e14d0f5599e28f078772" id="r_a8a9acf13f8f9e14d0f5599e28f078772"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8a9acf13f8f9e14d0f5599e28f078772">round_vertex</a> (const size_t vid) override</td></tr>
 <tr class="separator:a8a9acf13f8f9e14d0f5599e28f078772"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5855b1904e06d328ff93bbbe71dc8057" id="r_a5855b1904e06d328ff93bbbe71dc8057"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5855b1904e06d328ff93bbbe71dc8057">vertex_kept_exact</a> (const size_t vid) override</td></tr>
+<tr class="separator:a5855b1904e06d328ff93bbbe71dc8057"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a27d0de81ffecc478280dd347eb16b0aa" id="r_a27d0de81ffecc478280dd347eb16b0aa"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a27d0de81ffecc478280dd347eb16b0aa">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids) override</td></tr>
 <tr class="separator:a27d0de81ffecc478280dd347eb16b0aa"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac1381beef82989dd7f01d65d50b33520" id="r_ac1381beef82989dd7f01d65d50b33520"><td class="memItemLeft" align="right" valign="top">virtual std::tuple&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ac1381beef82989dd7f01d65d50b33520">optimization_quality_stats</a> ()</td></tr>
@@ -1429,8 +1449,8 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_afte
 <tr class="memitem:a427c093773eb892ab7c0f779bbba4650" id="r_a427c093773eb892ab7c0f779bbba4650"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a427c093773eb892ab7c0f779bbba4650">split_after_vertex</a> (size_t, bool)</td></tr>
 <tr class="memdesc:a427c093773eb892ab7c0f779bbba4650"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application metadata not represented by the shared vertex attributes.  <br /></td></tr>
 <tr class="separator:a427c093773eb892ab7c0f779bbba4650"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4aa100d65f89dc927d11e77c24e8c623" id="r_a4aa100d65f89dc927d11e77c24e8c623"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4aa100d65f89dc927d11e77c24e8c623">place_split_vertex</a> (size_t v_id, const Vector3r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
-<tr class="separator:a4aa100d65f89dc927d11e77c24e8c623"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a10fbdb4b1fe009a11b2734dbf3c31160" id="r_a10fbdb4b1fe009a11b2734dbf3c31160"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a10fbdb4b1fe009a11b2734dbf3c31160">place_split_vertex</a> (size_t v_id, const Vector3r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr, bool held=false)</td></tr>
+<tr class="separator:a10fbdb4b1fe009a11b2734dbf3c31160"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1ab291ae1c46fdf59d4bc9ec366cabe5" id="r_a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1ab291ae1c46fdf59d4bc9ec366cabe5">place_split_vertex_at</a> (size_t v_id, size_t from, size_t to, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;fraction, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
 <tr class="separator:a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a72b0290e20868e5cb05bff7bc84103d3" id="r_a72b0290e20868e5cb05bff7bc84103d3"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a72b0290e20868e5cb05bff7bc84103d3">allow_surface_swap</a> () const =0</td></tr>
@@ -2915,6 +2935,25 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
+<a id="a204c8c75586e7ac08b751c5e5bfd86bd" name="a204c8c75586e7ac08b751c5e5bfd86bd"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a204c8c75586e7ac08b751c5e5bfd86bd">&#9670;&#160;</a></span>held_at_vertex()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::held_at_vertex </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>vid</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>With zero_width_envelope: do the held objects at <code>vid</code> hold it where it is &ndash; each tracked face at it in its envelope, each tagged edge at it in its tubes, its anchor's ball? The test rounding asks before it moves a vertex, and smoothing after it does. </p>
+
+</div>
+</div>
 <a id="a4978151a697924b40cc51fcdffbd70e3" name="a4978151a697924b40cc51fcdffbd70e3"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a4978151a697924b40cc51fcdffbd70e3">&#9670;&#160;</a></span>holds_order2_edge()</h2>
 
@@ -3349,6 +3388,25 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
+<a id="a4dc44b20f569b84ff680b7bcbabae7a8" name="a4dc44b20f569b84ff680b7bcbabae7a8"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4dc44b20f569b84ff680b7bcbabae7a8">&#9670;&#160;</a></span>make_input_envelope()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt; wmtk::TetOptimizerMesh::make_input_envelope </td>
+          <td>(</td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>exact</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>A new envelope around the input (a surface envelope, a tube), of the width the parameters ask: zero-width with zero_width_envelope (its eps then ignored), else exact as <code>exact</code>. Every envelope the engine builds around the input comes from here, and an application's should too. </p>
+
+</div>
+</div>
 <a id="aeac9914f668df6b89e2ba371936a9ad7" name="aeac9914f668df6b89e2ba371936a9ad7"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aeac9914f668df6b89e2ba371936a9ad7">&#9670;&#160;</a></span>on_slot_storage_grown()</h2>
 
@@ -3667,8 +3725,8 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 
 </div>
 </div>
-<a id="a4aa100d65f89dc927d11e77c24e8c623" name="a4aa100d65f89dc927d11e77c24e8c623"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a4aa100d65f89dc927d11e77c24e8c623">&#9670;&#160;</a></span>place_split_vertex()</h2>
+<a id="a10fbdb4b1fe009a11b2734dbf3c31160" name="a10fbdb4b1fe009a11b2734dbf3c31160"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a10fbdb4b1fe009a11b2734dbf3c31160">&#9670;&#160;</a></span>place_split_vertex()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -3698,7 +3756,13 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
           <td class="paramkey"></td>
           <td></td>
           <td class="paramtype">const Vector3d *&#160;</td>
-          <td class="paramname"><em>posf</em> = <code>nullptr</code>&#160;</td>
+          <td class="paramname"><em>posf</em> = <code>nullptr</code>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>held</em> = <code>false</code>&#160;</td>
         </tr>
         <tr>
           <td></td>
@@ -3712,7 +3776,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Places split vertex v_id at the point <code>exact</code> of the cell it splits: at <code>posf</code> &ndash; by default the rounding of <code>exact</code> &ndash; if that inverts no child (is_inverted(): exact whenever a corner is un-rounded), else at <code>exact</code>, un-rounded, m_posf its rounding. A point of the split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that was not inverted already; if <code>exact</code> does, this throws. </p>
+<p>Places split vertex v_id at the point <code>exact</code> of the cell it splits: at <code>posf</code> &ndash; by default the rounding of <code>exact</code> &ndash; if that inverts no child (is_inverted(): exact whenever a corner is un-rounded), else at <code>exact</code>, un-rounded, m_posf its rounding. A point of the split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that was not inverted already; if <code>exact</code> does, this throws. <code>held</code>: the point lies on a simplex the input holds, and with zero_width_envelope its double is kept only if it IS <code>exact</code> &ndash; any other double may be off the input, and an un-rounded vertex the rounding sweep can round later, once its faces and edges are written and <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a204c8c75586e7ac08b751c5e5bfd86bd">held_at_vertex()</a> can tell. </p>
 
 </div>
 </div>
@@ -3773,7 +3837,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
   </tr>
 </table>
 </div><div class="memdoc">
-<p><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4aa100d65f89dc927d11e77c24e8c623">place_split_vertex()</a> at <code>fraction</code> of the way from vertex <code>from</code> to vertex <code>to</code> (the split edge's ends). <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> calls it when m_edge_split_at is set; a split that does not go through <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> (topological_offset's march) calls it itself. </p>
+<p><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a10fbdb4b1fe009a11b2734dbf3c31160">place_split_vertex()</a> at <code>fraction</code> of the way from vertex <code>from</code> to vertex <code>to</code> (the split edge's ends). <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> calls it when m_edge_split_at is set; a split that does not go through <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284" title="This function computes the attributes for the added simplices. User specified modifications and desid...">split_edge_after()</a> (topological_offset's march) calls it itself. Held, for <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a10fbdb4b1fe009a11b2734dbf3c31160">place_split_vertex()</a>, when both ends are on the surface or a tagged curve. </p>
 
 </div>
 </div>
@@ -5717,7 +5781,7 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 </div>
 </div>
 <a id="a0ccdb28131156599f8772e80eed094af" name="a0ccdb28131156599f8772e80eed094af"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a0ccdb28131156599f8772e80eed094af">&#9670;&#160;</a></span>tagged_edge_leaves_tube()</h2>
+<h2 class="memtitle"><span class="permalink"><a href="#a0ccdb28131156599f8772e80eed094af">&#9670;&#160;</a></span>tagged_edge_leaves_tube() <span class="overload">[1/2]</span></h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -5748,6 +5812,35 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
       </table>
 </div><div class="memdoc">
 <p>The first kind of <code>tags</code>, in bit order, whose tube the segment (a, b) leaves; 0 when it stays inside every one of them. Each kind is tested in the tubes of its input set, all of them, as a face is held to every envelope of its set; in the kind's union tube when it has no per-input tubes or the set is empty. A kind without a tube constrains nothing. </p>
+
+</div>
+</div>
+<a id="a550250ee3a1d251fa5b09a7bd46768af" name="a550250ee3a1d251fa5b09a7bd46768af"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a550250ee3a1d251fa5b09a7bd46768af">&#9670;&#160;</a></span>tagged_edge_leaves_tube() <span class="overload">[2/2]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">uint8_t wmtk::TetOptimizerMesh::tagged_edge_leaves_tube </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &amp;&#160;</td>
+          <td class="paramname"><em>tags</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::array&lt; size_t, 2 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The same for the mesh edge <code>vids</code> where it lies now, through <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1f24fc3b32f4d5e29788dca8311b2fde">vertices_outside()</a>: at the vertices' exact positions in a zero-width tube. </p>
 
 </div>
 </div>
@@ -6105,6 +6198,64 @@ vertex is within the radius of this anchor", whether or not it carries the id. <
 <p>Whether this vertex's double position is currently trusted. </p>
 
 <p>Implements <a class="el" href="classwmtk_1_1_rational_positions.html#a86b859ebc0af86e5df00bfec48785d9e">wmtk::RationalPositions</a>.</p>
+
+</div>
+</div>
+<a id="a5855b1904e06d328ff93bbbe71dc8057" name="a5855b1904e06d328ff93bbbe71dc8057"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5855b1904e06d328ff93bbbe71dc8057">&#9670;&#160;</a></span>vertex_kept_exact()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::vertex_kept_exact </td>
+          <td>(</td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>vid</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>With zero_width_envelope, a vertex not rounded whose rounding would leave the input (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a204c8c75586e7ac08b751c5e5bfd86bd">held_at_vertex()</a> at its double position): kept exact on purpose. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_rational_positions.html#a2319d034134191b3c31d7b8b5bac566d">wmtk::RationalPositions</a>.</p>
+
+</div>
+</div>
+<a id="a1f24fc3b32f4d5e29788dca8311b2fde" name="a1f24fc3b32f4d5e29788dca8311b2fde"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a1f24fc3b32f4d5e29788dca8311b2fde">&#9670;&#160;</a></span>vertices_outside()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TetOptimizerMesh::vertices_outside </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &amp;&#160;</td>
+          <td class="paramname"><em>env</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::array&lt; size_t, 3 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vids</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Whether the mesh triangle, segment or vertex <code>vids</code>, where it lies now, is outside <code>env</code>: at the vertices' exact positions when <code>env</code> is zero-width and one of them is not rounded &ndash; its double position is then not where it is, and width zero sees the difference &ndash; at their doubles otherwise, as every envelope test asked before zero width. </p>
 
 </div>
 </div>

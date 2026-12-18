@@ -118,6 +118,10 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a8a66355e7ed81acdace2d133b2af432a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aab248f12cf6995217d3790ef1691c384" id="r_aab248f12cf6995217d3790ef1691c384"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aab248f12cf6995217d3790ef1691c384">count_unrounded</a> () const</td></tr>
 <tr class="separator:aab248f12cf6995217d3790ef1691c384"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aaee0b50313e1c972754e33c2836b215b" id="r_aaee0b50313e1c972754e33c2836b215b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aaee0b50313e1c972754e33c2836b215b">note_unrounded</a> ()</td></tr>
+<tr class="separator:aaee0b50313e1c972754e33c2836b215b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0e87eed0306021b262f1dac528ee5999" id="r_a0e87eed0306021b262f1dac528ee5999"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#a0e87eed0306021b262f1dac528ee5999">count_kept_exact</a> ()</td></tr>
+<tr class="separator:a0e87eed0306021b262f1dac528ee5999"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pro-methods" name="pro-methods"></a>
 Protected Member Functions</h2></td></tr>
@@ -129,6 +133,8 @@ Protected Member Functions</h2></td></tr>
 <tr class="separator:a86b859ebc0af86e5df00bfec48785d9e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa4aed3708274a6c2c3335cde89cd2d06" id="r_aa4aed3708274a6c2c3335cde89cd2d06"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#aa4aed3708274a6c2c3335cde89cd2d06">round_vertex</a> (const size_t vid)=0</td></tr>
 <tr class="separator:aa4aed3708274a6c2c3335cde89cd2d06"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2319d034134191b3c31d7b8b5bac566d" id="r_a2319d034134191b3c31d7b8b5bac566d"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#a2319d034134191b3c31d7b8b5bac566d">vertex_kept_exact</a> (const size_t vid)</td></tr>
+<tr class="separator:a2319d034134191b3c31d7b8b5bac566d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afb6f9b13a6884baf9fe124d4d32ae9d2" id="r_afb6f9b13a6884baf9fe124d4d32ae9d2"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_rational_positions.html#afb6f9b13a6884baf9fe124d4d32ae9d2">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids)</td></tr>
 <tr class="separator:afb6f9b13a6884baf9fe124d4d32ae9d2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
@@ -172,6 +178,24 @@ Protected Attributes</h2></td></tr>
 
 </div>
 </div>
+<a id="a0e87eed0306021b262f1dac528ee5999" name="a0e87eed0306021b262f1dac528ee5999"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0e87eed0306021b262f1dac528ee5999">&#9670;&#160;</a></span>count_kept_exact()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::RationalPositions::count_kept_exact </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Of those, the ones kept exact on purpose (<a class="el" href="classwmtk_1_1_rational_positions.html#a2319d034134191b3c31d7b8b5bac566d">vertex_kept_exact()</a>): not a defect of the output, which an application reports as <a class="el" href="classwmtk_1_1_rational_positions.html#aab248f12cf6995217d3790ef1691c384">count_unrounded()</a> less these. </p>
+
+</div>
+</div>
 <a id="aab248f12cf6995217d3790ef1691c384" name="aab248f12cf6995217d3790ef1691c384"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aab248f12cf6995217d3790ef1691c384">&#9670;&#160;</a></span>count_unrounded()</h2>
 
@@ -187,6 +211,32 @@ Protected Attributes</h2></td></tr>
       </table>
 </div><div class="memdoc">
 <p>The live vertices whose exact position is not their double one: the rows of an output's V_rational (MeshData::V_exact). </p>
+
+</div>
+</div>
+<a id="aaee0b50313e1c972754e33c2836b215b" name="aaee0b50313e1c972754e33c2836b215b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aaee0b50313e1c972754e33c2836b215b">&#9670;&#160;</a></span>note_unrounded()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::RationalPositions::note_unrounded </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Code outside the mesh's own operations that leaves a vertex un-rounded says so here, so the next sweep does not skip it (m_all_rounded). </p>
 
 </div>
 </div>
@@ -318,6 +368,35 @@ Protected Attributes</h2></td></tr>
 <p>Whether this vertex's double position is currently trusted. </p>
 
 <p>Implemented in <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af50fb94f6f5108968cbca1d7e4fbc8b3">wmtk::TetOptimizerMesh</a>, and <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a168baab56ceb5bb0b49b62f3d11195dd">wmtk::TriOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a2319d034134191b3c31d7b8b5bac566d" name="a2319d034134191b3c31d7b8b5bac566d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2319d034134191b3c31d7b8b5bac566d">&#9670;&#160;</a></span>vertex_kept_exact()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">virtual bool wmtk::RationalPositions::vertex_kept_exact </td>
+          <td>(</td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>vid</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Whether a vertex <a class="el" href="classwmtk_1_1_rational_positions.html#aa4aed3708274a6c2c3335cde89cd2d06">round_vertex()</a> refused is kept exact on purpose, and so holds up neither the sweep's "all rounded" nor the loop's stop: with zero_width_envelope, one whose rounding would take it off the input it is held to. False by default. </p>
+
+<p>Reimplemented in <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5855b1904e06d328ff93bbbe71dc8057">wmtk::TetOptimizerMesh</a>, and <a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#a451f70410d314aec97eaa68c193de4a4">wmtk::TriOptimizerMesh</a>.</p>
 
 </div>
 </div>

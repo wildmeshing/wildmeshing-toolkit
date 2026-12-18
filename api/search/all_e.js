@@ -32,15 +32,16 @@ var searchData=
   ['newtoncounters_29',['NewtonCounters',['../structwmtk_1_1optimization_1_1_newton_counters.html',1,'wmtk::optimization']]],
   ['no_5ffeature_5fpoint_30',['no_feature_point',['../classwmtk_1_1_tet_optimizer_mesh.html#adceebf7332a84c2d5cecb6349dc07dcb',1,'wmtk::TetOptimizerMesh::NO_FEATURE_POINT'],['../classwmtk_1_1_tri_optimizer_mesh.html#a9d5a2b808754646956a55fc0ef2a365a',1,'wmtk::TriOptimizerMesh::NO_FEATURE_POINT']]],
   ['no_5fowner_31',['no_owner',['../classwmtk_1_1threading_1_1_vertex_mutex.html#a19cc31e14132dc14208338e27d7223dd',1,'wmtk::threading::VertexMutex']]],
-  ['node_32',['node',['../structwmtk_1_1components_1_1shortest__edge__collapse_1_1_box_tree_1_1_node.html',1,'wmtk::components::shortest_edge_collapse::BoxTree::Node'],['../structwmtk_1_1utils_1_1_winding_number_hierarchy_1_1_node.html',1,'wmtk::utils::WindingNumberHierarchy::Node'],['../structwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral_1_1_node.html',1,'wmtk::components::topological_offset::ExactBandIntegral::Node']]],
+  ['node_32',['node',['../structwmtk_1_1utils_1_1_winding_number_hierarchy_1_1_node.html',1,'wmtk::utils::WindingNumberHierarchy::Node'],['../structwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral_1_1_node.html',1,'wmtk::components::topological_offset::ExactBandIntegral::Node'],['../structwmtk_1_1components_1_1shortest__edge__collapse_1_1_box_tree_1_1_node.html',1,'wmtk::components::shortest_edge_collapse::BoxTree::Node']]],
   ['node_5fwinding_5fnumber_33',['node_winding_number',['../classwmtk_1_1utils_1_1_winding_number_hierarchy.html#a73c9645d7417274a1ec5eaebe7f7c522',1,'wmtk::utils::WindingNumberHierarchy']]],
   ['normal_34',['normal',['../structwmtk_1_1components_1_1isotropic__remeshing_1_1_replaced_surface.html#a52ed23c46fb11bba1adba17da33ea786',1,'wmtk::components::isotropic_remeshing::ReplacedSurface']]],
   ['normalized_35',['normalized',['../namespacewmtk_1_1components_1_1tracking_1_1exact.html#a529c9ec9694c5d1965580128a6678827',1,'wmtk::components::tracking::exact']]],
   ['normals_36',['normals',['../structwmtk_1_1components_1_1isotropic__remeshing_1_1_replaced_surface.html#a5f28cf3d17b6a4ee64520fb192a6c34c',1,'wmtk::components::isotropic_remeshing::ReplacedSurface::normals'],['../classwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch.html#a2f3e335b626da4f99f97ca68e8ec372c',1,'wmtk::components::tracking::volume::StarPatch::normals']]],
   ['not_5fa_5fdisk_37',['not_a_disk',['../structwmtk_1_1components_1_1tracking_1_1_map_warnings.html#a072b0e5b1312f59699322360e07f9a16',1,'wmtk::components::tracking::MapWarnings']]],
   ['not_5ffacing_38',['not_facing',['../classwmtk_1_1components_1_1isotropic__remeshing_1_1_isotropic_remeshing.html#ad7584e5026fb6ac95d326e53aba6c657',1,'wmtk::components::isotropic_remeshing::IsotropicRemeshing']]],
-  ['notexpr_39',['NotExpr',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_not_expr.html',1,'wmtk::components::simwild::expression_parser']]],
-  ['num_5fsmoothing_5fpasses_40',['num_smoothing_passes',['../structwmtk_1_1_optimizer_parameters.html#af94f54e1f48f13d77c5ff0afba9f05a2',1,'wmtk::OptimizerParameters']]],
-  ['num_5fthreads_41',['num_threads',['../structwmtk_1_1utils_1_1_embed_triangles_options.html#a0c7b87023ce71690fb274bca2a3b8154',1,'wmtk::utils::EmbedTrianglesOptions']]],
-  ['numtraits_3c_20wmtk_3a_3add_20_3e_42',['NumTraits&lt; wmtk::dd &gt;',['../struct_eigen_1_1_num_traits_3_01wmtk_1_1dd_01_4.html',1,'Eigen']]]
+  ['note_5funrounded_39',['note_unrounded',['../classwmtk_1_1_rational_positions.html#aaee0b50313e1c972754e33c2836b215b',1,'wmtk::RationalPositions']]],
+  ['notexpr_40',['NotExpr',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_not_expr.html',1,'wmtk::components::simwild::expression_parser']]],
+  ['num_5fsmoothing_5fpasses_41',['num_smoothing_passes',['../structwmtk_1_1_optimizer_parameters.html#af94f54e1f48f13d77c5ff0afba9f05a2',1,'wmtk::OptimizerParameters']]],
+  ['num_5fthreads_42',['num_threads',['../structwmtk_1_1utils_1_1_embed_triangles_options.html#a0c7b87023ce71690fb274bca2a3b8154',1,'wmtk::utils::EmbedTrianglesOptions']]],
+  ['numtraits_3c_20wmtk_3a_3add_20_3e_43',['NumTraits&lt; wmtk::dd &gt;',['../struct_eigen_1_1_num_traits_3_01wmtk_1_1dd_01_4.html',1,'Eigen']]]
 ];

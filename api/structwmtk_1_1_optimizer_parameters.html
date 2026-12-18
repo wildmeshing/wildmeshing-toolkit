@@ -139,6 +139,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>preserve_topology</b>
 <tr class="separator:acd8ce98aaa41806ea279699fdb937187"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abe56a64eb3016c5b6eab6d3d9f5c2f99" id="r_abe56a64eb3016c5b6eab6d3d9f5c2f99"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#abe56a64eb3016c5b6eab6d3d9f5c2f99">per_input_envelopes</a> = true</td></tr>
 <tr class="separator:abe56a64eb3016c5b6eab6d3d9f5c2f99"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4fc7a7d58b3b05b75dd2ea6d3b3e1179" id="r_a4fc7a7d58b3b05b75dd2ea6d3b3e1179"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#a4fc7a7d58b3b05b75dd2ea6d3b3e1179">zero_width_envelope</a> = false</td></tr>
+<tr class="separator:a4fc7a7d58b3b05b75dd2ea6d3b3e1179"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a99fbd3031d9726ffa1af82b6977acfae" id="r_a99fbd3031d9726ffa1af82b6977acfae"><td class="memItemLeft" align="right" valign="top">int&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_optimizer_parameters.html#a99fbd3031d9726ffa1af82b6977acfae">split_high_valence_threshold</a> = 0</td></tr>
 <tr class="separator:a99fbd3031d9726ffa1af82b6977acfae"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9a268234aa3af6a0da6942a4b8ce0e86" id="r_a9a268234aa3af6a0da6942a4b8ce0e86"><td class="memItemLeft" align="right" valign="top"><a id="a9a268234aa3af6a0da6942a4b8ce0e86" name="a9a268234aa3af6a0da6942a4b8ce0e86"></a>
@@ -623,6 +625,21 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
       </table>
 </div><div class="memdoc">
 <p>Relative weight of the AMIPS (quality) term against the envelope (stay-on-surface) term during smoothing. w_envelope is derived as 1 - w_amips in each mesh's constructor, so the small default means the envelope dominates and AMIPS acts as a light quality preference. </p>
+
+</div>
+</div>
+<a id="a4fc7a7d58b3b05b75dd2ea6d3b3e1179" name="a4fc7a7d58b3b05b75dd2ea6d3b3e1179"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4fc7a7d58b3b05b75dd2ea6d3b3e1179">&#9670;&#160;</a></span>zero_width_envelope</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::OptimizerParameters::zero_width_envelope = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>zero_width_envelope (default false): hold the input's tracked surfaces, curves and points exactly, at width zero, instead of within eps (<a class="el" href="classwmtk_1_1_envelope.html#a419106ebd3dda9d819c0b94b6a2ace5b" title="Width zero: a query is inside when it lies ON the input, not within eps of it.">Envelope::zero_width</a>). A surface vertex moves or collapses only within the input surface, a curve vertex only along the input curve, an anchored point not at all, each decided by exact predicates. Where no double lies on the input &ndash; a vertex a split or smoothing puts on a slanted plane &ndash; the vertex keeps its exact position: rounding it is refused while it would leave the input, and such a vertex does not hold up the loop's "every vertex rounded" stop (vertex_kept_exact()). Needs smoothing_mode "projected": the penalty is in units of eps. Only the envelopes around the input: one an application builds around anything else (topological_offset's front) keeps its width. </p>
 
 </div>
 </div>

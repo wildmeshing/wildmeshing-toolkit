@@ -2544,6 +2544,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zero_width_envelope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        zero_width_envelope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#order2_envelope_ratio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4333,6 +4344,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#zero_width_envelope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        zero_width_envelope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#order2_envelope_ratio" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5015,6 +5037,9 @@
 <h3 id="per_input_envelopes"><code>per_input_envelopes</code><a class="headerlink" href="#per_input_envelopes" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>true</code></p>
 <p>Hold each held face to the envelopes of its own labels (each face tag and region), as tetwild and simwild do. false: one shared envelope for all labels, so a face of one label may drift onto another's surface.</p>
+<h3 id="zero_width_envelope"><code>zero_width_envelope</code><a class="headerlink" href="#zero_width_envelope" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>false</code></p>
+<p>Hold the held surfaces, their rims and the curves where labels meet exactly, at width zero, instead of within envelope_size: a held vertex moves only within its surface or along its curve, an anchor not at all, each decided by exact predicates. A vertex whose double position is off the input keeps its exact position (reported, not an error). envelope_size and the ratios then size nothing held. Needs smoothing_mode projected. The front keeps its width (front_conv).</p>
 <h3 id="order2_envelope_ratio"><code>order2_envelope_ratio</code><a class="headerlink" href="#order2_envelope_ratio" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>1.0</code></p>
 <p>Radius of the envelopes that hold the held surfaces' rims and the edges where labelled regions meet, and of the anchors where those curves end or three meet, as a fraction of envelope_size. 2D: the anchors only.</p>

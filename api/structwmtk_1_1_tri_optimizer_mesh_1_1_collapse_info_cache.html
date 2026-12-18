@@ -94,6 +94,8 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>max_energy</b> = 0.
 <tr class="memitem:af8734e0dc547c75a06f65251c6200f5b" id="r_af8734e0dc547c75a06f65251c6200f5b"><td class="memItemLeft" align="right" valign="top"><a id="af8734e0dc547c75a06f65251c6200f5b" name="af8734e0dc547c75a06f65251c6200f5b"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>edge_length</b> = 0.</td></tr>
 <tr class="separator:af8734e0dc547c75a06f65251c6200f5b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0cb44b37d30c5933862e4a2d3a096a7d" id="r_a0cb44b37d30c5933862e4a2d3a096a7d"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tri_optimizer_mesh_1_1_collapse_info_cache.html#a0cb44b37d30c5933862e4a2d3a096a7d">moves</a> = false</td></tr>
+<tr class="separator:a0cb44b37d30c5933862e4a2d3a096a7d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad40ae8c54553bd65eb0d8b9f8829da93" id="r_ad40ae8c54553bd65eb0d8b9f8829da93"><td class="memItemLeft" align="right" valign="top"><a id="ad40ae8c54553bd65eb0d8b9f8829da93" name="ad40ae8c54553bd65eb0d8b9f8829da93"></a>
 std::vector&lt; std::pair&lt; <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">EdgeAttributes</a>, std::array&lt; size_t, 2 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>changed_edges</b></td></tr>
 <tr class="separator:ad40ae8c54553bd65eb0d8b9f8829da93"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -111,6 +113,21 @@ std::vector&lt; double &gt;&#160;</td><td class="memItemRight" valign="bottom"><
 <tr class="separator:adf866a2a50dc69423cbe15f6af2648c0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <h2 class="groupheader">Member Data Documentation</h2>
+<a id="a0cb44b37d30c5933862e4a2d3a096a7d" name="a0cb44b37d30c5933862e4a2d3a096a7d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0cb44b37d30c5933862e4a2d3a096a7d">&#9670;&#160;</a></span>moves</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::TriOptimizerMesh::CollapseInfoCache::moves = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The collapse moves v1 onto a different point, so containment is asked. edge_length &gt; 0 says so, except at width zero: two exact positions an ulp apart can share a double, and width zero sees the move (<a class="el" href="classwmtk_1_1_tri_optimizer_mesh.html#aeb199d4e0cf5bd0bedc5cb4e78d8ef55" title="User specified preparations and desideratas for an edge collapse including the link check as collapse...">collapse_edge_before()</a>). </p>
+
+</div>
+</div>
 <a id="adf866a2a50dc69423cbe15f6af2648c0" name="adf866a2a50dc69423cbe15f6af2648c0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#adf866a2a50dc69423cbe15f6af2648c0">&#9670;&#160;</a></span>region_max_rel_before</h2>
 

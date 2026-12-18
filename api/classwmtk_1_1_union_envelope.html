@@ -105,6 +105,14 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a1ecc8cae79317bf01d5859f0e8023695"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8e0ac4a6e7bcb982e3acf8b740f71822" id="r_a8e0ac4a6e7bcb982e3acf8b740f71822"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_union_envelope.html#a8e0ac4a6e7bcb982e3acf8b740f71822">is_outside</a> (const Eigen::Vector2d &amp;pts) const override</td></tr>
 <tr class="separator:a8e0ac4a6e7bcb982e3acf8b740f71822"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7b62eeb8edca853ee410688971bf6033" id="r_a7b62eeb8edca853ee410688971bf6033"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_union_envelope.html#a7b62eeb8edca853ee410688971bf6033">is_outside_exact</a> (const std::array&lt; Vector3r, 3 &gt; &amp;tri) const override</td></tr>
+<tr class="separator:a7b62eeb8edca853ee410688971bf6033"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a498c68e8c4dc8fa146e16cc4898529bc" id="r_a498c68e8c4dc8fa146e16cc4898529bc"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_union_envelope.html#a498c68e8c4dc8fa146e16cc4898529bc">is_outside_exact</a> (const Vector3r &amp;p) const override</td></tr>
+<tr class="separator:a498c68e8c4dc8fa146e16cc4898529bc"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5100f38eac606207decda05de8a855cd" id="r_a5100f38eac606207decda05de8a855cd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_union_envelope.html#a5100f38eac606207decda05de8a855cd">is_outside_exact</a> (const std::array&lt; Vector2r, 2 &gt; &amp;edge) const override</td></tr>
+<tr class="separator:a5100f38eac606207decda05de8a855cd"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adcfed84bf55ec65ca9db5ab7202669ed" id="r_adcfed84bf55ec65ca9db5ab7202669ed"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_union_envelope.html#adcfed84bf55ec65ca9db5ab7202669ed">is_outside_exact</a> (const Vector2r &amp;p) const override</td></tr>
+<tr class="separator:adcfed84bf55ec65ca9db5ab7202669ed"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="inherit_header pub_methods_classwmtk_1_1_envelope"><td colspan="2" onclick="javascript:toggleInherit('pub_methods_classwmtk_1_1_envelope')"><img src="closed.png" alt="-"/>&#160;Public Member Functions inherited from <a class="el" href="classwmtk_1_1_envelope.html">wmtk::Envelope</a></td></tr>
 <tr class="memitem:a40062e0f2e06b84c87ea693759181166 inherit pub_methods_classwmtk_1_1_envelope" id="r_a40062e0f2e06b84c87ea693759181166"><td class="memItemLeft" align="right" valign="top">&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_envelope.html#a40062e0f2e06b84c87ea693759181166">Envelope</a> (bool exact=true)</td></tr>
 <tr class="separator:a40062e0f2e06b84c87ea693759181166 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -132,6 +140,16 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>init</b> (const std::
 <tr class="memitem:ad0c17f53afe10c74237d2a8efd3084a4 inherit pub_methods_classwmtk_1_1_envelope" id="r_ad0c17f53afe10c74237d2a8efd3084a4"><td class="memItemLeft" align="right" valign="top">
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_outside</b> (const std::array&lt; Eigen::Vector3d, 2 &gt; &amp;edge) const</td></tr>
 <tr class="separator:ad0c17f53afe10c74237d2a8efd3084a4 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a037bbbafc18e71f1eba600c702c017e7 inherit pub_methods_classwmtk_1_1_envelope" id="r_a037bbbafc18e71f1eba600c702c017e7"><td class="memItemLeft" align="right" valign="top">
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_outside_exact</b> (const std::array&lt; Vector3r, 2 &gt; &amp;edge) const</td></tr>
+<tr class="separator:a037bbbafc18e71f1eba600c702c017e7 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a884537349b13080e7e07a685a5bc4cc7 inherit pub_methods_classwmtk_1_1_envelope" id="r_a884537349b13080e7e07a685a5bc4cc7"><td class="memItemLeft" align="right" valign="top">
+Vector3r&#160;</td><td class="memItemRight" valign="bottom"><b>exact_foot</b> (const Eigen::Vector3d &amp;p) const</td></tr>
+<tr class="memdesc:a884537349b13080e7e07a685a5bc4cc7 inherit pub_methods_classwmtk_1_1_envelope"><td class="mdescLeft">&#160;</td><td class="mdescRight">The point of the input nearest p, exactly: p projected orthogonally, in rationals, onto the plane, line or point of the feature <a class="el" href="classwmtk_1_1_envelope.html#a7028f4f4cd30cd51faa84a6f913332b6">nearest_point_feature()</a> finds nearest &ndash; a triangle's interior, an edge, a vertex. For smoothing at width zero, whose candidate has to lie exactly on the input. Which feature is nearest is decided in doubles; the exact containment test then decides whether the foot is on the input. <br /></td></tr>
+<tr class="separator:a884537349b13080e7e07a685a5bc4cc7 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a82a96518e9e0ff2df4ac75db91561c90 inherit pub_methods_classwmtk_1_1_envelope" id="r_a82a96518e9e0ff2df4ac75db91561c90"><td class="memItemLeft" align="right" valign="top">
+Vector2r&#160;</td><td class="memItemRight" valign="bottom"><b>exact_foot</b> (const Eigen::Vector2d &amp;p) const</td></tr>
+<tr class="separator:a82a96518e9e0ff2df4ac75db91561c90 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a69cfa7f2e9fd2f57a73621e3e8ee3d59 inherit pub_methods_classwmtk_1_1_envelope" id="r_a69cfa7f2e9fd2f57a73621e3e8ee3d59"><td class="memItemLeft" align="right" valign="top">
 double&#160;</td><td class="memItemRight" valign="bottom"><b>nearest_point</b> (const Eigen::Vector3d &amp;pts, Eigen::Vector3d &amp;result) const</td></tr>
 <tr class="separator:a69cfa7f2e9fd2f57a73621e3e8ee3d59 inherit pub_methods_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -206,6 +224,9 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>sampling_dist</b> =
 <tr class="memitem:a497a3d3fc142af8ffc34d858e9937216 inherit pub_attribs_classwmtk_1_1_envelope" id="r_a497a3d3fc142af8ffc34d858e9937216"><td class="memItemLeft" align="right" valign="top">
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>use_exact</b> = true</td></tr>
 <tr class="separator:a497a3d3fc142af8ffc34d858e9937216 inherit pub_attribs_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a419106ebd3dda9d819c0b94b6a2ace5b inherit pub_attribs_classwmtk_1_1_envelope" id="r_a419106ebd3dda9d819c0b94b6a2ace5b"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_envelope.html#a419106ebd3dda9d819c0b94b6a2ace5b">zero_width</a> = false</td></tr>
+<tr class="memdesc:a419106ebd3dda9d819c0b94b6a2ace5b inherit pub_attribs_classwmtk_1_1_envelope"><td class="mdescLeft">&#160;</td><td class="mdescRight">Width zero: a query is inside when it lies ON the input, not within eps of it.  <br /></td></tr>
+<tr class="separator:a419106ebd3dda9d819c0b94b6a2ace5b inherit pub_attribs_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa44c3ad1ae6d6b18179c765beb558cdb inherit pub_attribs_classwmtk_1_1_envelope" id="r_aa44c3ad1ae6d6b18179c765beb558cdb"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_envelope.html#aa44c3ad1ae6d6b18179c765beb558cdb">disabled</a> = false</td></tr>
 <tr class="separator:aa44c3ad1ae6d6b18179c765beb558cdb inherit pub_attribs_classwmtk_1_1_envelope"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
@@ -322,6 +343,119 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>use_exact</b> = true<
 <p>Four containment queries are VIRTUAL &ndash; the 3D triangle, the 3D point, the 2D segment and the 2D point &ndash; so a containment-only composite over several envelopes can answer them. They are exactly what the 3D and the 2D containment paths ask. The 3D segment query is not virtual. See the composites in <a class="el" href="_composite_envelopes_8hpp_source.html">wmtk/envelope/CompositeEnvelopes.hpp</a>, and the invariant stated there: a composite must never reach the NON-virtual queries, whose BVH it does not have. </p>
 
 <p>Reimplemented from <a class="el" href="classwmtk_1_1_envelope.html#ac104bbd60fa4355f303e543ba624e22b">wmtk::Envelope</a>.</p>
+
+</div>
+</div>
+<a id="a5100f38eac606207decda05de8a855cd" name="a5100f38eac606207decda05de8a855cd"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5100f38eac606207decda05de8a855cd">&#9670;&#160;</a></span>is_outside_exact() <span class="overload">[1/4]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::UnionEnvelope::is_outside_exact </td>
+          <td>(</td>
+          <td class="paramtype">const std::array&lt; Vector2r, 2 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>edge</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_envelope.html">wmtk::Envelope</a>.</p>
+
+</div>
+</div>
+<a id="a7b62eeb8edca853ee410688971bf6033" name="a7b62eeb8edca853ee410688971bf6033"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7b62eeb8edca853ee410688971bf6033">&#9670;&#160;</a></span>is_outside_exact() <span class="overload">[2/4]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::UnionEnvelope::is_outside_exact </td>
+          <td>(</td>
+          <td class="paramtype">const std::array&lt; Vector3r, 3 &gt; &amp;&#160;</td>
+          <td class="paramname"><em>tri</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The same queries at exact positions, for a mesh vertex kept in rationals because no double lies where it is. A zero-width envelope answers them exactly. Any other rounds them and asks the double query, which is what its callers asked, with the vertex's double position, before these existed. Virtual where their double twins are, for the composites. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_envelope.html#aa34314abf29771c253bde491af8076c5">wmtk::Envelope</a>.</p>
+
+</div>
+</div>
+<a id="adcfed84bf55ec65ca9db5ab7202669ed" name="adcfed84bf55ec65ca9db5ab7202669ed"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adcfed84bf55ec65ca9db5ab7202669ed">&#9670;&#160;</a></span>is_outside_exact() <span class="overload">[3/4]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::UnionEnvelope::is_outside_exact </td>
+          <td>(</td>
+          <td class="paramtype">const Vector2r &amp;&#160;</td>
+          <td class="paramname"><em>p</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_envelope.html">wmtk::Envelope</a>.</p>
+
+</div>
+</div>
+<a id="a498c68e8c4dc8fa146e16cc4898529bc" name="a498c68e8c4dc8fa146e16cc4898529bc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a498c68e8c4dc8fa146e16cc4898529bc">&#9670;&#160;</a></span>is_outside_exact() <span class="overload">[4/4]</span></h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::UnionEnvelope::is_outside_exact </td>
+          <td>(</td>
+          <td class="paramtype">const Vector3r &amp;&#160;</td>
+          <td class="paramname"><em>p</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_envelope.html">wmtk::Envelope</a>.</p>
 
 </div>
 </div>
