@@ -88,9 +88,15 @@ CPMAddPackage(
     # query had already reached included -- hundreds of them on a curve drawn hundreds of times
     # over, which made it twice as slow there as the scan. A box now leaves the index once
     # reached. Every answer unchanged.
+    #
+    # And PR #17, which merges a 2D envelope's axis-aligned segments that lie on one line, with
+    # one eps, and whose rectangles overlap or touch, into the one rectangle around them -- the
+    # same region bit for bit, since every corner of an exactly axis-aligned rectangle is one
+    # rounding of a coordinate plus or minus the tolerance. A curve drawn hundreds of times over
+    # left hundreds of rectangles on every point of it. Every answer unchanged.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG b25e4b2e0d3eae94164aabbf049963b38962a5b9
+    GIT_TAG ca26510f9a7450867aeb7f8d2e1ba3337661b8fd
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )
