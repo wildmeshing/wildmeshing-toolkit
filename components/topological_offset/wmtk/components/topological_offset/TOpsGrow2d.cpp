@@ -190,7 +190,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     if (!(l_term > 0.))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
-    size_t q_C = 0; // the quality step's splits refused by (C), summed (r3_c_refused's target)
     // The stall refinement's state (the exit check, below). As 3D's.
     double sr_prev = 0.;
     int sr_cooldown = 0;
@@ -1266,9 +1265,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // >= l_k after the restoring pass.
         size_t no_take = 0;
         size_t third = 0; // step 6 S3's third-edge splits
-        // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
-        size_t releases = 0, release_splits = 0, release_whole = 0;
-        size_t splits() const { return split_e + cuts + third + release_splits; }
+        size_t splits() const { return split_e + cuts + third; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1282,9 +1279,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             outside_D += o.outside_D;
             no_take += o.no_take;
             third += o.third;
-            releases += o.releases;
-            release_splits += o.release_splits;
-            release_whole += o.release_whole;
         }
     };
     TakeStats run_st;
@@ -1293,7 +1287,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // a forbidden edge at s, and the edges off s it bisected.
     size_t gap_tris = 0, gap_at_s = 0, gap_opp_cuts = 0;
     // Step 6, the root rule (STEP6_PLAN.md), as 3D's (TOpsGrow3d.cpp says each rule): the metric
-    // cut's rule (S2) and the third-edge splits (S3) in the take, the release (S4) in R1; per
+    // cut's rule (S2) and the third-edge splits (S3) in the take; R1 skips a past front vertex
+    // (the release, S4, removed 12-18 as in 3D); per
     // round, the third-edge splits as 3D's.
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
@@ -2801,177 +2796,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         swap_hook_rs = nullptr;
         r3_fixup = nullptr;
     };
-    // The quality step (Uday 12-14; TERMINATION_QUALITY_PROPOSAL_12-14.md, section 5, option
-    // (a)), as 3D's (step 10; TOpsGrow3d.cpp, r3q_ops(), which says why the collapse and the swap
-    // first and what measured it there), once per round after R3b: each triangle with AMIPS above
-    // stop_energy, worst first, if it still exists, is removed by R3b's collapse of one of its
-    // edges (shortest first, both directions: the engine's single collapse under R3b's rules and
-    // hooks), else by R3c's swap of one of its edges (longest first, an edge with two triangles:
-    // the engine's single swap under R3c's rules and hook), else gets its longest edge split at
-    // the midpoint through R3a's split path (EdgeSplitMode::Midpoint, the split hooks, the (C)
-    // after-check). No quality bound follows: a refused split says nothing about the triangle's
-    // shape or size. 3D also swaps faces (2-3); a 2D swap has edges only. The stored quality,
-    // which the engine's AMIPS rules read, refreshed first (the operations keep it after that).
-    // MEASURED (the 65 cases, step 10, on step 10's other rules; before it the step split only):
-    // rounds the same (75), 4 outputs changed, worst AMIPS lower in 1 (dd_c 74.4 -> 62.3).
-    // Why the step stays (Uday 12-17), measured again at step 10 (side by side, without it):
-    // see TOpsGrow3d.cpp, r3q_ops().
-    const auto r3q_ops = [&]() {
-        for (const Tuple& f : get_faces()) {
-            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
-        }
-        std::vector<std::pair<double, std::array<size_t, 3>>> bad;
-        for (const size_t fid : all_fids()) {
-            const auto vs = oriented_tri_vids(fid);
-            const double q = amips_q(vs);
-            if (q > m_params.stop_energy) bad.push_back({q, vs});
-        }
-        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
-            return x.first != y.first ? x.first > y.first : x.second < y.second;
-        });
-        RemeshStats qrs;
-        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_split_C = 0, n_split_other = 0;
-        size_t c_engine = 0, s_engine = 0;
-        const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
-        const auto alive_tri = [&](const std::array<size_t, 3>& t3) {
-            if (!valid_v(t3[0]) || !valid_v(t3[1]) || !valid_v(t3[2])) return false;
-            if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value()) return false;
-            for (const size_t f : get_incident_fids_for_edge(t3[0], t3[1])) {
-                const auto vs = oriented_tri_vids(f);
-                if (std::find(vs.begin(), vs.end(), t3[2]) != vs.end()) return true;
-            }
-            return false;
-        };
-        const auto try_collapse = [&](const size_t a, const size_t b) {
-            Tuple e = edge_tuple(a, b);
-            if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine removes the tuple's
-            reserve_free_slots(cell_slot_bound(e), 1);
-            r3_c_refused = &qrs.c_C;
-            const size_t c_C0 = qrs.c_C;
-            const bool t_ops_was = m_t_ops;
-            const OpRules rules_was = m_op_rules;
-            const bool limit_was = m_params.limit_collapse_length;
-            m_t_ops = false;
-            m_op_rules = OpRules::TriWild;
-            m_params.limit_collapse_length = true;
-            hook_rs = &qrs;
-            hook_refused = false;
-            std::vector<Tuple> made;
-            const bool done = collapse_edge(e, made);
-            hook_rs = nullptr;
-            r3_fixup = nullptr;
-            c_pending = false;
-            r3_removed.clear();
-            m_t_ops = t_ops_was;
-            m_op_rules = rules_was;
-            m_params.limit_collapse_length = limit_was;
-            if (!done && qrs.c_C == c_C0 && !hook_refused) ++c_engine;
-            return done;
-        };
-        const auto try_swap = [&](const size_t a, const size_t b) {
-            const Tuple e = edge_tuple(a, b);
-            for (const size_t f : get_incident_fids_for_edge(a, b))
-                m_face_attribute[f].m_quality = get_quality(f);
-            reserve_free_slots(cell_slot_bound(e), 1);
-            r3_c_refused = &qrs.s_C;
-            const size_t s_C0 = qrs.s_C;
-            const OpRules saved_rules = m_op_rules;
-            m_op_rules = OpRules::TriWild;
-            swap_hook_rs = &qrs;
-            swap_hook_refused = false;
-            std::vector<Tuple> made;
-            const bool done = swap_edge(e, made);
-            swap_hook_rs = nullptr;
-            r3_fixup = nullptr;
-            m_op_rules = saved_rules;
-            if (!done && qrs.s_C == s_C0 && !swap_hook_refused) ++s_engine;
-            return done;
-        };
-        for (const auto& [q, t3] : bad) {
-            if (!alive_tri(t3)) continue;
-            std::vector<std::pair<double, std::array<size_t, 2>>> es;
-            for (int j = 0; j < 3; ++j) {
-                const size_t x = t3[size_t(j)], y = t3[size_t((j + 1) % 3)];
-                es.push_back({(P(x) - P(y)).squaredNorm(), {{x, y}}});
-            }
-            std::sort(es.begin(), es.end());
-            bool done = false;
-            for (const auto& [l2, e] : es) {
-                for (int dir = 0; dir < 2 && !done; ++dir) {
-                    const size_t a = e[size_t(dir)], b = e[size_t(1 - dir)];
-                    if (!valid_v(a) || !valid_v(b) || !try_tuple_from_edge({{a, b}}).has_value())
-                        break;
-                    done = try_collapse(a, b);
-                }
-                if (done) break;
-            }
-            if (done) {
-                ++n_col;
-                continue;
-            }
-            for (auto it = es.rbegin(); it != es.rend() && !done; ++it) {
-                const size_t a = it->second[0], b = it->second[1];
-                if (!valid_v(a) || !valid_v(b) || !try_tuple_from_edge({{a, b}}).has_value())
-                    continue;
-                if (get_incident_fids_for_edge(a, b).size() != 2) continue;
-                done = try_swap(a, b);
-            }
-            if (done) {
-                ++n_swap;
-                continue;
-            }
-            if (!alive_tri(t3)) continue;
-            const auto [a, b] = es.back().second;
-            m_edge_split_mode = EdgeSplitMode::Midpoint;
-            r3_c_refused = &q_C;
-            const size_t c0 = q_C;
-            const Tuple e = edge_tuple(a, b);
-            reserve_free_slots(cell_slot_bound(e), 1);
-            std::vector<Tuple> made;
-            if (split_edge(e, made)) {
-                ++n_split;
-            } else {
-                ++(q_C > c0 ? n_split_C : n_split_other);
-                ++n_none;
-            }
-        }
-        size_t after = 0;
-        for (const size_t fid : all_fids())
-            after += amips_q(oriented_tri_vids(fid)) > m_params.stop_energy;
-        logger().info(
-            "\t[grow] round {} quality step: triangles with AMIPS > {} before {}, removed by a "
-            "collapse {}, by a swap {}, split {} (refused: (C) {}, other {}), neither {}; "
-            "after {}; refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} "
-            "O-link {} join {} rule-V {} flat {} engine {} (C) {}; swaps: O {} feature {} label "
-            "{} flat {} (C) {} engine {}",
-            round,
-            m_params.stop_energy,
-            bad.size(),
-            n_col,
-            n_swap,
-            n_split,
-            n_split_C,
-            n_split_other,
-            n_none,
-            after,
-            qrs.c_o_alone,
-            qrs.c_off_o,
-            qrs.c_o_branch,
-            qrs.c_o_bend,
-            qrs.c_band,
-            qrs.c_o_link,
-            qrs.c_join,
-            qrs.c_rule_v,
-            qrs.c_flat,
-            c_engine,
-            qrs.c_C,
-            qrs.s_o,
-            qrs.s_feature,
-            qrs.s_label,
-            qrs.s_flat,
-            qrs.s_C,
-            s_engine);
-    };
     // R3d, one smoothing pass, the old loop's (TOpsLoop2d.cpp, t_ops_loop(), smoothing; Uday
     // 12-13): the engine's pass (smooth_all_vertices(1)) under TriWild's rules, AMIPS, the stored
     // quality refreshed first (its veto reads it), the frames off, m_t_ops on as in the old loop
@@ -3758,9 +3582,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3b_collapse(rs);
         const size_t lg_b = n_long();
         const double ar_b = area_O();
-        r3q_ops();
-        const size_t lg_q = n_long();
-        const double ar_q = area_O();
         r3c_swap(rs);
         const size_t lg_c = n_long();
         const double ar_c = area_O();
@@ -3768,23 +3589,21 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3d_smooth(rs);
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
-            "the quality step {}, R3c {}, R3d {}",
+            "R3c {}, R3d {}",
             round,
             lg0,
             lg_a,
             lg_b,
-            lg_q,
             lg_c,
             n_long());
         wmtk::logger().info(
             "\t[grow] round {} (R3 area of O and I): before R3 {:.9f}, after R3a {:.9f}, R3b "
             "{:.9f}, "
-            "the quality step {:.9f}, R3c {:.9f}, R3d {:.9f}",
+            "R3c {:.9f}, R3d {:.9f}",
             round,
             ar0,
             ar_a,
             ar_b,
-            ar_q,
             ar_c,
             area_O());
         r3_end(rs);
@@ -3986,51 +3805,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
-            // Step 6 S4: the release at a front vertex s past the level set, as 3D's
-            // (TOpsGrow3d.cpp says the rule and the PROVISIONAL answers it takes). MEASURED 12-17
-            // (S2 and S3 on, the 65 cases): only scene_d0.6_in changed, 1 release, rounds 2 as
-            // before, worst AMIPS 6.82 -> 8.95, no front vertex past after R1 and R2.
-            const auto release_at = [&](const size_t s) {
-                claimed_vs.clear();
-                const size_t splits0 = st.splits();
-                note_pre(s);
-                const int k = band_v(s);
-                const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y) || std::abs(dist_k(k, P(y)) - dk) <= tk) continue;
-                    Rational fr;
-                    if (root_from(k, s, y, fr)) {
-                        split_mid(s, y, &fr);
-                        ++st.release_splits;
-                    } else
-                        ++st.release_whole;
-                }
-                const auto not_I = [&](const int label) {
-                    if (label == 1)
-                        log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
-                            s);
-                };
-                for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
-                    if (!inO_f(fid)) continue;
-                    not_I(m_face_extra[fid].label);
-                    m_face_extra[fid].label = 0;
-                    fband.erase(fkey(fid));
-                }
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y)) continue;
-                    not_I(m_edge_extra[eid_of(s, y)].label);
-                    m_edge_extra[eid_of(s, y)].label = 0;
-                    eband.erase(ekey(s, y));
-                }
-                not_I(m_vertex_extra[s].label);
-                m_vertex_extra[s].label = 0;
-                set_vband(s, -1);
-                ++st.releases;
-                claimed_vs = link(s);
-                claimed_vs.push_back(s);
-                after_take(s, splits0);
-            };
             // queue1, until it is empty: a vertex where (C) breaks goes to queue2, at most once per
             // round (one pass per take; a later round refines again).
             size_t q1_pops = 0;
@@ -4049,10 +3823,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
-                        release_at(s);
-                        continue;
-                    }
+                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
                     bool took;
                     if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
@@ -4179,12 +3950,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            logger().info(
-                "\t[grow] round {}: releases {}, their edges split at a root {}, leaving whole {}",
-                round,
-                st.releases,
-                st.release_splits,
-                st.release_whole);
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "

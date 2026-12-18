@@ -482,7 +482,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (TetOptimizerMesh::collapse_leaves_long_edge()). 2D: with TriWild's AMIPS rule alone,
     // 110-185 such edges per round, split again by the next round's R3a.
     size_t gap_opp_cuts = 0; // the gap cut's bisections of edges off s with a forbidden end
-    size_t q_C = 0; // the quality step's splits refused by (C), summed (r3_c_refused's target)
     // Per band: delta_k, its tolerance and f_k. As 2D's.
     std::vector<double> deltas(nb), tols(nb);
     std::vector<std::vector<int>> pieces(nb);
@@ -1577,9 +1576,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t cuts = 0, outside_D = 0;
         size_t no_take = 0;
         size_t third = 0; // step 6 S3's third-edge splits
-        // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
-        size_t releases = 0, release_splits = 0, release_whole = 0;
-        size_t splits() const { return split_e + cuts + third + release_splits; }
+        size_t splits() const { return split_e + cuts + third; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1593,9 +1590,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             outside_D += o.outside_D;
             no_take += o.no_take;
             third += o.third;
-            releases += o.releases;
-            release_splits += o.release_splits;
-            release_whole += o.release_whole;
         }
     };
     TakeStats run_st;
@@ -1621,7 +1615,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // Step 6, the root rule (STEP6_PLAN.md; 2D's the same). A vertex is inside if f_k < delta_k -
     // tol_k, on the level set if |f_k - delta_k| <= tol_k, past if f_k > delta_k + tol_k. The take
-    // says the metric cut's rule (S2) and the third-edge splits (S3), R1 the release (S4). Per
+    // says the metric cut's rule (S2) and the third-edge splits (S3); R1 skips a past front
+    // vertex (the release, S4, removed 12-18: growth is root finding only, Uday). Per
     // round, the third-edge splits, those of an edge with one root found from both ends, and their
     // distance to the nearer end of the edge in l_k bins (as near_mc).
     size_t third_n = 0, third_same = 0;
@@ -2689,9 +2684,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // before (C) is read on the new mesh, and again after a refusal, whose rollback brings the old
     // closed stars back (and may give a refused split's vertex id to a later one).
     // The hooks' state (the collapse hooks and the swap hook, below), for the operation under
-    // way: the counts and kept answers of the running pass or try (null elsewhere: try_collapse()
-    // and try_swap() set them around their engine call, R3b's and R3c's engine passes around the
-    // pass); hook_refused / swap_hook_refused: a hook refused it (counted there, not as the
+    // way: the counts and kept answers of the running pass (null elsewhere: R3b's and R3c's
+    // engine passes set them around the pass); hook_refused / swap_hook_refused: a hook refused it (counted there, not as the
     // engine's); the collapse the vertex hook let through (hook_a onto hook_b, hook_pending),
     // whose kept answers the (C) check's accept path drops; flip_pending, a surface flip the hook
     // let through, counted (n_flips) in the accept path.
@@ -3097,43 +3091,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         hook_refused = !o_rules_link(a, b, *hook_rs, *hook_kept);
         return !hook_refused;
     };
-    // The quality step's collapse a -> b (b keeps its place): the engine's collapse_edge() under
-    // the rules of R3b's pass (r3b_collapse(), below, which says what measured them), with the
-    // collapse hooks counting into rs; invariants() refuses an inverted tet, then reads (C)
-    // (m_t_ops_grow_check).
-    const auto try_collapse = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-        r3_removed.clear(); // the engine's hook forgets their entries (memo_forget())
-        for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
-        Tuple e = tuple_from_edge({{a, b}});
-        if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's vertex
-        r3_made.clear();
-        r3_c_refused = &rs.c_C;
-        const size_t c_C0 = rs.c_C;
-        const bool t_ops_was = m_t_ops;
-        const OpRules rules_was = m_op_rules;
-        const bool limit_was = m_params.limit_collapse_length;
-        m_t_ops = false;
-        m_op_rules = OpRules::TetWild;
-        m_params.limit_collapse_length = true;
-        std::vector<Tuple> made;
-        hook_rs = &rs;
-        hook_kept = &kept;
-        hook_refused = false;
-        const bool done = collapse_edge(e, made);
-        hook_rs = nullptr;
-        hook_kept = nullptr;
-        hook_pending = false;
-        m_t_ops = t_ops_was;
-        m_op_rules = rules_was;
-        m_params.limit_collapse_length = limit_was;
-        if (!done) {
-            memo_forget(r3_removed);
-            memo_forget(r3_made);
-        }
-        r3_removed.clear();
-        if (!done && rs.c_C == c_C0 && !hook_refused) ++rs.c_engine;
-        return done;
-    };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
     // loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
     // directions, the new tets' edges queued again, a refused try retried where the mesh changed.
@@ -3289,52 +3246,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         flip_pending = surface;
         return true;
     };
-    // The quality step's swap removing t's edge (kind 3, 4 or 5: a 3-2, 4-4 or 5-6 by its ring of
-    // tets) or t's face (kind 2: a 2-3): the engine's single swap (TetMesh::swap_edge(),
-    // swap_edge_44(), swap_edge_56(), swap_face()) with the swap hook, under the rules of R3c's
-    // pass, whose operations these are: TetWild's (its AMIPS rule: the worst AMIPS of the new tets
-    // strictly below the old ones'; an inverted new tet or an existing new simplex refused), the
-    // box and the tagged edges, the tracked and box faces, the ring of one tag set and one label
-    // (swap_capture_tag(), so the new simplices, which close_labels() labels from the tets, keep O
-    // and I), an edge on a tracked surface by the engine's surface flip; the ring's stored quality
-    // refreshed first. 2D tests its AMIPS rule itself on the two new triangles; 3D's 4-4 and 5-6
-    // choose among several, which the engine's rule does. Why the engine's flip here too: the
-    // quality step's per-operation rules are R3c's. MEASURED against the quality step's own swap,
-    // which refused every edge on a tracked surface (the 8 3D cases): 7 cases byte-identical;
-    // double_sphere_through flips 6 tracked edges in the quality step (the own swap refused 60),
-    // still converges after 3 rounds with 0 tracked faces outside their labels' envelopes after
-    // every phase and 40 of 40 anchors kept; its final worst AMIPS 83.74 -> 92.52, below
-    // stop_energy 100.
-    const auto try_swap =
-        [&](const std::vector<size_t>& ring, const Tuple& t, const int kind, RemeshStats& rs) {
-            r3_removed.clear();
-            for (const size_t r : ring) {
-                r3_removed.push_back(sorted_tet(r));
-                m_tet_attribute[r].m_quality = get_quality(tuple_from_tet(r));
-            }
-            r3_made.clear();
-            r3_c_refused = &rs.s_C;
-            const size_t s_C0 = rs.s_C;
-            const OpRules saved_rules = m_op_rules;
-            m_op_rules = OpRules::TetWild;
-            std::vector<Tuple> made;
-            swap_hook_rs = &rs;
-            swap_hook_refused = false;
-            const bool done = kind == 3   ? swap_edge(t, made)
-                              : kind == 4 ? swap_edge_44(t, made)
-                              : kind == 5 ? swap_edge_56(t, made)
-                                          : swap_face(t, made);
-            swap_hook_rs = nullptr;
-            flip_pending = false;
-            m_op_rules = saved_rules;
-            if (!done) {
-                memo_forget(r3_removed);
-                memo_forget(r3_made);
-            }
-            r3_removed.clear();
-            if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
-            return done;
-        };
     // R3c, swaps: the engine's swap passes, once each, as TetWild's loop calls them, on the
     // refreshed stored quality, under TetWild's rules: swap_all_edges_all(), then
     // swap_all_faces(), each to convergence, longest first, with the swap hook (above). The ring
@@ -3371,215 +3282,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.swaps,
             rs.face_swaps,
             n_flips - f0);
-    };
-    // The quality step (12-16; the only path since 12-17, before it env WMTK_GROW_QUALITY_OPS=3,
-    // whose other values ran other orders), once per round after R3b: it removes each tet with
-    // AMIPS above stop_energy (AMIPS: the cube root of get_quality(), 3 on a regular tet) by R3b's
-    // collapse of one of its edges (shortest first, both directions), else by R3c's swap of one of
-    // its edges or faces, else by the split of its longest edge. Why the collapse and the swap
-    // first: 2D's quality step splits the longest edge, which in 3D keeps the bad shape (a tet with
-    // a short edge keeps it in a child; a flat tet's edge midpoint lies in its plane). MEASURED
-    // (n23, q1 two_segments, q1 wall, q4 point): of the splits made, 99% left a new tet above
-    // stop_energy, and the bad tets doubled in each step (point round 12: 127 -> 270; two_segments
-    // round 4: 2165 -> 5008). Why the split at all: MEASURED (s55, double_sphere_through), with
-    // collapses and swaps alone the case never converged (worst AMIPS 210.5 after 90.5 s); with the
-    // split step alone (n49) 5 rounds, 18.5 s. The other orders (no split; the split last; a split
-    // refused if it raises the worst AMIPS) each capped a suite case (n65-n68; see the stall
-    // refinement at the exit check). Why the step stays (Uday 12-17: until 2D has the stall
-    // refinement, step 10): MEASURED (side by side, the exit without quiet growth and no claim
-    // test, with the step and without; 2D without its own quality step), SUBSET9 still 9 of 9
-    // (rounds 23 -> 27, double_sphere_through 4 -> 8), but of the 65 2D cases dd_d reached the cap:
-    // one triangle at AMIPS 161.4 from round 2 on, which no R3 operation changed, and 2D had no
-    // stall refinement. Measured again at step 10 (2D with 3D's rules, the stall refinement among
-    // them; side by side, with the step and without): all converge, the 65 2D cases and the 29 3D
-    // cases. 2D: rounds 75 -> 74, 4 outputs changed, worst AMIPS higher in dd_d (75.2 -> 88.8). 3D:
-    // rounds 80 -> 104, up in 9 cases (r10_sphere_convex_d 4 -> 10, r10_sphere_convex_c_in 3 -> 8,
-    // double_sphere_through 4 -> 8) and down in 2; worst AMIPS higher in 15, lower in 7 (largest
-    // 99.4 -> 98.6; r2_sphere_convex_d_in 74.1 -> 98.6); wall time 1231 -> 1450 s. PROVISIONAL:
-    // the step stays, for 3D's rounds and worst AMIPS.
-    const auto r3q_ops = [&]() {
-        std::vector<std::pair<double, T4>> bad;
-        for (const size_t tid : all_tids()) {
-            const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
-            if (q > m_params.stop_energy) bad.push_back({q, sorted_tet(tid)});
-        }
-        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
-            return x.first != y.first ? x.first > y.first : x.second < y.second;
-        });
-        RemeshStats qrs;
-        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_split_C = 0, n_split_other = 0;
-        const size_t flips0 = n_flips;
-        std::map<std::string, size_t> where_none;
-        const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
-        for (const auto& [q, t4] : bad) {
-            if (!alive_tet(t4).has_value()) continue;
-            std::vector<std::pair<double, E2>> es;
-            for (const E2& e : edges_of_tet(t4))
-                es.push_back({(P(e[0]) - P(e[1])).squaredNorm(), e});
-            std::sort(es.begin(), es.end());
-            int kind = 0;
-            const auto attempt = [&]() -> bool {
-                bool done = false;
-                fd_phase = 1;
-                for (const auto& [l2, e] : es) {
-                    for (int dir = 0; dir < 2 && !done; ++dir) {
-                        const size_t a = e[size_t(dir)], b = e[size_t(1 - dir)];
-                        if (!valid_v(a) || !valid_v(b) || get_incident_tids_for_edge(a, b).empty())
-                            break;
-                        Kept2 kept;
-                        done = try_collapse(a, b, qrs, kept);
-                    }
-                    if (done) break;
-                }
-                fd_phase = 0;
-                if (done) {
-                    kind = 1;
-                    return true;
-                }
-                fd_phase = 2;
-                for (auto it = es.rbegin(); it != es.rend() && !done; ++it) {
-                    const size_t a = it->second[0], b = it->second[1];
-                    if (!valid_v(a) || !valid_v(b)) continue;
-                    const std::vector<size_t> ring = tids_at_edge(a, b);
-                    if (ring.size() < 3 || ring.size() > 5) continue;
-                    done = try_swap(ring, tuple_from_edge({{a, b}}), int(ring.size()), qrs);
-                }
-                if (!done && alive_tet(t4).has_value()) {
-                    for (const F3& f : faces_of(t4)) {
-                        if (!try_tuple_from_face(f).has_value()) continue;
-                        const std::vector<size_t> ring = tids_at_face(f);
-                        if (ring.size() != 2) continue;
-                        done = try_swap(ring, std::get<0>(tuple_from_face(f)), 2, qrs);
-                        if (done) break;
-                    }
-                }
-                fd_phase = 0;
-                if (done) kind = 2;
-                return done;
-            };
-            bool done = attempt();
-            // The split of the longest edge, as the split quality step chooses it. SCRATCH log:
-            // its refusals by (C), other.
-            const auto try_split = [&]() -> bool {
-                const E2 e = es.back().second;
-                if (!valid_v(e[0]) || !valid_v(e[1]) ||
-                    get_incident_tids_for_edge(e[0], e[1]).empty())
-                    return false;
-                m_edge_split_mode = EdgeSplitMode::Midpoint;
-                r3_c_refused = &q_C;
-                r3_removed.clear();
-                const Tuple t = tuple_from_edge({{e[0], e[1]}});
-                reserve_free_slots(cell_slot_bound(t), 1);
-                const size_t m0 = vert_capacity(), c0 = q_C;
-                std::vector<Tuple> made;
-                const bool ok = split_edge(t, made);
-                if (ok) {
-                    ++n_split;
-                    for (size_t v = m0; v < vert_capacity(); ++v) {
-                        if (tuple_from_vertex(v).is_valid(*this)) keep_order(v);
-                    }
-                    kind = 3;
-                } else if (q_C > c0) {
-                    ++n_split_C;
-                } else {
-                    ++n_split_other;
-                }
-                return ok;
-            };
-            if (!done && alive_tet(t4).has_value()) done = try_split();
-            if (done) {
-                if (kind != 3) ++(kind == 1 ? n_col : n_swap);
-                continue;
-            }
-            ++n_none;
-            int nO = 0, nF = 0;
-            double lo = 1e300, hi = 0;
-            for (const size_t v : t4) {
-                nO += inO_v(v) ? 1 : 0;
-                nF += allowed_vertex_k(0, v) ? 0 : 1;
-            }
-            for (const auto& [l2, e] : es) {
-                lo = std::min(lo, l2);
-                hi = std::max(hi, l2);
-            }
-            const auto at = alive_tet(t4);
-            const bool tO = at.has_value() && inO_t(*at);
-            const std::string key =
-                fmt::format("{}{}v{}f{}", tO ? "O" : "I", lo >= hi / 16. ? "s" : "n", nO, nF);
-            if (++where_none[key] <= 3) {
-                // SCRATCH log only: the tet's geometry, each vertex's height over the plane of the
-                // other three, in l_k.
-                const T4 o = oriented_tet_vids(*at);
-                const Vector3d u = P(o[1]) - P(o[0]), w = P(o[2]) - P(o[0]), z = P(o[3]) - P(o[0]);
-                const double v6 = std::abs(u.dot(w.cross(z)));
-                std::string vs;
-                for (int i = 0; i < 4; ++i) {
-                    std::array<size_t, 3> f{};
-                    int j = 0;
-                    for (int k2 = 0; k2 < 4; ++k2)
-                        if (k2 != i) f[size_t(j++)] = o[size_t(k2)];
-                    const double a2 = (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
-                    const size_t v = o[size_t(i)];
-                    vs += fmt::format(
-                        " [v{} {}{}{} f/delta {:.4f} height {:.4g}]",
-                        v,
-                        inO_v(v) ? "O" : "-",
-                        on_front(v) ? "front" : "",
-                        allowed_vertex_k(0, v) ? "" : "F",
-                        dist(v) / fdelta,
-                        a2 > 0 ? v6 / a2 / l_term : -1.);
-                }
-                logger().info(
-                    "\t[grow] SCRATCH quality step, a tet neither removed, {}: AMIPS {:.4g}, edges "
-                    "{:.4g} to {:.4g} l_k;{}",
-                    key,
-                    q,
-                    std::sqrt(lo) / l_term,
-                    std::sqrt(hi) / l_term,
-                    vs);
-            }
-        }
-        size_t after = 0;
-        for (const size_t tid : all_tids())
-            after += std::cbrt(get_quality(oriented_tet_vids(tid))) > m_params.stop_energy;
-        logger().info(
-            "\t[grow] quality step: tets with AMIPS > {} before {}, "
-            "removed by a collapse {}, by a swap {}, split {} (refused: (C) {}, other {}), neither "
-            "{}; after {}; the tets neither removed, "
-            "by class (O/I tet, s sliver / n not, v vertices in O, f forbidden vertices): {}; "
-            "refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} O-link {} "
-            "join {} rule-V {} flat {} engine {} (C) {}; swaps: tracked {} O {} (C) {} engine {}, "
-            "surface flips {}",
-            m_params.stop_energy,
-            bad.size(),
-            n_col,
-            n_swap,
-            n_split,
-            n_split_C,
-            n_split_other,
-            n_none,
-            after,
-            [&] {
-                std::string r;
-                for (const auto& [k, n] : where_none) r += fmt::format("{} {}, ", k, n);
-                return r;
-            }(),
-            qrs.c_o_alone,
-            qrs.c_off_o,
-            qrs.c_o_branch,
-            qrs.c_o_bend,
-            qrs.c_band,
-            qrs.c_o_link,
-            qrs.c_join,
-            qrs.c_rule_v,
-            qrs.c_flat,
-            qrs.c_engine,
-            qrs.c_C,
-            qrs.s_tracked,
-            qrs.s_o,
-            qrs.s_C,
-            qrs.s_engine,
-            n_flips - flips0);
     };
     // R3d, one smoothing pass, the old loop's (t_ops_loop(), smoothing): the engine's pass
     // (smooth_all_vertices(1)) under TetWild's rules, AMIPS, the stored quality refreshed first,
@@ -4292,7 +3994,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t lg_a = n_long();
         const double v_a = vol_O();
         // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()); the engine's
-        // collapse refusals over R3b and the quality step, by reason.
+        // collapse refusals in R3b, by reason.
         const auto refresh_quality = [&]() {
             for (const Tuple& t : get_tets()) {
                 m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
@@ -4309,10 +4011,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.q_b = worst_amips();
         const size_t lg_b = n_long();
         const double v_b = vol_O();
-        refresh_quality();
-        r3q_ops();
-        const size_t lg_q = n_long();
-        const double v_q = vol_O();
         {
             std::string by;
             for (size_t i = 0; i < rej0.size(); ++i) {
@@ -4325,8 +4023,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         d);
             }
             logger().info(
-                "\t[grow] round {} (R3b): the engine's collapse refusals in R3b and the quality "
-                "step, by reason: {}",
+                "\t[grow] round {} (R3b): the engine's collapse refusals in R3b, by reason: {}",
                 round,
                 by.empty() ? "none" : by);
         }
@@ -4343,22 +4040,20 @@ void TopoOffsetTetMesh::t_ops_grow()
         fd_phase = 0;
         wmtk::logger().info(
             "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
-            "the quality step {}, R3c {}, R3d {}",
+            "R3c {}, R3d {}",
             round,
             lg0,
             lg_a,
             lg_b,
-            lg_q,
             lg_c,
             n_long());
         wmtk::logger().info(
             "\t[grow] round {} (R3 volume of O and I): before R3 {:.9g}, after R3a {:.9g}, R3b "
-            "{:.9g}, the quality step {:.9g}, R3c {:.9g}, R3d {:.9g}",
+            "{:.9g}, R3c {:.9g}, R3d {:.9g}",
             round,
             v0,
             v_a,
             v_b,
-            v_q,
             v_c,
             vol_O());
         r3_end(rs);
@@ -4843,68 +4538,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
-            // Step 6 S4 (STEP6_PLAN.md section 3): the release at a front vertex s past the level
-            // set, the inverse of a claim. Each edge (s, y) of O with y off
-            // the level set (PROVISIONAL (Q1)) is traced from s and split at an interior root (the
-            // pieces stay in O with their band), or leaves whole if it has none; then s and every
-            // simplex of St(s) in O leave O, so O minus the open star of s remains, closed. No (C)
-            // is asked of s (PROVISIONAL (Q5)), no third edge is split (PROVISIONAL (Q4)), no
-            // topology guard (PROVISIONAL (Q9); the round's line shows O's topology). A simplex of
-            // I in St(s) throws (s is past, so f(s) > 0 and s is not in I). PROVISIONAL (Q7): no
-            // claim-test refusal of R3 operations that newly make a past front vertex (S4p,
-            // measured and removed). MEASURED 12-17 (S2 and S3 on, max_rounds 10; S4 then S4p on
-            // top): S4 changed only two_segments (releases in rounds 1-3, 4 rounds instead of 3,
-            // worst AMIPS 79.45 -> 40.3) and r10_sphere_convex_d_in (1 release) of the 8 3D cases,
-            // and scene_d0.6_in (1 release) of the 65 2D cases; no front vertex was past after R1
-            // and R2 in any round, O's topology as before. S4p: two_segments 3 rounds, worst AMIPS
-            // 93.87.
-            const auto release_at = [&](const size_t s) {
-                claimed_vs.clear();
-                const size_t splits0 = st.splits();
-                note_pre(s);
-                const int k = band_v(s);
-                const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y) || std::abs(f_band(k, y) - dk) <= tk) continue;
-                    Rational fr;
-                    if (root_from(k, s, y, fr)) {
-                        split_mid(s, y, &fr);
-                        ++st.release_splits;
-                    } else
-                        ++st.release_whole;
-                }
-                const auto not_I = [&](const int label) {
-                    if (label == 1)
-                        log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
-                            s);
-                };
-                for (const size_t tid : tids_at(s)) {
-                    if (!inO_t(tid)) continue;
-                    not_I(m_tet_attribute[tid].label);
-                    m_tet_attribute[tid].label = 0;
-                    tband.erase(sorted_tet(tid));
-                }
-                for (const F3& f : faces_at(s)) {
-                    if (!inO_f(f)) continue;
-                    not_I(m_face_extra[fid_of(f)].label);
-                    m_face_extra[fid_of(f)].label = 0;
-                    fband.erase(fkey(f));
-                }
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y)) continue;
-                    not_I(m_edge_attribute[eid_of(s, y)].label);
-                    m_edge_attribute[eid_of(s, y)].label = 0;
-                    eband.erase(ekey(s, y));
-                }
-                not_I(m_vertex_extra[s].label);
-                m_vertex_extra[s].label = 0;
-                set_vband(s, -1);
-                ++st.releases;
-                claimed_vs = link(s);
-                claimed_vs.push_back(s);
-                after_take(s, splits0);
-            };
             size_t q1_pops = 0;
             std::set<size_t> dbg_popped; // SCRATCH, log only
             size_t dbg_claiming = 0, dbg_split_logs = 0;
@@ -4967,10 +4600,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     queue1.erase(queue1.begin());
                     dbg_popped.insert(s);
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
-                        release_at(s);
-                        continue;
-                    }
+                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
                     const size_t dbg_vc0 = vert_capacity(), dbg_cuts0 = st.cuts;
                     size_t dbg_nt0 = 0;
                     if (dbg_split_logs < 8)
@@ -5140,12 +4770,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            logger().info(
-                "\t[grow] round {}: releases {}, their edges split at a root {}, leaving whole {}",
-                round,
-                st.releases,
-                st.release_splits,
-                st.release_whole);
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
