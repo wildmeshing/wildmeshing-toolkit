@@ -570,14 +570,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_QUALITY_OPS");
         return e != nullptr && std::string(e) == "3";
     }();
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN=1: R3b's and the quality step's collapses run with TetWild's
-    // limit_collapse_length: the engine refuses a collapse that leaves an edge longer than 4/3 of
-    // its target (TetOptimizerMesh::collapse_leaves_long_edge()). 2D: with TriWild's AMIPS rule
-    // alone, 110-185 such edges per round, split again by the next round's R3a.
-    const bool collapse_limit_len = [] {
-        const char* e = std::getenv("WMTK_GROW_COLLAPSE_LIMIT_LEN");
-        return e != nullptr && std::string(e) == "1";
-    }();
+    // Step 9 (the only path since step 9, before it env WMTK_GROW_COLLAPSE_LIMIT_LEN=1): R3b's
+    // and the quality step's collapses run with TetWild's limit_collapse_length: the engine
+    // refuses a collapse that leaves an edge longer than 4/3 of its target
+    // (TetOptimizerMesh::collapse_leaves_long_edge()). 2D: with TriWild's AMIPS rule alone,
+    // 110-185 such edges per round, split again by the next round's R3a.
     double sp_h = 0; // h, set with the bands' tolerances (below)
     size_t gap_opp_cuts = 0; // the gap cut's bisections of edges off s with a forbidden end
     std::vector<size_t> sp_take; // the take vertices, in insertion order (none is ever removed)
@@ -3335,7 +3332,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const bool limit_was = m_params.limit_collapse_length;
         m_t_ops = false;
         m_op_rules = OpRules::TetWild;
-        m_params.limit_collapse_length = collapse_limit_len;
+        m_params.limit_collapse_length = true;
         std::vector<Tuple> made;
         hook_rs = &rs;
         hook_kept = &kept;
@@ -3359,8 +3356,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
     // directions, the new tets' edges queued again, a refused try retried where the mesh changed.
     // Its rules are TetWild's: m_t_ops off (the component's collapse hooks run their rules, not
-    // the bookkeeping alone), TetWild's rules (m_op_rules), limit_collapse_length as
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN, the engine's after-check on the tracked faces; the loop's own
+    // the bookkeeping alone), TetWild's rules (m_op_rules), limit_collapse_length on
+    // (step 9), the engine's after-check on the tracked faces; the loop's own
     // rules run as the collapse hooks (above).
     //
     // The AMIPS rule is TetWild's (TetOptimizerMesh::collapse_quality_allowed()): each new tet no
@@ -3434,7 +3431,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const bool limit_was = m_params.limit_collapse_length;
         m_t_ops = false;
         m_op_rules = OpRules::TetWild;
-        m_params.limit_collapse_length = collapse_limit_len;
+        m_params.limit_collapse_length = true;
         const size_t nv0 = get_vertices().size();
         collapse_all_edges(true);
         rs.collapses += nv0 - get_vertices().size();

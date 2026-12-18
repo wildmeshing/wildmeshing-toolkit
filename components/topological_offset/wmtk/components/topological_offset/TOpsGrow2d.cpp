@@ -191,18 +191,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_QUALITY_EXIT");
         return e != nullptr && std::string(e) == "1";
     }();
-    // EXPERIMENTAL 12-15 night (Uday: "Add TriWild's length limit"):
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN=1, R3b's collapse pass runs with TriWild's
-    // limit_collapse_length: the engine refuses a collapse that leaves an edge longer than 4/3 of
-    // its target (TriOptimizerMesh::collapse_leaves_long_edge(), the R3a split test's bound).
-    // MEASURED (runs_12-15/lgm/dd_d, TriWild's AMIPS rule): edges >= 4/3 l s after R3a 0
-    // every round, after R3b 110-185 (15-43 under the old AMIPS rule), split again by the next
-    // round's R3a: about 120 splits and 120 collapses a round from round 3, each such round
-    // claiming 1-4 simplices, 4 -> 7 rounds.
-    const bool collapse_limit_len = [] {
-        const char* e = std::getenv("WMTK_GROW_COLLAPSE_LIMIT_LEN");
-        return e != nullptr && std::string(e) == "1";
-    }();
     const bool spacing = [] {
         const char* e = std::getenv("WMTK_GROW_SPACING");
         return e != nullptr && std::string(e) == "1";
@@ -2737,8 +2725,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
     // directions, the new triangles' edges queued again, a refused try retried where the mesh
     // changed. Its rules are TriWild's: m_t_ops off (the component's collapse hooks run their
-    // rules, not the bookkeeping alone), TriWild's rules (m_op_rules), limit_collapse_length as
-    // WMTK_GROW_COLLAPSE_LIMIT_LEN, the engine's after-check on the tracked edges; the loop's own
+    // rules, not the bookkeeping alone), TriWild's rules (m_op_rules), limit_collapse_length on
+    // (step 9, below), the engine's after-check on the tracked edges; the loop's own
     // rules run as the collapse hooks (above). Face labels and tags keep their slots; the edge
     // labels (EdgeExtra2d, with on_curve, which edge_own_tags_held() reads) and the vertex labels
     // the hooks do not carry or rewrite from the faces are written in its after-check (r3_fixup)
@@ -2806,7 +2794,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         const bool limit_was = m_params.limit_collapse_length;
         m_t_ops = false;
         m_op_rules = OpRules::TriWild;
-        m_params.limit_collapse_length = collapse_limit_len;
+        // Step 9 (Uday 12-15 night: "Add TriWild's length limit"; the only path since step 9,
+        // before it env WMTK_GROW_COLLAPSE_LIMIT_LEN=1): the collapses run with TriWild's
+        // limit_collapse_length: the engine refuses a collapse that leaves an edge longer than 4/3
+        // of its target (TriOptimizerMesh::collapse_leaves_long_edge(), the R3a split test's
+        // bound). MEASURED (runs_12-15/lgm/dd_d, TriWild's AMIPS rule, without the limit): edges
+        // >= 4/3 l s after R3a 0 every round, after R3b 110-185 (15-43 under the old AMIPS rule),
+        // split again by the next round's R3a: about 120 splits and 120 collapses a round from
+        // round 3, each such round claiming 1-4 simplices, 4 -> 7 rounds.
+        m_params.limit_collapse_length = true;
         const size_t nv0 = get_vertices().size();
         collapse_all_edges(true);
         rs.collapses += nv0 - get_vertices().size();
