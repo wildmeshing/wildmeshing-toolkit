@@ -286,8 +286,8 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
         }
         // Width zero, on an edge the input holds: the double midpoint is kept only if it IS the
         // midpoint. Any other may be off the input (the halves of a face on a slanted plane leave
-        // it by the rounding); the exact one cannot, being a point of the edge, and the rounding
-        // sweep rounds it later wherever its double is still on the input.
+        // it by the rounding); the exact one cannot, being a point of the edge, and the end of
+        // this split rounds it wherever its double is on the input after all (round(), below).
         if (m_vertex_attribute[v_id].m_is_rounded && m_params.zero_width_envelope &&
             (cache.is_edge_on_surface || cache.edge_tags.is_tagged()) &&
             to_rational(m_vertex_attribute[v_id].m_posf) !=
@@ -478,6 +478,20 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
     m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
     m_vertex_attribute[v_id].m_sizing_scalar =
         (m_vertex_attribute[v1_id].m_sizing_scalar + m_vertex_attribute[v2_id].m_sizing_scalar) / 2;
+
+    // Width zero: the new vertex is rounded here, once its face and curve tags above are in place,
+    // by the rounding sweep's own test (round(): no incident tet inverted, held_at_vertex() at the
+    // double), so it stays exact only where its double is off the input. Left exact until the
+    // sweep, a vertex whose double was on the input (an axis-aligned face, the offset surface held
+    // at its own width) made every later quality and inversion test of its cells rational:
+    // cube_small_offset_conv0.5 took 9.6 s against 7.3 s at eps, rational arithmetic 14% of the
+    // samples, and its collapses left at least 12 tets of AMIPS >= 1e6 (none at eps). With this,
+    // 7.4 s and none.
+    if (m_params.zero_width_envelope && !m_vertex_attribute[v_id].m_is_rounded && round(loc)) {
+        for (const Tuple& t : locs) {
+            set_cell_quality(t.tid(*this), get_quality(t));
+        }
+    }
 
     // if (m_vertex_attribute[v_id].m_is_on_surface) {
     //     if (!check_vertex_param_type()) {

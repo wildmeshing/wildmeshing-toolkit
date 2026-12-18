@@ -268,7 +268,8 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
         // Width zero, on a tracked segment: the double midpoint is kept only if it IS the
         // midpoint. Any other may be off the input (the halves of a segment on a slanted line
         // leave it by the rounding); the exact one cannot, being a point of the segment, and the
-        // rounding sweep rounds it later wherever its double is still on the input. As 3D.
+        // end of this split rounds it wherever its double is on the input after all (round(),
+        // below). As 3D.
         if (m_vertex_attribute[v_id].m_is_rounded && m_params.zero_width_envelope &&
             cache.old_e_attrs.m_is_surface_fs &&
             to_rational(m_vertex_attribute[v_id].m_posf) !=
@@ -435,6 +436,17 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
     m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
     m_vertex_attribute[v_id].m_sizing_scalar =
         (m_vertex_attribute[v1_id].m_sizing_scalar + m_vertex_attribute[v2_id].m_sizing_scalar) / 2;
+
+    // Width zero: the new vertex is rounded here, once its segment tags above are in place, by
+    // the rounding sweep's own test (round()), so it stays exact only where its double is off the
+    // input. As 3D, where leaving such vertices exact until the sweep cost 31% more time and left
+    // needle tets (TetOptimizerMeshSplit.cpp).
+    if (m_params.zero_width_envelope && !m_vertex_attribute[v_id].m_is_rounded &&
+        round(loc.switch_vertex(*this))) {
+        for (const Tuple& t : locs) {
+            m_face_attribute[t.fid(*this)].m_quality = get_quality(t);
+        }
+    }
 
     return true;
 }
