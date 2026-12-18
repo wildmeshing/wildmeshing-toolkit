@@ -3315,11 +3315,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (rounds 23 -> 27, double_sphere_through 4 -> 8), but of the 65 2D cases dd_d reached the cap:
     // one triangle at AMIPS 161.4 from round 2 on, which no R3 operation changed, and 2D had no
     // stall refinement. Measured again at step 10 (2D with 3D's rules, the stall refinement among
-    // them; side by side, with the step and without): the 65 2D cases all converge (rounds 75 ->
-    // 74, 4 outputs changed, worst AMIPS higher in dd_d 75.2 -> 88.8); SUBSET9 as before (9 of 9,
-    // rounds 23 -> 27); r2_sphere_convex_d, r10_sphere_convex_c and r10_sphere_convex_d, which
-    // reached the cap without the step under the claim test (12-16), converge, in more rounds (11
-    // -> 19: 4 -> 6, 3 -> 3, 4 -> 10) and with a higher worst AMIPS in each (max 80.2 -> 92.3).
+    // them; side by side, with the step and without): all converge, the 65 2D cases and the 29 3D
+    // cases. 2D: rounds 75 -> 74, 4 outputs changed, worst AMIPS higher in dd_d (75.2 -> 88.8). 3D:
+    // rounds 80 -> 104, up in 9 cases (r10_sphere_convex_d 4 -> 10, r10_sphere_convex_c_in 3 -> 8,
+    // double_sphere_through 4 -> 8) and down in 2; worst AMIPS higher in 15, lower in 7 (largest
+    // 99.4 -> 98.6; r2_sphere_convex_d_in 74.1 -> 98.6); wall time 1231 -> 1450 s. PROVISIONAL:
+    // the step stays, for 3D's rounds and worst AMIPS.
     const auto r3q_ops = [&]() {
         std::vector<std::pair<double, T4>> bad;
         for (const size_t tid : all_tids()) {
