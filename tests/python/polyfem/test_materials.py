@@ -77,22 +77,14 @@ def test_an_entry_sets_its_cells_and_divides_by_its_class_volume(tmp_path):
     assert _cells_of(group, tagged, lambda t: "b" in t) == [2]
     # every material is NeoHookean, its E over all of its class's volume (8 for a body, not a's
     # own 4) in solver units, its nu as given
-    cfg = {"scale": 0.5, "useLaplacian": False, "contact_enabled": False}
+    cfg = {"scale": 0.5, "contact_enabled": False}
     j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, materials, 2,
                            tmp_path / "solution.txt")
     assert {m["type"] for m in j["materials"]} == {"NeoHookean"}
     assert {m["id"]: m["E"] for m in j["materials"]} == pytest.approx(
         {1: 1e-6 / (4 * 0.25), 2: 1.0 / (8 * 0.25), 3: 100.0 / (8 * 0.25)}, rel=1e-15)
     assert {m["id"]: m["nu"] for m in j["materials"]} == {1: 0.0, 2: 0.4, 3: 0.3}
-    assert "constraints" not in j   # no Laplacian, and never a fitting term
-
-
-def test_the_laplacian_is_the_only_soft_term_at_weight_1(tmp_path):
-    _, materials, _ = reduced_mesh(TaggedMesh.from_mesh(_strip()), DEFAULTS)
-    j = build_polyfem_json({"scale": 1.0, "contact_enabled": False}, tmp_path / "reduced.msh",
-                           tmp_path, materials, 2, tmp_path / "solution.txt")
-    assert j["constraints"]["soft"] == [
-        {"data": str(tmp_path / "interface_constraint_laplacian.hdf5"), "weight": 1.0}]
+    assert "constraints" not in j   # no soft term: no Laplacian, no fitting
 
 
 def test_overlapping_entries_take_the_highest_E_with_a_warning():
@@ -160,7 +152,7 @@ def test_nu_in_2d_may_pass_one_half():
     assert materials[2]["nu"] == 0.7
 
 
-def test_materials_replace_amips_fitting_and_the_laplacian_weight():
+def test_materials_replace_amips_fitting_and_the_laplacian():
     rules = spec.load_spec("minimum_separation")
     required = {"input": "m", "sep": 1.0, "collision_pairs": [["a", "b"]]}
     p = spec.validate(rules, dict(required, materials=[{"selection": "a", "E": 2.0, "nu": 0.3}]))
@@ -169,7 +161,9 @@ def test_materials_replace_amips_fitting_and_the_laplacian_weight():
         spec.validate(rules, dict(required, materials=[{"selection": "a", "E": 2.0}]))  # no nu
     for gone in [{"amips_weights": [{"selection": "a", "weight": 2.0}]}, {"use_fitting": True},
                  {"weight_fitting": 1.0}, {"weight_laplacian": 1.0}, {"use_nh_body": True},
-                 {"nh_youngs": 1.0}, {"nh_poisson": 0.4}, {"ambient_like_tags": ["box"]}]:
+                 {"nh_youngs": 1.0}, {"nh_poisson": 0.4}, {"ambient_like_tags": ["box"]},
+                 {"use_laplacian": True}, {"use_graph_laplacian": True},
+                 {"normalize_penalties": True}]:
         with pytest.raises(ValueError, match="unknown parameter"):
             spec.validate(rules, dict(required, **gone))
 
@@ -181,7 +175,7 @@ SEPARATION = {"input": "m", "scale": 1.0, "sep": 0.5,
 @needs_in_process
 def test_separation_has_its_defaults():
     """Separation: body E 5.6 nu 0.4, background E 4e-6 nu 0; each E over its class's area
-    (scale 1)."""
+    (scale 1); no soft term."""
     assert ms.MATERIAL_DEFAULTS == {"body": {"E": 5.6, "nu": 0.4},
                                     "ambient": {"E": 4e-6, "nu": 0.0}}
     mesh = _strip()
@@ -190,7 +184,7 @@ def test_separation_has_its_defaults():
     assert {m["id"]: (m["type"], m["E"], m["nu"]) for m in sep_json["materials"]} == {
         1: ("NeoHookean", pytest.approx(4e-6 / 4, rel=1e-15), 0.0),
         2: ("NeoHookean", pytest.approx(5.6 / 8, rel=1e-15), 0.4)}
-    assert [s["weight"] for s in sep_json["constraints"]["soft"]] == [1.0]
+    assert "soft" not in sep_json.get("constraints", {})   # no Laplacian
 
 
 @needs_in_process

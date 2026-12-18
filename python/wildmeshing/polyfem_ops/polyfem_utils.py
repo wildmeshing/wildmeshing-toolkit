@@ -261,9 +261,6 @@ _SPEC = _minsep_spec_defaults()
 OPT_DEFAULTS = {
     # ---- derived from minimum_separation/spec.json (single source) ----
     "scale":              _SPEC["scale"],
-    "useLaplacian":       _SPEC["use_laplacian"],
-    "useGraphLaplacian":  _SPEC["use_graph_laplacian"],
-    "normalizePenalties": _SPEC["normalize_penalties"],
     "max_iterations":     _SPEC["max_iterations"],
     "rtol":               _SPEC["rtol"],
     "alpha_n":             _SPEC["alpha_n"],
@@ -277,7 +274,6 @@ OPT_DEFAULTS = {
     # strategy="stiffness" auto-starts at 1 and raises kappa itself.
     "barrier_stiffness":  1e6,
     "sep":                None,
-    "smoothDisplacementsOrPositions": 0,
     "contact_enabled":    True,
 }
 
@@ -358,25 +354,19 @@ def read_msh_nodes(msh_path: str) -> tuple[list[int], np.ndarray, dict]:
 # Pipeline steps
 # ---------------------------------------------------------------------------
 
-def step_make_interface_constraint(msh_path: str, out_dir: Path, use_graph: bool,
-                                    normalize: bool, scale: float,
+def step_make_interface_constraint(msh_path: str, out_dir: Path,
                                     sides: list | None = None,
-                                    smooth_positions: bool = False,
                                     skip_collision_artifacts: bool = False) -> None:
     """Run make_interface_constraint on the ORIGINAL multi-tag .msh (sides,
     collision sides as load_mesh takes them; None auto-detects all
-    interfaces), writing interface_constraint*.hdf5, interface_collision.obj
-    and (unless skipped) the linear-map/body-id artifacts into out_dir."""
+    interfaces), writing interface_collision.obj and (unless skipped) the
+    linear-map/body-id artifacts into out_dir."""
     print(f"\n[make_interface_constraint] {msh_path}")
     from . import constraints as mic
     mic.make_interface_constraint(
         mesh_path=msh_path,
         sides=sides,
         out_dir=str(out_dir),
-        use_graph=use_graph,
-        normalize=normalize,
-        scale=scale,
-        smooth_positions=smooth_positions,
         skip_collision_artifacts=skip_collision_artifacts,
     )
 
@@ -471,9 +461,9 @@ def geometry_block(mesh_path, scale, transformation=None,
 def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
                        materials: list, mesh_dim: int, sol_path: Path) -> dict:
     """The polyfem simulation JSON of minimum separation: a NeoHookean
-    material per entry of `materials`, the Laplacian
-    soft constraint from out_dir (weight 1), an optional contact block,
-    quasistatic time, and an all-fixed Dirichlet BC. msh_path is the reduced
+    material per entry of `materials`, an optional contact block (its
+    collision proxy from out_dir), quasistatic time, and an all-fixed
+    Dirichlet BC; no soft constraint. msh_path is the reduced
     mesh; `materials` are reduced_mesh's ({"id", "ambient", "E", "nu",
     "volume"}), each E divided by its class's rest volume in solver units
     (volume * scale^mesh_dim)."""
@@ -481,8 +471,6 @@ def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
     sep = cfg.get("sep")
     init_dhat = cfg.get("init_dhat", sep)
     collision_pairs = cfg.get("collision_pairs")
-    use_laplacian = (cfg.get("useLaplacian", OPT_DEFAULTS["useLaplacian"])
-                     or cfg.get("useGraphLaplacian", OPT_DEFAULTS["useGraphLaplacian"]))
     # The elastic energy is integrated over element volumes in SOLVER units,
     # so its raw magnitude carries a hidden scale^dim factor. Each E is
     # divided by its class's rest volume in solver units (all the body cells,
@@ -494,13 +482,6 @@ def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
         E = m["E"] / vol_solver if vol_solver > 0 else m["E"]
         polyfem_materials.append({
             "id": m["id"], "type": "NeoHookean", "E": E, "nu": m["nu"], "rho": 1.0,
-        })
-
-    soft = []
-    if use_laplacian:
-        soft.append({
-            "data": str(out_dir / "interface_constraint_laplacian.hdf5"),
-            "weight": 1.0
         })
 
     zero_val = [0.0] * mesh_dim
@@ -570,9 +551,6 @@ def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
             }
         },
     }
-
-    if soft:
-        doc["constraints"] = {"soft": soft}
 
     return doc
 

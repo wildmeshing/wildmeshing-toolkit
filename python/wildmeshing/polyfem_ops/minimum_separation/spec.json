@@ -10,9 +10,6 @@
         "optional": [
             "output",
             "scale",
-            "use_laplacian",
-            "use_graph_laplacian",
-            "normalize_penalties",
             "materials",
             "init_dhat",
             "max_iterations",
@@ -28,7 +25,7 @@
             "max_stiffness_multiplier",
             "frozen_regions"
         ],
-        "doc": "Push collision bodies apart to a target separation with polyfem (NeoHookean + Laplacian (weight 1) + GCP contact); outer loop per `strategy`."
+        "doc": "Push collision bodies apart to a target separation with polyfem (NeoHookean + GCP contact); outer loop per `strategy`."
     },
     {
         "pointer": "/input",
@@ -70,24 +67,6 @@
         "type": "float",
         "default": 0.001,
         "doc": "Mesh-to-solver unit scale."
-    },
-    {
-        "pointer": "/use_laplacian",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the Laplacian smoothness penalty."
-    },
-    {
-        "pointer": "/use_graph_laplacian",
-        "type": "bool",
-        "default": false,
-        "doc": "Combinatorial instead of geometric Laplacian."
-    },
-    {
-        "pointer": "/normalize_penalties",
-        "type": "bool",
-        "default": true,
-        "doc": "Normalize the Laplacian penalty: R^2 / |Gamma| times the integrated squared Laplacian (1/2) sum_i m_i |(M^-1 S x)_i|^2 of the positions in mesh units, R the mesh's bounding-box diagonal and |Gamma| the penalized vertices' total area (length on a curve). The result is dimensionless, independent of scale and of the model's size, and for a smooth surface the same at any resolution."
     },
     {
         "pointer": "/materials",

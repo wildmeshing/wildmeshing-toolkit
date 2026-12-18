@@ -13,7 +13,7 @@ from wildmeshing.polyfem_ops import minimum_separation as ms
 from wildmeshing.polyfem_ops import spec
 from wildmeshing.polyfem_ops.constraints import write_pin_constraint_hdf5
 from wildmeshing.polyfem_ops.mesh_core import TaggedMesh, select_region_nodes
-from wildmeshing.polyfem_ops.polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
+from wildmeshing.polyfem_ops.polyfem_utils import (build_polyfem_json,
                                                    get_mesh_info, polyfem_bin,
                                                    step_make_interface_constraint,
                                                    step_run_polyfem_single,
@@ -187,10 +187,7 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
     d = tmp_path / "file"
     d.mkdir()
     sides, _ = ms._normalize_collision_pairs(p["collision_pairs"])
-    step_make_interface_constraint(
-        str(boxes3d), d, cfg["useGraphLaplacian"], cfg["normalizePenalties"], SCALE,
-        sides=sides,
-        smooth_positions=OPT_DEFAULTS["smoothDisplacementsOrPositions"] == 1)
+    step_make_interface_constraint(str(boxes3d), d, sides=sides)
     reduced = d / "reduced.msh"
     _write_polyfem_reduced_msh(str(boxes3d), str(reduced))
     _, dim, name_to_tag, _, tag_to_volume = get_mesh_info(str(reduced))
@@ -237,15 +234,14 @@ def test_warm_start_starts_at_the_solution(boxes3d):
     assert np.abs(cold - u).max() > 0.1 * np.abs(u).max()
 
 
-def test_every_class_is_neohookean_and_the_laplacian_has_weight_1(tmp_path):
-    """The background and the bodies are both NeoHookean, each with its own E and nu; the
-    Laplacian is the only soft term, at weight 1 (no fitting)."""
-    cfg = {"useLaplacian": True}
+def test_every_class_is_neohookean_and_nothing_is_soft(tmp_path):
+    """The background and the bodies are both NeoHookean, each with its own E and nu; there is
+    no soft term (no Laplacian, no fitting)."""
+    cfg = {}
     materials = [{"id": 1, "ambient": True, "E": 4e-6, "nu": 0.0, "volume": 0.0},
                  {"id": 2, "ambient": False, "E": 5.6, "nu": 0.4, "volume": 0.0}]
     j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, materials, 3,
                            tmp_path / "solution.txt")
     assert [(m["id"], m["type"], m["E"], m["nu"]) for m in j["materials"]] == [
         (1, "NeoHookean", 4e-6, 0.0), (2, "NeoHookean", 5.6, 0.4)]
-    assert j["constraints"]["soft"] == [
-        {"data": str(tmp_path / "interface_constraint_laplacian.hdf5"), "weight": 1.0}]
+    assert "constraints" not in j

@@ -89,7 +89,8 @@ def test_minimum_separation_spec():
     R = spec.load_spec("minimum_separation")
     p = spec.validate(R, {"input": "m.msh", "sep": 1e-3,
                           "collision_pairs": [["a & ambient", "b & ambient"]]})
-    assert p["scale"] == 0.001 and p["use_laplacian"] is True
+    assert p["scale"] == 0.001
+    assert not {"use_laplacian", "use_graph_laplacian", "normalize_penalties"} & set(p)
     for bad in [
         {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a"]]},
         {"input": "m.msh", "sep": "big", "collision_pairs": [["a", "b"]]},
