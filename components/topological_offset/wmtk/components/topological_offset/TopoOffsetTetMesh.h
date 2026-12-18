@@ -723,7 +723,8 @@ public:
     /// written: the output takes only the face-tag bits (io::collect_input_set_tags()).
     void assign_face_labels();
     /// The held surfaces' curves and points, as tetwild and simwild hold theirs: the order-2 edges
-    /// (rims, non-manifold edges where labelled regions meet) tagged and held in tubes around
+    /// (rims, non-manifold edges where labelled regions meet, edges where one input's surface ends
+    /// against another's: the base's holds_order2_edge_at()) tagged and held in tubes around
     /// themselves, of half-width order2_envelope_ratio x envelope_size, one per label, and the
     /// curve ends and junctions anchored at that radius. After build_envelopes() and before the
     /// march, so the front, which the march makes, is never among them. Until 2026-11 the offset

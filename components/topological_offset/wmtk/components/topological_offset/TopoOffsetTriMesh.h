@@ -3509,7 +3509,8 @@ public:
     /// (init_surfaces_and_boundaries(); the curve group among them), so what 3D tags and holds in
     /// tubes here -- its order-2 edges and feature curves, codimension 2 -- is in 2D a point,
     /// held by an anchor (the base's anchor_feature_points()): every vertex where the tracked
-    /// curves end (one tracked segment) or three or more meet, at order2_envelope_ratio x
+    /// curves end (one tracked segment), three or more meet, or one input's curve ends against
+    /// another's (some label on exactly one of its tracked segments), at order2_envelope_ratio x
     /// envelope_size, 3D's order-2 edges; every input point (a point block,
     /// VertexExtra2d::point_inputs), selected or not, with its label, at feature_envelope_ratio x
     /// envelope_size, 3D's feature curves and points; and the isolated points of a complex

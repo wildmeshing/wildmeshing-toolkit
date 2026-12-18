@@ -773,8 +773,17 @@ std::string TopoOffsetTetMesh::label_name(const size_t bit) const
 void TopoOffsetTetMesh::hold_curves_and_points()
 {
     // See the declaration. As simwild after its insertion: the base's rule for which edges are
-    // order-2 (1 tracked face, or 3 and more), tagged here once and carried by the operations,
+    // order-2 (holds_order2_edge_at(): 1 tracked face, or 3 and more, or some label on exactly one
+    // of them, where one input's surface ends), tagged here once and carried by the operations,
     // each held in a tube around itself, one tube per label; the anchors where they end.
+    // The edges where two tracked surfaces of different labels meet are among them (the label
+    // rule), so nothing below tags them again: until 2026-12-18 the grow loop tagged each with the
+    // feature kind as well, in a tube of its own (label n_tags + 1), while the base's label rule
+    // awaited approval. MEASURED (12-18, the 3D suite's 29 cases): only double_sphere_through has
+    // such edges, 249, and the label rule tags exactly those (of its 277 order-2 edges); without
+    // the second tag a vertex on them is pulled toward its inputs' order-2 tubes, not that tube
+    // (tagged_edge_pull_envelope()), and the run ends after the same 4 rounds, worst AMIPS 83.74,
+    // with the same connectivity, 104 of 5264 vertices up to 0.6 order-2 half-widths apart.
     const double order2_eps = m_envelope_eps * m_offset_params.order2_envelope_ratio;
     const size_t n_order2 = tag_order2_edges(order2_eps, /*exact=*/true);
 
@@ -826,53 +835,6 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             input.edge_input.push_back(n_tags);
         }
     }
-    // PROVISIONAL (EXPERIMENTAL_t_ops_grow, whose R3 reads the stored state; the engine's per-label
-    // hold rule awaits approval): an edge is held iff holds_order2_edge() holds its count of
-    // tracked faces, or its count of the faces carrying some label i, the per-label rule
-    // set_input_curves() applies to the input. tag_order2_edges() above asks the total alone, so an
-    // edge on two faces of different labels (two tracked surfaces meeting there) is a curve the
-    // stored state does not see, and drop_stale_order2_tags() would drop an order-2 tag set on it
-    // by hand at the first collapse next to it. So each such edge is tagged here with the feature
-    // kind, held in a tube around itself as it lies now (label n_tags + 1, past the names, not
-    // written), and anchor_feature_points() below anchors its curves' ends and junctions. MEASURED
-    // (12-16 night): 249 such edges in double_sphere_through, exactly the loop's curves the stored
-    // state read as order 1 when the loop starts (277 at its end, after the splits); none in point
-    // and wall.
-    std::vector<std::array<size_t, 2>> held_by_label;
-    if (m_offset_params.t_ops_grow) {
-        for (const Tuple& e : get_edges()) {
-            const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
-            std::vector<size_t> ws;
-            for (const size_t t : get_incident_tids_for_edge(u, v)) {
-                for (const size_t w : oriented_tet_vids(t)) {
-                    if (w != u && w != v) ws.push_back(w);
-                }
-            }
-            wmtk::vector_unique(ws);
-            size_t n = 0;
-            std::map<LabelId, size_t> per_label;
-            for (const size_t w : ws) {
-                const FaceAttributes& fa =
-                    m_face_attribute[std::get<1>(tuple_from_face({{u, v, w}}))];
-                if (!fa.m_is_surface_fs) continue;
-                ++n;
-                for (const LabelId i : fa.labels()) ++per_label[i];
-            }
-            if (holds_order2_edge(n)) continue; // tag_order2_edges() tagged it
-            bool held = false;
-            for (const auto& [i, c] : per_label) held = held || holds_order2_edge(c);
-            if (!held) continue;
-            held_by_label.push_back({{u, v}});
-            input.edges.push_back({{input.edge_vertices.size(), input.edge_vertices.size() + 1}});
-            input.edge_vertices.push_back(m_vertex_attribute[u].m_posf);
-            input.edge_vertices.push_back(m_vertex_attribute[v].m_posf);
-            input.edge_input.push_back(n_tags + 1);
-        }
-        logger().info(
-            "\t[curves] {} edges held by a label's count of tracked faces and not by their total, "
-            "tagged with the feature kind (PROVISIONAL)",
-            held_by_label.size());
-    }
     if (!input.edges.empty()) {
         // Each edge on the input segment it lies on, of each input it tiles: the construction
         // keeps the curves where the input put them (its splits are midpoints of their edges),
@@ -891,9 +853,6 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         };
         utils::EmbedFeaturesResult placed;
         placed.edge_tiling.resize(input.edges.size());
-        for (size_t k = 0; k < held_by_label.size(); ++k) // each tiles its own segment
-            placed.edge_tiling[input.edges.size() - held_by_label.size() + k].push_back(
-                held_by_label[k]);
         std::vector<int64_t> ids;
         for (const Tuple& e : get_edges()) {
             const size_t eid = e.eid(*this);
@@ -939,9 +898,8 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         // reference's feature curves, and every feature edge received inside them, exactly,
         // before anything moves (build_envelopes() checked the faces before the edges were
         // tagged). The curve a tag expression selects is this mesh's, extracted here, with no
-        // curve in the reference: its tube stays around it as extracted, as does each edge held
-        // by a label's count (EXPERIMENTAL_t_ops_grow, above), each with its own label.
-        if (expression_curve || !held_by_label.empty()) {
+        // curve in the reference: its tube stays around it as extracted.
+        if (expression_curve) {
             utils::FeatureInputs& c = m_reference_curves;
             const size_t base = c.edge_vertices.size();
             c.edge_vertices.insert(

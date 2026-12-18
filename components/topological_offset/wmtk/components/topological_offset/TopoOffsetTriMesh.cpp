@@ -1765,7 +1765,10 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     // order-2 edges and feature curves are 2D's points, so there are no tubes to build here and
     // no edge to tag: the base's anchor_feature_points() anchors the order-2 vertices of the
     // tracked curves, which init_surfaces_and_boundaries() tracked at load (holds_order2_vertex():
-    // one tracked segment or three and more), and the input points. 3D's tubes around a
+    // one tracked segment or three and more; and some label on exactly one of them, where one
+    // input's curve ends against another's), and the input points. Until 2026-12-18 the grow loop
+    // anchored the last kind a second time, while the base's label rule awaited approval; MEASURED
+    // (12-18, the 2D suite's 65 cases): no such vertex in any, by either count. 3D's tubes around a
     // reference's curves (init_reference_feature_tubes()) have no 2D twin: a held point's
     // reference is the base's m_reference_points, which anchor_feature_points() centres the
     // point's ball on, and the 2D offset has no reference route yet.
@@ -1790,39 +1793,6 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    // PROVISIONAL (EXPERIMENTAL_t_ops_grow, whose R3 reads the stored state; the engine's per-label
-    // hold rule awaits approval): a vertex is held iff holds_order2_vertex() holds its count of
-    // tracked segments, or its count of the segments carrying some label i. anchor_feature_points()
-    // above asks the total alone, so a vertex where two tracked curves of different labels meet,
-    // one segment each, is a point the stored state reads as a curve vertex (order 1,
-    // TriMesh::get_order_of_vertex()). Each such vertex is anchored here, in the order-2 ball, so
-    // the engine reads it as a point (order 2, TriOptimizerMesh::substructure_order_of_vertex()).
-    // 3D's twin tags the edges where two tracked surfaces of different labels meet; 3D's order-2
-    // edges are 2D's points.
-    if (m_offset_params.t_ops_grow) {
-        size_t n_label = 0;
-        for (const Tuple& t : get_vertices()) {
-            const size_t vid = t.vid(*this);
-            size_t n = 0;
-            std::map<LabelId, size_t> per_label;
-            for (const Tuple& e : get_one_ring_edges_for_vertex(vid)) {
-                if (!is_edge_on_surface(e)) continue; // as anchor_feature_points() counts
-                ++n;
-                for (const LabelId i : m_edge_attribute[e.eid(*this)].labels()) ++per_label[i];
-            }
-            if (n == 0 || holds_order2_vertex(n)) continue; // none, or anchored above
-            bool held = false;
-            for (const auto& [i, c] : per_label) held = held || holds_order2_vertex(c);
-            if (!held) continue;
-            ++n_label;
-            enable_feature_point_tracking();
-            n_anchors += anchor_feature_point(vid, order2_eps);
-        }
-        logger().info(
-            "\t[curves] {} vertices held by a label's count of tracked segments and not by their "
-            "total, anchored (PROVISIONAL)",
-            n_label);
-    }
     if (m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
         // A complex's isolated points, its vertices on none of its edges, that are no input
         // point: anchored where they are, at an input point's radius, as in 3D (an order-2 vertex
