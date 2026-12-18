@@ -907,7 +907,7 @@ TEST_CASE("exact-swept-accept-2d", "[offset][exact_swept][2d]")
     //      and lowers it at a halving stands at the first such halving, counted there; and its
     //      decision is the "exact" rule's, the ring's sum of tri_energy(), at every position
     //      tested (the swept change is exact here);
-    //  (2) the collapse rule (collapse_before_vertex(), collapse_edge_after()) through the engine's
+    //  (2) the collapse rule (collapse_edge_before(), collapse_edge_after()) through the engine's
     //      collapse_edge(): under "exact_swept" each collapse of the vertex onto a ring vertex is
     //      decided as under "exact", the same result mesh; the AMIPS terms alone (the swept term
     //      left out) decide otherwise in some.

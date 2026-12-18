@@ -441,11 +441,16 @@ bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
     // between a band cell and a cell of its old region's complement bounds nothing any more -- the
     // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
     // and the faces it uncovers are front, not that region's surface, from the flip on.
+    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a cell the loop gives the band keeps
+    // every tag (t_ops_loop()'s add_band()), so a cell's regions are its tags as stored, as the
+    // loop's tracking reads them (face_is_on_surface()). Read as above, the region boundary a
+    // join covers would be untracked while the loop still tracks it. As 2D's
+    // edge_bounds_regions().
     const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
     if (opp) {
         const auto regions = [&](const size_t t) {
             const CellTag& g = m_tet_attribute[t].tag;
-            return cell_is_offset_band(t) ? m_offset_params.protected_kept(g) : g;
+            return cell_is_offset_band(t) && !m_t_ops ? m_offset_params.protected_kept(g) : g;
         };
         if (regions(f.tid(*this)) != regions(opp->tid(*this))) return true;
     }
@@ -539,8 +544,10 @@ bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
     // is surface_envelope_for_face()'s to answer, and is excluded here for vertex_is_held().
     // Every region boundary, the input complex's included, in the loop as in a TetWild pass --
     // a region face the front lies along too (BOTH HELD AND FRONT), by its class, as
-    // surface_envelope_for_face() holds it.
-    return !face_is_offset_surface_live(f) || face_is_region(f.fid(*this));
+    // surface_envelope_for_face() holds it. The grow loop: every tracked face
+    // (m_t_ops_grow_hold_tracked).
+    return m_t_ops_grow_hold_tracked || !face_is_offset_surface_live(f) ||
+           face_is_region(f.fid(*this));
 }
 
 bool TopoOffsetTetMesh::vertex_is_held(const size_t vid) const
@@ -737,6 +744,14 @@ bool TopoOffsetTetMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TetOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    // The loop's sides of the level set (t_ops_side_excess()), the excess where the move started
+    // recorded by smooth_before(). As 2D's.
+    // The grow loop's smoothing pass reads its own sides (m_t_ops_grow_side_ok). As 2D's.
+    if (m_t_ops_grow_side_ok) {
+        if (!m_t_ops_grow_side_ok(vid, p)) return false;
+    } else if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) {
+        return false;
+    }
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -758,8 +773,17 @@ std::string TopoOffsetTetMesh::label_name(const size_t bit) const
 void TopoOffsetTetMesh::hold_curves_and_points()
 {
     // See the declaration. As simwild after its insertion: the base's rule for which edges are
-    // order-2 (1 tracked face, or 3 and more), tagged here once and carried by the operations,
+    // order-2 (holds_order2_edge_at(): 1 tracked face, or 3 and more, or some label on exactly one
+    // of them, where one input's surface ends), tagged here once and carried by the operations,
     // each held in a tube around itself, one tube per label; the anchors where they end.
+    // The edges where two tracked surfaces of different labels meet are among them (the label
+    // rule), so nothing below tags them again: until 2026-12-18 the grow loop tagged each with the
+    // feature kind as well, in a tube of its own (label n_tags + 1), while the base's label rule
+    // awaited approval. MEASURED (12-18, the 3D suite's 29 cases): only double_sphere_through has
+    // such edges, 249, and the label rule tags exactly those (of its 277 order-2 edges); without
+    // the second tag a vertex on them is pulled toward its inputs' order-2 tubes, not that tube
+    // (tagged_edge_pull_envelope()), and the run ends after the same 4 rounds, worst AMIPS 83.74,
+    // with the same connectivity, 104 of 5264 vertices up to 0.6 order-2 half-widths apart.
     const double order2_eps = m_envelope_eps * m_offset_params.order2_envelope_ratio;
     const size_t n_order2 = tag_order2_edges(order2_eps, /*exact=*/true);
 
@@ -886,7 +910,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
                 c.edges.push_back(
                     {{input.edges[k][0] - m_input_features.edge_vertices.size() + base,
                       input.edges[k][1] - m_input_features.edge_vertices.size() + base}});
-                c.edge_input.push_back(n_tags);
+                c.edge_input.push_back(input.edge_input[k]);
             }
         }
         init_reference_feature_tubes(feature_eps, /*exact=*/true);
@@ -1217,7 +1241,78 @@ void TopoOffsetTetMesh::label_input_complex()
         for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = 0;
         for (const Tuple& e : edges) m_edge_attribute[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
-        label_offset(k);
+        if (offsets[k].feature_selection) {
+            // EXPERIMENTAL_t_ops_grow: I is the tracked feature the selection names and its faces,
+            // as in 2D (TopoOffsetTriMesh::label_input_complex()); several features: names joined
+            // by " ; ".
+            if (m_offset_params.direction(k) != Direction::Out) {
+                log_and_throw_error(
+                    "offsets[{}]: a tracked feature as the selection takes direction 'out' (the "
+                    "forbidden features decide the side)",
+                    k);
+            }
+            std::set<std::string> want;
+            for (size_t i = 0, j; i <= offsets[k].selection.size(); i = j + 3) {
+                j = offsets[k].selection.find(" ; ", i);
+                if (j == std::string::npos) j = offsets[k].selection.size();
+                want.insert(offsets[k].selection.substr(i, j - i));
+            }
+            std::set<std::string> met;
+            TrackedFeatures tf;
+            const auto take = [&](const int id) {
+                if (!want.count(tf.names[size_t(id)])) return false;
+                met.insert(tf.names[size_t(id)]);
+                return true;
+            };
+            const auto label_face = [&](const std::array<size_t, 3>& f) {
+                m_face_extra[std::get<1>(tuple_from_face(f))].label = 1;
+                for (int i = 0; i < 3; ++i) {
+                    m_edge_attribute[tuple_from_edge({{f[size_t(i)], f[size_t((i + 1) % 3)]}})
+                                         .eid(*this)]
+                        .label = 1;
+                    m_vertex_extra[f[size_t(i)]].label = 1;
+                }
+            };
+            for (const Tuple& t : tets) {
+                const size_t tid = t.tid(*this);
+                if (!take(tracked_feature_t(tf, tid))) continue;
+                m_tet_attribute[tid].label = 1;
+                const auto vs = oriented_tet_vids(tid);
+                for (int i = 0; i < 4; ++i) {
+                    std::array<size_t, 3> f;
+                    for (int j = 0, n = 0; j < 4; ++j) {
+                        if (j != i) f[size_t(n++)] = vs[size_t(j)];
+                    }
+                    label_face(f);
+                }
+            }
+            for (const Tuple& f : faces) {
+                const auto fv = get_face_vids(f);
+                if (take(tracked_feature_f(tf, fv))) label_face(fv);
+            }
+            for (const Tuple& e : edges) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!take(tracked_feature_e(tf, a, b))) continue;
+                m_edge_attribute[e.eid(*this)].label = 1;
+                m_vertex_extra[a].label = 1;
+                m_vertex_extra[b].label = 1;
+            }
+            for (const Tuple& v : verts) {
+                const size_t vid = v.vid(*this);
+                if (take(tracked_feature_v(tf, vid))) m_vertex_extra[vid].label = 1;
+            }
+            for (const std::string& w : want) {
+                if (!met.count(w)) {
+                    log_and_throw_error(
+                        "offsets[{}]: no tracked feature is named '{}'; the features: {}",
+                        k,
+                        w,
+                        fmt::join(tf.names, " ; "));
+                }
+            }
+        } else {
+            label_offset(k);
+        }
         for (const Tuple& t : tets) {
             if (m_tet_attribute[t.tid(*this)].label != 0) m_offset_has_cells[k] = true;
         }
@@ -2406,8 +2501,13 @@ void TopoOffsetTetMesh::init_band_exact()
             m_input_complex_envelope);
         // "front_flux" and "exact": where bisectors within reach of the input can be, from
         // the input alone (ExactBandIntegral::prepare_front_flux()). The front form reads
-        // it, and both rules' band term that cancels (tet_energy()).
-        if (exact_rule) {
+        // it, and both rules' band term that cancels (tet_energy()). Nothing reads it under
+        // "exact_swept": band_term_cancels() returns before front_flux_flag(), and the front
+        // form is "front_flux"'s alone. MEASURED (p70565 piece04 at r10, the growth loop,
+        // serial): 186 s of a 322 s run; out.msh identical there and on the 9-case 3D subset.
+        const bool ff_rule = m_offset_params.band_volume_rule == "exact" ||
+                             m_offset_params.band_volume_rule == "front_flux";
+        if (ff_rule) {
             const auto t0 = std::chrono::steady_clock::now();
             eb->prepare_front_flux(m_offset_params.target_distance);
             logger().info(
@@ -2466,7 +2566,7 @@ void TopoOffsetTetMesh::init_band_exact()
                     sigma_r,
                     value_slots,
                     m_region_envelopes[r]);
-                if (exact_rule) er->prepare_front_flux(region_delta(int(r)));
+                if (ff_rule) er->prepare_front_flux(region_delta(int(r)));
                 m_region_band_exact.push_back(std::move(er));
             }
         }
@@ -2625,6 +2725,21 @@ bool TopoOffsetTetMesh::is_order_2_edge(const Tuple& e) const
 
 size_t TopoOffsetTetMesh::get_order_of_vertex(const size_t vid) const
 {
+    // EXPERIMENTAL_t_ops_loop: from the faces as face_is_on_surface() then reads them, from the
+    // tags, not the stored order, which the loop does not keep (2D reads its orders live,
+    // TriMesh); cached inside the loop's link condition (m_t_ops_in_link). The grow loop
+    // (EXPERIMENTAL_t_ops_grow) keeps the stored order (TOpsGrow3d.cpp).
+    if (m_t_ops && !m_offset_params.t_ops_grow) {
+        if (!m_t_ops_in_link.local()) return compute_vertex_order(vid);
+        const int64_t entity = m_t_ops_entity.local();
+        std::vector<std::pair<int64_t, size_t>>& at = m_t_ops_order_cache.local()[vid];
+        for (const auto& [e, order] : at) {
+            if (e == entity) return order;
+        }
+        const size_t order = compute_vertex_order(vid);
+        at.emplace_back(entity, order);
+        return order;
+    }
     return m_vertex_attribute.at(vid).m_order;
 }
 
@@ -2665,20 +2780,28 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
     if (m_offset_params.optimize_offset) record_held_patches();
 
 
-    // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
-    repulsion_smoothing();
+    // EXPERIMENTAL_t_ops_no_march (Uday 12-10): no march and no repulsion pass (it pushes the
+    // marched edges' outer ends). O starts empty, the front is the input complex's boundary, and
+    // the loop's takes grow O from round 1 (vertex_take/DESIGN.md, revision 16:50). As in 2D.
+    if (m_offset_params.t_ops_no_march) {
+        logger().info(
+            "\t[construction] EXPERIMENTAL_t_ops_no_march: no march; O starts empty on the input "
+            "complex's boundary");
+    } else {
+        // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
+        repulsion_smoothing();
 
+        // initialize offset
+        logger().info("Initializing offset...");
+        // marching_tets() chooses the placement itself (construction_mode) and leaves the split
+        // mode at Midpoint.
+        marching_tets();
 
-    // initialize offset
-    logger().info("Initializing offset...");
-    // marching_tets() chooses the placement itself (construction_mode) and leaves the split mode
-    // at Midpoint.
-    marching_tets();
-
-    m_edge_split_mode = EdgeSplitMode::Midpoint;
-    consolidate_mesh();
-    if (m_offset_params.debug_output) { // intermediate output
-        write_debug_frame("marching");
+        m_edge_split_mode = EdgeSplitMode::Midpoint;
+        consolidate_mesh();
+        if (m_offset_params.debug_output) { // intermediate output
+            write_debug_frame("marching");
+        }
     }
 
     // Must stay outside the branch above and unconditional: consolidating renumbers, which
@@ -3501,6 +3624,19 @@ void TopoOffsetTetMesh::release_covered_face_tags()
     }
 }
 
+CellTag TopoOffsetTetMesh::face_own_tags_held(const size_t fid) const
+{
+    // See the declaration.
+    CellTag own;
+    if (m_sheet_tag > 0 && m_face_extra[fid].on_sheet) own.insert(m_sheet_tag);
+    const size_t F = m_face_tag_names.size();
+    const LabelIds& set = m_face_attribute[fid].labels();
+    for (const auto& [id, bit] : m_face_tag_bit) {
+        if (size_t(bit) < F && set.contains(LabelId(bit))) own.insert(id);
+    }
+    return own;
+}
+
 bool TopoOffsetTetMesh::offset_is_manifold()
 {
     // collect tets in closed offset (labelled 1 or 2)
@@ -3566,9 +3702,13 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat tet is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TetOptimizerMesh::smooth_after()).
+    // Inside a whole join of EXPERIMENTAL_t_ops_loop every cell passes (see m_t_ops_join).
+    const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
+    if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }
+    if (m_t_ops_grow_check && !grow_checked && !m_t_ops_grow_check(tets)) return false;
     return true;
 }
 
@@ -3650,10 +3790,12 @@ void TopoOffsetTetMesh::write_input_complex(const std::string& path)
 void TopoOffsetTetMesh::write_vtu(const std::string& path, MeshMap* output, const bool result)
 {
     if (!m_params.output_enabled && !output) return;
-    write_vtu_frame(gather_vtu_frame(path), output, result);
+    write_vtu_frame(gather_vtu_frame(path, result), output, result);
 }
 
-TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::string& path)
+TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
+    const std::string& path,
+    const bool result)
 {
     VtuFrame fr;
     fr.path = path;
@@ -3827,8 +3969,13 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // before it.
     const Envelope* band_env =
         m_offset_potential && m_input_complex_envelope ? m_input_complex_envelope.get() : nullptr;
+    // A result keeps none of the energy fields (write_vtu_frame()), so it leaves them NaN: each
+    // band cell's exact integral, read up to three times (tet_energy(), band_cell_term(),
+    // band_exact_for()->value()). MEASURED (p70565 piece04 at r10, 188094 tets, the growth loop,
+    // serial): the output step 924.5 s -> 3.7 s, the run 1240.5 s -> 322.4 s; the 9-case 3D
+    // subset 5.9 s -> 2.6 s; out.msh identical in both.
     const bool energy_fields =
-        band_env && (m_offset_params.band_volume_rule != "exact" || m_band_exact);
+        !result && band_env && (m_offset_params.band_volume_rule != "exact" || m_band_exact);
     // Per cell, on the mesh's threads: each cell writes its own row k.
     std::atomic<size_t> n_gap_threw{0}; // band cells whose exact integral threw: band_gap_bars NaN
     diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t kb, const size_t ke) {
@@ -3843,11 +3990,13 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
             // The energy reads the band term, which needs the input's triangles and one region
             // (band_cell_term()); the construction frames are written before they exist.
             if (!energy_fields) continue;
-            const double e = tet_energy(t_id);
+            // The loop (m_t_ops) has no band term, its frames included, unless asked (Uday
+            // 12-09): there tet_energy is the AMIPS term alone and the band fields stay NaN.
+            const double e = tet_energy(t_id, !m_t_ops);
             if (!(e < MAX_ENERGY)) continue;
             fr.tet_e[k] = e;
             fr.amips_term[k] = e;
-            if (!cell_is_offset_band(t_id)) continue;
+            if (m_t_ops || !cell_is_offset_band(t_id)) continue;
             const std::array<size_t, 4> vids = oriented_tet_vids(t_id);
             const double b = band_cell_term(vids);
             fr.band_term[k] = b;

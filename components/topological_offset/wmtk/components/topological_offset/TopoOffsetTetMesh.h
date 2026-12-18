@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 
 #include <wmtk/TetMesh.h>
 #include <wmtk/TetOptimizerMesh.h>
@@ -29,6 +30,7 @@
 #include "ExactBandIntegral.hpp"
 #include "OffsetPotential.hpp"
 #include "Parameters.h"
+#include "TrackedFeatures.hpp"
 
 // clang-format off
 #include <wmtk/utils/DisableWarnings.hpp>
@@ -110,6 +112,12 @@ public:
     /// never split again. Read by growth only.
     bool m_growth_split_point = false;
 
+    /// EXPERIMENTAL_t_ops_sigma_layer (12-10): f, linear on each edge, 1 on Σ (the no-contact
+    /// sets), the layer f = 1/2; set by the repair, carried by the edge splits
+    /// (marching_split_edge_before()), kept by a collapse's survivor; the take adds no point with
+    /// f > 1/2 to S. As 2D's VertexExtra2d::m_sigma_f, which says more.
+    double m_sigma_f = 0.;
+
     /// How much the vertex's latest front solve changed its own error,
     /// |r(after) - r(before)| / front_conv_frac() (r = relative_residual()), in bars -- 0 for a
     /// move that was refused and rolled back -- and the operation group that solve ran in
@@ -183,7 +191,8 @@ public: // mode for splitting in marching tets
         SphereTrace = 1, // marching_tets (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
-        Optimization = 5 // the optimization phase; the shared engine places the vertex
+        Optimization = 5, // the optimization phase; the shared engine places the vertex
+        TSplit = 6 // EXPERIMENTAL_t_ops_loop's t_split: at m_t_split's fraction from its end
     };
 
 public:
@@ -221,6 +230,22 @@ public:
     /// Set by hold_curves_and_points(): the engine's feature tags hold the edge tags, and its
     /// anchors the input points.
     bool m_edge_tags_held = false;
+    /// The tracked features (EXPERIMENTAL_t_ops_grow; TOpsGrow3d.cpp), 2D's
+    /// (TopoOffsetTriMesh::TrackedFeatures) one dimension up. A region = the tets of one tag set;
+    /// a face is tracked if it carries a face tag or its two sides differ (tets of unlike tag sets,
+    /// or a tet and the outside of the mesh), and a surface = the tracked faces with the same sides
+    /// and face tags; an edge is a curve edge if it carries an edge tag or has 1, 3+ or two tracked
+    /// faces of different surfaces at it, and a curve = the curve edges with the same tag sets
+    /// around, edge tags and face tags; a point = a vertex with a point tag, with 1 or 3+ curve
+    /// edges, with two curve edges of different curves, or with no curve edge and tracked faces of
+    /// two or more surfaces. Each simplex lies in exactly one feature. Read from the tags with
+    /// `skip` (the bands' output tags) left out; numbered in the order met, named as the grow log
+    /// prints them (TrackedFeatures.hpp, shared with 2D).
+    using TrackedFeatures = topological_offset::TrackedFeatures;
+    int tracked_feature_t(TrackedFeatures& tf, size_t tid);
+    int tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f);
+    int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
+    int tracked_feature_v(TrackedFeatures& tf, size_t v);
     /// The surface group as loaded, kept because the classification below is redone on demand.
     MatrixXd m_sheet_V;
     MatrixXi m_sheet_F;
@@ -698,7 +723,8 @@ public:
     /// written: the output takes only the face-tag bits (io::collect_input_set_tags()).
     void assign_face_labels();
     /// The held surfaces' curves and points, as tetwild and simwild hold theirs: the order-2 edges
-    /// (rims, non-manifold edges where labelled regions meet) tagged and held in tubes around
+    /// (rims, non-manifold edges where labelled regions meet, edges where one input's surface ends
+    /// against another's: the base's holds_order2_edge_at()) tagged and held in tubes around
     /// themselves, of half-width order2_envelope_ratio x envelope_size, one per label, and the
     /// curve ends and junctions anchored at that radius. After build_envelopes() and before the
     /// march, so the front, which the march makes, is never among them. Until 2026-11 the offset
@@ -773,7 +799,7 @@ public:
      *
      * Loop (the default; the loop and the repulsion passes): this component's energy E. Every rule
      * compares the SUM of tet_energy() over the cells an operation changes, before against after:
-     * collapses (collapse_before_vertex() / collapse_after_connectivity()), swaps
+     * collapses (collapse_edge_before() / collapse_after_connectivity()), swaps
      * (swap_after_cells(); the 4-4 / 5-6 case search, swap_edge_44_energy(), and the face swap's
      * gate, swap_face_before(), on candidate_energy()), the smoothing veto and the projected step
      * (smoothing_ring_energy()). The engine's
@@ -1192,7 +1218,7 @@ public:
      *     parent face containing the edge take that face's, and the new faces between a link
      *     edge and the midpoint are reset (split_after_cells()).
      *   - collapse: (v1,l1,l2) and (v2,l1,l2) around the edge are merged (FaceExtra::merge())
-     *     onto (v2,l1,l2) (collapse_before_vertex() / collapse_after_vertex()); the other faces
+     *     onto (v2,l1,l2) (collapse_edge_before() / collapse_after_vertex()); the other faces
      *     are renamed in place and keep their slots.
      *   - swap: the old cells' faces are captured (swap_before_interior() /
      *     swap_before_surface()); a new cell's face that was one of them keeps its value, every
@@ -1303,7 +1329,7 @@ public:
      * WHERE IT IS COMPARED: always as the SUM of tet_energy() over the cells an operation changes,
      * before against after, the cells summed in the same order each time -- in the loop. In a
      * TetWild pass none of the rules below reads it: TetWild's own decide (m_op_rules).
-     *   - Collapse: before = the sum over v1's ring (collapse_before_vertex()); after = the sum
+     *   - Collapse: before = the sum over v1's ring (collapse_edge_before()); after = the sum
      *     over the survivor's ring less v2's old cells outside v1's ring, which keep their corners
      *     and labels (collapse_after_connectivity()). Refused unless after <= before (a tie passes,
      *     a NaN refuses).
@@ -2012,6 +2038,12 @@ public:
     /// returns true; returns whether one did. A band face on the domain boundary counts.
     template <typename F>
     bool for_each_live_offset_face_at(size_t vid, F&& fn) const;
+    /// Every face through vid, from vid's own tet list alone: fn(sorted vertex triple, ta, tb),
+    /// ta < tb its two tets, tb = size_t(-1) for a face of the domain boundary, until fn returns
+    /// true; returns whether one did. for_each_live_offset_face_at() and, under m_t_ops,
+    /// vertex_is_on_surface() read the faces so.
+    template <typename F>
+    bool for_each_face_pair_at(size_t vid, F&& fn) const;
     /**
      * @brief Re-derive m_is_on_offset for one vertex from the cell labels, exactly.
      *
@@ -2029,6 +2061,16 @@ public:
      * unhold a vertex that is still on a region boundary. See the CLAUDE.md note.
      */
     void refresh_offset_membership(size_t vid);
+    /// After a cell's label changed, main's rule for its faces, edges and corners (label_cleanup(),
+    /// and EXPERIMENTAL_t_ops_loop after each of its operations), as 2D's
+    /// refresh_edge_after_relabel() and refresh_vertex_after_relabel(): the face's label; a region
+    /// face keeps its class (held), a face on the live front takes
+    /// the offset class, an offset face no longer on it is released; the edge's label; the
+    /// vertex's label, front membership (refresh_offset_membership()) and surface flag
+    /// (vertex_has_tracked_face()). Faces first: the vertex's reads the faces'.
+    void refresh_face_after_relabel(const Tuple& f);
+    void refresh_edge_after_relabel(const Tuple& e);
+    void refresh_vertex_after_relabel(size_t v);
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset face,
     /// and how many are the other way round. Whole-mesh, O(V x ring); zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
@@ -2331,7 +2373,10 @@ public:
     /// After the base accepted: the repulsion rounds' embedding check (repulsion_embedding_kept())
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
-    bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
+    /// The state collapse_after_vertex() reads, which collapse_edge_before() takes last: the
+    /// merged faces' extras, the edge labels, the flattest cell, the edge's link. Alone under
+    /// EXPERIMENTAL_t_ops_loop (the engine's bookkeeping-only collapse). As 2D's.
+    void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
     /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
@@ -2357,6 +2402,10 @@ public:
         size_t c,
         size_t d) override;
     bool swap_after_cells(const std::vector<size_t>& tids, bool is_surface_flip) override;
+    /// The energy rule's before-half of a surface flip (swap_before_surface(): main's flips and
+    /// the loop's front flips): the sum over the replaced cells, the record the 4-4 / 5-6 case
+    /// search reads, the band cells "exact_swept" replaces.
+    void swap_energy_before_surface(const std::vector<size_t>& tids);
 
     /**
      * @brief Split policy that is the offset's own: which region tag the two child tets inherit,
@@ -2404,6 +2453,11 @@ public:
     /// exempted it from the envelopes. init_surfaces_and_boundaries() tracks the faces it holds
     /// of at load; untrack_covered_boundaries() asks it again after the band's retagging.
     bool face_is_tag_boundary(const Tuple& f) const;
+    /// The tags face `fid` (Tuple::fid()) carries itself: the sheet group (on_sheet) and its face
+    /// tags (their input-set bits), as face_is_tag_boundary() reads them. The loop
+    /// (t_ops_loop()) tracks a face that carries one; it never releases them where the band
+    /// covers the face. 2D's edge_own_tags_held().
+    CellTag face_own_tags_held(size_t fid) const;
 
     /// Whether edge `loc` lies on a region boundary / on the offset surface, by the cached face
     /// classes.
@@ -2697,7 +2751,7 @@ public:
     static constexpr double kFlatThreshold = 1e-3;
     /// The flattest tet in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
-    /// The collapse energy rule's before half (collapse_before_vertex()), compared by
+    /// The collapse energy rule's before half (collapse_edge_before()), compared by
     /// collapse_after_connectivity(). The cells a collapse changes are v1's ring (removed, or
     /// given v2 in place of v1): `before` is tet_energy_sum() over it. v2's other cells keep their
     /// slots, corners and labels and so their energy, and are left out of both sums (`v2_only`,
@@ -2721,7 +2775,7 @@ public:
     };
     mutable wmtk::threading::enumerable_thread_specific<CollapseVolume> m_collapse_volume;
     /**
-     * @brief The link of the collapsed edge, captured in collapse_before_vertex().
+     * @brief The link of the collapsed edge, captured in collapse_edge_before().
      *
      * Which vertices a collapse can move off the offset surface, exactly: the faces that DIE are
      * the ones carrying both endpoints, (v1, v2, w) for w in the link, so only v2 and those w can
@@ -2782,7 +2836,8 @@ public:
         const auto found = try_tuple_from_face(vids);
         if (!found) return m_envelope; // the split's verdict on a parent face of another class
         const Tuple& f = std::get<0>(*found);
-        if (f.switch_tetrahedron(*this) && face_is_offset_surface_live(f)) {
+        if (!m_t_ops_grow_hold_tracked && f.switch_tetrahedron(*this) &&
+            face_is_offset_surface_live(f)) {
             return m_tetwild_pass ? m_offset_envelope : nullptr;
         }
         return face_is_held(f) ? TetOptimizerMesh::surface_envelope_for_face(vids, attr) : nullptr;
@@ -3300,7 +3355,7 @@ public:
      * base's. The loop's case: switches off the engine's own AMIPS^3 collapse rule (`q` the
      * AMIPS^3 of a reshaped cell, `ring_max` that of v1's ring), so the energy decides in its
      * place -- the sum of tet_energy() over the cells the collapse changes, before
-     * (collapse_before_vertex()) against after (collapse_after_connectivity()). The AMIPS^3 bound
+     * (collapse_edge_before()) against after (collapse_after_connectivity()). The AMIPS^3 bound
      * cannot refuse early: the energy is a sum, and a cell's AMIPS term can rise while the sum
      * falls.
      */
@@ -3482,6 +3537,202 @@ public:
     bool invariants(const std::vector<Tuple>& tets) override;
     //// overriden splits/invariants
 
+    /**
+     * @brief EXPERIMENTAL_t_ops_loop (see the spec, whose doc is the full description), 3D: the
+     * 3D twin of TopoOffsetTriMesh::t_ops_loop() (TOpsLoop2d.cpp), which says what each stage
+     * does and why; here one dimension up: cells are tets, the front is the faces with one cell
+     * in S, a split edge has a ring of cells. S is the input region (cell label 1) and the band
+     * (label 2), born by main's march. The march writes the band's output tags over a cell's own
+     * but the protected ones (set_offset_tet_tags()); in the loop a cell joining the band adds
+     * them to its own, and a cell leaving it drops them alone.
+     */
+    void t_ops_loop();
+    /**
+     * EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the 3D twin of TopoOffsetTriMesh::t_ops_grow()
+     * (TOpsGrow2d.cpp at 135b33f27b), the growth loop of
+     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md one dimension up. Membership in O
+     * is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
+     * O), which every split carries to the pieces of the simplex it splits. As 2D's: takes at the
+     * front vertices in the two-queue order, precondition (C) restored by the gap cut before
+     * each take; permission and input per tracked feature; the termination length l_k from
+     * EXPERIMENTAL_t_ops_growth_termination_len; with WMTK_GROW_REMESH=1, a remesh of the whole
+     * mesh between rounds (R3). 3D, one Out entry, after construct_offset() without the march.
+     */
+    void t_ops_grow();
+    /// Set by t_ops_loop(), as 2D's: face_is_on_surface(), vertex_is_on_surface() and
+    /// get_order_of_vertex() read the cells' tags, the collapse hooks keep the bookkeeping alone.
+    bool m_t_ops = false;
+    /// Under m_t_ops, as 2D's m_t_ops_entity: >= 0, face_is_on_surface() tracks only the faces
+    /// whose two cells differ in this tag (one tag's boundary alone); -2: no face (the mesh
+    /// alone); -1: every boundary. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<int64_t> m_t_ops_entity{int64_t(-1)};
+    /// Set by t_ops_loop() around its link condition (substructure_link_condition()), which asks a
+    /// vertex's order once per tracked face at the edge's ends: get_order_of_vertex() then caches
+    /// the orders it computes (m_t_ops_order_cache, cleared at each set), the mesh and
+    /// m_t_ops_entity not changing within one call. 2D reads its orders live (TriMesh); 3D stores
+    /// them (m_order), which the loop's tracking from the tags does not keep, so under m_t_ops
+    /// they are computed. MEASURED (12-07, the 3D port's first version, a sphere overlay):
+    /// computing each one each time was ~85% of the link condition's time. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_in_link{char(0)};
+    /// Per vertex, its order under each tracked set asked (m_t_ops_entity).
+    mutable wmtk::threading::enumerable_thread_specific<
+        std::unordered_map<size_t, std::vector<std::pair<int64_t, size_t>>>>
+        m_t_ops_order_cache;
+    /// Set by t_ops_loop() around its serial length collapses (12-09): the link condition keeps
+    /// m_t_ops_order_cache from one call to the next instead of clearing it at each tracked set,
+    /// and each collapse clears it at the vertices whose star it changes. A vertex's order reads
+    /// its star alone (TetMesh::compute_vertex_order(): its faces, the edges at it and the tags of
+    /// the cells around them). MEASURED (12-09, r10 cube, trial 2's step 4, 20 s profile): the
+    /// link condition was 80% of the step, 65% recomputing orders. Per thread.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_keep_orders{char(0)};
+    /// As 2D's m_t_ops_join: inside a whole join, invariants() lets a flat or inverted cell pass.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
+    /// As 2D's m_t_ops_hold: around a length collapse, collapse_edge_after() holds every tracked
+    /// face the collapse moves inside its envelope, the engine's after-check.
+    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
+    /// Under m_t_ops: cell tid's tags as tracking reads them: as stored. As 2D's.
+    CellTag t_ops_tags(size_t tid) const;
+    /// Under m_t_ops: whether face `fid` (Tuple::fid()) between cells t1 and t2 is tracked, as
+    /// face_is_on_surface() says (see there); vertex_is_on_surface() asks it of the faces it finds
+    /// in the vertex's own tet list.
+    bool face_tracked_live(size_t fid, size_t t1, size_t t2) const;
+    /// EXPERIMENTAL_t_ops_loop's t_split: the split of an edge at `fraction` from end `from`,
+    /// exactly (EdgeSplitMode::TSplit, marching_split_edge_before()); new_vertex is the vertex it
+    /// made (marching_split_edge_after()). As 2D's.
+    struct TSplitPlacement
+    {
+        size_t from = 0;
+        Rational fraction = Rational(0.5);
+        size_t new_vertex = size_t(-1);
+    };
+    wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
+    /// Under m_t_ops, where vertex vid lies by its cells' labels, for the loop's smoothing
+    /// (EXPERIMENTAL_t_ops_smooth): on the input region (a cell of label 1), in the band alone,
+    /// off S alone, or on the front (cells of the band and of label 0). As 2D's.
+    enum class TOpsSide { Input, Band, Off, Front };
+    TOpsSide t_ops_side(size_t vid) const;
+    /// Under m_t_ops, S full at v: every edge, face and cell of v's closed star whose corners are
+    /// all on S is in S; for v on S, the cone link condition Lk(v) n S = Lk(v, S). Read by the
+    /// loop's steps and whole join and by swap_after_cells(). As 2D's t_ops_full_at(), which reads
+    /// v's open star alone; the loop's lambda full_at() until 12-08.
+    bool t_ops_full_at(size_t v) const;
+    /// Swaps swap_after_cells() refused for leaving S not full, for the loop's report. As 2D's.
+    std::atomic<size_t> m_t_ops_swap_not_full{0};
+    /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
+    /// that cannot advance next to a region, as the loop marked them at the start of its length
+    /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
+    /// reading of whether a
+    /// vertex can advance (a front vertex more than tol inside the level set whose take takes
+    /// a face), set for the loop's run.
+    std::vector<char> m_t_ops_cannot_advance;
+    std::function<bool(size_t)> m_t_ops_can_advance;
+    /// The operations t_ops_cannot_advance_kept() refused, for the loop's report.
+    std::atomic<size_t> m_t_ops_cannot_advance_refused{0};
+    /// Whether no marked vertex within two edges of a vertex of the cells tids (an operation's new
+    /// cells) can advance; false, and counted, refuses the operation, which the engine rolls back.
+    bool t_ops_cannot_advance_kept(const std::vector<size_t>& tids);
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): set around its remeshing
+    /// operations, null elsewhere. invariants() asks it last, with the tets the operation made, on
+    /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
+    /// (connectivity and the attribute groups, labels included). As 2D's.
+    std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's
+    /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
+    /// collapse_edge_before() asks the first (O's faces at v1, the level set, O's order) after the
+    /// base's rules, and the second (O's link condition) last, after the link condition with the
+    /// features. False refuses; the loop counts its
+    /// own refusals.
+    std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's own
+    /// swap rules on the engine's swap, null elsewhere: asked first in swap_before_interior()
+    /// (surface false) and in swap_before_surface() (true) with the ring's tets. False refuses;
+    /// the loop counts its own refusals.
+    std::function<bool(const std::vector<size_t>&, bool)> m_t_ops_grow_swap_hook;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow3d.cpp): set
+    /// around the pass, null elsewhere. In place of the loop's cell-label sides (t_ops_side()),
+    /// which do not see O's two-, one- and zero-dimensional parts: how vertex vid moves (0
+    /// frozen, 1 the engine's move, 2 along the level set, smooth_front_on_level_set()), read by
+    /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
+    /// level set, read by smoothing_position_is_allowed(). As 2D's.
+    std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    /// 12-16 night (the grow loop's R3d sets it, the only path since 12-17, before it env
+    /// WMTK_GROW_SMOOTH_TRIES=1): a role-1 move whose full step the grow check refuses tries
+    /// x0 + 2^-k (y - x0), k < project_line_search_steps, each under the engine's tests and the
+    /// grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag m_t_ops_grow_checked
+    /// says the check already passed on the mesh as it stands.
+    bool m_t_ops_grow_smooth_tries = false;
+    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
+    /// surface_envelope_for_face()), the live offset surface included.
+    bool m_t_ops_grow_hold_tracked = false;
+    bool m_t_ops_grow_checked = false;
+    bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop3d.cpp)
+    size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
+    std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
+    /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
+    /// front face at vid further outside delta +- tol than it was at x, read by
+    /// smooth_front_on_level_set(). As 2D's, with front faces for front edges.
+    std::function<bool(size_t, const Vector3d&, const Vector3d&)> m_t_ops_grow_front_ok;
+    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
+    /// of a vertex of role 3, read by smooth_front_to_forbidden().
+    std::function<Vector3d(size_t)> m_t_ops_grow_contact_target;
+    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
+    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
+    std::array<size_t, 5> m_grow_contact_why{};
+    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
+    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
+    /// m_grow_contact_why's reasons).
+    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
+    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its length collapses (R3b, TOpsGrow3d.cpp):
+    /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
+    /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
+    /// (sorted vertices) is in it, else 0; m_t_ops_grow_sub(1, {a, b, -}) the order of edge (a, b)
+    /// and m_t_ops_grow_sub(0, {v, -, -}) the order of vertex v (TetMesh's orders: 0 off the
+    /// substructure, 1 on a surface of it, 2 on a curve of it, 3 a point of it). Read by
+    /// face_is_on_surface(), substructure_order_of_edge(), substructure_order_of_vertex() and
+    /// substructure_feature_neighbors() (the edges of order 2). 3D only: 2D's grow loop runs its
+    /// own link condition on edges (TOpsGrow2d.cpp, sub_link_ok()), and the 3D condition with its
+    /// dummy-vertex cones is the engine's (TetMesh::substructure_link_condition()), called, not
+    /// copied.
+    std::function<size_t(int, const std::array<size_t, 3>&)> m_t_ops_grow_sub;
+    /// Set and cleared with m_t_ops_grow_sub: whether vertex vid lies on a face of that
+    /// substructure, read by vertex_is_on_surface(). Its own hook, so that the grow loop keeps
+    /// each vertex's answer: TetMesh::compute_vertex_order() asks it of every neighbour of the
+    /// vertex and of the two other vertices of each face at it, and each answer walks every face at
+    /// that vertex.
+    std::function<bool(size_t)> m_t_ops_grow_sub_on;
+    /// Set by t_ops_loop() around its swap pass when it flips the front
+    /// (EXPERIMENTAL_t_ops_front_flips, 12-09): swap_before_surface() takes a flip of a front edge
+    /// (a, b) that m_t_ops_front_flip_ok(a, b, c, d) passes, judged as every other swap of the pass,
+    /// by TetWild's rules.
+    bool m_t_ops_flip = false;
+    std::function<bool(size_t, size_t, size_t, size_t)> m_t_ops_front_flip_ok;
+    /// Front flips swap_after_cells() refused for leaving S not full, for the loop's report.
+    std::atomic<size_t> m_t_ops_flip_not_full{0};
+    /// Front flips that passed swap_after_cells(), for the loop's report (the engine's envelope
+    /// test on the two new faces follows it; its refusals are in the pass's swap reject report).
+    std::atomic<size_t> m_t_ops_front_flips_done{0};
+    /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
+    /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
+    /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
+    /// starts), m_t_ops_side_pre, recorded by smooth_before() (smoothing_position_is_allowed()).
+    /// As 2D's.
+    double t_ops_side_excess(size_t vid, const Vector3d& p) const;
+    mutable wmtk::threading::enumerable_thread_specific<double> m_t_ops_side_pre{0.};
+    /// EXPERIMENTAL_t_ops_smooth "level_set": front vertex t's move, the engine's projected step
+    /// (smooth_vertex_3d()) with the level set for the envelope, as 2D's
+    /// smooth_front_on_level_set(): each candidate x + 2^-k (y - x), y the engine's solve,
+    /// projected along the distance's gradient to d = delta; the first within tol of the level
+    /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
+    /// smoothing_position_is_allowed() is taken.
+    bool smooth_front_on_level_set(const Tuple& t);
+    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target y
+    /// (m_t_ops_grow_contact_target): each candidate x + 2^-k (y - x), k <
+    /// project_line_search_steps, as smooth_front_on_level_set()'s tries; the first that inverts
+    /// no tet, leaves every tet of the ring at AMIPS at most max(stop_energy, the ring's worst
+    /// before), passes smoothing_position_is_allowed(), the front rule (m_t_ops_grow_front_ok) and
+    /// the grow check (m_t_ops_grow_check) is taken.
+    bool smooth_front_to_forbidden(const Tuple& t);
+
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
     /// optimize_offset(), which the driver calls afterwards.
@@ -3544,7 +3795,8 @@ public:
     void untrack_covered_boundaries();
     /// Whether held face `f` still bounds two regions: the regions of its two cells differ -- a
     /// cell's regions are its tags, a band cell's its protected tags alone, the band's own tags
-    /// having replaced the rest -- or it carries a sheet or a face tag. The wall bounds none.
+    /// having replaced the rest (in the loop, m_t_ops, its tags as stored: the loop
+    /// concatenates) -- or it carries a sheet or a face tag. The wall bounds none.
     /// untrack_covered_boundaries()' rule for region faces; at load (no band) it is
     /// face_is_tag_boundary()'s.
     bool face_bounds_regions(const Tuple& f) const;
@@ -3606,8 +3858,9 @@ public:
         VectorXd s_err, s_over, s_signed, s_dist_ratio, s_sq, s_face, s_point;
     };
     /// The mesh's part of write_vtu(): every array of the four files. Does not change the mesh
-    /// (the band-region map it re-derives is put back).
-    VtuFrame gather_vtu_frame(const std::string& path);
+    /// (the band-region map it re-derives is put back). `result`: the per-cell energy fields,
+    /// which a result does not keep, are left NaN.
+    VtuFrame gather_vtu_frame(const std::string& path, bool result = false);
     /// The files' part: paraviewo encodes and writes `frame`, nothing else is read. A debug
     /// frame carries every field; a `result` only the tags, the data fields and two annotations.
     /// Logs each file once written (for a debug frame, on the writer thread); none into `output`.
@@ -3811,6 +4064,10 @@ public:
     bool face_is_on_surface(const size_t fid) const override;
 
     size_t get_order_of_vertex(const size_t vid) const override;
+    /// The base's (TetOptimizerMesh), or, with m_t_ops_grow_sub set, its substructure.
+    size_t substructure_order_of_edge(const std::array<size_t, 2>& vids) const override;
+    size_t substructure_order_of_vertex(size_t vid) const override;
+    void substructure_feature_neighbors(size_t vid, std::vector<size_t>& out) const override;
     /// Compute the vertex order for every vertex.
     void init_vertex_order();
 

@@ -537,6 +537,14 @@ bool TopoOffsetTriMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TriOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    // The loop's sides of the level set (t_ops_side_excess()), the excess where the move started
+    // recorded by smooth_before().
+    // The grow loop's smoothing pass reads its own sides (m_t_ops_grow_side_ok).
+    if (m_t_ops_grow_side_ok) {
+        if (!m_t_ops_grow_side_ok(vid, p)) return false;
+    } else if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) {
+        return false;
+    }
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -686,7 +694,64 @@ void TopoOffsetTriMesh::label_input_complex()
         for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = 0;
         for (const Tuple& e : edges) m_edge_extra[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
-        label_offset(k);
+        if (offsets[k].feature_selection) {
+            // EXPERIMENTAL_t_ops_grow (12-13): I is the tracked feature the selection names and
+            // its faces; which side the band grows into is the permission's alone.
+            if (m_offset_params.direction(k) != Direction::Out) {
+                log_and_throw_error(
+                    "offsets[{}]: a tracked feature as the selection takes direction 'out' (the "
+                    "forbidden features decide the side)",
+                    k);
+            }
+            // Several features: names joined by " ; " (no feature name holds it).
+            std::set<std::string> want;
+            for (size_t i = 0, j; i <= offsets[k].selection.size(); i = j + 3) {
+                j = offsets[k].selection.find(" ; ", i);
+                if (j == std::string::npos) j = offsets[k].selection.size();
+                want.insert(offsets[k].selection.substr(i, j - i));
+            }
+            std::set<std::string> met;
+            TrackedFeatures tf;
+            size_t n = 0;
+            for (const Tuple& f : faces) {
+                const size_t fid = f.fid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_f(tf, fid))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_f(tf, fid))]);
+                m_face_extra[fid].label = 1;
+                m_edge_extra[f.eid(*this)].label = 1;
+                m_edge_extra[f.switch_edge(*this).eid(*this)].label = 1;
+                m_edge_extra[f.switch_vertex(*this).switch_edge(*this).eid(*this)].label = 1;
+                for (const size_t v : oriented_tri_vids(fid)) m_vertex_extra[v].label = 1;
+                ++n;
+            }
+            for (const Tuple& e : edges) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_e(tf, a, b))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_e(tf, a, b))]);
+                m_edge_extra[e.eid(*this)].label = 1;
+                m_vertex_extra[a].label = 1;
+                m_vertex_extra[b].label = 1;
+                ++n;
+            }
+            for (const Tuple& v : verts) {
+                const size_t vid = v.vid(*this);
+                if (!want.count(tf.names[size_t(tracked_feature_v(tf, vid))])) continue;
+                met.insert(tf.names[size_t(tracked_feature_v(tf, vid))]);
+                m_vertex_extra[vid].label = 1;
+                ++n;
+            }
+            for (const std::string& w : want) {
+                if (!met.count(w)) {
+                    log_and_throw_error(
+                        "offsets[{}]: no tracked feature is named '{}'; the features: {}",
+                        k,
+                        w,
+                        fmt::join(tf.names, " ; "));
+                }
+            }
+        } else {
+            label_offset(k);
+        }
         for (const Tuple& f : faces) {
             if (m_face_extra[f.fid(*this)].label != 0) m_offset_has_faces[k] = true;
         }
@@ -1655,18 +1720,27 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // The held curves' patches, before the repulsion and the march. As in 3D.
     if (m_offset_params.optimize_offset) record_held_patches();
 
-    // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
-    repulsion_smoothing();
+    // EXPERIMENTAL_t_ops_no_march (Uday 12-10): no march and no repulsion pass (it pushes the
+    // marched edges' outer ends). O starts empty, the front is the input complex's boundary, and
+    // the loop's takes grow O from round 1 (vertex_take/DESIGN.md, revision 16:50).
+    if (m_offset_params.t_ops_no_march) {
+        logger().info(
+            "\t[construction] EXPERIMENTAL_t_ops_no_march: no march; O starts empty on the input "
+            "complex's boundary");
+    } else {
+        // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
+        repulsion_smoothing();
 
-    // initialize offset
-    logger().info("Initializing offset...");
-    // marching_tris() chooses the placement itself (construction_mode) and leaves the split mode
-    // at Midpoint.
-    marching_tris();
-    m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Midpoint;
-    consolidate_mesh();
-    if (m_offset_params.debug_output) {
-        write_debug_frame("marching");
+        // initialize offset
+        logger().info("Initializing offset...");
+        // marching_tris() chooses the placement itself (construction_mode) and leaves the split
+        // mode at Midpoint.
+        marching_tris();
+        m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Midpoint;
+        consolidate_mesh();
+        if (m_offset_params.debug_output) {
+            write_debug_frame("marching");
+        }
     }
 
     // Must stay outside the branch above and unconditional: consolidating renumbers, which
@@ -1691,7 +1765,10 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     // order-2 edges and feature curves are 2D's points, so there are no tubes to build here and
     // no edge to tag: the base's anchor_feature_points() anchors the order-2 vertices of the
     // tracked curves, which init_surfaces_and_boundaries() tracked at load (holds_order2_vertex():
-    // one tracked segment or three and more), and the input points. 3D's tubes around a
+    // one tracked segment or three and more; and some label on exactly one of them, where one
+    // input's curve ends against another's), and the input points. Until 2026-12-18 the grow loop
+    // anchored the last kind a second time, while the base's label rule awaited approval; MEASURED
+    // (12-18, the 2D suite's 65 cases): no such vertex in any, by either count. 3D's tubes around a
     // reference's curves (init_reference_feature_tubes()) have no 2D twin: a held point's
     // reference is the base's m_reference_points, which anchor_feature_points() centres the
     // point's ball on, and the 2D offset has no reference route yet.
@@ -2425,32 +2502,17 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
     for (const Tuple& f : faces) {
         size_t f_id = f.fid(*this);
         if (m_face_extra[f_id].label == 2) {
-            CellTag new_tag;
-
-            // add existing protected tags: those protected_tags names, on a triangle whose tags
-            // satisfy it (Parameters::protected_kept(); until 2026-11 a list's names)
-            new_tag = m_offset_params.protected_kept(m_face_attribute[f_id].tags);
-
-            // add actual offset tags: those of the band face's entry of offsets
+            // The actual offset tags: those of the band face's entry of offsets
             // (band_face_entry(): the entry of its vertices on the complex -- every band face has
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
-            // unit tests): ambient. As in 3D.
+            // unit tests): ambient. As in 3D. Written over the face's own tags but the protected
+            // ones (band_face_tags()). EXPERIMENTAL_t_ops_loop too (Uday, 12-08: protected_tags
+            // applies to the march alone); the loop's own operations then concatenate
+            // (t_ops_loop()).
             const size_t k = band_face_entry(f_id);
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
-            new_tag.insert(ids.begin(), ids.end());
-            // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid
-            // over whatever it writes beneath (output_tags names no overlay, init_overlays()).
-            new_tag = with_overlays_of(new_tag, m_face_attribute[f_id].tags);
-            // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's
-            // ambient, as an empty output list wrote ambient only on a face with no protected tag
-            // until 2026-11.
-            if (has_body(new_tag))
-                new_tag.erase(0);
-            else
-                new_tag.insert(0);
-
-            m_face_attribute[f_id].tags = new_tag;
+            m_face_attribute[f_id].tags = band_face_tags(m_face_attribute[f_id].tags, ids);
         }
     }
     // band_face_entry() reads the entry off these tags from now on (m_band_tags_entry); a tag set
@@ -2466,6 +2528,24 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
     }
 }
 
+
+CellTag TopoOffsetTriMesh::band_face_tags(const CellTag& own, const CellTag& output) const
+{
+    // The face's protected tags: those protected_tags names, on a triangle whose tags satisfy it
+    // (Parameters::protected_kept(); until 2026-11 a list's names).
+    CellTag t = m_offset_params.protected_kept(own);
+    t.insert(output.begin(), output.end());
+    // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid over
+    // whatever it writes beneath (output_tags names no overlay, init_overlays()).
+    t = with_overlays_of(t, own);
+    // Then ambient (tag 0) iff no body tag: a protected body kept drops the band's ambient, as an
+    // empty output list wrote ambient only on a face with no protected tag until 2026-11.
+    if (has_body(t))
+        t.erase(0);
+    else
+        t.insert(0);
+    return t;
+}
 
 void TopoOffsetTriMesh::release_covered_edge_tags()
 {
@@ -2496,6 +2576,18 @@ void TopoOffsetTriMesh::release_covered_edge_tags()
         }
         if (m_curve_tag >= 0 && !kept.count(m_curve_tag)) m_edge_extra[eid].on_curve = false;
     }
+}
+
+CellTag TopoOffsetTriMesh::edge_own_tags_held(const Tuple& e) const
+{
+    // See the declaration.
+    const size_t eid = e.eid(*this);
+    CellTag own;
+    if (m_curve_tag >= 0 && m_edge_extra[eid].on_curve) own.insert(m_curve_tag);
+    for (const auto& [id, bit] : m_edge_tag_bit) {
+        if (edge_has_tag(eid, bit)) own.insert(id);
+    }
+    return own;
 }
 
 void TopoOffsetTriMesh::untrack_covered_boundaries()
@@ -2532,9 +2624,13 @@ bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
     if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
+    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a face the loop gives the band keeps
+    // every tag (t_ops_loop()'s add_band()), so a triangle's regions are its tags as stored, as
+    // the loop's tracking reads them (edge_is_on_surface()). Read as above, the R2 boundary a
+    // join covers would be untracked while the loop still tracks it.
     const auto regions = [&](const size_t f) {
         const CellTag& g = m_face_attribute[f].tags;
-        return m_face_extra[f].label == 2 ? m_offset_params.protected_kept(g) : g;
+        return m_face_extra[f].label == 2 && !m_t_ops ? m_offset_params.protected_kept(g) : g;
     };
     return regions(e.fid(*this)) != regions(opp->fid(*this));
 }
@@ -2605,9 +2701,13 @@ bool TopoOffsetTriMesh::invariants(const std::vector<Tuple>& tris)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat face is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TriOptimizerMesh::smooth_after()).
+    // Inside a whole join of EXPERIMENTAL_t_ops_loop every face passes (see m_t_ops_join).
+    const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
+    if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tris) {
         if (is_inverted(oriented_tri_vids(t))) return false;
     }
+    if (m_t_ops_grow_check && !grow_checked && !m_t_ops_grow_check(tris)) return false;
     return true;
 }
 

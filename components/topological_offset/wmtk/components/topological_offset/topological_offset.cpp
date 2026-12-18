@@ -205,9 +205,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // the band grows through, and a tube built afterwards would pin the junction where a
         // region meets the offset. See TopoOffsetTriMesh::init_surfaces_and_boundaries().
 
-        // label input complex
-        for (Parameters::Offset& o : mesh.m_offset_params.offsets)
-            o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        // label input complex. EXPERIMENTAL_t_ops_grow (12-13, Uday agreed): a selection may name
+        // a tracked feature instead of a tag expression; label_input_complex() reads it.
+        for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
+            o.feature_selection =
+                mesh.m_offset_params.t_ops_grow &&
+                (o.selection.rfind("region ", 0) == 0 || o.selection.rfind("curve ", 0) == 0 ||
+                 o.selection.rfind("point ", 0) == 0);
+            if (!o.feature_selection)
+                o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        }
         mesh.m_offset_params.parse_protected_tags(mesh.m_tag_name_to_id);
         mesh.label_input_complex();
 
@@ -284,6 +291,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
+        // EXPERIMENTAL_t_ops_loop (see the spec): the march builds the band, then the offset loop
+        // v0.1 in place of label growth and the optimization (below).
+        const bool t_ops = mesh.m_offset_params.t_ops_loop;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown
@@ -318,11 +328,25 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
+        // EXPERIMENTAL_t_ops_loop: the loop grows the band the march built (12-07: born by the
+        // march, an order-free collar of the input complex; before, by the loop's own first
+        // t_split pass, which left it in pieces touching at the input's corners). It reads d
+        // through the exact band integral, which init_offset_potential() builds.
+        if (t_ops) {
+            mesh.init_offset_potential();
+            // EXPERIMENTAL_t_ops_grow (12-11): the growth loop in place of the loop's rounds.
+            if (mesh.m_offset_params.t_ops_grow) {
+                mesh.t_ops_grow();
+            } else {
+                mesh.t_ops_loop();
+            }
+        }
+
         // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.
         // It reads d through the exact band integral, which init_offset_potential() builds; with
         // optimize_offset false the grown band is the result.
-        if (mesh.m_offset_params.label_growth) {
+        if (!t_ops && mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
             mesh.label_growth();
             offset_checks();
@@ -332,7 +356,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // background-cell boundaries, so skipping the optimization does not yield a coarser
         // offset but one whose defining property is unmet at an error set by the input mesh's
         // resolution; false is for inspecting the constructed offset.
-        if (mesh.m_offset_params.optimize_offset) {
+        if (!t_ops && mesh.m_offset_params.optimize_offset) {
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. As in 3D. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
@@ -352,7 +376,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     logger().error("Offset region is NOT manifold after optimization!");
                 }
             }
-        } else {
+        } else if (!t_ops) {
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
@@ -519,9 +543,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 input_data.reference_point_labels);
         }
 
-        // label input complex
-        for (Parameters::Offset& o : mesh.m_offset_params.offsets)
-            o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        // label input complex. EXPERIMENTAL_t_ops_grow: a selection may name a tracked feature
+        // instead of a tag expression, as in 2D; label_input_complex() reads it.
+        for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
+            o.feature_selection =
+                mesh.m_offset_params.t_ops_grow &&
+                (o.selection.rfind("region ", 0) == 0 || o.selection.rfind("surface ", 0) == 0 ||
+                 o.selection.rfind("curve ", 0) == 0 || o.selection.rfind("point ", 0) == 0);
+            if (!o.feature_selection)
+                o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        }
         mesh.m_offset_params.parse_protected_tags(mesh.m_tag_name_to_id);
         mesh.label_input_complex();
 
@@ -599,6 +630,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
+        // EXPERIMENTAL_t_ops_loop (see the spec): the march builds the band, then the offset loop
+        // in place of label growth and the optimization (below). As in 2D.
+        const bool t_ops = mesh.m_offset_params.t_ops_loop;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown. As in 2D.
@@ -633,9 +667,22 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
+        // EXPERIMENTAL_t_ops_loop: the loop grows the band the march built. It reads d through
+        // the exact band integral, which init_offset_potential() builds. As in 2D.
+        if (t_ops) {
+            mesh.init_offset_potential();
+            // EXPERIMENTAL_t_ops_grow (12-12, the 12-12 rules only): the growth loop in place of
+            // the loop's rounds. As in 2D.
+            if (mesh.m_offset_params.t_ops_grow) {
+                mesh.t_ops_grow();
+            } else {
+                mesh.t_ops_loop();
+            }
+        }
+
         // label_growth (json, default true; see the spec), as in 2D: the band grown toward the
         // level set before the optimization, then the checks again on the grown band.
-        if (mesh.m_offset_params.label_growth) {
+        if (!t_ops && mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
             mesh.label_growth();
             offset_checks();
@@ -645,7 +692,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // boundary on background-cell boundaries, so skipping the optimization does not yield a
         // coarser offset but one whose defining property is unmet at an error set by the input
         // mesh's resolution; false is for inspecting the constructed offset.
-        if (mesh.m_offset_params.optimize_offset) {
+        if (!t_ops && mesh.m_offset_params.optimize_offset) {
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
@@ -669,7 +716,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     logger().error("Offset region is NOT manifold after optimization!");
                 }
             }
-        } else {
+        } else if (!t_ops) {
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
