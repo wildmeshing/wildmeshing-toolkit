@@ -82,9 +82,15 @@ CPMAddPackage(
     # them. Both tested every candidate, which made a query quadratic in the boxes it cuts --
     # one segment along 4000 collinear input edges took 7 s, and triwild's input simplification
     # ran for hours on a curve network drawn many times over. Every answer unchanged.
+    #
+    # And PR #16, which finds those 2D boxes in an index of the query's own candidates rather
+    # than in the envelope-wide tree. The tree returned every box around a point, the ones the
+    # query had already reached included -- hundreds of them on a curve drawn hundreds of times
+    # over, which made it twice as slow there as the scan. A box now leaves the index once
+    # reached. Every answer unchanged.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG f284fec92e687d19a60b36da1f7c5eb2204b1d06
+    GIT_TAG b25e4b2e0d3eae94164aabbf049963b38962a5b9
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )
