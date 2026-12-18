@@ -2126,7 +2126,7 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
     // vertex on a region boundary is not moved: the level set and the boundary leave it no surface
     // to slide on, only a curve. As 2D's.
     // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles. As 2D's.
-    m_t_ops_grow_checked = false; // SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES)
+    m_t_ops_grow_checked = false; // m_t_ops_grow_smooth_tries' flag (12-16 night)
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
@@ -2214,9 +2214,10 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
         if (m_t_ops_grow_smooth_role) {
             if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
-            // SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES=1, see m_t_ops_grow_smooth_tries): 2D's
-            // tries. A vertex on a tracked surface or curve keeps the engine's single step (its
-            // tries would leave the input between the start and the projected point).
+            // m_t_ops_grow_smooth_tries (12-16 night; the grow loop's R3d sets it, the only path
+            // since 12-17, before it env WMTK_GROW_SMOOTH_TRIES=1): 2D's tries. A vertex on a
+            // tracked surface or curve keeps the engine's single step (its tries would leave the
+            // input between the start and the projected point).
             // MEASURED (n48, r2_sphere_convex_c and _d_in, every round from 4 on): each vertex of
             // the tets above stop_energy that may move had its move accepted by the engine and
             // refused by (C); offline, moving one of them to its ring's best place takes the worst

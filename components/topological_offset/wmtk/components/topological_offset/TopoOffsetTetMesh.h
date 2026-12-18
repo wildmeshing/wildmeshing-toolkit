@@ -3552,7 +3552,7 @@ public:
      * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md one dimension up. Membership in O
      * is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
      * O), which every split carries to the pieces of the simplex it splits. As 2D's: takes at the
-     * front vertices in the two-queue order, precondition (C) restored by derived passes before
+     * front vertices in the two-queue order, precondition (C) restored by the gap cut before
      * each take; permission and input per tracked feature; the termination length l_k from
      * EXPERIMENTAL_t_ops_growth_termination_len; with WMTK_GROW_REMESH=1, a remesh of the whole
      * mesh between rounds (R3). 3D, one Out entry, after construct_offset() without the march.
@@ -3703,16 +3703,17 @@ public:
     /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
     /// level set, read by smoothing_position_is_allowed(). As 2D's.
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
-    /// SCRATCH 12-16 night (WMTK_GROW_SMOOTH_TRIES=1): a role-1 move whose full step the grow
-    /// check refuses tries x0 + 2^-k (y - x0), k < project_line_search_steps, each under the
-    /// engine's tests and the grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag
-    /// m_t_ops_grow_checked says the check already passed on the mesh as it stands.
+    /// 12-16 night (the grow loop's R3d sets it, the only path since 12-17, before it env
+    /// WMTK_GROW_SMOOTH_TRIES=1): a role-1 move whose full step the grow check refuses tries
+    /// x0 + 2^-k (y - x0), k < project_line_search_steps, each under the engine's tests and the
+    /// grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag m_t_ops_grow_checked
+    /// says the check already passed on the mesh as it stands.
     bool m_t_ops_grow_smooth_tries = false;
     /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
     /// surface_envelope_for_face()), the live offset surface included.
     bool m_t_ops_grow_hold_tracked = false;
     bool m_t_ops_grow_checked = false;
-    bool m_t_ops_grow_slide_tries = false; // SCRATCH 12-16 night (WMTK_GROW_SLIDE_TRIES=1)
+    bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop3d.cpp)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
     /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no

@@ -180,17 +180,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // h = c l_k, c = min(1/3, tol_k / l_k): a centroid of a triangle of size >= l_k lies >= l_k / 3
     // from its boundary, so the derived pass's centroids always pass; h <= tol_k makes "no metric
     // cut within h of s" leave s within tol of the level set. Off, the loop is as before.
-    // EXPERIMENTAL 12-15 night (Uday: "We need this guarantee on the result that the amips < stop
-    // energy"): WMTK_GROW_QUALITY_EXIT=1, the exit check also asks that no triangle has AMIPS
-    // above stop_energy. A run that cannot get every triangle under stop_energy ends at max_rounds,
-    // not
-    // converged. MEASURED (runs_12-15/elast64/qgap, before): 7 of 64 converged with a triangle
-    // above stop_energy, every quality split there refused by the remesh separation test, all 21
-    // such triangles caps (an angle of 147 to 180 degrees) outside O.
-    const bool quality_exit = [] {
-        const char* e = std::getenv("WMTK_GROW_QUALITY_EXIT");
-        return e != nullptr && std::string(e) == "1";
-    }();
     const bool spacing = [] {
         const char* e = std::getenv("WMTK_GROW_SPACING");
         return e != nullptr && std::string(e) == "1";
@@ -1317,8 +1306,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     struct TakeStats
     {
         size_t n_claimed = 0, n_nothing = 0, simplices = 0;
-        // Restoring (C): derived passes, and their splits of triangles (at the centroid) and of
-        // edges (at the midpoint).
+        // Restoring (C): gap cuts, and their splits of triangles (at the centroid, the spacing
+        // rules' fallback) and of edges (at the midpoint).
         size_t passes = 0, split_f = 0, split_e = 0;
         // Simplices breaking (C) with diameter >= l_k left when the take runs (after the pass),
         // summed over the takes, and the largest diameter among them in units of l_k.
@@ -1354,14 +1343,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     TakeStats run_st;
     size_t left_last = 0; // simplices breaking (C) with diameter >= l_k in the last round
-    // EXPERIMENTAL 12-14 (Uday 12-14, the 2D form of 3D's), env WMTK_GROW_GAP_CUT=1: restoring
-    // (C) by the gap cut in place of the derived pass (the take, below, says what it does and
-    // why). Log only: the breaking triangles it restored, of them those with a forbidden edge at
-    // s, and the edges off s it bisected.
-    const bool gap_cut = [] {
-        const char* e = std::getenv("WMTK_GROW_GAP_CUT");
-        return e != nullptr && std::string(e) == "1";
-    }();
+    // Log only: the breaking triangles the gap cut (the take, below) restored, of them those with
+    // a forbidden edge at s, and the edges off s it bisected.
     size_t gap_tris = 0, gap_at_s = 0, gap_opp_cuts = 0;
     // Step 6, the root rule (STEP6_PLAN.md), as 3D's (TOpsGrow3d.cpp says each rule): the metric
     // cut's rule (S2) and the third-edge splits (S3) in the take, the release (S4) in R1; per
@@ -1667,14 +1650,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
         // Framework, restoring (C) (DESIGN.md, decisions; one pass per take and l_k as a guard:
         // Uday 12-13): if a triangle breaks (C) with size >= l_k (breaking()), those triangles get
-        // ONE derived pass: each split at its centroid, then every edge of them at its midpoint,
-        // each edge once. Not repeated: s stays on the front while breaking simplices remain, and
-        // later takes refine again. One pass makes (C) exact unless a forbidden face goes through
-        // s (PROOF_CHECK_C C8a; only at an end of a touch curve), where each pass halves the
-        // diameter at s (C8b). A split of a link edge also splits the triangle beyond it, which
-        // is why a batch's closed stars are disjoint.
-        // MEASURED 12-13 (runs_12-13/C, FINDINGS.md): one pass always left no simplex breaking (C)
-        // with diameter >= l_k. With self contact = no contact the passes cascade where O meets
+        // ONE gap cut (below). Not repeated: s stays on the front while breaking simplices remain,
+        // and later takes refine again. A split of a link edge also splits the triangle beyond it,
+        // which is why a batch's closed stars are disjoint.
+        // The derived pass, the path before 12-17 (each breaking triangle split at its centroid,
+        // then every edge of them at its midpoint, each edge once), made (C) exact in one pass
+        // unless a forbidden face goes through s (PROOF_CHECK_C C8a; only at an end of a touch
+        // curve), where each pass halves the diameter at s (C8b). MEASURED 12-13 (runs_12-13/C,
+        // FINDINGS.md, the derived pass): one pass always left no simplex breaking (C) with
+        // diameter >= l_k. With self contact = no contact the passes cascade where O meets
         // itself: in the scene at delta 1.0, 95 of the 98 passes of rounds 1-3 came from the self
         // clause alone, and the claimed simplices grew from 802 (12-12) to 63742 in 30 rounds.
         {
@@ -1713,160 +1697,116 @@ void TopoOffsetTriMesh::t_ops_grow()
                         tf_other += other;
                     }
                 }
-                if (gap_cut) {
-                    // The gap cut (WMTK_GROW_GAP_CUT; 3D's, and PRECONDITION_C.md, G1 and G2):
-                    // edges (s, w) of the breaking triangles split at their midpoints, each edge
-                    // once. Which w: for a triangle with a forbidden edge at s, its two vertices
-                    // but s; for any other, the vertices of its forbidden simplices off s. Then
-                    // every edge of a breaking triangle that is not at s, not forbidden and has a
-                    // forbidden end is split at its midpoint too. A breaking triangle whose
-                    // forbidden faces lie off s has all their vertices cut away from s, so its
-                    // pieces at s have no forbidden face and break (C) no more. A breaking
-                    // triangle with a forbidden edge at s keeps it in every piece at s, wherever
-                    // its edges are cut; the cut halves that piece, and later takes at s halve it
-                    // again until its inside disk is below l_k. Each edge is cut at a point of its
-                    // own, so the triangles sharing it agree.
-                    // Why the midpoint: the first form cut each edge at min(l_k / 2, |s w| / 2)
-                    // from w (from s at a forbidden edge at s), which leaves the piece (m, w, x)
-                    // next to w of a triangle (s, w, x)
-                    // with AMIPS of order |w x| / (l_k sin(angle at w)), and remeshing leaves it.
-                    // MEASURED (runs_12-13/gap2d_64_lk0.02, the 64 at l_k 0.02 delta with
-                    // remeshing, that form): all 64 converge, but the worst AMIPS rose from 19-40
-                    // to 145-2367 in the double-disk cases, 25 triangles above AMIPS 100 (0 with
-                    // the derived pass). 3D: AMIPS 5117-19350.
-                    // Why only toward the forbidden simplices (Uday 12-16, 3D's rule): the cut of
-                    // every edge also bisects the edges from s to its fellow front vertices,
-                    // refining the front itself at each halving. MEASURED (3D, mac-mini 12-16):
-                    // r2_c gap-cut splits 63,434 -> 29,397, 292 s -> 205 s; r10_d_in 44,845 ->
-                    // 20,792, 249 s -> 121 s.
-                    // Why the edges off s (Uday 12-15: "Gap cut also bisects x-y"): with the cuts
-                    // at s alone a breaking triangle (s, x, y) with x forbidden never has (x, y)
-                    // cut, so its piece (m, x, y) never changes while each take halves (m, x)
-                    // again. MEASURED (12-15, runs_12-15/fdt/gap, with the then F-distance test):
-                    // dd_c and dd_c_in stopped in round 2 with two vertices at one double
-                    // position.
-                    std::set<size_t> ws;
-                    for (const auto& t3 : br.tris) {
-                        bool at_s = false;
-                        for (const size_t w : t3) at_s = at_s || (w != s && forb_e(s, w));
-                        ++gap_tris;
-                        gap_at_s += at_s;
-                        // The vertices of the triangle's forbidden simplices off s.
-                        std::set<size_t> wf;
-                        if (!at_s) {
-                            for (const size_t w : t3) {
-                                if (w != s && forb_v(w)) wf.insert(w);
-                            }
-                            for (int j = 0; j < 3; ++j) {
-                                const size_t a = t3[j], b = t3[(j + 1) % 3];
-                                if (a != s && b != s && forb_e(a, b)) wf.insert({a, b});
-                            }
-                        }
+                // The gap cut (3D's, and PRECONDITION_C.md, G1 and G2; 12-14, the only path since
+                // 12-17, before it env WMTK_GROW_GAP_CUT=1): edges (s, w) of the breaking triangles
+                // split at their midpoints, each edge once. Which w: for a triangle with a
+                // forbidden edge at s, its two vertices but s; for any other, the vertices of its
+                // forbidden simplices off s. Then every edge of a breaking triangle that is not at
+                // s, not forbidden and has a forbidden end is split at its midpoint too. A breaking
+                // triangle whose forbidden faces lie off s has all their vertices cut away from s,
+                // so its pieces at s have no forbidden face and break (C) no more. A breaking
+                // triangle with a forbidden edge at s keeps it in every piece at s, wherever its
+                // edges are cut; the cut halves that piece, and later takes at s halve it again
+                // until its inside disk is below l_k. Each edge is cut at a point of its own, so
+                // the triangles sharing it agree.
+                // Why the midpoint: the first form cut each edge at min(l_k / 2, |s w| / 2)
+                // from w (from s at a forbidden edge at s), which leaves the piece (m, w, x)
+                // next to w of a triangle (s, w, x)
+                // with AMIPS of order |w x| / (l_k sin(angle at w)), and remeshing leaves it.
+                // MEASURED (runs_12-13/gap2d_64_lk0.02, the 64 at l_k 0.02 delta with
+                // remeshing, that form): all 64 converge, but the worst AMIPS rose from 19-40
+                // to 145-2367 in the double-disk cases, 25 triangles above AMIPS 100 (0 with
+                // the derived pass). 3D: AMIPS 5117-19350.
+                // Why only toward the forbidden simplices (Uday 12-16, 3D's rule): the cut of
+                // every edge also bisects the edges from s to its fellow front vertices,
+                // refining the front itself at each halving. MEASURED (3D, mac-mini 12-16):
+                // r2_c gap-cut splits 63,434 -> 29,397, 292 s -> 205 s; r10_d_in 44,845 ->
+                // 20,792, 249 s -> 121 s.
+                // Why the edges off s (Uday 12-15: "Gap cut also bisects x-y"): with the cuts
+                // at s alone a breaking triangle (s, x, y) with x forbidden never has (x, y)
+                // cut, so its piece (m, x, y) never changes while each take halves (m, x)
+                // again. MEASURED (12-15, runs_12-15/fdt/gap, with the then F-distance test):
+                // dd_c and dd_c_in stopped in round 2 with two vertices at one double
+                // position.
+                std::set<size_t> ws;
+                for (const auto& t3 : br.tris) {
+                    bool at_s = false;
+                    for (const size_t w : t3) at_s = at_s || (w != s && forb_e(s, w));
+                    ++gap_tris;
+                    gap_at_s += at_s;
+                    // The vertices of the triangle's forbidden simplices off s.
+                    std::set<size_t> wf;
+                    if (!at_s) {
                         for (const size_t w : t3) {
-                            if (w == s) continue;
-                            if (!at_s && !wf.empty() && !wf.count(w)) continue;
-                            ws.insert(w);
+                            if (w != s && forb_v(w)) wf.insert(w);
                         }
-                    }
-                    // WMTK_GROW_SPACING (Uday 12-14): a cut closer than h to an alive take vertex
-                    // is not made (two cuts on edges at w with angle theta lie l_k sin(theta / 2)
-                    // apart). The triangles still breaking (C) after the cuts that were made get a
-                    // centroid split, the derived pass's first step, which always passes (see the
-                    // switch). Still one pass: s stays on the front while breaking simplices
-                    // remain, and a later take restores again. MEASURED (WMTK_GROW_SEP_LOG,
-                    // TERMINATION_QUALITY_PROPOSAL_12-14.md section 8): 3 of 37 to 53 gap cuts a
-                    // run closer than l_k / 3 to an inserted vertex in dd_c, dd_d, dd_regions.
-                    size_t cuts_made = 0, cuts_refused = 0, fallback = 0;
-                    std::set<std::array<size_t, 2>> opp; // the edges off s with a forbidden end
-                    for (const auto& t3 : br.tris) {
                         for (int j = 0; j < 3; ++j) {
                             const size_t a = t3[j], b = t3[(j + 1) % 3];
-                            if (a == s || b == s || forb_e(a, b)) continue;
-                            if (forb_v(a) || forb_v(b)) opp.insert(ekey(a, b));
+                            if (a != s && b != s && forb_e(a, b)) wf.insert({a, b});
                         }
                     }
-                    const Rational half(0.5);
-                    for (const size_t w : ws) {
-                        if (spacing && !sp_take_far(P(s) + 0.5 * (P(w) - P(s)), size_t(-1))) {
-                            ++cuts_refused;
-                            continue;
-                        }
-                        split_mid(s, w, &half);
-                        ++cuts_made;
+                    for (const size_t w : t3) {
+                        if (w == s) continue;
+                        if (!at_s && !wf.empty() && !wf.count(w)) continue;
+                        ws.insert(w);
                     }
-                    for (const auto& [a, b] : opp) {
-                        if (!try_tuple_from_edge({{a, b}}).has_value()) continue;
-                        if (spacing && !sp_take_far((P(a) + P(b)) / 2.0, size_t(-1))) {
-                            ++cuts_refused;
-                            continue;
-                        }
-                        split_mid(a, b);
-                        ++cuts_made;
-                        ++gap_opp_cuts;
-                    }
-                    if (spacing) {
-                        for (const auto& t3 : breaking().tris) {
-                            split_centroid(t3);
-                            ++fallback;
-                        }
-                        sp.gap_refused += cuts_refused;
-                        sp.fallback += fallback;
-                        if (cuts_refused == 0) sp.fallback_clean += fallback;
-                    }
-                    ++st.passes;
-                    st.split_e += cuts_made;
-                    st.split_f += fallback;
-                    tf_frame(
-                        "1_restoring",
-                        fmt::format(
-                            "restoring (C), the gap cut on {} triangles breaking (C): {} edge "
-                            "splits",
-                            br.tris.size(),
-                            ws.size()),
-                        {});
-                } else {
-                    const size_t v0 = vert_capacity();
-                    std::set<std::array<size_t, 2>> es;
-                    for (const auto& t3 : br.tris) {
-                        for (int j = 0; j < 3; ++j) es.insert(ekey(t3[j], t3[(j + 1) % 3]));
-                    }
-                    StepMarks mk; // log only
-                    for (const auto& [a, b] : es) {
-                        if (sd_on)
-                            mk.split.push_back(
-                                {a, b, P(a), P(b), "restoring (C), an edge", len(a, b) / l, 0.5});
-                    }
-                    for (const auto& t3 : br.tris) split_centroid(t3);
-                    // WMTK_GROW_SPACING (Uday 12-14): a midpoint closer than h to an alive take
-                    // vertex is skipped. (C) is still restored by repeated passes: the centroids
-                    // alone cut each breaking triangle into three of a third of its area
-                    // (argued, not checked: TERMINATION_QUALITY_PROPOSAL_12-14.md, section 4).
-                    size_t mids_made = 0;
-                    for (const auto& [a, b] : es) {
-                        if (spacing && !sp_take_far((P(a) + P(b)) / 2.0, size_t(-1))) {
-                            ++sp.mid_refused;
-                            continue;
-                        }
-                        split_mid(a, b);
-                        ++mids_made;
-                    }
-                    ++st.passes;
-                    st.split_f += br.tris.size();
-                    st.split_e += mids_made;
-                    if (sd_on) {
-                        for (size_t v = v0; v < vert_capacity(); ++v) mk.fresh.push_back(v);
-                        sd_step("restoring_C", mk);
-                    }
-                    tf_frame(
-                        "1_restoring",
-                        fmt::format(
-                            "restoring (C), a derived pass on {} triangles breaking (C): {} "
-                            "centroid splits, {} edge midpoint splits",
-                            br.tris.size(),
-                            br.tris.size(),
-                            es.size()),
-                        {});
                 }
+                // WMTK_GROW_SPACING (Uday 12-14): a cut closer than h to an alive take vertex
+                // is not made (two cuts on edges at w with angle theta lie l_k sin(theta / 2)
+                // apart). The triangles still breaking (C) after the cuts that were made get a
+                // centroid split, the derived pass's first step, which always passes (see the
+                // switch). Still one pass: s stays on the front while breaking simplices
+                // remain, and a later take restores again. MEASURED (WMTK_GROW_SEP_LOG,
+                // TERMINATION_QUALITY_PROPOSAL_12-14.md section 8): 3 of 37 to 53 gap cuts a
+                // run closer than l_k / 3 to an inserted vertex in dd_c, dd_d, dd_regions.
+                size_t cuts_made = 0, cuts_refused = 0, fallback = 0;
+                std::set<std::array<size_t, 2>> opp; // the edges off s with a forbidden end
+                for (const auto& t3 : br.tris) {
+                    for (int j = 0; j < 3; ++j) {
+                        const size_t a = t3[j], b = t3[(j + 1) % 3];
+                        if (a == s || b == s || forb_e(a, b)) continue;
+                        if (forb_v(a) || forb_v(b)) opp.insert(ekey(a, b));
+                    }
+                }
+                const Rational half(0.5);
+                for (const size_t w : ws) {
+                    if (spacing && !sp_take_far(P(s) + 0.5 * (P(w) - P(s)), size_t(-1))) {
+                        ++cuts_refused;
+                        continue;
+                    }
+                    split_mid(s, w, &half);
+                    ++cuts_made;
+                }
+                for (const auto& [a, b] : opp) {
+                    if (!try_tuple_from_edge({{a, b}}).has_value()) continue;
+                    if (spacing && !sp_take_far((P(a) + P(b)) / 2.0, size_t(-1))) {
+                        ++cuts_refused;
+                        continue;
+                    }
+                    split_mid(a, b);
+                    ++cuts_made;
+                    ++gap_opp_cuts;
+                }
+                if (spacing) {
+                    for (const auto& t3 : breaking().tris) {
+                        split_centroid(t3);
+                        ++fallback;
+                    }
+                    sp.gap_refused += cuts_refused;
+                    sp.fallback += fallback;
+                    if (cuts_refused == 0) sp.fallback_clean += fallback;
+                }
+                ++st.passes;
+                st.split_e += cuts_made;
+                st.split_f += fallback;
+                tf_frame(
+                    "1_restoring",
+                    fmt::format(
+                        "restoring (C), the gap cut on {} triangles breaking (C): {} edge "
+                        "splits",
+                        br.tris.size(),
+                        ws.size()),
+                    {});
             }
         }
         const Breaking left = breaking();
@@ -2844,8 +2784,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         });
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         r3_c_refused = &sp.q_C;
-        // EXPERIMENTAL 12-15: with WMTK_GROW_QUALITY_EXIT and the spacing off, the splits run
-        // unrefused.
+        // EXPERIMENTAL 12-15: with the spacing off, the splits run unrefused.
         m_grow_spacing.on = spacing;
         for (const auto& [q, t3] : bad) {
             if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value()) continue;
@@ -3415,7 +3354,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3b_collapse(rs);
         const size_t lg_b = n_long();
         const double ar_b = area_O();
-        if (spacing || quality_exit) r3q_quality();
+        r3q_quality();
         const size_t lg_q = n_long();
         const double ar_q = area_O();
         r3c_swap(rs);
@@ -3862,9 +3801,15 @@ void TopoOffsetTriMesh::t_ops_grow()
             queue1.clear();
             queue2.clear();
             bool exit_split_after = false; // settle_mark above "vertex": failed at the check
-            // The exit check, before R3. 2D's growth loop has no stall refinement (3D's
-            // WMTK_GROW_STUCK_REFINE), so it reads quality and settle_mark's tests only; quality by
-            // amips_q, as WMTK_GROW_QUALITY_EXIT's check reads it.
+            // The exit check, before R3: no triangle has AMIPS above stop_energy (by amips_q), and
+            // settle_mark's tests pass. 2D's growth loop has no stall refinement (3D's, at its exit
+            // check). The quality test (Uday 12-15 night: "We need this guarantee on the result
+            // that the amips < stop energy"; the only path since 12-17, before it env
+            // WMTK_GROW_QUALITY_EXIT=1): a run that cannot get every triangle under stop_energy
+            // ends at max_rounds, not converged. MEASURED (runs_12-15/elast64/qgap, without it): 7
+            // of 64 converged with a triangle above stop_energy, every quality split there refused
+            // by the remesh separation test, all 21 such triangles caps (an angle of 147 to 180
+            // degrees) outside O.
             if (!stopped) {
                 size_t n_bad = 0;
                 double worst = 0;
@@ -3873,7 +3818,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
                 }
-                r12_exit = !quality_exit || n_bad == 0;
+                r12_exit = n_bad == 0;
                 if (settle_level > 0 && !xw.empty()) { // log only
                     size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
                     for (const size_t v : xw) {
@@ -4031,7 +3976,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         forbidden_max = std::max(forbidden_max, forbidden_now);
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
-            "{} nothing to take; restoring (C): {} derived passes, splits of triangles {}, of "
+            "{} nothing to take; restoring (C): {} gap cuts, splits of triangles {}, of "
             "edges {}; simplices breaking (C) with diameter >= l_k left when the take runs {} "
             "(summed over the takes; the largest diameter {:.4g} l_k); metric cuts {}; claimed "
             "simplices outside D(s) {} (must be 0); claimed triangles with a face their band "
@@ -4254,7 +4199,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
         "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
-        "derived passes, splits of triangles {}, of edges {}; simplices breaking (C) with "
+        "gap cuts, splits of triangles {}, of edges {}; simplices breaking (C) with "
         "diameter >= l_k left when the take runs: in the last round {}, the largest diameter "
         "over the run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); "
         "claimed triangles with a face their band forbids at the start {}, the most after a "
@@ -4277,15 +4222,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         short_o,
         short_at_o,
         elapsed());
-    if (gap_cut) {
-        logger().info(
-            "\t[grow] restoring (C) over the run (EXPERIMENTAL 12-14, the gap cut, "
-            "WMTK_GROW_GAP_CUT=1): breaking triangles restored {}, with a forbidden edge at s {}; "
-            "edges off s with a forbidden end bisected {}",
-            gap_tris,
-            gap_at_s,
-            gap_opp_cuts);
-    }
+    logger().info(
+        "\t[grow] restoring (C) over the run (the gap cut): breaking triangles restored {}, with a "
+        "forbidden edge at s {}; edges off s with a forbidden end bisected {}",
+        gap_tris,
+        gap_at_s,
+        gap_opp_cuts);
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges
