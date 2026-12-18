@@ -3459,6 +3459,14 @@ public:
     /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
     /// level set, read by smoothing_position_is_allowed().
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    /// The grow loop's R3d sets it: a role-1 move off the tracked curves whose full step the grow
+    /// check refuses tries x0 + 2^-k (y - x0), k < project_line_search_steps, each under the
+    /// engine's tests and the grow check (Optimize2d.cpp smooth_after()). The flag
+    /// m_t_ops_grow_checked says the check already passed on the mesh as it stands. As 3D's.
+    bool m_t_ops_grow_smooth_tries = false;
+    bool m_t_ops_grow_checked = false;
+    bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop2d.cpp)
+    size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
     /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
     /// front edge at vid further outside delta +- tol than it was at x, read by

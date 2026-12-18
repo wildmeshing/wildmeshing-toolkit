@@ -167,6 +167,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
     size_t q_C = 0; // the quality step's splits refused by (C), summed (r3_c_refused's target)
+    // The stall refinement's state (the exit check, below). As 3D's.
+    double sr_prev = 0.;
+    int sr_cooldown = 0;
+    size_t smooth_contact_n = 0; // log: R3d's front vertices off the level set given a move, summed
+    size_t collapse_contact_n = 0; // log: R3b's front edges off the level set that passed the band
     // Per band: delta_k, its tolerance (sphere_trace_target_rel_tol x delta_k), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
     // distances. One entry: f_0 is f.
@@ -2007,8 +2012,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // 2D has no counterpart of 3D's hold of every tracked face: MEASURED, at no R3 phase a tracked
     // edge with no envelope in the loop or outside its labels' envelopes (up to 1111 tracked
     // edges a case): a region edge the front lies along keeps its class and its tubes
-    // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge), or of
-    // the quality step's collapses and swaps (its quality step splits only).
+    // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge).
     // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
     // old loop reads it (t_ops_loop(), amips_q()).
     const auto amips_q = [&](const std::array<size_t, 3>& vs) {
@@ -2141,17 +2145,16 @@ void TopoOffsetTriMesh::t_ops_grow()
         // counts after them left out).
         double t_passes = 0;
         // R3d, the smoothing pass: vertices moved, of them on the front, on a tracked curve, a
-        // tracked point; frozen (the domain wall, tracked points, front vertices on a curve,
-        // front vertices off the level set by more than tol); refused by the side rule and by
-        // (C); slide positions refused by the front edges' band (change G'), the sliding
-        // vertices it left in place, the sliding vertices with a front edge outside the band
-        // where the pass starts and those of them it left in place; the engine's counts
-        // (smooth_vertex_2d()); front vertices off the level set by more than tol before and after;
-        // seconds.
+        // tracked point; frozen (the domain wall, tracked points, front vertices on a curve);
+        // refused by the side rule and by (C); slide positions refused by the front edges' band
+        // (change G'), the sliding vertices it left in place, the sliding vertices with a front
+        // edge outside the band where the pass starts and those of them it left in place; the
+        // engine's counts (smooth_vertex_2d()); front vertices off the level set by more than tol
+        // before and after; seconds.
         size_t d_moved = 0, d_moved_front = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0,
-               d_point = 0, d_front_curve = 0, d_front_off = 0, d_side = 0, d_C = 0, d_band = 0,
-               d_band_v = 0, d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0,
-               d_envelope = 0, d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
+               d_point = 0, d_front_curve = 0, d_side = 0, d_C = 0, d_band = 0, d_band_v = 0,
+               d_band_pre = 0, d_band_v_pre = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0,
+               d_inverted = 0, d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
@@ -2279,8 +2282,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         // collinear (a length split's midpoint is, and can go again), or, on O's boundary (edges
         // in one triangle of O), if the new front edge (b, c) stays in the trace's tolerance
         // band, its envelope: delta - tol <= f <= delta + tol on all of it (min_distance() and
-        // max_distance(), f as the contract reads it, 0 where it meets I). A front vertex facing
-        // forbidden space alone lies below delta - tol and stays. MEASURED (runs_12-13/remesh3,
+        // max_distance(), f as the contract reads it, 0 where it meets I); with an end of the
+        // front edge (a, c) off the level set (O stopped before the forbidden set), only f <=
+        // delta + tol on all of (b, c) (below, as 3D's). MEASURED (runs_12-13/remesh3,
         // the upper bound read at b and c only): where the front is concave seen from O, (b, c)
         // bowed outward, a later R3a split put its midpoint on the front at up to 1.429 delta
         // (scene_d0.2_sf; 10 front vertices facing allowed space above 1.01 delta in 7 of the 16
@@ -2325,11 +2329,23 @@ void TopoOffsetTriMesh::t_ops_grow()
                         ++rs.c_o_bend;
                         return false;
                     }
-                    if (!(bx->min_distance({{P(b), P(c)}}) >= fdelta - ftol &&
-                          bx->max_distance({{P(b), P(c)}}) <= fdelta + ftol)) {
+                    // A front edge (a, c) with an end off the level set (where O stops before the
+                    // forbidden set) needs its new edge (b, c) only inside f <= delta + tol,
+                    // R3d's side rule for a vertex of O. As 3D's (TOpsGrow3d.cpp, R3b's test 2a,
+                    // which says what measured it there: no such face lies in the band, so the
+                    // band froze every collapse there). Step 10 (lockstep, 12-18): MEASURED (the
+                    // 65 cases, on the stall refinement and R3d's moves off the level set): 1696
+                    // such edges passed; rounds the same; 5 outputs changed (dd_c, dd_c_in, dd_d,
+                    // dd_d_in, dd_regions), the worst AMIPS down in 3 (dd_d_in 86.0 -> 74.2), up
+                    // in 2 (dd_d 79.5 -> 91.2), all below stop_energy.
+                    const bool contact_e = !on_level_set(a) || !on_level_set(c);
+                    if (contact_e ? bx->max_distance({{P(b), P(c)}}) > fdelta + ftol
+                                  : !(bx->min_distance({{P(b), P(c)}}) >= fdelta - ftol &&
+                                      bx->max_distance({{P(b), P(c)}}) <= fdelta + ftol)) {
                         ++rs.c_band;
                         return false;
                     }
+                    if (contact_e) ++collapse_contact_n;
                 }
             }
         }
@@ -2591,53 +2607,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
         }
     };
-    // The quality step (Uday 12-14; TERMINATION_QUALITY_PROPOSAL_12-14.md, section 5, option
-    // (a)), once per round after R3b: each triangle with AMIPS above stop_energy, worst first, if
-    // it still exists, gets its longest edge split at the midpoint through R3a's split path
-    // (EdgeSplitMode::Midpoint, the split hooks, the (C) after-check). No quality bound follows: a
-    // refused split says nothing about the triangle's shape or size. Why the step stays (Uday
-    // 12-17; to be measured again at step 10): MEASURED (side by side, the exit without quiet
-    // growth, with the step and without), dd_d reaches the cap without it: one triangle at AMIPS
-    // 161.4 from round 2 on, which no R3 operation changes, and 2D has no stall refinement; the
-    // other 64 cases converge.
-    const auto r3q_quality = [&]() {
-        const auto bad_tris = [&]() {
-            std::vector<std::pair<double, std::array<size_t, 3>>> bad;
-            for (const size_t fid : all_fids()) {
-                const auto vs = oriented_tri_vids(fid);
-                const double q = amips_q(vs);
-                if (q > m_params.stop_energy) bad.push_back({q, vs});
-            }
-            return bad;
-        };
-        auto bad = bad_tris();
-        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
-            return x.first != y.first ? x.first > y.first : x.second < y.second;
-        });
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        r3_c_refused = &q_C;
-        for (const auto& [q, t3] : bad) {
-            if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value()) continue;
-            bool exists = false;
-            for (const size_t f : get_incident_fids_for_edge(t3[0], t3[1])) {
-                const auto vs = oriented_tri_vids(f);
-                exists = exists || std::find(vs.begin(), vs.end(), t3[2]) != vs.end();
-            }
-            if (!exists) continue;
-            size_t a = t3[0], b = t3[1];
-            for (int j = 1; j < 3; ++j) {
-                const size_t x = t3[size_t(j)], y = t3[size_t((j + 1) % 3)];
-                if ((P(x) - P(y)).squaredNorm() > (P(a) - P(b)).squaredNorm()) {
-                    a = x;
-                    b = y;
-                }
-            }
-            const Tuple e = edge_tuple(a, b);
-            reserve_free_slots(cell_slot_bound(e), 1);
-            std::vector<Tuple> made;
-            split_edge(e, made);
-        }
-    };
     // R3c's rules for O and the labels (never an edge of O's boundary or one-dimensional part;
     // both triangles of one tag set and one label, so one membership in O, and the new
     // triangles, which take the old ones' slots, keep I; no new triangle flat) run in the
@@ -2720,6 +2689,175 @@ void TopoOffsetTriMesh::t_ops_grow()
         swap_hook_rs = nullptr;
         r3_fixup = nullptr;
     };
+    // The quality step (Uday 12-14; TERMINATION_QUALITY_PROPOSAL_12-14.md, section 5, option
+    // (a)), as 3D's (step 10; TOpsGrow3d.cpp, r3q_ops(), which says why the collapse and the swap
+    // first and what measured it there), once per round after R3b: each triangle with AMIPS above
+    // stop_energy, worst first, if it still exists, is removed by R3b's collapse of one of its
+    // edges (shortest first, both directions: the engine's single collapse under R3b's rules and
+    // hooks), else by R3c's swap of one of its edges (longest first, an edge with two triangles:
+    // the engine's single swap under R3c's rules and hook), else gets its longest edge split at
+    // the midpoint through R3a's split path (EdgeSplitMode::Midpoint, the split hooks, the (C)
+    // after-check). No quality bound follows: a refused split says nothing about the triangle's
+    // shape or size. 3D also swaps faces (2-3); a 2D swap has edges only. The stored quality,
+    // which the engine's AMIPS rules read, refreshed first (the operations keep it after that).
+    // MEASURED (the 65 cases, step 10, on step 10's other rules; before it the step split only):
+    // rounds the same (75), 4 outputs changed, worst AMIPS lower in 1 (dd_c 74.4 -> 62.3).
+    // Why the step stays (Uday 12-17), measured again at step 10 (side by side, without it):
+    // see TOpsGrow3d.cpp, r3q_ops().
+    const auto r3q_ops = [&]() {
+        for (const Tuple& f : get_faces()) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
+        std::vector<std::pair<double, std::array<size_t, 3>>> bad;
+        for (const size_t fid : all_fids()) {
+            const auto vs = oriented_tri_vids(fid);
+            const double q = amips_q(vs);
+            if (q > m_params.stop_energy) bad.push_back({q, vs});
+        }
+        std::sort(bad.begin(), bad.end(), [](const auto& x, const auto& y) {
+            return x.first != y.first ? x.first > y.first : x.second < y.second;
+        });
+        RemeshStats qrs;
+        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_split_C = 0, n_split_other = 0;
+        size_t c_engine = 0, s_engine = 0;
+        const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
+        const auto alive_tri = [&](const std::array<size_t, 3>& t3) {
+            if (!valid_v(t3[0]) || !valid_v(t3[1]) || !valid_v(t3[2])) return false;
+            if (!try_tuple_from_edge({{t3[0], t3[1]}}).has_value()) return false;
+            for (const size_t f : get_incident_fids_for_edge(t3[0], t3[1])) {
+                const auto vs = oriented_tri_vids(f);
+                if (std::find(vs.begin(), vs.end(), t3[2]) != vs.end()) return true;
+            }
+            return false;
+        };
+        const auto try_collapse = [&](const size_t a, const size_t b) {
+            Tuple e = edge_tuple(a, b);
+            if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine removes the tuple's
+            reserve_free_slots(cell_slot_bound(e), 1);
+            r3_c_refused = &qrs.c_C;
+            const size_t c_C0 = qrs.c_C;
+            const bool t_ops_was = m_t_ops;
+            const OpRules rules_was = m_op_rules;
+            const bool limit_was = m_params.limit_collapse_length;
+            m_t_ops = false;
+            m_op_rules = OpRules::TriWild;
+            m_params.limit_collapse_length = true;
+            hook_rs = &qrs;
+            hook_refused = false;
+            std::vector<Tuple> made;
+            const bool done = collapse_edge(e, made);
+            hook_rs = nullptr;
+            r3_fixup = nullptr;
+            m_t_ops = t_ops_was;
+            m_op_rules = rules_was;
+            m_params.limit_collapse_length = limit_was;
+            if (!done && qrs.c_C == c_C0 && !hook_refused) ++c_engine;
+            return done;
+        };
+        const auto try_swap = [&](const size_t a, const size_t b) {
+            const Tuple e = edge_tuple(a, b);
+            for (const size_t f : get_incident_fids_for_edge(a, b))
+                m_face_attribute[f].m_quality = get_quality(f);
+            reserve_free_slots(cell_slot_bound(e), 1);
+            r3_c_refused = &qrs.s_C;
+            const size_t s_C0 = qrs.s_C;
+            const OpRules saved_rules = m_op_rules;
+            m_op_rules = OpRules::TriWild;
+            swap_hook_rs = &qrs;
+            swap_hook_refused = false;
+            std::vector<Tuple> made;
+            const bool done = swap_edge(e, made);
+            swap_hook_rs = nullptr;
+            r3_fixup = nullptr;
+            m_op_rules = saved_rules;
+            if (!done && qrs.s_C == s_C0 && !swap_hook_refused) ++s_engine;
+            return done;
+        };
+        for (const auto& [q, t3] : bad) {
+            if (!alive_tri(t3)) continue;
+            std::vector<std::pair<double, std::array<size_t, 2>>> es;
+            for (int j = 0; j < 3; ++j) {
+                const size_t x = t3[size_t(j)], y = t3[size_t((j + 1) % 3)];
+                es.push_back({(P(x) - P(y)).squaredNorm(), {{x, y}}});
+            }
+            std::sort(es.begin(), es.end());
+            bool done = false;
+            for (const auto& [l2, e] : es) {
+                for (int dir = 0; dir < 2 && !done; ++dir) {
+                    const size_t a = e[size_t(dir)], b = e[size_t(1 - dir)];
+                    if (!valid_v(a) || !valid_v(b) || !try_tuple_from_edge({{a, b}}).has_value())
+                        break;
+                    done = try_collapse(a, b);
+                }
+                if (done) break;
+            }
+            if (done) {
+                ++n_col;
+                continue;
+            }
+            for (auto it = es.rbegin(); it != es.rend() && !done; ++it) {
+                const size_t a = it->second[0], b = it->second[1];
+                if (!valid_v(a) || !valid_v(b) || !try_tuple_from_edge({{a, b}}).has_value())
+                    continue;
+                if (get_incident_fids_for_edge(a, b).size() != 2) continue;
+                done = try_swap(a, b);
+            }
+            if (done) {
+                ++n_swap;
+                continue;
+            }
+            if (!alive_tri(t3)) continue;
+            const auto [a, b] = es.back().second;
+            m_edge_split_mode = EdgeSplitMode::Midpoint;
+            r3_c_refused = &q_C;
+            const size_t c0 = q_C;
+            const Tuple e = edge_tuple(a, b);
+            reserve_free_slots(cell_slot_bound(e), 1);
+            std::vector<Tuple> made;
+            if (split_edge(e, made)) {
+                ++n_split;
+            } else {
+                ++(q_C > c0 ? n_split_C : n_split_other);
+                ++n_none;
+            }
+        }
+        size_t after = 0;
+        for (const size_t fid : all_fids())
+            after += amips_q(oriented_tri_vids(fid)) > m_params.stop_energy;
+        logger().info(
+            "\t[grow] round {} quality step: triangles with AMIPS > {} before {}, removed by a "
+            "collapse {}, by a swap {}, split {} (refused: (C) {}, other {}), neither {}; "
+            "after {}; refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} "
+            "O-link {} join {} rule-V {} flat {} engine {} (C) {}; swaps: O {} feature {} label "
+            "{} flat {} (C) {} engine {}",
+            round,
+            m_params.stop_energy,
+            bad.size(),
+            n_col,
+            n_swap,
+            n_split,
+            n_split_C,
+            n_split_other,
+            n_none,
+            after,
+            qrs.c_o_alone,
+            qrs.c_off_o,
+            qrs.c_o_branch,
+            qrs.c_o_bend,
+            qrs.c_band,
+            qrs.c_o_link,
+            qrs.c_join,
+            qrs.c_rule_v,
+            qrs.c_flat,
+            c_engine,
+            qrs.c_C,
+            qrs.s_o,
+            qrs.s_feature,
+            qrs.s_label,
+            qrs.s_flat,
+            qrs.s_C,
+            s_engine);
+    };
     // R3d, one smoothing pass, the old loop's (TOpsLoop2d.cpp, t_ops_loop(), smoothing; Uday
     // 12-13): the engine's pass (smooth_all_vertices(1)) under TriWild's rules, AMIPS, the stored
     // quality refreshed first (its veto reads it), the frames off, m_t_ops on as in the old loop
@@ -2729,9 +2867,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     //  - the domain wall frozen, and a tracked point with no anchor or on the front (below); a
     //    vertex of a tracked curve moves by the engine's held move, inside its tube (the per-tag
     //    tubes, eps), as in the old loop;
-    //  - a front vertex frozen on a curve, or off the level set by more than tol (stopped by a
-    //    forbidden region or by l_k: a jump to delta is a take's job); else it slides on the
-    //    level set (smooth_front_on_level_set()). Invariant (change G', Uday 12-13): a slide
+    //  - a front vertex frozen on a curve; off the level set by more than tol (stopped by a
+    //    forbidden region or by l_k) it moves as a vertex of O does (below; step 10, as 3D's);
+    //    else it slides on the level set (smooth_front_on_level_set()), (C) asked on each of
+    //    the slide's tries (m_t_ops_grow_slide_tries). Invariant (change G', Uday 12-13): a slide
     //    takes no front edge at the vertex further outside the trace's tolerance band
     //    [delta - tol, delta + tol] than it was before the slide, on either side. For each
     //    front edge at the vertex (O's edges at it in at most one triangle of O, o_edge_e()),
@@ -2755,12 +2894,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    (G 499); on the 64 at l_k 0.02 delta (runs_12-13/remesh6_64_lk0.02) the median is 7.66
     //    (G 9.51), cases above 10 26 (G 31), the largest f / delta along a front edge 1.370 (G
     //    1.388), 729 sliding vertices left in place (G 1767);
-    //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-    //    started) (the old loop's t_ops_side_excess() rule; side[v] 1). A vertex off O has no
-    //    such rule (Uday 12-17; as 3D's, which says what measured it);
+    //  - a vertex of O off the front, or a front vertex off the level set, may not end with f
+    //    above max(delta + tol, f where it started) (the old loop's t_ops_side_excess() rule;
+    //    side[v] 1). A vertex off O has no such rule (Uday 12-17; as 3D's, which says what
+    //    measured it);
     //  - every move refused if a triangle inverts, by the engine's quality veto, or if a front
     //    vertex whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check, as for
-    //    the splits, collapses and swaps).
+    //    the splits, collapses and swaps); a move off the tracked curves whose full step (C)
+    //    refuses tries shorter steps (m_t_ops_grow_smooth_tries). As 3D's (step 10).
     // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its stored
     // order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall is the
@@ -2825,7 +2966,19 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (fd == 1) {
                     ++rs.d_front_curve;
                 } else if (!on_level_set(v)) {
-                    ++rs.d_front_off;
+                    // A front vertex more than tol off the level set (a front stopped by contact
+                    // or by l_k) moves as a vertex of O does: the side rule, no inverted
+                    // triangle, the engine's quality veto, and (C) for every front vertex whose
+                    // star the move changes. As 3D's (TOpsGrow3d.cpp, R3d, which says why; Uday
+                    // 12-15, "Give remeshing freedom ... envelopes and the tolerance band are the
+                    // only holds"); before step 10 such a vertex was frozen. MEASURED (the 65
+                    // cases, step 10, on the stall refinement): 395 moves given over the R3d
+                    // passes; rounds the same; 5 outputs changed (dd_c, dd_c_in, dd_d, dd_d_in,
+                    // dd_regions), the worst AMIPS down in 2 (dd_c_in 63.3 -> 49.3), up in 2
+                    // (dd_c 79.5 -> 84.1), all below stop_energy.
+                    role[v] = 1;
+                    side[v] = 1;
+                    ++smooth_contact_n;
                 } else {
                     role[v] = 2;
                     if (!front_in_band(v, P(v))) {
@@ -2870,7 +3023,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_op_rules = OpRules::TriWild;
         m_t_ops = true;
         m_params.debug_output = false;
+        // R3d's level-set slides ask (C) on each try (m_t_ops_grow_slide_tries, TOpsLoop2d.cpp),
+        // and its moves of vertices off the tracked curves take tries
+        // (m_t_ops_grow_smooth_tries, Optimize2d.cpp smooth_after()). As 3D's (step 10; before
+        // it the engine's one step, whose (C) refusal refused the move, and (C) asked once after
+        // a slide's last try). MEASURED (the 65 cases, step 10, each on the ones before it): the
+        // tries, 138 moves taken at a shorter try, 1 refused at every try; rounds 74 -> 75 (dd_d
+        // 2 -> 3), 5 outputs changed, worst AMIPS lower in 4 (dd_d 91.2 -> 75.2, dd_d_in 74.2 ->
+        // 52.1, dd_regions 73.0 -> 58.2, dd_c_in 62.0 -> 54.9); (C) on each slide try, 3 outputs
+        // changed, rounds and worst AMIPS the same.
+        m_t_ops_grow_smooth_tries = true;
+        m_t_ops_grow_slide_tries = true;
         smooth_all_vertices(1);
+        m_t_ops_grow_smooth_tries = false;
+        m_t_ops_grow_slide_tries = false;
         // The engine's rounding sweep (round_all_vertices()), as TriWild's local_operations()
         // follows every smoothing pass with it. A rounding moves no double position (it sets the
         // exact position to it) and is refused if a triangle at the vertex inverts; it asks no
@@ -2909,8 +3075,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         logger().info(
             "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
             "them on the front {}, on a tracked curve {}, tracked points {}; frozen: "
-            "the domain wall {}, tracked points {}, front vertices on a curve {}, front vertices "
-            "off the level set by more than tol {}; refused: the side of the level set {}, a "
+            "the domain wall {}, tracked points {}, front vertices on a curve {}; refused: the "
+            "side of the level set {}, a "
             "front vertex newly breaking (C) {}, a front edge further outside delta +- tol than "
             "before the slide (change G') {} positions, the sliding vertices it left in place {} "
             "(of them with a front edge "
@@ -2927,7 +3093,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             rs.d_wall,
             rs.d_point,
             rs.d_front_curve,
-            rs.d_front_off,
             rs.d_side,
             rs.d_C,
             rs.d_band,
@@ -3147,7 +3312,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3b_collapse(rs);
         const size_t lg_b = n_long();
         const double ar_b = area_O();
-        r3q_quality();
+        r3q_ops();
         const size_t lg_q = n_long();
         const double ar_q = area_O();
         r3c_swap(rs);
@@ -3593,14 +3758,23 @@ void TopoOffsetTriMesh::t_ops_grow()
             queue2.clear();
             bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3: no triangle has AMIPS above stop_energy (by amips_q), and
-            // settle_mark's tests pass. 2D's growth loop has no stall refinement (3D's, at its exit
-            // check). The quality test (Uday 12-15 night: "We need this guarantee on the result
-            // that the amips < stop energy"; the only path since 12-17, before it env
+            // settle_mark's tests pass. The quality test (Uday 12-15 night: "We need this guarantee
+            // on the result that the amips < stop energy"; the only path since 12-17, before it env
             // WMTK_GROW_QUALITY_EXIT=1): a run that cannot get every triangle under stop_energy
             // ends at max_rounds, not converged. MEASURED (runs_12-15/elast64/qgap, without it): 7
             // of 64 converged with a triangle above stop_energy, every quality split there refused
             // by the remesh separation test, all 21 such triangles caps (an angle of 147 to 180
-            // degrees) outside O.
+            // degrees) outside O. At a check with triangles above stop_energy, the engine's stall
+            // refinement, as 3D's (step 10; TOpsGrow3d.cpp says why): if the worst AMIPS stalled
+            // since the last such check (optimization_stalled()) and the cooldown is over,
+            // refine_sizing_around_worst() (Optimize2d.cpp, which ranks the triangles by their
+            // stored quality, refreshed first) lowers the sizing scalars at the worst triangles'
+            // vertices (stuck_refine_* parameters) and queues each one's longest edge for this
+            // round's R3a (split_all_edges()). MEASURED (the 65 cases, step 10): with the quality
+            // step it refines nowhere (outputs byte-identical); without the quality step and
+            // without step 10's other rules, dd_d, which without both reaches the cap (one
+            // triangle at AMIPS 161.4 from round 2 on, which no R3 operation changes), refines at
+            // round 3 (3 vertices, 1 edge) and exits at round 4 (worst AMIPS 79.5).
             if (!stopped) {
                 size_t n_bad = 0;
                 double worst = 0;
@@ -3610,6 +3784,27 @@ void TopoOffsetTriMesh::t_ops_grow()
                     n_bad += q > m_params.stop_energy;
                 }
                 r12_exit = n_bad == 0;
+                std::string sr_what = "not read";
+                if (n_bad > 0) {
+                    sr_what = "cooldown";
+                    if (sr_cooldown > 0) {
+                        --sr_cooldown;
+                    } else if (sr_prev > 0. && optimization_stalled(sr_prev, worst)) {
+                        for (const Tuple& f : get_faces())
+                            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+                        const size_t r = refine_sizing_around_worst(worst);
+                        sr_cooldown = m_params.stuck_refine_cooldown;
+                        sr_what = fmt::format(
+                            "worst stalled (before {:.4g}): sizing lowered at {} vertices, {} "
+                            "longest edges queued for the next R3a",
+                            sr_prev,
+                            r,
+                            m_force_split_edges.size());
+                    } else {
+                        sr_what = sr_prev > 0. ? "not stalled" : "no earlier value";
+                    }
+                    sr_prev = worst;
+                }
                 if (settle_level > 0 && !xw.empty()) { // log only
                     size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
                     for (const size_t v : xw) {
@@ -3668,11 +3863,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
                 logger().info(
                     "\t[grow] round {} exit check before R3: triangles above stop_energy {} {} "
-                    "(worst {:.4g}); exit {}",
+                    "(worst {:.4g}); stall refinement: {}; exit {}",
                     round,
                     m_params.stop_energy,
                     n_bad,
                     worst,
+                    sr_what,
                     r12_exit ? "yes" : "no");
             }
             if (!stopped && !r12_exit) {
@@ -3977,10 +4173,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         elapsed());
     logger().info(
         "\t[grow] restoring (C) over the run (the gap cut): breaking triangles restored {}, with a "
-        "forbidden edge at s {}; edges off s with a forbidden end bisected {}",
+        "forbidden edge at s {}; edges off s with a forbidden end bisected {}; R3d's tries: moves "
+        "taken at a shorter try {}, refused at every try {}; R3d: front vertices off the level "
+        "set given a move, summed over the R3d passes {}; R3b: front edges off the level set "
+        "passed {}",
         gap_tris,
         gap_at_s,
-        gap_opp_cuts);
+        gap_opp_cuts,
+        m_grow_smooth_tries_taken,
+        m_grow_smooth_tries_none,
+        smooth_contact_n,
+        collapse_contact_n);
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges

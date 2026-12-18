@@ -2959,6 +2959,17 @@ bool TopoOffsetTriMesh::smooth_front_on_level_set(const Tuple& t)
         }
         // The grow loop's band rule on the front edges at the vertex (m_t_ops_grow_front_ok).
         if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
+        // m_t_ops_grow_slide_tries (the grow loop's R3d sets it): the grow loop's after-check
+        // (m_t_ops_grow_check) on every try; the invariants do not ask again of the try that
+        // passed. As 3D's (TOpsLoop3d.cpp, which says what measured it there: a level-set vertex
+        // whose first passing try (C) refused after the slide had returned).
+        if (m_t_ops_grow_slide_tries && m_t_ops_grow_check) {
+            std::vector<Tuple> locs;
+            locs.reserve(ring.size());
+            for (const size_t fid : ring) locs.push_back(tuple_from_tri(fid));
+            if (!m_t_ops_grow_check(locs)) continue;
+            m_t_ops_grow_checked = true;
+        }
         for (const size_t fid : ring) m_face_attribute[fid].m_quality = get_quality(fid);
         return true;
     }

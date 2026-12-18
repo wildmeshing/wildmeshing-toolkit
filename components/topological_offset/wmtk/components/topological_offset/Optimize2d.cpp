@@ -1065,6 +1065,7 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // front vertex on a region boundary is not moved: the level set and the boundary leave it no
     // line to slide on.
     // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles.
+    m_t_ops_grow_checked = false; // m_t_ops_grow_smooth_tries' flag
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
@@ -1302,9 +1303,56 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
     if (triwild_rules()) {
         // The grow loop's smoothing pass: a front vertex on the level set slides on it.
-        if (m_t_ops_grow_smooth_role)
-            return m_t_ops_grow_smooth_role(vid) == 2 ? smooth_front_on_level_set(t)
-                                                      : TriOptimizerMesh::smooth_after(t);
+        if (m_t_ops_grow_smooth_role) {
+            if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
+            // m_t_ops_grow_smooth_tries (the grow loop's R3d sets it): a move whose full step the
+            // grow check refuses tries x0 + 2^-k (y - x0), each under the engine's tests (the
+            // position rules, no inverted triangle, the ring's worst no higher than before) and
+            // the grow check. A vertex on a tracked curve keeps the engine's projected step,
+            // whose tries stay on its curve (these would leave it between the start and the
+            // projected point). As 3D's (Optimize3d.cpp smooth_after(), which says what measured
+            // it there: moves the engine accepted and (C) refused at the tets above stop_energy).
+            const auto& VA = m_vertex_attribute;
+            if (!m_t_ops_grow_smooth_tries || !m_t_ops_grow_check || VA[vid].m_is_on_surface)
+                return TriOptimizerMesh::smooth_after(t);
+            const Vector2d x0 = VA[vid].m_posf;
+            const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);
+            std::vector<Tuple> locs;
+            locs.reserve(ring.size());
+            double before = 0.;
+            for (const size_t fid : ring) {
+                locs.push_back(tuple_from_tri(fid));
+                before =
+                    std::max(before, smoothing_cell_energy(fid, m_face_attribute[fid].m_quality));
+            }
+            if (!TriOptimizerMesh::smooth_after(t)) return false;
+            if (m_t_ops_grow_check(locs)) {
+                m_t_ops_grow_checked = true;
+                return true;
+            }
+            const Vector2d y = m_vertex_attribute[vid].m_posf;
+            const int n_tries = std::max(1, m_params.project_line_search_steps);
+            for (int k = 1; k < n_tries; ++k) {
+                const Vector2d z = x0 + std::ldexp(1., -k) * (y - x0);
+                if (!((z - x0).norm() > 0.)) break;
+                set_smoothing_position(vid, z);
+                bool ok = smoothing_position_is_allowed(vid, z);
+                for (size_t i = 0; ok && i < ring.size(); ++i) ok = !is_inverted(ring[i]);
+                double after = 0.;
+                for (size_t i = 0; ok && i < ring.size(); ++i) {
+                    const double q = get_quality(ring[i]);
+                    m_face_attribute[ring[i]].m_quality = q;
+                    after = std::max(after, smoothing_cell_energy(ring[i], q));
+                }
+                if (ok && after <= before && m_t_ops_grow_check(locs)) {
+                    ++m_grow_smooth_tries_taken;
+                    m_t_ops_grow_checked = true;
+                    return true;
+                }
+            }
+            ++m_grow_smooth_tries_none;
+            return false; // the engine rolls the position and the stored qualities back
+        }
         // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
         // on the level set (smooth_front_on_level_set()).
         if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&

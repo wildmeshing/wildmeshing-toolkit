@@ -3309,11 +3309,17 @@ void TopoOffsetTetMesh::t_ops_grow()
     // collapses and swaps alone the case never converged (worst AMIPS 210.5 after 90.5 s); with the
     // split step alone (n49) 5 rounds, 18.5 s. The other orders (no split; the split last; a split
     // refused if it raises the worst AMIPS) each capped a suite case (n65-n68; see the stall
-    // refinement at the exit check). Why the step stays (Uday 12-17; to be measured again at step
-    // 10): MEASURED (side by side, the exit without quiet growth and no claim test, with the step
-    // and without; 2D without its own quality step), SUBSET9 still 9 of 9 (rounds 23 -> 27,
-    // double_sphere_through 4 -> 8), but of the 65 2D cases dd_d reaches the cap: one triangle at
-    // AMIPS 161.4 from round 2 on, which no R3 operation changes, and 2D has no stall refinement.
+    // refinement at the exit check). Why the step stays (Uday 12-17: until 2D has the stall
+    // refinement, step 10): MEASURED (side by side, the exit without quiet growth and no claim
+    // test, with the step and without; 2D without its own quality step), SUBSET9 still 9 of 9
+    // (rounds 23 -> 27, double_sphere_through 4 -> 8), but of the 65 2D cases dd_d reached the cap:
+    // one triangle at AMIPS 161.4 from round 2 on, which no R3 operation changed, and 2D had no
+    // stall refinement. Measured again at step 10 (2D with 3D's rules, the stall refinement among
+    // them; side by side, with the step and without): the 65 2D cases all converge (rounds 75 ->
+    // 74, 4 outputs changed, worst AMIPS higher in dd_d 75.2 -> 88.8); SUBSET9 as before (9 of 9,
+    // rounds 23 -> 27); r2_sphere_convex_d, r10_sphere_convex_c and r10_sphere_convex_d, which
+    // reached the cap without the step under the claim test (12-16), converge, in more rounds (11
+    // -> 19: 4 -> 6, 3 -> 3, 4 -> 10) and with a higher worst AMIPS in each (max 80.2 -> 92.3).
     const auto r3q_ops = [&]() {
         std::vector<std::pair<double, T4>> bad;
         for (const size_t tid : all_tids()) {
@@ -3509,26 +3515,29 @@ void TopoOffsetTetMesh::t_ops_grow()
     //  - a front vertex frozen on a curve or a surface (PROVISIONAL: 2D freezes a front vertex
     //    on a curve, its one tracked dimension below the regions; in 3D the level set and a
     //    tracked surface leave a front vertex a curve to slide on, which the old loop's
-    //    "level_set" smoothing does not slide on either), or off the level set by more than tol;
-    //    else it slides on the level set (smooth_front_on_level_set()). Invariant (change G',
-    //    2D's): a slide takes no front face at the vertex (O's faces at it in at most one tet of
-    //    O) further outside [delta - tol, delta + tol] than it was before the slide, on either
-    //    side: with g_min and g_max the least and greatest f on all of the face (tri_lo(),
-    //    tri_hi()), a position is accepted iff after the move g_min >= min(delta - tol, g_min
-    //    before) and g_max <= max(delta + tol, g_max before) (m_t_ops_grow_front_ok). The front
-    //    envelope was measured in its place and dropped (step 5, a04bef6612 and a930ca6a1e): it is
-    //    stricter than the zone delta - tol <= f <= delta + tol, and lost quality in 8 of 8 cases
-    //    (Uday 12-17);
-    //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-    //    started) (side[v] 1). A vertex off O has no such rule (Uday 12-17): its rule (f not below
-    //    min(delta - tol, f where it started)) existed only to keep the next round's growth
-    //    quiet, which the exit no longer asks. MEASURED (side by side, the exit without quiet
-    //    growth, no claim test, no quality step; with the rule and without): rounds the same in
-    //    all 9 of SUBSET9 and the 65 2D cases, outputs different in 4 and 5, worst AMIPS the same
-    //    in SUBSET9 and lower in 3 2D cases (dd_d_in 60.3 -> 54.9); R3d's side refusals over
-    //    SUBSET9 2888 -> 1674 (the rest by the rule for O);
+    //    "level_set" smoothing does not slide on either); off the level set by more than tol it
+    //    moves as a vertex of O does (below, and where its role is set); else it slides on the
+    //    level set (smooth_front_on_level_set()), (C) asked on each of the slide's tries
+    //    (m_t_ops_grow_slide_tries). Invariant (change G', 2D's): a slide takes no front face at
+    //    the vertex (O's faces at it in at most one tet of O) further outside [delta - tol, delta
+    //    + tol] than it was before the slide, on either side: with g_min and g_max the least and
+    //    greatest f on all of the face (tri_lo(), tri_hi()), a position is accepted iff after the
+    //    move g_min >= min(delta - tol, g_min before) and g_max <= max(delta + tol, g_max before)
+    //    (m_t_ops_grow_front_ok). The front envelope was measured in its place and dropped (step
+    //    5, a04bef6612 and a930ca6a1e): it is stricter than the zone delta - tol <= f <= delta +
+    //    tol, and lost quality in 8 of 8 cases (Uday 12-17);
+    //  - a vertex of O off the front, or a front vertex off the level set, may not end with f
+    //    above max(delta + tol, f where it started) (side[v] 1). A vertex off O has no such rule
+    //    (Uday 12-17): its rule (f not below min(delta - tol, f where it started)) existed only
+    //    to keep the next round's growth quiet, which the exit no longer asks. MEASURED (side by
+    //    side, the exit without quiet growth, no claim test, no quality step; with the rule and
+    //    without): rounds the same in all 9 of SUBSET9 and the 65 2D cases, outputs different in 4
+    //    and 5, worst AMIPS the same in SUBSET9 and lower in 3 2D cases (dd_d_in 60.3 -> 54.9);
+    //    R3d's side refusals over SUBSET9 2888 -> 1674 (the rest by the rule for O);
     //  - every move refused if a tet inverts, by the engine's quality veto, or if a front vertex
-    //    whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check).
+    //    whose star it changed newly breaks (C) (invariants(), m_t_ops_grow_check); a move off the
+    //    tracked surfaces and curves whose full step (C) refuses tries shorter steps
+    //    (m_t_ops_grow_smooth_tries).
     // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
     // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
