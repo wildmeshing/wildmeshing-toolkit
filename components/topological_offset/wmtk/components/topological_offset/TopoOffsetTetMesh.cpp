@@ -3785,10 +3785,12 @@ void TopoOffsetTetMesh::write_input_complex(const std::string& path)
 void TopoOffsetTetMesh::write_vtu(const std::string& path, MeshMap* output, const bool result)
 {
     if (!m_params.output_enabled && !output) return;
-    write_vtu_frame(gather_vtu_frame(path), output, result);
+    write_vtu_frame(gather_vtu_frame(path, result), output, result);
 }
 
-TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::string& path)
+TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
+    const std::string& path,
+    const bool result)
 {
     VtuFrame fr;
     fr.path = path;
@@ -3962,8 +3964,13 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(const std::strin
     // before it.
     const Envelope* band_env =
         m_offset_potential && m_input_complex_envelope ? m_input_complex_envelope.get() : nullptr;
+    // A result keeps none of the energy fields (write_vtu_frame()), so it leaves them NaN: each
+    // band cell's exact integral, read up to three times (tet_energy(), band_cell_term(),
+    // band_exact_for()->value()). MEASURED (p70565 piece04 at r10, 188094 tets, the growth loop,
+    // serial): the output step 924.5 s -> 3.7 s, the run 1240.5 s -> 322.4 s; the 9-case 3D
+    // subset 5.9 s -> 2.6 s; out.msh identical in both.
     const bool energy_fields =
-        band_env && (m_offset_params.band_volume_rule != "exact" || m_band_exact);
+        !result && band_env && (m_offset_params.band_volume_rule != "exact" || m_band_exact);
     // Per cell, on the mesh's threads: each cell writes its own row k.
     std::atomic<size_t> n_gap_threw{0}; // band cells whose exact integral threw: band_gap_bars NaN
     diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t kb, const size_t ke) {

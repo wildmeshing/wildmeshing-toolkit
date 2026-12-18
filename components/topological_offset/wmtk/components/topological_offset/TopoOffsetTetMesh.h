@@ -3858,8 +3858,9 @@ public:
         VectorXd s_err, s_over, s_signed, s_dist_ratio, s_sq, s_face, s_point;
     };
     /// The mesh's part of write_vtu(): every array of the four files. Does not change the mesh
-    /// (the band-region map it re-derives is put back).
-    VtuFrame gather_vtu_frame(const std::string& path);
+    /// (the band-region map it re-derives is put back). `result`: the per-cell energy fields,
+    /// which a result does not keep, are left NaN.
+    VtuFrame gather_vtu_frame(const std::string& path, bool result = false);
     /// The files' part: paraviewo encodes and writes `frame`, nothing else is read. A debug
     /// frame carries every field; a `result` only the tags, the data fields and two annotations.
     /// Logs each file once written (for a debug frame, on the writer thread); none into `output`.
