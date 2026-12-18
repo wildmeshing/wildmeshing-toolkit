@@ -1700,6 +1700,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
     // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
     enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
+    // The tets (C) is read on in TAKE_CHECK mode when not all of St(s): set by R3d's (C) check
+    // around one vertex's reading (see there), null elsewhere.
+    const std::vector<T4>* check_in = nullptr;
     const auto take = [&](const size_t s,
                           TakeStats& st,
                           const TakeMode mode,
@@ -1859,6 +1862,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return once(m_f[i], [&] { return forb_f(f); });
             };
             for (const size_t tid : tids_at(s)) {
+                if (check_in != nullptr &&
+                    std::find(check_in->begin(), check_in->end(), sorted_tet(tid)) ==
+                        check_in->end())
+                    continue;
                 if (forb_t(tid)) continue;
                 const T4 vs = sorted_tet(tid);
                 bool forb_face = false;
@@ -2698,6 +2705,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::vector<char> brk_c;
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     std::vector<T4> r3_removed, r3_made; // the running operation's tets, sorted vertices
+    // The collapse's new tets (hook_a onto hook_b): the images of the tets of St(a) without b.
+    // The engine hands the (C) check every tet of St(b), and those of St(b) the collapse did not
+    // make keep their closed stars, so their entries stay (memo_forget(r3_new), the (C) check).
+    std::vector<T4> r3_images;
     // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made, and
     // how many of them R3's collapses removed since.
     std::unordered_set<size_t> xw;
@@ -2740,12 +2751,23 @@ void TopoOffsetTetMesh::t_ops_grow()
             // true, its rollback too. Why: MEASURED (macOS sample, r10_sphere_convex_d, the run
             // sampled): tracked_feature_v() 6.2% of the run inside R3d, the entries each move
             // dropped read again. With the rule, side by side (step 7 off): R3d 38.7 -> 24.1 s
-            // there, 30.4 -> 23.4 s summed over SUBSET9, every out.msh md5-identical. 2D keeps
-            // no feature memo.
+            // there, 30.4 -> 23.4 s summed over SUBSET9, every out.msh md5-identical. 2D's memo
+            // keeps its entries through R3d's moves the same way (r3_moves, TOpsGrow2d.cpp).
             const bool forget = fd_phase != 3;
+            // Exact: a collapse changes the closed stars of the faces of the tets it removes
+            // (r3_removed) and of the tets it makes (r3_images) alone; the other tets the engine
+            // hands here, St(b)'s, keep theirs, and a feature reads only its simplex's closed star
+            // (tracked_feature_*()), so their entries stay. Other operations hand only the tets
+            // they make. Why: MEASURED (log only, par_2026-12-18 runs/L3b: wall, two_segments,
+            // r2_sphere_convex_c, checkpoint 10): 55-57% of the memo's misses in the collapse
+            // checks were entries of closed stars the collapse did not change, and none of the
+            // 6.6M entries so kept would have read differently. Side by side (checkpoint 11
+            // candidate): SUBSET9 and the 2D 65 md5-identical; CPU time wall 47.1 -> 44.8 s,
+            // two_segments 28.1 -> 27.4 s, r2_sphere_convex_c 3.8% less.
+            const std::vector<T4>& r3_new = hook_pending ? r3_images : r3_made;
             if (forget) {
                 memo_forget(r3_removed);
-                memo_forget(r3_made);
+                memo_forget(r3_new);
             }
             std::set<size_t> vs;
             for (const T4& t4 : r3_made) {
@@ -2771,18 +2793,32 @@ void TopoOffsetTetMesh::t_ops_grow()
                 ++r3_forb_refused[size_t(fd_phase)];
                 if (forget) {
                     memo_forget(r3_removed);
-                    memo_forget(r3_made);
+                    memo_forget(r3_new);
                 }
                 return false;
             }
             std::vector<std::pair<size_t, char>> now;
             for (const size_t v : vs) {
+                // Exact: an R3d move (fd_phase 3) changes one vertex's position and nothing else
+                // (no tet, tag or label), and whether a tet breaks (C) at v reads its simplices'
+                // permissions, which read no position, and its own four positions. So where brk_c
+                // says v broke (C) nowhere before the move, every tet of St(v) the move did not
+                // touch still passes, and (C) at v is read on the tets handed here (St(u), u the
+                // moved vertex) alone; where it says v broke, all of St(v), for brk_c. Why:
+                // MEASURED (log only, par_2026-12-18 runs/L3b: wall, two_segments,
+                // r2_sphere_convex_c, checkpoint 10): R3d's readings went through 22-26 tets of
+                // which 6.3-6.6 were handed here; in every reading at a vertex with brk_c 0, a
+                // breaking tet was one of those. Side by side (checkpoint 11 candidate): SUBSET9
+                // and the 2D 65 md5-identical; CPU time wall 47.1 -> 45.5 s, two_segments 28.1 ->
+                // 26.5 s, r2_sphere_convex_c 3.0% less.
+                check_in = fd_phase == 3 && (v >= brk_c.size() || !brk_c[v]) ? &r3_made : nullptr;
                 const char b = breaks_c(v) ? 1 : 0;
+                check_in = nullptr;
                 if (b && (v >= brk_c.size() || !brk_c[v])) {
                     ++*r3_c_refused;
                     if (forget) {
                         memo_forget(r3_removed);
-                        memo_forget(r3_made);
+                        memo_forget(r3_new);
                     }
                     return false;
                 }
@@ -3041,6 +3077,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (!hook_refused) {
             r3_removed.clear();
             for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
+            r3_images.clear();
+            for (T4 t : r3_removed) {
+                if (std::find(t.begin(), t.end(), b) != t.end()) continue;
+                for (size_t& w : t) {
+                    if (w == a) w = b;
+                }
+                r3_images.push_back(tkey(t));
+            }
             r3_made.clear();
             hook_a = a;
             hook_b = b;

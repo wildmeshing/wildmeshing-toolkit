@@ -17,6 +17,7 @@
 #include <queue>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace wmtk::components::topological_offset {
@@ -100,6 +101,29 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
                (n == 1 ? " (end)" : "");
     });
 }
+
+namespace {
+// A hash of a simplex's sorted vertices, for the feature memo of t_ops_grow(). As 3D's
+// (TOpsGrow3d.cpp): the memo is read by find, written by emplace and erased, never walked.
+struct SimplexHash
+{
+    static uint64_t mix(uint64_t x)
+    {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+    template <size_t N>
+    size_t operator()(const std::array<size_t, N>& a) const
+    {
+        uint64_t h = 0;
+        for (const size_t x : a) h = mix(h ^ uint64_t(x));
+        return size_t(h);
+    }
+    size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
+};
+} // namespace
 
 // EXPERIMENTAL_t_ops_grow: the growth loop of offset-runs/loop_v01_cpp_2026-12-06/vertex_take/
 // DESIGN.md (D relative to the take at s, agreed with Uday 12-12; precondition (C), agreed 12-13,
@@ -313,20 +337,38 @@ void TopoOffsetTriMesh::t_ops_grow()
                     forbid_names[k].count(tfs.names[forbidden_k[k].size()]) ? 1 : 0);
         }
     };
-    const auto feature_f = [&](const size_t fid) {
-        const int id = tracked_feature_f(tfs, fid);
+    // Speed-up, exact, as 3D's: each simplex's feature is read once and kept by its sorted
+    // vertices. A feature depends only on the tags and edge records in the simplex's closed star,
+    // which every split carries to the pieces (THE SPLIT RULE: a split changes no simplex's
+    // permission), so a kept entry stays true while only splits change the mesh; R3's collapses
+    // and swaps drop the entries they make untrue (memo_forget(), the (C) check). Why: MEASURED
+    // (macOS sample, m6, checkpoint 10): tracked_feature_*() 64% of the run, 80% of the (C)
+    // check, which read a feature 152 times per collapse for 58 distinct simplices. With the memo
+    // (checkpoint 11 candidate): the 65 and SUBSET9 md5-identical; the 65's run time summed
+    // 26.3 -> 9.3 s; m6's CPU time 3.68 -> 1.38 s, tracked_feature_*() 67% -> 10% of it.
+    std::unordered_map<size_t, int, SimplexHash> memo_v;
+    std::unordered_map<std::array<size_t, 2>, int, SimplexHash> memo_e;
+    std::unordered_map<std::array<size_t, 3>, int, SimplexHash> memo_f;
+    const auto memo = [&](auto& m, const auto& key, const auto& read) {
+        const auto it = m.find(key);
+        if (it != m.end()) return it->second;
+        const int id = read();
         sync();
+        m.emplace(key, id);
         return id;
+    };
+    const auto feature_f = [&](const size_t fid) {
+        const auto t = oriented_tri_vids(fid);
+        std::array<size_t, 3> key{{t[0], t[1], t[2]}};
+        std::sort(key.begin(), key.end());
+        return memo(memo_f, key, [&] { return tracked_feature_f(tfs, fid); });
     };
     const auto feature_e = [&](const size_t a, const size_t b) {
-        const int id = tracked_feature_e(tfs, a, b);
-        sync();
-        return id;
+        const std::array<size_t, 2> key{{std::min(a, b), std::max(a, b)}};
+        return memo(memo_e, key, [&] { return tracked_feature_e(tfs, a, b); });
     };
     const auto feature_v = [&](const size_t v) {
-        const int id = tracked_feature_v(tfs, v);
-        sync();
-        return id;
+        return memo(memo_v, v, [&] { return tracked_feature_v(tfs, v); });
     };
     const auto allowed_face_k = [&](const int k, const size_t fid) {
         const int id = feature_f(fid);
@@ -2174,6 +2216,25 @@ void TopoOffsetTriMesh::t_ops_grow()
     // collapses the pieces, the same O every round).
     std::vector<char> brk_c;
     std::function<void()> r3_fixup; // the operation's label writes, before (C) is read
+    // The feature memo's entries an operation makes untrue (feature_v() and the others, above):
+    // those of the faces of the triangles it removes and of the triangles it makes, as 3D's. A
+    // collapse a -> b hands the (C) check every triangle of St(b); the vertex hook records St(a)
+    // (r3_removed) and its new triangles, the images of St(a)'s triangles without b (r3_images,
+    // c_pending). Other operations hand only the triangles they make, and a swap's or a split's
+    // removed triangles leave only simplices that no longer exist, read again only once an
+    // operation makes them, whose entries it drops. R3d's moves (r3_moves) change positions only,
+    // which no feature reads.
+    std::vector<std::array<size_t, 3>> r3_removed, r3_images;
+    bool c_pending = false, r3_moves = false;
+    const auto memo_forget = [&](const std::vector<std::array<size_t, 3>>& ts) {
+        for (const auto& t : ts) {
+            memo_f.erase(t);
+            memo_e.erase(std::array<size_t, 2>{{t[0], t[1]}});
+            memo_e.erase(std::array<size_t, 2>{{t[1], t[2]}});
+            memo_e.erase(std::array<size_t, 2>{{t[0], t[2]}});
+            for (const size_t v : t) memo_v.erase(v);
+        }
+    };
     size_t* r3_c_refused = nullptr; // the refusal count of the running operation's kind
     const auto breaks_c = [&](const size_t v) {
         TakeStats none;
@@ -2202,6 +2263,16 @@ void TopoOffsetTriMesh::t_ops_grow()
         // 25 s, the scene at delta 1.0 0.65 -> 0.27 s.
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tris) {
             if (r3_fixup) r3_fixup();
+            const bool forget = !r3_moves;
+            std::vector<std::array<size_t, 3>> r3_made;
+            if (forget && !c_pending) {
+                for (const Tuple& t : tris) r3_made.push_back(fkey(t.fid(*this)));
+            }
+            const std::vector<std::array<size_t, 3>>& r3_new = c_pending ? r3_images : r3_made;
+            if (forget) {
+                memo_forget(r3_removed);
+                memo_forget(r3_new);
+            }
             for (const Tuple& t : tris) {
                 const auto t3 = oriented_tri_vids(t);
                 for (size_t j = 0; j < 3; ++j) {
@@ -2216,6 +2287,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const Tuple& t : tris) {
                 if (!claimed_forbidden(t.fid(*this))) continue;
                 ++r3_forb_refused;
+                if (forget) {
+                    memo_forget(r3_removed);
+                    memo_forget(r3_new);
+                }
                 return false;
             }
             std::set<size_t> vs;
@@ -2227,6 +2302,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const char b = breaks_c(v) ? 1 : 0;
                 if (b && (v >= brk_c.size() || !brk_c[v])) {
                     ++*r3_c_refused;
+                    if (forget) {
+                        memo_forget(r3_removed);
+                        memo_forget(r3_new);
+                    }
                     return false;
                 }
                 now.push_back({v, b});
@@ -2506,6 +2585,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // MEASURED: outputs byte-identical to the same rules ahead of the engine's call in all 65.
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
+        c_pending = false;
+        r3_removed.clear();
         for (const size_t f : get_one_ring_fids_for_vertex(a)) {
             std::array<size_t, 3> ws = oriented_tri_vids(f);
             if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
@@ -2520,6 +2601,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         hook_refused = !(o_rules_sub(a, b, *hook_rs) && o_rules_front(a, b, *hook_rs));
         if (!hook_refused) collapse_fixup(a, b); // the label writes, for the (C) check
+        if (!hook_refused) { // the feature memo's entries it makes untrue, for the (C) check
+            r3_images.clear();
+            for (const size_t f : get_one_ring_fids_for_vertex(a)) {
+                r3_removed.push_back(fkey(f));
+                std::array<size_t, 3> t = r3_removed.back();
+                if (std::find(t.begin(), t.end(), b) != t.end()) continue;
+                for (size_t& w : t) {
+                    if (w == a) w = b;
+                }
+                std::sort(t.begin(), t.end());
+                r3_images.push_back(t);
+            }
+            c_pending = true;
+        }
         return !hook_refused;
     };
     m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
@@ -2617,6 +2712,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_params.limit_collapse_length = limit_was;
         hook_rs = nullptr;
         r3_fixup = nullptr;
+        c_pending = false;
+        r3_removed.clear();
         for (const auto& [a, b] : all_edges()) {
             const double sr = sizing(a, b), l2 = (P(a) - P(b)).squaredNorm();
             if (l2 < m_params.collapsing_l2 * sr * sr) ++rs.short_left;
@@ -2763,6 +2860,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             const bool done = collapse_edge(e, made);
             hook_rs = nullptr;
             r3_fixup = nullptr;
+            c_pending = false;
+            r3_removed.clear();
             m_t_ops = t_ops_was;
             m_op_rules = rules_was;
             m_params.limit_collapse_length = limit_was;
@@ -3141,7 +3240,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_grow_contact_refused = [&](const size_t v, const int mask) {
             refused_why[v] = mask;
         };
+        r3_moves = true;
         smooth_all_vertices(1);
+        r3_moves = false;
         // EXPERIMENTAL step 8, tenth try: the contact slide offered again in the same R3d, after
         // the pass's other moves, as the engine's smoothing iterates, to each vertex v whose last
         // move took it closer to its target t by at least the shortest try's share and that is
@@ -3188,7 +3289,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++again_offers;
                 again_n += set.size();
                 offered.insert(set.begin(), set.end());
+                r3_moves = true;
                 smooth_all_vertices(1);
+                r3_moves = false;
                 std::vector<size_t> next;
                 for (size_t i = 0; i < set.size(); ++i) {
                     const size_t v = set[i];
