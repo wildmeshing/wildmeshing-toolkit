@@ -2872,6 +2872,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             m_split_order_waits.load() - waits0);
         return get_vertices().size() - before;
     };
+    // EXPERIMENTAL step 8, fourth try (the contact slide): the failing front vertices of the
+    // round's exit check (exit_front(false)), each with its target t = q + (v - q) (l_k / 2) /
+    // |v - q|, q its closest point of the forbidden set; and the vertices R3d's contact slide
+    // moved, which the after-R3 check does not halve at (exit_front(true)).
+    std::map<size_t, Vector3d> contact_to;
     // The loop's rules for a collapse a -> b on O and the level set (2a, 3, 2 below), which the
     // collapse hooks ask inside the engine's collapse. Each returns false and counts the rule that
     // refused.
@@ -2897,8 +2902,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                 // froze every collapse there. MEASURED (q1m two_segments, the midpoint gap cut,
                 // without it): front vertices 3284 -> 12281 in round 3, and no collapse can thin
                 // them: no face off the level set lies in the band.
+                // Not at a failing vertex a of the round's exit check (contact_to), as 2D's
+                // (TOpsGrow2d.cpp, o_rules_sub(), which says why). MEASURED (the 29 cases):
+                // failing vertices R3b removed before R3d 35814 of 80808 -> 788 of 82797; rounds
+                // 180 -> 185; tets with AMIPS above 90 8 -> 9.
                 const bool contact_f =
-                    !on_level_set(f[0]) || !on_level_set(f[1]) || !on_level_set(f[2]);
+                    !contact_to.count(a) &&
+                    (!on_level_set(f[0]) || !on_level_set(f[1]) || !on_level_set(f[2]));
                 if (contact_f ? tri_hi(g[0], g[1], g[2]) > fdelta + ftol
                               : !in_band(g[0], g[1], g[2])) {
                     ++rs.c_band;
@@ -3635,11 +3645,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             return fbvh;
         };
-    // EXPERIMENTAL step 8, fourth try (the contact slide): the failing front vertices of the
-    // round's exit check (exit_front(false)), each with its target t = q + (v - q) (l_k / 2) /
-    // |v - q|, q its closest point of the forbidden set; and the vertices R3d's contact slide
-    // moved, which the after-R3 check does not halve at (exit_front(true)).
-    std::map<size_t, Vector3d> contact_to;
     // EXPERIMENTAL step 8, seventh try: the fallback halves at a failing vertex whose slide was
     // refused at every try, whatever the reason, or that is frozen (a tracked point or the
     // domain wall); not at one that took a shorter try, one R3 removed, or one never offered.

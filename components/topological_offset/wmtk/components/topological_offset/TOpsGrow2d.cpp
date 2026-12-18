@@ -2271,6 +2271,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         split_all_edges();
         return get_vertices().size() - before;
     };
+    // EXPERIMENTAL step 8, fourth try (the contact slide), as 3D's: the failing front vertices of
+    // the round's exit check with their targets, and the vertices R3d's contact slide moved.
+    std::map<size_t, Vector2d> contact_to;
     // The loop's rules for a collapse a -> b on O (2, o_rules_sub(), o_rules_link()) and on the
     // level set (3, o_rules_front()), which the collapse hooks ask inside the engine's collapse;
     // each refusal counted in rs.
@@ -2339,7 +2342,18 @@ void TopoOffsetTriMesh::t_ops_grow()
                     // such edges passed; rounds the same; 5 outputs changed (dd_c, dd_c_in, dd_d,
                     // dd_d_in, dd_regions), the worst AMIPS down in 3 (dd_d_in 86.0 -> 74.2), up
                     // in 2 (dd_d 79.5 -> 91.2), all below stop_energy.
-                    const bool contact_e = !on_level_set(a) || !on_level_set(c);
+                    // Not at a failing vertex a of the round's exit check (contact_to): a lies off
+                    // the level set farther than l_k from the forbidden set, so O did not stop
+                    // there before the forbidden set, and R3d's contact slide moves it. MEASURED
+                    // (the 65 cases, steps 8 and 10), with the test above at a failing a too: R3b
+                    // removed 151 of the 245 failing vertices before R3d (4 of 274 without step
+                    // 10), and the next exit check, which reads front vertices only, passed with
+                    // the space they faced unclaimed: scene_d1.2's farthest allowed point outside
+                    // O with f < delta - tol lay 3.50 l_k from O and the forbidden set (0.48
+                    // without step 10). Without it: 4 of 253 removed, scene_d1.2 0.48 l_k, rounds
+                    // 93 -> 99 (point 8 -> 14), triangles with AMIPS above 90 10 -> 10.
+                    const bool contact_e =
+                        !contact_to.count(a) && (!on_level_set(a) || !on_level_set(c));
                     if (contact_e ? bx->max_distance({{P(b), P(c)}}) > fdelta + ftol
                                   : !(bx->min_distance({{P(b), P(c)}}) >= fdelta - ftol &&
                                       bx->max_distance({{P(b), P(c)}}) <= fdelta + ftol)) {
@@ -2960,9 +2974,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return fbvh;
     };
-    // EXPERIMENTAL step 8, fourth try (the contact slide), as 3D's: the failing front vertices of
-    // the round's exit check with their targets, and the vertices R3d's contact slide moved.
-    std::map<size_t, Vector2d> contact_to;
     // EXPERIMENTAL step 8, seventh try: the fallback halves at a failing vertex whose slide was
     // refused at every try, whatever the reason, or that is frozen (a tracked point or the
     // domain wall); not at one that took a shorter try, one R3 removed, or one never offered.
