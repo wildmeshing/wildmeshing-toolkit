@@ -1212,7 +1212,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // since the last check are the ones to check (every triangle at the first). Checked after
     // every batch; a failure stops the run (logged with an example).
     bool stopped = false;
-    bool cycled = false; // WMTK_GROW_REMESH only: R1's queue1 safety count fired
+    bool cycled = false; // R1's queue1 safety count fired
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
         std::set<size_t> fids;
@@ -1261,8 +1261,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         double left_diam = 0;
         // Metric cuts, claimed simplices outside D(s) (must be 0).
         size_t cuts = 0, outside_D = 0;
-        // WMTK_GROW_REMESH only: takes not run because a simplex still broke (C) with diameter
-        // >= l_k after the restoring pass.
+        // Takes not run because a simplex still broke (C) with diameter >= l_k after the
+        // restoring pass.
         size_t no_take = 0;
         size_t third = 0; // step 6 S3's third-edge splits
         size_t splits() const { return split_e + cuts + third; }
@@ -1337,14 +1337,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         return std::min(
             {fd_seg(q, c.x[0], c.x[1]), fd_seg(q, c.x[1], c.x[2]), fd_seg(q, c.x[2], c.x[0])});
     };
-    // The take at front vertex s of band k. It reads and changes only Cl St(s). mode: TAKE_ALL as
-    // the rounds without WMTK_GROW_REMESH run it; TAKE_NO_SPLIT (WMTK_GROW_REMESH's R1, takes
-    // without restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens
-    // and it returns false; TAKE_RESTORED (its R2, after them): restoring (C), then no take if a
-    // simplex still breaks (C) with diameter >= l_k. claimed_vs gets the vertices of the claimed
-    // simplices. TAKE_CHECK (WMTK_GROW_REMESH's log, below): nothing happens; it returns whether
-    // a simplex of St(s) breaks (C) with diameter >= l_k.
-    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
+    // The take at front vertex s of band k. It reads and changes only Cl St(s). mode:
+    // TAKE_NO_SPLIT (R1, takes without restoring): if a simplex of St(s) breaks (C) with diameter
+    // >= l_k, nothing happens and it returns false; TAKE_RESTORED (R2, after them): restoring
+    // (C), then no take if a simplex still breaks (C) with diameter >= l_k. claimed_vs gets the
+    // vertices of the claimed simplices. TAKE_CHECK (the log, below): nothing happens; it
+    // returns whether a simplex of St(s) breaks (C) with diameter >= l_k.
+    enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     const auto take = [&](const size_t s,
                           TakeStats& st,
                           const TakeMode mode,
@@ -1981,7 +1980,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return false;
     };
-    // The claim-first round order (Uday 12-13, "we can try this"; WMTK_GROW_REMESH's R1 and R2
+    // The claim-first round order (Uday 12-13, "we can try this"; R1 and R2
     // run it): every take that can run without restoring (C) runs before any restoring. queue1
     // holds takes without restoring, queue2 vertices that need restoring, each lowest (f_k /
     // delta_k, k, f_k, id) first. A round starts with queue1 = its front. Pop v from queue1: off
@@ -2000,24 +1999,19 @@ void TopoOffsetTriMesh::t_ops_grow()
     // only from queue2 (each vertex once per round), and the metric cut (the contract) is assumed
     // to split finitely; a safety count stops the run if queue1 pops exceed 100 x the vertices in
     // a round.
-    // EXPERIMENTAL 12-13 (env WMTK_GROW_REMESH=1), a round of R1 and R2 in the round order (Uday
-    // 12-16; see it, after the first drain), then R3, then the exit check. R1: queue1 = the
-    // front, drained as the claim-first order drains it (above), a vertex past the level set
-    // (f_k > delta_k + tol_k) skipped. R2: each restorable vertex of queue2 once (re-checked;
-    // restoring (C) if it still breaks; the take). R3: remeshing of the whole mesh at the old
-    // loop's target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length
+    // Remeshing between rounds (12-13). A round: R1 and R2 in the round order (Uday 12-16; see
+    // it, after the first drain); then the exit check; if it fails, R3 and the after-R3 splits.
+    // R1: queue1 = the front, drained as the claim-first order drains it (above), a vertex past
+    // the level set (f_k > delta_k + tol_k) skipped. R2: each restorable vertex of queue2 once
+    // (re-checked; restoring (C) if it still breaks; the take). R3: remeshing of the whole mesh at
+    // the old loop's target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length
     // collapses (R3b), swaps (R3c) and one smoothing pass (R3d), below. Every R3 operation keeps
     // (C) at the front vertices it touches (brk_c, below); the round logs how many front vertices
     // break (C) with a simplex not smaller than l_k after R3. One entry only: R3 changes O's
     // simplices through the engine's operations, which carry the labels (membership in O) but not
     // the band maps.
-    const auto env_on = [](const char* name) {
-        const char* e = std::getenv(name);
-        return e != nullptr && std::string(e) == "1";
-    };
-    const bool remesh = env_on("WMTK_GROW_REMESH");
-    if (remesh && nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    if (nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
     // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
     // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
@@ -2038,10 +2032,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
             "in the growth loop, not \"{}\"; a growth config must set it (the default, "
             "\"vertex_edge\", is the offset loop's)",
-            mark);
-    if (settle_level > 0 && !remesh)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: settle_mark \"{}\" needs WMTK_GROW_REMESH (its exit check)",
             mark);
     // R3 runs on the engine's passes under the engine's rules for the tracked features (the
     // tubes, the point ball), with the loop's own rules (O, the level set, (C)) as the passes'
@@ -3296,7 +3286,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.d_off_after = front_off();
         rs.t_smooth = elapsed() - t0;
         logger().info(
-            "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
+            "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
             "them on the front {}, on a tracked curve {}, tracked points {}; frozen: "
             "the domain wall {}, tracked points {}, front vertices on a curve {}; refused: the "
             "side of the level set {}, a "
@@ -3381,29 +3371,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++rs.env_untested[feature_e(a, b)];
         }
     };
-    // EXPERIMENTAL 12-15 night, measurement only: the edges R3a would split (split_edge_is_due())
-    // after each R3 step, to see which step leaves the edges the next round splits again.
-    const auto n_long = [&]() {
-        size_t n = 0;
-        for (const auto& [a, b] : all_edges()) n += split_edge_is_due(edge_tuple(a, b));
-        return n;
-    };
-    // EXPERIMENTAL 12-15 night, measurement only: the area of O (labels I and O, in doubles) after
-    // each
-    // R3 step, to see which step moves the front. MEASURED (runs_12-15/ctl/dd_d, end-of-round
-    // meshes): the area of O falls every round from round 2 (2.530994 -> 2.530712 by round 6)
-    // while each round's takes claim 1 to 26 simplices, none outside the last round's O.
-    const auto area_O = [&]() {
-        double sum = 0.;
-        for (const Tuple& t : get_faces()) {
-            const size_t f = t.fid(*this);
-            if (!inO_f(f)) continue;
-            const auto vs = oriented_tri_vids(f);
-            const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
-            sum += 0.5 * std::abs(u[0] * w[1] - u[1] * w[0]);
-        }
-        return sum;
-    };
     // settle_mark above "vertex" (see the level's parse): the exit check's test of the front
     // edges, and the splits of those that fail. As 3D's exit_front(), with edges only.
     struct ExitFront
@@ -3446,7 +3413,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
             return near_forbidden(k, q);
         };
-        // "max": all of edge ab in the tolerance band (one entry: nb == 1 under WMTK_GROW_REMESH).
+        // "max": all of edge ab in the tolerance band (one entry: nb == 1 in the growth loop).
         const auto in_band = [&](const size_t a, const size_t b) {
             return bx->min_distance({{P(a), P(b)}}) >= fdelta - ftol &&
                    bx->max_distance({{P(a), P(b)}}) <= fdelta + ftol;
@@ -3570,42 +3537,15 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
         const double t0 = elapsed();
-        const size_t lg0 = n_long();
-        const double ar0 = area_O();
         rs.splits = r3a_split(rs);
-        const size_t lg_a = n_long();
-        const double ar_a = area_O();
         // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()).
         for (const Tuple& f : get_faces()) {
             m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
         }
         r3b_collapse(rs);
-        const size_t lg_b = n_long();
-        const double ar_b = area_O();
         r3c_swap(rs);
-        const size_t lg_c = n_long();
-        const double ar_c = area_O();
         rs.t_passes += elapsed() - t0;
         r3d_smooth(rs);
-        wmtk::logger().info(
-            "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
-            "R3c {}, R3d {}",
-            round,
-            lg0,
-            lg_a,
-            lg_b,
-            lg_c,
-            n_long());
-        wmtk::logger().info(
-            "\t[grow] round {} (R3 area of O and I): before R3 {:.9f}, after R3a {:.9f}, R3b "
-            "{:.9f}, "
-            "R3c {:.9f}, R3d {:.9f}",
-            round,
-            ar0,
-            ar_a,
-            ar_b,
-            ar_c,
-            area_O());
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -3658,14 +3598,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             qmax,
             open);
     };
-    if (remesh) {
+    {
         double smin = std::numeric_limits<double>::infinity(), smax = 0;
         for (const Tuple& t : get_vertices()) {
             smin = std::min(smin, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
             smax = std::max(smax, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
         }
         logger().info(
-            "\t[grow] WMTK_GROW_REMESH: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
+            "\t[grow] R3: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
             "scalars s {:.4g} to {:.4g}; split at >= {:.4g} l s, collapse below {:.4g} l s",
             m_params.l,
             m_params.l / fdelta,
@@ -3704,9 +3644,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (TriMesh::get_order_of_vertex()).
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
-        // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
+        // The round's R3 counts.
         RemeshStats rs;
-        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
+        bool r12_exit = false; // the exit check before R3 passed
         double t_r3 = 0;
         // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
         // entry's band), in the order (f_k / delta_k, k, f_k, vertex id). A vertex that joins a
@@ -3737,9 +3677,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         tf_breaking = tf_other = 0;
         const size_t tf_frames0 = tf_frames.size();
         if (sd_round(round)) sd_overview(round);
-        std::vector<size_t> remaining;
-        if (!remesh)
-            for (const FrontV& x : F) remaining.push_back(x.v);
         std::vector<size_t> claimed_vs;
         // Claim-first counts: takes from queue1; of them after the round's first take from
         // queue2; vertices pushed to queue2; of them, vertices that later took without restoring
@@ -3747,7 +3684,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // after their own restoring take (they wait for the next round).
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0, cf_again = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
-        if (remesh) {
+        {
             using Key = std::tuple<double, int, double, size_t>;
             const auto key = [&](const size_t v) {
                 const int k = band_v(v);
@@ -3823,7 +3760,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
+                    if (!within_k(band_v(s), s)) continue; // R1: past the level set
                     bool took;
                     if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
@@ -4159,42 +4096,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
             }
         }
-        while (!remaining.empty()) {
-            // A batch: the takes in order while each one's closed star (its vertices: s and s's
-            // link) meets no closed star already in the batch; the first take whose closed star
-            // meets one closes the batch, and it and the rest wait for the next batch. So the
-            // takes run in order, lowest f first. Packing every take whose closed star is free
-            // into the batch instead lets a take farther from I run before a nearer one (12-11,
-            // I a segment, nothing forbidden: band splits per round 2, 8, 16, ..., 1517, not
-            // converged in 8 rounds; with these batches 0 and converged in 7;
-            // archive_before_12-13, FINDINGS_12-11.md).
-            std::vector<size_t> batch, next;
-            std::set<size_t> used;
-            bool closed = false;
-            for (const size_t s : remaining) {
-                std::vector<size_t> star = link(s);
-                star.push_back(s);
-                bool free = !closed;
-                for (const size_t u : star) free = free && !used.count(u);
-                if (!free) {
-                    closed = true;
-                    next.push_back(s);
-                    continue;
-                }
-                used.insert(star.begin(), star.end());
-                batch.push_back(s);
-            }
-            ++batches;
-            for (const size_t s : batch) {
-                claimed_vs.clear();
-                take(s, st, TAKE_ALL, claimed_vs);
-            }
-            remaining = next;
-            if (!positively_oriented(round, batches)) {
-                stopped = true;
-                break;
-            }
-        }
         run_st.add(st);
         left_last = st.left;
         const size_t forbidden_now = forbidden_in_O();
@@ -4241,7 +4142,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             third_bin[5]);
         third_n = third_same = 0;
         third_bin = {};
-        if (remesh) {
+        {
             logger().info(
                 "\t[grow] round {} ({}): takes from queue1 {}, of them after a "
                 "take from queue2 {}; vertices pushed to queue2 {}, of them later took without "
@@ -4249,7 +4150,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "simplex still broke (C) with diameter >= l_k after the pass {}; vertices breaking "
                 "(C) again after their own restoring take (wait for the next round) {}",
                 round,
-                "WMTK_GROW_REMESH, R1 and R2",
+                "R1 and R2",
                 q1_takes,
                 q1_after_q2,
                 q2_pushed.size(),
@@ -4259,9 +4160,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 st.no_take,
                 cf_again);
         }
-        if (remesh) {
+        {
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_REMESH, R3): R3a length splits {}, split "
+                "\t[grow] round {} (R3): R3a length splits {}, split "
                 "attempts refused for a front vertex newly breaking (C) {}; R3b length "
                 "collapses {}, edges still shorter than 4/5 l s {}, refused by the loop's rules "
                 "(over the pass, per try): vertex of O on no edge of O {}, vertex of O's "
@@ -4366,12 +4267,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         band_frame(round);
         if (stopped) break;
-        // Stop at a round with no claim and no split (restoring (C)'s or the metric cut's):
-        // stopping at "no claim" alone can end right after a pass that left a simplex breaking (C)
-        // with diameter >= l_k (PROOF_CHECK_C C12a). At such a round the mesh did not change, so
-        // every front vertex's take saw (C) hold up to l_k on the mesh as it ends. Termination is
-        // open; max_rounds is the safety net. WMTK_GROW_REMESH: its exit check, before R3.
-        if (remesh ? r12_exit : st.n_claimed == 0 && st.splits() == 0) {
+        // Stop when the exit check before R3 passed.
+        if (r12_exit) {
             converged = true;
             break;
         }

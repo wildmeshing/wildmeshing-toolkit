@@ -80,7 +80,7 @@ thread_local const std::function<int(size_t, size_t)>* g_feature_e_hook = nullpt
 thread_local const std::function<int(const std::array<size_t, 3>&)>* g_feature_f_hook = nullptr;
 thread_local const TrackedFeatures* g_feature_tf =
     nullptr; // the memo's features; others read directly
-// SCRATCH 12-16 night, exact: a hash of a simplex's sorted vertices, for the feature memo and the
+// 12-16 night, exact: a hash of a simplex's sorted vertices, for the feature memo and the
 // band maps of t_ops_grow(), which are read by find, written by emplace or [] and erased, never
 // walked in order, so a hashed map answers every read as the ordered one did. MEASURED (macOS
 // sample, n37 wall, round 1 R3b): 44% of the pass in the ordered maps' lookups.
@@ -446,7 +446,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Contract, the metric: f = the exact distance to I, read with the trace's tolerance. As 2D's.
     const double tol = sphere_trace_tol(delta);
     const auto P = [&](const size_t v) -> const Vector3d& { return m_vertex_attribute[v].m_posf; };
-    // SCRATCH 12-16 night, exact: bx->distance(P(v)) kept per vertex with the position it was
+    // 12-16 night, exact: bx->distance(P(v)) kept per vertex with the position it was
     // read at, and read again when the position differs in any bit (a move, a new vertex in a
     // freed slot). MEASURED (macOS sample, n40 wall, round 1 R3b): 7% of the pass in the
     // distances of the claim probe's within(x).
@@ -477,7 +477,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     size_t smooth_contact_band_n = 0; // log: of their tries, those the front rule refused, summed
     size_t collapse_contact_n = 0; // log: R3b's faces off the level set that passed the band test
     // Step 9 (the only path since step 9, before it env WMTK_GROW_COLLAPSE_LIMIT_LEN=1): R3b's
-    // and the quality step's collapses run with TetWild's limit_collapse_length: the engine
+    // collapses run with TetWild's limit_collapse_length: the engine
     // refuses a collapse that leaves an edge longer than 4/3 of its target
     // (TetOptimizerMesh::collapse_leaves_long_edge()). 2D: with TriWild's AMIPS rule alone,
     // 110-185 such edges per round, split again by the next round's R3a.
@@ -547,7 +547,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         std::sort(t.begin(), t.end());
         return t;
     };
-    // SCRATCH 12-16 night, exact: the engine's edge id, the lowest tet at both ends times 6 plus
+    // 12-16 night, exact: the engine's edge id, the lowest tet at both ends times 6 plus
     // the edge's local index there (TetMesh::Tuple::eid()), read by merging the two ends' sorted
     // tet lists, without tuple_from_edge()'s intersection, which builds the whole list first.
     // MEASURED (macOS sample, n43 wall, round 1 R3b): tuple_from_edge() 13% of the pass, inO_e()'s
@@ -635,7 +635,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return std::vector<F3>(fs.begin(), fs.end());
     };
-    // SCRATCH 12-16 night, exact: sorted and unique as the std::set it replaces gave them.
+    // 12-16 night, exact: sorted and unique as the std::set it replaces gave them.
     const auto faces_at = [&](const size_t v) {
         std::vector<F3> fs;
         for (const size_t t : tids_at(v)) {
@@ -697,7 +697,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const auto i2 = m_tag_name_to_id.find(n2);
         bool read = false;
         for (size_t k = 0; i2 != m_tag_name_to_id.end() && k < nb; ++k) {
-            // SCRATCH 12-15 (Uday: "self-contact should never be allowed, unless explicitly
+            // 12-15 (Uday: "self-contact should never be allowed, unless explicitly
             // asked"): the weld pair (output tag, selection) that Parameters.h adds under
             // no_march is no self pair, even when the output tag is the selection (2D's m6 had
             // self contact on through it).
@@ -739,7 +739,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // vertices. A feature depends only on the tags in the simplex's closed star, which every split
     // carries to the pieces (THE SPLIT RULE; Lemma P, PORT_3D_CHECK_12-13.md: a split changes no
     // simplex's permission), so a kept entry stays true while only splits change the mesh;
-    // WMTK_GROW_REMESH's collapses and swaps drop the entries they make untrue (memo_forget(),
+    // R3's collapses and swaps drop the entries they make untrue (memo_forget(),
     // below). Why: a vertex's feature reads every face at every edge at it (about 70 faces), and a
     // take reads the permission of every simplex of Cl St(s) several times. MEASURED
     // (runs3d_grow_12-14, stage 2 against a build that never finds an entry, 7 cases): the end
@@ -1330,7 +1330,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         write_cells(path, cells);
     };
     const bool frames = m_offset_params.debug_output;
-    // SCRATCH 12-16 afternoon, output only (WMTK_GROW_END_FRAMES=1): the features file and the
+    // 12-16 afternoon, output only (WMTK_GROW_END_FRAMES=1): the features file and the
     // start and end frames with the frames off, for the viewer of timing runs.
     const bool end_frames = frames || [] {
         const char* e = std::getenv("WMTK_GROW_END_FRAMES");
@@ -1498,53 +1498,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             if ((f || x) && ex == size_t(-1)) ex = tid;
         }
         if (nf + nx == 0) return true;
-        // SCRATCH 12-15 night, log only: the first inverted tets, their vertices (rounded or not,
-        // double position), 6V in doubles and exact, the
-        // longest edge and 6V / longest^3.
-        {
-            size_t shown = 0;
-            for (const size_t tid : tids) {
-                const Tuple t = tuple_from_tet(tid);
-                if (!(is_inverted_f(t) || is_inverted(t)) || shown >= 6) continue;
-                ++shown;
-                const T4 q = oriented_tet_vids(tid);
-                const Vector3d e1 = P(q[1]) - P(q[0]), e2 = P(q[2]) - P(q[0]),
-                               e3 = P(q[3]) - P(q[0]);
-                const double v6f = e1.dot(e2.cross(e3));
-                const Vector3r r0 = m_vertex_attribute[q[0]].pos();
-                const Vector3r r1 = m_vertex_attribute[q[1]].pos() - r0,
-                               r2 = m_vertex_attribute[q[2]].pos() - r0,
-                               r3 = m_vertex_attribute[q[3]].pos() - r0;
-                const Rational v6r = r1[0] * (r2[1] * r3[2] - r2[2] * r3[1]) -
-                                     r1[1] * (r2[0] * r3[2] - r2[2] * r3[0]) +
-                                     r1[2] * (r2[0] * r3[1] - r2[1] * r3[0]);
-                double le = 0.;
-                for (int i = 0; i < 4; ++i)
-                    for (int j = i + 1; j < 4; ++j) le = std::max(le, (P(q[i]) - P(q[j])).norm());
-                std::string vtxt;
-                for (const size_t v : q) {
-                    vtxt += fmt::format(
-                        " [{} rounded {} ({:.17g}, {:.17g}, {:.17g}) tets at it {}]",
-                        v,
-                        m_vertex_attribute[v].m_is_rounded ? 1 : 0,
-                        P(v)[0],
-                        P(v)[1],
-                        P(v)[2],
-                        get_one_ring_tids_for_vertex(v).size());
-                }
-                logger().error(
-                    "\t[grow] SCRATCH inverted tet {}: 6V double {:.6g}, exact {:.6g}, longest "
-                    "edge {:.6g} "
-                    "({:.4g} l_k), 6V / longest^3 {:.3g};{}",
-                    tid,
-                    v6f,
-                    v6r.to_double(),
-                    le,
-                    le / l_term,
-                    v6r.to_double() / (le * le * le),
-                    vtxt);
-            }
-        }
         const T4 vs = oriented_tet_vids(ex);
         logger().error(
             "\t[grow] round {} batch {}: tets not positively oriented: {} in double positions, {} "
@@ -1562,10 +1515,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     int round = 0;
     size_t in_two_bands = 0;
-    // SCRATCH 12-15 night, log only: a round's claiming takes of the drains by the take vertex's
-    // f / delta: at the level set (>= 1 - 2 tol / delta) or below it.
-    size_t r_claim_ls = 0, r_claim_below = 0;
-    double r_cfmin = 1e30, r_cfmax = -1e30;
     // A take's counts. As 2D's.
     struct TakeStats
     {
@@ -1606,10 +1555,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t by_config = 0, self_only = 0, at_s = 0;
         std::array<size_t, 5> by_size{};
     } pass_why;
-    // SCRATCH 12-16 afternoon, log only: the cut points' distance to the nearer end of the cut
-    // edge,
-    // / l_k, in [0, 1e-3, 1e-2, 0.1, 0.5, 1, inf): metric cuts, gap cuts.
-    std::array<size_t, 6> near_mc{}, near_gc{};
+    // A distance to the nearer end of a cut edge / l_k, binned in [0, 1e-3, 1e-2, 0.1, 0.5, 1, inf).
     const auto near_bin = [](const double r) {
         return size_t(r < 1e-3 ? 0 : r < 1e-2 ? 1 : r < 0.1 ? 2 : r < 0.5 ? 3 : r < 1 ? 4 : 5);
     };
@@ -1618,7 +1564,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // says the metric cut's rule (S2) and the third-edge splits (S3); R1 skips a past front
     // vertex (the release, S4, removed 12-18: growth is root finding only, Uday). Per
     // round, the third-edge splits, those of an edge with one root found from both ends, and their
-    // distance to the nearer end of the edge in l_k bins (as near_mc).
+    // distance to the nearer end of the edge in l_k bins (near_bin()).
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
     const auto f_band = [&](const int k, const size_t v) {
@@ -1693,8 +1639,8 @@ void TopoOffsetTetMesh::t_ops_grow()
              fd_tri(q, x[0], x[1], x[2])});
     };
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
-    // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
-    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
+    // simplex of St(s) breaks (C) with size >= l_k).
+    enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     // The tets (C) is read on in TAKE_CHECK mode when not all of St(s): set by R3d's (C) check
     // around one vertex's reading (see there), null elsewhere.
     const std::vector<T4>* check_in = nullptr;
@@ -1738,7 +1684,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         const auto forb_t = [&](const size_t tid) {
             return !allowed_tet_k(k, tid) || (!self && inO_t(tid) && !has_s_t(tid));
         };
-        // SCRATCH 12-15 night, exact: inside breaking() (no mesh change there) the link of s is
+        // 12-15 night, exact: inside breaking() (no mesh change there) the link of s is
         // built once per call (its vertices, edges and faces, sorted), for breaking()'s answers
         // once per simplex of Cl St(s) (below).
         bool lk_built = false;
@@ -1813,7 +1759,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         const auto breaking_raw = [&]() {
             Breaking br;
-            // SCRATCH 12-16 night, exact: forb_v, forb_e and forb_f answered once per simplex of
+            // 12-16 night, exact: forb_v, forb_e and forb_f answered once per simplex of
             // Cl St(s) in this call (nothing changes the mesh here), each kept by its place in the
             // link of s: a vertex other than s is in lk_v, an edge with s by its other end in lk_v,
             // one without s in lk_e, a face with s by its other two in lk_e, one without s in lk_f.
@@ -1970,12 +1916,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                 }
                 for (const size_t w : ws) {
-                    const double len = (P(w) - P(s)).norm();
                     const Rational from_s(0.5);
-                    {
-                        const double fr = from_s.to_double();
-                        ++near_gc[near_bin(std::min(fr, 1.0 - fr) * len / l)];
-                    }
                     split_mid(s, w, &from_s);
                     ++cuts_made;
                 }
@@ -2015,7 +1956,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // level set up to the end (sampled at tol / 10), though 28% and 40% lie more than l_k
             // from it.
             for (const size_t x : link(s)) {
-                // SCRATCH 12-16 night, exact: within(x), a distance, read first (the three are
+                // 12-16 night, exact: within(x), a distance, read first (the three are
                 // reads; their order changes no answer).
                 if (std::abs(f_band(k, x) - dk) <= tk || inO_e(s, x) || !ds_e(s, x)) continue;
                 Vector3d p;
@@ -2031,10 +1972,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         fraction))
                     continue;
                 if (!(fraction > Rational(0)) || !(fraction < Rational(1))) continue;
-                {
-                    const double fr = fraction.to_double(), len = (P(x) - P(s)).norm();
-                    ++near_mc[near_bin(std::min(fr, 1.0 - fr) * len / l)];
-                }
                 split_from(s, x, fraction);
                 ++st.cuts;
                 if (left.size() > 0) continue;
@@ -2273,19 +2210,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return false;
     };
-    // EXPERIMENTAL 12-13 (env WMTK_GROW_REMESH=1), remeshing between rounds, as 2D's
-    // (TOpsGrow2d.cpp at 135b33f27b, which says what each rule keeps and what measured it): a
-    // round of R1 (queue1 = the front, drained as the claim-first order drains it, a vertex past
-    // the level set skipped) and R2 (each restorable vertex of queue2 once) in the round order
-    // (Uday 12-16; see it, after the first drain), then R3, then the exit check. R3 is a remesh
-    // of the whole mesh at the old loop's target length l s (TOpsLoop3d.cpp, t_ops_loop()): length
-    // splits (R3a), length collapses (R3b), swaps (R3c) and one smoothing pass (R3d). One entry
-    // only.
-    const auto env_on = [](const char* name) {
-        const char* e = std::getenv(name);
-        return e != nullptr && std::string(e) == "1";
-    };
-    const bool remesh = env_on("WMTK_GROW_REMESH");
+    // Remeshing between rounds (12-13), as 2D's (TOpsGrow2d.cpp at 135b33f27b, which says what
+    // each rule keeps and what measured it). A round: R1 (queue1 = the front, drained as the
+    // claim-first order drains it, a vertex past the level set skipped) and R2 (each restorable
+    // vertex of queue2 once) in the round order (Uday 12-16; see it, after the first drain); then
+    // the exit check; if it fails, R3 and the after-R3 splits. R3 is a remesh of the whole mesh at
+    // the old loop's target length l s (TOpsLoop3d.cpp, t_ops_loop()): length splits (R3a), length
+    // collapses (R3b), swaps (R3c) and one smoothing pass (R3d). One entry only.
+    //
     // R3 runs on the engine's passes under the engine's rules for the tracked features (the
     // envelopes, the curve tubes, the point ball), with the loop's own rules (O, the level set,
     // (C)) as the passes' hooks (Uday, step 4). Each rule says, where it runs, what measured it.
@@ -2311,10 +2243,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         ~HoldReset() { on = false; }
     } hold_reset{m_t_ops_grow_hold_tracked};
     m_t_ops_grow_hold_tracked = true;
-    if (remesh && nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
-    if (remesh && !envelope_for(-1))
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH needs the input's envelope");
+    if (nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
+    if (!envelope_for(-1))
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop needs the input's envelope");
     // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, four levels, each
     // adding to the one before. "vertex": every front vertex on the level set (|f_k - delta_k| <=
     // tol_k) or within l_k of the forbidden set (the simplices whose tags forbid them to the
@@ -2368,10 +2300,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
             "in the growth loop, not \"{}\"; a growth config must set it (the default, "
             "\"vertex_edge\", is the offset loop's)",
-            mark);
-    if (settle_level > 0 && !remesh)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: settle_mark \"{}\" needs WMTK_GROW_REMESH (its exit check)",
             mark);
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
     const auto sizing = [&](const size_t a, const size_t b) {
@@ -2628,16 +2556,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         // O (a vertex of O on no edge of O; a vertex of O's substructure off it, of order 3 in it,
         // or where it is not kept (not straight, or a face neither kept in its plane nor of O's
         // boundary); a new front face off the tolerance band; the link condition of O), the level
-        // set (b newly on the front off the level set; Rule V), a new tet flat; and, for the
-        // quality step's collapses, the engine's refusals (c_engine). The engine counts its own
-        // (m_collapse_reject).
+        // set (b newly on the front off the level set; Rule V), a new tet flat. The engine counts
+        // its own (m_collapse_reject).
         size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
-               c_join = 0, c_rule_v = 0, c_flat = 0, c_engine = 0;
-        // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
-        // tracked surface, of stored order other than 0 or on the box; in O's substructure. The
-        // quality step's swaps also count the engine's refusals (its rules, its AMIPS rule, an
-        // inverted tet, the new simplex already there).
-        size_t s_tracked = 0, s_o = 0, s_engine = 0;
+               c_join = 0, c_rule_v = 0, c_flat = 0;
+        // R3c's swap refusals by the swap hook: the removed edge, off a tracked surface, of stored
+        // order other than 0 or on the box; in O's substructure.
+        size_t s_tracked = 0, s_o = 0;
         size_t c_after = 0; // front vertices breaking (C) with size >= l_k after R3
         // (C) kept: operations refused because a front vertex whose star they changed broke (C)
         // after them and not before: R3a split attempts, R3b collapses, R3c swaps. c_stale:
@@ -3100,8 +3025,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // rules run as the collapse hooks (above).
     //
     // The AMIPS rule is TetWild's (TetOptimizerMesh::collapse_quality_allowed()): each new tet no
-    // worse than the worst tet at a before, on the stored quality, refreshed where R3b and the
-    // quality step start (the operations keep it after that), and no test where a is un-rounded.
+    // worse than the worst tet at a before, on the stored quality, refreshed where R3b starts
+    // (the operations keep it after that), and no test where a is un-rounded.
     // Why: decided (Uday, step 4), the AMIPS rule per dimension, each its engine's: 3D's has no
     // stop_energy term, 2D's (TriWild's) has. MEASURED (s43 against s42, TriWild's allowance up to
     // stop_energy^3, the 8 cases, every output changed): R3b's last pass refuses 10k-65k
@@ -3192,7 +3117,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         return substructure_order_of_edge({{a, b}}) == 0 &&
                !is_edge_on_bbox(tuple_from_edge({{a, b}}));
     };
-    // R3c's and the quality step's rule for O (nothing the swap removes in O's substructure: the
+    // R3c's rule for O (nothing the swap removes in O's substructure: the
     // edge of O's order 0, the face not O's) and the order-0 rule (an edge removed of stored order
     // 0, off the box) run in the engine's swap through m_t_ops_grow_swap_hook (first in
     // swap_before_interior() and in swap_before_surface()), counting into swap_hook_rs. The hook
@@ -3494,43 +3419,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
-        // SCRATCH 12-16 night, log only: why R3d leaves the vertices of the tets above
-        // stop_energy where they are. The pass is serial (num_threads 0), so the refusal counters'
-        // change between one vertex's first role read and the next vertex's is that vertex's.
-        std::vector<char> qwatch(nv, 0);
-        for (const size_t tid : all_tids()) {
-            if (std::cbrt(get_quality(oriented_tet_vids(tid))) > m_params.stop_energy) {
-                for (const size_t v : oriented_tet_vids(tid)) qwatch[v] = 1;
-            }
-        }
-        size_t qw_cur = size_t(-1);
-        std::array<size_t, 7> qw_at{};
-        std::map<size_t, std::array<size_t, 7>> qw_delta;
-        const auto qw_snap = [&]() {
-            return std::array<size_t, 7>{
-                {rs.d_side,
-                 rs.d_C,
-                 m_smooth_rejects.already_inverted.load(),
-                 m_smooth_rejects.envelope.load(),
-                 m_smooth_rejects.inverted.load(),
-                 m_smooth_rejects.quality.load(),
-                 m_smooth_rejects.accepted.load()}};
-        };
-        const auto qw_flush = [&]() {
-            if (qw_cur < nv && qwatch[qw_cur]) {
-                const auto s = qw_snap();
-                auto& d = qw_delta[qw_cur];
-                for (size_t k = 0; k < 7; ++k) d[k] += s[k] - qw_at[k];
-            }
-        };
-        m_t_ops_grow_smooth_role = [&](const size_t v) {
-            if (v != qw_cur) {
-                qw_flush();
-                qw_cur = v;
-                qw_at = qw_snap();
-            }
-            return v < nv ? int(role[v]) : 0;
-        };
+        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
             const double f = bx->distance(p);
@@ -3808,36 +3697,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         // it; every vertex was rounded where R3b starts and after R3d's smoothing (s40).
         rs.d_rounded = round_all_vertices();
         rs.ur_left = count_unrounded();
-        qw_flush();
-        {
-            size_t shown = 0;
-            for (size_t v = 0; v < nv; ++v) {
-                if (!qwatch[v] || !tuple_from_vertex(v).is_valid(*this) || shown >= 16) continue;
-                ++shown;
-                const auto it = qw_delta.find(v);
-                const std::array<size_t, 7> d =
-                    it == qw_delta.end() ? std::array<size_t, 7>{} : it->second;
-                logger().info(
-                    "\t[grow] SCRATCH R3d, a vertex of a tet above stop_energy: v{} {}{}{} fd {} "
-                    "f/delta {:.4f} role {} moved {:.3g} l_k; refused: side {} (C) {} pre-inverted "
-                    "{} envelope {} inverted {} quality {}; accepted {}",
-                    v,
-                    inO_v(v) ? "O" : "-",
-                    on_front(v) ? "front" : "",
-                    allowed_vertex_k(0, v) ? "" : "F",
-                    feature_dim_v(v),
-                    dist(v) / fdelta,
-                    int(role[v]),
-                    (P(v) - was[v]).norm() / l_term,
-                    d[0],
-                    d[1],
-                    d[2],
-                    d[3],
-                    d[4],
-                    d[5],
-                    d[6]);
-            }
-        }
         m_params.debug_output = frames_on;
         m_t_ops = t_ops_was;
         m_op_rules = saved_rules;
@@ -3865,7 +3724,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.d_off_after = front_off();
         rs.t_smooth = elapsed() - t0;
         logger().info(
-            "\t[grow] round {} (WMTK_GROW_REMESH, R3d): one smoothing pass, vertices moved {}, of "
+            "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
             "them on the front {}, on a tracked curve or surface {}, tracked points {}; frozen: "
             "the domain wall {}, tracked points {}, front vertices on a curve or a surface {}; "
             "refused: the side of the level set {}, a front vertex newly breaking (C) {}, a front "
@@ -3963,36 +3822,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // R3: R3a, R3b, R3c, R3d, each operation keeping (C) (r3_begin(), r3_end(): the band maps from
     // the labels after); then every tet's orientation (a collapse, a swap or a move changes tets
     // without a new vertex, which the per-batch check reads), and the (C) count. As 2D's.
-    // SCRATCH 12-15 night, measurement only (2D's): the edges R3a would split and the volume of
-    // O and I (doubles) after each R3 step. 2D: R3b and R3d shrank O a little each round and the
-    // next round's takes claimed part of it back.
-    const auto n_long = [&]() {
-        size_t n = 0;
-        for (const auto& e : get_edges()) n += split_edge_is_due(e);
-        return n;
-    };
-    const auto vol_O = [&]() {
-        double sum = 0.;
-        for (const size_t tid : all_tids()) {
-            if (!inO_t(tid)) continue;
-            const T4 vs = oriented_tet_vids(tid);
-            const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
-                           z = P(vs[3]) - P(vs[0]);
-            sum += std::abs(u.dot(w.cross(z))) / 6.0;
-        }
-        return sum;
-    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
         rs.q_start = worst_amips();
-        const size_t lg0 = n_long();
-        const double v0 = vol_O();
         double t0 = elapsed();
         rs.splits = r3a_split(rs);
         rs.t_a = elapsed() - t0;
         rs.q_a = worst_amips();
-        const size_t lg_a = n_long();
-        const double v_a = vol_O();
         // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()); the engine's
         // collapse refusals in R3b, by reason.
         const auto refresh_quality = [&]() {
@@ -4009,8 +3845,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         fd_phase = 0;
         rs.t_b = elapsed() - t0;
         rs.q_b = worst_amips();
-        const size_t lg_b = n_long();
-        const double v_b = vol_O();
         {
             std::string by;
             for (size_t i = 0; i < rej0.size(); ++i) {
@@ -4033,29 +3867,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         fd_phase = 0;
         rs.t_c = elapsed() - t0;
         rs.q_c = worst_amips();
-        const size_t lg_c = n_long();
-        const double v_c = vol_O();
         fd_phase = 3;
         r3d_smooth(rs);
         fd_phase = 0;
-        wmtk::logger().info(
-            "\t[grow] round {} (R3 long edges, >= 4/3 l s): before R3 {}, after R3a {}, R3b {}, "
-            "R3c {}, R3d {}",
-            round,
-            lg0,
-            lg_a,
-            lg_b,
-            lg_c,
-            n_long());
-        wmtk::logger().info(
-            "\t[grow] round {} (R3 volume of O and I): before R3 {:.9g}, after R3a {:.9g}, R3b "
-            "{:.9g}, R3c {:.9g}, R3d {:.9g}",
-            round,
-            v0,
-            v_a,
-            v_b,
-            v_c,
-            vol_O());
         r3_end(rs);
         envelope_reach(rs);
         oriented_from = 0;
@@ -4202,8 +4016,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             x.e_small += r == 2;
         }
-        // "face": the centroid; "max": all of the face (in_band(), one entry: nb == 1 under
-        // WMTK_GROW_REMESH), exempt where the centroid lies within l_k of the forbidden set.
+        // "face": the centroid; "max": all of the face (in_band(), one entry: nb == 1 in the
+        // growth loop), exempt where the centroid lies within l_k of the forbidden set.
         std::vector<F3> fail_f;
         for (const F3& f : faces) {
             if (settle_level < 2) break;
@@ -4383,14 +4197,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return x;
     };
-    if (remesh) {
+    {
         double smin = std::numeric_limits<double>::infinity(), smax = 0;
         for (const Tuple& t : get_vertices()) {
             smin = std::min(smin, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
             smax = std::max(smax, m_vertex_attribute[t.vid(*this)].m_sizing_scalar);
         }
         logger().info(
-            "\t[grow] WMTK_GROW_REMESH: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
+            "\t[grow] R3: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
             "scalars s {:.4g} to {:.4g}; split at >= {:.4g} l s, collapse below {:.4g} l s; the "
             "feature tubes {}",
             m_params.l,
@@ -4430,9 +4244,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     init_vertex_order();
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
-        // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
+        // The round's R3 counts.
         RemeshStats rs;
-        bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
+        bool r12_exit = false; // the exit check before R3 passed
         double t_r3 = 0;
         struct FrontV
         {
@@ -4456,13 +4270,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         });
         size_t batches = 0;
         TakeStats st;
-        std::vector<size_t> remaining;
-        if (!remesh)
-            for (const FrontV& x : F) remaining.push_back(x.v);
         std::vector<size_t> claimed_vs;
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0, cf_again = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
-        if (remesh) {
+        {
             using Key = std::tuple<double, int, double, size_t>;
             const auto key = [&](const size_t v) {
                 const int k = band_v(v);
@@ -4489,25 +4300,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 pre_ring.push_back(s);
                 pre_vcap = vert_capacity();
             };
-            {
-                size_t n_ot = 0, n_t = 0;
-                for (const size_t tid : all_tids()) {
-                    ++n_t;
-                    n_ot += inO_t(tid);
-                }
-                logger().info(
-                    "\t[grow] round {} start (SCRATCH log): tets {}, of O {}, vertex slots {}, "
-                    "volume of O {:.8f}, queue1 {}",
-                    round,
-                    n_t,
-                    n_ot,
-                    vert_capacity(),
-                    vol_O(),
-                    queue1.size());
-                r_claim_ls = r_claim_below = 0;
-                r_cfmin = 1e30;
-                r_cfmax = -1e30;
-            }
             const auto after_take = [&](const size_t s, const size_t splits0) {
                 ++batches;
                 stopped = !positively_oriented(round, batches);
@@ -4539,9 +4331,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return true;
             };
             size_t q1_pops = 0;
-            std::set<size_t> dbg_popped; // SCRATCH, log only
-            size_t dbg_claiming = 0, dbg_split_logs = 0;
-            double dbg_fmin = 1e30, dbg_fmax = -1e30;
             const auto drain = [&]() {
                 while (!queue1.empty() && !stopped) {
                     if (++q1_pops > 100 * vert_capacity()) {
@@ -4554,102 +4343,37 @@ void TopoOffsetTetMesh::t_ops_grow()
                         stopped = cycled = true;
                         break;
                     }
-                    // SCRATCH 12-15 night, log only: progress of a long drain.
+                    // Output only (WMTK_GROW_DRAIN_FRAMES=1): a frame every 20000 pops of a long
+                    // drain.
                     if (q1_pops % 20000 == 0 && frames && std::getenv("WMTK_GROW_DRAIN_FRAMES"))
                         frame(
                             fmt::format("{}_drain_r{:03d}_{:07d}.vtu", out, round, q1_pops),
                             false);
-                    if (q1_pops % 20000 == 0 || q1_pops == 2000 || q1_pops == 5000) {
-                        size_t n_ot = 0, n_t = 0;
-                        for (const size_t tid : all_tids()) {
-                            n_ot += inO_t(tid);
-                            ++n_t;
-                        }
-                        logger().info(
-                            "\t[grow] round {} drain: volume of O {:.8f}, tets of O {}, tets {}, "
-                            "vertices {}, slots {}; claiming "
-                            "takes since the last line {}, their f/delta {:.4f} to {:.4f}",
-                            round,
-                            vol_O(),
-                            n_ot,
-                            n_t,
-                            get_vertices().size(),
-                            vert_capacity(),
-                            dbg_claiming,
-                            dbg_fmin,
-                            dbg_fmax);
-                        dbg_claiming = 0;
-                        dbg_fmin = 1e30;
-                        dbg_fmax = -1e30;
-                    }
-                    if (q1_pops % 20000 == 0)
-                        logger().info(
-                            "\t[grow] round {} drain: popped {}, queue1 {}, queue2 {}, takes {}, "
-                            "claimed simplices {}, metric cuts {}, distinct vertices popped {}, "
-                            "{:.1f} s",
-                            round,
-                            q1_pops,
-                            queue1.size(),
-                            queue2.size(),
-                            q1_takes,
-                            st.n_claimed,
-                            st.cuts,
-                            dbg_popped.size(),
-                            elapsed() - t_round);
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
-                    dbg_popped.insert(s);
                     if (!on_front(s)) continue;
-                    if (remesh && !within_k(band_v(s), s)) continue; // R1: past the level set
-                    const size_t dbg_vc0 = vert_capacity(), dbg_cuts0 = st.cuts;
-                    size_t dbg_nt0 = 0;
-                    if (dbg_split_logs < 8)
-                        for (const size_t tid : tids_at(s)) dbg_nt0 += 1;
-                    bool dbg_took;
+                    if (!within_k(band_v(s), s)) continue; // R1: past the level set
+                    bool took;
                     if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
                         ++r1_skipped;
-                        dbg_took = r1_known[s] == 1;
+                        took = r1_known[s] == 1;
                         claimed_vs.clear();
-                        if (dbg_took) {
+                        if (took) {
                             if (q2_pushed.count(s)) q2_no_restore.insert(s);
                             ++batches;
                             stopped = !positively_oriented(round, batches);
                         }
                     } else {
                         const size_t sp0 = st.splits();
-                        dbg_took = take_no_split(s);
+                        took = take_no_split(s);
                         if (claimed_vs.empty() && st.splits() == sp0) {
                             if (r1_known.size() < vert_capacity())
                                 r1_known.resize(vert_capacity(), -1);
-                            r1_known[s] = dbg_took ? 1 : 0;
+                            r1_known[s] = took ? 1 : 0;
                         }
                     }
-                    if (vert_capacity() - dbg_vc0 > st.cuts - dbg_cuts0 && dbg_split_logs < 8) {
-                        ++dbg_split_logs;
-                        logger().info(
-                            "\t[grow] SCRATCH round {}: take_no_split at {} returned {} and made "
-                            "{} "
-                            "vertex slots with {} metric cuts; tets at s before {}",
-                            round,
-                            s,
-                            dbg_took,
-                            vert_capacity() - dbg_vc0,
-                            st.cuts - dbg_cuts0,
-                            dbg_nt0);
-                    }
-                    if (dbg_took) {
-                        if (!claimed_vs.empty()) {
-                            ++dbg_claiming;
-                            const int kq = std::max(band_v(s), 0);
-                            const double fq = dist_k(kq, P(s)) / deltas[size_t(kq)];
-                            dbg_fmin = std::min(dbg_fmin, fq);
-                            dbg_fmax = std::max(dbg_fmax, fq);
-                            const double tq = tols[size_t(kq)] / deltas[size_t(kq)];
-                            (fq >= 1. - 2. * tq ? r_claim_ls : r_claim_below) += 1;
-                            r_cfmin = std::min(r_cfmin, fq);
-                            r_cfmax = std::max(r_cfmax, fq);
-                        }
+                    if (took) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
                         continue;
@@ -4996,36 +4720,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             }
         }
-        while (!remaining.empty()) {
-            // A batch, as 2D's: the takes in order while each one's closed star (s and its link)
-            // meets no closed star already in the batch.
-            std::vector<size_t> batch, next;
-            std::set<size_t> used;
-            bool closed = false;
-            for (const size_t s : remaining) {
-                std::vector<size_t> star = link(s);
-                star.push_back(s);
-                bool free = !closed;
-                for (const size_t u : star) free = free && !used.count(u);
-                if (!free) {
-                    closed = true;
-                    next.push_back(s);
-                    continue;
-                }
-                used.insert(star.begin(), star.end());
-                batch.push_back(s);
-            }
-            ++batches;
-            for (const size_t s : batch) {
-                claimed_vs.clear();
-                take(s, st, TAKE_ALL, claimed_vs);
-            }
-            remaining = next;
-            if (!positively_oriented(round, batches)) {
-                stopped = true;
-                break;
-            }
-        }
         run_st.add(st);
         left_last = st.left;
         const size_t forbidden_now = forbidden_in_O();
@@ -5072,15 +4766,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             third_bin[5]);
         third_n = third_same = 0;
         third_bin = {};
-        logger().info(
-            "\t[grow] SCRATCH round {}: claiming takes of the drains, take vertex at the level set "
-            "(f/delta >= 1 - 2 tol/delta) {}, below it {}; f/delta {:.4f} to {:.4f}",
-            round,
-            r_claim_ls,
-            r_claim_below,
-            r_cfmin,
-            r_cfmax);
-        if (remesh) {
+        {
             logger().info(
                 "\t[grow] round {} ({}): takes from queue1 {}, of them after a "
                 "take from queue2 {}; vertices pushed to queue2 {}, of them later took without "
@@ -5088,7 +4774,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "simplex still broke (C) with size >= l_k after the pass {}; vertices breaking "
                 "(C) again after their own restoring take (wait for the next round) {}",
                 round,
-                "WMTK_GROW_REMESH, R1 and R2",
+                "R1 and R2",
                 q1_takes,
                 q1_after_q2,
                 q2_pushed.size(),
@@ -5098,7 +4784,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 st.no_take,
                 cf_again);
         }
-        if (remesh) {
+        {
             size_t untested = 0;
             std::string per;
             for (const auto& [f, k] : rs.env_untested) {
@@ -5108,7 +4794,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             if (!per.empty()) per += ")";
             logger().info(
-                "\t[grow] round {} (WMTK_GROW_REMESH, R3): R3a length splits {}, split attempts "
+                "\t[grow] round {} (R3): R3a length splits {}, split attempts "
                 "refused for a front vertex newly breaking (C) {}; R3b length collapses {}, edges "
                 "still shorter than 4/5 l s {}, refused by the loop's rules (over the pass, per "
                 "try): vertex of O on no edge of O {}, vertex of O's substructure off it {}, at a "
@@ -5202,9 +4888,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         band_frame(round);
         if (stopped) break;
-        // Stop at a round with no claim and no split. As 2D's. WMTK_GROW_REMESH: its exit check,
-        // before R3.
-        if (remesh ? r12_exit : st.n_claimed == 0 && st.splits() == 0) {
+        // Stop when the exit check before R3 passed.
+        if (r12_exit) {
             converged = true;
             break;
         }
@@ -5241,21 +4926,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         short_o,
         short_at_o,
         elapsed());
-    logger().info(
-        "\t[grow] SCRATCH cut points by distance to the nearer end of the edge / l_k in "
-        "[0,1e-3,1e-2,.1,.5,1,inf): metric cuts {} {} {} {} {} {}; gap cuts {} {} {} {} {} {}",
-        near_mc[0],
-        near_mc[1],
-        near_mc[2],
-        near_mc[3],
-        near_mc[4],
-        near_mc[5],
-        near_gc[0],
-        near_gc[1],
-        near_gc[2],
-        near_gc[3],
-        near_gc[4],
-        near_gc[5]);
     logger().info(
         "\t[grow] restoring (C) over the run (the gap cut; log only): breaking tets "
         "restored {}, with a face the config forbids {}, with a face only the band's "
