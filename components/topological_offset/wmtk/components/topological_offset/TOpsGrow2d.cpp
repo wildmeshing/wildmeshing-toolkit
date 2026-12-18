@@ -976,15 +976,15 @@ void TopoOffsetTriMesh::t_ops_grow()
                              const std::function<int(size_t)>& fcls,
                              const std::array<double, 4>& view,
                              const StepMarks& mk) {
-        std::set<size_t> near{s};
+        std::set<size_t> within_two_edges{s}; // not `near`: <windows.h> defines it empty
         for (int ring = 0; ring < 2; ++ring) {
-            const std::set<size_t> cur = near;
+            const std::set<size_t> cur = within_two_edges;
             for (const size_t v : cur) {
-                for (const size_t u : link(v)) near.insert(u);
+                for (const size_t u : link(v)) within_two_edges.insert(u);
             }
         }
         std::set<size_t> fids;
-        for (const size_t v : near) {
+        for (const size_t v : within_two_edges) {
             for (const size_t fid : get_one_ring_fids_for_vertex(v)) fids.insert(fid);
         }
         for (const size_t fid : all_fids()) {
@@ -3679,15 +3679,15 @@ void TopoOffsetTriMesh::t_ops_grow()
             // v's triangles in no band, and v's edges in no band (PROVISIONAL, 12-17: with every
             // edge at v, an edge into O, whose far end is never halved, kept v failing; MEASURED,
             // two_points 19 rounds, the gap refined far below l_k).
-            bool small = true;
+            bool all_short = true; // not `small`: <windows.h> defines it as char
             for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
                 if (band_f(fid) >= 0) continue;
                 for (const size_t u : oriented_tri_vids(fid))
-                    small = small && (u == v || (P(u) - P(v)).norm() < l_term);
+                    all_short = all_short && (u == v || (P(u) - P(v)).norm() < l_term);
             }
             for (const size_t u : link(v))
-                small = small && (band_e(v, u) >= 0 || (P(u) - P(v)).norm() < l_term);
-            if (small) {
+                all_short = all_short && (band_e(v, u) >= 0 || (P(u) - P(v)).norm() < l_term);
+            if (all_short) {
                 ++x.v_small;
                 continue;
             }

@@ -4546,13 +4546,13 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             // The size floor reads the edges at v that the halving below shortens: those of v's
             // tets in no band (PROVISIONAL, 12-17, as 2D's, which says why).
-            bool small = true;
+            bool all_short = true; // not `small`: <windows.h> defines it as char
             for (const size_t tid : tids_at(v)) {
                 if (band_t(tid) >= 0) continue;
                 for (const size_t u : oriented_tet_vids(tid))
-                    small = small && (u == v || len(u, v) < l_term);
+                    all_short = all_short && (u == v || len(u, v) < l_term);
             }
-            if (small) {
+            if (all_short) {
                 ++x.v_small;
                 continue;
             }

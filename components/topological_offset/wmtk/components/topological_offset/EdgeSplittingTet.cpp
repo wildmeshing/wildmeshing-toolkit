@@ -107,17 +107,17 @@ bool TopoOffsetTetMesh::t_ops_cannot_advance_kept(const std::vector<size_t>& tid
     // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), as 2D's (TopoOffsetTriMesh's, which says
     // why two edges, and the loop's keep_cannot_advance).
     if (m_t_ops_cannot_advance.empty() || !m_t_ops_can_advance) return true;
-    std::set<size_t> near;
+    std::set<size_t> within_two_edges; // not `near`: <windows.h> defines it empty
     for (const size_t tid : tids) {
-        for (const size_t v : oriented_tet_vids(tid)) near.insert(v);
+        for (const size_t v : oriented_tet_vids(tid)) within_two_edges.insert(v);
     }
     for (int ring = 0; ring < 2; ++ring) {
-        const std::set<size_t> from = near;
+        const std::set<size_t> from = within_two_edges;
         for (const size_t v : from) {
-            for (const size_t u : get_one_ring_vids_for_vertex(v)) near.insert(u);
+            for (const size_t u : get_one_ring_vids_for_vertex(v)) within_two_edges.insert(u);
         }
     }
-    for (const size_t v : near) {
+    for (const size_t v : within_two_edges) {
         if (v < m_t_ops_cannot_advance.size() && m_t_ops_cannot_advance[v] &&
             m_t_ops_can_advance(v)) {
             ++m_t_ops_cannot_advance_refused;
