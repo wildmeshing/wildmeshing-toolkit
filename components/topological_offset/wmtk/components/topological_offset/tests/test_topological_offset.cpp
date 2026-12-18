@@ -338,6 +338,365 @@ TEST_CASE("held_and_front_face_keeps_its_envelope", "[3d][envelope]")
 }
 
 
+namespace {
+/// A Kuhn grid of the unit cube, n cells a side, six positive tets a cell, each tet tagged
+/// region(i, j, k) of its cell in an n_tags-column tag matrix.
+struct KuhnGrid
+{
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V;
+    Eigen::MatrixXi T;
+    MatrixSi Tags;
+    int n = 0;
+    size_t vid(int i, int j, int k) const { return size_t((k * (n + 1) + j) * (n + 1) + i); }
+};
+KuhnGrid kuhn_grid(const int n, const int n_tags, const std::function<int(int, int, int)>& region)
+{
+    KuhnGrid g;
+    g.n = n;
+    g.V.resize((n + 1) * (n + 1) * (n + 1), 3);
+    for (int k = 0; k <= n; ++k)
+        for (int j = 0; j <= n; ++j)
+            for (int i = 0; i <= n; ++i)
+                g.V.row(g.vid(i, j, k)) << double(i) / n, double(j) / n, double(k) / n;
+    std::vector<std::array<int, 4>> tets;
+    std::vector<Eigen::Triplet<int>> tags;
+    for (int k = 0; k < n; ++k) {
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                std::array<int, 3> axes = {{0, 1, 2}};
+                do {
+                    std::array<int, 3> c = {{i, j, k}};
+                    std::array<int, 4> t;
+                    t[0] = int(g.vid(c[0], c[1], c[2]));
+                    for (int s = 0; s < 3; ++s) {
+                        ++c[axes[s]];
+                        t[s + 1] = int(g.vid(c[0], c[1], c[2]));
+                    }
+                    const Eigen::Vector3d a = g.V.row(t[0]), b = g.V.row(t[1]), p = g.V.row(t[2]),
+                                          q = g.V.row(t[3]);
+                    if ((b - a).cross(p - a).dot(q - a) < 0) std::swap(t[2], t[3]);
+                    tags.emplace_back(int(tets.size()), region(i, j, k), 1);
+                    tets.push_back(t);
+                } while (std::next_permutation(axes.begin(), axes.end()));
+            }
+        }
+    }
+    g.T.resize(tets.size(), 4);
+    for (size_t r = 0; r < tets.size(); ++r)
+        g.T.row(Eigen::Index(r)) << tets[r][0], tets[r][1], tets[r][2], tets[r][3];
+    g.Tags.resize(Eigen::Index(tets.size()), n_tags);
+    g.Tags.setFromTriplets(tags.begin(), tags.end());
+    return g;
+}
+
+/// Every held face of `mesh` inside its envelope, asked at its vertices' exact positions.
+bool held_faces_inside(const TopoOffsetTetMesh& mesh)
+{
+    for (const auto& f : mesh.get_faces()) {
+        const size_t fid = f.fid(mesh);
+        const auto& attr = mesh.m_face_attribute[fid];
+        if (!attr.m_is_surface_fs) continue;
+        const auto v = mesh.get_face_vids(f);
+        if (mesh.surface_triangle_is_outside(v[0], v[1], v[2], attr)) return false;
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE(
+    "zero-width-split-keeps-the-exact-midpoint-on-a-slanted-face",
+    "[3d][envelope][zero_width]")
+{
+    // Two tets sharing the face (A, B, C) on the plane x + y + z = 1, tagged a and b, so the face
+    // is held; (A, B) is the longest edge of both, which the optimizer's split asks (its
+    // longest-edge order). The double midpoint of A and B is off the plane (its x is not a double,
+    // the sum 2^-54 above 1): at width eps the split keeps it, at width zero it keeps the exact
+    // midpoint, un-rounded, and the rounding sweep leaves it so (count_kept_exact()). The march's
+    // split (Midpoint, place_split_vertex_at()) and the optimizer's (the shared engine's midpoint).
+    const bool zero_width = GENERATE(true, false);
+    const bool optimization = GENERATE(true, false);
+    INFO(
+        (zero_width ? "width zero" : "width eps") << (optimization ? ", optimization" : ", march"));
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(5, 3);
+    V << 0.375, 0, 0.0625, // O
+        1 - std::ldexp(1., -53), std::ldexp(1., -53), 0, // A
+        0.25, 0.25, 0.5, // B
+        0.5, 0.25, 0.25, // C
+        0.75, 0.375, 0.4375; // X
+    Eigen::MatrixXi T(2, 4);
+    T << 0, 1, 2, 3, 4, 1, 2, 3;
+    for (int t = 0; t < 2; ++t) {
+        const Eigen::Vector3d a = V.row(T(t, 0)), b = V.row(T(t, 1)), c = V.row(T(t, 2)),
+                              d = V.row(T(t, 3));
+        if ((b - a).cross(c - a).dot(d - a) < 0) std::swap(T(t, 2), T(t, 3));
+    }
+    MatrixSi Tags(2, 2);
+    Tags.coeffRef(0, 0) = 1;
+    Tags.coeffRef(1, 1) = 1;
+    Parameters param;
+    param.envelope_size = 1e-3;
+    param.zero_width_envelope = zero_width;
+    TopoOffsetTetMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi F_env_dummy;
+    mesh.init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, {"a", "b"});
+    mesh.build_envelopes();
+    REQUIRE(mesh.m_envelope != nullptr);
+    REQUIRE(mesh.m_envelope->zero_width == zero_width);
+    const auto& VA = mesh.m_vertex_attribute;
+    // The premise: the double midpoint is not the midpoint, and only width zero sees it off.
+    const Eigen::Vector3d mid_d = (VA[1].m_posf + VA[2].m_posf) / 2;
+    const Vector3r mid = (VA[1].pos() + VA[2].pos()) / Rational(2);
+    REQUIRE((to_rational(mid_d) != mid));
+    REQUIRE(mesh.m_envelope->is_outside(mid_d) == zero_width);
+
+    if (optimization) mesh.m_edge_split_mode = TopoOffsetTetMesh::EdgeSplitMode::Optimization;
+    std::vector<TetMesh::Tuple> garbage;
+    REQUIRE(mesh.split_edge(mesh.tuple_from_edge({{1, 2}}), garbage));
+    const size_t v = mesh.vert_capacity() - 1;
+    CHECK(VA[v].m_is_rounded == !zero_width);
+    if (zero_width) CHECK((VA[v].pos() == mid));
+    CHECK(held_faces_inside(mesh));
+    mesh.round_all_vertices();
+    CHECK(mesh.count_kept_exact() == (zero_width ? 1 : 0));
+    CHECK(mesh.count_unrounded() == (zero_width ? 1 : 0));
+}
+
+TEST_CASE("zero-width-collapse-across-a-ridge", "[3d][envelope][zero_width]")
+{
+    // A 4x4x4 Kuhn grid, region a the cells x, y < 1/2: the held a/b boundary is the planes
+    // x = 1/2 and y = 1/2, meeting at the ridge x = y = 1/2. r = (1/2, 1/2, 1/2) is on the ridge,
+    // v on the plane x = 1/2 at 2^-20 from r, inside eps. r collapsing into v moves r's faces on
+    // y = 1/2 off that plane by 2^-20: width eps takes it, width zero refuses it. v collapsing
+    // into r keeps every face on its plane: width zero takes it.
+    const int n = 4;
+    const KuhnGrid g =
+        kuhn_grid(n, 2, [&](int i, int j, int) { return 2 * i < n && 2 * j < n ? 0 : 1; });
+    const size_t r = g.vid(2, 2, 2), v = g.vid(2, 1, 2);
+    // The mesh keeps a reference to its parameters: the caller owns them.
+    const auto build = [&](Parameters& param, const bool zero_width) {
+        param.envelope_size = 1e-3;
+        param.zero_width_envelope = zero_width;
+        auto mesh = std::make_unique<TopoOffsetTetMesh>(param, 0);
+        MatrixXd V_env_dummy;
+        MatrixXi F_env_dummy;
+        mesh->init_from_image(g.V, g.T, g.Tags, V_env_dummy, F_env_dummy, {"a", "b"});
+        mesh->build_envelopes();
+        mesh->set_vertex_position(v, Eigen::Vector3d(0.5, 0.5 - std::ldexp(1., -20), 0.5));
+        REQUIRE(held_faces_inside(*mesh)); // v is still on x = 1/2
+        return mesh;
+    };
+    const auto collapse = [](TopoOffsetTetMesh& m, const size_t from, const size_t to) {
+        TetMesh::Tuple t = m.tuple_from_edge({{from, to}});
+        if (t.vid(m) != from) t = t.switch_vertex(m);
+        REQUIRE(t.vid(m) == from);
+        std::vector<TetMesh::Tuple> new_tets;
+        return m.collapse_edge(t, new_tets);
+    };
+    {
+        Parameters param;
+        auto mesh = build(param, false);
+        CHECK(collapse(*mesh, r, v)); // the premise: only the width refuses it
+    }
+    {
+        Parameters param;
+        auto mesh = build(param, true);
+        CHECK(!collapse(*mesh, r, v));
+        CHECK(held_faces_inside(*mesh));
+        CHECK(collapse(*mesh, v, r));
+        CHECK(held_faces_inside(*mesh));
+    }
+}
+
+TEST_CASE("zero-width-smoothing-slides-on-the-plane", "[3d][envelope][zero_width]")
+{
+    // The ridge grid of zero-width-collapse-across-a-ridge; v on the plane x = 1/2, pushed off
+    // its ring's centre within the plane. Smoothing at width zero moves it, and only within the
+    // plane: x stays exactly 1/2 and every held face stays on the input.
+    const int n = 4;
+    const KuhnGrid g =
+        kuhn_grid(n, 2, [&](int i, int j, int) { return 2 * i < n && 2 * j < n ? 0 : 1; });
+    const size_t v = g.vid(2, 1, 2);
+    Parameters param;
+    param.envelope_size = 1e-3;
+    param.zero_width_envelope = true;
+    TopoOffsetTetMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi F_env_dummy;
+    mesh.init_from_image(g.V, g.T, g.Tags, V_env_dummy, F_env_dummy, {"a", "b"});
+    mesh.build_envelopes();
+    const Eigen::Vector3d p0(0.5, 0.3, 0.55);
+    mesh.set_vertex_position(v, p0);
+    REQUIRE(held_faces_inside(mesh));
+    REQUIRE(mesh.smooth_vertex(mesh.tuple_from_vertex(v)));
+    const auto& va = mesh.m_vertex_attribute[v];
+    CHECK(va.m_posf != p0);
+    CHECK(va.m_is_rounded);
+    CHECK(va.m_posf[0] == 0.5);
+    CHECK(held_faces_inside(mesh));
+}
+
+namespace {
+/// An n x n grid of the unit square, two triangles a square, each tagged region(i, j) of its
+/// square; a mesh of it at width zero or eps, built on the caller's parameters (the mesh keeps a
+/// reference to them).
+std::unique_ptr<TopoOffsetTriMesh>
+ridge_grid_2d(Parameters& param, const int n, const bool zero_width)
+{
+    const auto vid = [n](int i, int j) { return j * (n + 1) + i; };
+    Eigen::MatrixXd V((n + 1) * (n + 1), 2);
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) V.row(vid(i, j)) << double(i) / n, double(j) / n;
+    Eigen::MatrixXi F(2 * n * n, 3);
+    MatrixSi Tags(2 * n * n, 2);
+    for (int j = 0, f = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const int tag = 2 * i < n && 2 * j < n ? 0 : 1;
+            F.row(f) << vid(i, j), vid(i + 1, j), vid(i + 1, j + 1);
+            Tags.coeffRef(f++, tag) = 1;
+            F.row(f) << vid(i, j), vid(i + 1, j + 1), vid(i, j + 1);
+            Tags.coeffRef(f++, tag) = 1;
+        }
+    }
+    param.envelope_size = 1e-3;
+    param.box_min = Eigen::Vector2d(0., 0.);
+    param.box_max = Eigen::Vector2d(1., 1.);
+    param.zero_width_envelope = zero_width;
+    auto mesh = std::make_unique<TopoOffsetTriMesh>(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi E_env_dummy;
+    mesh->init_from_image(V, F, Tags, V_env_dummy, E_env_dummy, {"a", "b"});
+    return mesh;
+}
+
+/// Every held segment of `mesh` inside its envelope, asked at its vertices' exact positions.
+bool held_segments_inside(const TopoOffsetTriMesh& mesh)
+{
+    for (const auto& e : mesh.get_edges()) {
+        const auto& attr = mesh.m_edge_attribute[e.eid(mesh)];
+        if (!attr.m_is_surface_fs) continue;
+        const size_t a = e.vid(mesh), b = e.switch_vertex(mesh).vid(mesh);
+        if (mesh.surface_segment_is_outside(a, b, attr)) return false;
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE("zero-width-collapse-across-a-corner-2d", "[2d][envelope][zero_width]")
+{
+    // The 2D twin of zero-width-collapse-across-a-ridge. A 4 x 4 grid, region a the squares
+    // x, y < 1/2: the held a/b boundary is the segments x = 1/2 and y = 1/2, meeting at the
+    // corner r = (1/2, 1/2); v on x = 1/2 at 2^-20 from r, inside eps. r collapsing into v moves
+    // r's segment on y = 1/2 off that line by 2^-20: width eps takes it, width zero refuses it.
+    // v collapsing into r keeps every segment on its line: width zero takes it.
+    const int n = 4;
+    const size_t r = 2 * (n + 1) + 2, v = 1 * (n + 1) + 2;
+    const auto collapse = [](TopoOffsetTriMesh& m, const size_t from, const size_t to) {
+        TriMesh::Tuple t = std::get<0>(m.tuple_from_edge({{from, to}}));
+        if (t.vid(m) != from) t = t.switch_vertex(m);
+        REQUIRE(t.vid(m) == from);
+        std::vector<TriMesh::Tuple> new_tris;
+        return m.collapse_edge(t, new_tris);
+    };
+    for (const bool zero_width : {false, true}) {
+        INFO((zero_width ? "width zero" : "width eps"));
+        Parameters param;
+        auto mesh = ridge_grid_2d(param, n, zero_width);
+        REQUIRE(mesh->m_vertex_attribute[r].m_posf == Eigen::Vector2d(0.5, 0.5));
+        mesh->set_vertex_position(v, Eigen::Vector2d(0.5, 0.5 - std::ldexp(1., -20)));
+        REQUIRE(held_segments_inside(*mesh)); // v is still on x = 1/2
+        if (!zero_width) {
+            CHECK(collapse(*mesh, r, v)); // the premise: only the width refuses it
+            continue;
+        }
+        CHECK(!collapse(*mesh, r, v));
+        CHECK(held_segments_inside(*mesh));
+        CHECK(collapse(*mesh, v, r));
+        CHECK(held_segments_inside(*mesh));
+    }
+}
+
+TEST_CASE("zero-width-smoothing-slides-on-the-line-2d", "[2d][envelope][zero_width]")
+{
+    // The 2D twin of zero-width-smoothing-slides-on-the-plane: v on the segment x = 1/2 of the
+    // corner grid, pushed off its ring's centre along it. Smoothing at width zero moves it, and
+    // only along the line: x stays exactly 1/2 and every held segment stays on the input.
+    const int n = 4;
+    const size_t v = 1 * (n + 1) + 2;
+    Parameters param;
+    auto mesh = ridge_grid_2d(param, n, true);
+    const Eigen::Vector2d p0(0.5, 0.3);
+    mesh->set_vertex_position(v, p0);
+    REQUIRE(held_segments_inside(*mesh));
+    REQUIRE(mesh->smooth_vertex(mesh->tuple_from_vertex(v)));
+    const auto& va = mesh->m_vertex_attribute[v];
+    CHECK(va.m_posf != p0);
+    CHECK(va.m_is_rounded);
+    CHECK(va.m_posf[0] == 0.5);
+    CHECK(held_segments_inside(*mesh));
+}
+
+TEST_CASE(
+    "zero-width-split-keeps-the-exact-midpoint-on-a-slanted-segment-2d",
+    "[2d][envelope][zero_width]")
+{
+    // The 2D twin of zero-width-split-keeps-the-exact-midpoint-on-a-slanted-face, both splits. The
+    // unit square cut by its diagonal x + y = 1 into a (below) and b (above), the diagonal through
+    // c1 = (1, 0), B, A, c3 = (0, 1): the diagonal is held. The double midpoint of A and B is off
+    // the diagonal (its x is not a double, the sum 2^-54 below 1): at width eps the split keeps
+    // it, at width zero it keeps the exact midpoint, un-rounded, and the rounding sweep leaves it
+    // so (count_kept_exact()).
+    const bool zero_width = GENERATE(true, false);
+    const bool optimization = GENERATE(true, false);
+    INFO(
+        (zero_width ? "width zero" : "width eps") << (optimization ? ", optimization" : ", march"));
+    Eigen::MatrixXd V(6, 2);
+    V << 0, 0, // c0
+        1, 0, // c1
+        1, 1, // c2
+        0, 1, // c3
+        0.5 + std::ldexp(1., -53), 0.5 - std::ldexp(1., -53), // A
+        0.75, 0.25; // B
+    Eigen::MatrixXi F(6, 3);
+    F << 0, 1, 5, 0, 5, 4, 0, 4, 3, // a
+        1, 2, 5, 5, 2, 4, 4, 2, 3; // b
+    for (int f = 0; f < 6; ++f) {
+        const Eigen::Vector2d a = V.row(F(f, 0)), b = V.row(F(f, 1)), c = V.row(F(f, 2));
+        const Eigen::Vector2d u = b - a, w = c - a;
+        if (u[0] * w[1] - u[1] * w[0] < 0) std::swap(F(f, 1), F(f, 2));
+    }
+    MatrixSi Tags(6, 2);
+    for (int f = 0; f < 6; ++f) Tags.coeffRef(f, f < 3 ? 0 : 1) = 1;
+    Parameters param;
+    param.envelope_size = 1e-3;
+    param.box_min = Eigen::Vector2d(0., 0.);
+    param.box_max = Eigen::Vector2d(1., 1.);
+    param.zero_width_envelope = zero_width;
+    TopoOffsetTriMesh mesh(param, 0);
+    MatrixXd V_env_dummy;
+    MatrixXi E_env_dummy;
+    mesh.init_from_image(V, F, Tags, V_env_dummy, E_env_dummy, {"a", "b"});
+    REQUIRE(mesh.m_envelope != nullptr);
+    REQUIRE(mesh.m_envelope->zero_width == zero_width);
+    const auto& VA = mesh.m_vertex_attribute;
+    // The premise: the double midpoint is not the midpoint, and only width zero sees it off.
+    const Eigen::Vector2d mid_d = (VA[4].m_posf + VA[5].m_posf) / 2;
+    const Vector2r mid = (VA[4].pos() + VA[5].pos()) / Rational(2);
+    REQUIRE((to_rational(mid_d) != mid));
+    REQUIRE(mesh.m_envelope->is_outside(mid_d) == zero_width);
+
+    if (optimization) mesh.m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Optimization;
+    std::vector<TriMesh::Tuple> garbage;
+    REQUIRE(mesh.split_edge(std::get<0>(mesh.tuple_from_edge({{4, 5}})), garbage));
+    const size_t v = mesh.vert_capacity() - 1;
+    CHECK(VA[v].m_is_rounded == !zero_width);
+    if (zero_width) CHECK((VA[v].pos() == mid));
+    CHECK(held_segments_inside(mesh));
+    mesh.round_all_vertices();
+    CHECK(mesh.count_kept_exact() == (zero_width ? 1 : 0));
+    CHECK(mesh.count_unrounded() == (zero_width ? 1 : 0));
+}
+
 TEST_CASE("held_edges_and_their_envelopes_2d", "[2d][envelope]")
 {
     // The 2D twin of held_faces_and_their_envelopes. A 2 x 2 grid of squares on [0, 2]^2, the

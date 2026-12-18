@@ -47,7 +47,11 @@ public:
     explicit IntersectionEnvelope(std::vector<std::shared_ptr<Envelope>> members)
         : Envelope(/*exact=*/false)
         , m_members(std::move(members))
-    {}
+    {
+        // A caller asks the exact-position queries of an envelope with zero_width set; any
+        // zero-width member needs them, and the others round them (see Envelope::zero_width).
+        for (const auto& e : m_members) zero_width = zero_width || e->zero_width;
+    }
 
     bool is_outside(const std::array<Eigen::Vector3d, 3>& tris) const override
     {
@@ -81,6 +85,35 @@ public:
         return false;
     }
 
+    bool is_outside_exact(const std::array<Vector3r, 3>& tri) const override
+    {
+        for (const auto& e : m_members) {
+            if (e->is_outside_exact(tri)) return true;
+        }
+        return false;
+    }
+    bool is_outside_exact(const Vector3r& p) const override
+    {
+        for (const auto& e : m_members) {
+            if (e->is_outside_exact(p)) return true;
+        }
+        return false;
+    }
+    bool is_outside_exact(const std::array<Vector2r, 2>& edge) const override
+    {
+        for (const auto& e : m_members) {
+            if (e->is_outside_exact(edge)) return true;
+        }
+        return false;
+    }
+    bool is_outside_exact(const Vector2r& p) const override
+    {
+        for (const auto& e : m_members) {
+            if (e->is_outside_exact(p)) return true;
+        }
+        return false;
+    }
+
     const std::vector<std::shared_ptr<Envelope>>& members() const { return m_members; }
 
 private:
@@ -96,7 +129,11 @@ public:
     explicit UnionEnvelope(std::vector<std::shared_ptr<Envelope>> members)
         : Envelope(/*exact=*/false)
         , m_members(std::move(members))
-    {}
+    {
+        // A caller asks the exact-position queries of an envelope with zero_width set; any
+        // zero-width member needs them, and the others round them (see Envelope::zero_width).
+        for (const auto& e : m_members) zero_width = zero_width || e->zero_width;
+    }
 
     bool is_outside(const std::array<Eigen::Vector3d, 3>& tris) const override
     {
@@ -126,6 +163,34 @@ public:
     {
         for (const auto& e : m_members) {
             if (!e->is_outside(pts)) return false;
+        }
+        return true;
+    }
+    bool is_outside_exact(const std::array<Vector3r, 3>& tri) const override
+    {
+        for (const auto& e : m_members) {
+            if (!e->is_outside_exact(tri)) return false;
+        }
+        return true;
+    }
+    bool is_outside_exact(const Vector3r& p) const override
+    {
+        for (const auto& e : m_members) {
+            if (!e->is_outside_exact(p)) return false;
+        }
+        return true;
+    }
+    bool is_outside_exact(const std::array<Vector2r, 2>& edge) const override
+    {
+        for (const auto& e : m_members) {
+            if (!e->is_outside_exact(edge)) return false;
+        }
+        return true;
+    }
+    bool is_outside_exact(const Vector2r& p) const override
+    {
+        for (const auto& e : m_members) {
+            if (!e->is_outside_exact(p)) return false;
         }
         return true;
     }

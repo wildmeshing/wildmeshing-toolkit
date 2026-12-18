@@ -26,6 +26,7 @@
 #include <wmtk/utils/EnvelopeBudget.hpp>
 
 #include <wmtk/Types.hpp>
+#include <wmtk/envelope/CompositeEnvelopes.hpp>
 #include <wmtk/envelope/Envelope.hpp>
 #include <wmtk/threading/task_group.hpp>
 
@@ -1197,4 +1198,246 @@ TEST_CASE("sampleTriangle samples a sliver in proportion to its length", "[envel
     CHECK(sampled_covering_radius(tri, ps, 400) <= s / std::sqrt(3.0) * (1 + 1e-9));
 
     CHECK_THROWS(sampleTriangle(tri, ps, 0));
+}
+
+// Zero width (Envelope::zero_width): inside means ON the input, by exact signs. Every case below
+// has its answer decided by geometry a distance test cannot see: a ridge crossed by a face whose
+// corners are all on the input, a notch and a hole a face spans, a point one ulp off its plane,
+// and a vertex no double can hold.
+namespace {
+
+using Tri3 = std::array<Eigen::Vector3d, 3>;
+using Seg3 = std::array<Eigen::Vector3d, 2>;
+
+Envelope zero_width_triangles(
+    const std::vector<Eigen::Vector3d>& V,
+    const std::vector<Eigen::Vector3i>& F)
+{
+    Envelope env(true);
+    env.zero_width = true;
+    env.init(V, F, 0.);
+    return env;
+}
+
+/// The square [0, 2]^2 at z = 0 in two triangles, and a wall standing on its edge x = 2, in the
+/// plane x = 2 up to z = 2: a ridge along x = 2, y in [0, 2].
+Envelope folded_square()
+{
+    return zero_width_triangles(
+        {Eigen::Vector3d(0, 0, 0),
+         Eigen::Vector3d(2, 0, 0),
+         Eigen::Vector3d(2, 2, 0),
+         Eigen::Vector3d(0, 2, 0),
+         Eigen::Vector3d(2, 2, 2),
+         Eigen::Vector3d(2, 0, 2)},
+        {Eigen::Vector3i(0, 1, 2),
+         Eigen::Vector3i(0, 2, 3),
+         Eigen::Vector3i(1, 2, 4),
+         Eigen::Vector3i(1, 4, 5)});
+}
+
+Vector3r rational(const Rational& x, const Rational& y, const Rational& z)
+{
+    Vector3r p;
+    p << x, y, z;
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("zero-width triangle queries: on the input, by exact signs", "[envelope][zero_width]")
+{
+    const Envelope env = folded_square();
+    const double up = std::nextafter(0., 1.);
+
+    // Across the diagonal both triangles share, and the whole of one input triangle.
+    CHECK_FALSE(env.is_outside(Tri3{{{0.5, 0.5, 0}, {1.5, 0.5, 0}, {0.5, 1.5, 0}}}));
+    CHECK_FALSE(env.is_outside(Tri3{{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}}}));
+    // On the wall, touching the ridge along an edge.
+    CHECK_FALSE(env.is_outside(Tri3{{{2, 0, 0}, {2, 2, 0}, {2, 1, 1}}}));
+    // Past the square's rim at y = 2, the only part off it a sliver.
+    CHECK(env.is_outside(Tri3{{{1, 1, 0}, {1.5, 1, 0}, {1, 2.0001, 0}}}));
+    // A corner one ulp above the plane.
+    CHECK(env.is_outside(Tri3{{{0.5, 0.5, up}, {1.5, 0.5, 0}, {0.5, 1.5, 0}}}));
+    // Across the ridge: every corner on the input, the face through the solid.
+    CHECK(env.is_outside(Tri3{{{1, 0, 0}, {2, 1, 0}, {2, 0, 1}}}));
+    // Degenerate: on no plane.
+    CHECK(env.is_outside(Tri3{{{0.5, 0.5, 0}, {1, 0.5, 0}, {1.5, 0.5, 0}}}));
+}
+
+TEST_CASE("zero-width triangle queries: a notch and a hole", "[envelope][zero_width]")
+{
+    // The ring [0, 3]^2 minus [1, 2]^2 at z = 0, in 8 triangles: its inner rim bounds a hole, and
+    // the L of its three lower-left squares has a notch.
+    std::vector<Eigen::Vector3d> V;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) V.emplace_back(i, j, 0);
+    }
+    std::vector<Eigen::Vector3i> F;
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            if (i == 1 && j == 1) continue; // the hole
+            const int a = 4 * j + i;
+            F.emplace_back(a, a + 1, a + 5);
+            F.emplace_back(a, a + 5, a + 4);
+        }
+    }
+    const Envelope env = zero_width_triangles(V, F);
+    // Inside one cell of the ring, and across two.
+    CHECK_FALSE(env.is_outside(Tri3{{{0.1, 0.1, 0}, {0.9, 0.1, 0}, {0.1, 0.9, 0}}}));
+    CHECK_FALSE(env.is_outside(Tri3{{{0.5, 0.5, 0}, {1.5, 0.5, 0}, {0.5, 0.9, 0}}}));
+    // Corners on the ring, covering part of the hole.
+    CHECK(env.is_outside(Tri3{{{0.5, 0.5, 0}, {2.5, 0.5, 0}, {0.5, 2.5, 0}}}));
+    // The whole hole inside the triangle, every corner on the ring: only the hole's rim, inside
+    // its interior, tells.
+    CHECK(env.is_outside(Tri3{{{0.2, 0.2, 0}, {2.9, 0.2, 0}, {0.2, 2.9, 0}}}));
+    // Exactly the hole.
+    CHECK(env.is_outside(Tri3{{{1, 1, 0}, {2, 1, 0}, {2, 2, 0}}}));
+}
+
+TEST_CASE("zero-width queries on a slanted plane, at exact positions", "[envelope][zero_width]")
+{
+    // The triangle of x + y + z = 1 in the positive octant.
+    const Envelope env = zero_width_triangles(
+        {Eigen::Vector3d(1, 0, 0), Eigen::Vector3d(0, 1, 0), Eigen::Vector3d(0, 0, 1)},
+        {Eigen::Vector3i(0, 1, 2)});
+    CHECK_FALSE(env.is_outside(Tri3{{{0.5, 0.5, 0}, {0.25, 0.25, 0.5}, {0, 0.5, 0.5}}}));
+    // Its centroid (1/3, 1/3, 1/3) has no double: exactly it is on the plane, rounded it is not.
+    const Rational third = Rational(1) / Rational(3);
+    const Vector3r c = rational(third, third, third);
+    CHECK_FALSE(env.is_outside_exact(c));
+    CHECK(env.is_outside(to_double(c)));
+    const std::array<Vector3r, 3> t = {
+        {c,
+         rational(Rational(0.5), Rational(0.5), Rational(0)),
+         rational(Rational(0), Rational(0.5), Rational(0.5))}};
+    CHECK_FALSE(env.is_outside_exact(t));
+    CHECK(env.is_outside(Tri3{{to_double(t[0]), to_double(t[1]), to_double(t[2])}}));
+    CHECK_FALSE(env.is_outside_exact(std::array<Vector3r, 2>{{c, t[1]}}));
+    // A point past the triangle's rim, on its plane.
+    CHECK(env.is_outside(Eigen::Vector3d(1, 1, -1)));
+}
+
+TEST_CASE("zero-width points and segments on triangles", "[envelope][zero_width]")
+{
+    const Envelope env = folded_square();
+    CHECK_FALSE(env.is_outside(Eigen::Vector3d(1, 1, 0)));
+    CHECK_FALSE(env.is_outside(Eigen::Vector3d(2, 1, 0))); // on the ridge
+    CHECK_FALSE(env.is_outside(Eigen::Vector3d(2, 2, 2))); // a corner of the wall
+    CHECK(env.is_outside(Eigen::Vector3d(1, 1, std::nextafter(0., 1.))));
+    CHECK(env.is_outside(Eigen::Vector3d(2.5, 1, 0)));
+    // Along the ridge, and across both triangles of the square.
+    CHECK_FALSE(env.is_outside(Seg3{{{2, 0, 0}, {2, 2, 0}}}));
+    CHECK_FALSE(env.is_outside(Seg3{{{0.1, 1.9, 0}, {1.9, 0.1, 0}}}));
+    // From the square up the wall: on the input at both ends, through the solid between.
+    CHECK(env.is_outside(Seg3{{{1, 1, 0}, {2, 1, 1}}}));
+    // Past the rim.
+    CHECK(env.is_outside(Seg3{{{1, 1, 0}, {1, 2.5, 0}}}));
+}
+
+TEST_CASE("zero-width segments on curves, 3D and 2D", "[envelope][zero_width]")
+{
+    SECTION("3D")
+    {
+        // A slanted line in two pieces, (0,0,0)-(1,2,3)-(2,4,6), a third piece bending off it,
+        // and a separate piece of the same line beyond a gap, (3,6,9)-(4,8,12).
+        Envelope env(true);
+        env.zero_width = true;
+        env.init(
+            std::vector<
+                Eigen::Vector3d>{{0, 0, 0}, {1, 2, 3}, {2, 4, 6}, {2, 5, 6}, {3, 6, 9}, {4, 8, 12}},
+            std::vector<Eigen::Vector2i>{{0, 1}, {1, 2}, {2, 3}, {4, 5}},
+            0.);
+        CHECK_FALSE(env.is_outside(Seg3{{{0.5, 1, 1.5}, {1.5, 3, 4.5}}}));
+        CHECK(env.is_outside(Seg3{{{1.5, 3, 4.5}, {2, 4.5, 6}}})); // bends
+        CHECK(env.is_outside(Seg3{{{1.5, 3, 4.5}, {3.5, 7, 10.5}}})); // over the gap
+        CHECK(env.is_outside(Seg3{{{0.5, 1, 1.5}, {1.5, 3, 4.5 + 1e-15}}}));
+        CHECK_FALSE(env.is_outside(Eigen::Vector3d(2, 4.5, 6)));
+        CHECK(env.is_outside(Eigen::Vector3d(2.5, 5, 7.5))); // in the gap, on the line
+    }
+    SECTION("2D")
+    {
+        Envelope env(true);
+        env.zero_width = true;
+        env.init(
+            std::vector<Eigen::Vector2d>{{0, 0}, {3, 9}, {6, 18}, {7, 18}, {8, 24}, {9, 27}},
+            std::vector<Eigen::Vector2i>{{0, 1}, {1, 2}, {2, 3}, {4, 5}},
+            0.);
+        using Seg2 = std::array<Eigen::Vector2d, 2>;
+        CHECK_FALSE(env.is_outside(Seg2{{{1, 3}, {5, 15}}}));
+        CHECK(env.is_outside(Seg2{{{5, 15}, {6.5, 18}}})); // bends
+        CHECK(env.is_outside(Seg2{{{5, 15}, {8.5, 25.5}}})); // over the gap
+        // (1/3, 1) is on y = 3x exactly, and off it rounded.
+        const Rational third = Rational(1) / Rational(3);
+        Vector2r p;
+        p << third, Rational(1);
+        CHECK_FALSE(env.is_outside_exact(p));
+        CHECK(env.is_outside(to_double(p)));
+        Vector2r q;
+        q << Rational(2), Rational(6);
+        CHECK_FALSE(env.is_outside_exact(std::array<Vector2r, 2>{{p, q}}));
+    }
+}
+
+TEST_CASE(
+    "zero-width: the input's own conformity and the flag's arguments",
+    "[envelope][zero_width]")
+{
+    // The unit square as one triangle on one side of its diagonal and two on the other, the two
+    // meeting at the diagonal's midpoint: a T-junction. A triangle across the diagonal is on the
+    // input, but the diagonal has no single triangle across it, so it counts as a patch boundary
+    // and the triangle is refused -- the stated cost of an input that does not conform.
+    const Envelope t_junction = zero_width_triangles(
+        {Eigen::Vector3d(0, 0, 0),
+         Eigen::Vector3d(1, 0, 0),
+         Eigen::Vector3d(1, 1, 0),
+         Eigen::Vector3d(0, 1, 0),
+         Eigen::Vector3d(0.5, 0.5, 0)},
+        {Eigen::Vector3i(0, 1, 2), Eigen::Vector3i(0, 4, 3), Eigen::Vector3i(4, 2, 3)});
+    CHECK_FALSE(t_junction.is_outside(Tri3{{{0.4, 0.2, 0}, {0.6, 0.2, 0}, {0.4, 0.4, 0}}}));
+    CHECK(t_junction.is_outside(Tri3{{{0.6, 0.3, 0}, {0.6, 0.5, 0}, {0.3, 0.6, 0}}}));
+
+    Envelope sampled(false);
+    sampled.zero_width = true;
+    CHECK_THROWS(init_axis_3d(sampled, 1, 0.));
+    // The eps given is ignored: the width is zero.
+    Envelope given(true);
+    given.zero_width = true;
+    init_axis_3d(given, 1, 0.1);
+    CHECK(given.eps() == 0);
+    CHECK(given.is_outside(Eigen::Vector3d(0.5, 0.05, 0)));
+    CHECK_FALSE(given.is_outside(Eigen::Vector3d(0.5, 0, 0)));
+}
+
+TEST_CASE("exact-position queries round when the width is not zero", "[envelope][zero_width]")
+{
+    Envelope env(true);
+    init_axis_2d(env, 4, 0.1);
+    const Rational third = Rational(1) / Rational(3);
+    Vector2r p;
+    p << third, Rational(0.05);
+    CHECK(env.is_outside_exact(p) == env.is_outside(to_double(p)));
+    Vector2r far;
+    far << third, Rational(0.2);
+    CHECK(env.is_outside_exact(far));
+}
+
+TEST_CASE("composites of zero-width envelopes ask exact positions", "[envelope][zero_width]")
+{
+    const auto a = std::make_shared<Envelope>(folded_square());
+    // The plane z = 0 alone, wider than the square.
+    const auto b = std::make_shared<Envelope>(zero_width_triangles(
+        {Eigen::Vector3d(-1, -1, 0), Eigen::Vector3d(4, -1, 0), Eigen::Vector3d(-1, 4, 0)},
+        {Eigen::Vector3i(0, 1, 2)}));
+    const IntersectionEnvelope both({a, b});
+    const UnionEnvelope either({a, b});
+    CHECK(both.zero_width);
+    CHECK(either.zero_width);
+    const Rational third = Rational(1) / Rational(3);
+    const Vector3r on_both = rational(third, third, Rational(0));
+    const Vector3r on_b_only = rational(Rational(-1) * third, third, Rational(0));
+    CHECK_FALSE(both.is_outside_exact(on_both));
+    CHECK(both.is_outside_exact(on_b_only));
+    CHECK_FALSE(either.is_outside_exact(on_b_only));
+    CHECK(either.is_outside_exact(rational(third, third, third)));
 }

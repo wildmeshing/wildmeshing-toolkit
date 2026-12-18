@@ -74,6 +74,19 @@ struct OptimizerParameters
      * way. An input is an input file in tetwild and triwild, a label in simwild.
      */
     bool per_input_envelopes = true;
+    /**
+     * zero_width_envelope (default false): hold the input's tracked surfaces, curves and points
+     * exactly, at width zero, instead of within eps (Envelope::zero_width). A surface vertex
+     * moves or collapses only within the input surface, a curve vertex only along the input
+     * curve, an anchored point not at all, each decided by exact predicates. Where no double
+     * lies on the input -- a vertex a split or smoothing puts on a slanted plane -- the vertex
+     * keeps its exact position: rounding it is refused while it would leave the input, and such
+     * a vertex does not hold up the loop's "every vertex rounded" stop (vertex_kept_exact()).
+     * Needs smoothing_mode "projected": the penalty is in units of eps. Only the envelopes
+     * around the input: one an application builds around anything else (topological_offset's
+     * front) keeps its width.
+     */
+    bool zero_width_envelope = false;
     /// The eps the order-2 tubes and the curve anchors are built at, before their ratio: the
     /// surface envelope's, eps, around whichever geometry envelope_around_simplified names.
     double order2_eps() const { return epsr * diag_l; }

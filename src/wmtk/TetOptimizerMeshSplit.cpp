@@ -284,13 +284,25 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
                 break;
             }
         }
+        // Width zero, on an edge the input holds: the double midpoint is kept only if it IS the
+        // midpoint. Any other may be off the input (the halves of a face on a slanted plane leave
+        // it by the rounding); the exact one cannot, being a point of the edge, and the end of
+        // this split rounds it wherever its double is on the input after all (round(), below).
+        if (m_vertex_attribute[v_id].m_is_rounded && m_params.zero_width_envelope &&
+            (cache.is_edge_on_surface || cache.edge_tags.is_tagged()) &&
+            to_rational(m_vertex_attribute[v_id].m_posf) !=
+                Vector3r(
+                    (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) /
+                    Rational(2))) {
+            m_vertex_attribute[v_id].m_is_rounded = false;
+        }
         if (!m_vertex_attribute[v_id].m_is_rounded) {
-            // The rounded (double) midpoint inverts an incident tet, so place the new vertex at
-            // the EXACT rational midpoint of the two endpoints instead. That midpoint lies on the
-            // shared edge, so it can never invert a previously-valid incident tet: the split
-            // always succeeds and a stuck region can keep being refined. The vertex stays
-            // un-rounded (exact position stored, m_is_rounded = false) until a later round()
-            // reclaims it.
+            // The rounded (double) midpoint inverts an incident tet (or, at width zero, may be off
+            // the input: above), so place the new vertex at the EXACT rational midpoint of the two
+            // endpoints instead. That midpoint lies on the shared edge, so it can never invert a
+            // previously-valid incident tet: the split always succeeds and a stuck region can keep
+            // being refined. The vertex stays un-rounded (exact position stored, m_is_rounded =
+            // false) until a later round() reclaims it.
             //
             // This used to apply only when an endpoint was already rational, to stop a split
             // between two rounded endpoints from reintroducing exact coordinates into a
@@ -306,6 +318,9 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
             // split is the only operation that can un-round a vertex (collapse, all four swaps
             // and smoothing never do), the post-optimization pass is collapse-only, and the loop
             // does not stop until every vertex is rounded as well as the energy target being met.
+            // At width zero (zero_width_envelope) a vertex whose double is off the input stays
+            // exact on purpose and does not hold the loop up (vertex_kept_exact()), and smoothing
+            // may write one too.
             m_vertex_attribute[v_id].set_pos(
                 (m_vertex_attribute[v1_id].pos() + m_vertex_attribute[v2_id].pos()) / 2);
             // Keep m_posf in step with the exact position. It was left holding the double
@@ -464,6 +479,20 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
     m_vertex_attribute[v_id].m_sizing_scalar =
         (m_vertex_attribute[v1_id].m_sizing_scalar + m_vertex_attribute[v2_id].m_sizing_scalar) / 2;
 
+    // Width zero: the new vertex is rounded here, once its face and curve tags above are in place,
+    // by the rounding sweep's own test (round(): no incident tet inverted, held_at_vertex() at the
+    // double), so it stays exact only where its double is off the input. Left exact until the
+    // sweep, a vertex whose double was on the input (an axis-aligned face, the offset surface held
+    // at its own width) made every later quality and inversion test of its cells rational:
+    // cube_small_offset_conv0.5 took 9.6 s against 7.3 s at eps, rational arithmetic 14% of the
+    // samples, and its collapses left at least 12 tets of AMIPS >= 1e6 (none at eps). With this,
+    // 7.4 s and none.
+    if (m_params.zero_width_envelope && !m_vertex_attribute[v_id].m_is_rounded && round(loc)) {
+        for (const Tuple& t : locs) {
+            set_cell_quality(t.tid(*this), get_quality(t));
+        }
+    }
+
     // if (m_vertex_attribute[v_id].m_is_on_surface) {
     //     if (!check_vertex_param_type()) {
     //         std::cout << v1_id << " " << v2_id << std::endl;
@@ -497,14 +526,19 @@ void TetOptimizerMesh::place_split_vertex_at(
     for (int k = 0; k < exact.size(); ++k) {
         exact[k] = a[k] + (b[k] - a[k]) * fraction;
     }
-    place_split_vertex(v_id, exact, children, posf);
+    const auto on_held = [&](const size_t v) {
+        return m_vertex_attribute[v].m_is_on_surface ||
+               (m_track_feature_edges && vertex_has_tagged_edge(v));
+    };
+    place_split_vertex(v_id, exact, children, posf, on_held(from) && on_held(to));
 }
 
 void TetOptimizerMesh::place_split_vertex(
     const size_t v_id,
     const Vector3r& exact,
     const std::vector<Tuple>& children,
-    const Vector3d* posf)
+    const Vector3d* posf,
+    const bool held)
 {
     VertexAttributes& va = m_vertex_attribute[v_id];
     const auto inverts = [&] {
@@ -517,7 +551,8 @@ void TetOptimizerMesh::place_split_vertex(
     va.m_posf = posf ? *posf : to_double(exact);
     va.m_is_rounded = true;
     va.set_pos_to_posf();
-    if (!inverts()) return;
+    const bool off_input = held && m_params.zero_width_envelope && to_rational(va.m_posf) != exact;
+    if (!off_input && !inverts()) return;
     // ... else the exact point itself, m_posf its rounding.
     va.set_pos(exact);
     va.m_posf = to_double(exact);

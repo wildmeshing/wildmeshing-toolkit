@@ -602,7 +602,7 @@ void TopoOffsetTetMesh::build_envelopes()
         for (size_t i = 0; i < V.size(); ++i) V[i] = m_reference_V.row(Eigen::Index(i)).transpose();
         std::vector<Eigen::Vector3i> F(size_t(m_reference_F.rows()));
         for (size_t i = 0; i < F.size(); ++i) F[i] = m_reference_F.row(Eigen::Index(i)).transpose();
-        m_envelope = std::make_shared<Envelope>(/*exact=*/true);
+        m_envelope = make_input_envelope(/*exact=*/true);
         m_envelope->init(V, F, m_envelope_eps);
         init_input_envelopes(V, F, m_reference_labels, m_envelope_eps, /*exact=*/true);
         check_reference_containment(m_envelope_eps);
@@ -612,20 +612,21 @@ void TopoOffsetTetMesh::build_envelopes()
     } else {
         std::vector<Eigen::Vector3d> verts(vert_capacity());
         for (size_t i = 0; i < vert_capacity(); ++i) verts[i] = m_vertex_attribute[i].m_posf;
-        m_envelope = std::make_shared<Envelope>(/*exact=*/true);
+        m_envelope = make_input_envelope(/*exact=*/true);
         m_envelope->init(verts, tris, m_envelope_eps);
         init_input_envelopes(verts, tris, sets, m_envelope_eps, /*exact=*/true);
     }
     if (!m_has_reference) build_region_sides();
     logger().info(
         "\t[envelope] {} of {} tracked faces held (every region boundary, the input complex's "
-        "included), around {}, {} label envelopes, eps {:.6g}, EXACT",
+        "included), around {}, {} label envelopes, {}, EXACT",
         tris.size(),
         n_tracked,
         m_has_reference ? fmt::format("the reference's {} triangles", m_reference_F.rows())
                         : std::string("themselves"),
         m_input_envelopes.size(),
-        m_envelope_eps);
+        m_params.zero_width_envelope ? std::string("width zero")
+                                     : fmt::format("eps {:.6g}", m_envelope_eps));
 }
 
 void TopoOffsetTetMesh::build_region_sides()

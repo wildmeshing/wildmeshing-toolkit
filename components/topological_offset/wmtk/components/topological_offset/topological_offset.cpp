@@ -381,8 +381,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 
         // report
         // Un-rounded output vertices: logged as an error, thrown with throw_on_fail (after the
-        // report), their exact positions returned on the memory route (V_rational).
-        const size_t unrounded = mesh.count_unrounded();
+        // report), their exact positions returned on the memory route (V_rational). Those kept
+        // exact on the input on purpose (zero_width_envelope) are returned the same way, and
+        // reported apart: not an error.
+        const size_t kept_exact = mesh.count_kept_exact();
+        const size_t unrounded = mesh.count_unrounded() - kept_exact;
         const std::string report_file = json_params["report"];
         if (component_io.memory() || !report_file.empty()) {
             nlohmann::json report;
@@ -436,6 +439,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
+            if (kept_exact > 0) report["#kept_exact"] = kept_exact;
             component_io.result.second = report;
             if (!component_io.memory()) {
                 std::ofstream f_out(report_file);
@@ -700,8 +704,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 
         // report
         // Un-rounded output vertices: logged as an error, thrown with throw_on_fail (after the
-        // report), their exact positions returned on the memory route (V_rational).
-        const size_t unrounded = mesh.count_unrounded();
+        // report), their exact positions returned on the memory route (V_rational). Those kept
+        // exact on the input on purpose (zero_width_envelope) are returned the same way, and
+        // reported apart: not an error.
+        const size_t kept_exact = mesh.count_kept_exact();
+        const size_t unrounded = mesh.count_unrounded() - kept_exact;
         const std::string report_file = json_params["report"];
         if (component_io.memory() || !report_file.empty()) {
             nlohmann::json report;
@@ -754,6 +761,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
+            if (kept_exact > 0) report["#kept_exact"] = kept_exact;
             component_io.result.second = report;
             if (!component_io.memory()) {
                 std::ofstream f_out(report_file);
