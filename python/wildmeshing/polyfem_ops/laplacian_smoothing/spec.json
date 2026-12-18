@@ -17,11 +17,11 @@
             "normalize_penalties",
             "weight_fitting",
             "weight_laplacian",
-            "max_iterations",
+            "max_nl_iterations",
             "smooth_positions",
             "throw_on_nonconvergence",
             "save_vtu",
-            "ambient_like_tags"
+            "amips_weights"
         ],
         "doc": "Smooth one surface (3D; a curve in 2D) with one polyfem solve: AMIPS on every cell plus a Laplacian penalty on the surface's free vertices (and an optional fitting penalty); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are (hard constraints), and the mesh boundary too; everything else is free."
     },
@@ -49,7 +49,7 @@
         "type": "string",
         "labels": "expression",
         "default": "",
-        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own, keeps its fitting term if it lies on what is smoothed, and otherwise moves under AMIPS alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex only warns."
+        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own, keeps its fitting term if it lies on what is smoothed, and otherwise moves under AMIPS alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
     },
     {
         "pointer": "/output",
@@ -100,10 +100,10 @@
         "doc": "Soft-constraint weight on the Laplacian."
     },
     {
-        "pointer": "/max_iterations",
+        "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap; reaching it is no error unless throw_on_nonconvergence."
+        "doc": "The cap on the Newton iterations of PolyFEM's nonlinear solve; reaching it is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/smooth_positions",
@@ -115,7 +115,7 @@
         "pointer": "/throw_on_nonconvergence",
         "type": "bool",
         "default": false,
-        "doc": "Throw if polyfem stopped at max_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many iterations."
+        "doc": "Throw if polyfem stopped at max_nl_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many Newton iterations (iterations)."
     },
     {
         "pointer": "/save_vtu",
@@ -124,15 +124,26 @@
         "doc": "Emit paraview output (slow)."
     },
     {
-        "pointer": "/ambient_like_tags",
+        "pointer": "/amips_weights",
         "type": "list",
         "default": [],
-        "doc": "Tag names treated as ambient in the polyfem reduction (cells whose tags are all ambient-like get the ambient AMIPS weight/volume normalization)."
+        "doc": "AMIPS weights for the cells a selection holds on, over the defaults: 1e-4 on a body's cells, 1e-6 on the background's (a cell carrying ambient, under overlays or not). A cell several entries hold on takes the highest of their weights, with a warning when they differ. Each weight, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background, so within a kind a cell at weight 100 counts 100 times one at weight 1."
     },
     {
-        "pointer": "/ambient_like_tags/*",
-        "labels": "existing",
+        "pointer": "/amips_weights/*",
+        "type": "object",
+        "required": ["selection", "weight"],
+        "doc": "One entry: the cells `selection` holds on take `weight`."
+    },
+    {
+        "pointer": "/amips_weights/*/selection",
         "type": "string",
-        "doc": "A tag name."
+        "labels": "expression",
+        "doc": "A tag expression, tested on each cell's tags (its body tag or ambient, and its overlays), e.g. \"floor\" or \"dragon & box_1\". It must hold on at least one cell."
+    },
+    {
+        "pointer": "/amips_weights/*/weight",
+        "type": "float",
+        "doc": "The AMIPS weight of those cells, above 0."
     }
 ]

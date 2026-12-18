@@ -7,12 +7,14 @@
 #include <wmtk/utils/getRSS.h>
 #include <wmtk/history/Replay.hpp>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/Rational.hpp>
 #include <wmtk/utils/resolve_path.hpp>
 
 #include <igl/Timer.h>
 #include <Eigen/Dense>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -435,11 +437,31 @@ void map_volume_points(
 }
 
 
+namespace {
+/// A rational as "p/q" (or "p"), and back, exactly.
+std::string rational_str(const wmtk::Rational& r)
+{
+    std::vector<char> buf(
+        mpz_sizeinbase(mpq_numref(r.value), 10) + mpz_sizeinbase(mpq_denref(r.value), 10) + 3);
+    mpq_get_str(buf.data(), 10, r.value);
+    return std::string(buf.data());
+}
+
+bool rational_of(const std::string& s, wmtk::Rational& r)
+{
+    if (s.empty() || mpq_set_str(r.value, s.c_str(), 10) != 0) return false;
+    if (mpz_sgn(mpq_denref(r.value)) == 0) return false;
+    mpq_canonicalize(r.value);
+    return true;
+}
+} // namespace
+
 VolumeSurfaceMesh read_volume_surface(const std::string& path)
 {
     std::ifstream in(path);
     if (!in) log_and_throw_error("Could not read {}", path);
     VolumeSurfaceMesh s;
+    std::vector<std::pair<int64_t, std::array<std::string, 3>>> exact_lines;
     std::string line;
     while (std::getline(in, line)) {
         line = line.substr(0, line.find('#'));
@@ -498,8 +520,16 @@ VolumeSurfaceMesh read_volume_surface(const std::string& path)
             t.sheet = uint32_t(sheet);
             t.region = region < 0 ? VolumePoint::kAnyRegion : uint32_t(region);
             s.triangles.push_back(t);
+        } else if (kind == "e") {
+            // a vertex's exact point (VolumePoint::exact), its coordinates as p/q
+            int64_t v;
+            std::string x[3], extra;
+            if (!(ss >> v >> x[0] >> x[1] >> x[2]) || (ss >> extra)) {
+                log_and_throw_error("{}: `e vertex x y z`, the coordinates p/q", path);
+            }
+            exact_lines.emplace_back(v, std::array<std::string, 3>{{x[0], x[1], x[2]}});
         } else {
-            log_and_throw_error("{}: lines are `v ...` or `f ...`", path);
+            log_and_throw_error("{}: lines are `v ...`, `f ...` or `e ...`", path);
         }
     }
     for (const auto& t : s.triangles) {
@@ -507,6 +537,18 @@ VolumeSurfaceMesh read_volume_surface(const std::string& path)
             if (v >= s.vertices.size())
                 log_and_throw_error("{}: a triangle's vertex out of range", path);
         }
+    }
+    for (const auto& [v, xs] : exact_lines) {
+        if (v < 0 || v >= int64_t(s.vertices.size())) {
+            log_and_throw_error("{}: an exact point's vertex out of range", path);
+        }
+        history::ExactPoint x;
+        for (int d = 0; d < 3; ++d) {
+            if (!rational_of(xs[d], x[d])) {
+                log_and_throw_error("{}: `{}` is not a rational p/q", path, xs[d]);
+            }
+        }
+        s.vertices[size_t(v)].exact = std::make_shared<const history::ExactPoint>(std::move(x));
     }
     return s;
 }
@@ -519,7 +561,7 @@ void write_volume_surface(const VolumeSurfaceMesh& s, const std::string& path)
     const bool obj = path.size() > 4 && path.substr(path.size() - 4) == ".obj";
     if (obj) {
         size_t n_tailed = 0;
-        for (const auto& p : s.vertices) n_tailed += !p.tail.empty();
+        for (const auto& p : s.vertices) n_tailed += !p.tail.empty() || p.exact;
         if (n_tailed > 0) {
             logger().warn(
                 "write_volume_surface: writing {} drops multi-precision tails on {} of {} "
@@ -536,6 +578,14 @@ void write_volume_surface(const VolumeSurfaceMesh& s, const std::string& path)
             for (const auto& t : p.tail) out << " " << t[0] << " " << t[1] << " " << t[2];
         }
         out << "\n";
+    }
+    if (!obj) {
+        for (size_t v = 0; v < s.vertices.size(); ++v) {
+            const auto& x = s.vertices[v].exact;
+            if (!x) continue;
+            out << "e " << v << " " << rational_str((*x)[0]) << " " << rational_str((*x)[1]) << " "
+                << rational_str((*x)[2]) << "\n";
+        }
     }
     if (obj) {
         std::map<uint32_t, std::vector<size_t>> by_sheet;
@@ -594,6 +644,7 @@ void map_volume_surfaces(
         {"stage0_rechecked", st.stage0_rechecked},
         {"degenerate_in_doubles", st.degenerate_in_doubles},
         {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},
+        {"exact_vertices", st.exact_vertices},
         {"stage0_unresolved", st.stage0_unresolved},
         {"emission_stage1_unresolved", st.emission_stage1_unresolved},
         {"emission_stage2_unresolved", st.emission_stage2_unresolved},

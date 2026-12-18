@@ -39,6 +39,10 @@ set(SRC_FILES
     thickness_smoothing.cpp
     quality_improvement.hpp
     quality_improvement.cpp
+    quality/rod_tet_remeshing.hpp
+    quality/rod_tet_remeshing.cpp
+    quality/rod_tet_backend.hpp
+    quality/rod_tet_geometry.hpp
     write_improved_mesh.cpp
     target_positions.cpp
     background_remeshing.hpp

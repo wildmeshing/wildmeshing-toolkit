@@ -34,9 +34,10 @@ struct Plane
     double value;
 };
 
-/// The exact point of a vertex (position and further terms).
+/// The exact point of a vertex (VolumePoint::exact, else position and further terms).
 std::array<Q, 3> exact_point(const VolumePoint& p)
 {
+    if (p.exact) return *p.exact;
     std::array<Q, 3> x = {{Q(p.position[0]), Q(p.position[1]), Q(p.position[2])}};
     for (const auto& t : p.tail) {
         for (int d = 0; d < 3; ++d) x[d] = x[d] + Q(t[d]);

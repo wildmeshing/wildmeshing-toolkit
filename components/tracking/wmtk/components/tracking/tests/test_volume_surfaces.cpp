@@ -20,12 +20,17 @@ const std::string release_only = "[.]";
 #include <wmtk/components/tracking/volume_app.hpp>
 #include <wmtk/utils/Rational.hpp>
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 using namespace volume_surface_checks;
 
@@ -535,6 +540,166 @@ TEST_CASE("volume-surfaces-sliver-emission-certification", "[volume_surfaces]" +
     }
 }
 
+TEST_CASE("volume-surfaces-exact-vertices", "[volume_surfaces]")
+{
+    // A vertex that no sum of doubles keeps apart from another, or the right way round, is
+    // written exactly (VolumePoint::exact), and the output stays the exact image. Small square
+    // fans on a plane, each centre three vertices on a line: the second 2^-1074 past the first
+    // (its further term), the third 2^-1100 (given exactly), thin triangles between them. An
+    // operation that moves a fan puts their images closer together than any sum of doubles
+    // says, as a map back of a forward map's output can, cutting near its own cuts. There and
+    // back: no warnings, no two vertices on one point, no triangle flat or lost, every centre
+    // still three vertices.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 60);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+    VolumeSurfaceMesh in;
+    std::vector<VolumePoint> centres;
+    const auto add = [&](const double x, const double y) {
+        VolumePoint p;
+        p.position = Eigen::Vector3d(x, y, 0.75);
+        in.vertices.push_back(p);
+        return uint32_t(in.vertices.size() - 1);
+    };
+    Q tiny; // 2^-1100
+    mpq_set_ui(tiny.value, 1, 1);
+    mpq_div_2exp(tiny.value, tiny.value, 1100);
+    size_t fans = 0;
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; j < 5; ++j) {
+            // small enough that no operation cuts through a fan: each is moved whole
+            const double cx = 0.3 + 0.6 * i, cy = 0.3 + 0.6 * j, h = 0x1p-20;
+            const uint32_t p0 = add(cx - h, cy - h), p1 = add(cx + h, cy - h);
+            const uint32_t p2 = add(cx + h, cy + h), p3 = add(cx - h, cy + h);
+            const uint32_t c = add(cx, cy), c2 = add(cx, cy), c3 = add(cx, cy);
+            in.vertices[c2].tail.push_back(Eigen::Vector3d(0x1p-1074, 0, 0));
+            in.vertices[c3].exact = std::make_shared<const wmtk::history::ExactPoint>(
+                wmtk::history::ExactPoint{{Q(cx) + tiny, Q(cy), Q(0.75)}});
+            for (const std::array<uint32_t, 3>& t : std::vector<std::array<uint32_t, 3>>{
+                     {{p0, p1, c}},
+                     {{p1, p2, c2}},
+                     {{p2, p3, c2}},
+                     {{p3, p0, c}},
+                     {{p1, c2, c3}},
+                     {{p1, c3, c}},
+                     {{p3, c, c3}},
+                     {{p3, c3, c2}}}) {
+                in.triangles.push_back({t, 0, VolumePoint::kAnyRegion});
+            }
+            centres.push_back(in.vertices[c]);
+            ++fans;
+        }
+    }
+    const auto centre_images = map.to_output(centres);
+    size_t moved = 0;
+    for (size_t f = 0; f < fans; ++f) {
+        moved += centre_images[f].position != centres[f].position;
+    }
+    REQUIRE(moved > 0);
+    // what a surface must be: its vertices apart, its triangles not flat, none lost, each
+    // centre three vertices
+    const auto check = [&](const VolumeSurfaceMesh& m, const std::vector<VolumePoint>& at) {
+        std::set<std::array<Q, 3>> seen;
+        size_t same = 0;
+        for (const auto& p : m.vertices) same += !seen.insert(exact_point(p)).second;
+        CHECK(same == 0);
+        size_t flat = 0;
+        for (const auto& t : m.triangles) {
+            const auto a = exact_point(m.vertices[t.v[0]]);
+            const auto b = exact_point(m.vertices[t.v[1]]);
+            const auto c = exact_point(m.vertices[t.v[2]]);
+            const Q u0 = b[0] - a[0], u1 = b[1] - a[1], u2 = b[2] - a[2];
+            const Q v0 = c[0] - a[0], v1 = c[1] - a[1], v2 = c[2] - a[2];
+            flat += (u1 * v2 - u2 * v1).get_sign() == 0 && (u2 * v0 - u0 * v2).get_sign() == 0 &&
+                    (u0 * v1 - u1 * v0).get_sign() == 0;
+        }
+        CHECK(flat == 0);
+        CHECK(m.triangles.size() >= in.triangles.size());
+        CHECK(count_exact_intersections(m) == 0);
+        size_t short_centres = 0;
+        for (const auto& x : at) {
+            size_t near = 0;
+            for (const auto& p : m.vertices) near += (p.position - x.position).norm() < 1e-12;
+            short_centres += near < 3;
+        }
+        CHECK(short_centres == 0);
+    };
+    VolumeSurfaceStats st, sb;
+    const auto out = map.surfaces_to_output(in, &st, false);
+    CAPTURE(moved, st.ops_touched, st.exact_vertices, st.warnings());
+    CHECK(st.warnings() == 0);
+    CHECK(st.exact_vertices >= fans); // the third centre of each, at least
+    check(out, centre_images);
+    const auto back = map.surfaces_to_input(out, &sb, false);
+    CAPTURE(sb.exact_vertices, sb.warnings());
+    CHECK(sb.warnings() == 0);
+    check(back, centres);
+    // the exact points through a file
+    const auto path =
+        (std::filesystem::temp_directory_path() / "wmtk-volume-surfaces-exact.vsurf").string();
+    write_volume_surface(out, path);
+    const VolumeSurfaceMesh read = read_volume_surface(path);
+    REQUIRE(read.vertices.size() == out.vertices.size());
+    size_t differ = 0;
+    for (size_t v = 0; v < out.vertices.size(); ++v) {
+        differ += (read.vertices[v].exact != nullptr) != (out.vertices[v].exact != nullptr) ||
+                  exact_point(read.vertices[v]) != exact_point(out.vertices[v]);
+    }
+    CHECK(differ == 0);
+}
+
+TEST_CASE("volume-surfaces-threads", "[volume_surfaces]")
+{
+    // Surfaces through one map from several threads at once, each also checking its further
+    // terms on threads of its own: the same output as one thread alone, term for term. The map
+    // starts with no operation's map built, so the threads build and share them.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    random_run(sc, 3, 40);
+    const std::vector<Plane> planes = {{0, 1.3}, {1, 1.7}, {2, 1.1}};
+    const auto in = planes_in_box(planes, 0, 3, true);
+    VolumeSurfaceMesh one_out, one_back;
+    {
+        const VolumeMap alone(sc.surface_history(), sc.volume_history(), judge_options());
+        one_out = alone.surfaces_to_output(in, nullptr, true);
+        one_back = alone.surfaces_to_input(one_out, nullptr, true);
+    }
+    const auto same = [](const VolumeSurfaceMesh& a, const VolumeSurfaceMesh& b) {
+        if (a.vertices.size() != b.vertices.size() || a.triangles.size() != b.triangles.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < a.vertices.size(); ++i) {
+            if (a.vertices[i].position != b.vertices[i].position ||
+                a.vertices[i].tail != b.vertices[i].tail) {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < a.triangles.size(); ++i) {
+            if (a.triangles[i].v != b.triangles[i].v ||
+                a.triangles[i].sheet != b.triangles[i].sheet ||
+                a.triangles[i].region != b.triangles[i].region) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+    std::vector<std::thread> threads;
+    std::atomic<int> differ{0};
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t]() {
+            const bool forward = t % 2 == 0;
+            const auto got = forward ? map.surfaces_to_output(in, nullptr, true, 2)
+                                     : map.surfaces_to_input(one_out, nullptr, true, 2);
+            differ += !same(got, forward ? one_out : one_back);
+        });
+    }
+    for (auto& th : threads) th.join();
+    CHECK(differ == 0);
+}
+
 TEST_CASE("volume-surfaces-far-and-large-polygon-costs", "[volume_surfaces]")
 {
     // What a polygon costs depends on where it meets the operations, not on how far it reaches:
@@ -601,9 +766,9 @@ TEST_CASE("volume-surfaces-far-and-large-polygon-costs", "[volume_surfaces]")
 TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
 {
     // Stage 0 checks every output vertex its terms do not hold exactly (not only those the
-    // polygons' estimates call ill-conditioned), each by the double-double bounds or exactly;
-    // and a vertex whose check cannot map it back (an operation's map failed) is unresolved, not
-    // passed.
+    // polygons' estimates call ill-conditioned), each by the double-double bounds or exactly --
+    // what the bounds pass, checked exactly too here (check_fast_bounds); and a vertex whose
+    // check cannot map it back (an operation's map failed) is unresolved, not passed.
     Scene sc = Scene::grid(3, 1, 3);
     sc.start();
     const auto done = random_run(sc, 3, 40);
@@ -611,7 +776,9 @@ TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
     const std::vector<Plane> planes = {{0, 1.3}, {1, 1.7}, {2, 1.1}};
     const auto in = planes_in_box(planes, 0, 3, true);
     {
-        const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+        VolumeMapOptions o = judge_options();
+        o.check_fast_bounds = true;
+        const VolumeMap map(sc.surface_history(), sc.volume_history(), o);
         VolumeSurfaceStats st, sb;
         const auto out = map.surfaces_to_output(in, &st, true);
         const auto back = map.surfaces_to_input(out, &sb, true);
@@ -625,6 +792,8 @@ TEST_CASE("volume-surfaces-stage0-checks-every-vertex", "[volume_surfaces]")
             CHECK(s->stage0_checked >= two_terms);
             CHECK(s->stage0_checked <= s->tailed);
             CHECK(s->stage0_exact <= s->stage0_checked);
+            CHECK(s->stage0_exact < s->stage0_checked); // the bounds pass some
+            CHECK(s->stage0_fast_wrong == 0);
             CHECK(s->stage0_unresolved == 0);
             CHECK(s->warnings() == 0);
         }

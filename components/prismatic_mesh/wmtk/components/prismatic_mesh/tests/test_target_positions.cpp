@@ -93,6 +93,36 @@ TEST_CASE(
     REQUIRE((data.target_positions.row(3) - 10 * targets.row(3)).norm() < 1e-10);
 }
 
+TEST_CASE("absolute shell thickness stays fixed when the input edge scale changes")
+{
+    auto data = sheet();
+    data.target_thickness_override = 0.042309;
+    evaluate_target_positions(data, 0.1);
+    REQUIRE(data.target_thickness == data.target_thickness_override);
+    REQUIRE(
+        (data.target_positions.row(3).transpose() -
+         data.target_thickness_override * Vector3d::UnitZ())
+            .norm() < 1e-12);
+    const double initial_mean = data.input_average_edge_length;
+    data.vertices *= 10;
+    const auto before = data.vertices;
+    evaluate_target_positions(data, 0.7);
+    REQUIRE(data.vertices == before);
+    REQUIRE(std::abs(data.input_average_edge_length - 10 * initial_mean) < 1e-12);
+    REQUIRE(data.target_thickness == data.target_thickness_override);
+    REQUIRE(
+        (data.target_positions.row(3).transpose() -
+         data.target_thickness_override * Vector3d::UnitZ())
+            .norm() < 1e-12);
+    data.target_thickness_override = 0;
+    evaluate_target_positions(data, 0.1);
+    REQUIRE(std::abs(data.target_thickness - 0.1 * data.input_average_edge_length) < 1e-12);
+    data.target_thickness_override = -1;
+    REQUIRE_THROWS(evaluate_target_positions(data, 0.1));
+    data.target_thickness_override = std::numeric_limits<double>::infinity();
+    REQUIRE_THROWS(evaluate_target_positions(data, 0.1));
+}
+
 TEST_CASE(
     "components cannot connect through input vertices or vertices with different correspondence")
 {

@@ -203,6 +203,8 @@ void evaluate_target_positions(PrismaticMeshInput& input, double thicknessratio)
     if (!std::isfinite(thicknessratio) || thicknessratio <= 0) {
         log_and_throw_error("thicknessratio must be finite and positive.");
     }
+    if (!std::isfinite(input.target_thickness_override) || input.target_thickness_override < 0)
+        log_and_throw_error("shell_target_thickness must be finite and nonnegative.");
     build_components(input);
     size_t represented_input = 0, missing_input = 0, multiple_components = 0;
     for (const auto& vertex : input.mesh->get_vertices()) {
@@ -240,7 +242,9 @@ void evaluate_target_positions(PrismaticMeshInput& input, double thicknessratio)
     }
     input.input_average_edge_length =
         edges.empty() ? 0 : static_cast<double>(length_sum / edges.size());
-    input.target_thickness = thicknessratio * input.input_average_edge_length;
+    input.target_thickness = input.target_thickness_override > 0
+                                 ? input.target_thickness_override
+                                 : thicknessratio * input.input_average_edge_length;
     if (!std::isfinite(input.target_thickness))
         log_and_throw_error("Target thickness is not finite.");
     std::vector<std::map<std::pair<size_t, size_t>, Vector3d>> normal_maps(

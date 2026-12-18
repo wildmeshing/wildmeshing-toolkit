@@ -108,10 +108,22 @@ inline double magnitude(const DD a)
 }
 
 /// A number known to within a bound: |exact - (v.hi + v.lo)| <= e.
+///
+/// Or, where it was computed from a box (a point known to within its bounds, as a box with
+/// coordinates x in [-1, 1]^3), known to first order in x: the exact value at the box's point x
+/// is v + g[0] x[0] + g[1] x[1] + g[2] x[2] + d, |d| <= e. An affine (centred) form: an
+/// operation carries the terms in x exactly to first order, and only what is beyond them --
+/// their products, the bounds' cross terms, roundings -- goes into e. A computation that stretches
+/// the box by s takes its numbers to within about s times the box, where bounding every
+/// intermediate value on its own (g folded into e at each operation) loses what the values share
+/// and grows by the condition of each formula instead (the dependency problem: hundreds to
+/// thousands of times a step of a map, which itself stretches by about 1). Without a box (g = 0:
+/// every number but those) each operation is the plain one, bit for bit.
 struct Bounded
 {
     DD v;
     double e = 0;
+    std::array<double, 3> g = {{0, 0, 0}};
 
     Bounded() = default;
     /// A double, exactly.
@@ -123,14 +135,21 @@ struct Bounded
         , e(err)
     {}
     double mag() const { return magnitude(v); }
+    /// Whether it has terms in a box's coordinates.
+    bool boxed() const { return g[0] != 0 || g[1] != 0 || g[2] != 0; }
+    /// |g[0]| + |g[1]| + |g[2]|: how far the terms in x reach over the box (not rounded up).
+    double spread() const { return std::abs(g[0]) + std::abs(g[1]) + std::abs(g[2]); }
+    /// A bound on |exact - v| over the whole box: e, plus the reach of the terms in x.
+    double rad() const { return boxed() ? up(e + spread()) : e; }
     /// 1 or -1 where the bound proves the sign, 0 where it cannot (an exact zero included).
     int sign() const
     {
-        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(e)) return 0;
+        const double r = rad();
+        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(r)) return 0;
         // |lo| <= u |hi|, so the value is at least |hi| (1 - u), and the product below, rounded,
         // is no more than that
-        if (v.hi > 0 && v.hi * (1 - 4 * kU) > e) return 1;
-        if (v.hi < 0 && -v.hi * (1 - 4 * kU) > e) return -1;
+        if (v.hi > 0 && v.hi * (1 - 4 * kU) > r) return 1;
+        if (v.hi < 0 && -v.hi * (1 - 4 * kU) > r) return -1;
         return 0;
     }
     /// Whether the bound proves the value greater than the double x.
@@ -138,50 +157,103 @@ struct Bounded
     /// A lower and an upper bound on the exact value, as doubles.
     double lower() const
     {
-        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(e)) return -INFINITY;
-        return v.hi - up(e + std::abs(v.lo) + 4 * kU * std::abs(v.hi));
+        const double r = rad();
+        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(r)) return -INFINITY;
+        return v.hi - up(r + std::abs(v.lo) + 4 * kU * std::abs(v.hi));
     }
     double upper() const
     {
-        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(e)) return INFINITY;
-        return v.hi + up(e + std::abs(v.lo) + 4 * kU * std::abs(v.hi));
+        const double r = rad();
+        if (!std::isfinite(v.hi) || !std::isfinite(v.lo) || !std::isfinite(r)) return INFINITY;
+        return v.hi + up(r + std::abs(v.lo) + 4 * kU * std::abs(v.hi));
     }
 };
 
+/// a + b, or a - b (sign -1): the terms in x added, each sum within u of itself.
+inline Bounded add_sub(const Bounded& a, const Bounded& b, const double sign)
+{
+    const double base = a.e + b.e + 4 * kU2 * (a.mag() + b.mag());
+    Bounded r(add(a.v, DD{sign * b.v.hi, sign * b.v.lo}), 0);
+    if (!a.boxed() && !b.boxed()) {
+        r.e = up(base);
+        return r;
+    }
+    for (int d = 0; d < 3; ++d) r.g[d] = a.g[d] + sign * b.g[d];
+    r.e = up(base + kU * r.spread() + 4 * kEta);
+    return r;
+}
 inline Bounded operator+(const Bounded& a, const Bounded& b)
 {
-    return {add(a.v, b.v), up(a.e + b.e + 4 * kU2 * (a.mag() + b.mag()))};
+    return add_sub(a, b, 1);
 }
 inline Bounded operator-(const Bounded& a, const Bounded& b)
 {
-    return {sub(a.v, b.v), up(a.e + b.e + 4 * kU2 * (a.mag() + b.mag()))};
+    return add_sub(a, b, -1);
 }
 inline Bounded operator-(const Bounded& a)
 {
-    return {neg(a.v), a.e};
+    Bounded r(neg(a.v), a.e);
+    for (int d = 0; d < 3; ++d) r.g[d] = -a.g[d];
+    return r;
 }
 inline Bounded operator*(const Bounded& a, const Bounded& b)
 {
     const double ma = a.mag(), mb = b.mag();
-    return {mul(a.v, b.v), up(ma * b.e + mb * a.e + a.e * b.e + 6 * kU2 * ma * mb)};
+    const double base = ma * b.e + mb * a.e + a.e * b.e + 6 * kU2 * ma * mb;
+    Bounded r(mul(a.v, b.v), 0);
+    if (!a.boxed() && !b.boxed()) {
+        r.e = up(base);
+        return r;
+    }
+    // (va + ga x + da)(vb + gb x + db): the terms in x are va gb + vb ga, taken with the values'
+    // high parts; beyond them the product of the terms in x, their products with the other's
+    // bound, the low parts' share, and the coefficients' roundings (two products and a sum each)
+    const double Ga = a.spread(), Gb = b.spread();
+    for (int d = 0; d < 3; ++d) r.g[d] = a.v.hi * b.g[d] + b.v.hi * a.g[d];
+    const double beyond = Ga * Gb + Ga * b.e + Gb * a.e + std::abs(a.v.lo) * Gb +
+                          std::abs(b.v.lo) * Ga +
+                          3 * kU * (std::abs(a.v.hi) * Gb + std::abs(b.v.hi) * Ga) + 12 * kEta;
+    r.e = up(base + beyond);
+    return r;
 }
 /// a / b, if the bound proves b away from zero (else false, nothing set).
 inline bool divide(const Bounded& a, const Bounded& b, Bounded& out)
 {
+    const double Ga = a.spread(), Gb = b.spread();
     if (!std::isfinite(a.v.hi) || !std::isfinite(a.v.lo) || !std::isfinite(a.e) ||
-        !std::isfinite(b.v.hi) || !std::isfinite(b.v.lo) || !std::isfinite(b.e)) {
+        !std::isfinite(b.v.hi) || !std::isfinite(b.v.lo) || !std::isfinite(b.e) ||
+        !std::isfinite(Ga) || !std::isfinite(Gb)) {
         return false;
     }
-    // |b| at least this much: |b.v.hi| less |b.v.lo| (<= u|b.v.hi|), rounding, and b's bound
-    const double low = (std::abs(b.v.hi) * (1 - 4 * kU) - b.e) * (1 - 4 * kU);
+    const bool boxed = a.boxed() || b.boxed();
+    // |b| at least this much: |b.v.hi| less |b.v.lo| (<= u|b.v.hi|), rounding, b's bound and the
+    // reach of its terms in x
+    const double reach_b = boxed ? up(Gb) : 0.0;
+    const double low = (std::abs(b.v.hi) * (1 - 4 * kU) - b.e - reach_b) * (1 - 4 * kU);
     if (!(low > 0) || !std::isfinite(low)) return false;
     const DD q = div(a.v, b.v);
     if (!std::isfinite(q.hi) || !std::isfinite(q.lo)) return false;
     const double mq = magnitude(q);
     // x/y - a/b = ((x - a) - (a/b)(y - b)) / y, |y| >= low; + 16*kEta/low covers subnormal r
-    const double err = up((a.e + mq * (1 + 32 * kU2) * b.e + 16 * kEta) / low + 17 * kU2 * mq);
-    if (!std::isfinite(err)) return false;
-    out = {q, err};
+    const double base = (a.e + mq * (1 + 32 * kU2) * b.e + 16 * kEta) / low + 17 * kU2 * mq;
+    Bounded r(q, 0);
+    if (!boxed) {
+        r.e = up(base);
+    } else {
+        // a/b - q = (a - q b) / b, and a - q b = (va - q vb) + h x + (da - q db), h = ga - q gb:
+        // the terms in x are h / vb; beyond them h x (1/b - 1/vb), |1/b - 1/vb| <= (Gb + eb) /
+        // low^2, and the coefficients' roundings (h's two operations, the division, vb's low
+        // part: within 6u of H / low, H = sum |ga| + |q| |gb| >= sum |h|)
+        double H = 0;
+        for (int d = 0; d < 3; ++d) {
+            r.g[d] = (a.g[d] - q.hi * b.g[d]) / b.v.hi;
+            H += std::abs(a.g[d]) + mq * std::abs(b.g[d]);
+        }
+        const double beyond = up(H * (Gb + b.e) / low) / low + 6 * kU * H / low + 12 * kEta;
+        r.e = up(base + beyond);
+    }
+    if (!std::isfinite(r.e) || !std::isfinite(r.spread())) return false;
+    out = r;
     return true;
 }
 
@@ -279,6 +351,30 @@ inline Point operator+(const Point& a, const Point& b)
 inline Point operator*(const Bounded& s, const Point& a)
 {
     return {{s * a[0], s * a[1], s * a[2]}};
+}
+/// The union of two bounds, in double-doubles: a's value and terms in x, within its own bound
+/// and the reach of b's difference from it plus b's bound (the difference within its rounding,
+/// as operator- bounds it). For each x in the box, the exact value b stands for is then within
+/// the result's bound of a's value and terms there.
+inline Bounded hull(const Bounded& a, const Bounded& b)
+{
+    const DD d = sub(b.v, a.v);
+    double dg = 0;
+    for (int k = 0; k < 3; ++k) dg += std::abs(b.g[k] - a.g[k]);
+    const double reach =
+        up(magnitude(d) + b.e + 4 * kU2 * (a.mag() + b.mag()) + dg * (1 + 4 * kU) + 4 * kEta);
+    // unbounded where either is (std::max would drop a NaN)
+    if (!std::isfinite(reach) || !std::isfinite(a.e) || !std::isfinite(a.v.hi) ||
+        !std::isfinite(a.v.lo) || !std::isfinite(a.spread())) {
+        return Bounded(a.v, INFINITY);
+    }
+    Bounded r(a.v, up(std::max(a.e, reach)));
+    r.g = a.g;
+    return r;
+}
+inline Point hull(const Point& a, const Point& b)
+{
+    return {{hull(a[0], b[0]), hull(a[1], b[1]), hull(a[2], b[2])}};
 }
 /// det[a; b; c] of three vectors.
 inline Bounded det3(const Point& a, const Point& b, const Point& c)

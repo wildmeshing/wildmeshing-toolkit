@@ -46,6 +46,30 @@ def test_view_registers_every_layer():
     assert not polyscope.has_surface_mesh("second surface sheet envelope triangles")
 
 
+def test_only_the_highest_group_shows_at_first():
+    """A volume mesh shows its volume tags at first, the background aside, its surface, curve and
+    vertex tags hidden (shown on demand); a surface, a curve or a point set shows itself."""
+    polyscope.init("openGL_mock")
+    mesh = stage()["mesh"]
+    mesh["cells"]["point"] = {"connectivity": np.array([[2]], np.int64),
+                              "attributes": tags([[1]], ["balls"])}
+    items = viewer._stage_items(polyscope, "volume", {"mesh": mesh}, (np.zeros(3), 1.0), [])
+    shown = {(group, label): item["show"] for group, labels in items.items()
+             for label, item in labels.items()}
+    assert shown == {("volume tags", "a"): True, ("volume tags", "b"): True,
+                     ("surface tags", "sheet"): False, ("curve tags", "feature_0"): False,
+                     ("vertex tags", "balls"): False}
+    assert all(item["default"] == item["show"] for labels in items.values()
+               for item in labels.values())  # what "reset" restores
+    surface = {"V": V[:8], "cells": {"triangle": {"connectivity": np.array([[0, 1, 7]],
+                                                                           np.int64)}}}
+    curve = {"V": V[:8], "cells": {"edge": {"connectivity": np.array([[0, 7]], np.int64)}}}
+    for name, own, group in (("surface", surface, "surface tags"), ("curve", curve, "curve tags"),
+                             ("points", {"V": V[:5], "cells": {}}, "vertex tags")):
+        items = viewer._stage_items(polyscope, name, {"mesh": own}, (np.zeros(3), 1.0), [])
+        assert items[group][viewer.UNTAGGED]["show"], name
+
+
 def test_vertex_tags_and_a_point_set_are_points():
     """A mesh's tagged points are its vertex tags; a mesh of vertices alone (an OBJ of "v" lines)
     has every vertex a point, untagged, coloured as its stage's name."""
@@ -80,7 +104,7 @@ def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_col
     assert set(items["volume tags"]) == {"ambient", "a"} and not items["surface tags"]
     (ambient,) = items["volume tags"]["ambient"]["layers"]
     assert np.allclose(ambient.get_color(), viewer.AMBIENT_2D)
-    assert not items["volume tags"]["ambient"]["show"]  # the background starts hidden
+    assert items["volume tags"]["ambient"]["show"]  # the background starts shown in 2D
     mesh = stage()["mesh"]
     mesh["cells"]["tetrahedron"]["attributes"]["tags"] = {
         "values": np.array([[1, 0]] * 3 + [[0, 1]] * 3, np.uint8), "labels": ["ambient", "b"]}
@@ -90,6 +114,7 @@ def test_a_2d_mesh_lists_its_triangles_as_its_volume_and_ambient_has_its_own_col
     assert np.allclose(ambient.get_color(), viewer.AMBIENT_3D)
     # The interior faces, which show through at transparency 0.5, too: not polyscope's default.
     assert np.allclose(ambient.get_interior_color(), viewer.AMBIENT_3D)
+    assert not items["volume tags"]["ambient"]["show"]  # and hidden in 3D
     assert "ambient" not in colour.colours  # it takes no palette colour
     for ambient_colour in (viewer.AMBIENT_2D, viewer.AMBIENT_3D):
         assert all(not np.allclose(c, ambient_colour, atol=0.1) for c in viewer.PALETTE)

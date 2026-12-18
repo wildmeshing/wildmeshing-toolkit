@@ -232,10 +232,10 @@ void dominant_cross_axis(
     dom = 0;
     if (dn[1].mag() > dn[dom].mag()) dom = 1;
     if (dn[2].mag() > dn[dom].mag()) dom = 2;
-    const double lo_dom = (std::abs(dn[dom].v.hi) - std::abs(dn[dom].v.lo)) - dn[dom].e;
+    const double lo_dom = (std::abs(dn[dom].v.hi) - std::abs(dn[dom].v.lo)) - dn[dom].rad();
     double hi_other = 0.0;
     for (int d = 0; d < 3; ++d) {
-        if (d != dom) hi_other = std::max(hi_other, dn[d].mag() + dn[d].e);
+        if (d != dom) hi_other = std::max(hi_other, dn[d].mag() + dn[d].rad());
     }
     if (lo_dom > 0.0 && lo_dom > 0.5 * hi_other) {
         sn = dn[dom].v.hi > 0.0 ? 1 : -1;
@@ -663,10 +663,10 @@ std::vector<std::array<uint32_t, 3>> triangulate_convex(
         k = 0;
         if (ddN[1].mag() > ddN[k].mag()) k = 1;
         if (ddN[2].mag() > ddN[k].mag()) k = 2;
-        const double lo_k = (std::abs(ddN[k].v.hi) - std::abs(ddN[k].v.lo)) - ddN[k].e;
+        const double lo_k = (std::abs(ddN[k].v.hi) - std::abs(ddN[k].v.lo)) - ddN[k].rad();
         double hi_other = 0.0;
         for (int d = 0; d < 3; ++d) {
-            if (d != k) hi_other = std::max(hi_other, ddN[d].mag() + ddN[d].e);
+            if (d != k) hi_other = std::max(hi_other, ddN[d].mag() + ddN[d].rad());
         }
         if (lo_k > 0.0 && lo_k > 0.5 * hi_other) {
             s = ddN[k].v.hi > 0.0 ? 1 : -1;
@@ -5700,16 +5700,16 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                         for (int d = 0; d < 3; ++d) {
                                             const double lo_d =
                                                 (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) -
-                                                dn[d].e;
+                                                dn[d].rad();
                                             if (lo_d > lo_max) lo_max = lo_d;
                                         }
                                         if (lo_max > 0.0) {
                                             const double e1_up =
                                                 2.0 * (e1[0].mag() + e1[1].mag() + e1[2].mag() +
-                                                       e1[0].e + e1[1].e + e1[2].e);
+                                                       e1[0].rad() + e1[1].rad() + e1[2].rad());
                                             const double e2_up =
                                                 2.0 * (e2[0].mag() + e2[1].mag() + e2[2].mag() +
-                                                       e2[0].e + e2[1].e + e2[2].e);
+                                                       e2[0].rad() + e2[1].rad() + e2[2].rad());
                                             const double mb =
                                                 16.0 * rem_d * (e1_up + e2_up) + 1e-300;
                                             if (lo_max > mb) continue;
@@ -6159,20 +6159,37 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                              std::abs(r[2].to_double()))
                           : 0.0;
     };
+    // A vertex whose next term would be below the doubles' range (what is left of it under
+    // 2^-1074, in every coordinate) is written exactly instead (VolumePoint::exact): no sum of
+    // doubles says it to the precision asked of it -- where it is closer to another vertex, or
+    // its triangles thinner, than 2^-1074, as cuts near cuts can leave them -- and the output
+    // stays the exact image, every vertex apart and every triangle the right way round. Whether
+    // the vertex changed: a term more, or written exactly.
+    std::vector<char> u_exact(out_pos.size(), 0);
     const auto extend_tail = [&](const size_t u, const int count) {
         VolumePoint& p = out.vertices[u];
         ExactPoint& r = rem[u];
+        bool changed = false;
         for (int t = 0; t < count && has_rem(r); ++t) {
             const Eigen::Vector3d term = to_d(r);
-            if ((term.array() == 0.0).all()) break;
+            if ((term.array() == 0.0).all()) {
+                p.exact = std::make_shared<const ExactPoint>(out_pos[u]);
+                emit_pos[u] = out_pos[u];
+                for (int d = 0; d < 3; ++d) r[d] = Rat(0.);
+                u_exact[u] = 1;
+                changed = true;
+                break;
+            }
             p.tail.push_back(term);
             for (int d = 0; d < 3; ++d) {
                 const Rat qterm(term[d]);
                 r[d] = r[d] - qterm;
                 emit_pos[u][d] = emit_pos[u][d] + qterm;
             }
+            changed = true;
         }
         refresh_rem_meta(u);
+        return changed;
     };
     for (size_t u = 0; u < out_pos.size(); ++u) {
         out.vertices[u].position = to_d(rem[u]);
@@ -6188,11 +6205,15 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
     // diagonal of where its exact point maps. An interval double-double pass over all of them
     // decides most, soundly on its own: its bounds hold the images of the whole box from the
     // exact point out to the residual, so a later term, which only brings the emitted point
-    // closer to the exact one, keeps the vertex certified. Those its bounds cannot decide (a
-    // point on a tet's face, near a sliver, past an ill-conditioned operation) are checked by
-    // mapping both points back (at 4, then 9, doubles a step) and comparing exactly, and given a
-    // term more until they pass (at most 8); one whose map gives no image to compare is
-    // unresolved. A vertex checked so is checked again where stage 1 or 2 gives it more terms.
+    // closer to the exact one, keeps the vertex certified. A vertex on a boundary between the
+    // pieces of a map (as map_pieces cuts them: most are) goes by every piece its bounds cannot
+    // rule out, to the union of their images, and each step starts from the point's bounds as a
+    // box, carried to first order in its coordinates, so the bounds grow by about the map's
+    // stretch. Those its bounds cannot decide (near a sliver, past an ill-conditioned operation,
+    // on a face between regions) are checked by mapping both points back (at 4, then 9, doubles
+    // a step) and comparing exactly, and given a term more until they pass (at most 8); one
+    // whose map gives no image to compare is unresolved. A vertex checked so is checked again
+    // where stage 1 or 2 gives it more terms.
     // The polygons' amplification estimates (`lip_bound`, from the patches' conditioning in
     // doubles: not a bound) only order the exact checks, the likely-hard vertices first.
     const size_t nv_c = out.vertices.size();
@@ -6316,6 +6337,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 const size_t before_t = out.vertices[u].tail.size();
                 if (before_t < kMaxCertTerms && u_has_rem[u]) extend_tail(u, 1);
+                if (u_exact[u]) {
+                    // written exactly: its image is its source's
+                    checked_terms[u] = out.vertices[u].tail.size();
+                    continue;
+                }
                 if (out.vertices[u].tail.size() == before_t) {
                     ++st.stage0_unresolved;
                     checked_terms[u] = kUnresolved;
@@ -6388,7 +6414,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
             }
             // Fast interval double-double backward pass: every unflagged point keeps
-            // pd[i][d].e <= 0.25 * acc_d and encloses both emit_pos[u] and out_pos[u].
+            // pd[i][d].rad() <= 0.25 * acc_d and encloses both emit_pos[u] and out_pos[u], each
+            // step computed to first order in the coordinates of the box it starts from
+            // (bounded::Bounded).
             {
                 const Eigen::Vector3d& glo = m_grid_lo;
                 const double gh = m_grid_cell;
@@ -6541,22 +6569,40 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     }
                     std::shared_ptr<const OpMap> om_c;
                     bool tried_c = false;
+                    std::vector<std::pair<size_t, DBary>> locs_c;
+                    std::vector<OpMap::DDImage> ims_c;
                     for (const size_t i : cands) {
                         const bool any_c = reg_a[i] == VolumePoint::kAnyRegion;
                         const auto accept_c = [&](size_t q) {
                             return any_c || R1_c[q] == reg_a[i];
                         };
-                        std::pair<size_t, DBary> loc_c;
-                        const int w = geo_c.locate_dd(s1_c, T1_c, pd[i], accept_c, loc_c);
-                        if (w < 0) continue;
-                        if (w == 0) {
+                        const auto give_up = [&]() {
                             flagged[i] = 1;
                             remove_p(i);
+                        };
+                        // The step's input as a box, its coordinates y in [-1, 1]^3: everything
+                        // known about the point (its bound and earlier steps' terms) as terms in
+                        // y, which the step carries to first order -- its own roundings, not the
+                        // earlier ones blown up by its formulas, are what it adds to the bound.
+                        for (int d = 0; d < 3; ++d) {
+                            const double r = pd[i][d].rad();
+                            pd[i][d].e = 0;
+                            pd[i][d].g = {{0, 0, 0}};
+                            pd[i][d].g[size_t(d)] = r;
+                        }
+                        // the tet holding the box, or each tet that may hold part of it (a surface
+                        // vertex is often on a face between tets), and whether part of it may be
+                        // out of the operation's tets
+                        bool outside_c = false;
+                        const int w =
+                            geo_c.locate_dd_all(s1_c, T1_c, pd[i], accept_c, locs_c, outside_c);
+                        if (w < 0) continue;
+                        if (w == 0) {
+                            give_up();
                             continue;
                         }
                         if (any_c && !geo_c.exact && multi_r1) {
-                            flagged[i] = 1;
-                            remove_p(i);
+                            give_up();
                             continue;
                         }
                         if (!tried_c) {
@@ -6565,59 +6611,129 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         }
                         if (!om_c) {
                             // the operation's map cannot be built: for the exact check to tell
-                            flagged[i] = 1;
-                            remove_p(i);
+                            give_up();
                             continue;
                         }
-                        Tet t = T1_c[loc_c.first];
-                        DBary b = loc_c.second;
-                        const Tet t0 = t;
-                        const int mapped = om_c->apply_dd(t, b, inv_fwd);
-                        if (mapped < 0) {
-                            flagged[i] = 1;
-                            remove_p(i);
+                        // Each image the box may have -- by each of those tets, then each piece of
+                        // the operation's map the bounds cannot rule out -- and the region each
+                        // leaves the vertex in, which must agree. The map is continuous (and the
+                        // identity out of the operation's tets), so the images agree to within
+                        // their bounds, and the box's image is in their union.
+                        std::optional<bounded::Point> Yu;
+                        const auto join = [&](const bounded::Point& y) {
+                            Yu = Yu ? bounded::hull(*Yu, y) : y;
+                        };
+                        std::optional<uint32_t> reg_new;
+                        bool ok = true, moved = false;
+                        const auto leave_in = [&](const uint32_t r) {
+                            if (reg_new && *reg_new != r) ok = false;
+                            reg_new = r;
+                        };
+                        if (outside_c) {
+                            join(pd[i]);
+                            leave_in(reg_a[i]);
+                        }
+                        for (const auto& [k, bk] : locs_c) {
+                            if (!om_c->apply_dd_all(T1_c[k], bk, inv_fwd, ims_c)) {
+                                ok = false;
+                                break;
+                            }
+                            const uint32_t ra = any_c && geo_c.exact ? R1_c[k] : reg_a[i];
+                            const uint32_t cr = ra == VolumePoint::kAnyRegion ? R1_c[k] : ra;
+                            for (const OpMap::DDImage& im : ims_c) {
+                                const auto it_r = reg_after_c.find(sorted(im.t));
+                                if (it_r == reg_after_c.end()) {
+                                    ok = false;
+                                    break;
+                                }
+                                leave_in(
+                                    it_r->second != cr && !om_c->keeps_surface ? it_r->second : ra);
+                                const bool is_id =
+                                    !im.mapped && im.t == T1_c[k] &&
+                                    std::all_of(im.t.begin(), im.t.end(), [&](Vid v) {
+                                        return geo_c.stays(v);
+                                    });
+                                if (is_id) {
+                                    join(pd[i]);
+                                    continue;
+                                }
+                                std::array<bounded::Point, 4> cp_c;
+                                for (int c = 0; c < 4; ++c) cp_c[c] = geo_c.dd_at(s2_c, im.t[c]);
+                                bounded::Point Y = cp_c[0];
+                                for (int c = 1; c < 4; ++c) Y = Y + im.b[c] * (cp_c[c] - cp_c[0]);
+                                join(Y);
+                                moved = true;
+                            }
+                            if (!ok) break;
+                        }
+                        if (!ok || !reg_new) {
+                            give_up();
                             continue;
                         }
-                        const auto it_r = reg_after_c.find(sorted(t));
-                        if (it_r == reg_after_c.end()) {
-                            flagged[i] = 1;
-                            remove_p(i);
-                            continue;
-                        }
-                        if (any_c && geo_c.exact) reg_a[i] = R1_c[loc_c.first];
-                        const uint32_t cr =
-                            reg_a[i] == VolumePoint::kAnyRegion ? R1_c[loc_c.first] : reg_a[i];
-                        if (it_r->second != cr && !om_c->keeps_surface) reg_a[i] = it_r->second;
-                        const bool is_id =
-                            mapped == 0 && t == t0 &&
-                            std::all_of(t.begin(), t.end(), [&](Vid v) { return geo_c.stays(v); });
-                        if (is_id) continue;
-                        std::array<bounded::Point, 4> cp_c;
-                        for (int c = 0; c < 4; ++c) cp_c[c] = geo_c.dd_at(s2_c, t[c]);
-                        bounded::Point Y = cp_c[0];
-                        for (int c = 1; c < 4; ++c) Y = Y + b[c] * (cp_c[c] - cp_c[0]);
+                        reg_a[i] = *reg_new;
+                        if (!moved) continue;
+                        const bounded::Point& Y = *Yu;
                         bool ok_y = true;
                         for (int d = 0; d < 3; ++d) {
+                            const double r = Y[d].rad();
                             if (!std::isfinite(Y[d].v.hi) || !std::isfinite(Y[d].v.lo) ||
-                                !std::isfinite(Y[d].e) || Y[d].e > max_e_axis) {
+                                !std::isfinite(r) || r > max_e_axis) {
                                 ok_y = false;
                                 break;
                             }
                         }
                         if (!ok_y) {
-                            flagged[i] = 1;
-                            remove_p(i);
+                            give_up();
                             continue;
                         }
                         pd[i] = Y;
                         move_p(i, Eigen::Vector3d(Y[0].v.hi, Y[1].v.hi, Y[2].v.hi));
                     }
                 }
+                // both images in the bounds: per axis at most twice their reach apart
                 const double acc_d2 = acc_d * acc_d;
                 for (size_t i = 0; i < na; ++i) {
                     if (flagged[i]) continue;
-                    const double e0 = pd[i][0].e, e1 = pd[i][1].e, e2 = pd[i][2].e;
-                    if (!(4.0 * bounded::up(e0 * e0 + e1 * e1 + e2 * e2) <= acc_d2)) flagged[i] = 1;
+                    const double r0 = pd[i][0].rad(), r1 = pd[i][1].rad(), r2 = pd[i][2].rad();
+                    if (!(4.0 * bounded::up(r0 * r0 + r1 * r1 + r2 * r2) <= acc_d2)) flagged[i] = 1;
+                }
+            }
+            if (m_options.check_fast_bounds) {
+                // what the bounds passed, checked exactly: the exact images of the exact point
+                // and of the emitted one within the bounds
+                std::vector<size_t> passed;
+                std::vector<VolumePoint> p_ref, p_em;
+                std::vector<ExactPoint> init;
+                for (size_t i = 0; i < na; ++i) {
+                    if (flagged[i]) continue;
+                    const size_t u = active[i];
+                    passed.push_back(i);
+                    VolumePoint vp;
+                    vp.position = out.vertices[u].position;
+                    vp.region = v_reg[u];
+                    p_ref.push_back(vp);
+                    init.push_back(out_pos[u]);
+                    VolumePoint ve = out.vertices[u];
+                    ve.region = v_reg[u];
+                    p_em.push_back(std::move(ve));
+                }
+                const std::vector<size_t> terms(passed.size(), 9);
+                const auto a_back = map_once_par(p_ref, terms, &init);
+                const auto b_back = map_once_par(p_em, terms, nullptr);
+                for (size_t m = 0; m < passed.size(); ++m) {
+                    const size_t i = passed[m], u = active[i];
+                    if (a_back.second[m] || b_back.second[m]) {
+                        ++st.stage0_fast_wrong;
+                        continue;
+                    }
+                    const ExactPoint& a = a_back.first[m] ? *a_back.first[m] : out_pos[u];
+                    const ExactPoint& b = b_back.first[m] ? *b_back.first[m] : emit_pos[u];
+                    bool holds = true;
+                    for (int d = 0; d < 3; ++d) {
+                        const Rat lo(pd[i][d].lower()), hi(pd[i][d].upper());
+                        holds = holds && lo <= a[d] && a[d] <= hi && lo <= b[d] && b[d] <= hi;
+                    }
+                    if (!holds) ++st.stage0_fast_wrong;
                 }
             }
             std::vector<size_t> pending_c;
@@ -6848,11 +6964,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 if (need_more.empty()) return 0;
                 if (pass == kMaxEmitPasses) return need_more.size();
                 size_t extended = 0;
-                for (const size_t u : need_more) {
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    extended += (out.vertices[u].tail.size() > before_t);
-                }
+                for (const size_t u : need_more) extended += extend_tail(u, 1);
                 if (extended == 0) return need_more.size();
             }
             return 0;
@@ -6905,14 +7017,14 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                      de1[0] * de2[1] - de1[1] * de2[0]}};
                 double lo_max = 0.0;
                 for (int d = 0; d < 3; ++d) {
-                    const double lo_d = (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) - dn[d].e;
+                    const double lo_d = (std::abs(dn[d].v.hi) - std::abs(dn[d].v.lo)) - dn[d].rad();
                     if (lo_d > lo_max) lo_max = lo_d;
                 }
                 if (lo_max > 0.0) {
                     const double e1_up = 2.0 * (de1[0].mag() + de1[1].mag() + de1[2].mag() +
-                                                de1[0].e + de1[1].e + de1[2].e);
+                                                de1[0].rad() + de1[1].rad() + de1[2].rad());
                     const double e2_up = 2.0 * (de2[0].mag() + de2[1].mag() + de2[2].mag() +
-                                                de2[0].e + de2[1].e + de2[2].e);
+                                                de2[0].rad() + de2[1].rad() + de2[2].rad());
                     const double rem_up = 1.01 * rem_max_d;
                     if (lo_max > 48.0 * rem_up * (e1_up + e2_up + 2.0 * rem_up) + 1e-300) {
                         continue;
@@ -6953,9 +7065,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     if (any_bad_corner && !bad_corner[ci]) continue;
                     const size_t u = tri_u[ci];
                     if (!u_has_rem[u]) continue;
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    extended += (out.vertices[u].tail.size() > before_t);
+                    extended += extend_tail(u, 1);
                 }
                 if (extended == 0) {
                     ++st.emission_stage1_unresolved;
@@ -6991,6 +7101,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     D2_em[u] = {{0.0, 0.0, 0.0}};
                     E2_em[u] = 0.0;
                     err_u[u] = 0.0;
+                }
+                // written exactly: past its doubles by less than 2^-1074
+                if (u_exact[u]) {
+                    err_u[u] = std::max(err_u[u], 0x1p-1060);
+                    E2_em[u] = std::max(E2_em[u], 0x1p-1060);
                 }
             };
             for (size_t u = 0; u < nv; ++u) sync_dd(u);
@@ -7133,9 +7248,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 size_t extended = 0;
                 for (const size_t u : need_more) {
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    if (out.vertices[u].tail.size() > before_t) {
+                    if (extend_tail(u, 1)) {
                         ++extended;
                         sync_dd(u);
                         for (const uint32_t ti : v_tris[u]) {
@@ -7243,6 +7356,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         d_seen.reserve(out.vertices.size());
         for (const auto& p : out.vertices) {
             st.tailed += !p.tail.empty();
+            st.exact_vertices += p.exact != nullptr;
             std::array<uint64_t, 3> dk;
             for (int d = 0; d < 3; ++d) {
                 const double x = p.position[d] == 0.0 ? 0.0 : p.position[d];
@@ -7272,6 +7386,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             << ", skipped_flat_ops=" << st.skipped_flat_ops
             << ", inconsistent_vertices=" << st.inconsistent_vertices
             << ", stage0_unresolved=" << st.stage0_unresolved
+            << ", stage0_fast_wrong=" << st.stage0_fast_wrong
             << ", emission_stage1_unresolved=" << st.emission_stage1_unresolved
             << ", emission_stage2_unresolved=" << st.emission_stage2_unresolved
             << ", weld_dropped_triangles=" << st.weld_dropped_triangles

@@ -40,6 +40,16 @@ struct VolumePoint
     /// the last place of its coordinates); `position` alone is still the point to within a
     /// unit in the last place. A map given a point with terms starts from that point.
     std::vector<Eigen::Vector3d> tail;
+    /// The point exactly, where no sum of doubles says it: set on a surface vertex
+    /// (VolumeMap::surfaces_to_output / surfaces_to_input) that needs terms below the doubles'
+    /// range, 2^-1074 -- one closer to another vertex, or with triangles thinner, than that, as
+    /// a map back of a forward map's output can leave them, cutting near its own cuts. Then
+    /// `position` and `tail` are its rounding (two such vertices may share them), and this is
+    /// the vertex: the output stays the exact image, its vertices apart and its triangles the
+    /// right way round. A surface given vertices with it starts from them exactly; a point map
+    /// (to_output / to_input) starts from it where the point has further terms, else from
+    /// `position`, within 2^-1074 of it. Null for nearly every point.
+    std::shared_ptr<const history::ExactPoint> exact;
 };
 
 /// Surfaces in a tet mesh's volume -- planes, sheets meeting along curves, the boundaries of
@@ -92,6 +102,9 @@ struct VolumeSurfaceStats
     /// vertex (separated only by their tails). Both are 0 in the certified exact geometry
     /// (position + tail).
     size_t degenerate_in_doubles = 0, duplicate_vertices_in_doubles = 0;
+    /// Vertices written exactly (VolumePoint::exact): no sum of doubles kept them apart from
+    /// another vertex, or their triangles the right way round. Not a warning.
+    size_t exact_vertices = 0;
     /// Give-up / fallback counters (all 0 in a clean run):
     /// - stage0_unresolved: vertices that did not map back to source_accuracy with the most
     ///   terms allowed (8), or whose map gave no image to compare;
@@ -103,6 +116,9 @@ struct VolumeSurfaceStats
     ///   dropped in triangulate_convex;
     /// - triangulate_fan_fallback: polygons where ear-clipping fell back to a fan.
     size_t stage0_unresolved = 0;
+    /// With VolumeMapOptions::check_fast_bounds: vertices stage 0's double-double bounds passed
+    /// whose exact images are not where the bounds claim (0: the bounds hold).
+    size_t stage0_fast_wrong = 0;
     size_t emission_stage1_unresolved = 0, emission_stage2_unresolved = 0;
     size_t weld_dropped_triangles = 0;
     size_t triangulate_degenerate = 0, triangulate_fan_fallback = 0;
@@ -113,8 +129,8 @@ struct VolumeSurfaceStats
     size_t warnings() const
     {
         return ops_failed + skipped_flat_ops + inconsistent_vertices + stage0_unresolved +
-               emission_stage1_unresolved + emission_stage2_unresolved + weld_dropped_triangles +
-               triangulate_degenerate + triangulate_fan_fallback;
+               stage0_fast_wrong + emission_stage1_unresolved + emission_stage2_unresolved +
+               weld_dropped_triangles + triangulate_degenerate + triangulate_fan_fallback;
     }
 };
 
@@ -202,6 +218,11 @@ struct VolumeMapOptions
     /// What certify checks, as a fraction of the diagonal. An accuracy: it decides how
     /// precisely points are stored, never where a point goes.
     double source_accuracy = 0x1p-50;
+    /// For tests, slow: what certify's double-double bounds decide (map_surfaces' stage 0) is
+    /// also checked exactly -- each vertex they pass is mapped back exactly, and its exact point
+    /// and its emitted one must map to within the bounds' claims; one that does not is counted
+    /// (VolumeSurfaceStats::stage0_fast_wrong, a warning).
+    bool check_fast_bounds = false;
 };
 
 /**
