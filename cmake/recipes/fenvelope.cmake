@@ -75,9 +75,16 @@ CPMAddPackage(
     # FastEnvelope.h it turned on `#pragma STDC FENV_ACCESS ON` in every file here that includes
     # the envelope, which made the compiler use constrained floating-point operations there and
     # lose some vectorization. Every answer unchanged.
+    #
+    # And PR #15, which tests each point a query finds only against the boxes around it: a 2D
+    # segment query against the rectangles whose bounds meet the point's (found in the tree
+    # beyond 32 candidates), a 3D triangle query's TPI points against the cover prisms near
+    # them. Both tested every candidate, which made a query quadratic in the boxes it cuts --
+    # one segment along 4000 collinear input edges took 7 s, and triwild's input simplification
+    # ran for hours on a curve network drawn many times over. Every answer unchanged.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG e57463a033d282f98a9503105b66beb842d5d986
+    GIT_TAG f284fec92e687d19a60b36da1f7c5eb2204b1d06
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )
