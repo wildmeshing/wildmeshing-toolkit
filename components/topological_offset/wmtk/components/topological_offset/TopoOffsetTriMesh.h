@@ -3452,49 +3452,6 @@ public:
     /// rules on the engine's swap of t's edge, null elsewhere: asked first in swap_edge_before().
     /// False refuses; the loop counts its own refusals. As 3D's (there with the ring's tets).
     std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_SPACING (TOpsGrow2d.cpp; Uday 12-14, vertex_take/
-    /// TERMINATION_QUALITY_PROPOSAL_12-14.md): the separation test of the remesh insertions (R3a's
-    /// length splits, the quality step's splits). While `on`, a midpoint split whose new vertex
-    /// would lie closer than h to a point where such a split was ever made is refused
-    /// (marching_split_edge_before()); a split that commits records its new vertex's position
-    /// (pending from marching_split_edge_after(), recorded when invariants(), the operation's last
-    /// check, passes). The recorded positions stay, whatever later collapses or moves the vertex:
-    /// they lie pairwise >= h apart in the bounded domain, so the remesh insertions are finitely
-    /// many. Kept in a uniform grid of cell size h: a point closer than h lies in one of the 3 x 3
-    /// cells around p's.
-    struct GrowSpacing
-    {
-        bool on = false;
-        double h = 0.;
-        std::map<std::array<int64_t, 2>, std::vector<Vector2d>> grid;
-        bool pending = false;
-        Vector2d at = Vector2d::Zero();
-        size_t refused = 0, recorded = 0;
-        std::array<int64_t, 2> cell(const Vector2d& p) const
-        {
-            return {{int64_t(std::floor(p[0] / h)), int64_t(std::floor(p[1] / h))}};
-        }
-        bool far_enough(const Vector2d& p) const
-        {
-            const std::array<int64_t, 2> c = cell(p);
-            for (int64_t i = c[0] - 1; i <= c[0] + 1; ++i) {
-                for (int64_t j = c[1] - 1; j <= c[1] + 1; ++j) {
-                    const auto it = grid.find({{i, j}});
-                    if (it == grid.end()) continue;
-                    for (const Vector2d& q : it->second) {
-                        if ((q - p).squaredNorm() < h * h) return false;
-                    }
-                }
-            }
-            return true;
-        }
-        void record(const Vector2d& p)
-        {
-            grid[cell(p)].push_back(p);
-            ++recorded;
-        }
-    };
-    GrowSpacing m_grow_spacing;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow2d.cpp):
     /// set around the pass, null elsewhere. In place of the loop's face-label sides (t_ops_side()),
     /// which do not see O's one- and zero-dimensional parts: how vertex vid moves (0 frozen,
