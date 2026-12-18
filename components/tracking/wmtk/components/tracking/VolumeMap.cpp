@@ -4596,6 +4596,7 @@ namespace {
 /// A point exactly: its doubles and further terms summed.
 ExactPoint exact_of(const VolumePoint& p)
 {
+    if (p.exact) return *p.exact;
     ExactPoint q = to_q(p.position);
     for (const auto& t : p.tail) {
         for (int d = 0; d < 3; ++d) q[d] = q[d] + Rat(t[d]);
@@ -4638,6 +4639,9 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     }
     const auto with_lo = [](std::vector<VolumePoint>& v) {
         for (auto& p : v) {
+            // a point map writes its points as doubles (its start's exact point is not its
+            // image's)
+            p.exact.reset();
             if (p.tail.size() == 1) {
                 p.lo = p.tail[0];
                 continue;

@@ -6159,20 +6159,37 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                              std::abs(r[2].to_double()))
                           : 0.0;
     };
+    // A vertex whose next term would be below the doubles' range (what is left of it under
+    // 2^-1074, in every coordinate) is written exactly instead (VolumePoint::exact): no sum of
+    // doubles says it to the precision asked of it -- where it is closer to another vertex, or
+    // its triangles thinner, than 2^-1074, as cuts near cuts can leave them -- and the output
+    // stays the exact image, every vertex apart and every triangle the right way round. Whether
+    // the vertex changed: a term more, or written exactly.
+    std::vector<char> u_exact(out_pos.size(), 0);
     const auto extend_tail = [&](const size_t u, const int count) {
         VolumePoint& p = out.vertices[u];
         ExactPoint& r = rem[u];
+        bool changed = false;
         for (int t = 0; t < count && has_rem(r); ++t) {
             const Eigen::Vector3d term = to_d(r);
-            if ((term.array() == 0.0).all()) break;
+            if ((term.array() == 0.0).all()) {
+                p.exact = std::make_shared<const ExactPoint>(out_pos[u]);
+                emit_pos[u] = out_pos[u];
+                for (int d = 0; d < 3; ++d) r[d] = Rat(0.);
+                u_exact[u] = 1;
+                changed = true;
+                break;
+            }
             p.tail.push_back(term);
             for (int d = 0; d < 3; ++d) {
                 const Rat qterm(term[d]);
                 r[d] = r[d] - qterm;
                 emit_pos[u][d] = emit_pos[u][d] + qterm;
             }
+            changed = true;
         }
         refresh_rem_meta(u);
+        return changed;
     };
     for (size_t u = 0; u < out_pos.size(); ++u) {
         out.vertices[u].position = to_d(rem[u]);
@@ -6320,6 +6337,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 const size_t before_t = out.vertices[u].tail.size();
                 if (before_t < kMaxCertTerms && u_has_rem[u]) extend_tail(u, 1);
+                if (u_exact[u]) {
+                    // written exactly: its image is its source's
+                    checked_terms[u] = out.vertices[u].tail.size();
+                    continue;
+                }
                 if (out.vertices[u].tail.size() == before_t) {
                     ++st.stage0_unresolved;
                     checked_terms[u] = kUnresolved;
@@ -6942,11 +6964,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 if (need_more.empty()) return 0;
                 if (pass == kMaxEmitPasses) return need_more.size();
                 size_t extended = 0;
-                for (const size_t u : need_more) {
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    extended += (out.vertices[u].tail.size() > before_t);
-                }
+                for (const size_t u : need_more) extended += extend_tail(u, 1);
                 if (extended == 0) return need_more.size();
             }
             return 0;
@@ -7047,9 +7065,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     if (any_bad_corner && !bad_corner[ci]) continue;
                     const size_t u = tri_u[ci];
                     if (!u_has_rem[u]) continue;
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    extended += (out.vertices[u].tail.size() > before_t);
+                    extended += extend_tail(u, 1);
                 }
                 if (extended == 0) {
                     ++st.emission_stage1_unresolved;
@@ -7085,6 +7101,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     D2_em[u] = {{0.0, 0.0, 0.0}};
                     E2_em[u] = 0.0;
                     err_u[u] = 0.0;
+                }
+                // written exactly: past its doubles by less than 2^-1074
+                if (u_exact[u]) {
+                    err_u[u] = std::max(err_u[u], 0x1p-1060);
+                    E2_em[u] = std::max(E2_em[u], 0x1p-1060);
                 }
             };
             for (size_t u = 0; u < nv; ++u) sync_dd(u);
@@ -7227,9 +7248,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 size_t extended = 0;
                 for (const size_t u : need_more) {
-                    const size_t before_t = out.vertices[u].tail.size();
-                    extend_tail(u, 1);
-                    if (out.vertices[u].tail.size() > before_t) {
+                    if (extend_tail(u, 1)) {
                         ++extended;
                         sync_dd(u);
                         for (const uint32_t ti : v_tris[u]) {
@@ -7337,6 +7356,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         d_seen.reserve(out.vertices.size());
         for (const auto& p : out.vertices) {
             st.tailed += !p.tail.empty();
+            st.exact_vertices += p.exact != nullptr;
             std::array<uint64_t, 3> dk;
             for (int d = 0; d < 3; ++d) {
                 const double x = p.position[d] == 0.0 ? 0.0 : p.position[d];

@@ -13,6 +13,7 @@
 #include <wmtk/history/History.hpp>
 #include <wmtk/history/VolumeHistory.hpp>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/Rational.hpp>
 
 #include <array>
 #include <cmath>
@@ -622,10 +623,34 @@ py::tuple volume_positions(
     return py::make_tuple(moved, region);
 }
 
+/// A rational as Python's fractions.Fraction, and one from anything Fraction takes (a Fraction,
+/// an int, a float, a string "p/q"), exactly.
+py::object to_fraction(const wmtk::Rational& r)
+{
+    std::vector<char> buf(
+        mpz_sizeinbase(mpq_numref(r.value), 10) + mpz_sizeinbase(mpq_denref(r.value), 10) + 3);
+    mpq_get_str(buf.data(), 10, r.value);
+    return py::module_::import("fractions").attr("Fraction")(py::str(buf.data()));
+}
+
+wmtk::Rational from_fraction(py::handle x)
+{
+    const std::string s =
+        py::str(py::module_::import("fractions").attr("Fraction")(x)).cast<std::string>();
+    wmtk::Rational r;
+    if (mpq_set_str(r.value, s.c_str(), 10) != 0) {
+        throw py::value_error("V_exact: not a rational number: " + s);
+    }
+    mpq_canonicalize(r.value);
+    return r;
+}
+
 /// Surfaces through the volume, either way: V float64 (n, 3), F int64 (m, 3), optional sheets
 /// int64 (m,), optional regions int64 (m,) (-1 for any), optional V_tail float64 (n, 3) or
-/// (n, k, 3). Returns (V, F, sheets, regions), appending V_tail (n_out, max_terms, 3) when
-/// with_tail=True and a stats dict when stats=True.
+/// (n, k, 3), optional V_exact {vertex: (x, y, z)} of rationals (VolumePoint::exact). Returns
+/// (V, F, sheets, regions), appending V_tail (n_out, max_terms, 3) when with_tail=True, the
+/// vertices written exactly {vertex: (Fraction, Fraction, Fraction)} when with_exact=True, and
+/// a stats dict when stats=True.
 py::tuple volume_surfaces(
     const VolumeTracking& t,
     py::handle vertices,
@@ -637,7 +662,9 @@ py::tuple volume_surfaces(
     const bool with_tail,
     const bool with_stats,
     const bool strict,
-    const int num_threads)
+    const int num_threads,
+    py::handle v_exact,
+    const bool with_exact)
 {
     if (num_threads < 0) {
         throw py::value_error(
@@ -731,6 +758,27 @@ py::tuple volume_surfaces(
             throw py::value_error(
                 "V_tail must be of shape (n, 3) or (n, k, 3), one entry per vertex: here n = " +
                 std::to_string(nv));
+        }
+    }
+
+    if (!v_exact.is_none()) {
+        if (!py::isinstance<py::dict>(v_exact)) {
+            throw py::type_error("V_exact must be a dict {vertex index: (x, y, z)} of rationals");
+        }
+        for (const auto& [key, value] : py::reinterpret_borrow<py::dict>(v_exact)) {
+            const int64_t i = key.cast<int64_t>();
+            if (i < 0 || i >= nv) {
+                throw py::value_error(
+                    "V_exact holds vertex index " + std::to_string(i) + " out of range [0, " +
+                    std::to_string(nv) + ")");
+            }
+            const auto xyz = py::reinterpret_borrow<py::sequence>(value);
+            if (xyz.size() != 3) {
+                throw py::value_error("V_exact: a vertex's exact point is (x, y, z)");
+            }
+            in.vertices[size_t(i)].exact =
+                std::make_shared<const wmtk::history::ExactPoint>(wmtk::history::ExactPoint{
+                    {from_fraction(xyz[0]), from_fraction(xyz[1]), from_fraction(xyz[2])}});
         }
     }
 
@@ -837,6 +885,7 @@ py::tuple volume_surfaces(
             {"stage0_rechecked", st.stage0_rechecked},
             {"degenerate_in_doubles", st.degenerate_in_doubles},
             {"duplicate_vertices_in_doubles", st.duplicate_vertices_in_doubles},
+            {"exact_vertices", st.exact_vertices},
             {"stage0_unresolved", st.stage0_unresolved},
             {"emission_stage1_unresolved", st.emission_stage1_unresolved},
             {"emission_stage2_unresolved", st.emission_stage2_unresolved},
@@ -847,6 +896,11 @@ py::tuple volume_surfaces(
         return pyjson::from_json(report);
     };
 
+    py::list result;
+    result.append(V_out);
+    result.append(F_out);
+    result.append(sheets_out);
+    result.append(regions_out);
     if (with_tail) {
         py::array_t<double> tail_out(std::vector<py::ssize_t>{n_out, py::ssize_t(max_terms), 3});
         double* tp = tail_out.mutable_data();
@@ -859,15 +913,20 @@ py::tuple volume_surfaces(
                 }
             }
         }
-        if (with_stats) {
-            return py::make_tuple(V_out, F_out, sheets_out, regions_out, tail_out, make_stats());
+        result.append(tail_out);
+    }
+    if (with_exact) {
+        py::dict exact_out;
+        for (size_t i = 0; i < out.vertices.size(); ++i) {
+            const auto& x = out.vertices[i].exact;
+            if (!x) continue;
+            exact_out[py::int_(i)] =
+                py::make_tuple(to_fraction((*x)[0]), to_fraction((*x)[1]), to_fraction((*x)[2]));
         }
-        return py::make_tuple(V_out, F_out, sheets_out, regions_out, tail_out);
+        result.append(exact_out);
     }
-    if (with_stats) {
-        return py::make_tuple(V_out, F_out, sheets_out, regions_out, make_stats());
-    }
-    return py::make_tuple(V_out, F_out, sheets_out, regions_out);
+    if (with_stats) result.append(make_stats());
+    return py::tuple(result);
 }
 
 } // namespace
@@ -1252,7 +1311,9 @@ void bind_tracking(py::module_& module)
                const bool with_tail,
                const bool stats,
                const bool strict,
-               const int num_threads) {
+               const int num_threads,
+               py::handle V_exact,
+               const bool with_exact) {
                 return volume_surfaces(
                     t,
                     V,
@@ -1264,7 +1325,9 @@ void bind_tracking(py::module_& module)
                     with_tail,
                     stats,
                     strict,
-                    num_threads);
+                    num_threads,
+                    V_exact,
+                    with_exact);
             },
             "V"_a,
             "F"_a,
@@ -1275,9 +1338,12 @@ void bind_tracking(py::module_& module)
             "stats"_a = false,
             "strict"_a = false,
             "num_threads"_a = 0,
+            "V_exact"_a = py::none(),
+            "with_exact"_a = false,
             "Exact surface arrangement mapping from the input volume to the output volume. "
             "IMPORTANT: certified exact, intersection-free geometry is represented by the "
-            "floating-point expansion V + sum(V_tail) and requires with_tail=True (pass V_tail "
+            "floating-point expansion V + sum(V_tail), and exactly by V_exact where that has no "
+            "expansion; it requires with_tail=True and with_exact=True (pass V_tail and V_exact "
             "when mapping back). The rounded double coordinates V alone can have zero-area "
             "triangles and coincident vertices where slivers are thinner than 1 ULP "
             "(reported in stats['degenerate_in_doubles'] and "
@@ -1288,9 +1354,14 @@ void bind_tracking(py::module_& module)
             "float64 (n, 3) or (n, k, 3) finite expansion tail terms per vertex; strict: if True, "
             "raise RuntimeError when any warning counter in stats is nonzero; num_threads: the "
             "threads the checks of the output vertices' further terms run on (0, the default, or "
-            "1: the calling thread; the result is the same for any number). Returns "
+            "1: the calling thread; the result is the same for any number); V_exact: optional "
+            "dict {vertex index: (x, y, z)} of exact rational points (fractions.Fraction, int, "
+            "float or 'p/q' strings), each the vertex in place of V + sum(V_tail). Returns "
             "(V, F, sheets, regions) -- appending V_tail (n_out, max_terms, 3) when "
-            "with_tail=True, and a stats dict when stats=True. Releases the GIL while mapping.")
+            "with_tail=True, then the vertices written exactly {vertex index: (Fraction, "
+            "Fraction, Fraction)} when with_exact=True (those no sum of doubles keeps apart from "
+            "another vertex or the right way round: rare; pass them as V_exact when mapping "
+            "back), and a stats dict when stats=True. Releases the GIL while mapping.")
         .def(
             "surfaces_to_input",
             [](const VolumeTracking& t,
@@ -1302,7 +1373,9 @@ void bind_tracking(py::module_& module)
                const bool with_tail,
                const bool stats,
                const bool strict,
-               const int num_threads) {
+               const int num_threads,
+               py::handle V_exact,
+               const bool with_exact) {
                 return volume_surfaces(
                     t,
                     V,
@@ -1314,7 +1387,9 @@ void bind_tracking(py::module_& module)
                     with_tail,
                     stats,
                     strict,
-                    num_threads);
+                    num_threads,
+                    V_exact,
+                    with_exact);
             },
             "V"_a,
             "F"_a,
@@ -1325,9 +1400,11 @@ void bind_tracking(py::module_& module)
             "stats"_a = false,
             "strict"_a = false,
             "num_threads"_a = 0,
+            "V_exact"_a = py::none(),
+            "with_exact"_a = false,
             "Exact surface arrangement mapping from the output volume back to the input volume; "
-            "arguments, with_tail=True precision requirement, and return value as "
-            "surfaces_to_output.")
+            "arguments, with_tail=True and with_exact=True precision requirement, and return "
+            "value as surfaces_to_output.")
         .def_property_readonly(
             "has_meshes",
             &VolumeTracking::has_meshes,

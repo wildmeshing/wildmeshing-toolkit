@@ -385,7 +385,7 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     std::string per_tag_log;
     for (const auto& [tag, bucket] : buckets) {
         if (bucket.empty()) continue;
-        auto env = std::make_shared<Envelope>(/*exact=*/true);
+        auto env = make_input_envelope(/*exact=*/true);
         env->init(tempV, bucket, m_envelope_eps);
         m_tag_envelopes[tag] = env;
         members.push_back(env);
@@ -407,10 +407,11 @@ void TopoOffsetTriMesh::build_boundary_envelopes(const char* when)
     m_envelope = members.empty() ? nullptr : std::make_shared<UnionEnvelope>(std::move(members));
 
     logger().info(
-        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked, eps {:.6g}, EXACT |{}",
+        "\t[envelopes @ {}] per tag: {} region-boundary segments tracked, {}, EXACT |{}",
         when,
         n_tracked,
-        m_envelope_eps,
+        m_params.zero_width_envelope ? std::string("width zero")
+                                     : fmt::format("eps {:.6g}", m_envelope_eps),
         per_tag_log);
 }
 

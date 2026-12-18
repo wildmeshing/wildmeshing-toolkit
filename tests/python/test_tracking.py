@@ -5,6 +5,7 @@ of points.
 
 Also runnable with Python's standard-library unittest runner; NumPy only, synthetic meshes."""
 
+from fractions import Fraction
 import os
 from pathlib import Path
 import struct
@@ -1017,8 +1018,9 @@ class Volume(unittest.TestCase):
             [6, 1, 4], [6, 4, 7], [1, 8, 9], [1, 9, 4],  # sheet 1 (x = 0.1)
         ], dtype=np.int64)
         sheets_in = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
-        V_out, F_out, sheets_out, regions_out, tail_out, st = t.surfaces_to_output(
-            V_in, F_in, sheets=sheets_in, with_tail=True, stats=True, strict=True)
+        V_out, F_out, sheets_out, regions_out, tail_out, exact_out, st = t.surfaces_to_output(
+            V_in, F_in, sheets=sheets_in, with_tail=True, with_exact=True, stats=True,
+            strict=True)
         self.assertEqual(V_out.dtype, np.float64)
         self.assertEqual(F_out.dtype, np.int64)
         self.assertEqual(sheets_out.dtype, np.int64)
@@ -1026,6 +1028,8 @@ class Volume(unittest.TestCase):
         self.assertEqual(tail_out.ndim, 3)
         self.assertEqual(tail_out.shape[0], len(V_out))
         self.assertEqual(tail_out.shape[2], 3)
+        self.assertIsInstance(exact_out, dict)
+        self.assertEqual(len(exact_out), st["exact_vertices"])
         self.assertEqual(st["ops_failed"], 0)
         self.assertEqual(st["skipped_flat_ops"], 0)
         self.assertEqual(st["inconsistent_vertices"], 0)
@@ -1057,10 +1061,15 @@ class Volume(unittest.TestCase):
         np.testing.assert_array_equal(F_plain, F_out)
         np.testing.assert_array_equal(S_plain, sheets_out)
         np.testing.assert_array_equal(R_plain, regions_out)
-        # Round-trip back to input planes using exact expansion tails.
+        # Round-trip back to input planes using exact expansion tails and exact points. The
+        # tails are the exact output rounded, so the map back cuts the planes a hair off the
+        # pieces' faces they were cut on; on rare histories (tetwild on 4 threads gives a new
+        # one each run; about 1 in 150 on Linux) cuts near those cuts leave vertices closer
+        # together than any sum of doubles says (2^-1074), and those are written exactly
+        # (sb["exact_vertices"]): strict still holds.
         V_back, F_back, sheets_back, regions_back, sb = t.surfaces_to_input(
             V_out, F_out, sheets=sheets_out, regions=regions_out, V_tail=tail_out,
-            stats=True, strict=True)
+            V_exact=exact_out, stats=True, strict=True)
         self.assertEqual(sb["ops_failed"], 0)
         self.assertEqual(sb["inconsistent_vertices"], 0)
         self.assertEqual(set(sheets_back.tolist()), {0, 1})
@@ -1117,6 +1126,68 @@ class Volume(unittest.TestCase):
             t.surfaces_to_output(V_in, F_in, regions=np.full(len(F_in), 99, dtype=np.int64))
         with self.assertRaisesRegex(ValueError, "V_tail"):
             t.surfaces_to_output(V_in, F_in, V_tail=np.zeros((len(V_in), 2)))
+
+    def test_volume_surfaces_exact_points(self):
+        # A vertex no sum of doubles says goes in and comes out exactly (V_exact, with_exact):
+        # a small fan on z = 0.05 whose centre is two vertices 2**-1100 apart, the second given
+        # only by V_exact. There and back, strictly: they stay apart, no triangle flat or lost.
+        t = wm.VolumeTracking(self.surface, self.volume)
+        cx, cy, cz, h = 0.3, 0.2, 0.05, 2.0**-20
+        V_in = np.array([
+            [cx - h, cy - h, cz], [cx + h, cy - h, cz], [cx + h, cy + h, cz],
+            [cx - h, cy + h, cz], [cx, cy, cz], [cx, cy, cz],
+        ], dtype=np.float64)
+        F_in = np.array([
+            [0, 1, 4], [1, 2, 5], [2, 3, 5], [3, 0, 4], [1, 5, 4], [3, 4, 5],
+        ], dtype=np.int64)
+        c2 = (Fraction(cx) + Fraction(1, 2**1100), Fraction(cy), Fraction(cz))
+        V_ex = {5: c2}
+
+        def exact_points(V, tail, ex):
+            pts = []
+            for i in range(len(V)):
+                if i in ex:
+                    pts.append(tuple(ex[i]))
+                else:
+                    pts.append(tuple(Fraction(V[i, d]) + sum(Fraction(x) for x in tail[i, :, d])
+                                     for d in range(3)))
+            return pts
+
+        def check(V, F, tail, ex, n_tris):
+            self.assertIsInstance(ex, dict)
+            for xyz in ex.values():
+                self.assertEqual(len(xyz), 3)
+                self.assertTrue(all(isinstance(x, Fraction) for x in xyz))
+            pts = exact_points(V, tail, ex)
+            self.assertEqual(len(set(pts)), len(pts))  # no two vertices on one point
+            self.assertGreaterEqual(len(F), n_tris)  # no triangle lost
+            for a, b, c in F:  # none flat
+                u = [pts[b][d] - pts[a][d] for d in range(3)]
+                w = [pts[c][d] - pts[a][d] for d in range(3)]
+                n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                     u[0] * w[1] - u[1] * w[0])
+                self.assertNotEqual(n, (0, 0, 0))
+
+        V_out, F_out, s_out, r_out, tail_out, ex_out, st = t.surfaces_to_output(
+            V_in, F_in, V_exact=V_ex, with_tail=True, with_exact=True, stats=True, strict=True)
+        self.assertGreaterEqual(st["exact_vertices"], 1)
+        self.assertEqual(st["exact_vertices"], len(ex_out))
+        check(V_out, F_out, tail_out, ex_out, len(F_in))
+        V_b, F_b, s_b, r_b, tail_b, ex_b, sb = t.surfaces_to_input(
+            V_out, F_out, sheets=s_out, regions=r_out, V_tail=tail_out, V_exact=ex_out,
+            with_tail=True, with_exact=True, stats=True, strict=True)
+        check(V_b, F_b, tail_b, ex_b, len(F_in))
+        # the two centres back near where they were, apart
+        near = [i for i in range(len(V_b)) if np.abs(V_b[i] - [cx, cy, cz]).max() < 1e-12]
+        self.assertGreaterEqual(len(near), 2)
+        # without with_exact the tuple is as before; V_exact is checked
+        self.assertEqual(len(t.surfaces_to_output(V_in, F_in, V_exact=V_ex)), 4)
+        with self.assertRaisesRegex(TypeError, "V_exact"):
+            t.surfaces_to_output(V_in, F_in, V_exact=[c2])
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            t.surfaces_to_output(V_in, F_in, V_exact={6: c2})
+        with self.assertRaisesRegex(ValueError, "x, y, z"):
+            t.surfaces_to_output(V_in, F_in, V_exact={5: c2[:2]})
 
 
 if __name__ == "__main__":

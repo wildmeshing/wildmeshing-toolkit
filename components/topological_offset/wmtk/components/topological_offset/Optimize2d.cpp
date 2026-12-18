@@ -852,8 +852,9 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // ulp off the box: simwild, which takes a mesh that fills its box, then refused the output.
     // Wall edges still split (the base's split_edge_after() keeps the new vertex on the walls
     // both ends share).
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact, as the base's.
     const bool rounded_now = round(t);
-    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
+    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now && !vertex_kept_exact(vid)) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }

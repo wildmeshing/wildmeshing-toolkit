@@ -57,6 +57,12 @@ public:
     /// The live vertices whose exact position is not their double one: the rows of an output's
     /// V_rational (MeshData::V_exact).
     size_t count_unrounded() const;
+    /// Code outside the mesh's own operations that leaves a vertex un-rounded says so here, so
+    /// the next sweep does not skip it (m_all_rounded).
+    void note_unrounded() { m_all_rounded.store(false, std::memory_order_relaxed); }
+    /// Of those, the ones kept exact on purpose (vertex_kept_exact()): not a defect of the output,
+    /// which an application reports as count_unrounded() less these.
+    size_t count_kept_exact();
 
 protected:
     /// Every live vertex, in the mesh's own iteration order.
@@ -66,6 +72,14 @@ protected:
     /// Try to replace this vertex's exact position with its rounded one; false if that would
     /// invert an incident cell, in which case nothing is changed.
     virtual bool round_vertex(const size_t vid) = 0;
+    /// Whether a vertex round_vertex() refused is kept exact on purpose, and so holds up neither
+    /// the sweep's "all rounded" nor the loop's stop: with zero_width_envelope, one whose rounding
+    /// would take it off the input it is held to. False by default.
+    virtual bool vertex_kept_exact(const size_t vid)
+    {
+        (void)vid;
+        return false;
+    }
     /// The vertices round_all_vertices() rounded, outside any operation: a history being
     /// recorded takes their new positions (their low parts gone, history::VertexMove::lo) as a
     /// move. Nothing by default.

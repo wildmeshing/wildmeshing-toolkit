@@ -22,7 +22,10 @@ bool TriOptimizerMesh::smooth_before(const Tuple& t)
     if (!m_vertex_attribute[vid].on_bbox_faces.empty()) {
         return false;
     }
-    return m_vertex_attribute[vid].m_is_rounded || rounded;
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact: its candidate is
+    // projected exactly onto the input (smooth_vertex_2d()). rounded is true in a dry run, before
+    // this writes the vertex.
+    return m_vertex_attribute[vid].m_is_rounded || rounded || vertex_kept_exact(vid);
 }
 
 bool TriOptimizerMesh::smooth_after(const Tuple& t)

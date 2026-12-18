@@ -1,6 +1,8 @@
 #include <Eigen/Geometry>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <wmtk/components/prismatic_mesh/junction_protection.hpp>
+#include <wmtk/components/prismatic_mesh/quality_improvement.hpp>
 
 using namespace wmtk::components::prismatic_mesh;
 namespace {
@@ -68,7 +70,259 @@ std::vector<Tri> interior_disk()
 {
     return {{0, 1, 2}, {0, 2, 3}, {0, 3, 4}, {0, 4, 1}};
 }
+
+void reconstruction_tets(PrismaticMeshInput& input, std::vector<Tet> tets)
+{
+    input.tetrahedra.resize(tets.size(), 4);
+    for (size_t i = 0; i < tets.size(); ++i) {
+        if (!tet_volume_above_threshold(input.vertices, tets[i], 0))
+            std::swap(tets[i][0], tets[i][1]);
+        REQUIRE(tet_volume_above_threshold(input.vertices, tets[i], 0));
+        for (size_t j = 0; j < 4; ++j) input.tetrahedra(i, j) = tets[i][j];
+    }
+    input.input_cells.assign(tets.size(), 0);
+    input.offset_tet_tags.assign(tets.size(), 1);
+    input.mesh = std::make_unique<wmtk::TetMesh>();
+    input.mesh->init_with_isolated_vertices(input.vertices.rows(), tets);
+    REQUIRE(input.mesh->check_mesh_connectivity_validity());
+}
+
+PrismaticMeshInput reconstruction_fixture()
+{
+    PrismaticMeshInput input;
+    input.vertices.resize(5, 3);
+    input.vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, .2, .2, 1, .2, .2, -1;
+    input.source_vertex_ids = {100, 101, 102, 103, 104};
+    input.vertex_tags = {1, 2, 2, 2, 2};
+    input.input_vertices = {0};
+    input.offset_vertices = {1, 2, 3, 4};
+    input.corr_input_vertex = {-1, 0, 0, 0, 0};
+    input.corr_input_vid = {-1, 100, 100, 100, 100};
+    input.input_to_offset_vertices.resize(5);
+    input.input_to_offset_vertices[0] = input.offset_vertices;
+    reconstruction_tets(input, {{0, 1, 2, 3}, {0, 2, 1, 4}});
+    input.junction_protection = std::make_shared<JunctionProtection>();
+    auto& protection = *input.junction_protection;
+    protection.centers.insert(0);
+    for (size_t i = 0; i < 2; ++i) {
+        Tet tet;
+        for (size_t j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
+        std::sort(tet.begin(), tet.end());
+        protection.original_band_cells.push_back(tet);
+    }
+    for (size_t v : input.offset_vertices) {
+        protection.offset_vertices.insert(v);
+        protection.offset_positions.emplace(v, input.vertices.row(v));
+    }
+    return input;
+}
 } // namespace
+
+TEST_CASE(
+    "validated joint retriangulation updates the frozen reference without relaxing collapse checks",
+    "[junction][reconstruction]")
+{
+    auto before = reconstruction_fixture();
+    auto after = reconstruction_fixture();
+    after.junction_protection = before.junction_protection;
+    reconstruction_tets(after, {{3, 4, 0, 1}, {3, 4, 1, 2}, {3, 4, 2, 0}});
+    REQUIRE_THROWS(verify_junction_one_rings(after));
+    REQUIRE_NOTHROW(update_junction_protection_after_reconstruction(before, after));
+    REQUIRE_NOTHROW(verify_junction_one_rings(after));
+    REQUIRE_NOTHROW(verify_junction_one_rings(before));
+    CHECK(after.junction_protection != before.junction_protection);
+    CHECK(before.junction_protection->reconstruction_updates == 0);
+    CHECK(after.junction_protection->reconstruction_updates == 1);
+    CHECK(junction_protection_report(after)["validated_reconstruction_updates"] == 1);
+    reconstruction_tets(after, {{0, 1, 2, 3}, {0, 2, 1, 4}});
+    CHECK_THROWS(verify_junction_one_rings(after));
+}
+
+TEST_CASE(
+    "validated joint subdivision protects the inserted offset vertex",
+    "[junction][reconstruction]")
+{
+    auto before = reconstruction_fixture();
+    auto after = reconstruction_fixture();
+    after.junction_protection = before.junction_protection;
+    const wmtk::Vector3d midpoint = after.vertices.topRows(4).colwise().mean();
+    after.vertices.conservativeResize(6, 3);
+    after.vertices.row(5) = midpoint;
+    after.source_vertex_ids.push_back(105);
+    after.vertex_tags.push_back(2);
+    after.corr_input_vertex.push_back(0);
+    after.corr_input_vid.push_back(100);
+    after.offset_vertices.push_back(5);
+    after.input_to_offset_vertices.resize(6);
+    after.input_to_offset_vertices[0].push_back(5);
+    reconstruction_tets(
+        after,
+        {{5, 1, 2, 3}, {0, 5, 2, 3}, {0, 1, 5, 3}, {0, 1, 2, 5}, {0, 2, 1, 4}});
+    REQUIRE_NOTHROW(update_junction_protection_after_reconstruction(before, after));
+    CHECK_NOTHROW(verify_junction_one_rings(after));
+    CHECK_FALSE(junction_collapse_allowed(after, 5));
+    CHECK(after.junction_protection->offset_positions.count(5) == 1);
+    CHECK(before.junction_protection->offset_positions.count(5) == 0);
+    // A later validated reference may retire the inserted vertex from this star.
+    auto coarsened = reconstruction_fixture();
+    coarsened.vertices = after.vertices;
+    coarsened.source_vertex_ids = after.source_vertex_ids;
+    coarsened.vertex_tags = after.vertex_tags;
+    coarsened.corr_input_vertex = after.corr_input_vertex;
+    coarsened.corr_input_vid = after.corr_input_vid;
+    coarsened.offset_vertices = after.offset_vertices;
+    coarsened.input_to_offset_vertices = after.input_to_offset_vertices;
+    reconstruction_tets(coarsened, {{0, 1, 2, 3}, {0, 2, 1, 4}});
+    REQUIRE_NOTHROW(update_junction_protection_after_reconstruction(after, coarsened));
+    CHECK_NOTHROW(verify_junction_one_rings(coarsened));
+    CHECK(junction_collapse_allowed(coarsened, 5));
+}
+
+TEST_CASE(
+    "joint reference refresh rejects lost volume, material changes and protected geometry changes",
+    "[junction][reconstruction]")
+{
+    auto before = reconstruction_fixture();
+    auto after = reconstruction_fixture();
+    after.junction_protection = before.junction_protection;
+    SECTION("lost volume")
+    {
+        reconstruction_tets(after, {{0, 1, 2, 3}});
+        CHECK_THROWS_WITH(
+            update_junction_protection_after_reconstruction(before, after),
+            "Domain volume changed during junction reconstruction");
+    }
+    SECTION("changed material incidence")
+    {
+        after.offset_tet_tags[0] = -1;
+        CHECK_THROWS_WITH(
+            update_junction_protection_after_reconstruction(before, after),
+            "Connection-point material incidence changed during reconstruction");
+    }
+    SECTION("moved protected offset")
+    {
+        after.vertices(1, 0) += .01;
+        CHECK_THROWS_WITH(
+            update_junction_protection_after_reconstruction(before, after),
+            "Protected connection offset changed during reconstruction");
+    }
+    SECTION("changed source connections")
+    {
+        after.source_edges.push_back({0, 1});
+        CHECK_THROWS_WITH(
+            update_junction_protection_after_reconstruction(before, after),
+            "Source connections changed during junction reconstruction");
+    }
+    SECTION("an earlier illegal operation cannot be accepted retroactively")
+    {
+        reconstruction_tets(before, {{3, 4, 0, 1}, {3, 4, 1, 2}, {3, 4, 2, 0}});
+        CHECK_THROWS_WITH(
+            update_junction_protection_after_reconstruction(before, after),
+            "Connection-point one-ring changed during collapse/unlock");
+    }
+    CHECK(after.junction_protection == before.junction_protection);
+    CHECK(before.junction_protection->reconstruction_updates == 0);
+}
+
+TEST_CASE(
+    "joint reference refresh rejects a disconnected star even with unchanged total volume",
+    "[junction][reconstruction]")
+{
+    auto before = reconstruction_fixture();
+    auto after = reconstruction_fixture();
+    after.junction_protection = before.junction_protection;
+    after.vertices.conservativeResize(8, 3);
+    after.vertices.bottomRows(3) << -1, 0, 0, 0, -1, 0, -.2, -.2, 1;
+    for (size_t v = 5; v < 8; ++v) {
+        after.source_vertex_ids.push_back(100 + v);
+        after.vertex_tags.push_back(2);
+        after.corr_input_vertex.push_back(0);
+        after.corr_input_vid.push_back(100);
+        after.offset_vertices.push_back(v);
+    }
+    reconstruction_tets(after, {{0, 5, 6, 7}, {0, 2, 1, 4}});
+    CHECK_THROWS_WITH(
+        update_junction_protection_after_reconstruction(before, after),
+        "Connection-point material-link topology changed during reconstruction");
+    CHECK(after.junction_protection == before.junction_protection);
+}
+
+TEST_CASE(
+    "shell handoff accepts a new joint tet partition before rod geometry verification",
+    "[junction][reconstruction][handoff]")
+{
+    auto input = reconstruction_fixture();
+    auto partition = reconstruction_fixture();
+    reconstruction_tets(partition, {{3, 4, 0, 1}, {3, 4, 1, 2}, {3, 4, 2, 0}});
+    ImprovedHybridMesh handoff;
+    handoff.vertices = input.vertices;
+    handoff.source_vertex_ids = input.source_vertex_ids;
+    handoff.vertex_tags = input.vertex_tags;
+    handoff.correspondence = input.corr_input_vertex;
+    handoff.reference_normals = wmtk::MatrixXd::Zero(input.vertices.rows(), 3);
+    for (Eigen::Index i = 0; i < partition.tetrahedra.rows(); ++i) {
+        std::vector<size_t> vertices;
+        for (int j = 0; j < 4; ++j) vertices.push_back(partition.tetrahedra(i, j));
+        handoff.cells.push_back({HybridCellType::Tetrahedron, vertices, 2, 3});
+    }
+    const auto hybrid = adopt_improved_shell_mesh(input, handoff);
+    CHECK(hybrid.cells.size() == 3);
+    CHECK_NOTHROW(verify_junction_one_rings(input));
+    CHECK(input.junction_protection->reconstruction_updates == 1);
+}
+
+TEST_CASE(
+    "shell handoff preserves nonplanar exterior diagonals when selecting joint reference tets",
+    "[junction][reconstruction][handoff]")
+{
+    PrismaticMeshInput input;
+    input.vertices.resize(6, 3);
+    input.vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0, .1, .05, 1, 1, .1, 1, 0, 1, 1.2;
+    input.source_vertex_ids = {100, 101, 102, 103, 104, 105};
+    input.vertex_tags = {1, 1, 1, 2, 2, 2};
+    input.input_vertices = {0, 1, 2};
+    input.offset_vertices = {3, 4, 5};
+    input.corr_input_vertex = {-1, -1, -1, 0, 1, 2};
+    input.corr_input_vid = {-1, -1, -1, 100, 101, 102};
+    input.input_to_offset_vertices = {{3}, {4}, {5}, {}, {}, {}};
+    input.source_faces = {{0, 1, 2}};
+    reconstruction_tets(input, {{0, 1, 2, 5}, {0, 1, 5, 4}, {0, 3, 4, 5}});
+    input.junction_protection = std::make_shared<JunctionProtection>();
+    auto& protection = *input.junction_protection;
+    protection.centers.insert(0);
+    std::set<Tet> original;
+    for (Eigen::Index i = 0; i < input.tetrahedra.rows(); ++i) {
+        Tet tet;
+        for (int j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
+        std::sort(tet.begin(), tet.end());
+        protection.original_band_cells.push_back(tet);
+        original.insert(tet);
+    }
+    for (size_t v : input.offset_vertices) {
+        protection.offset_vertices.insert(v);
+        protection.offset_positions.emplace(v, input.vertices.row(v));
+    }
+    ImprovedHybridMesh handoff;
+    handoff.vertices = input.vertices;
+    handoff.source_vertex_ids = input.source_vertex_ids;
+    handoff.vertex_tags = input.vertex_tags;
+    handoff.correspondence = input.corr_input_vertex;
+    handoff.reference_normals = wmtk::MatrixXd::Zero(input.vertices.rows(), 3);
+    // Cyclically rotate both caps, then convert to the improved mesh's VTK order.
+    // Its default reference split differs from the source exterior diagonals.
+    handoff.cells.push_back({HybridCellType::Prism, {1, 0, 2, 4, 3, 5}, 2, 3});
+    const auto hybrid = adopt_improved_shell_mesh(input, handoff);
+    CHECK(hybrid.cells.size() == 1);
+    CHECK_NOTHROW(verify_junction_one_rings(input));
+    std::set<Tet> retained;
+    for (Eigen::Index i = 0; i < input.tetrahedra.rows(); ++i) {
+        Tet tet;
+        for (int j = 0; j < 4; ++j) tet[j] = input.tetrahedra(i, j);
+        std::sort(tet.begin(), tet.end());
+        retained.insert(tet);
+    }
+    CHECK(retained == original);
+}
 
 TEST_CASE("an ordinary X intersection is not a protected terminal connection")
 {

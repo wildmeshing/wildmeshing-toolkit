@@ -559,6 +559,13 @@ bool TriOptimizerMesh::round(const Tuple& v)
             return false;
         }
     }
+    // Width zero: rounding moves the vertex, and its double may be off the input it is held to
+    // (vertex_kept_exact()). An eps envelope absorbs the rounding step.
+    if (m_params.zero_width_envelope && !held_at_vertex(i)) {
+        m_vertex_attribute[i].m_is_rounded = false;
+        m_vertex_attribute[i].m_exact = old_exact;
+        return false;
+    }
 
     return true;
 }
@@ -857,10 +864,12 @@ bool TriOptimizerMesh::anchor_feature_point(const size_t vid, const double radiu
 
 bool TriOptimizerMesh::anchor_feature_point(
     const size_t vid,
-    const double radius,
+    const double radius_given,
     const Vector2d& centre)
 {
     assert(m_track_feature_points);
+    // Width zero holds a point exactly: the ball is its centre (feature_point_ball_contains()).
+    const double radius = m_params.zero_width_envelope ? 0. : radius_given;
     size_t& f = m_feature_point_attribute[vid].m_feature_point_id;
     if (f != NO_FEATURE_POINT) {
         m_feature_point_radius[f] = std::min(m_feature_point_radius[f], radius);
@@ -1053,6 +1062,11 @@ bool TriOptimizerMesh::collapse_breaks_feature_point(const size_t v1_id, const s
     //
     // Two anchors further apart than the radius are still protected, because then v2 --
     // sitting on one of them -- is more than the radius from the other and fails this test.
+    // Radius zero holds the centre alone, compared exactly, which a vertex off the doubles is not.
+    if (m_params.zero_width_envelope) {
+        return !m_vertex_attribute[v2_id].m_is_rounded ||
+               m_vertex_attribute[v2_id].m_posf != m_feature_points[f1];
+    }
     const double r = m_feature_point_radius[f1];
     return (m_vertex_attribute[v2_id].m_posf - m_feature_points[f1]).squaredNorm() > r * r;
 }
@@ -1065,6 +1079,12 @@ bool TriOptimizerMesh::feature_point_ball_contains(const size_t vid, const Vecto
     const size_t f = m_feature_point_attribute[vid].m_feature_point_id;
     if (f == NO_FEATURE_POINT) {
         return true;
+    }
+    // Radius zero (zero_width_envelope, anchor_feature_point()) holds the centre alone, compared
+    // exactly: a squared distance underflows to zero short of it. Every caller asks about the
+    // vertex where it now is, and one off the doubles is not at a double centre.
+    if (m_params.zero_width_envelope) {
+        return m_vertex_attribute[vid].m_is_rounded && p == m_feature_points[f];
     }
     // A ball, not a pin. The vertex may move anywhere within the radius of the feature it
     // stands for, which is exactly the guarantee the envelope gives everywhere else.
@@ -1205,7 +1225,7 @@ void TriOptimizerMesh::init_input_envelopes(
             }
             E_b.push_back(e);
         }
-        auto env = std::make_shared<Envelope>(exact);
+        auto env = make_input_envelope(exact);
         env->init(V_b, E_b, eps);
         return env;
     };
@@ -1227,6 +1247,65 @@ void TriOptimizerMesh::init_input_envelopes(
         }
     }
     m_input_envelopes.set(std::move(members));
+}
+
+std::shared_ptr<Envelope> TriOptimizerMesh::make_input_envelope(const bool exact) const
+{
+    if (m_params.zero_width_envelope && m_params.smoothing_mode == "penalty") {
+        log_and_throw_error(
+            "zero_width_envelope needs smoothing_mode \"projected\": the "
+            "penalty is in units of eps, which is 0");
+    }
+    auto env = std::make_shared<Envelope>(exact || m_params.zero_width_envelope);
+    env->zero_width = m_params.zero_width_envelope;
+    return env;
+}
+
+bool TriOptimizerMesh::vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids)
+    const
+{
+    const auto& VA = m_vertex_attribute;
+    if (env.zero_width && !(VA[vids[0]].m_is_rounded && VA[vids[1]].m_is_rounded)) {
+        return env.is_outside_exact(
+            std::array<Vector2r, 2>{{VA[vids[0]].pos(), VA[vids[1]].pos()}});
+    }
+    return env.is_outside(std::array<Vector2d, 2>{{VA[vids[0]].m_posf, VA[vids[1]].m_posf}});
+}
+
+bool TriOptimizerMesh::vertices_outside(const Envelope& env, const size_t vid) const
+{
+    const auto& v = m_vertex_attribute[vid];
+    if (env.zero_width && !v.m_is_rounded) return env.is_outside_exact(v.pos());
+    return env.is_outside(v.m_posf);
+}
+
+bool TriOptimizerMesh::held_at_vertex(const size_t vid) const
+{
+    // The tracked segments themselves, not m_is_on_surface first as 3D does: topological_offset's
+    // march split leaves the flag unset on a vertex of a tracked segment, and the rounding sweep
+    // then rounded it off the segment (zero-width-split-keeps-the-exact-midpoint-on-a-slanted-
+    // segment-2d).
+    const simplex::SimplexCollection surf = get_surface_edges_for_vertex(vid);
+    for (const simplex::Edge& e : surf.edges()) {
+        const auto& ev = e.vertices();
+        const size_t eid = std::get<1>(tuple_from_edge(ev));
+        if (surface_segment_is_outside(ev[0], ev[1], m_edge_attribute[eid])) return false;
+    }
+    return feature_point_ball_contains(vid, m_vertex_attribute[vid].m_posf);
+}
+
+bool TriOptimizerMesh::vertex_kept_exact(const size_t vid)
+{
+    auto& v = m_vertex_attribute[vid];
+    if (!m_params.zero_width_envelope || v.m_is_rounded) return false;
+    // Ask held_at_vertex() with the vertex at its double position, as round() would leave it.
+    const auto exact = v.m_exact;
+    v.set_pos_to_posf();
+    v.m_is_rounded = true;
+    const bool held = held_at_vertex(vid);
+    v.m_is_rounded = false;
+    v.m_exact = exact;
+    return !held;
 }
 
 void TriOptimizerMesh::require_box_boundary(const std::string& who) const
