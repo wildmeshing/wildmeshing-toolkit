@@ -2501,8 +2501,13 @@ void TopoOffsetTetMesh::init_band_exact()
             m_input_complex_envelope);
         // "front_flux" and "exact": where bisectors within reach of the input can be, from
         // the input alone (ExactBandIntegral::prepare_front_flux()). The front form reads
-        // it, and both rules' band term that cancels (tet_energy()).
-        if (exact_rule) {
+        // it, and both rules' band term that cancels (tet_energy()). Nothing reads it under
+        // "exact_swept": band_term_cancels() returns before front_flux_flag(), and the front
+        // form is "front_flux"'s alone. MEASURED (p70565 piece04 at r10, the growth loop,
+        // serial): 186 s of a 322 s run; out.msh identical there and on the 9-case 3D subset.
+        const bool ff_rule = m_offset_params.band_volume_rule == "exact" ||
+                             m_offset_params.band_volume_rule == "front_flux";
+        if (ff_rule) {
             const auto t0 = std::chrono::steady_clock::now();
             eb->prepare_front_flux(m_offset_params.target_distance);
             logger().info(
@@ -2561,7 +2566,7 @@ void TopoOffsetTetMesh::init_band_exact()
                     sigma_r,
                     value_slots,
                     m_region_envelopes[r]);
-                if (exact_rule) er->prepare_front_flux(region_delta(int(r)));
+                if (ff_rule) er->prepare_front_flux(region_delta(int(r)));
                 m_region_band_exact.push_back(std::move(er));
             }
         }
