@@ -95,3 +95,52 @@ def test_a_body_alone_holds_on_its_whole_boundary(boxes3d):
 def test_underscore_rejected(boxes3d):
     with pytest.raises(ValueError, match="ambient"):
         mic.load_mesh(boxes3d, sides=["tag_0 & _"])
+
+
+def _circle(n, r):
+    """A closed polygon of n vertices on the circle of radius r, as interface edges."""
+    t = 2 * np.pi * np.arange(n) / n
+    coords = r * np.stack([np.cos(t), np.sin(t)], axis=1)
+    return np.arange(n, dtype=np.int32), coords, [(i, (i + 1) % n) for i in range(n)]
+
+
+def _rest_energy(**kwargs):
+    """(1/2) ||A u - b||^2 at rest (u = 0): (1/2) ||b||^2, the positions' penalty."""
+    data = mic.laplacian_constraint(normalize=True, smooth_positions=True, **kwargs)
+    return 0.5 * float((data["b"] ** 2).sum())
+
+
+@pytest.mark.parametrize("n", [16, 64])
+@pytest.mark.parametrize("r", [1.0, 10.0])
+@pytest.mark.parametrize("scale", [1e-3, 1.0])
+def test_the_laplacian_penalty_is_dimensionless_and_resolution_free(n, r, scale):
+    # On a regular n-gon on a circle of radius r the discrete Laplacian is exactly 1/r at every
+    # vertex, so (1/2) R^2 / |Gamma| * sum m_i |Lx_i|^2 = (1/2) (R / r)^2, R = the bounding box's
+    # diagonal, 2 sqrt(2) r: 4, whatever the resolution, the size and the scale.
+    ids, coords, edges = _circle(n, r)
+    assert _rest_energy(node_ids=ids, coords=coords, interface_edges=edges,
+                        scale=scale) == pytest.approx(4.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("r", [1.0, 10.0])
+def test_the_graph_laplacian_penalty_is_dimensionless(r):
+    # Graph mode (unit weights, mass 1): (1/2) ||S x||^2 / (N R^2); on the n-gon
+    # |(S x)_i| = 4 r sin^2(pi / n), so it is sin^4(pi / n), whatever the size.
+    n = 16
+    ids, coords, edges = _circle(n, r)
+    assert _rest_energy(node_ids=ids, coords=coords, interface_edges=edges, graph=True,
+                        scale=1e-3) == pytest.approx(np.sin(np.pi / n) ** 4, rel=1e-12)
+
+
+def test_the_displacement_penalty_acts_in_solver_units():
+    # b = 0 for the displacements; A divides by the scale, so a displacement of the positions
+    # by s * x (solver units) costs what the positions x cost.
+    ids, coords, edges = _circle(16, 1.0)
+    data = mic.laplacian_constraint(ids, coords, edges, scale=1e-3, normalize=True)
+    assert not data["b"].any()
+    import scipy.sparse as sp
+    A = sp.coo_matrix((data["A_triplets/values"], (data["A_triplets/rows"],
+                                                   data["A_triplets/cols"])),
+                      shape=tuple(data["A_triplets/shape"])).tocsr()
+    u = 1e-3 * coords
+    assert 0.5 * float(((A @ u) ** 2).sum()) == pytest.approx(4.0, rel=1e-12)

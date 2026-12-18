@@ -508,20 +508,6 @@ def get_stiffness_matrix(coords: np.ndarray, interface_edges: list, node_ids: np
     values = np.array(list(stiffness.values()), dtype=np.float64)
     return rows, cols, values
 
-def get_laplacian_matrix(coords: np.ndarray, interface_edges: list, node_ids: np.ndarray, graph: bool,
-                          interface_faces: list = None) -> np.ndarray:
-    """Laplacian L = M^{-1} S over the interface as COO triplets: the
-    get_stiffness_matrix triplets scaled by the inverse lumped mass diagonal,
-    indexed locally like get_mass_matrix."""
-    S_rows, S_cols, S_values = get_stiffness_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    _, _, M_values = get_mass_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-
-    # M is diagonal; M_values[i] is the i-th local diagonal entry
-    M_inv = 1.0 / M_values  # shape (n,)
-
-    L_values = M_inv[S_rows] * S_values
-    return S_rows.copy(), S_cols.copy(), L_values
-
 def write_laplacian_constraint_hdf5(path: str, node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False) -> None:
     """Write laplacian_constraint(...) to an HDF5 file."""
     write_hdf5(path, laplacian_constraint(node_ids, coords, interface_edges, graph, scale,
@@ -529,58 +515,63 @@ def write_laplacian_constraint_hdf5(path: str, node_ids: np.ndarray, coords: np.
 
 
 def laplacian_constraint(node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False, rows=None) -> dict:
-    """The Laplacian smoothness constraint with A = L, as {dataset path:
-    array}, the way an HDF5 file holds it. Default
-    b = 0 enforces harmonic displacements (L·u = 0; zero energy and gradient
-    at rest, preserving equilibrium); smooth_positions instead sets
-    b = -L·(scale * rest_coords) so absolute positions are harmonic (scale =
-    solver units per mesh unit). `normalize` divides A by ||L||_F for a
-    mesh-independent, O(1) energy on smooth u. `rows`, if given: the local
-    indices (positions in node_ids) of the nodes whose rows of L are kept,
-    renumbered 0.. in that order; the other nodes enter only through the kept
-    rows' columns (laplacian_smoothing: the free nodes' rows, the fixed ones as
-    fixed values). The normalization is over the kept rows."""
+    """The Laplacian penalty as a soft constraint (1/2)||A u - b||^2 on PolyFEM's displacements
+    u (solver units), as {dataset path: array}, the way an HDF5 file holds it.
+
+    With S the interface's stiffness and m_i its lumped mass (get_stiffness_matrix,
+    get_mass_matrix: cotangent weights and barycentric areas on a surface, 1/length weights and
+    half the incident edges' lengths on a curve), the penalty on positions x in mesh units is the
+    integrated squared Laplacian, over the kept rows:
+
+        (1/2) sum_i m_i |(M^-1 S x)_i|^2 = (1/2) ||M^-1/2 S x||^2  ~  (1/2) int |Delta x|^2 dA.
+
+    `normalize` multiplies it by R^2 / |Gamma|, R the diagonal of the bounding box of `coords`
+    (the whole mesh) and |Gamma| the kept rows' total mass (area, or length on a curve): R^2 times
+    the area-weighted mean of |Delta x|^2, which is dimensionless, independent of `scale` and of
+    the model's size, and, for a smooth surface, the same at any resolution. With `graph` (unit
+    weights, mass 1: no metric) the normalized penalty is (1/2) ||S x||^2 / (N R^2), N the kept
+    rows, also dimensionless.
+
+    A acts on solver units: A = A_mesh / scale (scale: solver units per mesh unit). b = 0
+    penalizes the displacement (zero energy and gradient at rest); smooth_positions sets
+    b = -A_mesh X, X the rest positions in mesh units, so the penalty is on X + u / scale. `rows`,
+    if given: the local indices (positions in node_ids) of the nodes whose rows are kept,
+    renumbered 0.. in that order; the other nodes enter only through the kept rows' columns."""
     n = len(node_ids)
     dim = coords.shape[1]
     # Check zero-row-sum on the stiffness matrix S, where the property is
-    # constructed exactly. L = M^{-1} S also has zero row sums in exact
-    # arithmetic, but if M has wide dynamic range (small triangles → big
-    # M_inv), float noise in S's row sums gets amplified past any fixed
-    # absolute threshold on L. Asserting on S is the honest check.
+    # constructed exactly (scaling its rows keeps it).
     S_rows, S_cols, S_values = get_stiffness_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
     S = scipy.sparse.coo_matrix((S_values, (S_rows, S_cols)), shape=(n, n)).tocsr()
     S_row_sums = np.array(S.sum(axis=1)).flatten()
     S_scale = max(np.abs(S_values).max() if len(S_values) else 1.0, 1.0)
     assert np.all(np.abs(S_row_sums) < 1e-10 * S_scale), \
         f"S should have zero row sums (max |row_sum| = {np.abs(S_row_sums).max():.3e}, scale = {S_scale:.3e})"
+    _, _, mass = get_mass_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
 
-    L_rows, L_cols, L_values = get_laplacian_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    n_rows = n
-    if rows is not None:
-        rows = np.asarray(rows, dtype=np.int64)
-        new_row = np.full(n, -1, dtype=np.int64)
-        new_row[rows] = np.arange(len(rows))
-        keep = new_row[L_rows] >= 0
-        L_rows, L_cols, L_values = new_row[L_rows[keep]].astype(np.int32), L_cols[keep], L_values[keep]
-        n_rows = len(rows)
-    if normalize:
-        L_frob = np.sqrt(np.sum(L_values ** 2))
-        L_values = L_values / L_frob
-        print(f"  lap norm   : ||L||_F = {L_frob:.6g} (mesh units)")
-    L = scipy.sparse.coo_matrix((L_values, (L_rows, L_cols)), shape=(n_rows, n)).tocsr()
+    keep = np.arange(n) if rows is None else np.asarray(rows, dtype=np.int64)
+    n_rows = len(keep)
+    row_weight = np.ones(n_rows) if graph else 1.0 / np.sqrt(mass[keep])   # M^-1/2
+    if normalize and n_rows:
+        R = float(np.linalg.norm(coords.max(axis=0) - coords.min(axis=0)))
+        measure = float(mass[keep].sum())
+        row_weight = row_weight * (1.0 / (R * np.sqrt(n_rows)) if graph else R / np.sqrt(measure))
+        print(f"  Laplacian  : R {R:.6g}, kept rows {n_rows}, their "
+              f"{'count' if graph else 'measure'} {measure:.6g} (mesh units)")
+    A_mesh = (scipy.sparse.diags(row_weight) @ S[keep]).tocsr()
+    A = (A_mesh / scale).tocoo()
 
     if smooth_positions:
-        X = scale * coords[node_ids]
-        b = -L @ X  # (n_rows, dim)
+        b = -(A_mesh @ coords[node_ids])  # (n_rows, dim)
     else:
         b = np.zeros((n_rows, dim), dtype=np.float64)
 
     return {"local2global": node_ids,
-            "A_triplets/rows": L_rows,
-            "A_triplets/cols": L_cols,
-            "A_triplets/values": L_values,
+            "A_triplets/rows": A.row.astype(np.int32),
+            "A_triplets/cols": A.col.astype(np.int32),
+            "A_triplets/values": A.data.astype(np.float64),
             "A_triplets/shape": np.array([n_rows, n], dtype=np.int64),
-            "b": b}
+            "b": np.asarray(b, dtype=np.float64)}
 
 def write_collision_mesh_obj(path: str, coords: np.ndarray,
                              node_ids: np.ndarray,
@@ -813,7 +804,7 @@ def main():
                     help="Output linear-map HDF5 path (default: input mesh folder/interface_linear_map.hdf5)")
     ap.add_argument("--graph", action="store_true", help="Use unweighted graph Laplacian instead of FEM Laplacian for constraints")
     ap.add_argument("--normalize", action="store_true",
-                    help="Normalize the Laplacian constraint matrix by 1/||L||_F")
+                    help="Normalize the Laplacian penalty: R^2 / |Gamma| times the integrated squared Laplacian (dimensionless)")
     ap.add_argument("--scale", type=float, default=0.001,
                     help="Scale factor applied to mesh coordinates when computing Laplacian RHS (e.g. 0.001 to convert mm to m)")
     ap.add_argument("--body-ids", default=None,

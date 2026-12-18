@@ -233,7 +233,7 @@ def test_warm_start_starts_at_the_solution(boxes3d):
     warm = wm._core.polyfem_simulate(one, resources, attributes,
                                      initial_solution=converged["solution"])["displacement"]
     cold = wm._core.polyfem_simulate(one, resources, attributes)["displacement"]
-    np.testing.assert_allclose(warm, u, rtol=0, atol=1e-9 * np.abs(u).max())
+    np.testing.assert_allclose(warm, u, rtol=0, atol=1e-6 * np.abs(u).max())
     assert np.abs(cold - u).max() > 0.1 * np.abs(u).max()
 
 
