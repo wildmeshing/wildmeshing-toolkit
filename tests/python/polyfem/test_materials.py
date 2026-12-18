@@ -1,19 +1,16 @@
-"""The NeoHookean materials of minimum separation and laplacian smoothing:
-polyfem_utils.reduced_mesh's classes, defaults and `materials` entries, build_polyfem_json's
-normalization, and each component's defaults. The tests of problem() and _inputs() need a wildmeshing built with
+"""The NeoHookean materials of minimum separation: polyfem_utils.reduced_mesh's classes, defaults
+and `materials` entries, build_polyfem_json's normalization, and the component's defaults.
+(laplacian_smoothing has no NeoHookean materials, only AMIPS: test_smoothing.py.) The tests of problem() and _inputs() need a wildmeshing built with
 WMTK_WITH_POLYFEM (the mesh group's schema version comes from it)."""
 import warnings
 
 import numpy as np
 import pytest
 
-from wildmeshing.polyfem_ops import laplacian_smoothing as ls
 from wildmeshing.polyfem_ops import minimum_separation as ms
 from wildmeshing.polyfem_ops import spec
-from wildmeshing.polyfem_ops.laplacian_smoothing import _write_reduced_msh
 from wildmeshing.polyfem_ops.mesh_core import TaggedMesh
-from wildmeshing.polyfem_ops.polyfem_utils import (_reduce_prims, build_polyfem_json,
-                                                   get_mesh_info, reduced_mesh)
+from wildmeshing.polyfem_ops.polyfem_utils import _reduce_prims, build_polyfem_json, reduced_mesh
 
 from conftest import needs_in_process
 
@@ -163,12 +160,9 @@ def test_nu_in_2d_may_pass_one_half():
     assert materials[2]["nu"] == 0.7
 
 
-@pytest.mark.parametrize("component, required", [
-    ("laplacian_smoothing", {"input": "m"}),
-    ("minimum_separation", {"input": "m", "sep": 1.0, "collision_pairs": [["a", "b"]]}),
-])
-def test_materials_replace_amips_fitting_and_the_laplacian_weight(component, required):
-    rules = spec.load_spec(component)
+def test_materials_replace_amips_fitting_and_the_laplacian_weight():
+    rules = spec.load_spec("minimum_separation")
+    required = {"input": "m", "sep": 1.0, "collision_pairs": [["a", "b"]]}
     p = spec.validate(rules, dict(required, materials=[{"selection": "a", "E": 2.0, "nu": 0.3}]))
     assert p["materials"] == [{"selection": "a", "E": 2.0, "nu": 0.3}]
     with pytest.raises(ValueError):
@@ -180,39 +174,17 @@ def test_materials_replace_amips_fitting_and_the_laplacian_weight(component, req
             spec.validate(rules, dict(required, **gone))
 
 
-def test_the_file_route_writes_one_group_per_material(tmp_path):
-    with pytest.warns(UserWarning):
-        group, materials, _ = reduced_mesh(TaggedMesh.from_mesh(_strip()), DEFAULTS,
-                                           [{"selection": "box", "E": 10, "nu": 0.3},
-                                            {"selection": "a", "E": 100, "nu": 0.3}])
-    path = tmp_path / "reduced.msh"
-    _write_reduced_msh(group, path, 2)
-    ids, dim, name_to_tag, count, volume = get_mesh_info(str(path))
-    assert ids == [1, 2, 3, 4, 5] and dim == 2
-    assert name_to_tag == {"ambient": 1, "body": 2, "material_3": 3, "material_4": 4,
-                           "material_5": 5}
-    assert count == {i: int((group["body_ids"] == i).sum()) for i in ids}
-    assert sum(volume.values()) == pytest.approx(12.0)
-
-
 SEPARATION = {"input": "m", "scale": 1.0, "sep": 0.5,
               "collision_pairs": [["b & ambient", "b & ambient"]]}
 
 
 @needs_in_process
-def test_each_component_has_its_defaults():
-    """Smoothing: body E 5.6e-4 nu 0.4, background E 4e-6 nu 0; separation: body E 5.6 nu 0.4,
-    background E 4e-6 nu 0; each E over its class's area (scale 1)."""
-    assert ls.MATERIAL_DEFAULTS == {"body": {"E": 5.6e-4, "nu": 0.4},
-                                    "ambient": {"E": 4e-6, "nu": 0.0}}
+def test_separation_has_its_defaults():
+    """Separation: body E 5.6 nu 0.4, background E 4e-6 nu 0; each E over its class's area
+    (scale 1)."""
     assert ms.MATERIAL_DEFAULTS == {"body": {"E": 5.6, "nu": 0.4},
                                     "ambient": {"E": 4e-6, "nu": 0.0}}
     mesh = _strip()
-    sim_json = ls.problem(ls._validated({"input": "m", "selection": "b & ambient", "scale": 1.0}),
-                          mesh)[0]
-    assert {m["id"]: (m["type"], m["E"], m["nu"]) for m in sim_json["materials"]} == {
-        1: ("NeoHookean", pytest.approx(4e-6 / 4, rel=1e-15), 0.0),
-        2: ("NeoHookean", pytest.approx(5.6e-4 / 8, rel=1e-15), 0.4)}
     p = spec.validate(spec.load_spec("minimum_separation"), SEPARATION)
     sep_json = ms._inputs(p, mesh)[1]
     assert {m["id"]: (m["type"], m["E"], m["nu"]) for m in sep_json["materials"]} == {

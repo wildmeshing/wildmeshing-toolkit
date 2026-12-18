@@ -470,8 +470,8 @@ def geometry_block(mesh_path, scale, transformation=None,
 
 def build_polyfem_json(cfg: dict, msh_path: Path, out_dir: Path,
                        materials: list, mesh_dim: int, sol_path: Path) -> dict:
-    """The polyfem simulation JSON shared by minimum separation and laplacian
-    smoothing: a NeoHookean material per entry of `materials`, the Laplacian
+    """The polyfem simulation JSON of minimum separation: a NeoHookean
+    material per entry of `materials`, the Laplacian
     soft constraint from out_dir (weight 1), an optional contact block,
     quasistatic time, and an all-fixed Dirichlet BC. msh_path is the reduced
     mesh; `materials` are reduced_mesh's ({"id", "ambient", "E", "nu",
@@ -602,7 +602,7 @@ def _write_deformed_msh(msh_path: str, deformed: np.ndarray,
 
 
 # ---------------------------------------------------------------------------
-# Polyfem mesh reduction and NeoHookean materials (minimum separation, laplacian smoothing)
+# Polyfem mesh reduction and NeoHookean materials (minimum separation)
 # ---------------------------------------------------------------------------
 
 
@@ -633,7 +633,7 @@ def _nu_range(dim: int) -> tuple:
 
 def reduced_mesh(mesh, defaults: dict, materials=()) -> tuple:
     """The polyfem mesh of a TaggedMesh and its NeoHookean materials, for
-    minimum separation and laplacian smoothing.
+    minimum separation.
 
     A cell is in the background class when it carries 'ambient', overlays over
     it or not, else in the body class (_reduce_prims; tagless cells are left

@@ -86,7 +86,7 @@ OPTIONS = {"prismatic_mesh": [
 # the memory interface a stage calls, its options a stage does not have)}. A stage has no file
 # route: `output` names the file one writes, and save_vtu writes PolyFEM's. They are components
 # only while the module runs PolyFEM in this process (built with WMTK_WITH_POLYFEM).
-POLYFEM = {"laplacian_smoothing": ("laplacian_smoothing", "smooth", {"output", "save_vtu"}),
+POLYFEM = {"laplacian_smoothing": ("laplacian_smoothing", "smooth", set()),
            "minimum_separation": ("minimum_separation", "separate", {"output", "save_vtu"}),
            "polyfem_sim": ("polyfem_sim", "simulation", set())}
 POLYFEM_OPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polyfem_ops")
