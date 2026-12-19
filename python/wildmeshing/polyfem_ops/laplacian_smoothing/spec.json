@@ -3,27 +3,21 @@
         "pointer": "/",
         "type": "object",
         "required": [
-            "input"
+            "input",
+            "t"
         ],
         "optional": [
             "selection",
             "smooth_dimension",
             "free_selection",
-            "output",
             "scale",
-            "use_fitting",
-            "use_laplacian",
-            "use_graph_laplacian",
-            "normalize_penalties",
-            "weight_fitting",
-            "weight_laplacian",
+            "amips_weight",
+            "use_rest_pose",
+            "boundary_enforce_C1",
             "max_nl_iterations",
-            "smooth_positions",
-            "throw_on_nonconvergence",
-            "save_vtu",
-            "amips_weights"
+            "throw_on_nonconvergence"
         ],
-        "doc": "Smooth one surface (3D; a curve in 2D) with one polyfem solve: AMIPS on every cell plus a Laplacian penalty on the surface's free vertices (and an optional fitting penalty); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are (hard constraints), and the mesh boundary too; everything else is free."
+        "doc": "Smooth one surface (3D; a curve in 2D) with one PolyFEM solve of AMIPS (a barrier that keeps every cell from inverting) plus a low-pass filter of the surface: a fitting term that holds its vertices to where they are and a bilaplacian term (t); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are, with their one-ring on the surface (boundary_enforce_C1), and the mesh boundary too; everything else is free."
     },
     {
         "pointer": "/input",
@@ -42,20 +36,14 @@
         "type": "string",
         "default": "codimension_1",
         "options": ["codimension_1", "codimension_2"],
-        "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, moves under a Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, moves under a 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass), normalized like the surface one (the fitting by the curves' total length, the Laplacian by its Frobenius norm); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
+        "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, is smoothed with the Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, is smoothed with the 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
     },
     {
         "pointer": "/free_selection",
         "type": "string",
         "labels": "expression",
         "default": "",
-        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve: it gets no Laplacian row of its own, keeps its fitting term if it lies on what is smoothed, and otherwise moves under AMIPS alone. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
-    },
-    {
-        "pointer": "/output",
-        "type": "string",
-        "default": "out",
-        "doc": "Output path stem; the smoothed mesh is written to <output>.msh and working artifacts next to it."
+        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve, with no fitting term and no bilaplacian row of its own; its one-ring on the surface is pinned as the held vertices' is (boundary_enforce_C1). It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
     },
     {
         "pointer": "/scale",
@@ -64,86 +52,38 @@
         "doc": "Mesh-to-solver unit scale."
     },
     {
-        "pointer": "/use_fitting",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the fitting penalty (weight_fitting), which holds the surface's nodes near their rest positions."
+        "pointer": "/t",
+        "type": "float",
+        "doc": "The filter's scale, a length squared in mesh units: besides AMIPS the solve minimizes 1 / (|S| t) [1/2 (x - X)^T M (x - X) + (t^2 / 2) x^T C M^-1 C x], the fitting over the free vertices but the pinned one-ring (boundary_enforce_C1), the bilaplacian's rows over every free vertex (C the surface's cotangent Laplacian, 1/length weights on a curve; M its lumped mass; both from X; |S| the trace of M, the surface's area or a curve's length). On a closed surface and without AMIPS each mode of C phi = lambda M phi would be scaled by 1 / (1 + t^2 lambda^2): features much larger than sqrt(t) are kept, smaller ones attenuated (by half at wavelength 2 pi sqrt(t)). Above 0."
     },
     {
-        "pointer": "/use_laplacian",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the Laplacian smoothness penalty: the rows of the surface's free vertices of L = M^-1 S over the surface (cotangent weights in 3D, 1/length in 2D); its fixed vertices enter only as fixed values."
+        "pointer": "/amips_weight",
+        "type": "float",
+        "default": 0.001,
+        "doc": "w_A: the AMIPS barrier (w_A / V) sum_T V_T AMIPS(J_T), V the mesh's volume, J_T measured as use_rest_pose says, against the surface terms (t), which are dimensionless. Small, so that the filter shapes the surface except where a cell would degenerate. Above 0."
     },
     {
-        "pointer": "/use_graph_laplacian",
+        "pointer": "/use_rest_pose",
         "type": "bool",
         "default": false,
-        "doc": "Combinatorial instead of geometric Laplacian."
+        "doc": "Measure AMIPS's J_T against the rest cell, the deformation gradient from the mesh as it is (true), or against the regular cell (false, the default), so that AMIPS pulls each cell toward the regular simplex. Either way each cell weighs its share of the volume, V_T / V."
     },
     {
-        "pointer": "/normalize_penalties",
+        "pointer": "/boundary_enforce_C1",
         "type": "bool",
         "default": true,
-        "doc": "Normalize the penalty matrices."
-    },
-    {
-        "pointer": "/weight_fitting",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on fitting; above 0 with use_fitting."
-    },
-    {
-        "pointer": "/weight_laplacian",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on the Laplacian."
+        "doc": "Hold the surface C1 at its boundary (true, the default): pin the vertices held fixed and their one-ring on the surface, so that the two outermost layers fix the position and the tangent there. A proper C1 condition needs both rings fixed. false pins only the held vertices themselves (C0: the position only), their one-ring free and fitted."
     },
     {
         "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "The cap on the Newton iterations of PolyFEM's nonlinear solve; reaching it is no error unless throw_on_nonconvergence."
-    },
-    {
-        "pointer": "/smooth_positions",
-        "type": "bool",
-        "default": true,
-        "doc": "Smooth absolute positions (L*x=0) instead of displacements; positions mode is what actually moves the surface."
+        "doc": "The cap on the Newton iterations of the PolyFEM solve; reaching it is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/throw_on_nonconvergence",
         "type": "bool",
         "default": false,
-        "doc": "Throw if polyfem stopped at max_nl_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many Newton iterations (iterations)."
-    },
-    {
-        "pointer": "/save_vtu",
-        "type": "bool",
-        "default": false,
-        "doc": "Emit paraview output (slow)."
-    },
-    {
-        "pointer": "/amips_weights",
-        "type": "list",
-        "default": [],
-        "doc": "AMIPS weights for the cells a selection holds on, over the defaults: 1e-4 on a body's cells, 1e-6 on the background's (a cell carrying ambient, under overlays or not). A cell several entries hold on takes the highest of their weights, with a warning when they differ. Each weight, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background, so within a kind a cell at weight 100 counts 100 times one at weight 1."
-    },
-    {
-        "pointer": "/amips_weights/*",
-        "type": "object",
-        "required": ["selection", "weight"],
-        "doc": "One entry: the cells `selection` holds on take `weight`."
-    },
-    {
-        "pointer": "/amips_weights/*/selection",
-        "type": "string",
-        "labels": "expression",
-        "doc": "A tag expression, tested on each cell's tags (its body tag or ambient, and its overlays), e.g. \"floor\" or \"dragon & box_1\". It must hold on at least one cell."
-    },
-    {
-        "pointer": "/amips_weights/*/weight",
-        "type": "float",
-        "doc": "The AMIPS weight of those cells, above 0."
+        "doc": "Throw if the PolyFEM solve stopped at max_nl_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many Newton iterations (iterations)."
     }
 ]

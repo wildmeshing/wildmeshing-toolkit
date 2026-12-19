@@ -1,29 +1,26 @@
 """
 Export the polyfem interface artifacts from a gmsh .msh:
 
-  1. interface_constraint.hdf5           — fitting constraint anchoring the
-                                            interface nodes near rest pose.
-  2. interface_constraint_laplacian.hdf5 — Laplacian smoothness constraint
-                                            over the interface patch.
-  3. interface_collision.obj             — collision proxy mesh (vertices +
+  1. interface_collision.obj             — collision proxy mesh (vertices +
                                             edges, plus faces in 3D).
-  4. interface_linear_map.hdf5           — displacement map W, shape
+  2. interface_linear_map.hdf5           — displacement map W, shape
                                             [n_proxy_verts, total_n_fe_nodes],
                                             with proxy_disp = W @ fem_disp.
-  5. collision_body_ids.txt              — per-proxy-face collision body ids.
+  3. collision_body_ids.txt              — per-proxy-face collision body ids.
 
 Interfaces are picked automatically (every material interface; the CLI path)
 or as collision sides, minimum_separation's: tag expressions, laplacian
 smoothing's grammar (surface_selection.select_faces), each side's faces lying
 between a body cell and a background cell and oriented out of the body.
 
-Constraint HDF5 format (polyfem SolveData.cpp):
+Constraint HDF5 format (polyfem SolveData.cpp; a soft constraint's energy is
+weight * 1/2 ||A u - b||^2, a hard one holds A u = b):
   local2global        : (n,)       int32  — 0-indexed FE vertex IDs
-  A_triplets/rows     : (n,)       int32  — identity row indices
-  A_triplets/cols     : (n,)       int32  — identity col indices
-  A_triplets/values   : (n,)       float64
-  A_triplets/shape    : (2,)       int64  — [n, n]
-  b                   : (n, dim)   float64 — zeros
+  A_triplets/rows     : (k,)       int32  — row indices
+  A_triplets/cols     : (k,)       int32  — column indices (local, into local2global)
+  A_triplets/values   : (k,)       float64
+  A_triplets/shape    : (2,)       int64  — [n_rows, n]
+  b                   : (n_rows, dim) float64
 
 Linear map HDF5 format (polyfem CollisionProxy.cpp):
   weight_triplets          (group, attribute shape=[n_proxy, n_fe_total])
@@ -44,7 +41,6 @@ from pathlib import Path
 import gmsh
 import numpy as np
 import h5py
-import scipy.sparse
 
 from .mesh_core import TaggedMesh
 from .surface_selection import select_faces
@@ -365,39 +361,12 @@ def load_mesh(mesh, sides: list | None = None):
 # ---------------------------------------------------------------------------
 
 def write_hdf5(path: str, data: dict) -> None:
-    """Write {dataset path: array} (a constraint, as fitting_constraint
-    returns it) to an HDF5 file; "A_triplets/rows" makes group A_triplets."""
+    """Write {dataset path: array} (a constraint, as pin_constraint returns
+    it) to an HDF5 file; "A_triplets/rows" makes group A_triplets."""
     with h5py.File(path, "w") as f:
         for name, values in data.items():
             f.create_dataset(name, data=values)
 
-
-def write_fitting_constraint_hdf5(path: str, node_ids: np.ndarray, dim: int = 2, coords: np.ndarray = None, interface_edges: list = None, graph: bool = False, normalize: bool = False, interface_faces: list = None) -> None:
-    """Write fitting_constraint(...) to an HDF5 file."""
-    write_hdf5(path, fitting_constraint(node_ids, dim, coords, interface_edges, graph,
-                                        normalize, interface_faces))
-
-
-def fitting_constraint(node_ids: np.ndarray, dim: int = 2, coords: np.ndarray = None, interface_edges: list = None, graph: bool = False, normalize: bool = False, interface_faces: list = None) -> dict:
-    """The fitting constraint (local2global, A_triplets, b = 0) with A =
-    sqrt(M), so (1/2)||A u||^2 is a proper interface L2 norm; `normalize`
-    also divides A by sqrt(L_total) so a uniform displacement u_ref costs
-    w * u_ref^2. Returns {dataset path: array}, as an HDF5 file holds it."""
-    n = len(node_ids)
-    rows, cols, values = get_mass_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    if normalize:
-        L_total = np.sum(values)
-        values = np.sqrt(values) / np.sqrt(L_total)
-        print(f"  fit norm   : L_total = {L_total:.6g} (mesh units)")
-    else:
-        values = np.sqrt(values)
-
-    return {"local2global": node_ids,
-            "A_triplets/rows": rows,
-            "A_triplets/cols": cols,
-            "A_triplets/values": values,
-            "A_triplets/shape": np.array([n, n], dtype=np.int64),
-            "b": np.zeros((n, dim), dtype=np.float64)}
 
 def write_pin_constraint_hdf5(path: str, node_ids: np.ndarray, dim: int,
                               axes=None) -> None:
@@ -408,8 +377,8 @@ def write_pin_constraint_hdf5(path: str, node_ids: np.ndarray, dim: int,
 
 
 def pin_constraint(node_ids: np.ndarray, dim: int, axes=None) -> tuple:
-    """A pin constraint (A u = 0 on node_ids), as fitting_constraint returns
-    one, and which axes it holds ("all axes" or e.g. "xz"): as a polyfem HARD
+    """A pin constraint (A u = 0 on node_ids), as {dataset path: array}, and
+    which axes it holds ("all axes" or e.g. "xz"): as a polyfem HARD
     constraint (constraints/hard) it holds those nodes exactly at rest. The
     start (rest) satisfies it, so polyfem solves in the reduced space, those
     values eliminated (ALSolver::solve_reduced); its augmented Lagrangian runs
@@ -537,80 +506,6 @@ def get_stiffness_matrix(coords: np.ndarray, interface_edges: list, node_ids: np
     values = np.array(list(stiffness.values()), dtype=np.float64)
     return rows, cols, values
 
-def get_laplacian_matrix(coords: np.ndarray, interface_edges: list, node_ids: np.ndarray, graph: bool,
-                          interface_faces: list = None) -> np.ndarray:
-    """Laplacian L = M^{-1} S over the interface as COO triplets: the
-    get_stiffness_matrix triplets scaled by the inverse lumped mass diagonal,
-    indexed locally like get_mass_matrix."""
-    S_rows, S_cols, S_values = get_stiffness_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    _, _, M_values = get_mass_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-
-    # M is diagonal; M_values[i] is the i-th local diagonal entry
-    M_inv = 1.0 / M_values  # shape (n,)
-
-    L_values = M_inv[S_rows] * S_values
-    return S_rows.copy(), S_cols.copy(), L_values
-
-def write_laplacian_constraint_hdf5(path: str, node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False) -> None:
-    """Write laplacian_constraint(...) to an HDF5 file."""
-    write_hdf5(path, laplacian_constraint(node_ids, coords, interface_edges, graph, scale,
-                                          normalize, interface_faces, smooth_positions))
-
-
-def laplacian_constraint(node_ids: np.ndarray, coords: np.ndarray, interface_edges: list, graph: bool = False, scale: float = 1.0, normalize: bool = False, interface_faces: list = None, smooth_positions: bool = False, rows=None) -> dict:
-    """The Laplacian smoothness constraint with A = L, as fitting_constraint
-    returns one. Default
-    b = 0 enforces harmonic displacements (L·u = 0; zero energy and gradient
-    at rest, preserving equilibrium); smooth_positions instead sets
-    b = -L·(scale * rest_coords) so absolute positions are harmonic (scale =
-    solver units per mesh unit). `normalize` divides A by ||L||_F for a
-    mesh-independent, O(1) energy on smooth u. `rows`, if given: the local
-    indices (positions in node_ids) of the nodes whose rows of L are kept,
-    renumbered 0.. in that order; the other nodes enter only through the kept
-    rows' columns (laplacian_smoothing: the free nodes' rows, the fixed ones as
-    fixed values). The normalization is over the kept rows."""
-    n = len(node_ids)
-    dim = coords.shape[1]
-    # Check zero-row-sum on the stiffness matrix S, where the property is
-    # constructed exactly. L = M^{-1} S also has zero row sums in exact
-    # arithmetic, but if M has wide dynamic range (small triangles → big
-    # M_inv), float noise in S's row sums gets amplified past any fixed
-    # absolute threshold on L. Asserting on S is the honest check.
-    S_rows, S_cols, S_values = get_stiffness_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    S = scipy.sparse.coo_matrix((S_values, (S_rows, S_cols)), shape=(n, n)).tocsr()
-    S_row_sums = np.array(S.sum(axis=1)).flatten()
-    S_scale = max(np.abs(S_values).max() if len(S_values) else 1.0, 1.0)
-    assert np.all(np.abs(S_row_sums) < 1e-10 * S_scale), \
-        f"S should have zero row sums (max |row_sum| = {np.abs(S_row_sums).max():.3e}, scale = {S_scale:.3e})"
-
-    L_rows, L_cols, L_values = get_laplacian_matrix(coords, interface_edges, node_ids, graph, interface_faces=interface_faces)
-    n_rows = n
-    if rows is not None:
-        rows = np.asarray(rows, dtype=np.int64)
-        new_row = np.full(n, -1, dtype=np.int64)
-        new_row[rows] = np.arange(len(rows))
-        keep = new_row[L_rows] >= 0
-        L_rows, L_cols, L_values = new_row[L_rows[keep]].astype(np.int32), L_cols[keep], L_values[keep]
-        n_rows = len(rows)
-    if normalize:
-        L_frob = np.sqrt(np.sum(L_values ** 2))
-        L_values = L_values / L_frob
-        print(f"  lap norm   : ||L||_F = {L_frob:.6g} (mesh units)")
-    L = scipy.sparse.coo_matrix((L_values, (L_rows, L_cols)), shape=(n_rows, n)).tocsr()
-
-    if smooth_positions:
-        X = scale * coords[node_ids]
-        b = -L @ X  # (n_rows, dim)
-    else:
-        b = np.zeros((n_rows, dim), dtype=np.float64)
-
-    return {"local2global": node_ids,
-            "A_triplets/rows": L_rows,
-            "A_triplets/cols": L_cols,
-            "A_triplets/values": L_values,
-            "A_triplets/shape": np.array([n_rows, n], dtype=np.int64),
-            "b": b}
-
 def write_collision_mesh_obj(path: str, coords: np.ndarray,
                              node_ids: np.ndarray,
                              interface_edges: list,
@@ -693,28 +588,21 @@ def make_interface_constraint(
     mesh_path: str,
     sides: list | None = None,
     out_dir: str | None = None,
-    constraint_path: str | None = None,
     collision_path: str | None = None,
     linear_map_path: str | None = None,
     body_ids_path: str | None = None,
-    use_graph: bool = False,
-    normalize: bool = False,
-    scale: float = 0.001,
-    smooth_positions: bool = False,
     dim: int | None = None,
     skip_collision_artifacts: bool = False,
 ) -> None:
     """Extract interface surfaces from a multi-tag .msh (`sides`, collision
     sides as load_mesh takes them; omitted = every material interface) and write the polyfem
     artifacts, by default next to the mesh or under out_dir:
-      interface_constraint.hdf5 / interface_constraint_laplacian.hdf5,
       interface_collision.obj (collision proxy / selection viz), and — unless
-      skip_collision_artifacts (smoothing mode; polyfem doesn't read them) —
-      interface_linear_map.hdf5 and collision_body_ids.txt.
+      skip_collision_artifacts — interface_linear_map.hdf5 and
+      collision_body_ids.txt.
     """
     mp = Path(mesh_path)
     od = Path(out_dir) if out_dir else (mp.parent if mp.parent != Path("") else Path("."))
-    constraint_path = constraint_path or str(od / "interface_constraint.hdf5")
     collision_path  = collision_path  or str(od / "interface_collision.obj")
     linear_map_path = linear_map_path or str(od / "interface_linear_map.hdf5")
     body_ids_path   = body_ids_path   or str(od / "collision_body_ids.txt")
@@ -742,21 +630,8 @@ def make_interface_constraint(
     print(f"Found {len(interface_edges)} interface edges, {len(node_ids)} interface nodes")
     print("Writing:")
 
-    write_fitting_constraint_hdf5(
-        constraint_path, node_ids, dim=dim, coords=coords,
-        interface_edges=interface_edges, graph=use_graph, normalize=normalize,
-        interface_faces=interface_faces if interface_faces else None,
-    )
-    write_laplacian_constraint_hdf5(
-        constraint_path.replace(".hdf5", "_laplacian.hdf5"),
-        node_ids, coords, interface_edges, graph=use_graph, scale=scale,
-        normalize=normalize,
-        interface_faces=interface_faces if interface_faces else None,
-        smooth_positions=smooth_positions,
-    )
     # Always write the OBJ — it's tiny and the only convenient way to
-    # visualize which faces the selection rule actually picked. Polyfem
-    # doesn't read it in smoothing mode but it doesn't hurt to have.
+    # visualize which faces the selection rule actually picked.
     write_collision_mesh_obj(
         collision_path, coords, node_ids, interface_edges,
         interface_faces=interface_faces,
@@ -769,16 +644,13 @@ def make_interface_constraint(
         write_collision_body_ids_txt(body_ids_path, collision_face_tags)
 
 
-def interface_resources(mesh, sides: list | None = None, use_graph: bool = False,
-                        normalize: bool = False, scale: float = 0.001,
-                        smooth_positions: bool = False, collision: bool = False) -> tuple:
+def interface_resources(mesh, sides: list | None = None) -> tuple:
     """make_interface_constraint's artifacts, in memory: (resources,
     attributes) for _core.polyfem_simulate, under the names
     make_interface_constraint gives the files (those build_polyfem_json
-    references): the fitting and Laplacian constraints and, with `collision`,
-    the collision proxy (the OBJ, as a surface mesh group), its linear map and
-    its body IDs, which minimum separation's contact reads. `mesh` and `sides`
-    as load_mesh takes them."""
+    references): the collision proxy (the OBJ, as a surface mesh group), its
+    linear map and its body IDs, which minimum separation's contact reads.
+    `mesh` and `sides` as load_mesh takes them."""
     from .polyfem_utils import mesh_group_resources
     (_, coords, interface_edges, total_n_nodes, mesh_dim, interface_faces,
      collision_node_ids, collision_edges_local, collision_face_tags) = load_mesh(
@@ -787,20 +659,7 @@ def interface_resources(mesh, sides: list | None = None, use_graph: bool = False
         _error("no interface edges extracted — check the collision sides and the mesh's tags")
     node_ids = np.array(sorted({v for e in interface_edges for v in e}), dtype=np.int32)
     print(f"Found {len(interface_edges)} interface edges, {len(node_ids)} interface nodes")
-    faces = interface_faces if interface_faces else None
-    constraints = {
-        "interface_constraint.hdf5": fitting_constraint(
-            node_ids, dim=mesh_dim, coords=coords, interface_edges=interface_edges,
-            graph=use_graph, normalize=normalize, interface_faces=faces),
-        "interface_constraint_laplacian.hdf5": laplacian_constraint(
-            node_ids, coords, interface_edges, graph=use_graph, scale=scale,
-            normalize=normalize, interface_faces=faces, smooth_positions=smooth_positions),
-    }
-    resources = {f"{name}/{field}": values
-                 for name, data in constraints.items() for field, values in data.items()}
-    attributes = {}
-    if not collision:
-        return resources, attributes
+    resources, attributes = {}, {}
 
     # As write_collision_mesh_obj, write_linear_map_hdf5 and write_collision_body_ids_txt.
     proxy_ids = list(collision_node_ids) if collision_node_ids else list(node_ids)
@@ -842,26 +701,16 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mesh", help="Input .msh file (polyfem sim mesh)")
     ap.add_argument("--dim", type=int, default=None, help="Spatial dimension for constraints (default: auto-detect from mesh)")
-    ap.add_argument("--constraint",  default=None,
-                    help="Output constraint HDF5 path (default: input mesh folder/interface_constraint.hdf5)")
     ap.add_argument("--collision",   default=None,
                     help="Output collision OBJ path (default: input mesh folder/interface_collision.obj)")
     ap.add_argument("--linear-map",  default=None,
                     help="Output linear-map HDF5 path (default: input mesh folder/interface_linear_map.hdf5)")
-    ap.add_argument("--graph", action="store_true", help="Use unweighted graph Laplacian instead of FEM Laplacian for constraints")
-    ap.add_argument("--normalize", action="store_true",
-                    help="Normalize constraint matrices: fitting by 1/sqrt(L_total), Laplacian by 1/||L||_F")
-    ap.add_argument("--scale", type=float, default=0.001,
-                    help="Scale factor applied to mesh coordinates when computing Laplacian RHS (e.g. 0.001 to convert mm to m)")
     ap.add_argument("--body-ids", default=None,
                     help="Output collision body IDs txt path (default: input mesh folder/collision_body_ids.txt)")
-    ap.add_argument("--smooth-positions", action="store_true",
-                    help="Laplacian smooths absolute positions (L·x=0) instead of displacements (L·u=0, default)")
     args = ap.parse_args()
 
     mesh_path = Path(args.mesh)
     out_dir = mesh_path.parent if mesh_path.parent != Path("") else Path(".")
-    constraint_path  = args.constraint  or str(out_dir / "interface_constraint.hdf5")
     collision_path   = args.collision   or str(out_dir / "interface_collision.obj")
     linear_map_path  = args.linear_map  or str(out_dir / "interface_linear_map.hdf5")
     body_ids_path    = args.body_ids    or str(out_dir / "collision_body_ids.txt")
@@ -870,14 +719,9 @@ def main():
         mesh_path=str(mesh_path),
         sides=None,   # CLI: legacy auto-detect (no collision sides)
         out_dir=str(out_dir),
-        constraint_path=constraint_path,
         collision_path=collision_path,
         linear_map_path=linear_map_path,
         body_ids_path=body_ids_path,
-        use_graph=args.graph,
-        normalize=args.normalize,
-        scale=args.scale,
-        smooth_positions=args.smooth_positions,
         dim=args.dim,
     )
 
@@ -889,9 +733,6 @@ def main():
           "mesh": "{collision_path}",
           "linear_map": "{linear_map_path}"{body_ids_snippet}
       }}
-  }},
-  "constraints": {{
-      "soft": [{{"data": "{constraint_path}", "weight": 1e6}}]
   }}""")
 
 

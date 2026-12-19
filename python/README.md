@@ -120,12 +120,12 @@ component does; `polyfem_sim` takes its own configuration.
   PolyFEM's `output.paraview.skip_frame` keeps (mesh units), which the gui's view plays. A stage's
   key also holds the polyfem_ops sources.
 - On files, a `.msh` in and a `.msh` out (write a memory result with `wm.save` first):
-  `minimum_separation(options)`, `laplacian_smoothing(options)` and `polyfem_sim.run(cfg)`.
-  `minimum_separation` solves in this process here too, so it needs `WMTK_WITH_POLYFEM`: each of
-  its solves starts from the last one it accepted, which PolyFEM_bin has no input for.
+  `minimum_separation(options)` and `polyfem_sim.run(cfg)`. `minimum_separation` solves in this
+  process here too, so it needs `WMTK_WITH_POLYFEM`: each of its solves starts from the last one
+  it accepted, which PolyFEM_bin has no input for. `laplacian_smoothing` has no file route: it
+  runs in this process only.
 
-`laplacian_smoothing(options)` and `polyfem_sim.run` run PolyFEM_bin, found only through
-`POLYFEM_BIN`; they raise if it is unset:
+`polyfem_sim.run` runs PolyFEM_bin, found only through `POLYFEM_BIN`; it raises if it is unset:
 
 ```bash
 export POLYFEM_BIN=/path/to/polyfem/build/PolyFEM_bin
@@ -139,16 +139,19 @@ satisfies `filter`_, both region expressions; a bare string is a region's whole 
 
 - `minimum_separation`: deform regions apart until their distance reaches `sep`. `sep` is a hard
   floor; `rtol` bounds the overshoot.
-- `laplacian_smoothing`: smooth a selection with one PolyFEM solve (AMIPS, a Laplacian on the
-  free vertices of what is smoothed, fitting on by default; no contact). `selection` is a tag
-  expression (e.g. `"left & right"`); empty (the default) is every interface. `smooth_dimension`
-  `codimension_1` (default) smooths its surfaces (2D: curves); `codimension_2` (3D only) its
-  curves and the boundaries of its surfaces, with a 1D Laplacian. Every other region boundary and
-  tracked simplex, the boundary of what is smoothed and its non-manifold vertices are held fixed;
+- `laplacian_smoothing`: smooth a selection with one PolyFEM solve of AMIPS (`amips_weight`, a
+  barrier that keeps every cell valid; `use_rest_pose` measures it against the rest cell instead
+  of the regular one) plus a low-pass filter of the surface: a fitting term that holds it where it
+  is and a bilaplacian term (`t`, a length squared: features much larger than `sqrt(t)` are kept);
+  no contact. `selection` is a tag expression (e.g. `"left & right"`); empty (the default) is
+  every interface. `smooth_dimension` `codimension_1` (default) smooths its surfaces (2D: curves);
+  `codimension_2` (3D only) its curves and the boundaries of its surfaces, with a 1D Laplacian.
+  Every other region boundary and tracked simplex, the boundary of what is smoothed and its
+  non-manifold vertices are held fixed, and with `boundary_enforce_C1` (default) their one-ring
+  too (the two outermost layers: position and tangent, C1);
   what the selection holds on off what is smoothed is ignored, with a warning. `free_selection`,
-  a second expression (empty: none), lets the held vertices it picks move: no Laplacian row of
-  their own, AMIPS alone off what is smoothed. The report gives polyfem's `stop_reason` and
-  `iterations`.
+  a second expression (empty: none), lets the held vertices it picks move, with no fitting term or
+  bilaplacian row of their own. The report gives the solve's `stop_reason` and `iterations`.
 - `polyfem_sim`: a PolyFEM simulation on an extracted simulation mesh, materials and boundary
   conditions selected by region name; see `polyfem_sim.msh_boundary_extractor`.
 

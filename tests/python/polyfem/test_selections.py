@@ -89,7 +89,8 @@ def test_minimum_separation_spec():
     R = spec.load_spec("minimum_separation")
     p = spec.validate(R, {"input": "m.msh", "sep": 1e-3,
                           "collision_pairs": [["a & ambient", "b & ambient"]]})
-    assert p["scale"] == 0.001 and p["use_laplacian"] is True
+    assert p["scale"] == 0.001
+    assert not {"use_laplacian", "use_graph_laplacian", "normalize_penalties"} & set(p)
     for bad in [
         {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a"]]},
         {"input": "m.msh", "sep": "big", "collision_pairs": [["a", "b"]]},
@@ -109,11 +110,11 @@ def test_both_name_their_newton_cap_max_nl_iterations():
     smoothing = spec.load_spec("laplacian_smoothing")
     separation = spec.load_spec("minimum_separation")
     required = {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a", "b"]]}
-    assert spec.validate(smoothing, {"input": "m.msh"})["max_nl_iterations"] == 1000
+    assert spec.validate(smoothing, {"input": "m.msh", "t": 1.0})["max_nl_iterations"] == 1000
     p = spec.validate(separation, required)
     assert (p["max_nl_iterations"], p["max_iterations"], p["throw_on_nonconvergence"]) == (
         1000, 10, False)
-    for rules, old in ((smoothing, {"input": "m.msh", "max_iterations": 5}),
+    for rules, old in ((smoothing, {"input": "m.msh", "t": 1.0, "max_iterations": 5}),
                        (separation, dict(required, nl_max_iterations=5))):
         with pytest.raises(ValueError, match="unknown parameter"):
             spec.validate(rules, old)
@@ -121,12 +122,14 @@ def test_both_name_their_newton_cap_max_nl_iterations():
 
 def test_laplacian_smoothing_spec():
     R = spec.load_spec("laplacian_smoothing")
-    p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1"})
-    assert p["smooth_positions"] is True
-    assert spec.validate(R, {"input": "m.msh"})["selection"] == ""  # empty: every interface
+    p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1", "t": 1.0})
+    assert spec.validate(R, {"input": "m.msh", "t": 1.0})["selection"] == ""  # every interface
     assert p["smooth_dimension"] == "codimension_1"
     assert p["free_selection"] == ""  # frees nothing
-    assert p["use_fitting"] is True and p["weight_fitting"] == 1.0  # fitting on, weight 1
+    assert p["amips_weight"] == 1e-3 and p["use_rest_pose"] is False  # AMIPS: regular cell
+    assert p["boundary_enforce_C1"] is True   # the held vertices' one-ring pinned too
+    assert not {"materials", "use_laplacian", "smooth_positions", "output", "save_vtu",
+                "continuation_steps"} & set(p)
     assert p["throw_on_nonconvergence"] is False
     with pytest.raises(ValueError):   # interfaces gave way to selection
         spec.validate(R, {"input": "m.msh", "interfaces": ["tag_0"]})
