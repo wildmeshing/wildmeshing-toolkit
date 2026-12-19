@@ -411,6 +411,7 @@ struct Parameters : public wmtk::OptimizerParameters
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];
+        zero_width_envelope = json_params["zero_width_envelope"];
         order2_envelope_ratio = json_params["order2_envelope_ratio"];
         feature_envelope_ratio = json_params["feature_envelope_ratio"];
         front_conv = json_params["front_conv"];

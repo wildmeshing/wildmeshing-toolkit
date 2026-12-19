@@ -134,6 +134,8 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     cache.v2_id = v2_id;
 
     cache.edge_length = (VA[v1_id].m_posf - VA[v2_id].m_posf).norm();
+    cache.moves = cache.edge_length > 0 ||
+                  (m_params.zero_width_envelope && VA[v1_id].pos() != VA[v2_id].pos());
 
     // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
     // an edge that is already at target only makes its neighbours longer, so this is where
@@ -184,7 +186,7 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     }
 
     // surface
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
+    if (cache.moves && VA[v1_id].m_is_on_surface) {
         if (VA[v1_id].m_is_rounded && !VA[v2_id].m_is_on_surface) {
             return false; // do not collapse away from surface
         }
@@ -247,7 +249,7 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     //
     // The edge is not tracked, so it covers no input: its own (empty) attributes go to the
     // hook, which answers an untracked segment with the union.
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
+    if (cache.moves && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
         const size_t eid = loc.eid(*this);
         if (!m_edge_attribute.at(eid).m_is_surface_fs &&
             surface_segment_is_outside(v1_id, v2_id, m_edge_attribute.at(eid))) {
@@ -400,7 +402,7 @@ bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
     }
 
     // surface
-    if (cache.edge_length > 0) {
+    if (cache.moves) {
         for (const auto& [vids, attr] : cache.surface_edges) {
             // surface envelope
             if (surface_segment_is_outside(vids[0], vids[1], attr)) {

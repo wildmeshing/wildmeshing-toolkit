@@ -396,7 +396,7 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
-    // (collapse_before_vertex()). A tie passes, as in TriWild's collapse rule, which
+    // (collapse_rules_and_state()). A tie passes, as in TriWild's collapse rule, which
     // collapse_quality_allowed() switches off; a NaN refuses.
     //
     // HERE, first, before the base's after-hook: TriMesh::collapse_edge() has committed the
@@ -454,26 +454,69 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!TriOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
-    {
-        const auto& cc = collapse_cache.local();
-        m_collapse_region_pre.local() = std::max(
-            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
-            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
-    }
     // Applied unconditionally, where the base asks only when both endpoints already sit on a
     // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return false;
     }
-    // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
-    // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
+    // The class rules and the state the after-hooks read, after the engine's cheap tests (the
+    // length limit, the walls, no face inverted, the quality gate, the envelope): the engine asks
+    // collapse_before_vertex() before those, and this state (the energy rule's before-half, the
+    // swept edges, the edge's link) was taken there for every try. As 3D's
+    // (TopoOffsetTetMesh::collapse_edge_before() says why the order changes no answer).
+    const auto& cc = collapse_cache.local();
+    if (!collapse_rules_and_state(cc.v1_id, cc.v2_id)) {
+        return false;
+    }
+    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
+    m_collapse_region_pre.local() = std::max(
+        region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
+        region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
     return true;
 }
 
-bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
+bool TopoOffsetTriMesh::collapse_rules_and_state(const size_t v1_id, const size_t v2_id)
 {
+    const auto& VE = m_vertex_extra;
+
+    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
+    // vertex on any tracked boundary -- input complex or region boundary -- may be removed
+    // provided it merges onto a vertex of the same class (the per-class rules below), the result
+    // stays inside its tags' envelopes, and the substructure link condition survives. That is
+    // TriWild's rule for its input surface, applied uniformly. The wall is the box rule's: the
+    // base's on_bbox_faces subset rule lets a wall vertex merge only along the walls it is on.
+
+    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
+    // and is asked to sit at target_distance from it at once. Refused here, and asserted
+    // independently by check_no_vertex_on_both_surfaces().
+    {
+        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
+        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
+        if (input && offset) {
+            return false;
+        }
+    }
+
+    // The front is always length-limited, whatever the pass says: it deliberately has no
+    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
+        return false;
+    }
+
+    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
+    // the particular surface it belongs to, and each class is checked separately because a vertex
+    // can be on more than one: satisfying the union is not enough.
+    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
+        return false;
+    }
+    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
+        return false;
+    }
+    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
+        return false;
+    }
+
     // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
     // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
     // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
@@ -528,44 +571,6 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
         wmtk::vector_unique(link);
     }
 
-    const auto& VE = m_vertex_extra;
-
-    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
-    // vertex on any tracked boundary -- input complex or region boundary -- may be removed
-    // provided it merges onto a vertex of the same class (the per-class rules below), the result
-    // stays inside its tags' envelopes, and the substructure link condition survives. That is
-    // TriWild's rule for its input surface, applied uniformly. The wall is the box rule's: the
-    // base's on_bbox_faces subset rule lets a wall vertex merge only along the walls it is on.
-
-    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
-    // and is asked to sit at target_distance from it at once. Refused here, and asserted
-    // independently by check_no_vertex_on_both_surfaces().
-    {
-        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
-        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
-        if (input && offset) {
-            return false;
-        }
-    }
-
-    // The front is always length-limited, whatever the pass says: it deliberately has no
-    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
-        return false;
-    }
-
-    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
-    // the particular surface it belongs to, and each class is checked separately because a vertex
-    // can be on more than one: satisfying the union is not enough.
-    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
-        return false;
-    }
-    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
-        return false;
-    }
-    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
-        return false;
-    }
     return true;
 }
 
@@ -852,8 +857,9 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // ulp off the box: simwild, which takes a mesh that fills its box, then refused the output.
     // Wall edges still split (the base's split_edge_after() keeps the new vertex on the walls
     // both ends share).
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact, as the base's.
     const bool rounded_now = round(t);
-    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
+    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now && !vertex_kept_exact(vid)) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }
