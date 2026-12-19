@@ -94,9 +94,15 @@ CPMAddPackage(
     # same region bit for bit, since every corner of an exactly axis-aligned rectangle is one
     # rounding of a coordinate plus or minus the tolerance. A curve drawn hundreds of times over
     # left hundreds of rectangles on every point of it. Every answer unchanged.
+    #
+    # And PR #18, which inlines `to_2d` -- out of line, the AABB triangle search paid a call and
+    # two integer divisions for both corners of every box it tested, 15% of an exact
+    # simplification of a dense surface -- and skips the prisms whose box misses an LPI point,
+    # bounded from the indirect predicates' interval lambdas, before testing the point exactly.
+    # Every answer unchanged.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG ca26510f9a7450867aeb7f8d2e1ba3337661b8fd
+    GIT_TAG 268940caa3f2cf1162eadb011ab307f4322b66d8
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )
