@@ -437,9 +437,13 @@ def test_codimension_2_picks_a_curve_on_no_face_too_short_to_smooth():
     assert surface["simplices"].shape == (3, 2)
     assert set(surface["free"].tolist()) == at_points(mesh, [(2, 2, 2), (2, 3, 2)])
     assert at_points(mesh, [(2, 2, 1), (2, 3, 3)]) <= set(surface["frozen"].tolist())  # its ends
+    options = {"input": "m", "selection": "a & b & c", "smooth_dimension": "codimension_2",
+               "t": 1.0}
     with pytest.raises(ValueError, match="nothing to smooth: the 2 free vertices"):
-        smooth({"input": "m", "selection": "a & b & c", "smooth_dimension": "codimension_2",
-                "t": 1.0}, {"m": mesh})
+        smooth(options, {"m": mesh})
+    # without the C1 condition only its ends are pinned: its two free vertices move
+    _, report = smooth(dict(options, boundary_enforce_C1=False), {"m": mesh})
+    assert (report["ring"], report["fitted"], report["pinned"]) == (0, 2, len(surface["frozen"]))
 
 
 def test_codimension_2_refuses_a_closed_surface_with_no_curve():
@@ -478,6 +482,27 @@ def test_free_selection_frees_a_surface_codimension_2_holds():
 
 
 @needs_in_process
+def test_without_the_C1_condition_only_the_held_vertices_are_pinned():
+    """boundary_enforce_C1 false: the held vertices alone are pinned (C0), their one-ring on the
+    surface is free and fitted, and it moves; the held vertices and the mesh boundary stay."""
+    mesh = grid_2d(14, 8, bar)
+    options = {"input": "m", "selection": "left & right", "t": 1.0, "boundary_enforce_C1": False}
+    pr = problem(_validated(options), mesh)
+    surface, res, info = pr["surface"], pr["resources"], pr["info"]
+    assert set(res["fixed_vertices.hdf5/local2global"].tolist()) == set(surface["frozen"].tolist())
+    assert pr["fitted"].tolist() == surface["free"].tolist() == pr["rows"].tolist()
+    assert info["ring"] == 0 and info["fitted"] == len(surface["free"])
+    edges = {tuple(sorted(e)) for e in surface["simplices"].tolist()}
+    held = set(surface["vertices"].tolist()) - set(surface["free"].tolist())
+    ring = sorted({v for e in edges for v in e if set(e) & held} - held)
+    assert len(ring) == 2
+    out, _ = smooth(options, {"m": mesh})
+    d = moved(mesh, out)
+    assert d[ring].min() > 0
+    assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
+
+
+@needs_in_process
 def test_freed_vertices_are_neither_pinned_nor_fitted_and_move():
     """free_selection "left & right" frees the seam's two ends (on the bar's edges, held by the
     selection): they are not pinned and have no fitting term and no bilaplacian row of their own;
@@ -509,6 +534,7 @@ def test_the_options_are_checked_together():
             ({"selection": "left & right", "t": 1.0, "amips_weight": 0.0},
              "amips_weight must be above 0"),
             ({"selection": "left & right", "t": 1.0, "use_rest_pose": 1}, "expected bool"),
+            ({"selection": "left & right", "t": 1.0, "boundary_enforce_C1": 1}, "expected bool"),
             ({"t": 1.0, "continuation_steps": 4}, "unknown parameter"),
             ({"t": 1.0, "materials": []}, "unknown parameter"),
             ({"t": 1.0, "use_laplacian": True}, "unknown parameter"),

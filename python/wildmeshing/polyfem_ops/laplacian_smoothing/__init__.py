@@ -9,7 +9,7 @@ holds them to the rest positions X, and a bilaplacian term, the second sum appro
 integral of |Laplacian x|^2 over S; t (a length squared) sets the cutoff, near sqrt(t). C is S's
 cotangent Laplacian (1/length weights on a curve), M its lumped mass (barycentric areas; half the
 incident edges' lengths on a curve), both from the rest surface as it is (no retriangulation);
-|S| is M's trace. F, the fitted vertices: the free ones but the held vertices' one-ring; R, the
+|S| is M's trace. F, the fitted vertices: the free ones but the pinned one-ring (below); R, the
 bilaplacian's rows: every free vertex, the one-ring's included.
 
 The first term is AMIPS, a barrier at det J_T = 0 that keeps every cell valid: with use_rest_pose
@@ -19,11 +19,14 @@ body id its weight's material); with use_rest_pose true J_T is the deformation g
 rest cell, which PolyFEM integrates over the rest volume, one material of weight w_A / (V scale^d).
 
 What is held is what surface_selection holds -- every other region boundary and tracked simplex,
-the boundary of what is smoothed and its non-manifold vertices -- and the one-ring of those on the
-surface: the two outermost layers are pinned (hard constraints; fixed position and tangent for the
-bilaplacian), and the mesh boundary is fixed (Dirichlet). A vertex free_selection frees has no
-fitting term and no row of its own and is not pinned; its one-ring is pinned. PolyFEM's
-backtracking line search keeps every det J_T > 0.
+the boundary of what is smoothed and its non-manifold vertices -- and, with boundary_enforce_C1
+(the default), the one-ring of those on the surface: the two outermost layers are pinned (hard
+constraints), fixing the position and the tangent at the boundary, a C1 condition, which needs
+both rings fixed. Without it only the held vertices are pinned (position, C0), their one-ring free
+and fitted. The mesh boundary is
+fixed (Dirichlet). A vertex free_selection frees has no fitting term and no row of its own and is
+not pinned; its one-ring is pinned as the held vertices' is. PolyFEM's backtracking line search
+keeps every det J_T > 0.
 
 Options: spec.json here. smooth(options, meshes) runs on a mesh dictionary in this process (a
 wildmeshing built with WMTK_WITH_POLYFEM), as a component's memory interface. The report holds why
@@ -166,7 +169,8 @@ def problem(p: dict, mesh: dict) -> dict:
     gives them), "scale", "fitted" and "rows" (the fitted vertices F and the bilaplacian's rows R,
     mesh ids), "surface" (select_surface()'s result), "info" (sizes: "selected", "free",
     "frozen", "freed", "ignored_edges", "ignored_vertices" as select_surface counts them; "ring" =
-    the free vertices the held ones' one-ring pins, "fitted" = |F|, "pinned" = all the pins;
+    the free vertices the held ones' one-ring pins (0 without boundary_enforce_C1),
+    "fitted" = |F|, "pinned" = all the pins;
     "surface_measure" = |S|, mesh units)}. ValueError when nothing is left to move."""
     scale = p["scale"]
     codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
@@ -178,12 +182,15 @@ def problem(p: dict, mesh: dict) -> dict:
     local[nodes] = np.arange(len(nodes))
     simplices = local[surface["simplices"]]
     free = np.isin(nodes, surface["free"])
-    ring = one_ring(simplices, ~free)                # the held (or freed) vertices' one-ring
+    # the held (or freed) vertices' one-ring, pinned with boundary_enforce_C1
+    ring = (one_ring(simplices, ~free) if p["boundary_enforce_C1"]
+            else np.zeros(len(nodes), dtype=bool))
     fitted = free & ~ring
     if not fitted.any():
         raise ValueError(
             f"laplacian_smoothing: nothing to smooth: the {int(free.sum())} free vertices of the "
-            "surface all lie within one ring of a held vertex (that ring is pinned)")
+            "surface all lie within one ring of a held vertex (that ring is pinned; "
+            "boundary_enforce_C1 false frees it)")
     fitting, bilaplacian, area = surface_terms(
         tagged.coords[nodes], simplices, np.flatnonzero(fitted), np.flatnonzero(free), p["t"],
         scale, node_ids=nodes)
