@@ -773,7 +773,7 @@ public:
      *
      * Loop (the default; the loop and the repulsion passes): this component's energy E. Every rule
      * compares the SUM of tet_energy() over the cells an operation changes, before against after:
-     * collapses (collapse_before_vertex() / collapse_after_connectivity()), swaps
+     * collapses (collapse_rules_and_state() / collapse_after_connectivity()), swaps
      * (swap_after_cells(); the 4-4 / 5-6 case search, swap_edge_44_energy(), and the face swap's
      * gate, swap_face_before(), on candidate_energy()), the smoothing veto and the projected step
      * (smoothing_ring_energy()). The engine's
@@ -1192,7 +1192,7 @@ public:
      *     parent face containing the edge take that face's, and the new faces between a link
      *     edge and the midpoint are reset (split_after_cells()).
      *   - collapse: (v1,l1,l2) and (v2,l1,l2) around the edge are merged (FaceExtra::merge())
-     *     onto (v2,l1,l2) (collapse_before_vertex() / collapse_after_vertex()); the other faces
+     *     onto (v2,l1,l2) (collapse_rules_and_state() / collapse_after_vertex()); the other faces
      *     are renamed in place and keep their slots.
      *   - swap: the old cells' faces are captured (swap_before_interior() /
      *     swap_before_surface()); a new cell's face that was one of them keeps its value, every
@@ -1303,7 +1303,7 @@ public:
      * WHERE IT IS COMPARED: always as the SUM of tet_energy() over the cells an operation changes,
      * before against after, the cells summed in the same order each time -- in the loop. In a
      * TetWild pass none of the rules below reads it: TetWild's own decide (m_op_rules).
-     *   - Collapse: before = the sum over v1's ring (collapse_before_vertex()); after = the sum
+     *   - Collapse: before = the sum over v1's ring (collapse_rules_and_state()); after = the sum
      *     over the survivor's ring less v2's old cells outside v1's ring, which keep their corners
      *     and labels (collapse_after_connectivity()). Refused unless after <= before (a tie passes,
      *     a NaN refuses).
@@ -2331,7 +2331,9 @@ public:
     /// After the base accepted: the repulsion rounds' embedding check (repulsion_embedding_kept())
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
-    bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
+    /// The class rules, then the state the after-hooks read; collapse_edge_before() calls it
+    /// after the engine's cheap tests (see there).
+    bool collapse_rules_and_state(size_t v1, size_t v2, double edge_length);
     /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
@@ -2697,7 +2699,7 @@ public:
     static constexpr double kFlatThreshold = 1e-3;
     /// The flattest tet in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
-    /// The collapse energy rule's before half (collapse_before_vertex()), compared by
+    /// The collapse energy rule's before half (collapse_rules_and_state()), compared by
     /// collapse_after_connectivity(). The cells a collapse changes are v1's ring (removed, or
     /// given v2 in place of v1): `before` is tet_energy_sum() over it. v2's other cells keep their
     /// slots, corners and labels and so their energy, and are left out of both sums (`v2_only`,
@@ -2721,7 +2723,7 @@ public:
     };
     mutable wmtk::threading::enumerable_thread_specific<CollapseVolume> m_collapse_volume;
     /**
-     * @brief The link of the collapsed edge, captured in collapse_before_vertex().
+     * @brief The link of the collapsed edge, captured in collapse_rules_and_state().
      *
      * Which vertices a collapse can move off the offset surface, exactly: the faces that DIE are
      * the ones carrying both endpoints, (v1, v2, w) for w in the link, so only v2 and those w can
@@ -3300,7 +3302,7 @@ public:
      * base's. The loop's case: switches off the engine's own AMIPS^3 collapse rule (`q` the
      * AMIPS^3 of a reshaped cell, `ring_max` that of v1's ring), so the energy decides in its
      * place -- the sum of tet_energy() over the cells the collapse changes, before
-     * (collapse_before_vertex()) against after (collapse_after_connectivity()). The AMIPS^3 bound
+     * (collapse_rules_and_state()) against after (collapse_after_connectivity()). The AMIPS^3 bound
      * cannot refuse early: the energy is a sum, and a cell's AMIPS term can rise while the sum
      * falls.
      */
