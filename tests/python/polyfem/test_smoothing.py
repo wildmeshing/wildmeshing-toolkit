@@ -1,11 +1,13 @@
 """Laplacian smoothing: one surface (2D: curve) smoothed, the rest of the tracked structure held.
 
-The surface terms on their own (surface_terms, one_ring): on a regular polygon the fitting and
-bilaplacian energies are exact and do not depend on the units, and a plane with its two outer
-layers pinned costs nothing. In process (a wildmeshing built with WMTK_WITH_POLYFEM), the solve:
-PolyFEM starts from AMIPS (by cell volume, either use_rest_pose) plus the surface terms, a
-staircase interface gets straighter with every cell valid, which vertices stay and which move,
-the selection's checks, the options' checks, the report."""
+The surface terms on their own (surface_terms, one_ring, gradient_operator): on a regular polygon
+the fitting, bilaplacian and Laplacian energies are exact and do not depend on the units; a plane
+with its two outer layers pinned costs the bilaplacian nothing, and is where the Laplacian is
+stationary with its boundary pinned; the per-element gradients give the cotangent Laplacian
+exactly, negative weights included. In process (a wildmeshing built with WMTK_WITH_POLYFEM), the
+solve in both smoothing modes: PolyFEM starts from AMIPS (by cell volume, either use_rest_pose)
+plus the surface terms, a staircase interface gets straighter with every cell valid, which
+vertices stay and which move, the selection's checks, the options' checks, the report."""
 import re
 from itertools import permutations
 
@@ -14,8 +16,9 @@ import pytest
 import scipy.sparse as sp
 
 import wildmeshing as wm
-from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, one_ring, problem, smooth,
-                                                       surface_terms)
+from wildmeshing.polyfem_ops.constraints import get_stiffness_matrix
+from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, gradient_operator, one_ring,
+                                                       problem, smooth, surface_terms)
 from wildmeshing.polyfem_ops.surface_selection import select_surface
 
 from conftest import needs_in_process
@@ -76,11 +79,9 @@ def test_the_surface_terms_do_not_depend_on_the_units():
                                [_energy(term, u) for term in terms], rtol=1e-10)
 
 
-def test_a_plane_costs_nothing_and_the_ring_reaches_the_boundary():
-    # A tilted, irregular planar patch: the cotangent Laplacian of its coordinates is 0 at every
-    # interior vertex, so with the boundary held and its one-ring pinned the plane is where the
-    # surface terms are 0. The one-ring's rows reach the held boundary: position and tangent.
-    k = 7
+def _planar_patch(k=7):
+    """A tilted, irregular planar patch of (k + 1)^2 vertices: (X, faces, inner), inner the
+    vertices off its boundary (moved within the plane)."""
     rng = np.random.default_rng(5)
     u, v = np.meshgrid(np.arange(k + 1.0), np.arange(k + 1.0))
     uv = np.stack([u.ravel(), v.ravel()], axis=1)
@@ -91,6 +92,15 @@ def test_a_plane_costs_nothing_and_the_ring_reaches_the_boundary():
     faces = np.array([f for j in range(k) for i in range(k)
                       for f in ((ids[j, i], ids[j, i + 1], ids[j + 1, i + 1]),
                                 (ids[j, i], ids[j + 1, i + 1], ids[j + 1, i]))], dtype=np.int64)
+    return X, faces, inner
+
+
+def test_a_plane_costs_nothing_and_the_ring_reaches_the_boundary():
+    # The cotangent Laplacian of a planar patch's coordinates is 0 at every interior vertex, so
+    # with the boundary held and its one-ring pinned the plane is where the surface terms are 0.
+    # The one-ring's rows reach the held boundary: position and tangent.
+    k = 7
+    X, faces, inner = _planar_patch(k)
     boundary = ~inner
     ring = one_ring(faces, boundary)
     assert ring.sum() == 4 * k - 8 and (inner & ~ring).sum() == (k - 3) ** 2
@@ -102,6 +112,67 @@ def test_a_plane_costs_nothing_and_the_ring_reaches_the_boundary():
     assert _energy(fitting, zero) == 0 and _energy(bilaplacian, zero) < 1e-24
     ring_rows = np.flatnonzero(ring[free])
     assert abs(_matrix(bilaplacian)[ring_rows][:, np.flatnonzero(boundary)]).sum() > 0
+
+
+def test_the_laplacian_term_of_a_regular_polygon_is_exact():
+    # A regular n-gon of radius r: x^T (-C) x = lam^2 |S| at x = lam X (1/length weights), so the
+    # Laplacian term costs lam^2 / 2 and the fitting (lam - 1)^2 r^2 / (2 t), whatever the solver
+    # units: their sum is least at lam = 1 / (1 + t / r^2), the mode's 1 / (1 + t lambda).
+    n, r, t, scale = 32, 2.0, 0.7, 1e-3
+    X, edges = _polygon(n, r)
+    every = np.arange(n)
+    fitting, laplacian, _ = surface_terms(X, edges, every, every, t, scale, mode="laplacian_c0")
+    for lam in (1.0, 0.8, 1.3):
+        u = (lam - 1) * X * scale
+        assert _energy(fitting, u) == pytest.approx((lam - 1) ** 2 * r ** 2 / (2 * t), rel=1e-10,
+                                                    abs=1e-14)
+        assert _energy(laplacian, u) == pytest.approx(lam ** 2 / 2, rel=1e-10)
+
+    def total(lam):
+        u = (lam - 1) * X * scale
+        return _energy(fitting, u) + _energy(laplacian, u)
+    best = 1 / (1 + t / r ** 2)
+    assert total(best) < min(total(best - 1e-3), total(best + 1e-3))
+
+
+def test_the_gradient_operator_gives_the_cotangent_laplacian_exactly():
+    # G^T G = -C on a surface with an obtuse triangle (edge 0-1 faces 157 degrees on one side, 90
+    # on the other: a negative cotangent weight, which no per-edge square root could take) and on
+    # a curve of uneven edges (1/length weights).
+    X = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 0.2, 0.1], [1.0, -1.0, 0.05],
+                  [3.0, 0.5, -0.1]])
+    faces = np.array([[0, 1, 2], [1, 0, 3], [1, 4, 2]])
+    edges = sorted({tuple(sorted(e)) for f in faces.tolist()
+                    for e in ((f[0], f[1]), (f[1], f[2]), (f[0], f[2]))})
+    r, c, v = get_stiffness_matrix(X, edges, np.arange(5), False, interface_faces=faces.tolist())
+    S = sp.coo_matrix((v, (r, c)), shape=(5, 5)).toarray()        # -C
+    assert (S - np.diag(np.diag(S)) > 0).any()                    # a negative cotangent weight
+    G = gradient_operator(X, faces).toarray()
+    np.testing.assert_allclose(G.T @ G, S, rtol=0, atol=1e-12 * np.abs(S).max())
+
+    curve = np.array([[0.0, 0.0], [1.0, 0.2], [1.5, 1.0], [3.0, 1.1]])
+    segments = np.array([[0, 1], [1, 2], [2, 3]])
+    r, c, v = get_stiffness_matrix(curve, [tuple(e) for e in segments.tolist()], np.arange(4),
+                                   False)
+    S = sp.coo_matrix((v, (r, c)), shape=(4, 4)).toarray()
+    G = gradient_operator(curve, segments).toarray()
+    np.testing.assert_allclose(G.T @ G, S, rtol=0, atol=1e-12 * np.abs(S).max())
+    with pytest.raises(ValueError, match="1 faces of the surface have no area"):
+        gradient_operator(X, np.array([[0, 1, 2], [0, 1, 0]]))
+
+
+def test_a_plane_is_where_the_laplacian_term_is_stationary():
+    # With its boundary pinned (C0), the Laplacian term's gradient vanishes at every interior
+    # vertex of a planar patch: the plane is its minimum (the term is convex), though not 0 --
+    # it is the patch's Dirichlet energy over |S|, its area over its area, 1.
+    X, faces, inner = _planar_patch()
+    free = np.flatnonzero(inner)
+    _, laplacian, _ = surface_terms(X, faces, free, free, 2.0, 1.0, mode="laplacian_c0")
+    gradient = -(_matrix(laplacian).T @ laplacian["b"])           # at u = 0, scale 1
+    np.testing.assert_allclose(gradient[inner], 0, atol=1e-12)
+    assert _energy(laplacian, np.zeros_like(X)) == pytest.approx(1.0, rel=1e-12)
+    with pytest.raises(ValueError, match="smoothing_mode 'laplacian'"):
+        surface_terms(X, faces, free, free, 2.0, 1.0, mode="laplacian")
 
 
 def _f0(log):
@@ -189,9 +260,9 @@ def orientations(mesh, V=None):
 @needs_in_process
 def test_polyfem_starts_from_amips_by_cell_volume_plus_the_surface_terms():
     """PolyFEM's initial energy on an irregular grid is (w_A / V) sum_T V_T AMIPS_T plus the
-    surface terms at rest (the bilaplacian's 1/2 ||b||^2; the fitting is 0 there): AMIPS_T
-    against the equilateral triangle (use_rest_pose false) or against the cell itself (true:
-    AMIPS_T = d = 2 at rest)."""
+    surface terms at rest (the smoothing term's 1/2 ||b||^2, either mode; the fitting is 0 there):
+    AMIPS_T against the equilateral triangle (use_rest_pose false) or against the cell itself
+    (true: AMIPS_T = d = 2 at rest)."""
     from wildmeshing import _core
     mesh = grid_2d(14, 8, bar)
     V = np.asarray(mesh["V"]).copy()
@@ -204,13 +275,14 @@ def test_polyfem_starts_from_amips_by_cell_volume_plus_the_surface_terms():
     amips = np.einsum("tij,tij->t", J, J) / np.linalg.det(J)
     area = np.linalg.det(E) / 2
     assert area.min() > 0
-    for rest, expected in ((False, (area * amips).sum() / area.sum()), (True, 2.0)):
-        pr = problem(_validated({"input": "m", "selection": "left & right", "t": 1.0,
-                                 "amips_weight": 1.0, "use_rest_pose": rest,
-                                 "max_nl_iterations": 1}), mesh)
-        surface_terms_at_rest = 0.5 * (pr["resources"]["bilaplacian.hdf5/b"] ** 2).sum()
-        result = _core.polyfem_simulate(pr["sim_json"], pr["resources"], pr["attributes"])
-        assert _f0(result["log"]) == pytest.approx(expected + surface_terms_at_rest, rel=1e-5)
+    for mode, term in (("bilaplacian_c1", "bilaplacian.hdf5"), ("laplacian_c0", "laplacian.hdf5")):
+        for rest, expected in ((False, (area * amips).sum() / area.sum()), (True, 2.0)):
+            pr = problem(_validated({"input": "m", "selection": "left & right", "t": 1.0,
+                                     "amips_weight": 1.0, "use_rest_pose": rest,
+                                     "smoothing_mode": mode, "max_nl_iterations": 1}), mesh)
+            at_rest = 0.5 * (pr["resources"][f"{term}/b"] ** 2).sum()
+            result = _core.polyfem_simulate(pr["sim_json"], pr["resources"], pr["attributes"])
+            assert _f0(result["log"]) == pytest.approx(expected + at_rest, rel=1e-5)
 
 
 @needs_in_process
@@ -271,13 +343,14 @@ def test_the_solve_is_amips_plus_the_fitting_and_bilaplacian_terms():
 
 
 @needs_in_process
-def test_every_cell_stays_valid_either_way_amips_is_measured():
+def test_every_cell_stays_valid_in_every_mode():
     mesh = grid_2d(14, 8, bar)
-    for rest in (False, True):
-        out, report = smooth({"input": "m", "selection": "left & right", "t": 1.0,
-                              "use_rest_pose": rest}, {"m": mesh})
-        assert np.all(orientations(mesh, out["mesh"]["V"]) == orientations(mesh))
-        assert report["max_displacement"] > 1e-3
+    for mode in ("bilaplacian_c1", "laplacian_c0"):
+        for rest in (False, True):
+            out, report = smooth({"input": "m", "selection": "left & right", "t": 1.0,
+                                  "use_rest_pose": rest, "smoothing_mode": mode}, {"m": mesh})
+            assert np.all(orientations(mesh, out["mesh"]["V"]) == orientations(mesh))
+            assert report["max_displacement"] > 1e-3 and report["smoothing_mode"] == mode
 
 
 @needs_in_process
@@ -441,8 +514,8 @@ def test_codimension_2_picks_a_curve_on_no_face_too_short_to_smooth():
                "t": 1.0}
     with pytest.raises(ValueError, match="nothing to smooth: the 2 free vertices"):
         smooth(options, {"m": mesh})
-    # without the C1 condition only its ends are pinned: its two free vertices move
-    _, report = smooth(dict(options, boundary_enforce_C1=False), {"m": mesh})
+    # laplacian_c0 pins its ends only: its two free vertices move
+    _, report = smooth(dict(options, smoothing_mode="laplacian_c0"), {"m": mesh})
     assert (report["ring"], report["fitted"], report["pinned"]) == (0, 2, len(surface["frozen"]))
 
 
@@ -482,16 +555,23 @@ def test_free_selection_frees_a_surface_codimension_2_holds():
 
 
 @needs_in_process
-def test_without_the_C1_condition_only_the_held_vertices_are_pinned():
-    """boundary_enforce_C1 false: the held vertices alone are pinned (C0), their one-ring on the
-    surface is free and fitted, and it moves; the held vertices and the mesh boundary stay."""
+def test_laplacian_c0_pins_only_the_held_vertices():
+    """smoothing_mode laplacian_c0: the held vertices alone are pinned (C0), every free vertex is
+    fitted, the Laplacian's rows are the surface's elements (one per edge of this curve); the
+    held vertices' one-ring moves, the held vertices and the mesh boundary stay."""
     mesh = grid_2d(14, 8, bar)
-    options = {"input": "m", "selection": "left & right", "t": 1.0, "boundary_enforce_C1": False}
+    options = {"input": "m", "selection": "left & right", "t": 1.0,
+               "smoothing_mode": "laplacian_c0"}
     pr = problem(_validated(options), mesh)
-    surface, res, info = pr["surface"], pr["resources"], pr["info"]
+    j, surface, res, info = pr["sim_json"], pr["surface"], pr["resources"], pr["info"]
+    assert j["constraints"] == {"soft": [{"data": "fitting.hdf5", "weight": 1.0},
+                                         {"data": "laplacian.hdf5", "weight": 1.0}],
+                                "hard": ["fixed_vertices.hdf5"]}
     assert set(res["fixed_vertices.hdf5/local2global"].tolist()) == set(surface["frozen"].tolist())
-    assert pr["fitted"].tolist() == surface["free"].tolist() == pr["rows"].tolist()
+    assert pr["fitted"].tolist() == surface["free"].tolist() and pr["rows"] is None
     assert info["ring"] == 0 and info["fitted"] == len(surface["free"])
+    assert res["laplacian.hdf5/A_triplets/shape"].tolist() == [len(surface["simplices"]),
+                                                               len(surface["vertices"])]
     edges = {tuple(sorted(e)) for e in surface["simplices"].tolist()}
     held = set(surface["vertices"].tolist()) - set(surface["free"].tolist())
     ring = sorted({v for e in edges for v in e if set(e) & held} - held)
@@ -534,7 +614,8 @@ def test_the_options_are_checked_together():
             ({"selection": "left & right", "t": 1.0, "amips_weight": 0.0},
              "amips_weight must be above 0"),
             ({"selection": "left & right", "t": 1.0, "use_rest_pose": 1}, "expected bool"),
-            ({"selection": "left & right", "t": 1.0, "boundary_enforce_C1": 1}, "expected bool"),
+            ({"t": 1.0, "boundary_enforce_C1": False}, "unknown parameter"),
+            ({"t": 1.0, "smoothing_mode": "laplacian"}, "not in"),
             ({"t": 1.0, "continuation_steps": 4}, "unknown parameter"),
             ({"t": 1.0, "materials": []}, "unknown parameter"),
             ({"t": 1.0, "use_laplacian": True}, "unknown parameter"),

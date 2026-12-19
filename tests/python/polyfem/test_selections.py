@@ -127,9 +127,9 @@ def test_laplacian_smoothing_spec():
     assert p["smooth_dimension"] == "codimension_1"
     assert p["free_selection"] == ""  # frees nothing
     assert p["amips_weight"] == 1e-3 and p["use_rest_pose"] is False  # AMIPS: regular cell
-    assert p["boundary_enforce_C1"] is True   # the held vertices' one-ring pinned too
+    assert p["smoothing_mode"] == "bilaplacian_c1"   # its two boundary rings pinned
     assert not {"materials", "use_laplacian", "smooth_positions", "output", "save_vtu",
-                "continuation_steps"} & set(p)
+                "continuation_steps", "boundary_enforce_C1"} & set(p)
     assert p["throw_on_nonconvergence"] is False
     with pytest.raises(ValueError):   # interfaces gave way to selection
         spec.validate(R, {"input": "m.msh", "interfaces": ["tag_0"]})
