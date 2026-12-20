@@ -452,7 +452,8 @@ void TetOptimizerMesh::smooth_all_vertices(const size_t n_iters)
 
 bool TetOptimizerMesh::use_colored_smoothing() const
 {
-    return NUM_THREADS > 0 && m_params.colored_smoothing && !m_params.check_surface_folds;
+    return NUM_THREADS > 0 && m_params.colored_smoothing && !m_params.check_surface_folds &&
+           !m_params.check_extrusion_directions;
 }
 
 void TetOptimizerMesh::smooth_vertices_colored(
@@ -1001,9 +1002,14 @@ void TetOptimizerMesh::tracked_surface_before(const std::vector<size_t>& vs, con
     });
     if (before.skip) return;
     const auto faces = tracked_faces_around(vs, all);
-    before.normal = tracked_area_normal(faces);
-    before.against = tracked_not_facing(faces, before.normal);
-    before.star_folds = tracked_star_folds(faces);
+    if (m_params.check_surface_folds) {
+        before.normal = tracked_area_normal(faces);
+        before.against = tracked_not_facing(faces, before.normal);
+        before.star_folds = tracked_star_folds(faces);
+    }
+    if (m_params.check_extrusion_directions) {
+        m_extrusion_infeasible_before.local() = extrusion_infeasible_among(face_corners(faces));
+    }
 }
 
 bool TetOptimizerMesh::tracked_surface_after(const std::vector<size_t>& vs, const bool all)
@@ -1011,12 +1017,21 @@ bool TetOptimizerMesh::tracked_surface_after(const std::vector<size_t>& vs, cons
     const auto& before = m_surface_folds_before.local();
     if (before.skip) return true;
     const auto faces = tracked_faces_around(vs, all);
-    const size_t against = std::max(
-        tracked_not_facing(faces, before.normal),
-        tracked_not_facing(faces, tracked_area_normal(faces)));
-    if (against <= before.against && tracked_star_folds(faces) <= before.star_folds) return true;
-    ++m_surface_fold_refusals;
-    return false;
+    if (m_params.check_surface_folds) {
+        const size_t against = std::max(
+            tracked_not_facing(faces, before.normal),
+            tracked_not_facing(faces, tracked_area_normal(faces)));
+        if (against > before.against || tracked_star_folds(faces) > before.star_folds) {
+            ++m_surface_fold_refusals;
+            return false;
+        }
+    }
+    if (m_params.check_extrusion_directions &&
+        !extrusion_kept(face_corners(faces), m_extrusion_infeasible_before.local())) {
+        ++m_extrusion_refusals;
+        return false;
+    }
+    return true;
 }
 
 TetOptimizerMesh::PositionKey

@@ -10,7 +10,7 @@ adding one, check that `ctest --test-dir build -N` lists it.
 | Component unit tests | `components/<name>/.../tests/` | `wmtk_test_<name>`, one per component | `BUILD_TESTING` and `WMTK_COMPONENT_TESTS` (both on by default) |
 | Memory route | `tests/test_component_io.cpp` | one per test case | as the component tests |
 | Integration tests | `tests/integration_tests.cpp`, configs in `data/integration_tests` | `Integration_Tests` | `WMTK_BUILD_INTEGRATION_TESTS=ON` |
-| Python | `tests/python/` | `python_memory_io`, `python_tracking`, `python_tracking_correspondences` | the Python module is built and its interpreter has NumPy; the last in non-Debug builds only |
+| Python | `tests/python/` | `python_memory_io`, `python_tracking`, `python_extrusion_directions`, `python_tracking_correspondences` | the Python module is built and its interpreter has NumPy; the last in non-Debug builds only |
 | Documentation examples | `docs/examples/` | `doc_example_cpp_<name>`, `doc_examples_python_json` | `WMTK_BUILD_DOC_EXAMPLES=ON`, non-Debug builds only |
 
 ## Library unit tests
@@ -103,13 +103,14 @@ commit that has it ([writing a component](writing-a-component.md#6-an-integratio
 ## Python tests
 
 The tests in [`tests/python`](https://github.com/wildmeshing/wildmeshing-toolkit/tree/main/tests/python)
-run the bindings. Four are registered in `tests/CMakeLists.txt`, when the module is built
+run the bindings. Five are registered in `tests/CMakeLists.txt`, when the module is built
 (`WMTK_PYBIND`, on by default) and the interpreter CMake found imports NumPy:
 
 | ctest entry | File | What it runs |
 |---|---|---|
 | `python_memory_io` | `test_memory_io.py` | the memory route through the bindings, NumPy only |
 | `python_tracking` | `test_tracking.py` | histories as bytes and files, `wm.Tracking`, `wm.CurveTracking`, `wm.VolumeTracking` |
+| `python_extrusion_directions` | `test_extrusion_directions.py` | TetWild's `check_extrusion_directions` on the memory route: the returned surface and its fields, its orientation, an infeasible and a non-manifold input, the option off |
 | `python_pipeline` | `test_pipeline.py`, `test_gui.py`, `test_viewer.py` | `wildmeshing.pipeline`, `wildmeshing.gui` and `wildmeshing.viewer`, with pytest; registered when the interpreter has pytest; the last two skip without polyscope, whose mock backend opens no window |
 | `python_tracking_correspondences` | `test_tracking_correspondences.py` | the tracking tutorial's pipeline (`docs/examples/python/tracking_correspondences.py`): the dense bunny remeshed, tetrahedralized, and every vertex mapped through both histories and back; its counts are ranges, since a run with threads changes slightly from one run to the next; non-Debug builds only, timeout 1800 s |
 

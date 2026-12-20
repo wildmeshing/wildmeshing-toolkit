@@ -74,6 +74,7 @@ OrientationRepair orient_by_majority(
 
     OrientationRepair res;
     res.turn.assign(n, false);
+    res.non_orientable.assign(n, false);
     // Per root: whether its side is the one to reverse, decided at its component's lowest
     // element (the first one the loop meets): -1 undecided, else 0 / 1.
     std::vector<int8_t> turn_root_side(n, -1);
@@ -91,7 +92,10 @@ OrientationRepair orient_by_majority(
                 turn_root_side[r] = par[i] ? 1 : 0;
             }
         }
-        if (contradicted[r]) continue;
+        if (contradicted[r]) {
+            res.non_orientable[i] = true;
+            continue;
+        }
         res.turn[i] = (par[i] != 0) != (turn_root_side[r] != 0);
         if (res.turn[i]) ++res.n_turned;
     }

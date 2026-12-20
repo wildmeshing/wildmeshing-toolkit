@@ -222,7 +222,8 @@ Three details matter when changing a pass:
   non-adjacent vertices (`utils::greedy_vertex_coloring`), and each class runs in parallel. A
   smoothing hook may then write only its vertex and its own cells, and must read everything
   outside the vertex's star through const access; every smooth checks it and throws on the first
-  offence. In 3D, `check_surface_folds` turns colored smoothing off.
+  offence. In 3D, `check_surface_folds` and `check_extrusion_directions` turn colored smoothing
+  off.
 
 ## What an application overrides
 
