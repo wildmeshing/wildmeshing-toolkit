@@ -420,10 +420,8 @@ private:
     std::vector<std::array<size_t, 3>> extrusion_faces() const;
     ExtrusionResult solve_extrusion_directions(bool maximize_margin) const;
 
-    std::pair<size_t, size_t> refine_sizing_near_vertices(
-        const std::vector<size_t>& seeds,
-        int rings,
-        double factor);
+    std::pair<size_t, size_t>
+    refine_sizing_near_vertices(const std::vector<size_t>& seeds, int rings, double factor);
 
 public:
     // substructure functions

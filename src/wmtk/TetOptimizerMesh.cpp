@@ -117,8 +117,8 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
 
         const bool another_iteration = it + 1 < max_its;
         const bool constraints_met = optimization_update_constraints(another_iteration);
-        if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts &&
-            constraints_met && sizing_mesh_allows_stop()) {
+        if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts && constraints_met &&
+            sizing_mesh_allows_stop()) {
             if (!recheck_after_postprocessing || postprocessed) break;
 
             postprocess();
@@ -126,9 +126,10 @@ void TetOptimizerMesh::mesh_improvement(int max_its, bool recheck_after_postproc
             pre_max_metric = std::get<0>(optimization_quality_stats());
             const bool post_constraints_met = optimization_update_constraints(another_iteration);
             const auto vertices = get_vertices();
-            const bool all_rounded = std::all_of(vertices.begin(), vertices.end(), [&](const auto& v) {
-                return m_vertex_attribute[v.vid(*this)].m_is_rounded;
-            });
+            const bool all_rounded =
+                std::all_of(vertices.begin(), vertices.end(), [&](const auto& v) {
+                    return m_vertex_attribute[v.vid(*this)].m_is_rounded;
+                });
             if (pre_max_metric < optimization_stop_metric() && all_rounded &&
                 post_constraints_met && sizing_mesh_allows_stop()) {
                 break;
