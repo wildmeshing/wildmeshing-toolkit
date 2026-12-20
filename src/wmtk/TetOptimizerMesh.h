@@ -1329,7 +1329,7 @@ public:
     /// pass name into the file name; the base's own "debug_<N>" names are unchanged. The
     /// TriOptimizerMesh twin.
     std::string m_debug_pass_name;
-    void mesh_improvement(int max_its = 80);
+    void mesh_improvement(int max_its = 80, bool recheck_after_postprocessing = false);
     std::tuple<double, double> local_operations(
         const std::array<int, 4>& ops,
         bool collapse_limit_length = true);
@@ -1731,6 +1731,8 @@ protected:
      * gating the opening one alone is not enough.
      */
     virtual bool optimization_bare_coarsen_passes() const { return true; }
+    /// Check application-specific convergence criteria, optionally refining for the next pass.
+    virtual bool optimization_update_constraints(bool /*refine*/) { return true; }
     virtual void write_optimization_debug_output(const std::string& path) = 0;
     virtual void optimization_sanity_checks_extra() {}
 
