@@ -120,8 +120,8 @@ add_test(NAME wmtk_app_reports_errors
 set_tests_properties(wmtk_app_reports_errors PROPERTIES
     PASS_REGULAR_EXPRESSION "wmtk_app stopped: Application none unknown")
 
-# The NumPy tests of the Python module -- the memory interface, and surface tracking through
-# it -- registered when the interpreter the module was built for has NumPy (the Linux CI jobs
+# The NumPy tests of the Python module -- the memory interface, the local mesh passes, and surface
+# tracking through it -- registered when the interpreter the module was built for has NumPy (the Linux CI jobs
 # install it). The wheel builds run the same files through cibuildwheel.
 if(TARGET wildmeshing AND Python_EXECUTABLE)
     execute_process(
@@ -138,6 +138,11 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                     "${Python_EXECUTABLE}" -m unittest discover
                     -s "${PROJECT_SOURCE_DIR}/tests/python" -p "test_memory_io.py")
+        add_test(
+            NAME python_local_passes
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                    "${Python_EXECUTABLE}" -m unittest discover
+                    -s "${PROJECT_SOURCE_DIR}/tests/python" -p "test_local_passes.py")
         add_test(
             NAME python_tracking
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."

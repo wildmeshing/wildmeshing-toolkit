@@ -49,13 +49,13 @@ skip = ["*-win32", "*-win_arm64", "*-*linux_i686", "pp*", "*-musllinux*", "cp3??
 # run, and a few of those meshes give a round trip off by about 1e-3 (it failed one wheel build),
 # a tracking question, not a packaging one.
 test-requires = "pytest"
-test-command = "pytest {project}/tests/python/test_smoke.py {project}/tests/python/test_memory_io.py {project}/tests/python/test_pipeline.py {project}/tests/python/test_gui.py {project}/tests/python/test_viewer.py"
+test-command = "pytest {project}/tests/python/test_smoke.py {project}/tests/python/test_memory_io.py {project}/tests/python/test_local_passes.py {project}/tests/python/test_pipeline.py {project}/tests/python/test_gui.py {project}/tests/python/test_viewer.py"
 
 # The newest CPython, with the tracking tests (see test-command above). Move it to the next
 # version when one is added.
 [[tool.cibuildwheel.overrides]]
 select = "cp315-*"
-test-command = "pytest {project}/tests/python/test_smoke.py {project}/tests/python/test_memory_io.py {project}/tests/python/test_tracking.py {project}/tests/python/test_pipeline.py {project}/tests/python/test_gui.py {project}/tests/python/test_viewer.py -k \"not test_regions_kept\""
+test-command = "pytest {project}/tests/python/test_smoke.py {project}/tests/python/test_memory_io.py {project}/tests/python/test_local_passes.py {project}/tests/python/test_tracking.py {project}/tests/python/test_pipeline.py {project}/tests/python/test_gui.py {project}/tests/python/test_viewer.py -k \"not test_regions_kept\""
 
 [tool.cibuildwheel.linux]
 before-all = "yum install -y gmp-devel"

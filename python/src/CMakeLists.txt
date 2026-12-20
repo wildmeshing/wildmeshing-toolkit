@@ -4,7 +4,15 @@
 # and mixing the two broke GCC 15.2's link of the offset module, which links the same libraries;
 # see components/topological_offset/.../CMakeLists.txt. The Release strip and MSVC's extras stay.
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
-pybind11_add_module(wildmeshing pywildmeshing.cpp mesh_conversion.cpp)
+pybind11_add_module(wildmeshing pywildmeshing.cpp mesh_conversion.cpp amips_passes.cpp)
+# amips_passes.cpp evaluates as a default clang build does (see the comment there): without the
+# -frounding-math that wmtk's code takes from VolumeRemesher, which keeps clang from fusing some
+# multiply-adds. In the default rounding mode the option changes no result of code compiled
+# without contraction, so the templates the file instantiates still compute what every other copy
+# in the module does; only the file's own code is contracted, by a pragma after its includes.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_source_files_properties(amips_passes.cpp PROPERTIES COMPILE_OPTIONS -fno-rounding-math)
+endif()
 
 target_link_libraries(wildmeshing PUBLIC
     pybind11::module

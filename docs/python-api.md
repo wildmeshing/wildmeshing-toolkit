@@ -95,6 +95,35 @@ Built from the history an application recorded; see the [tracking tutorial](tuto
     [Concepts: regions](concepts/regions.md)). `eval(tags)` evaluates it on a set of tag names;
     `has_unknown_names()` is true when it names a tag outside `known_names`.
 
+## Local mesh passes
+
+Passes on a tet mesh given as NumPy arrays (`points` float64 `(nv, 3)`, `cells` int64 `(nt, 4)`,
+positively oriented), for callers that keep some vertices fixed and an embedded surface exactly
+as it is. Each returns new arrays and leaves its inputs unchanged; `help()` gives every
+argument.
+
+`wm.tetwild_local_passes(points, cells, triangles, labels, target_lengths, tags, iterations=3, *, log_level=None) -> (points, cells, labels, tags)`
+:   TetWild's split, collapse, swap and smoothing passes, `iterations` rounds, with no insertion,
+    projection or envelope. A vertex with a nonzero tag stays where it is; the triangles (whose
+    vertices carry distinct positive tags) are kept, and so are the regions of `labels` (one
+    value per tet). The tags carry over to the result, so they map the fixed vertices to their
+    new ids. Logs through the wmtk logger, at `log_level` for the call if given (`"off"` for
+    none).
+
+`wm.amips_smooth(points, cells, fixed, max_sweeps=20, tolerance=1e-5) -> (points, sweeps)`
+:   Newton smoothing of the vertices that are not `fixed` (uint8 or bool, one per vertex), each
+    step lowering both the sum and the maximum of the AMIPS energies around its vertex.
+
+`wm.amips_swap_pass(points, cells, locked, labels) -> (cells, parents, counts)`
+:   One batch of disjoint 2-3, 3-2 and 4-4 swaps that lower the AMIPS energy. No edge between
+    two `locked` vertices is removed or made, nor a face of three; a swap only joins tets of the
+    same label. `parents` gives each new cell's input tet, `counts` the number of each swap.
+
+`wm.amips_insert_pass(points, cells, locked, labels, quality, targets, budget) -> (added, cells, parents)`
+:   One batch of point insertions into star-shaped cavities around the `targets` (tet ids, worst
+    first), at most `budget`, with the same constraints. `quality` is each tet's AMIPS energy;
+    the new points are vertices `nv`, `nv + 1`, ...
+
 ## PolyFEM operations
 
 `wildmeshing.polyfem_ops` runs PolyFEM-based operations on `.msh` files (install with

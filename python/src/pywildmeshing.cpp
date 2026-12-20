@@ -27,6 +27,8 @@ namespace wmtk::python {
 // polyfem_bindings.cpp: polyfem_simulate.
 void bind_polyfem(pybind11::module_& module);
 #endif
+// amips_passes.cpp: amips_smooth, amips_swap_pass, amips_insert_pass.
+void bind_amips_passes(pybind11::module_& module);
 } // namespace wmtk::python
 
 namespace {
@@ -167,6 +169,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used())
         "meshes"_a,
         "Dispatch an in-memory component using options['application'].");
     wmtk::python::bind_mesh_io(m);
+    wmtk::python::bind_amips_passes(m);
 #define WMTK_PYTHON_BINDINGS(name) wmtk::python::bind_##name(m);
 #include <components_python.hpp>
 #undef WMTK_PYTHON_BINDINGS
