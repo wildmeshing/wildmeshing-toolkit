@@ -1,7 +1,6 @@
 """Tier 1 — make_interface_constraint artifacts on a synthetic 3D mesh,
 plus a self-check of the gap metric the separation test relies on."""
 import numpy as np
-import h5py
 import pytest
 
 from wildmeshing.polyfem_ops import constraints as mic
@@ -16,8 +15,7 @@ def artifacts(boxes3d, tmp_path):
     out = tmp_path / "constraints"
     out.mkdir()
     mic.make_interface_constraint(
-        mesh_path=str(boxes3d), sides=SIDES, out_dir=str(out),
-        normalize=False, scale=1.0)
+        mesh_path=str(boxes3d), sides=SIDES, out_dir=str(out))
     return out
 
 
@@ -37,29 +35,10 @@ def test_gap_metric_on_input(boxes3d):
     assert min_separation_3d(boxes3d, "tag_0", "tag_1") == pytest.approx(1.0)
 
 
-def test_fitting_constraint_is_positive_diagonal(artifacts):
-    # Diagonal (rows == cols) with strictly positive per-node mass weights,
-    # zero RHS -> penalizes any displacement of the interface nodes.
-    with h5py.File(artifacts / "interface_constraint.hdf5") as f:
-        n = f["local2global"].shape[0]
-        rows = f["A_triplets/rows"][()]
-        cols = f["A_triplets/cols"][()]
-        vals = f["A_triplets/values"][()]
-        assert np.array_equal(rows, cols)
-        assert (vals > 0).all()
-        assert list(f["A_triplets/shape"][()]) == [n, n]
-        assert not f["b"][()].any()
-
-
-def test_laplacian_rows_sum_to_zero(artifacts):
-    import scipy.sparse as sp
-    with h5py.File(artifacts / "interface_constraint_laplacian.hdf5") as f:
-        shape = f["A_triplets/shape"][()]
-        L = sp.coo_matrix(
-            (f["A_triplets/values"][()],
-             (f["A_triplets/rows"][()], f["A_triplets/cols"][()])),
-            shape=tuple(shape)).tocsr()
-    assert np.allclose(np.asarray(L.sum(axis=1)).ravel(), 0.0, atol=1e-10)
+def test_only_the_collision_proxy_is_written(artifacts):
+    # No soft constraint any more (no fitting, no Laplacian): the collision proxy, its map, ids.
+    assert sorted(p.name for p in artifacts.iterdir()) == [
+        "collision_body_ids.txt", "interface_collision.obj", "interface_linear_map.hdf5"]
 
 
 def test_collision_proxy_outward_and_body_ids(artifacts, boxes3d):

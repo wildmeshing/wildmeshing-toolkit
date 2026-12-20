@@ -147,8 +147,11 @@ MARKERS = {"splitting": "Up", "collapsing": "Down", "swapping": "Square", "smoot
 # reads (_polyfem), each without its spdlog prefix -- PolyFEM's own, and the operation's.
 POLYFEM_OPS = ("laplacian_smoothing", "minimum_separation")
 SOLVE = re.compile(r"^Using variational formulation:")  # each PolyFEM call's
-# The solver's name may hold spaces: "[SparseRegularizedNewton (reg_weight=1000)]".
-NEWTON = re.compile(r"^\[[^\]]+\]\[\w+\] iters=(\d+) .*?‖∇f‖=(\S+)")
+# The solver's name may hold spaces: "[SparseRegularizedNewton (reg_weight=1000)]". A Newton
+# line: its iteration, the change of the energy since the last iterate |Δf| (nan at the first),
+# the gradient norm; a solve's "Starting" line: the energy where it starts, f₀.
+NEWTON = re.compile(r"^\[[^\]]+\]\[\w+\] iters=(\d+) (?:Δf=(\S+) )?.*?‖∇f‖=(\S+)")
+STARTING = re.compile(r"^Starting .*? solve f₀=(\S+)")
 FINISHED = re.compile(r"^\[[^\]]+\]\[\w+\] Finished: (.+?) took [^(]*\(iters=(\d+)"
                       r"(?: .*?‖∇f‖=(\S+))?")
 DISTANCE = re.compile(r"^Minimum distance during solve: [^,]+, active distance: ([^,\s]+)"
@@ -388,7 +391,9 @@ def _number(text):
 def _polyfem(lines):
     """The progress a PolyFEM operation's log tells (laplacian smoothing, minimum separation):
     its solves -- a PolyFEM call each, from its "Using variational formulation" line -- each
-    {"newton": its Newton iterations so far as (iteration, gradient norm), "finished": why and
+    {"newton": its Newton iterations so far as (iteration, gradient norm), "f0": the energy it
+    starts from (its "Starting" line), "energy": the energy at each of those iterations
+    (_energy_at; None where the log does not tell), "finished": why and
     after how many iterations it stopped and its last gradient norm (its "Finished:" line;
     None while it runs), "active", "dhat": the active distance and dhat PolyFEM measured last in
     it, and what minimum separation printed after it: "gap" (its "Current active distance", or
@@ -401,8 +406,9 @@ def _polyfem(lines):
     for raw in lines:
         line = SPDLOG.sub("", ANSI.sub("", raw)).strip()
         if SOLVE.match(line):
-            out["solves"].append({"newton": [], "finished": None, "active": None, "dhat": None,
-                                  "gap": None, "kappa": None, "probe": False, "overshot": False})
+            out["solves"].append({"newton": [], "f0": None, "energy": [], "finished": None,
+                                  "active": None, "dhat": None, "gap": None, "kappa": None,
+                                  "probe": False, "overshot": False})
             continue
         if m := SEPARATION.match(line):
             out.update(strategy=m[1], sep=_number(m[2]), solve_cap=int(m[3]),
@@ -420,7 +426,10 @@ def _polyfem(lines):
             continue
         solve = out["solves"][-1]
         if m := NEWTON.match(line):
-            solve["newton"].append((int(m[1]), _number(m[2])))
+            solve["energy"].append(_energy_at(solve, int(m[1]), _number(m[2])))
+            solve["newton"].append((int(m[1]), _number(m[3])))
+        elif m := STARTING.match(line):
+            solve["f0"] = _number(m[1])
         elif m := FINISHED.match(line):
             solve["finished"] = (m[1].strip(), int(m[2]), _number(m[3]))
         elif m := DISTANCE.match(line):
@@ -433,6 +442,28 @@ def _polyfem(lines):
         elif line.startswith("Overshot target separation"):
             solve["overshot"] = True
     return out
+
+
+def _energy_at(solve, k, change):
+    """The energy at Newton iterate k of a solve whose energies up to k - 1 are in
+    solve["energy"]: its f₀ at the first iterate (k = 0, where PolyFEM logs the change as nan),
+    else the last iterate's minus `change`, the |Δf| PolyFEM logged -- its line search accepts
+    only steps that lower the energy. None where that is not known (no f₀ in the log)."""
+    if k == 0 or change is None or not np.isfinite(change):
+        return solve["f0"]
+    last = solve["energy"][-1] if solve["energy"] else None
+    return None if last is None else last - change
+
+
+def _newton_series(progress):
+    """A PolyFEM operation's Newton iterations one solve after another: (their gradient norms,
+    their energies, nan where a log does not tell, and the index where each solve starts)."""
+    gradients, energies, starts = [], [], []
+    for solve in progress["solves"]:
+        starts.append(len(gradients))
+        gradients += [np.nan if g is None else g for _, g in solve["newton"]]
+        energies += [np.nan if e is None else e for e in solve["energy"]]
+    return np.array(gradients, dtype=float), np.array(energies, dtype=float), starts
 
 
 def _progress_title(component, progress, running):
@@ -1375,7 +1406,9 @@ class Gui:
         iteration starts and where each stuck-refine came; an offset log's energy -- E, its
         AMIPS term, its band term ("upper bound" under exact_swept, _energy()) -- a point where
         each is measured, on the operation axis with a line where each iteration starts, or with
-        by_pass one after another (_passes()) with a line where each turn starts. One x axis for
+        by_pass one after another (_passes()) with a line where each turn starts; a smoothing's
+        or a separation's gradient norm and energy per Newton iteration (_newton_series), a line
+        where each solve starts, and a separation's gap after each solve. One x axis for
         all while they share it. A log axis for a series all above 0 that spans a factor of 20
         (tools/plot_stage_log.py's rule). Fit to the data again when the log grows."""
         psim, implot = self.psim, self.implot
@@ -1416,16 +1449,14 @@ class Gui:
                               lines))
         targets = {}  # title -> {name: y}, a horizontal line each
         if newton:
-            # Each Newton iteration's gradient norm, one solve after another, a line where each
-            # starts; and a separation's gap after each solve, against its target sep.
-            gradients, starts = [], []
-            for solve in progress["solves"]:
-                starts.append(len(gradients))
-                gradients += [np.nan if g is None else g for _, g in solve["newton"]]
+            # Each Newton iteration's gradient norm and energy, one solve after another, a line
+            # where each starts; and a separation's gap after each solve, against its target sep.
+            gradients, energies, starts = _newton_series(progress)
             lines = {"solve": np.array(starts[1:], dtype=float) - 0.5} if len(starts) > 1 else {}
-            plots.append(("gradient norm per Newton iteration",
-                          np.arange(len(gradients), dtype=float),
-                          np.array(gradients, dtype=float), None, lines))
+            x = np.arange(len(gradients), dtype=float)
+            plots.append(("gradient norm per Newton iteration", x, gradients, None, lines))
+            if np.isfinite(energies).any():
+                plots.append(("energy per Newton iteration", x, energies, None, lines))
             gaps = [(i, s["gap"]) for i, s in enumerate(progress["solves"], start=1)
                     if s["gap"] is not None]
             if gaps:
@@ -1443,7 +1474,8 @@ class Gui:
             if not implot.BeginPlot(title):
                 continue
             implot.SetupAxes("", "", fit, fit)
-            if ys.min() > 0 and ys.max() / ys.min() >= 20:
+            finite = ys[np.isfinite(ys)]
+            if len(finite) and finite.min() > 0 and finite.max() / finite.min() >= 20:
                 implot.SetupAxisScale(implot.ImAxis_Y1, implot.ImPlotScale_Log10)
             if kinds is None:
                 implot.SetNextMarkerStyle(implot.ImPlotMarker_Circle)
@@ -2577,8 +2609,9 @@ class Gui:
                              ("plot", "simwild's cells, cells above target and max relative\n"
                                       "quality after each operation; the offset's energy E, its\n"
                                       "AMIPS term and its band term; a smoothing's or a\n"
-                                      "separation's gradient norm per Newton iteration, and a\n"
-                                      "separation's gap after each solve against its target."),
+                                      "separation's gradient norm and energy per Newton\n"
+                                      "iteration, and a separation's gap after each solve\n"
+                                      "against its target."),
                              ("stats", "Each stage's result: vertices, cells, min and max AMIPS,\n"
                                        "whole and per body, and the time its run took.")):
                 if tab != "text":

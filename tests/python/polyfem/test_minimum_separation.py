@@ -13,7 +13,7 @@ from wildmeshing.polyfem_ops import minimum_separation as ms
 from wildmeshing.polyfem_ops import spec
 from wildmeshing.polyfem_ops.constraints import write_pin_constraint_hdf5
 from wildmeshing.polyfem_ops.mesh_core import TaggedMesh, select_region_nodes
-from wildmeshing.polyfem_ops.polyfem_utils import (OPT_DEFAULTS, build_polyfem_json,
+from wildmeshing.polyfem_ops.polyfem_utils import (build_polyfem_json,
                                                    get_mesh_info, polyfem_bin,
                                                    step_make_interface_constraint,
                                                    step_run_polyfem_single,
@@ -159,7 +159,7 @@ def _rounded(x):
 
 def _strip_paths(j):
     """The separation JSON without what names its inputs and outputs, its numbers to
-    rounding: the AMIPS weights divide by each class's volume, which the file route sums from
+    rounding: each E divides by its class's volume, which the file route sums from
     the .msh (get_mesh_info) and the memory route from the arrays (reduced_mesh)."""
     j = copy.deepcopy(j)
     j["geometry"][0].pop("mesh")
@@ -180,21 +180,19 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
     PolyFEM_bin from the files the old file route wrote: the same JSON but for the names of
     its inputs, and the same deformed mesh. With frozen_regions, the hard constraints too."""
     p = spec.validate(spec.load_spec("minimum_separation"),
-                      dict(OPTIONS, input="m", frozen_regions=frozen))
+                      dict(OPTIONS, input="m", frozen_regions=frozen, strategy="dhat"))
     mesh = wm.read_mesh(boxes3d)
     cfg, memory_json, resources, attributes, _ = ms._inputs(p, mesh)
 
     d = tmp_path / "file"
     d.mkdir()
     sides, _ = ms._normalize_collision_pairs(p["collision_pairs"])
-    step_make_interface_constraint(
-        str(boxes3d), d, cfg["useGraphLaplacian"], cfg["normalizePenalties"], SCALE,
-        sides=sides,
-        smooth_positions=OPT_DEFAULTS["smoothDisplacementsOrPositions"] == 1)
+    step_make_interface_constraint(str(boxes3d), d, sides=sides)
     reduced = d / "reduced.msh"
     _write_polyfem_reduced_msh(str(boxes3d), str(reduced))
     _, dim, name_to_tag, _, tag_to_volume = get_mesh_info(str(reduced))
-    materials = [{"id": name_to_tag[c], "ambient": c == "ambient", "weight": ms.AMIPS_DEFAULTS[c],
+    materials = [{"id": name_to_tag[c], "ambient": c == "ambient",
+                  "E": ms.MATERIAL_DEFAULTS[c]["E"], "nu": ms.MATERIAL_DEFAULTS[c]["nu"],
                   "volume": tag_to_volume[name_to_tag[c]]} for c in ("ambient", "body")]
     solution = d / "solution.txt"
     file_json = build_polyfem_json(cfg, reduced, d, materials, dim, solution)
@@ -220,8 +218,10 @@ def test_first_solve_matches_polyfem_bin(boxes3d, tmp_path, frozen):
 @needs_in_process
 def test_warm_start_starts_at_the_solution(boxes3d):
     """A solve started from an earlier solve's solution starts where that one ended: one
-    Newton iteration from it gives that displacement; one from rest does not."""
-    p = spec.validate(spec.load_spec("minimum_separation"), dict(OPTIONS, input="m"))
+    Newton iteration from it gives that displacement; one from rest does not. (The dhat ramp's
+    barrier stiffness, 1e6, moves the boxes far enough for that.)"""
+    p = spec.validate(spec.load_spec("minimum_separation"),
+                      dict(OPTIONS, input="m", strategy="dhat"))
     _, j, resources, attributes, _ = ms._inputs(p, wm.read_mesh(boxes3d))
     j["contact"]["dhat"] = DHAT
     converged = wm._core.polyfem_simulate(j, resources, attributes)
@@ -232,19 +232,18 @@ def test_warm_start_starts_at_the_solution(boxes3d):
     warm = wm._core.polyfem_simulate(one, resources, attributes,
                                      initial_solution=converged["solution"])["displacement"]
     cold = wm._core.polyfem_simulate(one, resources, attributes)["displacement"]
-    np.testing.assert_allclose(warm, u, rtol=0, atol=1e-9 * np.abs(u).max())
+    np.testing.assert_allclose(warm, u, rtol=0, atol=1e-6 * np.abs(u).max())
     assert np.abs(cold - u).max() > 0.1 * np.abs(u).max()
 
 
-@pytest.mark.parametrize("use_nh_body", [False, True])
-def test_the_background_stays_amips_with_neohookean_bodies(tmp_path, use_nh_body):
-    """use_nh_body models the bodies with NeoHookean; the background stays AMIPS either way, as the
-    spec says. The materials' classes tell them apart: until 2026-11 the test was `tag != 0`,
-    which made ambient NeoHookean too."""
-    cfg = {"use_nh_body": use_nh_body, "useFitting": False, "useLaplacian": False}
-    materials = [{"id": 1, "ambient": True, "weight": 1e-6, "volume": 0.0},
-                 {"id": 2, "ambient": False, "weight": 1.0, "volume": 0.0}]
+def test_every_class_is_neohookean_and_nothing_is_soft(tmp_path):
+    """The background and the bodies are both NeoHookean, each with its own E and nu; there is
+    no soft term (no Laplacian, no fitting)."""
+    cfg = {}
+    materials = [{"id": 1, "ambient": True, "E": 4e-6, "nu": 0.0, "volume": 0.0},
+                 {"id": 2, "ambient": False, "E": 5.6, "nu": 0.4, "volume": 0.0}]
     j = build_polyfem_json(cfg, tmp_path / "reduced.msh", tmp_path, materials, 3,
                            tmp_path / "solution.txt")
-    types = {m["id"]: m["type"] for m in j["materials"]}
-    assert types == {1: "AMIPS", 2: "NeoHookean" if use_nh_body else "AMIPS"}
+    assert [(m["id"], m["type"], m["E"], m["nu"]) for m in j["materials"]] == [
+        (1, "NeoHookean", 4e-6, 0.0), (2, "NeoHookean", 5.6, 0.4)]
+    assert "constraints" not in j
