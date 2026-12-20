@@ -41,10 +41,8 @@ namespace wmtk::components::tetwild {
 
 namespace {
 
-std::optional<Vector3d> solve_extrusion_direction(
-    const std::vector<Vector3d>& normals,
-    double bound,
-    bool maximize_margin)
+std::optional<Vector3d>
+solve_extrusion_direction(const std::vector<Vector3d>& normals, double bound, bool maximize_margin)
 {
     std::optional<Vector3d> best;
     double best_margin = 0;
@@ -175,21 +173,16 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
     return refined;
 }
 
-std::pair<size_t, size_t> TetWildMesh::refine_sizing_near_vertices(
-    const std::vector<size_t>& seeds,
-    int rings,
-    double factor)
+std::pair<size_t, size_t>
+TetWildMesh::refine_sizing_near_vertices(const std::vector<size_t>& seeds, int rings, double factor)
 {
     const auto one_ring = [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); };
     const auto region = utils::grow_vertex_region(seeds, rings, one_ring);
     const auto sizing = [this](size_t v) -> double& {
         return m_vertex_attribute[v].m_sizing_scalar;
     };
-    const auto refined = utils::apply_sizing_refinement(
-        region,
-        factor,
-        m_params.stuck_refine_floor(),
-        sizing);
+    const auto refined =
+        utils::apply_sizing_refinement(region, factor, m_params.stuck_refine_floor(), sizing);
     gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
     return {refined.size(), region.size()};
 }

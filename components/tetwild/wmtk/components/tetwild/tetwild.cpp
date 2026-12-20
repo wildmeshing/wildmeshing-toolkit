@@ -54,9 +54,7 @@
 
 namespace wmtk::components::tetwild {
 
-static void write_extrusion_directions_txt(
-    const std::filesystem::path& path,
-    const MeshData& mesh)
+static void write_extrusion_directions_txt(const std::filesystem::path& path, const MeshData& mesh)
 {
     const auto& ids =
         std::get<DataMatrix<int64_t>>(mesh.vertex_attributes.at("tet_vertex_id").values);
@@ -64,7 +62,8 @@ static void write_extrusion_directions_txt(
         std::get<DataMatrix<double>>(mesh.vertex_attributes.at("extrusion_direction").values);
     std::ofstream out(path);
     out.imbue(std::locale::classic());
-    out << "# tet_vertex_id dx dy dz\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+    out << "# tet_vertex_id dx dy dz\n"
+        << std::setprecision(std::numeric_limits<double>::max_digits10);
     for (Eigen::Index i = 0; i < ids.rows(); ++i) {
         out << ids(i, 0) << ' ' << directions(i, 0) << ' ' << directions(i, 1) << ' '
             << directions(i, 2) << '\n';
@@ -1876,9 +1875,8 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     /////////output
     auto [max_energy, avg_energy] = mesh_new.get_max_avg_energy();
     wmtk::logger().info("final max energy = {} avg = {}", max_energy, avg_energy);
-    const size_t extrusion_failures = params.check_extrusion_directions
-                                          ? mesh_new.extrusion_direction_failures().size()
-                                          : 0;
+    const size_t extrusion_failures =
+        params.check_extrusion_directions ? mesh_new.extrusion_direction_failures().size() : 0;
     if (params.check_extrusion_directions) {
         logger().info("final extrusion direction failures = {}", extrusion_failures);
     }
@@ -2023,7 +2021,10 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
             std::filesystem::path text_output(extrusion_output);
             text_output.replace_extension(".txt");
             write_extrusion_directions_txt(text_output, extrusion_mesh);
-            logger().info("Wrote extrusion directions to {} and {}", extrusion_output, text_output.string());
+            logger().info(
+                "Wrote extrusion directions to {} and {}",
+                extrusion_output,
+                text_output.string());
         }
         if (component_io.memory()) {
             component_io.result.first["extrusion_directions"] = std::move(extrusion_mesh);
