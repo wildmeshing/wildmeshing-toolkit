@@ -177,8 +177,14 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
                 COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                         "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
                         "${PROJECT_SOURCE_DIR}/tests/python/test_v_rational.py")
+            # tetwild's freeze_tracked_faces, freeze_boundary and carry_tet_fields.
+            add_test(
+                NAME python_tetwild_freeze
+                COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                        "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                        "${PROJECT_SOURCE_DIR}/tests/python/test_tetwild_freeze.py")
         else()
-            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline and python_v_rational are not registered")
+            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline, python_v_rational and python_tetwild_freeze are not registered")
         endif()
     else()
         message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io and python_tracking are not registered")
