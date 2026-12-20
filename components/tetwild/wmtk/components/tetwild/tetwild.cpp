@@ -54,22 +54,140 @@
 
 namespace wmtk::components::tetwild {
 
+/// The extrusion directions as text, a row per surface vertex: tet_vertex_id dx dy dz feasible.
 static void write_extrusion_directions_txt(const std::filesystem::path& path, const MeshData& mesh)
 {
     const auto& ids =
         std::get<DataMatrix<int64_t>>(mesh.vertex_attributes.at("tet_vertex_id").values);
     const auto& directions =
         std::get<DataMatrix<double>>(mesh.vertex_attributes.at("extrusion_direction").values);
+    const auto& feasible =
+        std::get<DataMatrix<uint8_t>>(mesh.vertex_attributes.at("extrusion_feasible").values);
     std::ofstream out(path);
     out.imbue(std::locale::classic());
-    out << "# tet_vertex_id dx dy dz\n"
+    out << "# tet_vertex_id dx dy dz feasible\n"
         << std::setprecision(std::numeric_limits<double>::max_digits10);
     for (Eigen::Index i = 0; i < ids.rows(); ++i) {
         out << ids(i, 0) << ' ' << directions(i, 0) << ' ' << directions(i, 1) << ' '
-            << directions(i, 2) << '\n';
+            << directions(i, 2) << ' ' << int(feasible(i, 0)) << '\n';
     }
     out.close();
     if (!out) log_and_throw_error("Cannot write extrusion directions to {}", path.string());
+}
+
+/**
+ * @brief The extrusion directions as a surface mesh: the tracked surface, oriented as
+ * TetOptimizerMesh::extrusion_directions() returns it, a row per surface vertex, and per vertex
+ * `extrusion_direction` (unit, or zero), `extrusion_margin` (its smallest dot product with the
+ * normals of its faces), `extrusion_feasible` (1 or 0) and `tet_vertex_id`, the vertex's row in
+ * the output tet mesh (the get_vertices() order io::compact_slot_outputs() numbers it by).
+ */
+static MeshData extrusion_direction_mesh(
+    const TetWildMesh& mesh,
+    const TetOptimizerMesh::ExtrusionDirections& e)
+{
+    std::vector<int64_t> tet_ids(mesh.vert_capacity(), -1);
+    int64_t n = 0;
+    for (const auto& v : mesh.get_vertices()) tet_ids[v.vid(mesh)] = n++;
+
+    const Eigen::Index nv = Eigen::Index(e.vertices.size());
+    MeshData out;
+    out.V.resize(nv, 3);
+    DataMatrix<double> directions(nv, 3);
+    DataMatrix<double> margins(nv, 1);
+    DataMatrix<uint8_t> feasible(nv, 1);
+    DataMatrix<int64_t> ids(nv, 1);
+    for (Eigen::Index k = 0; k < nv; ++k) {
+        const size_t v = e.vertices[k];
+        out.V.row(k) = mesh.m_vertex_attribute[v].m_posf;
+        directions.row(k) = e.directions[k];
+        margins(k, 0) = e.margins[k];
+        feasible(k, 0) = e.feasible[k];
+        ids(k, 0) = tet_ids[v];
+    }
+    auto& triangles = out.cells[CellType::Triangle].connectivity;
+    triangles.resize(Eigen::Index(e.faces.size()), 3);
+    for (size_t i = 0; i < e.faces.size(); ++i) {
+        for (int j = 0; j < 3; ++j) {
+            triangles(Eigen::Index(i), j) =
+                std::lower_bound(e.vertices.begin(), e.vertices.end(), e.faces[i][j]) -
+                e.vertices.begin();
+        }
+    }
+    out.vertex_attributes["extrusion_direction"].values = std::move(directions);
+    out.vertex_attributes["extrusion_margin"].values = std::move(margins);
+    out.vertex_attributes["extrusion_feasible"].values = std::move(feasible);
+    out.vertex_attributes["tet_vertex_id"].values = std::move(ids);
+    return out;
+}
+
+/// What TetOptimizerMesh::extrusion_directions() found, `when` it ran: a warning per kind of
+/// failure, and the count.
+static void log_extrusion_directions(
+    const TetOptimizerMesh::ExtrusionDirections& e,
+    const char* when,
+    const double epsilon)
+{
+    if (e.vertices.empty()) {
+        logger().warn(
+            "extrusion directions {}: the tracked surface is empty, so there is no direction to "
+            "check",
+            when);
+        return;
+    }
+    if (e.n_non_manifold_edges > 0) {
+        logger().warn(
+            "extrusion directions {}: the tracked surface has {} non-manifold edges, with {} "
+            "vertices: does the input self-intersect, or touch itself?",
+            when,
+            e.n_non_manifold_edges,
+            e.n_non_manifold_vertices);
+    }
+    if (e.n_non_orientable_components > 0) {
+        logger().warn(
+            "extrusion directions {}: {} components of the tracked surface are not orientable, "
+            "with {} vertices",
+            when,
+            e.n_non_orientable_components,
+            e.n_non_orientable_vertices);
+    }
+    if (e.n_degenerate_faces > 0) {
+        logger().warn(
+            "extrusion directions {}: {} tracked faces have zero area, with {} vertices",
+            when,
+            e.n_degenerate_faces,
+            e.n_degenerate_vertices);
+    }
+    if (e.n_turned_faces > 0) {
+        logger().warn(
+            "extrusion directions {}: {} tracked faces turned to orient their components "
+            "consistently; the mesh's triangle block has them the other way",
+            when,
+            e.n_turned_faces);
+    }
+    if (e.n_zero_orientation_faces > 0) {
+        logger().warn(
+            "extrusion directions {}: {} tracked faces have orientation count 0, coincident "
+            "sheets facing opposite ways; they face as the faces around them",
+            when,
+            e.n_zero_orientation_faces);
+    }
+    if (e.n_failures > 0) {
+        logger().warn(
+            "extrusion directions {}: {} of {} surface vertices have no feasible direction "
+            "(epsilon {})",
+            when,
+            e.n_failures,
+            e.vertices.size(),
+            epsilon);
+    } else {
+        logger().info(
+            "extrusion directions {}: all {} surface vertices have a feasible direction (epsilon "
+            "{})",
+            when,
+            e.vertices.size(),
+            epsilon);
+    }
 }
 
 /**
@@ -264,6 +382,18 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     if (params.check_extrusion_directions) {
         if (!(params.extrusion_direction_epsilon > 0 && params.extrusion_direction_epsilon <= 1)) {
             log_and_throw_error("extrusion_direction_epsilon must be in (0, 1].");
+        }
+    }
+    // Refused here rather than when it is written, after the run and the main outputs.
+    if (!extrusion_output.empty()) {
+        std::string ext = std::filesystem::path(extrusion_output).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+            return char(std::tolower(c));
+        });
+        if (ext != ".vtu" && ext != ".msh") {
+            log_and_throw_error(
+                "extrusion_directions_output must end in .vtu or .msh: {}",
+                extrusion_output);
         }
     }
     params.split_high_valence_threshold = json_params["split_high_valence_threshold"];
@@ -1382,6 +1512,17 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
 
     mesh_new.consolidate_mesh();
 
+    // check_extrusion_directions: the surface the insertion made, checked once. No operation
+    // takes a feasible extrusion direction from a vertex (OptimizerParameters::
+    // check_extrusion_directions), so a vertex without one at the end lacks it here already, or
+    // comes from splitting an edge between two such vertices.
+    size_t extrusion_failures_inserted = 0;
+    if (params.check_extrusion_directions) {
+        const auto inserted = mesh_new.extrusion_directions();
+        log_extrusion_directions(inserted, "after insertion", params.extrusion_direction_epsilon);
+        extrusion_failures_inserted = inserted.n_failures;
+    }
+
     // The tracked surface's topology right after the insertion, by the rule of the input's and
     // the output's: what the optimization keeps, so with filter "none" the output's.
     std::vector<int> ecs_inserted;
@@ -1429,7 +1570,12 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     // The sizing mesh sets the vertices' sizing before the improvement, and caps it after every
     // pass (TetOptimizerMesh::apply_sizing_mesh).
     if (sizing_mesh) mesh_new.set_sizing_mesh(sizing_mesh);
-    mesh_new.mesh_improvement(max_its, params.check_extrusion_directions);
+    mesh_new.mesh_improvement(max_its);
+    if (params.check_extrusion_directions) {
+        logger().info(
+            "refused {} operations that would take a vertex's extrusion direction",
+            mesh_new.m_extrusion_refusals.load());
+    }
     // The open-boundary guarantee, audited: every edge still carrying the order2 tag lies in its
     // tube (tag_order2_edges()). Edges the operations made open carry no tag and are not counted.
     const size_t n_out = mesh_new.tagged_edges_outside(TetWildMesh::FeatureEdgeAttributes::order2);
@@ -1875,15 +2021,14 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     /////////output
     auto [max_energy, avg_energy] = mesh_new.get_max_avg_energy();
     wmtk::logger().info("final max energy = {} avg = {}", max_energy, avg_energy);
-    const size_t extrusion_failures =
-        params.check_extrusion_directions ? mesh_new.extrusion_direction_failures().size() : 0;
-    if (params.check_extrusion_directions) {
-        logger().info("final extrusion direction failures = {}", extrusion_failures);
-    }
+    // check_extrusion_directions: the output's surface, its directions, from one solve. Returned
+    // whatever the run's other criteria say, with a feasibility flag per vertex.
+    std::optional<TetOptimizerMesh::ExtrusionDirections> extrusion;
     MeshData extrusion_mesh;
-    if (params.check_extrusion_directions && extrusion_failures == 0 && all_rounded &&
-        max_energy < params.stop_energy) {
-        extrusion_mesh = mesh_new.extrusion_direction_mesh();
+    if (params.check_extrusion_directions) {
+        extrusion = mesh_new.extrusion_directions();
+        log_extrusion_directions(*extrusion, "final", params.extrusion_direction_epsilon);
+        extrusion_mesh = extrusion_direction_mesh(mesh_new, *extrusion);
     }
 
     const std::string report_file = json_params["report"];
@@ -1898,9 +2043,16 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         report["sizing_mesh"] = !sizing_selector.empty();
         report["threads"] = NUM_THREADS;
         report["#iterations"] = mesh_new.m_iterations_used;
-        if (params.check_extrusion_directions) {
-            report["extrusion_direction_failures"] = extrusion_failures;
-            report["#extrusion_directions"] = extrusion_mesh.V.rows();
+        if (extrusion) {
+            report["extrusion_direction_failures"] = extrusion->n_failures;
+            report["#extrusion_directions"] = extrusion->vertices.size();
+            report["extrusion_direction_failures_inserted"] = extrusion_failures_inserted;
+            report["extrusion_direction_refusals"] = mesh_new.m_extrusion_refusals.load();
+            report["extrusion_non_manifold_edges"] = extrusion->n_non_manifold_edges;
+            report["extrusion_non_orientable_components"] = extrusion->n_non_orientable_components;
+            report["extrusion_degenerate_faces"] = extrusion->n_degenerate_faces;
+            report["extrusion_turned_faces"] = extrusion->n_turned_faces;
+            report["extrusion_zero_orientation_faces"] = extrusion->n_zero_orientation_faces;
         }
         // What the final coarsening pass bought. All zero when coarsen_pass is off, which is
         // also how an A/B tells the two arms apart.
@@ -1936,10 +2088,14 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         if (max_energy > params.stop_energy) {
             log_and_throw_error("Max energy is too large.");
         }
-        if (extrusion_failures != 0) {
+        if (extrusion && extrusion->vertices.empty()) {
+            log_and_throw_error("The tracked surface is empty: no extrusion direction to check.");
+        }
+        if (extrusion && extrusion->n_failures != 0) {
             log_and_throw_error(
-                "{} tracked surface vertices fail the extrusion direction check.",
-                extrusion_failures);
+                "{} of {} tracked surface vertices have no feasible extrusion direction.",
+                extrusion->n_failures,
+                extrusion->vertices.size());
         }
         // Regression guard for the sizing-refinement stall: an input that normally converges
         // in a handful of iterations and suddenly needs the whole budget means the
@@ -2015,7 +2171,7 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         // polyfem.
         io::write_mesh(output_path + "_envelope.msh", envelope_out);
     }
-    if (extrusion_mesh.V.rows() != 0) {
+    if (extrusion) {
         if (!extrusion_output.empty()) {
             io::write_mesh(extrusion_output, extrusion_mesh);
             std::filesystem::path text_output(extrusion_output);

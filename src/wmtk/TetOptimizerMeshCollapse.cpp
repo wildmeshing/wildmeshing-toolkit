@@ -759,8 +759,21 @@ bool TetOptimizerMesh::smooth_vertex_reversible(const size_t vid, CoarsenScratch
         scr.saved_qualities.emplace_back(tid, cell_quality(tid));
     }
 
+    // check_extrusion_directions: the collapse's own check (tracked_surface_after()) reads the
+    // merged vertex's star alone, and this composite moves a ball of vertices; so every move of a
+    // surface vertex here keeps the extrusion directions of the vertices around it, as a smoothing
+    // of its own would (TetMesh::smooth_vertex()).
+    const bool check_extrusion =
+        m_params.check_extrusion_directions && m_vertex_attribute.at(vid).m_is_on_surface;
+    std::vector<size_t> around, infeasible;
+    if (check_extrusion) {
+        around = face_corners(tracked_faces_around({vid}, false));
+        infeasible = extrusion_infeasible_among(around);
+    }
+
     if (smooth_before(t) && smooth_after(t)) {
-        return true;
+        if (!check_extrusion || extrusion_kept(around, infeasible)) return true;
+        ++m_extrusion_refusals;
     }
 
     m_vertex_attribute[vid] = scr.saved_vertex;

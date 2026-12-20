@@ -1286,12 +1286,59 @@ public:
     std::optional<history::CurveHistory> finish_curve_history(
         const history::CurveHistory* input = nullptr);
 
-    /// m_params.check_surface_folds; see there.
-    bool checks_tracked_surface() const override { return m_params.check_surface_folds; }
+    /// m_params.check_surface_folds or m_params.check_extrusion_directions; see there.
+    bool checks_tracked_surface() const override
+    {
+        return m_params.check_surface_folds || m_params.check_extrusion_directions;
+    }
     void tracked_surface_before(const std::vector<size_t>& vs, bool all) override;
     bool tracked_surface_after(const std::vector<size_t>& vs, bool all) override;
     /// The operations check_surface_folds refused.
     std::atomic<size_t> m_surface_fold_refusals = 0;
+    /// The operations check_extrusion_directions refused.
+    std::atomic<size_t> m_extrusion_refusals = 0;
+
+    /**
+     * @brief The extrusion directions of the whole tracked surface (OptimizerParameters::
+     * check_extrusion_directions), from one pass over the tets and one solve per vertex.
+     *
+     * The surface is every tracked face once, oriented as orient_tracked_face() orients it -- as
+     * the tagged output's triangle block has it -- except where a component of faces joined at
+     * manifold edges is not oriented consistently: there the faces against the side with the
+     * larger area are turned (utils::orient_by_majority()). A vertex has no feasible direction
+     * (`feasible` 0) when it is on an edge with more than two tracked faces, in a component no
+     * orientation makes consistent, on a face of zero area, or when no unit d has d . n >=
+     * extrusion_direction_epsilon for the unit normal n of each of its faces.
+     */
+    struct ExtrusionDirections
+    {
+        /// The tracked faces, each once, oriented as above; vertex ids index m_vertex_attribute.
+        std::vector<std::array<size_t, 3>> faces;
+        /// The vertices of `faces`, ascending, and per vertex: the maximum-margin direction over
+        /// its faces of nonzero area (utils::max_margin_extrusion_direction(): for a vertex
+        /// without a feasible direction the best candidate, zero if it has no such face), its
+        /// margin, and whether it is feasible.
+        std::vector<size_t> vertices;
+        std::vector<Vector3d> directions;
+        std::vector<double> margins;
+        std::vector<uint8_t> feasible;
+        size_t n_failures = 0;
+        /// Of those, the vertices on an edge with more than two tracked faces, in a component no
+        /// orientation makes consistent, and on a face of zero area.
+        size_t n_non_manifold_vertices = 0;
+        size_t n_non_orientable_vertices = 0;
+        size_t n_degenerate_vertices = 0;
+        /// Edges with more than two tracked faces; components no orientation makes consistent;
+        /// faces whose area vector is zero; faces turned to orient their component consistently;
+        /// faces whose orientation count is 0 -- coincident sheets facing opposite ways -- which
+        /// the tie-break orients (orient_tied_faces()).
+        size_t n_non_manifold_edges = 0;
+        size_t n_non_orientable_components = 0;
+        size_t n_degenerate_faces = 0;
+        size_t n_turned_faces = 0;
+        size_t n_zero_orientation_faces = 0;
+    };
+    ExtrusionDirections extrusion_directions() const;
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
@@ -1310,6 +1357,24 @@ public:
         size_t star_folds = 0;
     };
     wmtk::threading::enumerable_thread_specific<SurfaceFolds> m_surface_folds_before;
+    /// For check_extrusion_directions: the vertices of the tracked faces around an operation
+    /// with no feasible extrusion direction before it, sorted.
+    wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_extrusion_infeasible_before;
+    /**
+     * @brief Whether vertex v has a feasible extrusion direction (check_extrusion_directions),
+     * from its star alone (faces_at_vertex()) as the fold checks read it: its tracked faces,
+     * oriented by orient_tracked_face(), meet two by two at each edge with opposite orientations,
+     * have a nonzero area, and admit a unit d with d . n >= extrusion_direction_epsilon. True
+     * for a vertex with no tracked face.
+     */
+    bool extrusion_feasible_at(size_t v) const;
+    /// Of `vs`, sorted, those extrusion_feasible_at() refuses.
+    std::vector<size_t> extrusion_infeasible_among(const std::vector<size_t>& vs) const;
+    /// The corners of `faces`, sorted, each once.
+    static std::vector<size_t> face_corners(const std::vector<std::array<size_t, 3>>& faces);
+    /// Whether every vertex of `vs` without a feasible extrusion direction is in `before`
+    /// (sorted): what check_extrusion_directions requires after an operation.
+    bool extrusion_kept(const std::vector<size_t>& vs, const std::vector<size_t>& before) const;
     /// The tracked faces, oriented, their area vectors summed; and, over their vertices, the
     /// faces of each one's tracked star not facing along that star's sum.
     Eigen::Vector3d tracked_area_normal(const std::vector<std::array<size_t, 3>>& faces) const;
@@ -1329,7 +1394,7 @@ public:
     /// pass name into the file name; the base's own "debug_<N>" names are unchanged. The
     /// TriOptimizerMesh twin.
     std::string m_debug_pass_name;
-    void mesh_improvement(int max_its = 80, bool recheck_after_postprocessing = false);
+    void mesh_improvement(int max_its = 80);
     std::tuple<double, double> local_operations(
         const std::array<int, 4>& ops,
         bool collapse_limit_length = true);
@@ -1731,8 +1796,6 @@ protected:
      * gating the opening one alone is not enough.
      */
     virtual bool optimization_bare_coarsen_passes() const { return true; }
-    /// Check application-specific convergence criteria, optionally refining for the next pass.
-    virtual bool optimization_update_constraints(bool /*refine*/) { return true; }
     virtual void write_optimization_debug_output(const std::string& path) = 0;
     virtual void optimization_sanity_checks_extra() {}
 
@@ -2088,6 +2151,11 @@ protected:
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges).
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
+        /// check_extrusion_directions, on a surface edge: the ends and the third corners of its
+        /// tracked faces, the vertices whose stars the split changes, sorted; and those of them
+        /// with no feasible extrusion direction before it.
+        std::vector<size_t> extrusion_vertices;
+        std::vector<size_t> extrusion_infeasible;
     };
     wmtk::threading::enumerable_thread_specific<SplitInfoCache> split_cache;
 
