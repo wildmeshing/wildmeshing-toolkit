@@ -167,6 +167,31 @@ def test_tracked_faces_only(case):
     assert volumes(x, t).sum() == pytest.approx(1, abs=1e-12)
 
 
+def test_stuck_refinement_and_extrusion_recovery():
+    """Stuck refinement on (it lowers the sizing around the worst tets, never at a frozen vertex)
+    and extrusion recovery on: the frozen faces as they were, every vertex with a direction."""
+    case = Case()
+    out, report = wm.tetwild(
+        {**OPTIONS, "stuck_refine_factor": 0.5, "stuck_refine_force_split": True,
+         "stop_energy": 3.2, "max_iterations": 6, "freeze_tracked_faces": True,
+         "freeze_boundary": True, "force_extrusion_directions": True},
+        {"m": case.mesh()})
+    m = out["mesh"]
+    iv = m["vertex_attributes"]["input_vertex"]["values"][:, 0]
+    where = {int(i): k for k, i in enumerate(iv) if i >= 0}
+    frozen = np.union1d(np.unique(case.triangles), np.unique(case.boundary))
+    out_of = np.full(len(case.points), -1)
+    out_of[frozen] = [where[int(v)] for v in frozen]
+    t = m["cells"]["tetrahedron"]["connectivity"]
+    assert len(t) > 10 * len(case.cells)  # refined
+    assert np.array_equal(m["V"][out_of[frozen]], case.points[frozen])
+    assert rows(m["cells"]["triangle"]["connectivity"]) == rows(out_of[case.triangles])
+    assert rows(boundary(t)) == rows(out_of[case.boundary])
+    assert np.all(volumes(m["V"], t) > 0)
+    assert report["extrusion_direction_failures"] == 0
+    assert report["extrusion_recovery_success"]
+
+
 def test_carried_fields_keep_their_type():
     """An integer field comes back integer, a multi-column field with its columns."""
     case = Case()

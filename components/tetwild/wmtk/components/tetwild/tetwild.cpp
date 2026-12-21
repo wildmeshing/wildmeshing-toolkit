@@ -143,6 +143,13 @@ static void log_extrusion_directions(
             e.n_non_manifold_edges,
             e.n_non_manifold_vertices);
     }
+    if (e.n_pinched_vertices > 0) {
+        logger().warn(
+            "extrusion directions {}: at {} vertices the tracked faces form more than one fan: "
+            "does the input touch itself at a vertex?",
+            when,
+            e.n_pinched_vertices);
+    }
     if (e.n_non_orientable_components > 0) {
         logger().warn(
             "extrusion directions {}: {} components of the tracked surface are not orientable, "
@@ -378,8 +385,14 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     params.feature_envelope_ratio = json_params["feature_envelope_ratio"];
     params.stop_energy = json_params["stop_energy"];
     std::string extrusion_output = json_params["extrusion_directions_output"];
-    params.check_extrusion_directions =
-        bool(json_params["check_extrusion_directions"]) || !extrusion_output.empty();
+    params.force_extrusion_directions = json_params["force_extrusion_directions"];
+    params.extrusion_max_refinement_passes = json_params["extrusion_max_refinement_passes"];
+    if (params.extrusion_max_refinement_passes < 0) {
+        log_and_throw_error("extrusion_max_refinement_passes must be nonnegative.");
+    }
+    params.check_extrusion_directions = params.force_extrusion_directions ||
+                                        bool(json_params["check_extrusion_directions"]) ||
+                                        !extrusion_output.empty();
     if (params.check_extrusion_directions && extrusion_output.empty() && !component_io.memory()) {
         extrusion_output = output_path + "_extrusion_directions.vtu";
     }
@@ -440,6 +453,10 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     params.stuck_refine_num_worst = json_params["stuck_refine_num_worst"];
     params.stuck_refine_rings = json_params["stuck_refine_rings"];
     params.stuck_refine_factor = json_params["stuck_refine_factor"];
+    if (params.force_extrusion_directions &&
+        !(params.stuck_refine_factor > 0 && params.stuck_refine_factor < 1)) {
+        log_and_throw_error("stuck_refine_factor must be in (0, 1) for extrusion recovery.");
+    }
     params.stuck_refine_force_split = json_params["stuck_refine_force_split"];
     params.stuck_refine_min_scalar = json_params["stuck_refine_min_scalar"];
     params.stuck_refine_gradation = json_params["stuck_refine_gradation"];
@@ -1539,10 +1556,12 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     // check_extrusion_directions), so a vertex without one at the end lacks it here already, or
     // comes from splitting an edge between two such vertices.
     size_t extrusion_failures_inserted = 0;
+    size_t manifold_failures_inserted = 0;
     if (params.check_extrusion_directions) {
         const auto inserted = mesh_new.extrusion_directions();
         log_extrusion_directions(inserted, "after insertion", params.extrusion_direction_epsilon);
         extrusion_failures_inserted = inserted.n_failures;
+        manifold_failures_inserted = inserted.manifold_failures.size();
     }
 
     // The tracked surface's topology right after the insertion, by the rule of the input's and
@@ -2051,6 +2070,17 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         extrusion = mesh_new.extrusion_directions();
         log_extrusion_directions(*extrusion, "final", params.extrusion_direction_epsilon);
         extrusion_mesh = extrusion_direction_mesh(mesh_new, *extrusion);
+        if (params.force_extrusion_directions && extrusion->n_failures > 0) {
+            logger().warn(
+                "Extrusion recovery incomplete after {} passes: {} manifold failures, and {} it "
+                "does not address (non-manifold or pinched {}, non-orientable {}, zero-area {}).",
+                mesh_new.m_extrusion_recovery_passes,
+                extrusion->manifold_failures.size(),
+                extrusion->n_failures - extrusion->manifold_failures.size(),
+                extrusion->n_non_manifold_failures,
+                extrusion->n_non_orientable_failures,
+                extrusion->n_degenerate_failures);
+        }
     }
 
     const std::string report_file = json_params["report"];
@@ -2067,6 +2097,17 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         report["#iterations"] = mesh_new.m_iterations_used;
         if (extrusion) {
             report["extrusion_direction_failures"] = extrusion->n_failures;
+            report["extrusion_manifold_failures_inserted"] = manifold_failures_inserted;
+            report["extrusion_manifold_failures"] = extrusion->manifold_failures.size();
+            report["extrusion_non_manifold_failures"] = extrusion->n_non_manifold_failures;
+            report["extrusion_non_orientable_failures"] = extrusion->n_non_orientable_failures;
+            report["extrusion_degenerate_failures"] = extrusion->n_degenerate_failures;
+            report["extrusion_pinched_vertices"] = extrusion->n_pinched_vertices;
+            report["extrusion_recovery_passes"] = mesh_new.m_extrusion_recovery_passes;
+            // Every vertex of a nonempty surface has a direction: the failures recovery does not
+            // address count too.
+            report["extrusion_recovery_success"] =
+                !extrusion->vertices.empty() && extrusion->n_failures == 0;
             report["#extrusion_directions"] = extrusion->vertices.size();
             report["extrusion_direction_failures_inserted"] = extrusion_failures_inserted;
             report["extrusion_direction_refusals"] = mesh_new.m_extrusion_refusals.load();

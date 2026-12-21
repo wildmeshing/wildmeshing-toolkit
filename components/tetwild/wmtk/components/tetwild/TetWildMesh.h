@@ -427,6 +427,12 @@ public:
     /// due for any frozen edge over twice the split length. The pass would then split without
     /// end, the tets ever flatter; this way the other passes improve them before the next split.
     bool split_edge_is_due(const Tuple& e) const override;
+    /// Frozen, the frozen vertices keep their sizing, in stuck-element refinement and extrusion
+    /// recovery alike: lowered, it would only split the edges from them, each split leaving a tet
+    /// on a frozen edge or face flatter, with nothing a later pass can do about the frozen side.
+    std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int n_rings) override;
     bool swap_edge_before(const Tuple& t) override;
     bool swap_edge_44_before(const Tuple& t) override;
     bool swap_edge_56_before(const Tuple& t) override;

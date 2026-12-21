@@ -41,9 +41,49 @@ std::tuple<double, double> TetOptimizerMesh::optimization_quality_stats()
     return get_max_avg_energy();
 }
 
+std::pair<size_t, size_t> TetOptimizerMesh::refine_sizing_near_vertices(
+    const std::vector<size_t>& seeds,
+    int n_rings)
+{
+    const auto region = utils::grow_vertex_region(seeds, n_rings, [this](size_t v) {
+        return get_one_ring_vids_for_vertex_adj(v);
+    });
+    const auto refined = utils::apply_sizing_refinement(
+        region,
+        m_params.stuck_refine_factor,
+        m_params.stuck_refine_floor(),
+        [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
+    return {refined.size(), region.size()};
+}
+
+bool TetOptimizerMesh::refine_extrusion_failures()
+{
+    const auto surface = extrusion_directions();
+    if (surface.manifold_failures.empty()) return false;
+
+    const auto [refined, region_size] = refine_sizing_near_vertices(surface.manifold_failures, 1);
+    if (refined == 0) {
+        logger().warn("Extrusion recovery reached the sizing floor.");
+        return false;
+    }
+    ++m_extrusion_recovery_passes;
+    logger().info(
+        "Extrusion recovery pass {}: {} manifold failures, minimum margin {:.6g}, "
+        "refined {} of {} vertices, {} tets",
+        m_extrusion_recovery_passes,
+        surface.manifold_failures.size(),
+        *std::min_element(surface.margins.begin(), surface.margins.end()),
+        refined,
+        region_size,
+        tet_size());
+    return true;
+}
+
 void TetOptimizerMesh::mesh_improvement(int max_its)
 {
     m_iterations_used = 0;
+    m_extrusion_recovery_passes = 0;
     if (optimization_stop_at_float() && round_and_check_all_rounded()) {
         logger().info("===== All vertices are rounded. Stop. =====");
         return;
@@ -114,7 +154,13 @@ void TetOptimizerMesh::mesh_improvement(int max_its)
                     cnt_verts - cnt_round,
                     cnt_verts);
             } else if (sizing_mesh_allows_stop()) {
-                break;
+                // TetWild only. Spend a recovery pass only when the next iteration
+                // can use the new sizing. The final output is checked independently.
+                if (!m_params.force_extrusion_directions || it + 1 == max_its ||
+                    m_extrusion_recovery_passes >= m_params.extrusion_max_refinement_passes ||
+                    !refine_extrusion_failures()) {
+                    break;
+                }
             }
         }
 

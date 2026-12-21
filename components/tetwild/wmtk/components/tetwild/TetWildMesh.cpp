@@ -111,47 +111,15 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
             seeds.push_back(v);
         }
     }
-    const auto one_ring = [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); };
-    auto region = utils::grow_vertex_region(seeds, n_rings, one_ring);
-    // A frozen vertex keeps its sizing: lowered, it would only split the edges from it, each
-    // split leaving a tet on a frozen edge or face flatter, with nothing a later pass can do
-    // about the frozen side.
-    if (m_freezing) {
-        for (auto it = region.begin(); it != region.end();)
-            it = is_frozen(*it) ? region.erase(it) : std::next(it);
-    }
-
-    const auto sizing = [this](size_t v) -> double& {
-        return m_vertex_attribute[v].m_sizing_scalar;
-    };
-
-    // Apply the multiplicative refinement, clamped at the floor.
-    const auto refined = utils::apply_sizing_refinement(
-        region,
-        m_params.stuck_refine_factor,
-        m_params.stuck_refine_floor(),
-        sizing);
+    const auto [refined, region_size] = refine_sizing_near_vertices(seeds, n_rings);
     utils::warn_if_sizing_at_floor(
         m_warned_sizing_floor,
-        region.size(),
-        refined.size(),
+        region_size,
+        refined,
         m_params.stuck_refine_floor(),
         m_params.l,
         m_params.eps,
         worst.back().first);
-
-    // Grade the refined region into its surroundings (monotone, only lowers). Frozen, the
-    // frozen vertices keep their sizing through it as through the refinement (above).
-    std::vector<std::pair<size_t, double>> frozen_sizing;
-    if (m_freezing) {
-        for (const Tuple& v : get_vertices()) {
-            const size_t vid = v.vid(*this);
-            if (is_frozen(vid))
-                frozen_sizing.emplace_back(vid, m_vertex_attribute[vid].m_sizing_scalar);
-        }
-    }
-    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
-    for (const auto& [vid, s] : frozen_sizing) m_vertex_attribute[vid].m_sizing_scalar = s;
 
     // m_quality stores AMIPS^3; report its cube root to match the "max energy".
     logger().info(
@@ -159,10 +127,10 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
         "filter_energy {:.4}",
         worst.size(),
         worst.back().first,
-        refined.size(),
-        region.size(),
+        refined,
+        region_size,
         filter_energy);
-    return refined.size();
+    return refined;
 }
 
 void bfs_orient(const Eigen::MatrixXi& F, Eigen::MatrixXi& FF, Eigen::VectorXi& C)

@@ -3,6 +3,7 @@
 #include "TetWildMesh.h"
 
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/SizingField.hpp>
 
 #include <algorithm>
 
@@ -127,6 +128,33 @@ bool TetWildMesh::split_edge_is_due(const Tuple& e) const
         }
     }
     return TetOptimizerMesh::split_edge_is_due(e);
+}
+
+std::pair<size_t, size_t> TetWildMesh::refine_sizing_near_vertices(
+    const std::vector<size_t>& seeds,
+    int n_rings)
+{
+    if (!m_freezing) return TetOptimizerMesh::refine_sizing_near_vertices(seeds, n_rings);
+    auto region = utils::grow_vertex_region(seeds, n_rings, [this](size_t v) {
+        return get_one_ring_vids_for_vertex_adj(v);
+    });
+    for (auto it = region.begin(); it != region.end();)
+        it = is_frozen(*it) ? region.erase(it) : std::next(it);
+    const auto refined = utils::apply_sizing_refinement(
+        region,
+        m_params.stuck_refine_factor,
+        m_params.stuck_refine_floor(),
+        [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
+    // The gradation lowers whatever is near the refined vertices: the frozen ones keep theirs.
+    std::vector<std::pair<size_t, double>> frozen_sizing;
+    for (const Tuple& v : get_vertices()) {
+        const size_t vid = v.vid(*this);
+        if (is_frozen(vid))
+            frozen_sizing.emplace_back(vid, m_vertex_attribute[vid].m_sizing_scalar);
+    }
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
+    for (const auto& [vid, s] : frozen_sizing) m_vertex_attribute[vid].m_sizing_scalar = s;
+    return {refined.size(), region.size()};
 }
 
 bool TetWildMesh::smooth_before(const Tuple& t)
