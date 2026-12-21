@@ -45,10 +45,9 @@ std::pair<size_t, size_t> TetOptimizerMesh::refine_sizing_near_vertices(
     const std::vector<size_t>& seeds,
     int n_rings)
 {
-    const auto region = utils::grow_vertex_region(
-        seeds,
-        n_rings,
-        [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); });
+    const auto region = utils::grow_vertex_region(seeds, n_rings, [this](size_t v) {
+        return get_one_ring_vids_for_vertex_adj(v);
+    });
     const auto refined = utils::apply_sizing_refinement(
         region,
         m_params.stuck_refine_factor,
