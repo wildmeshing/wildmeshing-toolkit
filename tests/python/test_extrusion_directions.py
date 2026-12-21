@@ -280,9 +280,11 @@ class ExtrusionDirections(unittest.TestCase):
     def test_veto(self):
         # A wide envelope and a large epsilon: without the check, the optimization (folds
         # checked) leaves vertices of a sphere with no direction; with it, those operations are
-        # refused, and every vertex keeps the direction the insertion gave it.
+        # refused, and every vertex keeps the direction the insertion gave it. One thread: with
+        # more, the operations' order changes from run to run, and how many vertices the run
+        # without the check spoils with it (1 to 15 at 2 to 8 threads, sometimes none).
         V, F = icosphere()
-        opts = {"eps_rel": 0.05, "extrusion_direction_epsilon": 0.8}
+        opts = {"eps_rel": 0.05, "extrusion_direction_epsilon": 0.8, "num_threads": 1}
         off, _ = run(V, F, check_extrusion_directions=False, **opts)
         self.assertTrue(infeasible(np.asarray(off["mesh"]["V"]),
                                    np.asarray(off["mesh"]["cells"]["triangle"]["connectivity"]), 0.8))
