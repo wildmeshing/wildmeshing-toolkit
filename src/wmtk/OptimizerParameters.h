@@ -276,6 +276,10 @@ struct OptimizerParameters
      * does. TetOptimizerMesh::extrusion_directions() checks the whole surface.
      */
     bool check_extrusion_directions = false;
+    /// TetWild only. At ordinary convergence refine around valid manifold stars
+    /// without a direction, within both the pass budget and max_iterations.
+    bool force_extrusion_directions = false;
+    int extrusion_max_refinement_passes = 5;
     /// The smallest d . n check_extrusion_directions accepts, in (0, 1].
     double extrusion_direction_epsilon = 1e-3;
     bool interleaved_smoothing = true;

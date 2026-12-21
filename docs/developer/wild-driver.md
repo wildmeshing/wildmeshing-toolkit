@@ -28,7 +28,8 @@ moving tetwild's (3D) and triwild's (2D) implementation into it.
 
 `TetOptimizerMesh::mesh_improvement` in
 [`TetOptimizerMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/TetOptimizerMesh.cpp),
-with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same:
+with logging and debug output left out. The 2D loop in `TriOptimizerMesh.cpp` follows the same
+schedule without extrusion recovery.
 
 ```cpp
 compute_vertex_partition_morton();
@@ -56,8 +57,11 @@ for (int it = 0; it < max_its; ++it) {
     }
 
     // count the rounded vertices: cnt_round of cnt_verts
-    if (max_metric < optimization_stop_metric()) {
-        if (cnt_round == cnt_verts) break;
+    if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts &&
+        sizing_mesh_allows_stop()) {
+        if (!m_params.force_extrusion_directions || it + 1 == max_its ||
+            m_extrusion_recovery_passes >= m_params.extrusion_max_refinement_passes ||
+            !refine_extrusion_failures()) break;
     }
 
     consolidate_mesh();
@@ -109,6 +113,21 @@ max AMIPS energy and the stop is [`stop_energy`](../reference/tetwild.md#stop_en
 overrides both: its metric is each cell's quality relative to its region's target, and the stop
 is 1. With simwild's `stop_at_float`, `optimization_stop_at_float()` also ends the loop as soon as
 every vertex is rounded, and skips it when every vertex already is.
+
+**TetWild extrusion recovery.** Set `force_extrusion_directions` to true to enable the
+per-operation check and attempt recovery at ordinary convergence. A failed vertex is eligible
+if its link is one cycle or boundary path, its component is orientable and its incident faces
+have nonzero area. Each pass multiplies sizing in the union of the eligible vertices' tetrahedral
+one-rings by `stuck_refine_factor` (default 0.5), respecting the sizing floor, gradation
+and any tighter background field. Normal operations resume with the new sizing. Recovery stops
+at the floor, at `extrusion_max_refinement_passes` (default 5), or at the overall iteration limit.
+
+Check `extrusion_manifold_failures_inserted` and `extrusion_manifold_failures` to compare
+eligible failures before optimization and on the final output. `extrusion_recovery_passes`
+counts sizing reductions. `extrusion_recovery_success` means the final surface is nonempty
+and has no eligible failures. It can be true when `extrusion_non_manifold_failures` is positive.
+For a strict check of every tracked vertex, use `throw_on_fail` or check the total
+`extrusion_direction_failures` and surface size.
 
 **Consolidation.** After every iteration that does not stop, `consolidate_mesh()` compacts the
 storage: ids change, and every tuple held across it is invalid.

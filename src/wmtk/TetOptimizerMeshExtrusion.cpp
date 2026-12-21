@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <tuple>
+#include <unordered_map>
 
 namespace wmtk {
 
@@ -229,7 +230,37 @@ TetOptimizerMesh::ExtrusionDirections TetOptimizerMesh::extrusion_directions() c
         },
         NUM_THREADS);
 
+    // Every edge at a candidate already has one or two incident triangles. Its link
+    // therefore has degrees 1 or 2. Connectivity distinguishes a path/cycle from
+    // several fans meeting only at the center (e.g. two spheres touching there).
+    const auto connected_link = [&](size_t k) {
+        std::unordered_map<size_t, std::vector<size_t>> adj;
+        for (size_t s = offset[k]; s < offset[k + 1]; ++s) {
+            const auto& f = res.faces[star[s]];
+            const int j = int(std::find(f.begin(), f.end(), res.vertices[k]) - f.begin());
+            const size_t a = f[(j + 1) % 3], b = f[(j + 2) % 3];
+            adj[a].push_back(b);
+            adj[b].push_back(a);
+        }
+        std::vector<size_t> stack{adj.begin()->first};
+        while (!stack.empty()) {
+            const auto it = adj.find(stack.back());
+            stack.pop_back();
+            if (it == adj.end()) continue;
+            stack.insert(stack.end(), it->second.begin(), it->second.end());
+            adj.erase(it);
+        }
+        return adj.empty();
+    };
+
     for (size_t k = 0; k < n_vertices; ++k) {
+        if (!res.feasible[k]) {
+            if ((flags[k] & non_manifold) || !connected_link(k)) {
+                ++res.n_non_manifold_failures;
+            } else if (flags[k] == 0) {
+                res.manifold_failures.push_back(res.vertices[k]);
+            }
+        }
         res.n_failures += !res.feasible[k];
         res.n_non_manifold_vertices += (flags[k] & non_manifold) != 0;
         res.n_non_orientable_vertices += (flags[k] & non_orientable) != 0;

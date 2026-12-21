@@ -35,6 +35,8 @@
       "sizing_mesh",
       "stop_energy",
       "check_extrusion_directions",
+      "force_extrusion_directions",
+      "extrusion_max_refinement_passes",
       "extrusion_direction_epsilon",
       "extrusion_directions_output",
       "split_high_valence_threshold",
@@ -306,7 +308,20 @@
     "pointer": "/check_extrusion_directions",
     "type": "bool",
     "default": false,
-    "doc": "Require a feasible unit extrusion direction at every vertex of the tracked surface, as in section 3.3 of Bijective Projection in a Shell: a unit d with d . n >= extrusion_direction_epsilon for the unit normal n of every tracked face around the vertex, each face oriented as the output mesh's triangle block has it. The check needs a manifold, orientable surface: a vertex on an edge with more than two tracked faces, in a component that cannot be oriented consistently, or on a face of zero area has no feasible direction; an inconsistently oriented component is oriented as most of its area is, and faces whose orientation count is 0 (coincident sheets facing opposite ways) face as the faces around them. TetWild checks the surface the insertion made, then refuses every collapse, swap, smoothing and split that would take a feasible direction from a vertex (as check_surface_folds refuses folds), and checks the output's surface. So no operation makes a failure; the optimization loop and its stopping criteria are unchanged (the vetoed operations are simply not applied), and colored smoothing is turned off. The report gives extrusion_direction_failures (the output's surface vertices without a feasible direction), #extrusion_directions (its vertices), extrusion_direction_failures_inserted, extrusion_direction_refusals, and the counts of non-manifold edges, non-orientable components, zero-area faces, turned faces and faces of orientation count 0 (extrusion_non_manifold_edges, extrusion_non_orientable_components, extrusion_degenerate_faces, extrusion_turned_faces, extrusion_zero_orientation_faces). The directions are always returned (extrusion_directions_output); with throw_on_fail, a vertex without a feasible direction, or an empty surface, is an error."
+    "doc": "Require a feasible unit extrusion direction at every vertex of the tracked surface, as in section 3.3 of Bijective Projection in a Shell: a unit d with d . n >= extrusion_direction_epsilon for the unit normal n of every tracked face around the vertex, each face oriented as the output mesh's triangle block has it. The check needs a manifold, orientable surface: a vertex on an edge with more than two tracked faces, in a component that cannot be oriented consistently, or on a face of zero area has no feasible direction; an inconsistently oriented component is oriented as most of its area is, and faces whose orientation count is 0 (coincident sheets facing opposite ways) face as the faces around them. TetWild checks the surface the insertion made, then refuses every collapse, swap, smoothing and split that would take a feasible direction from a vertex (as check_surface_folds refuses folds), and checks the output's surface. So no operation makes a failure; unless force_extrusion_directions is enabled, the optimization loop and its stopping criteria are unchanged (the vetoed operations are simply not applied), and colored smoothing is turned off. The report gives extrusion_direction_failures (the output's surface vertices without a feasible direction), #extrusion_directions (its vertices), extrusion_direction_failures_inserted, extrusion_direction_refusals, and the counts of non-manifold edges, non-orientable components, zero-area faces, turned faces and faces of orientation count 0 (extrusion_non_manifold_edges, extrusion_non_orientable_components, extrusion_degenerate_faces, extrusion_turned_faces, extrusion_zero_orientation_faces). The directions are always returned (extrusion_directions_output); with throw_on_fail, a vertex without a feasible direction, or an empty surface, is an error."
+  },
+  {
+    "pointer": "/force_extrusion_directions",
+    "type": "bool",
+    "default": false,
+    "doc": "Enable check_extrusion_directions and try to recover missing directions at ordinary convergence. Lower local sizing in the tet one-rings of failed vertices with a single surface fan (cycle or boundary path), nondegenerate faces and an orientable component. Skip disconnected fans and non-manifold edges. Use the same stuck_refine_factor, stuck_refine_min_scalar and stuck_refine_gradation as stuck-element refinement. Inspect extrusion_recovery_success on the final surface. It requires a nonempty surface with no remaining eligible failures. Other failures are still flagged and throw_on_fail still rejects any failure."
+  },
+  {
+    "pointer": "/extrusion_max_refinement_passes",
+    "type": "int",
+    "default": 5,
+    "min": 0,
+    "doc": "Maximum local sizing reductions for extrusion recovery, within max_iterations. Zero only reports the final status."
   },
   {
     "pointer": "/extrusion_direction_epsilon",
@@ -507,7 +522,7 @@
     "pointer": "/stuck_refine_factor",
     "type": "float",
     "default": 0.5,
-    "doc": "Multiplicative reduction of the sizing scalar per stuck refinement (0.5 => halve)."
+    "doc": "Multiplier for local sizing during stuck refinement and extrusion recovery. The default halves target lengths. With force_extrusion_directions enabled the factor must be in (0, 1)."
   },
   {
     "pointer": "/stuck_refine_min_scalar",

@@ -1323,6 +1323,10 @@ public:
         std::vector<double> margins;
         std::vector<uint8_t> feasible;
         size_t n_failures = 0;
+        /// Mesh vertex IDs of failed single fans with valid, orientable faces.
+        std::vector<size_t> manifold_failures;
+        /// Failed vertices whose link is disconnected or branches.
+        size_t n_non_manifold_failures = 0;
         /// Of those, the vertices on an edge with more than two tracked faces, in a component no
         /// orientation makes consistent, and on a face of zero area.
         size_t n_non_manifold_vertices = 0;
@@ -1339,6 +1343,9 @@ public:
         size_t n_zero_orientation_faces = 0;
     };
     ExtrusionDirections extrusion_directions() const;
+    int m_extrusion_recovery_passes = 0;
+    /// Returns true only if sizing was lowered for another optimization iteration.
+    bool refine_extrusion_failures();
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
@@ -1531,6 +1538,12 @@ public:
         std::function<bool(const FaceAttributes&)> cond) const;
 
     void output_faces(std::string file, std::function<bool(const FaceAttributes&)> cond);
+
+    /// Reduce sizing once per vertex in the union of the seed neighborhoods,
+    /// then grade outward. Returns {number directly refined, region size}.
+    std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int n_rings);
 
     /// Grade the refined sizing region into its surroundings (monotone, only lowers).
     void gradation_smooth_sizing(double grade, const std::vector<size_t>& seeds);

@@ -8,6 +8,7 @@ run a second or two. Needs NumPy; also runnable with Python's standard-library u
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 import wildmeshing as wm
@@ -223,6 +224,45 @@ class ExtrusionDirections(unittest.TestCase):
         self.assertTrue(np.allclose(Ve[ok == 0][:, :2], 1, rtol=0, atol=1e-2))
         with self.assertRaisesRegex(RuntimeError, "no feasible extrusion direction"):
             run(V, F, throw_on_fail=True)
+
+    def test_recovery_disconnected_fans(self):
+        # The two spheres meet only at a vertex. Checking edge degrees alone
+        # would make this a recovery target even though its link has two cycles.
+        _, report = run(*touching_spheres(), force_extrusion_directions=True)
+        self.assertEqual(report["extrusion_non_manifold_edges"], 0)
+        self.assertGreater(report["extrusion_non_manifold_failures"], 0)
+        self.assertEqual(report["extrusion_manifold_failures"], 0)
+        self.assertEqual(report["extrusion_recovery_passes"], 0)
+        self.assertTrue(report["extrusion_recovery_success"])
+
+    def test_recovery_octocat(self):
+        # data2, same directory convention as test_integration.py.
+        root = Path(__file__).resolve().parents[2]
+        data = Path(os.environ.get("WMTK_DATA_DIR", root / "data" / "integration_tests"))
+        path = data.parent / "models" / "Octocat.obj"
+        if not path.is_file():
+            self.skipTest("Octocat.obj unavailable")
+        source = wm.read_mesh(str(path))
+        meshes, _ = wm.qslim(dict(input="s", target_abs=400, num_threads=0), {"s": source})
+        V = meshes["mesh"]["V"]
+        F = meshes["mesh"]["cells"]["triangle"]["connectivity"]
+        opts = dict(force_extrusion_directions=True, check_extrusion_directions=False,
+                    num_threads=1, length_rel=0.05)
+        for factor in (0.0, 1.0):
+            with self.assertRaisesRegex(RuntimeError, "stuck_refine_factor"):
+                run(V, F, stuck_refine_factor=factor, **opts)
+        outputs, report = run(V, F, extrusion_max_refinement_passes=0, **opts)
+        self.check_surface(outputs, report)
+        self.assertGreater(report["extrusion_manifold_failures"], 0)
+        self.assertFalse(report["extrusion_recovery_success"])
+        self.assertEqual(report["extrusion_recovery_passes"], 0)
+        outputs, report = run(V, F, **opts)
+        self.check_surface(outputs, report)
+        self.assertGreater(report["extrusion_manifold_failures_inserted"], 0)
+        self.assertGreater(report["extrusion_recovery_passes"], 0)
+        self.assertLessEqual(report["extrusion_recovery_passes"], 5)
+        self.assertEqual(report["extrusion_direction_failures"], 0)
+        self.assertTrue(report["extrusion_recovery_success"])
 
     def test_veto(self):
         # A wide envelope and a large epsilon: without the check, the optimization (folds
