@@ -293,12 +293,14 @@ std::vector<int> curve_euler_characteristics(const std::vector<std::array<size_t
 /**
  * @brief The tagged route's input (read_tagged_mesh()), when `input` is a tet mesh: on the memory
  * route a named mesh with tets, on the file route a .msh with tets, read by the shared reader. Its
- * fields but the tags are dropped, as every reader drops them. Without one, nullopt: the inputs
+ * fields but the tags and the tet fields of carry_tet_fields (`tet_fields`) are dropped, as every
+ * reader drops them. Without one, nullopt: the inputs
  * are surfaces. A tet mesh is the only input: with any other, it throws.
  */
 static std::optional<TaggedMesh> read_tagged_input(
     const io::ComponentIO& component_io,
-    const std::vector<std::string>& input_paths)
+    const std::vector<std::string>& input_paths,
+    const std::vector<std::string>& tet_fields)
 {
     std::optional<TaggedMesh> tagged;
     for (const std::string& path : input_paths) {
@@ -311,7 +313,7 @@ static std::optional<TaggedMesh> read_tagged_input(
                     path,
                     input_paths.size());
             }
-            tagged = read_tagged_mesh(mesh, path);
+            tagged = read_tagged_mesh(mesh, path, tet_fields);
             continue;
         }
         std::string extension = std::filesystem::path(path).extension().string();
@@ -325,7 +327,7 @@ static std::optional<TaggedMesh> read_tagged_input(
                 path,
                 input_paths.size());
         }
-        tagged = read_tagged_mesh(mesh, path);
+        tagged = read_tagged_mesh(mesh, path, tet_fields);
     }
     return tagged;
 }
@@ -368,6 +370,9 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     int NUM_THREADS = json_params["num_threads"];
     int max_its = json_params["max_iterations"];
     std::string filter_option = json_params["filter"];
+    const bool freeze_tracked_faces = json_params["freeze_tracked_faces"];
+    const bool freeze_boundary = json_params["freeze_boundary"];
+    const std::vector<std::string> carry_tet_fields = json_params["carry_tet_fields"];
 
     params.epsr = json_params["eps_rel"];
     params.lr = json_params["length_rel"];
@@ -496,8 +501,14 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     // the input winding numbers, which are of input surfaces (wn_<i>). Until 2026-11 a tet mesh
     // threw on the memory route ("Expected triangle input"), and on the file route every
     // triangle of the .msh became one input surface, its tets and tags dropped.
-    std::optional<TaggedMesh> tagged_mesh = read_tagged_input(component_io, inputs);
+    std::optional<TaggedMesh> tagged_mesh =
+        read_tagged_input(component_io, inputs, carry_tet_fields);
     const bool tagged = tagged_mesh.has_value();
+    if (!tagged && (freeze_tracked_faces || freeze_boundary || !carry_tet_fields.empty())) {
+        log_and_throw_error(
+            "freeze_tracked_faces, freeze_boundary and carry_tet_fields are options of the "
+            "tagged route: a tet mesh as the input");
+    }
     // One input list. On the surface route each entry is what its content makes it
     // (io::ComponentIO::input_kind()) -- triangles a surface, inserted and tracked as its face
     // tag; segments a curve, forced in as tet edges and held as a feature curve; bare vertices
@@ -1436,6 +1447,17 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         init_timer.start();
         mesh_new.init_from_tagged_mesh(in);
         if (held) mesh_new.require_reference_face_labels(F_sets);
+        // Frozen: the tracked faces as they are, the boundary as it is (TetWildMesh::freeze()).
+        if (freeze_tracked_faces || freeze_boundary) {
+            const size_t n = mesh_new.freeze(freeze_tracked_faces, freeze_boundary, in.V_rows);
+            logger().info(
+                "frozen: {} vertices ({}{}{})",
+                n,
+                freeze_tracked_faces ? "tracked faces" : "",
+                freeze_tracked_faces && freeze_boundary ? ", " : "",
+                freeze_boundary ? "boundary" : "");
+        }
+        mesh_new.carry_tet_fields(in.tet_fields);
         // One envelope per label, around its triangles, at the same eps and with the same
         // predicate: what each tracked face is held to through its input set, as each input
         // file's on the surface route. With one label the member would be tet_envelope, so none is

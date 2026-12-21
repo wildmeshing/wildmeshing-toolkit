@@ -28,6 +28,8 @@ struct TaggedMesh
 {
     /// The vertices of the tets, renumbered in order: a vertex no tet has is not the mesh's.
     std::vector<Vector3d> V;
+    /// Per vertex of V, its row in the input mesh's V.
+    std::vector<int64_t> V_rows;
     /// The tets, positively oriented (read_tagged_mesh() refuses any other).
     std::vector<std::array<size_t, 4>> T;
     /// The tagged faces, rows of the triangle block on V, in the block's vertex order, which is
@@ -46,6 +48,9 @@ struct TaggedMesh
     utils::FeatureInputs features;
     utils::EmbedFeaturesResult features_placed;
     std::vector<std::string> feature_names;
+    /// The tet fields read_tagged_mesh() was asked to keep (tetwild's carry_tet_fields), as the
+    /// input has them, a row per tet of T.
+    MeshAttributes tet_fields;
 };
 
 /// Whether `mesh` has tets: the tagged route's input, rather than a surface.
@@ -60,9 +65,13 @@ bool is_tet_mesh(const MeshData& mesh);
  * errors.
  *
  * Fields: `tags` is read (and with WMTK_PER_INPUT_ORIENTATION the faces' `orientation`,
- * io::tag_fields()), and every other field dropped (io::ComponentIO::data_fields), on both
- * routes: a result, tetwild's own fields and all, goes back in as it is.
+ * io::tag_fields()), and so are the tet fields named in `tet_fields` (TaggedMesh::tet_fields;
+ * it throws for one the tets lack); every other field is dropped (io::ComponentIO::data_fields),
+ * on both routes: a result, tetwild's own fields and all, goes back in as it is.
  */
-TaggedMesh read_tagged_mesh(const MeshData& mesh, const std::string& what);
+TaggedMesh read_tagged_mesh(
+    const MeshData& mesh,
+    const std::string& what,
+    const std::vector<std::string>& tet_fields = {});
 
 } // namespace wmtk::components::tetwild

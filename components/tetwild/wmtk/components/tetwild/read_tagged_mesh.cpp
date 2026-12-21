@@ -32,7 +32,10 @@ bool is_tet_mesh(const MeshData& mesh)
     return mesh.cells.count(CellType::Tetrahedron) > 0;
 }
 
-TaggedMesh read_tagged_mesh(const MeshData& mesh, const std::string& what)
+TaggedMesh read_tagged_mesh(
+    const MeshData& mesh,
+    const std::string& what,
+    const std::vector<std::string>& tet_fields)
 {
     mesh.validate();
     const CellData& tets = mesh.cell(CellType::Tetrahedron);
@@ -58,10 +61,29 @@ TaggedMesh read_tagged_mesh(const MeshData& mesh, const std::string& what)
     // Fields: tags are read (io::tag_fields()), every other is dropped
     // (io::ComponentIO::data_fields).
     std::set<std::string> dropped = io::ComponentIO::dropped_fields(mesh.vertex_attributes, {});
+    for (const std::string& name : tet_fields) {
+        if (name == "tags") {
+            log_and_throw_error("{}: carry_tet_fields: the tet tags are no field to carry", what);
+        }
+        const auto it = tets.attributes.find(name);
+        if (it == tets.attributes.end()) {
+            log_and_throw_error("{}: carry_tet_fields: the tets have no field {}", what, name);
+        }
+        if (it->second.rows() != tets.connectivity.rows()) {
+            log_and_throw_error(
+                "{}: carry_tet_fields: field {} has {} rows for {} tets",
+                what,
+                name,
+                it->second.rows(),
+                tets.connectivity.rows());
+        }
+    }
     for (const auto& [type, cells] : mesh.cells) {
         if (type == CellType::Tetrahedron || type == CellType::Triangle || type == CellType::Edge ||
             type == CellType::Point) {
-            dropped.merge(io::ComponentIO::dropped_fields(cells.attributes, io::tag_fields()));
+            std::set<std::string> read = io::tag_fields();
+            if (type == CellType::Tetrahedron) read.insert(tet_fields.begin(), tet_fields.end());
+            dropped.merge(io::ComponentIO::dropped_fields(cells.attributes, read));
         } else {
             log_and_throw_error(
                 "{}: a tagged mesh for tetwild has tets and, besides them, triangles (tagged "
@@ -80,7 +102,9 @@ TaggedMesh read_tagged_mesh(const MeshData& mesh, const std::string& what)
         if (row[v] < 0) continue;
         row[v] = int64_t(out.V.size());
         out.V.emplace_back(mesh.V(v, 0), mesh.V(v, 1), mesh.V(v, 2));
+        out.V_rows.push_back(int64_t(v));
     }
+    for (const std::string& name : tet_fields) out.tet_fields[name] = tets.attributes.at(name);
     out.T.resize(TC.rows());
     for (Eigen::Index t = 0; t < TC.rows(); ++t)
         for (int k = 0; k < 4; ++k) out.T[t][k] = size_t(row[TC(t, k)]);
