@@ -41,6 +41,8 @@ void face_attribute_tracker(
 } // namespace wmtk
 
 namespace wmtk::components::topological_offset {
+// Task G2, log only: role-4 front steps refused by the fold guard (run total).
+std::atomic<size_t> g_be_fold_refused{0};
 
 /**
  * The 3D optimization phase, the twin of Optimize2d.cpp. The operations themselves -- split,
@@ -929,6 +931,7 @@ bool TopoOffsetTetMesh::swap_capture_tag(const std::vector<size_t>& tids)
 
 bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
 {
+    if (m_x2_swap_hook) m_x2_swap_hook(tids); // Task X2, log only
     // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
     if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, false)) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
@@ -1765,6 +1768,7 @@ bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
 
 bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
 {
+    if (m_t1_edge_hook) m_t1_edge_hook(t.vid(*this), t.switch_vertex(*this).vid(*this)); // Task T1
     if (m_t_ops) return TetOptimizerMesh::collapse_edge_bookkeeping_before(t); // see ..._after()
     // The collapse length gate lives in the shared pass, which filters the candidate list against
     // collapsing_l2 scaled by the endpoints' sizing scalars.
@@ -2092,8 +2096,63 @@ bool TopoOffsetTetMesh::split_adjust_position(const size_t v_id, const std::vect
     return true; // the position itself is the base's business, and it is happy with it
 }
 
+bool TopoOffsetTetMesh::fold_edge_test(const std::array<size_t, 2>& e)
+{
+    // Task G': fold_count_on_faces()'s per-edge test, moved here unchanged (its only caller
+    // before).
+    std::vector<std::pair<std::array<size_t, 3>, Vector3d>> fs;
+    for (const size_t tid : get_incident_tids_for_edge(e[0], e[1])) {
+        for (const size_t c : oriented_tet_vids(tid)) {
+            if (c == e[0] || c == e[1]) continue;
+            std::array<size_t, 3> fv = {{e[0], e[1], c}};
+            std::sort(fv.begin(), fv.end());
+            bool seen = false;
+            for (const auto& g : fs) seen = seen || g.first == fv;
+            if (seen) continue;
+            const auto found = try_tuple_from_face(fv);
+            if (!found || !face_is_offset_surface_live(std::get<0>(*found))) continue;
+            Vector3d n;
+            if (!offset_face_normal_out_of_band(std::get<0>(*found), n)) continue;
+            fs.push_back({fv, n});
+        }
+    }
+    if (fs.size() != 2) return false;
+    const auto field_angle = [&](const int k) {
+        const auto& fv = fs[size_t(k)].first;
+        return front_face_field_angle(fv[0], fv[1], fv[2]);
+    };
+    return fold_test(fs[0].second, fs[1].second, field_angle, m_offset_params.foldover_angle) ==
+           FoldTest::fold;
+}
+
+size_t TopoOffsetTetMesh::fold_count_on_faces(const std::vector<size_t>& tids, const size_t vid)
+{
+    std::vector<std::array<size_t, 2>> edges;
+    for (const size_t tid : tids) {
+        const auto tv = oriented_tet_vids(tid);
+        for (int k = 0; k < 4; ++k) {
+            if (vid != size_t(-1) && tv[k] == vid) continue; // the face opposite vid lacks it
+            std::array<size_t, 3> fv;
+            for (int j = 0, n = 0; j < 4; ++j)
+                if (j != k) fv[size_t(n++)] = tv[j];
+            const auto found = try_tuple_from_face(fv);
+            if (!found || !face_is_offset_surface_live(std::get<0>(*found))) continue;
+            for (int i = 0; i < 3; ++i) {
+                const size_t a = fv[i], b = fv[(i + 1) % 3];
+                edges.push_back({{std::min(a, b), std::max(a, b)}});
+            }
+        }
+    }
+    wmtk::vector_unique(edges);
+    size_t n_folds = 0;
+    for (const auto& e : edges) n_folds += fold_edge_test(e) ? 1 : 0;
+    return n_folds;
+}
+
 bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
 {
+    if (m_x2_smooth_hook) m_x2_smooth_hook(t.vid(*this)); // Task X2, log only
+    if (m_g2_move_hook) m_g2_move_hook(t.vid(*this)); // Task G (WMTK_GROW_NOFOLD_R3)
     ++m_smooth_trace.attempted;
     const size_t vid = t.vid(*this);
 
@@ -2214,6 +2273,35 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
         if (m_t_ops_grow_smooth_role) {
             if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
+            // Role 3 (env WMTK_GROW_BAND_ENERGY, 12-19 evening, scratch; TOpsGrow3d.cpp): the old
+            // loop's front step, called under the loop's rules as the loop calls it below
+            // (smooth_vertex_under_energy(), front): smoothing_extra_energy() gives the ring's
+            // AMIPS term and the exact band term, smoothing_solver() the loop's stopping rule,
+            // swept_accept() the decision. The grow loop's labels are the loop's (band = label 2,
+            // cell_is_offset_band()), and its band integral is the one it reads (m_band_exact).
+            // invariants() then asks the grow loop's (C) as for every R3 move.
+            // Role 4 (=after_nofold): role 3, refused when it raises the number of folds
+            // (fold_test(), as count_folds() applies it) on the front edges of the front faces
+            // at vid, the only edges whose two front faces the move can turn.
+            const int grow_role = m_t_ops_grow_smooth_role(vid);
+            if (grow_role == 3 || grow_role == 4) {
+                const auto local_folds = [&]() {
+                    return fold_count_on_faces(get_one_ring_tids_for_vertex(vid), vid);
+                };
+                const size_t folds_before = grow_role == 4 ? local_folds() : 0;
+                m_op_rules = OpRules::Loop;
+                smoothing_solver();
+                bool ok = smooth_vertex_under_energy(t, true);
+                m_op_rules = OpRules::TetWild;
+                if (ok && grow_role == 4 && local_folds() > folds_before) {
+                    ++g_be_fold_refused; // Task G2, log only
+                    // counted as smooth_vertex_under_energy() counts its own refusal
+                    --m_smooth_rejects.accepted;
+                    ++m_smooth_rejects.quality;
+                    ok = false;
+                }
+                return ok;
+            }
             // m_t_ops_grow_smooth_tries (12-16 night; the grow loop's R3d sets it, the only path
             // since 12-17, before it env WMTK_GROW_SMOOTH_TRIES=1): 2D's tries. A vertex on a
             // tracked surface or curve keeps the engine's single step (its tries would leave the

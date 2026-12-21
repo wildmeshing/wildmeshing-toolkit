@@ -3581,8 +3581,101 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
     const double before = smoothing_ring_energy(ring, false);
     // The engine's solve, for y; its checks are of y and do not decide here (its "smooth:" line
     // counts them).
-    TetOptimizerMesh::smooth_after(t);
-    const Vector3d y = va.m_posf;
+    // EXPERIMENTAL env WMTK_SLIDE_ENERGY=1 (12-18, prototype), the grow loop's slides only
+    // (m_t_ops_grow_smooth_role set: role 2): y is main's front solve instead, the minimum of
+    // the energy's two terms at vid (front_objective(): the AMIPS term over the ring and the
+    // band term, under "exact_swept" the exact swept change) from x, as smooth_vertex_3d() solves
+    // it for a front vertex with no envelope (one Newton solve, a throw keeping the point reached,
+    // none from a ring inverted in floats) with main's stopping rule (smoothing_solver() outside
+    // TetWild's rules: kSmoothRelGradNormTol). The projection and every check below are
+    // unchanged. Why: the grow loop places a slide along the level set by AMIPS alone; main's
+    // band term places it so the front faces follow the level set at the input's notches and
+    // creases. Counted in the pass's "newton, front" line. MEASURED (t100033_in, its one R3d
+    // pass): slides accepted 497 -> 667 of 1028, R3d 0.61 -> 2.90 s; rounds 2 and the worst front
+    // vertex error (1.00 tol) unchanged.
+    // Task E2 (12-21): WMTK_GROW_ENERGY=slide is this switch under its new name, and =all is slide
+    // plus the band-term conjunct (TOpsGrow3d.cpp, WMTK_GROW_ENERGY); WMTK_SLIDE_ENERGY=1 stays a
+    // synonym of slide.
+    static const bool slide_energy = [] {
+        const char* e = std::getenv("WMTK_SLIDE_ENERGY");
+        const char* g = std::getenv("WMTK_GROW_ENERGY");
+        return (e != nullptr && std::string(e) == "1") ||
+               (g != nullptr && (std::string(g) == "slide" || std::string(g) == "all"));
+    }();
+    static const bool ge_all = [] {
+        const char* g = std::getenv("WMTK_GROW_ENERGY");
+        return g != nullptr && std::string(g) == "all";
+    }();
+    // EXPERIMENTAL env WMTK_SLIDE_MAIN_MOVE=1 (12-18, prototype, Uday), the grow loop's slides
+    // only: main's own move in place of the slide. The same solve; the solved point stands iff
+    // it is a position smoothing_position_is_allowed() passes, no cell of the ring inverts, main's
+    // energy over the ring does not rise (swept_accept(): the AMIPS terms plus the exact swept
+    // band change, halving the step toward x up to kSweptHalvings times, as main's front move
+    // in smooth_vertex_under_energy()), and (C) holds where it lands (m_t_ops_grow_check); else
+    // the vertex stays. No projection onto the level set, no front-face zone rule
+    // (m_t_ops_grow_front_ok), no worst-AMIPS test. Why: under the slide the band term only
+    // picked the target, and the projection and the worst-AMIPS test decided the move. Counted
+    // in the pass's "[exact_swept] front moves" line.
+    static const bool slide_main_move = [] {
+        const char* e = std::getenv("WMTK_SLIDE_MAIN_MOVE");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool main_move = slide_main_move && bool(m_t_ops_grow_smooth_role);
+    Vector3d y = x;
+    bool inverted_f = false;
+    if ((slide_energy || main_move) && m_t_ops_grow_smooth_role) {
+        for (const Tuple& loc : ring) inverted_f = inverted_f || is_inverted_f(loc);
+        if (!inverted_f) {
+            polysolve::nonlinear::Solver& solver = smoothing_solver();
+            const double rel = solver.stop_criteria().relGradNorm;
+            solver.stop_criteria().relGradNorm = kSmoothRelGradNormTol;
+            Eigen::VectorXd z = x;
+            bool threw = false;
+            // front_objective()'s two terms, the band term left out where vid's ring has none
+            // (band_volume_energy_at() null): front_energy() then returns an empty EnergySum, whose
+            // gradient reads its first term. Main smooths no front vertex without a band cell; the
+            // grow loop's O need not be full, and after releases a front vertex can have none.
+            // MEASURED (t100033_in, WMTK_SLIDE_MAIN_MOVE=1): a segfault in round 3's R3d
+            // (EnergySum::gradient under smooth_front_on_level_set()). The same values otherwise.
+            auto objective = std::make_shared<optimization::EnergySum>();
+            objective->add_energy(amips3_energy(vid));
+            if (const auto bv = band_volume_energy_at(vid)) objective->add_energy(bv);
+            try {
+                solver.minimize(*objective, z);
+            } catch (const std::exception&) {
+                threw = true;
+            }
+            solver.stop_criteria().relGradNorm = rel;
+            m_newton_front.record(solver, threw);
+            y = z;
+        }
+    } else {
+        TetOptimizerMesh::smooth_after(t);
+        y = va.m_posf;
+    }
+    if (main_move) {
+        const auto stay = [&]() {
+            va.m_posf = x;
+            va.set_pos_to_posf();
+            return false;
+        };
+        if (inverted_f) return false; // no solve, as smooth_vertex_3d()
+        const std::vector<size_t> tids = get_one_ring_tids_for_vertex(vid);
+        const double amips_before = tet_energy_sum(tids, false);
+        va.m_posf = y;
+        va.set_pos_to_posf();
+        if (!smoothing_position_is_allowed(vid, y)) return stay();
+        for (const Tuple& loc : ring) {
+            if (is_inverted(loc)) return stay();
+        }
+        for (const Tuple& loc : ring) set_cell_quality(loc.tid(*this), get_quality(loc));
+        if (!swept_accept(vid, tids, x, amips_before, m_swept_front)) return stay();
+        if (m_t_ops_grow_check) {
+            if (!m_t_ops_grow_check(ring)) return stay();
+            m_t_ops_grow_checked = true;
+        }
+        return true;
+    }
     for (int k = 0; k < m_params.project_line_search_steps; ++k) {
         const Vector3d p = x + std::pow(0.5, k) * (y - x);
         Vector3d g;
@@ -3606,8 +3699,17 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
         // invariants do not ask again of the try that passed. MEASURED (n53, r10_sphere_convex_c,
         // rounds 7-14): the last tet above stop_energy (101.9) has two level-set vertices whose
         // first passing try (C) refused after the slide had returned.
+        // Task E2, WMTK_GROW_ENERGY=all: the band term's change of the move from x to q, which the
+        // grow loop's after-check reads as its last refusal (so only tries that every present test
+        // accepts are refused by it).
+        if (ge_all && m_t_ops_grow_smooth_role) {
+            m_ge_slide_dB = band_swept_change(vid, x, q);
+            m_ge_slide_pending = true;
+        }
         if (m_t_ops_grow_slide_tries && m_t_ops_grow_check) {
-            if (!m_t_ops_grow_check(ring)) continue;
+            const bool c_ok = m_t_ops_grow_check(ring);
+            m_ge_slide_pending = false;
+            if (!c_ok) continue;
             m_t_ops_grow_checked = true;
         }
         for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);

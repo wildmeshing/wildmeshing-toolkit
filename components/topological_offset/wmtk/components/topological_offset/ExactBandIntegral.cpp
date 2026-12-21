@@ -5641,4 +5641,58 @@ bool ExactBandIntegral::front_flux_flag(const Eigen::Vector3d* t, const int n) c
     return false;
 }
 
+double ExactBandIntegral::piece_distance(const int f, const Eigen::Vector3d& x, Eigen::Vector3d& g)
+    const
+{
+    // The nearest point of the triangle (Ericson, Real-Time Collision Detection, 5.1.5).
+    const Vec3 &a = m_A[size_t(f)], &b = m_B[size_t(f)], &c = m_C[size_t(f)];
+    const Vec3 ab = b - a, ac = c - a, ap = x - a;
+    Vec3 q;
+    const double d1 = ab.dot(ap), d2 = ac.dot(ap);
+    const Vec3 bp = x - b;
+    const double d3 = ab.dot(bp), d4 = ac.dot(bp);
+    const Vec3 cp = x - c;
+    const double d5 = ab.dot(cp), d6 = ac.dot(cp);
+    const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    if (d1 <= 0 && d2 <= 0)
+        q = a;
+    else if (d3 >= 0 && d4 <= d3)
+        q = b;
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0)
+        q = a + (d1 / (d1 - d3)) * ab;
+    else if (d6 >= 0 && d5 <= d6)
+        q = c;
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0)
+        q = a + (d2 / (d2 - d6)) * ac;
+    else if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0)
+        q = b + ((d4 - d3) / ((d4 - d3) + (d5 - d6))) * (c - b);
+    else {
+        const double den = 1. / (va + vb + vc);
+        q = a + ab * (vb * den) + ac * (vc * den);
+    }
+    const Vec3 v = x - q;
+    const double n = v.norm();
+    g = n > 0. ? Vec3(v / n) : Vec3::Zero();
+    return n;
+}
+
+std::vector<std::pair<double, int>> ExactBandIntegral::nearest_pieces(
+    const Eigen::Vector3d& x,
+    const double rel) const
+{
+    std::vector<std::pair<double, int>> out;
+    if (m_nF == 0) return out;
+    const double d = distance(x), lim = d * (1. + rel);
+    const double r = lim + m_pad;
+    std::vector<int64_t> ids;
+    m_env->primitives_in_box(Vec3(x.array() - r), Vec3(x.array() + r), ids);
+    for (const int64_t f : ids) {
+        const double df = point_tri_dist(x, m_A[size_t(f)], m_B[size_t(f)], m_C[size_t(f)]);
+        if (df <= lim) out.push_back({df, int(f)});
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 } // namespace wmtk::components::topological_offset

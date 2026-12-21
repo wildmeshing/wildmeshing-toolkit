@@ -576,6 +576,13 @@ public:
     double distance_bound(const Eigen::Vector3d* t, const int n) const { return upper_bound(t, n); }
 
     size_t num_faces() const { return m_A.size(); }
+    /// SCRATCH 12-19 (TopoOffsetTetMesh's WMTK_GROW_CUT=slide): triangle f's distance d_P(x) and
+    /// its gradient g = (x - c) / d_P(x), c the triangle's nearest point to x (g = 0 where
+    /// d_P(x) = 0). Triangles only.
+    double piece_distance(int f, const Eigen::Vector3d& x, Eigen::Vector3d& g) const;
+    /// SCRATCH 12-19 (WMTK_GROW_CUT=slide): the triangles P with d_P(x) <= d (1 + rel), d =
+    /// distance(x), as (d_P(x), P), nearest first (by P on a tie). Empty without triangles.
+    std::vector<std::pair<double, int>> nearest_pieces(const Eigen::Vector3d& x, double rel) const;
 
 private:
     /// A feature: kind 0 face (p = its first vertex, dir = unit normal), 1 edge (p = its first
