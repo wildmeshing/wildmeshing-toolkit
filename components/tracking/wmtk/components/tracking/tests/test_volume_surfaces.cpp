@@ -1013,3 +1013,60 @@ TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
         }
     }
 }
+
+TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_surfaces]")
+{
+    // Regression test for the intermediate bit-length capping bug (found on #50740 and #856325
+    // backward): when a vertex's exact coordinate exceeds kLimbs=20 machine words and sits
+    // closer to a non-incident sheet than the 4/8/12-term rounding perturbation (~2^-212..2^-636),
+    // rounding without checking non-incident intersections punches the vertex across the nearby
+    // sheet. Sandwiching a >20-limb sheet between two parallel sheets separated by 2^-745 must
+    // yield strictly 0 exact triangle-pair intersections after remeshing.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 25);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+
+    auto make_sheet = [](VolumeSurfaceMesh& mesh,
+                         const uint32_t sheet_id,
+                         const double base_z,
+                         const double dz_offset) {
+        const uint32_t v0 = uint32_t(mesh.vertices.size());
+        const double xs[2] = {0.25, 2.75};
+        const double ys[2] = {0.25, 2.75};
+        for (int iy = 0; iy < 2; ++iy) {
+            for (int ix = 0; ix < 2; ++ix) {
+                VolumePoint vp;
+                vp.position = Eigen::Vector3d(xs[ix], ys[iy], base_z);
+                // 14 expansion terms (down to 2^-742) push exact coordinate bit-length past 24
+                // limbs (> kLimbs = 20) while staying well above double subnormals (2^-1022).
+                for (int k = 1; k <= 14; ++k) {
+                    const double term = std::ldexp((k & 1) ? 1.0 : -1.0, -53 * k);
+                    vp.tail.emplace_back(0.0, 0.0, term);
+                }
+                if (dz_offset != 0.0) {
+                    vp.tail.emplace_back(0.0, 0.0, dz_offset);
+                }
+                mesh.vertices.push_back(std::move(vp));
+            }
+        }
+        mesh.triangles.push_back({{{v0 + 0, v0 + 1, v0 + 3}}, sheet_id, VolumePoint::kAnyRegion});
+        mesh.triangles.push_back({{{v0 + 0, v0 + 3, v0 + 2}}, sheet_id, VolumePoint::kAnyRegion});
+    };
+
+    VolumeSurfaceMesh in;
+    const double base_z = 1.05;
+    const double gap = std::ldexp(1.0, -745);
+    make_sheet(in, 0, base_z, 0.0);
+    make_sheet(in, 1, base_z, gap);
+    make_sheet(in, 2, base_z, -gap);
+    REQUIRE(count_exact_intersections(in) == 0);
+
+    VolumeSurfaceStats st;
+    const auto out = map.surfaces_to_output(in, &st, true);
+    CHECK(st.ops_touched > 0);
+    CHECK(st.warnings() == 0);
+    CHECK(out.triangles.size() >= in.triangles.size());
+    CHECK(count_exact_intersections(out) == 0);
+}
