@@ -275,6 +275,25 @@
       "description": "Preserve the topology of the input surface where the phases can. This forces remove_duplicate_eps to merge only exactly coincident vertices, keeps the link condition enabled during the input simplification, and enables the substructure link condition during optimization; when unset, all three are relaxed and the topology may change. Even so, the surface simplification before the insertion may change the topology: the link condition checks connectivity only, and the envelope admits a fold of the surface through itself. The insertion keeps the topology of the surface it receives when that surface does not cross itself, and cuts crossing triangles along their intersection otherwise; that surface is checked once, exactly, and a warning names its crossing pairs of triangles and its degenerate triangles (report: inserted_crossing_pairs, inserted_degenerate_triangles). The optimization after the insertion keeps the topology of the inserted surface, and its input points stay points: no collapse merges one with another, or with a curve or the surface it is not on. The run reports the Euler characteristics of the input surface, of the tracked surface right after the insertion and of the output surface, and warns when the input's and the output's differ (an error with throw_on_fail).",
       "default": false
     },
+    "freeze_tracked_faces": {
+      "type": "boolean",
+      "description": "Tagged route only (a tet mesh as the input). Freeze the tracked faces: their vertices never move and no collapse removes one; no edge between two of them is split or swapped, and no face of three is swapped. Among the frozen vertices (with freeze_boundary, the boundary's too) the optimization also makes no edge, face or tet the input did not have, so the tets touch the tracked faces only through the vertices, edges and faces they touched them through: the tracked faces, their edges and vertices are the input's exactly, at the input's positions, and so are the attachments of the tets around them. The rest of the mesh is optimized as without the key, at the sizing of length or sizing_mesh, with no point insertion: the energy around the frozen faces is bounded by what their own geometry allows, and the stuck-element refinement leaves alone the tets with a frozen edge and the frozen vertices' sizing. A stop_energy no tet can reach (below the energy of a tet of four frozen vertices, or near 3) keeps that refinement lowering the sizing elsewhere until max_iterations: for a fixed resolution, set stuck_refine_factor to 1 and stuck_refine_force_split to false. The output's vertex field input_vertex gives each vertex's row in the input's V, -1 for a vertex a split added. Without it, tracked faces are held only within the envelope, and may be split, collapsed and smoothed.",
+      "default": false
+    },
+    "freeze_boundary": {
+      "type": "boolean",
+      "description": "Tagged route only. Freeze the mesh's boundary faces (the wall in the planes of its bounding box) as freeze_tracked_faces freezes the tracked faces: their vertices never move and no collapse removes one, no edge between two frozen vertices is split or swapped and no face of three is swapped, so the boundary faces are the input's exactly. Without it the box rule holds the boundary in the box's planes and remeshes it there. Like freeze_tracked_faces, it writes the vertex field input_vertex.",
+      "default": false
+    },
+    "carry_tet_fields": {
+      "type": "array",
+      "description": "Tagged route only. Tet fields of the input mesh to carry through the optimization and return under the same names, in their type and with their labels (cell fields of the output's tetrahedron block, on the memory route and in the .msh; Float64 in the VTU). A tet the optimization makes takes the values of the tets it replaces. They must agree: the values may differ only across faces whose three vertices are frozen (freeze_tracked_faces, freeze_boundary), such as the tracked faces between regions, and the input is refused otherwise. Every other input field is dropped, as without the key. The values go through doubles: integers beyond 2^53 lose their low bits.",
+      "default": [],
+      "items": {
+        "type": "string",
+        "description": "The name of one tet field of the input mesh."
+      }
+    },
     "remove_duplicate_eps": {
       "type": "number",
       "description": "Remove duplicate vertices in the input meshes that are closer than this fraction of the bounding box diagonal. This is applied to each input mesh separately. 0 merges only exactly coincident vertices, which is still needed to build the surface connectivity; negative skips the pass entirely. Ignored when preserve_topology is set: merging vertices that are merely close welds sheets of the surface together and so removes handles, therefore only exactly coincident vertices are merged in that case.",

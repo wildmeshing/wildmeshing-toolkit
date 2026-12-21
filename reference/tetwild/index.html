@@ -2693,6 +2693,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#freeze_tracked_faces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        freeze_tracked_faces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#freeze_boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        freeze_boundary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#carry_tet_fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        carry_tet_fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remove_duplicate_eps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4784,6 +4817,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#freeze_tracked_faces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        freeze_tracked_faces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#freeze_boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        freeze_boundary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#carry_tet_fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        carry_tet_fields
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remove_duplicate_eps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5284,6 +5350,16 @@
 <h3 id="colored_smoothing"><code>colored_smoothing</code><a class="headerlink" href="#colored_smoothing" title="Permanent link">&para;</a></h3>
 <p><strong>bool</strong> · default <code>true</code></p>
 <p>Parallel smoothing (num_threads &gt; 0) by color class: the vertices are split into classes of pairwise non-adjacent vertices, smoothed one class after another, each class fully in parallel without locks. The result does not depend on the number of threads. false: the locked, partitioned smoothing pass, whose result depends on the thread schedule. Serial runs (num_threads 0) are the same either way.</p>
+<h3 id="freeze_tracked_faces"><code>freeze_tracked_faces</code><a class="headerlink" href="#freeze_tracked_faces" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>false</code></p>
+<p>Tagged route only (a tet mesh as the input). Freeze the tracked faces: their vertices never move and no collapse removes one; no edge between two of them is split or swapped, and no face of three is swapped. Among the frozen vertices (with freeze_boundary, the boundary's too) the optimization also makes no edge, face or tet the input did not have, so the tets touch the tracked faces only through the vertices, edges and faces they touched them through: the tracked faces, their edges and vertices are the input's exactly, at the input's positions, and so are the attachments of the tets around them. The rest of the mesh is optimized as without the key, at the sizing of length or sizing_mesh, with no point insertion: the energy around the frozen faces is bounded by what their own geometry allows, and the stuck-element refinement leaves alone the tets with a frozen edge and the frozen vertices' sizing. A stop_energy no tet can reach (below the energy of a tet of four frozen vertices, or near 3) keeps that refinement lowering the sizing elsewhere until max_iterations: for a fixed resolution, set stuck_refine_factor to 1 and stuck_refine_force_split to false. The output's vertex field input_vertex gives each vertex's row in the input's V, -1 for a vertex a split added. Without it, tracked faces are held only within the envelope, and may be split, collapsed and smoothed.</p>
+<h3 id="freeze_boundary"><code>freeze_boundary</code><a class="headerlink" href="#freeze_boundary" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>false</code></p>
+<p>Tagged route only. Freeze the mesh's boundary faces (the wall in the planes of its bounding box) as freeze_tracked_faces freezes the tracked faces: their vertices never move and no collapse removes one, no edge between two frozen vertices is split or swapped and no face of three is swapped, so the boundary faces are the input's exactly. Without it the box rule holds the boundary in the box's planes and remeshes it there. Like freeze_tracked_faces, it writes the vertex field input_vertex.</p>
+<h3 id="carry_tet_fields"><code>carry_tet_fields</code><a class="headerlink" href="#carry_tet_fields" title="Permanent link">&para;</a></h3>
+<p><strong>list of string</strong> · default <code>[]</code></p>
+<p>Tagged route only. Tet fields of the input mesh to carry through the optimization and return under the same names, in their type and with their labels (cell fields of the output's tetrahedron block, on the memory route and in the .msh; Float64 in the VTU). A tet the optimization makes takes the values of the tets it replaces. They must agree: the values may differ only across faces whose three vertices are frozen (freeze_tracked_faces, freeze_boundary), such as the tracked faces between regions, and the input is refused otherwise. Every other input field is dropped, as without the key. The values go through doubles: integers beyond 2^53 lose their low bits.</p>
+<p>Each entry: The name of one tet field of the input mesh.</p>
 <h3 id="remove_duplicate_eps"><code>remove_duplicate_eps</code><a class="headerlink" href="#remove_duplicate_eps" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>0</code></p>
 <p>Remove duplicate vertices in the input meshes that are closer than this fraction of the bounding box diagonal. This is applied to each input mesh separately. 0 merges only exactly coincident vertices, which is still needed to build the surface connectivity; negative skips the pass entirely. Ignored when preserve_topology is set: merging vertices that are merely close welds sheets of the surface together and so removes handles, therefore only exactly coincident vertices are merged in that case.</p>

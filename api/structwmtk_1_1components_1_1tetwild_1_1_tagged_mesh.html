@@ -91,6 +91,10 @@ Public Attributes</h2></td></tr>
 std::vector&lt; Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>V</b></td></tr>
 <tr class="memdesc:a7224cd660353fac89d4a0c41f9a519b0"><td class="mdescLeft">&#160;</td><td class="mdescRight">The vertices of the tets, renumbered in order: a vertex no tet has is not the mesh's. <br /></td></tr>
 <tr class="separator:a7224cd660353fac89d4a0c41f9a519b0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5f151196eaa90a045678fb1a48d76b70" id="r_a5f151196eaa90a045678fb1a48d76b70"><td class="memItemLeft" align="right" valign="top"><a id="a5f151196eaa90a045678fb1a48d76b70" name="a5f151196eaa90a045678fb1a48d76b70"></a>
+std::vector&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>V_rows</b></td></tr>
+<tr class="memdesc:a5f151196eaa90a045678fb1a48d76b70"><td class="mdescLeft">&#160;</td><td class="mdescRight">Per vertex of V, its row in the input mesh's V. <br /></td></tr>
+<tr class="separator:a5f151196eaa90a045678fb1a48d76b70"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a27350dccdc7385dda563765f14360bfc" id="r_a27350dccdc7385dda563765f14360bfc"><td class="memItemLeft" align="right" valign="top"><a id="a27350dccdc7385dda563765f14360bfc" name="a27350dccdc7385dda563765f14360bfc"></a>
 std::vector&lt; std::array&lt; size_t, 4 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>T</b></td></tr>
 <tr class="memdesc:a27350dccdc7385dda563765f14360bfc"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tets, positively oriented (read_tagged_mesh() refuses any other). <br /></td></tr>
@@ -113,6 +117,8 @@ std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bott
 <tr class="memitem:a05581e4f30505de1e6b3d856a8b68cfe" id="r_a05581e4f30505de1e6b3d856a8b68cfe"><td class="memItemLeft" align="right" valign="top"><a id="a05581e4f30505de1e6b3d856a8b68cfe" name="a05581e4f30505de1e6b3d856a8b68cfe"></a>
 std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>feature_names</b></td></tr>
 <tr class="separator:a05581e4f30505de1e6b3d856a8b68cfe"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a86332b937307d0295970b8c7643fa43e" id="r_a86332b937307d0295970b8c7643fa43e"><td class="memItemLeft" align="right" valign="top">MeshAttributes&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tetwild_1_1_tagged_mesh.html#a86332b937307d0295970b8c7643fa43e">tet_fields</a></td></tr>
+<tr class="separator:a86332b937307d0295970b8c7643fa43e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>A tagged tet mesh as tetwild's tagged route takes it: the tets, and what tetwild holds on them &ndash; tagged faces, feature curves and points. No volumes: tetwild carries no tet tags through its operations, and a mesh whose tets carry a label other than ambient is refused (read_tagged_mesh()). </p>
@@ -160,6 +166,21 @@ std::vector&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bott
       </table>
 </div><div class="memdoc">
 <p>The edge block: per edge and label, an input edge (features.edges, edge_input the label's column of feature_names) placed on itself (features_placed.edge_tiling). The point block: per row and label features.points, each the vertex features_placed.point_vertex names, under the label features.point_input of features.point_names. </p>
+
+</div>
+</div>
+<a id="a86332b937307d0295970b8c7643fa43e" name="a86332b937307d0295970b8c7643fa43e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a86332b937307d0295970b8c7643fa43e">&#9670;&#160;</a></span>tet_fields</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">MeshAttributes wmtk::components::tetwild::TaggedMesh::tet_fields</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tet fields read_tagged_mesh() was asked to keep (tetwild's carry_tet_fields), as the input has them, a row per tet of T. </p>
 
 </div>
 </div>

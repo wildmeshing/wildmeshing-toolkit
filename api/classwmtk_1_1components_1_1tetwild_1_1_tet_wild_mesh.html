@@ -78,6 +78,8 @@ $(function() {
 <a href="#pub-types">Public Types</a> &#124;
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pub-attribs">Public Attributes</a> &#124;
+<a href="#pro-methods">Protected Member Functions</a> &#124;
+<a href="#pri-methods">Private Member Functions</a> &#124;
 <a href="#pri-attribs">Private Attributes</a> &#124;
 <a href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::components::tetwild::TetWildMesh Class Reference</div></div>
@@ -238,6 +240,33 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>filter_with_flood_fil
 <tr class="memitem:a7f7a63711c1e334141c661cdfb24c8ae" id="r_a7f7a63711c1e334141c661cdfb24c8ae"><td class="memItemLeft" align="right" valign="top"><a id="a7f7a63711c1e334141c661cdfb24c8ae" name="a7f7a63711c1e334141c661cdfb24c8ae"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>init_from_file</b> (std::string input_dir)</td></tr>
 <tr class="separator:a7f7a63711c1e334141c661cdfb24c8ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2c137aef9e20596fdefac0f90f87f785" id="r_a2c137aef9e20596fdefac0f90f87f785"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a2c137aef9e20596fdefac0f90f87f785">smooth_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:a2c137aef9e20596fdefac0f90f87f785"><td class="mdescLeft">&#160;</td><td class="mdescRight">The smoothing hooks. A derived class overriding them &ndash; or invariants(), which a smooth also runs &ndash; must read every attribute outside the smoothed vertex's star (other vertices, and the edges, faces and tets not incident to the vertex) through const access, e.g. <code>std::as_const(m_vertex_attribute)[u]</code>.  <br /></td></tr>
+<tr class="separator:a2c137aef9e20596fdefac0f90f87f785"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adc95bb47571f621b6594fd7a245b3439" id="r_adc95bb47571f621b6594fd7a245b3439"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#adc95bb47571f621b6594fd7a245b3439">collapse_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:adc95bb47571f621b6594fd7a245b3439"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an edge collapse before changing the connectivity.  <br /></td></tr>
+<tr class="separator:adc95bb47571f621b6594fd7a245b3439"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a49e3520184c4dc14ddc0a75eb4ce1d17" id="r_a49e3520184c4dc14ddc0a75eb4ce1d17"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a49e3520184c4dc14ddc0a75eb4ce1d17">split_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:a49e3520184c4dc14ddc0a75eb4ce1d17"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an edge split before changing the connectivity.  <br /></td></tr>
+<tr class="separator:a49e3520184c4dc14ddc0a75eb4ce1d17"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae1614471a7d8cf6a5a1dda60e3621d14" id="r_ae1614471a7d8cf6a5a1dda60e3621d14"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#ae1614471a7d8cf6a5a1dda60e3621d14">split_edge_is_due</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;e) const override</td></tr>
+<tr class="separator:ae1614471a7d8cf6a5a1dda60e3621d14"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abe4524934c61b24b3b27ca187d68ea29" id="r_abe4524934c61b24b3b27ca187d68ea29"><td class="memItemLeft" align="right" valign="top">std::pair&lt; size_t, size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#abe4524934c61b24b3b27ca187d68ea29">refine_sizing_near_vertices</a> (const std::vector&lt; size_t &gt; &amp;seeds, int n_rings) override</td></tr>
+<tr class="separator:abe4524934c61b24b3b27ca187d68ea29"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adb48189c78526848930811097521bf3b" id="r_adb48189c78526848930811097521bf3b"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#adb48189c78526848930811097521bf3b">swap_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:adb48189c78526848930811097521bf3b"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 3-2 edge swap before changing the conenctivity.  <br /></td></tr>
+<tr class="separator:adb48189c78526848930811097521bf3b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac915dc53434f3835acd34de35a37d029" id="r_ac915dc53434f3835acd34de35a37d029"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#ac915dc53434f3835acd34de35a37d029">swap_edge_44_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:ac915dc53434f3835acd34de35a37d029"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 4-4 edge swap before changing the connectivity.  <br /></td></tr>
+<tr class="separator:ac915dc53434f3835acd34de35a37d029"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9549ddb1baf1e70fe094d9b138e86918" id="r_a9549ddb1baf1e70fe094d9b138e86918"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a9549ddb1baf1e70fe094d9b138e86918">swap_edge_56_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:a9549ddb1baf1e70fe094d9b138e86918"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a 5-6 edge swap before changing the connectivity.  <br /></td></tr>
+<tr class="separator:a9549ddb1baf1e70fe094d9b138e86918"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5145f3d792980d3dd045557b661c5794" id="r_a5145f3d792980d3dd045557b661c5794"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a5145f3d792980d3dd045557b661c5794">swap_face_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
+<tr class="memdesc:a5145f3d792980d3dd045557b661c5794"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 2-3 face swap befroe changing the geometry.  <br /></td></tr>
+<tr class="separator:a5145f3d792980d3dd045557b661c5794"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a090907d1220db5f676960c41355349e7" id="r_a090907d1220db5f676960c41355349e7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a090907d1220db5f676960c41355349e7">invariants</a> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;tets) override</td></tr>
+<tr class="separator:a090907d1220db5f676960c41355349e7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8a434e5587b2de810fde1b98b14ad78c" id="r_a8a434e5587b2de810fde1b98b14ad78c"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a8a434e5587b2de810fde1b98b14ad78c">refine_sizing_around_worst</a> (double max_energy) override</td></tr>
 <tr class="memdesc:a8a434e5587b2de810fde1b98b14ad78c"><td class="mdescLeft">&#160;</td><td class="mdescRight">Escape a stuck max energy by refining the sizing field around the worst elements.  <br /></td></tr>
 <tr class="separator:a8a434e5587b2de810fde1b98b14ad78c"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -269,6 +298,16 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>enable_finalize_attri
 <tr class="memitem:aef00745e2fbe756055c6524edcef408d" id="r_aef00745e2fbe756055c6524edcef408d"><td class="memItemLeft" align="right" valign="top"><a id="aef00745e2fbe756055c6524edcef408d" name="aef00745e2fbe756055c6524edcef408d"></a>
 const <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_finalize_attributes.html">TetFinalizeAttributes</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>tet_finalize</b> (const size_t tid) const</td></tr>
 <tr class="separator:aef00745e2fbe756055c6524edcef408d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr><td colspan="2"><div class="groupHeader">Freezing (tetwild's freeze_tracked_faces and freeze_boundary)</div></td></tr>
+<tr><td colspan="2"><div class="groupText"><p>A frozen vertex stays exactly where it is and no collapse removes it; no edge between two frozen vertices is split or swapped, and no face of three is swapped. Among the frozen vertices the operations also make no edge, face or tet that the mesh did not have when <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#af2b5ea763f1b8be5c6328258db3866eb">freeze()</a> ran (invariants()), so the tets touch the frozen faces only through the vertices, edges and faces they touched them through: the frozen faces, their edges and vertices stay exactly as they are, and so does their neighbourhood's combinatorics; and no operation makes what no later one could undo. m_freeze_id, registered with the vertex attributes by <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#af2b5ea763f1b8be5c6328258db3866eb">freeze()</a> and carried through consolidation as they are: a stable id, v + 1 for a frozen vertex v of the tracked faces, -(v + 1) for one frozen otherwise (the boundary), and 0 for a free vertex, as every vertex a split adds. </p>
+</div></td></tr>
+<tr class="memitem:af2b5ea763f1b8be5c6328258db3866eb" id="r_af2b5ea763f1b8be5c6328258db3866eb"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#af2b5ea763f1b8be5c6328258db3866eb">freeze</a> (bool <a class="el" href="classwmtk_1_1_tet_mesh.html#a32c0fe766ea7913648365be18030d590">tracked_faces</a>, bool boundary, const std::vector&lt; int64_t &gt; &amp;input_rows={})</td></tr>
+<tr class="separator:af2b5ea763f1b8be5c6328258db3866eb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a91204e99976ae4b68087898a545be86e" id="r_a91204e99976ae4b68087898a545be86e"><td class="memItemLeft" align="right" valign="top"><a id="a91204e99976ae4b68087898a545be86e" name="a91204e99976ae4b68087898a545be86e"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_frozen</b> (const size_t vid) const</td></tr>
+<tr class="separator:a91204e99976ae4b68087898a545be86e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac30fb93c6a93e29b83dbca9bd0ce2aa9" id="r_ac30fb93c6a93e29b83dbca9bd0ce2aa9"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#ac30fb93c6a93e29b83dbca9bd0ce2aa9">carry_tet_fields</a> (const MeshAttributes &amp;fields)</td></tr>
+<tr class="separator:ac30fb93c6a93e29b83dbca9bd0ce2aa9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="inherit_header pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pub_methods_classwmtk_1_1_tet_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Public Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a></td></tr>
 <tr class="memitem:a41206b9d68463951edecc2d60fe9f75e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a41206b9d68463951edecc2d60fe9f75e"><td class="memItemLeft" align="right" valign="top">
 std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>oriented_tracked_faces</b> () const</td></tr>
@@ -358,8 +397,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_force_split_edge</
 <tr class="separator:a0b0ec9196be8d44927cc358afb618cf6 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a57e8283626156be030f7cd47147babca inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a57e8283626156be030f7cd47147babca"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a57e8283626156be030f7cd47147babca">storage_grows_on_demand</a> () const override</td></tr>
 <tr class="separator:a57e8283626156be030f7cd47147babca inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a895405765b9ba04f157b5eead4c68768 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a895405765b9ba04f157b5eead4c68768"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a895405765b9ba04f157b5eead4c68768">split_edge_is_due</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;e) const</td></tr>
-<tr class="separator:a895405765b9ba04f157b5eead4c68768 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8e1082e9a7f8bcbb3a3f60579b10b3ef inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a8e1082e9a7f8bcbb3a3f60579b10b3ef"><td class="memItemLeft" align="right" valign="top">
 &#160;</td><td class="memItemRight" valign="bottom"><b>TetOptimizerMesh</b> (<a class="el" href="structwmtk_1_1_optimizer_parameters.html">OptimizerParameters</a> &amp;params, std::shared_ptr&lt; <a class="el" href="classwmtk_1_1_envelope.html">Envelope</a> &gt; env)</td></tr>
 <tr class="separator:a8e1082e9a7f8bcbb3a3f60579b10b3ef inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -543,8 +580,6 @@ std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemR
 <tr class="memitem:a4d683c73056d41bd0653e50755e4f5aa inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a4d683c73056d41bd0653e50755e4f5aa"><td class="memItemLeft" align="right" valign="top">
 void&#160;</td><td class="memItemRight" valign="bottom"><b>output_faces</b> (std::string file, std::function&lt; bool(const <a class="el" href="classwmtk_1_1_surface_tag_attributes.html">FaceAttributes</a> &amp;)&gt; cond)</td></tr>
 <tr class="separator:a4d683c73056d41bd0653e50755e4f5aa inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa4c78df5739e8cd647c2a42195c06bdb inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa4c78df5739e8cd647c2a42195c06bdb"><td class="memItemLeft" align="right" valign="top">std::pair&lt; size_t, size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa4c78df5739e8cd647c2a42195c06bdb">refine_sizing_near_vertices</a> (const std::vector&lt; size_t &gt; &amp;seeds, int n_rings)</td></tr>
-<tr class="separator:aa4c78df5739e8cd647c2a42195c06bdb inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a11e2389f7b90997e41d3dbf92b52bdac inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a11e2389f7b90997e41d3dbf92b52bdac"><td class="memItemLeft" align="right" valign="top">
 void&#160;</td><td class="memItemRight" valign="bottom"><b>gradation_smooth_sizing</b> (double grade, const std::vector&lt; size_t &gt; &amp;seeds)</td></tr>
 <tr class="memdesc:a11e2389f7b90997e41d3dbf92b52bdac inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Grade the refined sizing region into its surroundings (monotone, only lowers). <br /></td></tr>
@@ -557,18 +592,12 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>gradation_smooth_sizi
 <tr class="memitem:a166f44e6dc2ad8e75bb8100ab45815f1 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a166f44e6dc2ad8e75bb8100ab45815f1"><td class="memItemLeft" align="right" valign="top">
 void&#160;</td><td class="memItemRight" valign="bottom"><b>split_all_edges</b> ()</td></tr>
 <tr class="separator:a166f44e6dc2ad8e75bb8100ab45815f1 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9c6e55fa5d731bd9f87408e4d801ff02 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a9c6e55fa5d731bd9f87408e4d801ff02"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9c6e55fa5d731bd9f87408e4d801ff02">split_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a9c6e55fa5d731bd9f87408e4d801ff02 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an edge split before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a9c6e55fa5d731bd9f87408e4d801ff02 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aed571317db24cb2e89e30d9d2c396284 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aed571317db24cb2e89e30d9d2c396284"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aed571317db24cb2e89e30d9d2c396284">split_edge_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;loc) override</td></tr>
 <tr class="memdesc:aed571317db24cb2e89e30d9d2c396284 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">This function computes the attributes for the added simplices. User specified modifications and desideratas for after an edge split.  <br /></td></tr>
 <tr class="separator:aed571317db24cb2e89e30d9d2c396284 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a147e067ad965d9ad4df056190d1e4a40 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a147e067ad965d9ad4df056190d1e4a40"><td class="memItemLeft" align="right" valign="top">
 void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_all_edges</b> (bool is_limit_length=true)</td></tr>
 <tr class="separator:a147e067ad965d9ad4df056190d1e4a40 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7194dcfd836776b479f3fc9076073d96 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a7194dcfd836776b479f3fc9076073d96"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96">collapse_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a7194dcfd836776b479f3fc9076073d96 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an edge collapse before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a7194dcfd836776b479f3fc9076073d96 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1cc29220497521cb96acffbc4acc0b71 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1cc29220497521cb96acffbc4acc0b71"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1cc29220497521cb96acffbc4acc0b71">collapse_edge_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:a1cc29220497521cb96acffbc4acc0b71 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified modifications and desideratas for after an edge collapse.  <br /></td></tr>
 <tr class="separator:a1cc29220497521cb96acffbc4acc0b71 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -581,18 +610,12 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_all_edges</b
 <tr class="memitem:a160ad51b9eef482589c0061fed89f6d8 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a160ad51b9eef482589c0061fed89f6d8"><td class="memItemLeft" align="right" valign="top">
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_edges_32</b> ()</td></tr>
 <tr class="separator:a160ad51b9eef482589c0061fed89f6d8 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3fb58bfc0d7946f5a2782815a7c6c0d8 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3fb58bfc0d7946f5a2782815a7c6c0d8"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3fb58bfc0d7946f5a2782815a7c6c0d8">swap_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a3fb58bfc0d7946f5a2782815a7c6c0d8 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 3-2 edge swap before changing the conenctivity.  <br /></td></tr>
-<tr class="separator:a3fb58bfc0d7946f5a2782815a7c6c0d8 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9ecefdda9ebaabbab6738d7fbf6df970 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a9ecefdda9ebaabbab6738d7fbf6df970"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9ecefdda9ebaabbab6738d7fbf6df970">swap_edge_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:a9ecefdda9ebaabbab6738d7fbf6df970 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified modifications and desideratas for after a 3-2 edge swap.  <br /></td></tr>
 <tr class="separator:a9ecefdda9ebaabbab6738d7fbf6df970 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac1be5399602a07af0793a919917e1a95 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ac1be5399602a07af0793a919917e1a95"><td class="memItemLeft" align="right" valign="top">
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_edges_44</b> ()</td></tr>
 <tr class="separator:ac1be5399602a07af0793a919917e1a95 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a19663ccfce5a493fe2b6be61f0fc564f inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a19663ccfce5a493fe2b6be61f0fc564f"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a19663ccfce5a493fe2b6be61f0fc564f">swap_edge_44_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a19663ccfce5a493fe2b6be61f0fc564f inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 4-4 edge swap before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a19663ccfce5a493fe2b6be61f0fc564f inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aff5b26b0098f9909b6dc2ede190facdd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aff5b26b0098f9909b6dc2ede190facdd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aff5b26b0098f9909b6dc2ede190facdd">swap_edge_44_accept_case</a> (const std::array&lt; size_t, 2 &gt; &amp;new_edge) override</td></tr>
 <tr class="memdesc:aff5b26b0098f9909b6dc2ede190facdd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Filter which of the 4-4 orientations may be chosen.  <br /></td></tr>
 <tr class="separator:aff5b26b0098f9909b6dc2ede190facdd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -602,9 +625,6 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_edges_44</
 <tr class="memitem:af7d377225d91e9ed14b9e9c628bce10a inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af7d377225d91e9ed14b9e9c628bce10a"><td class="memItemLeft" align="right" valign="top">
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_edges_56</b> ()</td></tr>
 <tr class="separator:af7d377225d91e9ed14b9e9c628bce10a inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a958b86d430e3d132ba473e6dd5d5a287 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a958b86d430e3d132ba473e6dd5d5a287"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a958b86d430e3d132ba473e6dd5d5a287">swap_edge_56_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a958b86d430e3d132ba473e6dd5d5a287 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a 5-6 edge swap before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a958b86d430e3d132ba473e6dd5d5a287 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae7281081a3374d2085805db993e1f178 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ae7281081a3374d2085805db993e1f178"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ae7281081a3374d2085805db993e1f178">swap_edge_56_accept_case</a> (const std::array&lt; size_t, 3 &gt; &amp;new_face) override</td></tr>
 <tr class="memdesc:ae7281081a3374d2085805db993e1f178 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Filter which of the 5-6 orientations may be chosen.  <br /></td></tr>
 <tr class="separator:ae7281081a3374d2085805db993e1f178 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -614,9 +634,6 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_edges_56</
 <tr class="memitem:aa1a1ef958333928ffd33bd4cd9d3e170 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa1a1ef958333928ffd33bd4cd9d3e170"><td class="memItemLeft" align="right" valign="top">
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>swap_all_faces</b> ()</td></tr>
 <tr class="separator:aa1a1ef958333928ffd33bd4cd9d3e170 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a41258cc766f121a25181d7b264b92ba5 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a41258cc766f121a25181d7b264b92ba5"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a41258cc766f121a25181d7b264b92ba5">swap_face_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:a41258cc766f121a25181d7b264b92ba5 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an 2-3 face swap befroe changing the geometry.  <br /></td></tr>
-<tr class="separator:a41258cc766f121a25181d7b264b92ba5 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2f88e32c19d47bcf76d93fc484cb51cd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a2f88e32c19d47bcf76d93fc484cb51cd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a2f88e32c19d47bcf76d93fc484cb51cd">swap_face_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:a2f88e32c19d47bcf76d93fc484cb51cd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified modifications and desideratas for after a 2-3 face swap.  <br /></td></tr>
 <tr class="separator:a2f88e32c19d47bcf76d93fc484cb51cd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -653,9 +670,6 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>warn_if_surface_topol
 <tr class="memitem:a6f898ab362364632a595d07a6b62a99e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6f898ab362364632a595d07a6b62a99e"><td class="memItemLeft" align="right" valign="top">virtual double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a6f898ab362364632a595d07a6b62a99e">smoothing_ring_energy</a> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;ring, const bool stored) const</td></tr>
 <tr class="memdesc:a6f898ab362364632a595d07a6b62a99e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The number the shared smoother's projected step compares for a whole one-ring: a vertex held on a surface takes the first projected candidate whose value is strictly below the value before the move.  <br /></td></tr>
 <tr class="separator:a6f898ab362364632a595d07a6b62a99e inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab1c12ae9e6041f288d992571a8124402 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ab1c12ae9e6041f288d992571a8124402"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ab1c12ae9e6041f288d992571a8124402">smooth_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
-<tr class="memdesc:ab1c12ae9e6041f288d992571a8124402 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The smoothing hooks. A derived class overriding them &ndash; or invariants(), which a smooth also runs &ndash; must read every attribute outside the smoothed vertex's star (other vertices, and the edges, faces and tets not incident to the vertex) through const access, e.g. <code>std::as_const(m_vertex_attribute)[u]</code>.  <br /></td></tr>
-<tr class="separator:ab1c12ae9e6041f288d992571a8124402 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aff86a2be179db163a9e5f2d410b664ee inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aff86a2be179db163a9e5f2d410b664ee"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aff86a2be179db163a9e5f2d410b664ee">smooth_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:aff86a2be179db163a9e5f2d410b664ee inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified modifications and desideratas for after smoothing a vertex.  <br /></td></tr>
 <tr class="separator:aff86a2be179db163a9e5f2d410b664ee inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -674,8 +688,6 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>smooth_vertices_color
 <tr class="separator:a7af15e4e4da5ea6949d54cb8830f00aa inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3a22a16da1fce94bcf81960c8fbdab36 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3a22a16da1fce94bcf81960c8fbdab36"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3a22a16da1fce94bcf81960c8fbdab36">smoothing_pass_done</a> ()</td></tr>
 <tr class="separator:a3a22a16da1fce94bcf81960c8fbdab36 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ada3fc41dd5678e0384a8cbcf246d9f22 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ada3fc41dd5678e0384a8cbcf246d9f22"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ada3fc41dd5678e0384a8cbcf246d9f22">invariants</a> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;t) override</td></tr>
-<tr class="separator:ada3fc41dd5678e0384a8cbcf246d9f22 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac20dad1b6a0bd61649a381711b40d21d inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ac20dad1b6a0bd61649a381711b40d21d"><td class="memItemLeft" align="right" valign="top">virtual std::array&lt; size_t, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ac20dad1b6a0bd61649a381711b40d21d">orient_tracked_face</a> (const std::array&lt; size_t, 3 &gt; &amp;f, const std::vector&lt; size_t &gt; &amp;tets) const</td></tr>
 <tr class="separator:ac20dad1b6a0bd61649a381711b40d21d inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a652056f10c4678800d8a65751b91d6dd inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a652056f10c4678800d8a65751b91d6dd"><td class="memItemLeft" align="right" valign="top">std::array&lt; size_t, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a652056f10c4678800d8a65751b91d6dd">orient_tracked_face</a> (const std::array&lt; size_t, 3 &gt; &amp;f) const</td></tr>
@@ -1267,6 +1279,8 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_high_valence_clai
 <tr class="memitem:a22fa92527b2481788e43c7a59f9af926 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a22fa92527b2481788e43c7a59f9af926"><td class="memItemLeft" align="right" valign="top">
 std::atomic&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_high_valence_rejects</b> = 0</td></tr>
 <tr class="separator:a22fa92527b2481788e43c7a59f9af926 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af7f796b0b6267181683d38c70c059541 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_af7f796b0b6267181683d38c70c059541"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af7f796b0b6267181683d38c70c059541">m_split_pass_first_vid</a> = 0</td></tr>
+<tr class="separator:af7f796b0b6267181683d38c70c059541 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ab4b654945a8c6d3f85aebd0e63f00e5b inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_ab4b654945a8c6d3f85aebd0e63f00e5b"><td class="memItemLeft" align="right" valign="top">
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_split_order_waits</b> = 0</td></tr>
 <tr class="memdesc:ab4b654945a8c6d3f85aebd0e63f00e5b inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The current split pass's <a class="el" href="structwmtk_1_1_execute_pass.html#a1613efe4bc560cc8b142337f38d1d2af">ExecutePass::waits()</a> and wait_defects(). <br /></td></tr>
@@ -1418,6 +1432,178 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_collapse_check_mani
 int&#160;</td><td class="memItemRight" valign="bottom"><b>NUM_THREADS</b> = 0</td></tr>
 <tr class="separator:aa8490823a03a4b4194b4d424486db314 inherit pub_attribs_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pro-methods" name="pro-methods"></a>
+Protected Member Functions</h2></td></tr>
+<tr class="memitem:aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a" id="r_aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a">split_before_cells</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;loc, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;parents) override</td></tr>
+<tr class="memdesc:aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cache application cell data before a split. TetWild needs none; SimWild caches tags.  <br /></td></tr>
+<tr class="separator:aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7aaf02abd6fbe3441a6f9e2de809c89a" id="r_a7aaf02abd6fbe3441a6f9e2de809c89a"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a7aaf02abd6fbe3441a6f9e2de809c89a">split_after_cells</a> (size_t v1, size_t v2, size_t v, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children) override</td></tr>
+<tr class="memdesc:a7aaf02abd6fbe3441a6f9e2de809c89a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Restore application cell data on the children made by a split.  <br /></td></tr>
+<tr class="separator:a7aaf02abd6fbe3441a6f9e2de809c89a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a107ed19a759439b96abd5b3600be4ffd" id="r_a107ed19a759439b96abd5b3600be4ffd"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a107ed19a759439b96abd5b3600be4ffd">swap_before_interior</a> (const std::vector&lt; size_t &gt; &amp;tids) override</td></tr>
+<tr class="memdesc:a107ed19a759439b96abd5b3600be4ffd"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application data attached to the old cells. TetWild has none; SimWild caches tags.  <br /></td></tr>
+<tr class="separator:a107ed19a759439b96abd5b3600be4ffd"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3c2daf28312dbadc81802ffff526fdbb" id="r_a3c2daf28312dbadc81802ffff526fdbb"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a3c2daf28312dbadc81802ffff526fdbb">swap_before_surface</a> (const std::vector&lt; size_t &gt; &amp;tids, size_t, size_t, size_t, size_t) override</td></tr>
+<tr class="separator:a3c2daf28312dbadc81802ffff526fdbb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aeb4ae0af85c4dfdffd75b7f76b9c5295" id="r_aeb4ae0af85c4dfdffd75b7f76b9c5295"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#aeb4ae0af85c4dfdffd75b7f76b9c5295">swap_after_cells</a> (const std::vector&lt; size_t &gt; &amp;tids, bool surface_flip) override</td></tr>
+<tr class="memdesc:aeb4ae0af85c4dfdffd75b7f76b9c5295"><td class="mdescLeft">&#160;</td><td class="mdescRight">Propagate application data to the cells made by a successful topological swap.  <br /></td></tr>
+<tr class="separator:aeb4ae0af85c4dfdffd75b7f76b9c5295"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="inherit_header pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_methods_classwmtk_1_1_tet_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Protected Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a></td></tr>
+<tr class="memitem:aeac9914f668df6b89e2ba371936a9ad7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aeac9914f668df6b89e2ba371936a9ad7"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aeac9914f668df6b89e2ba371936a9ad7">on_slot_storage_grown</a> () override</td></tr>
+<tr class="separator:aeac9914f668df6b89e2ba371936a9ad7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a246bc0dcc48d4f91d2cb4a140896fc00"><td class="memItemLeft" align="right" valign="top">std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a246bc0dcc48d4f91d2cb4a140896fc00">all_vertex_ids</a> () const override</td></tr>
+<tr class="memdesc:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Every live vertex, in the mesh's own iteration order.  <br /></td></tr>
+<tr class="separator:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af50fb94f6f5108968cbca1d7e4fbc8b3"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af50fb94f6f5108968cbca1d7e4fbc8b3">vertex_is_rounded</a> (const size_t vid) const override</td></tr>
+<tr class="memdesc:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether this vertex's double position is currently trusted.  <br /></td></tr>
+<tr class="separator:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8a9acf13f8f9e14d0f5599e28f078772 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a8a9acf13f8f9e14d0f5599e28f078772"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8a9acf13f8f9e14d0f5599e28f078772">round_vertex</a> (const size_t vid) override</td></tr>
+<tr class="separator:a8a9acf13f8f9e14d0f5599e28f078772 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5855b1904e06d328ff93bbbe71dc8057 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5855b1904e06d328ff93bbbe71dc8057"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5855b1904e06d328ff93bbbe71dc8057">vertex_kept_exact</a> (const size_t vid) override</td></tr>
+<tr class="separator:a5855b1904e06d328ff93bbbe71dc8057 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a27d0de81ffecc478280dd347eb16b0aa inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a27d0de81ffecc478280dd347eb16b0aa"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a27d0de81ffecc478280dd347eb16b0aa">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids) override</td></tr>
+<tr class="separator:a27d0de81ffecc478280dd347eb16b0aa inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac1381beef82989dd7f01d65d50b33520 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ac1381beef82989dd7f01d65d50b33520"><td class="memItemLeft" align="right" valign="top">virtual std::tuple&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ac1381beef82989dd7f01d65d50b33520">optimization_quality_stats</a> ()</td></tr>
+<tr class="separator:ac1381beef82989dd7f01d65d50b33520 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abd15213e48662351305eb9ef5fa3dff0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_abd15213e48662351305eb9ef5fa3dff0"><td class="memItemLeft" align="right" valign="top">
+virtual double&#160;</td><td class="memItemRight" valign="bottom"><b>optimization_stop_metric</b> () const</td></tr>
+<tr class="separator:abd15213e48662351305eb9ef5fa3dff0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a81844bd0f20483f1cf2912e6ac3415de"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a81844bd0f20483f1cf2912e6ac3415de">optimization_bare_coarsen_passes</a> () const</td></tr>
+<tr class="memdesc:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the loop opens with an UNLIMITED-LENGTH collapse pass.  <br /></td></tr>
+<tr class="separator:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5ebe2613389101bb71383b6175d53ea5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5ebe2613389101bb71383b6175d53ea5"><td class="memItemLeft" align="right" valign="top">
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>optimization_stop_at_float</b> () const</td></tr>
+<tr class="separator:a5ebe2613389101bb71383b6175d53ea5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6bc9961eca7617cfc52da4efb6d102e2"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a6bc9961eca7617cfc52da4efb6d102e2">optimization_stalled</a> (double prev, double cur)</td></tr>
+<tr class="memdesc:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether an iteration that moved the metric from <code>prev</code> to <code>cur</code> is stalled, and the sizing refinement should therefore fire.  <br /></td></tr>
+<tr class="separator:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5bf5382c6788f0bbf646927c0f279152 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5bf5382c6788f0bbf646927c0f279152"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5bf5382c6788f0bbf646927c0f279152">collapse_before_vertex</a> (size_t, size_t, double)</td></tr>
+<tr class="separator:a5bf5382c6788f0bbf646927c0f279152 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3760b5f7637c02d24b662f4a674214e3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3760b5f7637c02d24b662f4a674214e3"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3760b5f7637c02d24b662f4a674214e3">collapse_quality_allowed</a> (size_t v1, double quality, double ring_max) const</td></tr>
+<tr class="separator:a3760b5f7637c02d24b662f4a674214e3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a03b80a33a3319ff4267e8c3647607f5c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a03b80a33a3319ff4267e8c3647607f5c"><td class="memItemLeft" align="right" valign="top">
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_is_order_2_edge</b> (const std::array&lt; size_t, 2 &gt; &amp;)</td></tr>
+<tr class="separator:a03b80a33a3319ff4267e8c3647607f5c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3c962f3a3486b3ab049b7d534acd379e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3c962f3a3486b3ab049b7d534acd379e"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3c962f3a3486b3ab049b7d534acd379e">collapse_after_connectivity</a> (size_t, size_t, const std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; &amp;)</td></tr>
+<tr class="separator:a3c962f3a3486b3ab049b7d534acd379e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afad4bd6fdd232162aa4967264d12589c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_afad4bd6fdd232162aa4967264d12589c"><td class="memItemLeft" align="right" valign="top">
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_after_vertex</b> (size_t, size_t)</td></tr>
+<tr class="separator:afad4bd6fdd232162aa4967264d12589c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1667d1d4c0cfaad8c6e66a5dc83acb82 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1667d1d4c0cfaad8c6e66a5dc83acb82"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1667d1d4c0cfaad8c6e66a5dc83acb82">collapse_after_features</a> (size_t, size_t)</td></tr>
+<tr class="separator:a1667d1d4c0cfaad8c6e66a5dc83acb82 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a879f7b6c179a0f56415ed69feee085d0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a879f7b6c179a0f56415ed69feee085d0"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a879f7b6c179a0f56415ed69feee085d0">split_adjust_position</a> (size_t, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;)</td></tr>
+<tr class="separator:a879f7b6c179a0f56415ed69feee085d0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a427c093773eb892ab7c0f779bbba4650"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a427c093773eb892ab7c0f779bbba4650">split_after_vertex</a> (size_t, bool)</td></tr>
+<tr class="memdesc:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application metadata not represented by the shared vertex attributes.  <br /></td></tr>
+<tr class="separator:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a10fbdb4b1fe009a11b2734dbf3c31160 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a10fbdb4b1fe009a11b2734dbf3c31160"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a10fbdb4b1fe009a11b2734dbf3c31160">place_split_vertex</a> (size_t v_id, const Vector3r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr, bool held=false)</td></tr>
+<tr class="separator:a10fbdb4b1fe009a11b2734dbf3c31160 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1ab291ae1c46fdf59d4bc9ec366cabe5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1ab291ae1c46fdf59d4bc9ec366cabe5">place_split_vertex_at</a> (size_t v_id, size_t from, size_t to, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;fraction, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
+<tr class="separator:a1ab291ae1c46fdf59d4bc9ec366cabe5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a74683f57f851da74e49edb6806b5b416 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a74683f57f851da74e49edb6806b5b416"><td class="memItemLeft" align="right" valign="top">
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>swap_reject</b> (SwapReject r) const</td></tr>
+<tr class="separator:a74683f57f851da74e49edb6806b5b416 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa7f9f04805e2d4c138191f92b7c2f501 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa7f9f04805e2d4c138191f92b7c2f501"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa7f9f04805e2d4c138191f92b7c2f501">swap_reject_kind_only</a> (SwapReject r) const</td></tr>
+<tr class="separator:aa7f9f04805e2d4c138191f92b7c2f501 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2e98fa54d571a3e1a4b336dcc9d64ef6 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a2e98fa54d571a3e1a4b336dcc9d64ef6"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>swap_stage</b> (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1c99dc279e204f54c97cd632934a592d">SwapStage</a> s) const</td></tr>
+<tr class="separator:a2e98fa54d571a3e1a4b336dcc9d64ef6 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abb16ba96e11057e36a6c04da18ae4293 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_abb16ba96e11057e36a6c04da18ae4293"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>swap_counters_reset</b> ()</td></tr>
+<tr class="separator:abb16ba96e11057e36a6c04da18ae4293 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6b7ad71ee4b944868cdc0928d7eb70da"><td class="memItemLeft" align="right" valign="top">
+std::string&#160;</td><td class="memItemRight" valign="bottom"><b>swap_reject_report</b> () const</td></tr>
+<tr class="memdesc:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">One line per nonzero counter, for a per-turn log. Does not reset. <br /></td></tr>
+<tr class="separator:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7d084abe5ff9da3c248f34e03c217a09 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a7d084abe5ff9da3c248f34e03c217a09"><td class="memItemLeft" align="right" valign="top">
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_reject</b> (CollapseReject r) const</td></tr>
+<tr class="separator:a7d084abe5ff9da3c248f34e03c217a09 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af1863a7ac87c60a4626757bc9439a18d inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af1863a7ac87c60a4626757bc9439a18d"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af1863a7ac87c60a4626757bc9439a18d">op_event</a> (OpKind k, OpEvent e) const override</td></tr>
+<tr class="separator:af1863a7ac87c60a4626757bc9439a18d inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0efe61d6c62450bf80a659e21453220e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a0efe61d6c62450bf80a659e21453220e"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a0efe61d6c62450bf80a659e21453220e">op_accounting_report</a> (OpKind k) const</td></tr>
+<tr class="separator:a0efe61d6c62450bf80a659e21453220e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aba7c8279c7dcf3b2fa37eb722fce0362"><td class="memItemLeft" align="right" valign="top">
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>op_accounting_unexplained</b> (OpKind k) const</td></tr>
+<tr class="memdesc:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">True when the report for <code>k</code> has a nonzero remainder: a refusal no counter named. <br /></td></tr>
+<tr class="separator:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a464a64609a6b6691170b15de4d78297a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a464a64609a6b6691170b15de4d78297a"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>op_accounting_reset</b> ()</td></tr>
+<tr class="separator:a464a64609a6b6691170b15de4d78297a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6c900b1cf3bbbd92630448ad677f4740 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6c900b1cf3bbbd92630448ad677f4740"><td class="memItemLeft" align="right" valign="top">
+<a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_op_hook_reasons.html">OpHookReasons</a>&#160;</td><td class="memItemRight" valign="bottom"><b>op_hook_reasons</b> (OpKind k) const</td></tr>
+<tr class="separator:a6c900b1cf3bbbd92630448ad677f4740 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa6913eef3b23a23b1553875ce1427409 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa6913eef3b23a23b1553875ce1427409"><td class="memItemLeft" align="right" valign="top">
+long&#160;</td><td class="memItemRight" valign="bottom"><b>op_event_count</b> (const OpKind k, const OpEvent e) const</td></tr>
+<tr class="separator:aa6913eef3b23a23b1553875ce1427409 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ad4c220b8faf1d8b57473df5a5cc82b51"><td class="memItemLeft" align="right" valign="top">
+long&#160;</td><td class="memItemRight" valign="bottom"><b>op_unaccounted</b> (OpKind k) const</td></tr>
+<tr class="memdesc:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Attempts minus every outcome: 0 unless an exit of the <a class="el" href="classwmtk_1_1_tet_mesh.html">TetMesh</a> operation reports nothing. <br /></td></tr>
+<tr class="separator:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad9d3d956e279b67688b3cc0210d00a07 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ad9d3d956e279b67688b3cc0210d00a07"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ad9d3d956e279b67688b3cc0210d00a07">swap_quality_allowed</a> (double after, double before, bool) const</td></tr>
+<tr class="separator:ad9d3d956e279b67688b3cc0210d00a07 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a50dced9f52e264c85480136e9d8e8683"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_cache</b> (const std::vector&lt; size_t &gt; &amp;tids, std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
+<tr class="memdesc:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cache the tag bits of every edge of every tet in <code>tids</code>. <br /></td></tr>
+<tr class="separator:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a58ff397d2ed594b64b392a98ae8ecb57"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_region</b> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;tets, const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
+<tr class="memdesc:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Write back tags over every edge of every tet in <code>tets</code> (created regions). <br /></td></tr>
+<tr class="separator:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae5cfd11bd00200329d4ffbf0c7089ff2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ae5cfd11bd00200329d4ffbf0c7089ff2"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_region</b> (const std::vector&lt; size_t &gt; &amp;tids, const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
+<tr class="separator:ae5cfd11bd00200329d4ffbf0c7089ff2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aed14b7c0811db98707ad63188faf48e9"><td class="memItemLeft" align="right" valign="top">
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_remap</b> (const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache, size_t v_old, size_t v_new)</td></tr>
+<tr class="memdesc:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Write back tags for every cached edge, with <code>v_old</code> renamed to <code>v_new</code> (collapse). <br /></td></tr>
+<tr class="separator:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2edc78c61490ccbf3dc41c6758e7f920 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a2edc78c61490ccbf3dc41c6758e7f920"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a2edc78c61490ccbf3dc41c6758e7f920">split_after_vertex_feature</a> (size_t, bool)</td></tr>
+<tr class="separator:a2edc78c61490ccbf3dc41c6758e7f920 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="inherit_header pro_methods_classwmtk_1_1_tet_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_methods_classwmtk_1_1_tet_mesh')"><img src="closed.png" alt="-"/>&#160;Protected Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_mesh.html">wmtk::TetMesh</a></td></tr>
+<tr class="memitem:abbbefe3cffb77bba3453620e8c148119 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_abbbefe3cffb77bba3453620e8c148119"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#abbbefe3cffb77bba3453620e8c148119">tracked_faces_around</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) const</td></tr>
+<tr class="separator:abbbefe3cffb77bba3453620e8c148119 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_aac2a4249d806d25d3b871db5b855ec37"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="structwmtk_1_1_tet_mesh_1_1_vertex_face.html">VertexFace</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#aac2a4249d806d25d3b871db5b855ec37">faces_at_vertex</a> (size_t v) const</td></tr>
+<tr class="memdesc:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The faces with v as a corner, found from v's tets alone.  <br /></td></tr>
+<tr class="separator:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_aa0f2237c4b18ea57a7ee32cfbe67d403"><td class="memItemLeft" align="right" valign="top">
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>face_id_in</b> (const std::array&lt; size_t, 3 &gt; &amp;f, size_t tid) const</td></tr>
+<tr class="memdesc:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The face id (<a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html#ad3376e7f1748f776a15d3e9de6ea019d">Tuple::fid</a>) of f, a face of tet tid, its lowest; from tid alone. <br /></td></tr>
+<tr class="separator:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8e721b4f8d5679988869b984f03fe6e1 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a8e721b4f8d5679988869b984f03fe6e1"><td class="memItemLeft" align="right" valign="top">
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_insertion_before</b> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;faces)</td></tr>
+<tr class="separator:a8e721b4f8d5679988869b984f03fe6e1 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adedd059784843bcc33e4ff3ecf1041c7 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_adedd059784843bcc33e4ff3ecf1041c7"><td class="memItemLeft" align="right" valign="top">
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_insertion_after</b> (const std::vector&lt; std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &gt; &amp;)</td></tr>
+<tr class="separator:adedd059784843bcc33e4ff3ecf1041c7 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a64999818509b8b91617ac943d5660090"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a64999818509b8b91617ac943d5660090">split_face_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
+<tr class="memdesc:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a face split before changing the connectivity.  <br /></td></tr>
+<tr class="separator:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a576afbd06ac054b8b6248a2ddd6bf20f"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a576afbd06ac054b8b6248a2ddd6bf20f">split_face_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
+<tr class="memdesc:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Compute the attributes for the added simplices.  <br /></td></tr>
+<tr class="separator:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a07fe6dba85d24b09113f482496a4d243"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a07fe6dba85d24b09113f482496a4d243">split_tet_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
+<tr class="memdesc:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a tet split before changing the connectivity.  <br /></td></tr>
+<tr class="separator:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_ab000e7b7d4a61cf9d0885adeb43d8f70"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#ab000e7b7d4a61cf9d0885adeb43d8f70">split_tet_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
+<tr class="memdesc:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Compute the attributes for the added simplices.  <br /></td></tr>
+<tr class="separator:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad9d6052a670ae32551b614f1e291429c inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_ad9d6052a670ae32551b614f1e291429c"><td class="memItemLeft" align="right" valign="top">
+void&#160;</td><td class="memItemRight" valign="bottom"><b>resize_vertex_mutex</b> (size_t v)</td></tr>
+<tr class="separator:ad9d6052a670ae32551b614f1e291429c inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
+Private Member Functions</h2></td></tr>
+<tr class="memitem:a6aa5df75f79475cfc5bdc8904d002fc1" id="r_a6aa5df75f79475cfc5bdc8904d002fc1"><td class="memItemLeft" align="right" valign="top"><a id="a6aa5df75f79475cfc5bdc8904d002fc1" name="a6aa5df75f79475cfc5bdc8904d002fc1"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>frozen_edge</b> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) const</td></tr>
+<tr class="memdesc:a6aa5df75f79475cfc5bdc8904d002fc1"><td class="mdescLeft">&#160;</td><td class="mdescRight">Both ends of the edge frozen. <br /></td></tr>
+<tr class="separator:a6aa5df75f79475cfc5bdc8904d002fc1"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa6626814b44aaebf4ab124cad9191f50" id="r_aa6626814b44aaebf4ab124cad9191f50"><td class="memItemLeft" align="right" valign="top"><a id="aa6626814b44aaebf4ab124cad9191f50" name="aa6626814b44aaebf4ab124cad9191f50"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>cache_carried</b> (const std::vector&lt; size_t &gt; &amp;tids)</td></tr>
+<tr class="memdesc:aa6626814b44aaebf4ab124cad9191f50"><td class="mdescLeft">&#160;</td><td class="mdescRight">The carried values of <code>tids</code>, which must agree, cached for the cells the operation makes. <br /></td></tr>
+<tr class="separator:aa6626814b44aaebf4ab124cad9191f50"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5a73c3e2fc7ee36af9f439eaf543dba0" id="r_a5a73c3e2fc7ee36af9f439eaf543dba0"><td class="memItemLeft" align="right" valign="top"><a id="a5a73c3e2fc7ee36af9f439eaf543dba0" name="a5a73c3e2fc7ee36af9f439eaf543dba0"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>assign_carried</b> (const std::vector&lt; size_t &gt; &amp;tids)</td></tr>
+<tr class="separator:a5a73c3e2fc7ee36af9f439eaf543dba0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
 <tr class="memitem:a31693c380424f24e8cf330f843e18f95" id="r_a31693c380424f24e8cf330f843e18f95"><td class="memItemLeft" align="right" valign="top"><a id="a31693c380424f24e8cf330f843e18f95" name="a31693c380424f24e8cf330f843e18f95"></a>
@@ -1435,6 +1621,31 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_tet_finalize_enable
 <tr class="memitem:a3b5cac819b9381ac48737b0a088585d4" id="r_a3b5cac819b9381ac48737b0a088585d4"><td class="memItemLeft" align="right" valign="top"><a id="a3b5cac819b9381ac48737b0a088585d4" name="a3b5cac819b9381ac48737b0a088585d4"></a>
 <a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; <a class="el" href="structwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh_1_1_triangle_insertion_local_info_cache.html">TriangleInsertionLocalInfoCache</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_insertion_local_cache</b></td></tr>
 <tr class="separator:a3b5cac819b9381ac48737b0a088585d4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab614afab41ba3c30d38ea84067621abb" id="r_ab614afab41ba3c30d38ea84067621abb"><td class="memItemLeft" align="right" valign="top"><a id="ab614afab41ba3c30d38ea84067621abb" name="ab614afab41ba3c30d38ea84067621abb"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_freezing</b> = false</td></tr>
+<tr class="separator:ab614afab41ba3c30d38ea84067621abb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a594a3f3b0661ac3dce957d99ea1bad39" id="r_a594a3f3b0661ac3dce957d99ea1bad39"><td class="memItemLeft" align="right" valign="top"><a id="a594a3f3b0661ac3dce957d99ea1bad39" name="a594a3f3b0661ac3dce957d99ea1bad39"></a>
+<a class="el" href="structwmtk_1_1_attribute_collection.html">wmtk::AttributeCollection</a>&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_freeze_id</b></td></tr>
+<tr class="separator:a594a3f3b0661ac3dce957d99ea1bad39"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a38d136105deb25e2d6b42677d1175af4" id="r_a38d136105deb25e2d6b42677d1175af4"><td class="memItemLeft" align="right" valign="top"><a id="a38d136105deb25e2d6b42677d1175af4" name="a38d136105deb25e2d6b42677d1175af4"></a>
+<a class="el" href="structwmtk_1_1_attribute_collection.html">wmtk::AttributeCollection</a>&lt; int64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_input_vertex</b></td></tr>
+<tr class="separator:a38d136105deb25e2d6b42677d1175af4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a86546b3dcba66584c49a4b93435880ab" id="r_a86546b3dcba66584c49a4b93435880ab"><td class="memItemLeft" align="right" valign="top">std::set&lt; std::array&lt; int64_t, 2 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a86546b3dcba66584c49a4b93435880ab">m_frozen_edges</a></td></tr>
+<tr class="separator:a86546b3dcba66584c49a4b93435880ab"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5853914e9d8009ee77d1a5e014844b89" id="r_a5853914e9d8009ee77d1a5e014844b89"><td class="memItemLeft" align="right" valign="top"><a id="a5853914e9d8009ee77d1a5e014844b89" name="a5853914e9d8009ee77d1a5e014844b89"></a>
+std::set&lt; std::array&lt; int64_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_frozen_faces</b></td></tr>
+<tr class="separator:a5853914e9d8009ee77d1a5e014844b89"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6304dc823ab204c30575c508043ce96a" id="r_a6304dc823ab204c30575c508043ce96a"><td class="memItemLeft" align="right" valign="top"><a id="a6304dc823ab204c30575c508043ce96a" name="a6304dc823ab204c30575c508043ce96a"></a>
+std::set&lt; std::array&lt; int64_t, 4 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_frozen_tets</b></td></tr>
+<tr class="separator:a6304dc823ab204c30575c508043ce96a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a19d5ad9c7e2ba3c48e8c7cabaf9328bb" id="r_a19d5ad9c7e2ba3c48e8c7cabaf9328bb"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; std::string, <a class="el" href="structwmtk_1_1_mesh_attribute.html">MeshAttribute</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a19d5ad9c7e2ba3c48e8c7cabaf9328bb">m_carried_fields</a></td></tr>
+<tr class="separator:a19d5ad9c7e2ba3c48e8c7cabaf9328bb"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aaca58e6e8f1db8760d7c2fcfb610099d" id="r_aaca58e6e8f1db8760d7c2fcfb610099d"><td class="memItemLeft" align="right" valign="top"><a id="aaca58e6e8f1db8760d7c2fcfb610099d" name="aaca58e6e8f1db8760d7c2fcfb610099d"></a>
+<a class="el" href="structwmtk_1_1_attribute_collection.html">wmtk::AttributeCollection</a>&lt; std::vector&lt; double &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_carried</b></td></tr>
+<tr class="separator:aaca58e6e8f1db8760d7c2fcfb610099d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9479c60dec2a3ab943524aa19d0237b8" id="r_a9479c60dec2a3ab943524aa19d0237b8"><td class="memItemLeft" align="right" valign="top"><a id="a9479c60dec2a3ab943524aa19d0237b8" name="a9479c60dec2a3ab943524aa19d0237b8"></a>
+<a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; std::vector&lt; double &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_carried_cache</b></td></tr>
+<tr class="separator:a9479c60dec2a3ab943524aa19d0237b8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="inherited" name="inherited"></a>
 Additional Inherited Members</h2></td></tr>
@@ -1572,162 +1783,6 @@ static constexpr int&#160;</td><td class="memItemRight" valign="bottom"><b>FACES
 , <b>per_case</b>
  }</td></tr>
 <tr class="separator:a1e04b3d042d1636a04a949f2f1d8f33d inherit pro_types_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="inherit_header pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_methods_classwmtk_1_1_tet_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Protected Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a></td></tr>
-<tr class="memitem:aeac9914f668df6b89e2ba371936a9ad7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aeac9914f668df6b89e2ba371936a9ad7"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aeac9914f668df6b89e2ba371936a9ad7">on_slot_storage_grown</a> () override</td></tr>
-<tr class="separator:aeac9914f668df6b89e2ba371936a9ad7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a246bc0dcc48d4f91d2cb4a140896fc00"><td class="memItemLeft" align="right" valign="top">std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a246bc0dcc48d4f91d2cb4a140896fc00">all_vertex_ids</a> () const override</td></tr>
-<tr class="memdesc:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Every live vertex, in the mesh's own iteration order.  <br /></td></tr>
-<tr class="separator:a246bc0dcc48d4f91d2cb4a140896fc00 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af50fb94f6f5108968cbca1d7e4fbc8b3"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af50fb94f6f5108968cbca1d7e4fbc8b3">vertex_is_rounded</a> (const size_t vid) const override</td></tr>
-<tr class="memdesc:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether this vertex's double position is currently trusted.  <br /></td></tr>
-<tr class="separator:af50fb94f6f5108968cbca1d7e4fbc8b3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8a9acf13f8f9e14d0f5599e28f078772 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a8a9acf13f8f9e14d0f5599e28f078772"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8a9acf13f8f9e14d0f5599e28f078772">round_vertex</a> (const size_t vid) override</td></tr>
-<tr class="separator:a8a9acf13f8f9e14d0f5599e28f078772 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5855b1904e06d328ff93bbbe71dc8057 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5855b1904e06d328ff93bbbe71dc8057"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5855b1904e06d328ff93bbbe71dc8057">vertex_kept_exact</a> (const size_t vid) override</td></tr>
-<tr class="separator:a5855b1904e06d328ff93bbbe71dc8057 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a27d0de81ffecc478280dd347eb16b0aa inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a27d0de81ffecc478280dd347eb16b0aa"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a27d0de81ffecc478280dd347eb16b0aa">rounded_outside_operations</a> (const std::vector&lt; size_t &gt; &amp;vids) override</td></tr>
-<tr class="separator:a27d0de81ffecc478280dd347eb16b0aa inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac1381beef82989dd7f01d65d50b33520 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ac1381beef82989dd7f01d65d50b33520"><td class="memItemLeft" align="right" valign="top">virtual std::tuple&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ac1381beef82989dd7f01d65d50b33520">optimization_quality_stats</a> ()</td></tr>
-<tr class="separator:ac1381beef82989dd7f01d65d50b33520 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:abd15213e48662351305eb9ef5fa3dff0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_abd15213e48662351305eb9ef5fa3dff0"><td class="memItemLeft" align="right" valign="top">
-virtual double&#160;</td><td class="memItemRight" valign="bottom"><b>optimization_stop_metric</b> () const</td></tr>
-<tr class="separator:abd15213e48662351305eb9ef5fa3dff0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a81844bd0f20483f1cf2912e6ac3415de"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a81844bd0f20483f1cf2912e6ac3415de">optimization_bare_coarsen_passes</a> () const</td></tr>
-<tr class="memdesc:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the loop opens with an UNLIMITED-LENGTH collapse pass.  <br /></td></tr>
-<tr class="separator:a81844bd0f20483f1cf2912e6ac3415de inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5ebe2613389101bb71383b6175d53ea5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5ebe2613389101bb71383b6175d53ea5"><td class="memItemLeft" align="right" valign="top">
-virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>optimization_stop_at_float</b> () const</td></tr>
-<tr class="separator:a5ebe2613389101bb71383b6175d53ea5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6bc9961eca7617cfc52da4efb6d102e2"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a6bc9961eca7617cfc52da4efb6d102e2">optimization_stalled</a> (double prev, double cur)</td></tr>
-<tr class="memdesc:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether an iteration that moved the metric from <code>prev</code> to <code>cur</code> is stalled, and the sizing refinement should therefore fire.  <br /></td></tr>
-<tr class="separator:a6bc9961eca7617cfc52da4efb6d102e2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5bf5382c6788f0bbf646927c0f279152 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5bf5382c6788f0bbf646927c0f279152"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5bf5382c6788f0bbf646927c0f279152">collapse_before_vertex</a> (size_t, size_t, double)</td></tr>
-<tr class="separator:a5bf5382c6788f0bbf646927c0f279152 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3760b5f7637c02d24b662f4a674214e3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3760b5f7637c02d24b662f4a674214e3"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3760b5f7637c02d24b662f4a674214e3">collapse_quality_allowed</a> (size_t v1, double quality, double ring_max) const</td></tr>
-<tr class="separator:a3760b5f7637c02d24b662f4a674214e3 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a03b80a33a3319ff4267e8c3647607f5c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a03b80a33a3319ff4267e8c3647607f5c"><td class="memItemLeft" align="right" valign="top">
-virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_is_order_2_edge</b> (const std::array&lt; size_t, 2 &gt; &amp;)</td></tr>
-<tr class="separator:a03b80a33a3319ff4267e8c3647607f5c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3c962f3a3486b3ab049b7d534acd379e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a3c962f3a3486b3ab049b7d534acd379e"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3c962f3a3486b3ab049b7d534acd379e">collapse_after_connectivity</a> (size_t, size_t, const std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; &amp;)</td></tr>
-<tr class="separator:a3c962f3a3486b3ab049b7d534acd379e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:afad4bd6fdd232162aa4967264d12589c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_afad4bd6fdd232162aa4967264d12589c"><td class="memItemLeft" align="right" valign="top">
-virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_after_vertex</b> (size_t, size_t)</td></tr>
-<tr class="separator:afad4bd6fdd232162aa4967264d12589c inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1667d1d4c0cfaad8c6e66a5dc83acb82 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1667d1d4c0cfaad8c6e66a5dc83acb82"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1667d1d4c0cfaad8c6e66a5dc83acb82">collapse_after_features</a> (size_t, size_t)</td></tr>
-<tr class="separator:a1667d1d4c0cfaad8c6e66a5dc83acb82 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad389c1cf86e318d99e4670157f3cbcd8 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ad389c1cf86e318d99e4670157f3cbcd8"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ad389c1cf86e318d99e4670157f3cbcd8">split_before_cells</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;)</td></tr>
-<tr class="memdesc:ad389c1cf86e318d99e4670157f3cbcd8 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cache application cell data before a split. TetWild needs none; SimWild caches tags.  <br /></td></tr>
-<tr class="separator:ad389c1cf86e318d99e4670157f3cbcd8 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4f8cc7acab92abf4d1ae060fe2b5ab16 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a4f8cc7acab92abf4d1ae060fe2b5ab16"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4f8cc7acab92abf4d1ae060fe2b5ab16">split_after_cells</a> (size_t, size_t, size_t, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;)</td></tr>
-<tr class="memdesc:a4f8cc7acab92abf4d1ae060fe2b5ab16 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Restore application cell data on the children made by a split.  <br /></td></tr>
-<tr class="separator:a4f8cc7acab92abf4d1ae060fe2b5ab16 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a879f7b6c179a0f56415ed69feee085d0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a879f7b6c179a0f56415ed69feee085d0"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a879f7b6c179a0f56415ed69feee085d0">split_adjust_position</a> (size_t, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;)</td></tr>
-<tr class="separator:a879f7b6c179a0f56415ed69feee085d0 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a427c093773eb892ab7c0f779bbba4650"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a427c093773eb892ab7c0f779bbba4650">split_after_vertex</a> (size_t, bool)</td></tr>
-<tr class="memdesc:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application metadata not represented by the shared vertex attributes.  <br /></td></tr>
-<tr class="separator:a427c093773eb892ab7c0f779bbba4650 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a10fbdb4b1fe009a11b2734dbf3c31160 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a10fbdb4b1fe009a11b2734dbf3c31160"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a10fbdb4b1fe009a11b2734dbf3c31160">place_split_vertex</a> (size_t v_id, const Vector3r &amp;exact, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr, bool held=false)</td></tr>
-<tr class="separator:a10fbdb4b1fe009a11b2734dbf3c31160 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1ab291ae1c46fdf59d4bc9ec366cabe5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1ab291ae1c46fdf59d4bc9ec366cabe5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1ab291ae1c46fdf59d4bc9ec366cabe5">place_split_vertex_at</a> (size_t v_id, size_t from, size_t to, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;fraction, const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;children, const Vector3d *posf=nullptr)</td></tr>
-<tr class="separator:a1ab291ae1c46fdf59d4bc9ec366cabe5 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:adbd66a50f84f853b8656bc45d7cad83a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_adbd66a50f84f853b8656bc45d7cad83a"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#adbd66a50f84f853b8656bc45d7cad83a">swap_before_interior</a> (const std::vector&lt; size_t &gt; &amp;)</td></tr>
-<tr class="memdesc:adbd66a50f84f853b8656bc45d7cad83a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Application data attached to the old cells. TetWild has none; SimWild caches tags.  <br /></td></tr>
-<tr class="separator:adbd66a50f84f853b8656bc45d7cad83a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9dfbee12ade1046fb3aa8b337bdf04e7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a9dfbee12ade1046fb3aa8b337bdf04e7"><td class="memItemLeft" align="right" valign="top">
-virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>swap_before_surface</b> (const std::vector&lt; size_t &gt; &amp;, size_t, size_t, size_t, size_t)</td></tr>
-<tr class="separator:a9dfbee12ade1046fb3aa8b337bdf04e7 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8042adafc7351b2ac23e2905b386929b inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a8042adafc7351b2ac23e2905b386929b"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8042adafc7351b2ac23e2905b386929b">swap_after_cells</a> (const std::vector&lt; size_t &gt; &amp;, bool)</td></tr>
-<tr class="memdesc:a8042adafc7351b2ac23e2905b386929b inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Propagate application data to the cells made by a successful topological swap.  <br /></td></tr>
-<tr class="separator:a8042adafc7351b2ac23e2905b386929b inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a74683f57f851da74e49edb6806b5b416 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a74683f57f851da74e49edb6806b5b416"><td class="memItemLeft" align="right" valign="top">
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>swap_reject</b> (SwapReject r) const</td></tr>
-<tr class="separator:a74683f57f851da74e49edb6806b5b416 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa7f9f04805e2d4c138191f92b7c2f501 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa7f9f04805e2d4c138191f92b7c2f501"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa7f9f04805e2d4c138191f92b7c2f501">swap_reject_kind_only</a> (SwapReject r) const</td></tr>
-<tr class="separator:aa7f9f04805e2d4c138191f92b7c2f501 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2e98fa54d571a3e1a4b336dcc9d64ef6 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a2e98fa54d571a3e1a4b336dcc9d64ef6"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>swap_stage</b> (<a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a1c99dc279e204f54c97cd632934a592d">SwapStage</a> s) const</td></tr>
-<tr class="separator:a2e98fa54d571a3e1a4b336dcc9d64ef6 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:abb16ba96e11057e36a6c04da18ae4293 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_abb16ba96e11057e36a6c04da18ae4293"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>swap_counters_reset</b> ()</td></tr>
-<tr class="separator:abb16ba96e11057e36a6c04da18ae4293 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6b7ad71ee4b944868cdc0928d7eb70da"><td class="memItemLeft" align="right" valign="top">
-std::string&#160;</td><td class="memItemRight" valign="bottom"><b>swap_reject_report</b> () const</td></tr>
-<tr class="memdesc:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">One line per nonzero counter, for a per-turn log. Does not reset. <br /></td></tr>
-<tr class="separator:a6b7ad71ee4b944868cdc0928d7eb70da inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7d084abe5ff9da3c248f34e03c217a09 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a7d084abe5ff9da3c248f34e03c217a09"><td class="memItemLeft" align="right" valign="top">
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_reject</b> (CollapseReject r) const</td></tr>
-<tr class="separator:a7d084abe5ff9da3c248f34e03c217a09 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af1863a7ac87c60a4626757bc9439a18d inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af1863a7ac87c60a4626757bc9439a18d"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af1863a7ac87c60a4626757bc9439a18d">op_event</a> (OpKind k, OpEvent e) const override</td></tr>
-<tr class="separator:af1863a7ac87c60a4626757bc9439a18d inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a0efe61d6c62450bf80a659e21453220e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a0efe61d6c62450bf80a659e21453220e"><td class="memItemLeft" align="right" valign="top">std::string&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a0efe61d6c62450bf80a659e21453220e">op_accounting_report</a> (OpKind k) const</td></tr>
-<tr class="separator:a0efe61d6c62450bf80a659e21453220e inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aba7c8279c7dcf3b2fa37eb722fce0362"><td class="memItemLeft" align="right" valign="top">
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>op_accounting_unexplained</b> (OpKind k) const</td></tr>
-<tr class="memdesc:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">True when the report for <code>k</code> has a nonzero remainder: a refusal no counter named. <br /></td></tr>
-<tr class="separator:aba7c8279c7dcf3b2fa37eb722fce0362 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a464a64609a6b6691170b15de4d78297a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a464a64609a6b6691170b15de4d78297a"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>op_accounting_reset</b> ()</td></tr>
-<tr class="separator:a464a64609a6b6691170b15de4d78297a inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6c900b1cf3bbbd92630448ad677f4740 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a6c900b1cf3bbbd92630448ad677f4740"><td class="memItemLeft" align="right" valign="top">
-<a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_op_hook_reasons.html">OpHookReasons</a>&#160;</td><td class="memItemRight" valign="bottom"><b>op_hook_reasons</b> (OpKind k) const</td></tr>
-<tr class="separator:a6c900b1cf3bbbd92630448ad677f4740 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa6913eef3b23a23b1553875ce1427409 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aa6913eef3b23a23b1553875ce1427409"><td class="memItemLeft" align="right" valign="top">
-long&#160;</td><td class="memItemRight" valign="bottom"><b>op_event_count</b> (const OpKind k, const OpEvent e) const</td></tr>
-<tr class="separator:aa6913eef3b23a23b1553875ce1427409 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ad4c220b8faf1d8b57473df5a5cc82b51"><td class="memItemLeft" align="right" valign="top">
-long&#160;</td><td class="memItemRight" valign="bottom"><b>op_unaccounted</b> (OpKind k) const</td></tr>
-<tr class="memdesc:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Attempts minus every outcome: 0 unless an exit of the <a class="el" href="classwmtk_1_1_tet_mesh.html">TetMesh</a> operation reports nothing. <br /></td></tr>
-<tr class="separator:ad4c220b8faf1d8b57473df5a5cc82b51 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad9d3d956e279b67688b3cc0210d00a07 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ad9d3d956e279b67688b3cc0210d00a07"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ad9d3d956e279b67688b3cc0210d00a07">swap_quality_allowed</a> (double after, double before, bool) const</td></tr>
-<tr class="separator:ad9d3d956e279b67688b3cc0210d00a07 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a50dced9f52e264c85480136e9d8e8683"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_cache</b> (const std::vector&lt; size_t &gt; &amp;tids, std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
-<tr class="memdesc:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cache the tag bits of every edge of every tet in <code>tids</code>. <br /></td></tr>
-<tr class="separator:a50dced9f52e264c85480136e9d8e8683 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a58ff397d2ed594b64b392a98ae8ecb57"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_region</b> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;tets, const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
-<tr class="memdesc:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Write back tags over every edge of every tet in <code>tets</code> (created regions). <br /></td></tr>
-<tr class="separator:a58ff397d2ed594b64b392a98ae8ecb57 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae5cfd11bd00200329d4ffbf0c7089ff2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_ae5cfd11bd00200329d4ffbf0c7089ff2"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_region</b> (const std::vector&lt; size_t &gt; &amp;tids, const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache)</td></tr>
-<tr class="separator:ae5cfd11bd00200329d4ffbf0c7089ff2 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_aed14b7c0811db98707ad63188faf48e9"><td class="memItemLeft" align="right" valign="top">
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>feature_edges_restore_remap</b> (const std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt; &amp;cache, size_t v_old, size_t v_new)</td></tr>
-<tr class="memdesc:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Write back tags for every cached edge, with <code>v_old</code> renamed to <code>v_new</code> (collapse). <br /></td></tr>
-<tr class="separator:aed14b7c0811db98707ad63188faf48e9 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2edc78c61490ccbf3dc41c6758e7f920 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a2edc78c61490ccbf3dc41c6758e7f920"><td class="memItemLeft" align="right" valign="top">virtual void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a2edc78c61490ccbf3dc41c6758e7f920">split_after_vertex_feature</a> (size_t, bool)</td></tr>
-<tr class="separator:a2edc78c61490ccbf3dc41c6758e7f920 inherit pro_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="inherit_header pro_methods_classwmtk_1_1_tet_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_methods_classwmtk_1_1_tet_mesh')"><img src="closed.png" alt="-"/>&#160;Protected Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_mesh.html">wmtk::TetMesh</a></td></tr>
-<tr class="memitem:abbbefe3cffb77bba3453620e8c148119 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_abbbefe3cffb77bba3453620e8c148119"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::array&lt; size_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#abbbefe3cffb77bba3453620e8c148119">tracked_faces_around</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) const</td></tr>
-<tr class="separator:abbbefe3cffb77bba3453620e8c148119 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_aac2a4249d806d25d3b871db5b855ec37"><td class="memItemLeft" align="right" valign="top">std::vector&lt; <a class="el" href="structwmtk_1_1_tet_mesh_1_1_vertex_face.html">VertexFace</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#aac2a4249d806d25d3b871db5b855ec37">faces_at_vertex</a> (size_t v) const</td></tr>
-<tr class="memdesc:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The faces with v as a corner, found from v's tets alone.  <br /></td></tr>
-<tr class="separator:aac2a4249d806d25d3b871db5b855ec37 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_aa0f2237c4b18ea57a7ee32cfbe67d403"><td class="memItemLeft" align="right" valign="top">
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>face_id_in</b> (const std::array&lt; size_t, 3 &gt; &amp;f, size_t tid) const</td></tr>
-<tr class="memdesc:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">The face id (<a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html#ad3376e7f1748f776a15d3e9de6ea019d">Tuple::fid</a>) of f, a face of tet tid, its lowest; from tid alone. <br /></td></tr>
-<tr class="separator:aa0f2237c4b18ea57a7ee32cfbe67d403 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8e721b4f8d5679988869b984f03fe6e1 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a8e721b4f8d5679988869b984f03fe6e1"><td class="memItemLeft" align="right" valign="top">
-virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_insertion_before</b> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;faces)</td></tr>
-<tr class="separator:a8e721b4f8d5679988869b984f03fe6e1 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:adedd059784843bcc33e4ff3ecf1041c7 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_adedd059784843bcc33e4ff3ecf1041c7"><td class="memItemLeft" align="right" valign="top">
-virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_insertion_after</b> (const std::vector&lt; std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &gt; &amp;)</td></tr>
-<tr class="separator:adedd059784843bcc33e4ff3ecf1041c7 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a64999818509b8b91617ac943d5660090"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a64999818509b8b91617ac943d5660090">split_face_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
-<tr class="memdesc:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a face split before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a64999818509b8b91617ac943d5660090 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a576afbd06ac054b8b6248a2ddd6bf20f"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a576afbd06ac054b8b6248a2ddd6bf20f">split_face_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
-<tr class="memdesc:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Compute the attributes for the added simplices.  <br /></td></tr>
-<tr class="separator:a576afbd06ac054b8b6248a2ddd6bf20f inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_a07fe6dba85d24b09113f482496a4d243"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#a07fe6dba85d24b09113f482496a4d243">split_tet_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
-<tr class="memdesc:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for a tet split before changing the connectivity.  <br /></td></tr>
-<tr class="separator:a07fe6dba85d24b09113f482496a4d243 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_ab000e7b7d4a61cf9d0885adeb43d8f70"><td class="memItemLeft" align="right" valign="top">virtual bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_mesh.html#ab000e7b7d4a61cf9d0885adeb43d8f70">split_tet_after</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t)</td></tr>
-<tr class="memdesc:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">Compute the attributes for the added simplices.  <br /></td></tr>
-<tr class="separator:ab000e7b7d4a61cf9d0885adeb43d8f70 inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad9d6052a670ae32551b614f1e291429c inherit pro_methods_classwmtk_1_1_tet_mesh" id="r_ad9d6052a670ae32551b614f1e291429c"><td class="memItemLeft" align="right" valign="top">
-void&#160;</td><td class="memItemRight" valign="bottom"><b>resize_vertex_mutex</b> (size_t v)</td></tr>
-<tr class="separator:ad9d6052a670ae32551b614f1e291429c inherit pro_methods_classwmtk_1_1_tet_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="inherit_header pro_static_methods_classwmtk_1_1_tet_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pro_static_methods_classwmtk_1_1_tet_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Static Protected Member Functions inherited from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a></td></tr>
 <tr class="memitem:a1a83d70cd8b4277184942e079687d844 inherit pro_static_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a1a83d70cd8b4277184942e079687d844"><td class="memItemLeft" align="right" valign="top">
 static const char *&#160;</td><td class="memItemRight" valign="bottom"><b>swap_reject_name</b> (SwapReject r)</td></tr>
@@ -1821,6 +1876,25 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
+<a id="ac30fb93c6a93e29b83dbca9bd0ce2aa9" name="ac30fb93c6a93e29b83dbca9bd0ce2aa9"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ac30fb93c6a93e29b83dbca9bd0ce2aa9">&#9670;&#160;</a></span>carry_tet_fields()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::tetwild::TetWildMesh::carry_tet_fields </td>
+          <td>(</td>
+          <td class="paramtype">const MeshAttributes &amp;&#160;</td>
+          <td class="paramname"><em>fields</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Carry tet fields through the operations and out, in their type and with their labels, as cell fields of the same names (save_paraview()): row t of each is tet slot t as the mesh was initialized. A tet an operation makes takes the values of the tets it replaces, which agree: a face between two tets whose values differ must have three frozen vertices, which no operation removes or crosses (throws otherwise). After <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#af2b5ea763f1b8be5c6328258db3866eb">freeze()</a>, before the optimization. The values go through doubles: integers beyond 2^53 lose their low bits. </p>
+
+</div>
+</div>
 <a id="ae074662c9b4173952aad6e0c2689dc59" name="ae074662c9b4173952aad6e0c2689dc59"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ae074662c9b4173952aad6e0c2689dc59">&#9670;&#160;</a></span>cell_quality()</h2>
 
@@ -1876,6 +1950,44 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div><div class="memdoc">
 
 <p>Implements <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="adc95bb47571f621b6594fd7a245b3439" name="adc95bb47571f621b6594fd7a245b3439"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adc95bb47571f621b6594fd7a245b3439">&#9670;&#160;</a></span>collapse_edge_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::collapse_edge_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for an edge collapse before changing the connectivity. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">t</td><td>edge Tuple to be collapsed </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true is the preparation succeed </dd></dl>
+<p>check if on bbox/surface/boundary</p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a7194dcfd836776b479f3fc9076073d96">wmtk::TetOptimizerMesh</a>.</p>
 
 </div>
 </div>
@@ -2008,6 +2120,41 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
       </table>
 </div><div class="memdoc">
 <p>The parts the tracked faces separate. <code>bounding</code> (filter_inputs): only the faces whose input set meets it separate; the others are crossed. All bits, the default: every tracked face, as before the key. </p>
+
+</div>
+</div>
+<a id="af2b5ea763f1b8be5c6328258db3866eb" name="af2b5ea763f1b8be5c6328258db3866eb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af2b5ea763f1b8be5c6328258db3866eb">&#9670;&#160;</a></span>freeze()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::tetwild::TetWildMesh::freeze </td>
+          <td>(</td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>tracked_faces</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>boundary</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; int64_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>input_rows</em> = <code>{}</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Freeze the vertices of the tracked faces and, with <code>boundary</code>, those of the boundary faces. After the initialization, before the optimization. <code>input_rows[v]</code> names vertex v in the input, as the output's vertex field <code>input_vertex</code> gives it back (-1 for a vertex a split added); empty, v itself. Returns the number of frozen vertices. </p>
 
 </div>
 </div>
@@ -2303,6 +2450,34 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
+<a id="a090907d1220db5f676960c41355349e7" name="a090907d1220db5f676960c41355349e7"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a090907d1220db5f676960c41355349e7">&#9670;&#160;</a></span>invariants()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::invariants </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;&#160;</td>
+          <td class="paramname"><em>tets</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
 <a id="ac667e3da5edd1e9bc4c4a5d719502fdf" name="ac667e3da5edd1e9bc4c4a5d719502fdf"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ac667e3da5edd1e9bc4c4a5d719502fdf">&#9670;&#160;</a></span>label_name()</h2>
 
@@ -2390,6 +2565,45 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
+<a id="abe4524934c61b24b3b27ca187d68ea29" name="abe4524934c61b24b3b27ca187d68ea29"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abe4524934c61b24b3b27ca187d68ea29">&#9670;&#160;</a></span>refine_sizing_near_vertices()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::pair&lt; size_t, size_t &gt; wmtk::components::tetwild::TetWildMesh::refine_sizing_near_vertices </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>seeds</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int&#160;</td>
+          <td class="paramname"><em>n_rings</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Frozen, the frozen vertices keep their sizing, in stuck-element refinement and extrusion recovery alike: lowered, it would only split the edges from them, each split leaving a tet on a frozen edge or face flatter, with nothing a later pass can do about the frozen side. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aa4c78df5739e8cd647c2a42195c06bdb">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
 <a id="a2beaf374f3cd6638af3b9fff134c083e" name="a2beaf374f3cd6638af3b9fff134c083e"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a2beaf374f3cd6638af3b9fff134c083e">&#9670;&#160;</a></span>set_cell_quality()</h2>
 
@@ -2425,6 +2639,470 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div><div class="memdoc">
 
 <p>Implements <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a2c137aef9e20596fdefac0f90f87f785" name="a2c137aef9e20596fdefac0f90f87f785"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2c137aef9e20596fdefac0f90f87f785">&#9670;&#160;</a></span>smooth_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::smooth_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>The smoothing hooks. A derived class overriding them &ndash; or invariants(), which a smooth also runs &ndash; must read every attribute outside the smoothed vertex's star (other vertices, and the edges, faces and tets not incident to the vertex) through const access, e.g. <code>std::as_const(m_vertex_attribute)[u]</code>. </p>
+<p>Parallel smoothing runs non-adjacent vertices concurrently without locks (see <a class="el" href="structwmtk_1_1_optimizer_parameters.html#ab9d80c08f359fddbfeb2d5cda143cd0e">OptimizerParameters::colored_smoothing</a>). Two of them can share a neighbour, and a non-const access inside the smooth records the entry, which a rejected smooth writes back: two threads would write the same neighbour at once. Every smooth of that pass checks this (TetMesh/TriMesh<a class="el" href="classwmtk_1_1_tet_mesh.html#adb3b465edb0af8802cebba3e39c4cdbb" title="While true, smooth_vertex() checks that the smooth recorded nothing outside the vertex&#39;s star – the v...">m_check_smoothing_stays_in_star</a>) and throws on the first offence. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ab1c12ae9e6041f288d992571a8124402">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a7aaf02abd6fbe3441a6f9e2de809c89a" name="a7aaf02abd6fbe3441a6f9e2de809c89a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7aaf02abd6fbe3441a6f9e2de809c89a">&#9670;&#160;</a></span>split_after_cells()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::split_after_cells </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname">, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname">, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname">, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;&#160;</td>
+          <td class="paramname">&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Restore application cell data on the children made by a split. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a4f8cc7acab92abf4d1ae060fe2b5ab16">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a" name="aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa6fd2ff280bfdb68e0a1a5cf5a8f8a9a">&#9670;&#160;</a></span>split_before_cells()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::split_before_cells </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname">, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;&#160;</td>
+          <td class="paramname">&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Cache application cell data before a split. TetWild needs none; SimWild caches tags. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#ad389c1cf86e318d99e4670157f3cbcd8">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a49e3520184c4dc14ddc0a75eb4ce1d17" name="a49e3520184c4dc14ddc0a75eb4ce1d17"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a49e3520184c4dc14ddc0a75eb4ce1d17">&#9670;&#160;</a></span>split_edge_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::split_edge_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for an edge split before changing the connectivity. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">the</td><td>edge Tuple to be split </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
+<p>save face track info</p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9c6e55fa5d731bd9f87408e4d801ff02">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="ae1614471a7d8cf6a5a1dda60e3621d14" name="ae1614471a7d8cf6a5a1dda60e3621d14"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae1614471a7d8cf6a5a1dda60e3621d14">&#9670;&#160;</a></span>split_edge_is_due()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::split_edge_is_due </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>e</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Not an edge between two frozen vertices, which <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#a49e3520184c4dc14ddc0a75eb4ce1d17" title="User specified preparations and desideratas for an edge split before changing the connectivity.">split_edge_before()</a> refuses, nor, until the next pass, one between a frozen vertex and a vertex this pass made: the longest edge of the tets around a frozen edge may be the frozen edge, and bisecting the others alone converges on points of it a third and two thirds along, whose edges to its far end stay due for any frozen edge over twice the split length. The pass would then split without end, the tets ever flatter; this way the other passes improve them before the next split. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a895405765b9ba04f157b5eead4c68768">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="aeb4ae0af85c4dfdffd75b7f76b9c5295" name="aeb4ae0af85c4dfdffd75b7f76b9c5295"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aeb4ae0af85c4dfdffd75b7f76b9c5295">&#9670;&#160;</a></span>swap_after_cells()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_after_cells </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname">, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname">&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Propagate application data to the cells made by a successful topological swap. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a8042adafc7351b2ac23e2905b386929b">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a107ed19a759439b96abd5b3600be4ffd" name="a107ed19a759439b96abd5b3600be4ffd"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a107ed19a759439b96abd5b3600be4ffd">&#9670;&#160;</a></span>swap_before_interior()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_before_interior </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Application data attached to the old cells. TetWild has none; SimWild caches tags. </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#adbd66a50f84f853b8656bc45d7cad83a">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a3c2daf28312dbadc81802ffff526fdbb" name="a3c2daf28312dbadc81802ffff526fdbb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3c2daf28312dbadc81802ffff526fdbb">&#9670;&#160;</a></span>swap_before_surface()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_before_surface </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>tids</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>a</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>b</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>c</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>d</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">protected</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="ac915dc53434f3835acd34de35a37d029" name="ac915dc53434f3835acd34de35a37d029"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ac915dc53434f3835acd34de35a37d029">&#9670;&#160;</a></span>swap_edge_44_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_edge_44_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for an 4-4 edge swap before changing the connectivity. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">t</td><td>edge Tuple to be swaped </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a19663ccfce5a493fe2b6be61f0fc564f">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a9549ddb1baf1e70fe094d9b138e86918" name="a9549ddb1baf1e70fe094d9b138e86918"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9549ddb1baf1e70fe094d9b138e86918">&#9670;&#160;</a></span>swap_edge_56_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_edge_56_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for a 5-6 edge swap before changing the connectivity. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">t</td><td>edge Tuple to be swaped </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a958b86d430e3d132ba473e6dd5d5a287">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="adb48189c78526848930811097521bf3b" name="adb48189c78526848930811097521bf3b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adb48189c78526848930811097521bf3b">&#9670;&#160;</a></span>swap_edge_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_edge_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for an 3-2 edge swap before changing the conenctivity. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">t</td><td>edge Tuple to be swaped </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a3fb58bfc0d7946f5a2782815a7c6c0d8">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a5145f3d792980d3dd045557b661c5794" name="a5145f3d792980d3dd045557b661c5794"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5145f3d792980d3dd045557b661c5794">&#9670;&#160;</a></span>swap_face_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::tetwild::TetWildMesh::swap_face_before </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;&#160;</td>
+          <td class="paramname"><em>t</em></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>User specified preparations and desideratas for an 2-3 face swap befroe changing the geometry. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">t</td><td>edge Tuple to be swaped </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd>true if the preparation succeed </dd></dl>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a41258cc766f121a25181d7b264b92ba5">wmtk::TetOptimizerMesh</a>.</p>
 
 </div>
 </div>
@@ -2475,6 +3153,52 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 </div>
 </div>
 <h2 class="groupheader">Member Data Documentation</h2>
+<a id="a19d5ad9c7e2ba3c48e8c7cabaf9328bb" name="a19d5ad9c7e2ba3c48e8c7cabaf9328bb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a19d5ad9c7e2ba3c48e8c7cabaf9328bb">&#9670;&#160;</a></span>m_carried_fields</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::pair&lt;std::string, <a class="el" href="structwmtk_1_1_mesh_attribute.html">MeshAttribute</a>&gt; &gt; wmtk::components::tetwild::TetWildMesh::m_carried_fields</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The carried fields, each with its values dropped (their type and labels), in m_carried's order: a tet's values are those of every field, row-major, one after the other. </p>
+
+</div>
+</div>
+<a id="a86546b3dcba66584c49a4b93435880ab" name="a86546b3dcba66584c49a4b93435880ab"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a86546b3dcba66584c49a4b93435880ab">&#9670;&#160;</a></span>m_frozen_edges</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::set&lt;std::array&lt;int64_t, 2&gt; &gt; wmtk::components::tetwild::TetWildMesh::m_frozen_edges</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">private</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The edges, faces and tets among the frozen vertices when <a class="el" href="classwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh.html#af2b5ea763f1b8be5c6328258db3866eb">freeze()</a> ran, by sorted m_freeze_id: the only ones invariants() lets a tet have. </p>
+
+</div>
+</div>
 <a id="aebae0c0dfa99b9d016121046fa8603e6" name="aebae0c0dfa99b9d016121046fa8603e6"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aebae0c0dfa99b9d016121046fa8603e6">&#9670;&#160;</a></span>m_has_input_winding_number</h2>
 
@@ -2523,6 +3247,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <hr/>The documentation for this class was generated from the following files:<ul>
 <li>components/tetwild/wmtk/components/tetwild/<a class="el" href="_tet_wild_mesh_8h_source.html">TetWildMesh.h</a></li>
 <li>components/tetwild/wmtk/components/tetwild/<b>DelaunayBoxMesh.cpp</b></li>
+<li>components/tetwild/wmtk/components/tetwild/<b>Freeze.cpp</b></li>
 <li>components/tetwild/wmtk/components/tetwild/<b>TetWildMesh.cpp</b></li>
 <li>components/tetwild/wmtk/components/tetwild/<b>VolumemesherInsertion.cpp</b></li>
 </ul>
