@@ -144,6 +144,8 @@ bool TetOptimizerMesh::split_edge_before(const Tuple& loc0)
     auto& cache = split_cache.local();
 
     cache.changed_faces.clear();
+    cache.extrusion_vertices.clear();
+    cache.extrusion_infeasible.clear();
 
     cache.v1_id = loc0.vid(*this);
     auto loc1 = loc0.switch_vertex(*this);
@@ -226,6 +228,23 @@ bool TetOptimizerMesh::split_edge_before(const Tuple& loc0)
         }
     }
     wmtk::vector_unique(cache.changed_faces, comp, is_equal);
+
+    // check_extrusion_directions: the stars the split changes are those of the edge's ends and of
+    // the third corners of its tracked faces. Each of those faces is halved in place, so in exact
+    // arithmetic no vertex's normals change, and the new vertex's are some of either end's; the
+    // double midpoint moves them by rounding, which split_edge_after() checks.
+    if (m_params.check_extrusion_directions && cache.is_edge_on_surface) {
+        cache.extrusion_vertices = {v1_id, v2_id};
+        const auto is_end = [&](size_t v) { return v == v1_id || v == v2_id; };
+        for (const auto& [attr, f] : cache.changed_faces) {
+            if (!attr.m_is_surface_fs || std::count_if(f.begin(), f.end(), is_end) != 2) continue;
+            for (const size_t v : f) {
+                if (!is_end(v)) cache.extrusion_vertices.push_back(v);
+            }
+        }
+        wmtk::vector_unique(cache.extrusion_vertices);
+        cache.extrusion_infeasible = extrusion_infeasible_among(cache.extrusion_vertices);
+    }
 
     if (m_track_feature_edges) {
         std::vector<size_t> tids;
@@ -490,6 +509,19 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
     if (m_params.zero_width_envelope && !m_vertex_attribute[v_id].m_is_rounded && round(loc)) {
         for (const Tuple& t : locs) {
             set_cell_quality(t.tid(*this), get_quality(t));
+        }
+    }
+
+    // check_extrusion_directions (see split_edge_before()): every vertex that had a feasible
+    // extrusion direction keeps one, and the new vertex has one unless neither end had.
+    if (m_params.check_extrusion_directions && cache.is_edge_on_surface) {
+        const auto& before = cache.extrusion_infeasible;
+        const bool ends_infeasible = std::binary_search(before.begin(), before.end(), v1_id) &&
+                                     std::binary_search(before.begin(), before.end(), v2_id);
+        if (!extrusion_kept(cache.extrusion_vertices, before) ||
+            (!ends_infeasible && !extrusion_feasible_at(v_id))) {
+            ++m_extrusion_refusals;
+            return false;
         }
     }
 
