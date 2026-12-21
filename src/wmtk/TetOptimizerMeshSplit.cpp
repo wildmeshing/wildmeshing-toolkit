@@ -16,6 +16,7 @@ void TetOptimizerMesh::split_all_edges()
     igl::Timer timer;
     double time;
     m_force_split_count = 0;
+    m_split_pass_first_vid = vert_capacity();
 
     // Reset the high-valence claims for this pass. Sized at vert_capacity() now: storage
     // is preallocated per phase, so any vertex a split creates during this pass already

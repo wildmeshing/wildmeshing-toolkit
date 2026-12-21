@@ -1060,8 +1060,14 @@ protected:
 
 public:
     /// split_all_edges's gate: length^2 >= splitting_l2 * s^2, s the mean of the endpoints'
-    /// sizing scalars, or a force-split edge.
-    bool split_edge_is_due(const Tuple& e) const;
+    /// sizing scalars, or a force-split edge. An application whose split_edge_before() refuses
+    /// an edge whatever its length (tetwild's frozen edges) says it is not due here: the pass
+    /// sets a split aside while a longer due edge around it is queued, and would wait on an
+    /// edge refused every time.
+    virtual bool split_edge_is_due(const Tuple& e) const;
+    /// The vertices split_all_edges() made in its current pass are those from this id on: it
+    /// sets it to vert_capacity() as it starts, and a split appends its vertex.
+    size_t m_split_pass_first_vid = 0;
     /// The current split pass's ExecutePass::waits() and wait_defects().
     size_t m_split_order_waits = 0;
     size_t m_split_order_wait_defects = 0;
@@ -1547,8 +1553,9 @@ public:
     void output_faces(std::string file, std::function<bool(const FaceAttributes&)> cond);
 
     /// Reduce sizing once per vertex in the union of the seed neighborhoods,
-    /// then grade outward. Returns {number directly refined, region size}.
-    std::pair<size_t, size_t> refine_sizing_near_vertices(
+    /// then grade outward. Returns {number directly refined, region size}. Virtual for an
+    /// application that keeps some vertices' sizing (tetwild's frozen vertices).
+    virtual std::pair<size_t, size_t> refine_sizing_near_vertices(
         const std::vector<size_t>& seeds,
         int n_rings);
 
