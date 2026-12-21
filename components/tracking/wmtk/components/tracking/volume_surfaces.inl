@@ -1612,6 +1612,75 @@ inline bool cert_bounded_wedge_reject(
     return cert_bounded_cone_reject(be1, be2, bq);
 }
 
+/// Exact 106-bit cone-pair separation for two triangles sharing a vertex (shifted to the origin):
+/// checks axis half-spaces, 3D plane separation, 2D edge-ray separation, and 2D gap-bisector
+/// linear separation (handling 180-deg collinear edges).
+inline bool cert_bounded_cone_pair_sep(
+    const bounded::Point& b0,
+    const bounded::Point& b1,
+    const bounded::Point& b2,
+    const bounded::Point& b3)
+{
+    for (int d = 0; d < 3; ++d) {
+        const int s0 = b0[d].sign(), s1 = b1[d].sign();
+        const int t0 = b2[d].sign(), t1 = b3[d].sign();
+        if (s0 != 0 && s0 == s1 && t0 == -s0 && t1 == -s0) return true;
+    }
+    const int bstd = bounded::det3(b0, b1, b2).sign();
+    if (bstd != 0 && bstd == bounded::det3(b0, b1, b3).sign()) return true;
+    const int btsb = bounded::det3(b2, b3, b0).sign();
+    if (btsb != 0 && btsb == bounded::det3(b2, b3, b1).sign()) return true;
+    constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+    for (const auto& ax : axes) {
+        const int u1 = ax[0], u2 = ax[1];
+        const auto c2 = [u1, u2](const bounded::Point& u, const bounded::Point& v) {
+            return (u[u1] * v[u2] - u[u2] * v[u1]).sign();
+        };
+        const auto b_ray_sep = [&](const bounded::Point& r,
+                                   const bounded::Point& o,
+                                   const bounded::Point& p,
+                                   const bounded::Point& q) {
+            const int so = c2(r, o);
+            return so != 0 && c2(r, p) == -so && c2(r, q) == -so;
+        };
+        if (b_ray_sep(b0, b1, b2, b3) || b_ray_sep(b1, b0, b2, b3) || b_ray_sep(b2, b3, b0, b1) ||
+            b_ray_sep(b3, b2, b0, b1)) {
+            return true;
+        }
+        // Gap-bisector 2D linear separation at the shared vertex (handles 180-deg collinear edges):
+        // any fixed double direction (wx, wy) strictly separating (b0, b1) from (b2, b3) proves
+        // the cones meet only at the origin.
+        auto unit2 = [u1, u2](const bounded::Point& p) -> std::array<double, 2> {
+            const double x = p[u1].v.hi, y = p[u2].v.hi;
+            const double n = std::hypot(x, y);
+            if (!(n > 0.0) || !std::isfinite(n)) return {{0.0, 0.0}};
+            return {{x / n, y / n}};
+        };
+        const std::array<double, 2> u[4] = {unit2(b0), unit2(b1), unit2(b2), unit2(b3)};
+        const auto try_dir = [&](const double wx, const double wy) -> bool {
+            if (!std::isfinite(wx) || !std::isfinite(wy) || (wx == 0.0 && wy == 0.0)) return false;
+            const bounded::Bounded bwx(wx), bwy(wy);
+            const int d0 = (bwx * b0[u1] + bwy * b0[u2]).sign();
+            if (d0 == 0) return false;
+            if ((bwx * b1[u1] + bwy * b1[u2]).sign() != d0) return false;
+            if ((bwx * b2[u1] + bwy * b2[u2]).sign() != -d0) return false;
+            return (bwx * b3[u1] + bwy * b3[u2]).sign() == -d0;
+        };
+        if (try_dir(
+                (u[0][0] + u[1][0]) - (u[2][0] + u[3][0]),
+                (u[0][1] + u[1][1]) - (u[2][1] + u[3][1]))) {
+            return true;
+        }
+        for (int is = 0; is < 2; ++is) {
+            for (int it = 2; it < 4; ++it) {
+                const double gx = u[is][0] + u[it][0], gy = u[is][1] + u[it][1];
+                if (try_dir(-gy, gx)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 template <typename XAt, typename DAt>
 bool cert_triangles_meet(
     const std::array<uint32_t, 3>& s,
@@ -1622,7 +1691,8 @@ bool cert_triangles_meet(
     const std::vector<CertDP>* d1_opt = nullptr,
     const std::vector<CertDP>* d2_opt = nullptr,
     const std::vector<double>* e2_opt = nullptr,
-    const std::vector<VolumePoint>* vp_opt = nullptr)
+    const std::vector<VolumePoint>* vp_opt = nullptr,
+    const bool allow_exact = true)
 {
     std::array<uint32_t, 3> shared_v = {{0, 0, 0}};
     size_t n_shared = 0;
@@ -1670,6 +1740,21 @@ bool cert_triangles_meet(
                 }
             }
             if (cert_exp_orient3_sign(*vp_opt, ea, eb, vc, vd) != 0) return false;
+        } else if (d1_opt && d2_opt && e2_opt) {
+            const bounded::Point bpa = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, ea);
+            const bounded::Point e_ab = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, eb) - bpa;
+            const bounded::Point e_ac = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, vc) - bpa;
+            const bounded::Point e_ad = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, vd) - bpa;
+            if (bounded::det3(e_ab, e_ac, e_ad).sign() != 0) return false;
+            constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+            for (const auto& ax : axes) {
+                const int u1 = ax[0], u2 = ax[1];
+                const int sc = (e_ab[u1] * e_ac[u2] - e_ab[u2] * e_ac[u1]).sign();
+                if (sc != 0 && sc * (e_ab[u1] * e_ad[u2] - e_ab[u2] * e_ad[u1]).sign() < 0) {
+                    return false;
+                }
+            }
+            if (!allow_exact) return true;
         }
         const QPoint& xa = x_at(ea);
         const QPoint& xb = x_at(eb);
@@ -1785,6 +1870,14 @@ bool cert_triangles_meet(
             if (nstd != 0 && nstd == cert_exp_orient3_sign(*vp_opt, va, sb, sc, te)) return false;
             const int ntsb = cert_exp_orient3_sign(*vp_opt, va, td, te, sb);
             if (ntsb != 0 && ntsb == cert_exp_orient3_sign(*vp_opt, va, td, te, sc)) return false;
+        } else if (d1_opt && d2_opt && e2_opt) {
+            const bounded::Point bpa = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, va);
+            const bounded::Point bp[4] = {
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, sb) - bpa,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, sc) - bpa,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, td) - bpa,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, te) - bpa};
+            if (cert_bounded_cone_pair_sep(bp[0], bp[1], bp[2], bp[3])) return false;
         }
     } else if (n_shared == 0) {
         const CertDP s0 = d_at(s[0]), s1 = d_at(s[1]), s2 = d_at(s[2]);
@@ -1915,6 +2008,63 @@ bool cert_triangles_meet(
                     if (bsep(sv_p, tv_p) || bsep(tv_p, sv_p)) return false;
                 }
             }
+        } else if (d1_opt && d2_opt && e2_opt) {
+            const bounded::Point bps0 = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, s[0]);
+            const bounded::Point bp[5] = {
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, s[1]) - bps0,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, s[2]) - bps0,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[0]) - bps0,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[1]) - bps0,
+                cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[2]) - bps0};
+            for (int d = 0; d < 3; ++d) {
+                const double slo = std::min({0.0, bp[0][d].lower(), bp[1][d].lower()});
+                const double shi = std::max({0.0, bp[0][d].upper(), bp[1][d].upper()});
+                const double tlo = std::min({bp[2][d].lower(), bp[3][d].lower(), bp[4][d].lower()});
+                const double thi = std::max({bp[2][d].upper(), bp[3][d].upper(), bp[4][d].upper()});
+                if (shi < tlo || thi < slo) return false;
+            }
+            const int bst = bounded::orient(bp[2], bp[3], bp[4], bzero).sign();
+            if (bst != 0 && bst == bounded::orient(bp[2], bp[3], bp[4], bp[0]).sign() &&
+                bst == bounded::orient(bp[2], bp[3], bp[4], bp[1]).sign()) {
+                return false;
+            }
+            const int bts = bounded::orient(bzero, bp[0], bp[1], bp[2]).sign();
+            if (bts != 0 && bts == bounded::orient(bzero, bp[0], bp[1], bp[3]).sign() &&
+                bts == bounded::orient(bzero, bp[0], bp[1], bp[4]).sign()) {
+                return false;
+            }
+            constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+            const bounded::Point* sv_p[3] = {&bzero, &bp[0], &bp[1]};
+            const bounded::Point* tv_p[3] = {&bp[2], &bp[3], &bp[4]};
+            for (const auto& ax : axes) {
+                const int u1 = ax[0], u2 = ax[1];
+                const auto bsep =
+                    [u1, u2](const bounded::Point* const A[3], const bounded::Point* const B[3]) {
+                        const auto o2 = [u1, u2](
+                                            const bounded::Point& u,
+                                            const bounded::Point& v,
+                                            const bounded::Point& w) {
+                            return (v[u1] - u[u1]) * (w[u2] - u[u2]) -
+                                   (v[u2] - u[u2]) * (w[u1] - u[u1]);
+                        };
+                        for (int k = 0; k < 3; ++k) {
+                            const auto& u = *A[k];
+                            const auto& v = *A[(k + 1) % 3];
+                            const auto& w = *A[(k + 2) % 3];
+                            const auto fw = o2(u, v, w);
+                            const auto f0 = o2(u, v, *B[0]);
+                            const auto f1 = o2(u, v, *B[1]);
+                            const auto f2 = o2(u, v, *B[2]);
+                            const double a_lo = std::min(0.0, fw.lower());
+                            const double a_hi = std::max(0.0, fw.upper());
+                            const double b_lo = std::min({f0.lower(), f1.lower(), f2.lower()});
+                            const double b_hi = std::max({f0.upper(), f1.upper(), f2.upper()});
+                            if (b_lo > a_hi || b_hi < a_lo) return true;
+                        }
+                        return false;
+                    };
+                if (bsep(sv_p, tv_p) || bsep(tv_p, sv_p)) return false;
+            }
         }
     }
     const auto allowed = [&](const QPoint& x) {
@@ -1959,6 +2109,7 @@ bool cert_triangles_meet(
             const bounded::Point bpq = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, iq);
             if (cert_bounded_seg_disjoint(bpa, bpb, bpc, bpp, bpq)) return false;
         }
+        if (!allow_exact) return true;
         if (vp_opt) {
             const uint32_t tri_v[3] = {ia, ib, ic};
             const int sh = cert_tri_short_shift(*vp_opt, ia, ib, ic);
@@ -2131,6 +2282,7 @@ bool cert_triangles_meet(
                     const bounded::Point bpq = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, other);
                     if (cert_bounded_wedge_reject(bpa, bpb, bpc, bpq)) continue;
                 }
+                if (!allow_exact) return true;
                 if (vp_opt) {
                     bounded::Point e1_n, e2_n, q_n;
                     if (cert_exp_vec_norm(e1_n, *vp_opt, vb, va) &&
@@ -5591,8 +5743,25 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     };
                     std::vector<IncTri> inc_tris;
                     std::unordered_map<uint32_t, std::vector<size_t>> inc_of;
+                    std::unordered_map<uint32_t, std::vector<uint32_t>> around_of;
                     std::unordered_map<QPoint, uint32_t, QPointHash, QPointEq> occupied;
-                    const auto reg_tri = [&](const std::vector<uint32_t>& v) {
+                    const auto refresh_inc_tri = [&](IncTri& T) {
+                        T.exact.reset();
+                        const Eigen::Vector3d& d0 = pos_d[T.v[0]];
+                        const Eigen::Vector3d& d1 = pos_d[T.v[1]];
+                        const Eigen::Vector3d& d2 = pos_d[T.v[2]];
+                        const Eigen::Vector3d e01 = d1 - d0, e02 = d2 - d0;
+                        T.dn0 = e01.cross(e02);
+                        T.dn0_norm = T.dn0.norm();
+                        const double e01n = e01.norm(), e20n = e02.norm();
+                        const double M0 = std::max(
+                            {d0.cwiseAbs().maxCoeff(),
+                             d1.cwiseAbs().maxCoeff(),
+                             d2.cwiseAbs().maxCoeff()});
+                        T.cerr0 = 64.0 * eps_r * (e01n * e20n + M0 * (e01n + e20n)) + 1e-290;
+                    };
+                    const auto reg_tri = [&](const std::vector<uint32_t>& v,
+                                             const uint32_t around_pid) {
                         for (const uint32_t x : v) {
                             occupied.emplace(pos[x], x);
                         }
@@ -5603,35 +5772,255 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                         }
                         if (!any) return;
                         const size_t ti = inc_tris.size();
-                        const Eigen::Vector3d& d0 = pos_d[v[0]];
-                        const Eigen::Vector3d& d1 = pos_d[v[1]];
-                        const Eigen::Vector3d& d2 = pos_d[v[2]];
-                        const Eigen::Vector3d e01 = d1 - d0, e02 = d2 - d0;
-                        const Eigen::Vector3d dn0 = e01.cross(e02);
-                        const double e01n = e01.norm(), e20n = e02.norm();
-                        const double M0 = std::max(
-                            {d0.cwiseAbs().maxCoeff(),
-                             d1.cwiseAbs().maxCoeff(),
-                             d2.cwiseAbs().maxCoeff()});
-                        const double cerr0 =
-                            64.0 * eps_r * (e01n * e20n + M0 * (e01n + e20n)) + 1e-290;
-                        inc_tris.push_back(
-                            IncTri{{{v[0], v[1], v[2]}}, nullptr, dn0, dn0.norm(), cerr0});
+                        inc_tris.push_back(IncTri{{{v[0], v[1], v[2]}}, nullptr, {}, 0.0, 0.0});
+                        refresh_inc_tri(inc_tris.back());
                         for (const uint32_t x : v) {
-                            if (cand_round.count(x)) inc_of[x].push_back(ti);
+                            if (cand_round.count(x)) {
+                                inc_of[x].push_back(ti);
+                                if (around_pid != std::numeric_limits<uint32_t>::max()) {
+                                    around_of[x].push_back(around_pid);
+                                }
+                            }
                         }
                     };
-                    for (const auto& mp : made) reg_tri(mp.v);
+                    std::unordered_map<uint32_t, std::vector<uint32_t>> made_of;
+                    std::vector<Eigen::Vector3d> made_lo(made.size()), made_hi(made.size());
+                    const auto index_made = [&](const uint32_t mi) {
+                        Eigen::Vector3d mlo =
+                            Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
+                        Eigen::Vector3d mhi = -mlo;
+                        for (const uint32_t u : made[mi].v) {
+                            mlo = mlo.cwiseMin(pos_d[u]);
+                            mhi = mhi.cwiseMax(pos_d[u]);
+                        }
+                        made_lo[mi] = mlo;
+                        made_hi[mi] = mhi;
+                    };
+                    for (uint32_t mi = 0; mi < uint32_t(made.size()); ++mi) {
+                        reg_tri(made[mi].v, std::numeric_limits<uint32_t>::max());
+                        index_made(mi);
+                        for (const uint32_t u : made[mi].v) {
+                            if (cand_round.count(u)) made_of[u].push_back(mi);
+                        }
+                    }
+                    std::vector<uint32_t> made_stamp(made.size(), 0);
+                    uint32_t cur_made_stamp = 0;
                     for (const uint32_t pid : around) {
-                        if (polys[pid].alive) reg_tri(polys[pid].v);
+                        if (polys[pid].alive) reg_tri(polys[pid].v, pid);
+                    }
+                    // Compact O(log N) AABB BVH built once per op over op_large_polys,
+                    // op_outside_polys, and made_large (and lazily over op_grid_buckets when an
+                    // incident triangle spans >512 grid cells), avoiding O(|cand_round| * N) scans.
+                    struct CandBoxBvh
+                    {
+                        struct Item
+                        {
+                            Eigen::Vector3d lo, hi;
+                            uint32_t id = 0; // index into polys (if !is_made) or made (if is_made)
+                            bool is_made = false;
+                        };
+                        struct Node
+                        {
+                            Eigen::Vector3d lo, hi;
+                            uint32_t left = 0, right = 0,
+                                     count = 0; // count==0 => internal (left, right)
+                        };
+                        std::vector<Item> items;
+                        std::vector<Node> nodes;
+                        void build()
+                        {
+                            nodes.clear();
+                            if (items.empty()) return;
+                            nodes.reserve(items.size() * 2);
+                            const auto rec = [&](auto& self,
+                                                 const uint32_t beg,
+                                                 const uint32_t end) -> uint32_t {
+                                const uint32_t ni = uint32_t(nodes.size());
+                                nodes.push_back(Node{});
+                                Eigen::Vector3d nlo = items[beg].lo, nhi = items[beg].hi;
+                                for (uint32_t i = beg + 1; i < end; ++i) {
+                                    nlo = nlo.cwiseMin(items[i].lo);
+                                    nhi = nhi.cwiseMax(items[i].hi);
+                                }
+                                nodes[ni].lo = nlo;
+                                nodes[ni].hi = nhi;
+                                const uint32_t cnt = end - beg;
+                                if (cnt <= 8) {
+                                    nodes[ni].left = beg;
+                                    nodes[ni].right = 0;
+                                    nodes[ni].count = cnt;
+                                    return ni;
+                                }
+                                Eigen::Vector3d span = nhi - nlo;
+                                int ax = 0;
+                                if (span[1] > span[ax]) ax = 1;
+                                if (span[2] > span[ax]) ax = 2;
+                                const uint32_t mid = beg + cnt / 2;
+                                std::nth_element(
+                                    items.begin() + beg,
+                                    items.begin() + mid,
+                                    items.begin() + end,
+                                    [ax](const Item& a, const Item& b) {
+                                        return (a.lo[ax] + a.hi[ax]) < (b.lo[ax] + b.hi[ax]);
+                                    });
+                                const uint32_t lc = self(self, beg, mid);
+                                const uint32_t rc = self(self, mid, end);
+                                nodes[ni].left = lc;
+                                nodes[ni].right = rc;
+                                nodes[ni].count = 0;
+                                return ni;
+                            };
+                            rec(rec, 0, uint32_t(items.size()));
+                        }
+                    };
+                    const auto query_cand_bvh = [](const CandBoxBvh& bvh,
+                                                   const Eigen::Vector3d& b_qlo,
+                                                   const Eigen::Vector3d& b_qhi,
+                                                   auto&& fn) {
+                        if (bvh.nodes.empty()) return;
+                        uint32_t stk[128];
+                        int top = 0;
+                        stk[top++] = 0;
+                        while (top > 0) {
+                            const CandBoxBvh::Node& nd = bvh.nodes[stk[--top]];
+                            if ((nd.hi.array() < b_qlo.array()).any() ||
+                                (nd.lo.array() > b_qhi.array()).any()) {
+                                continue;
+                            }
+                            if (nd.count > 0) {
+                                for (uint32_t i = nd.left; i < nd.left + nd.count; ++i) {
+                                    const CandBoxBvh::Item& it = bvh.items[i];
+                                    if ((it.hi.array() < b_qlo.array()).any() ||
+                                        (it.lo.array() > b_qhi.array()).any()) {
+                                        continue;
+                                    }
+                                    fn(it);
+                                }
+                            } else {
+                                stk[top++] = nd.right;
+                                stk[top++] = nd.left;
+                            }
+                        }
+                    };
+                    // Unified O(log K) AABB BVH built ONCE per op over ALL alive polygons (from
+                    // grid, large_polys, outside_polys) and made polygons intersecting [all_qlo,
+                    // all_qhi], eliminating repeated per-vertex linear scans of dense grid buckets.
+                    CandBoxBvh op_cand_bvh;
+                    std::vector<uint32_t> op_dirty_polys;
+                    std::vector<uint32_t> op_dirty_made;
+                    double op_prefilter_pad = 0.0;
+                    Eigen::Vector3d all_qlo = Eigen::Vector3d::Zero(),
+                                    all_qhi = Eigen::Vector3d::Zero();
+                    if (!inc_tris.empty()) {
+                        Eigen::Vector3d all_ilo =
+                            Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
+                        Eigen::Vector3d all_ihi = -all_ilo;
+                        for (const IncTri& T : inc_tris) {
+                            for (const uint32_t v : T.v) {
+                                all_ilo = all_ilo.cwiseMin(pos_d[v]);
+                                all_ihi = all_ihi.cwiseMax(pos_d[v]);
+                            }
+                        }
+                        for (const auto& [cid, y4] : cached_y4) {
+                            const Eigen::Vector3d dy4 = to_d(y4);
+                            all_ilo = all_ilo.cwiseMin(dy4);
+                            all_ihi = all_ihi.cwiseMax(dy4);
+                        }
+                        const double all_M = std::max(
+                            {1.0, all_ilo.cwiseAbs().maxCoeff(), all_ihi.cwiseAbs().maxCoeff()});
+                        op_prefilter_pad = 1e-6 * all_M + 1e-6;
+                        const Eigen::Vector3d all_pad =
+                            grid_pad(all_ilo).cwiseMax(grid_pad(all_ihi)) +
+                            Eigen::Vector3d::Constant(op_prefilter_pad);
+                        all_qlo = all_ilo - all_pad;
+                        all_qhi = all_ihi + all_pad;
+                        next_stamp();
+                        const auto add_poly_if_hit = [&](const uint32_t pid) {
+                            if (!polys[pid].alive || seen_stamp[pid] == cur_stamp) return;
+                            if (!boxes_meet({polys[pid].lo, polys[pid].hi}, {all_qlo, all_qhi})) {
+                                return;
+                            }
+                            seen_stamp[pid] = cur_stamp;
+                            op_cand_bvh.items.push_back(
+                                CandBoxBvh::Item{polys[pid].lo, polys[pid].hi, pid, false});
+                        };
+                        const auto add_poly_list_to_bvh = [&](std::vector<uint32_t>& src,
+                                                              std::vector<char>& in_src) {
+                            if (src.empty()) return;
+                            compact_list(src, in_src);
+                            for (const uint32_t pid : src) add_poly_if_hit(pid);
+                        };
+                        add_poly_list_to_bvh(large_polys, in_large_polys);
+                        add_poly_list_to_bvh(outside_polys, in_outside_polys);
+                        auto oa = key(all_qlo), ob = key(all_qhi);
+                        for (int d = 0; d < 3; ++d) {
+                            oa[d] = std::max(oa[d], k_lo[d]);
+                            ob[d] = std::min(ob[d], k_hi[d]);
+                        }
+                        if (oa[0] <= ob[0] && oa[1] <= ob[1] && oa[2] <= ob[2]) {
+                            const int64_t dx = ob[0] - oa[0] + 1;
+                            const int64_t dy_c = ob[1] - oa[1] + 1;
+                            const int64_t dz = ob[2] - oa[2] + 1;
+                            if (dx <= 256 && dy_c <= 256 && dz <= 256 &&
+                                dx * dy_c * dz <= int64_t(grid.size())) {
+                                for (int64_t gx = oa[0]; gx <= ob[0]; ++gx) {
+                                    for (int64_t gy = oa[1]; gy <= ob[1]; ++gy) {
+                                        for (int64_t gz = oa[2]; gz <= ob[2]; ++gz) {
+                                            const auto git = grid.find({{gx, gy, gz}});
+                                            if (git == grid.end()) continue;
+                                            for (const uint32_t pid : git->second) {
+                                                add_poly_if_hit(pid);
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (const auto& kv : grid) {
+                                    const auto& ck = kv.first;
+                                    if (ck[0] < oa[0] || ck[0] > ob[0] || ck[1] < oa[1] ||
+                                        ck[1] > ob[1] || ck[2] < oa[2] || ck[2] > ob[2]) {
+                                        continue;
+                                    }
+                                    for (const uint32_t pid : kv.second) add_poly_if_hit(pid);
+                                }
+                            }
+                        }
+                        for (uint32_t mi = 0; mi < uint32_t(made.size()); ++mi) {
+                            if (made[mi].v.size() < 3) continue;
+                            if (!boxes_meet({made_lo[mi], made_hi[mi]}, {all_qlo, all_qhi})) {
+                                continue;
+                            }
+                            op_cand_bvh.items.push_back(
+                                CandBoxBvh::Item{made_lo[mi], made_hi[mi], mi, true});
+                        }
+                        op_cand_bvh.build();
                     }
                     const auto collides_grid = [&](const ExactPoint& y, const Eigen::Vector3d&) {
                         return alive_pos_count.find(y) != alive_pos_count.end();
                     };
 
+                    struct NearTri
+                    {
+                        std::array<uint32_t, 3> v;
+                    };
+                    std::vector<uint32_t> near_pids;
+                    std::vector<NearTri> near_tris;
+                    std::unordered_map<uint32_t, bounded::Point> bp_cache;
+                    const auto get_bp = [&](const uint32_t v) -> const bounded::Point& {
+                        const auto [it, fresh] = bp_cache.emplace(v, bounded::Point{});
+                        if (fresh) it->second = bounded::of(pos[v]);
+                        return it->second;
+                    };
+                    std::vector<uint32_t> loc_vid(6);
+                    std::vector<CertDP> loc_d1(6), loc_d2(6);
+                    std::vector<double> loc_e2(6);
+                    double max_round_shift = 0.0;
+
                     DrExact dr_exact;
                     for (const uint32_t id : cand_round) {
                         const size_t cur_limbs = limbs(pos[id]);
+                        bool near_ready = false;
+                        double near_pad_built = 0.0;
                         for (const size_t terms : {size_t(4), size_t(8), size_t(12)}) {
                             ExactPoint y = (terms == 4) ? std::move(cached_y4.at(id))
                                                         : make_rounded(id, terms);
@@ -5649,8 +6038,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                 dr_ready = true;
                             };
                             bool ok = true;
-                            if (const auto it = inc_of.find(id); it != inc_of.end()) {
-                                for (const size_t ti : it->second) {
+                            const auto inc_it = inc_of.find(id);
+                            if (inc_it != inc_of.end()) {
+                                for (const size_t ti : inc_it->second) {
                                     const IncTri& T = inc_tris[ti];
                                     const ExactPoint& A = (T.v[0] == id) ? y : pos[T.v[0]];
                                     const ExactPoint& B = (T.v[1] == id) ? y : pos[T.v[1]];
@@ -5744,9 +6134,330 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                 }
                             }
                             if (!ok) continue;
+                            // Exact local non-intersection guard: ensure moving pos[id] -> y
+                            // introduces no new intersection between any incident triangle of id
+                            // and any other alive triangle (incident or nearby non-incident), and
+                            // does not jump pos[id] across a nearby non-incident triangle's plane.
+                            if (inc_it != inc_of.end() && !inc_it->second.empty()) {
+                                const double rem_safe = std::isfinite(rem_d) ? rem_d : 0.0;
+                                Eigen::Vector3d ilo = pos_d[id].cwiseMin(dy);
+                                Eigen::Vector3d ihi = pos_d[id].cwiseMax(dy);
+                                std::vector<std::pair<Eigen::Vector3d, Eigen::Vector3d>> inc_boxes;
+                                inc_boxes.reserve(inc_it->second.size());
+                                for (const size_t ti : inc_it->second) {
+                                    Eigen::Vector3d tlo = Eigen::Vector3d::Constant(
+                                        std::numeric_limits<double>::infinity());
+                                    Eigen::Vector3d thi = -tlo;
+                                    for (const uint32_t v : inc_tris[ti].v) {
+                                        const Eigen::Vector3d& pv = pos_d[v];
+                                        tlo = tlo.cwiseMin(pv);
+                                        thi = thi.cwiseMax(pv);
+                                        if (v == id) {
+                                            tlo = tlo.cwiseMin(dy);
+                                            thi = thi.cwiseMax(dy);
+                                        }
+                                    }
+                                    ilo = ilo.cwiseMin(tlo);
+                                    ihi = ihi.cwiseMax(thi);
+                                    inc_boxes.emplace_back(tlo, thi);
+                                }
+                                const double M_inc = std::max(
+                                    {1.0, ilo.cwiseAbs().maxCoeff(), ihi.cwiseAbs().maxCoeff()});
+                                const double need_pad =
+                                    rem_safe + max_round_shift + 16.0 * kCertU * M_inc + 1e-12;
+                                if (!near_ready || need_pad > near_pad_built) {
+                                    near_ready = true;
+                                    near_pad_built = std::max(need_pad, 1e-12);
+                                    const Eigen::Vector3d ip =
+                                        grid_pad(ilo).cwiseMax(grid_pad(ihi)) +
+                                        Eigen::Vector3d::Constant(near_pad_built);
+                                    const Eigen::Vector3d qlo = ilo - ip;
+                                    const Eigen::Vector3d qhi = ihi + ip;
+                                    const auto box_hits_any_inc =
+                                        [&](const Eigen::Vector3d& b_lo,
+                                            const Eigen::Vector3d& b_hi) -> bool {
+                                        if (!boxes_meet({b_lo, b_hi}, {qlo, qhi})) return false;
+                                        for (const auto& tb : inc_boxes) {
+                                            if (boxes_meet(
+                                                    {b_lo, b_hi},
+                                                    {tb.first - ip, tb.second + ip})) {
+                                                return true;
+                                            }
+                                        }
+                                        return false;
+                                    };
+                                    near_pids.clear();
+                                    near_tris.clear();
+                                    next_stamp();
+                                    const auto push_poly_tris = [&](const std::vector<uint32_t>& pv,
+                                                                    const bool remap) {
+                                        if (pv.size() < 3) return;
+                                        Eigen::Vector3d plo = Eigen::Vector3d::Constant(
+                                            std::numeric_limits<double>::infinity());
+                                        Eigen::Vector3d phi = -plo;
+                                        for (const uint32_t u_raw : pv) {
+                                            const uint32_t u = remap ? R(u_raw) : u_raw;
+                                            const Eigen::Vector3d& pu = pos_d[u];
+                                            plo = plo.cwiseMin(pu);
+                                            phi = phi.cwiseMax(pu);
+                                            if (u == id) {
+                                                plo = plo.cwiseMin(dy);
+                                                phi = phi.cwiseMax(dy);
+                                            }
+                                        }
+                                        if (!box_hits_any_inc(plo, phi)) return;
+                                        const uint32_t v0 = remap ? R(pv[0]) : pv[0];
+                                        for (size_t ki = 1; ki + 1 < pv.size(); ++ki) {
+                                            const uint32_t v1 = remap ? R(pv[ki]) : pv[ki];
+                                            const uint32_t v2 = remap ? R(pv[ki + 1]) : pv[ki + 1];
+                                            if (v0 == v1 || v1 == v2 || v2 == v0) continue;
+                                            near_tris.push_back(NearTri{{{v0, v1, v2}}});
+                                        }
+                                    };
+                                    ++cur_made_stamp;
+                                    const bool inside_op_bvh =
+                                        (near_pad_built <= op_prefilter_pad) &&
+                                        (qlo.array() >= all_qlo.array()).all() &&
+                                        (qhi.array() <= all_qhi.array()).all();
+                                    if (inside_op_bvh) {
+                                        for (const auto& tb : inc_boxes) {
+                                            const Eigen::Vector3d tqlo = tb.first - ip;
+                                            const Eigen::Vector3d tqhi = tb.second + ip;
+                                            query_cand_bvh(
+                                                op_cand_bvh,
+                                                tqlo,
+                                                tqhi,
+                                                [&](const CandBoxBvh::Item& it) {
+                                                    if (it.is_made) {
+                                                        if (made_stamp[it.id] == cur_made_stamp) {
+                                                            return;
+                                                        }
+                                                        made_stamp[it.id] = cur_made_stamp;
+                                                        push_poly_tris(made[it.id].v, false);
+                                                    } else {
+                                                        if (!polys[it.id].alive ||
+                                                            seen_stamp[it.id] == cur_stamp) {
+                                                            return;
+                                                        }
+                                                        seen_stamp[it.id] = cur_stamp;
+                                                        near_pids.push_back(it.id);
+                                                    }
+                                                });
+                                        }
+                                        for (const uint32_t mi : op_dirty_made) {
+                                            if (made_stamp[mi] == cur_made_stamp) continue;
+                                            if (!box_hits_any_inc(made_lo[mi], made_hi[mi])) {
+                                                continue;
+                                            }
+                                            made_stamp[mi] = cur_made_stamp;
+                                            push_poly_tris(made[mi].v, false);
+                                        }
+                                        for (const uint32_t pid : op_dirty_polys) {
+                                            if (!polys[pid].alive || seen_stamp[pid] == cur_stamp) {
+                                                continue;
+                                            }
+                                            if (!box_hits_any_inc(polys[pid].lo, polys[pid].hi)) {
+                                                continue;
+                                            }
+                                            seen_stamp[pid] = cur_stamp;
+                                            near_pids.push_back(pid);
+                                        }
+                                    } else {
+                                        for (uint32_t mi = 0; mi < uint32_t(made.size()); ++mi) {
+                                            if (made[mi].v.size() < 3 ||
+                                                made_stamp[mi] == cur_made_stamp) {
+                                                continue;
+                                            }
+                                            if (!box_hits_any_inc(made_lo[mi], made_hi[mi])) {
+                                                continue;
+                                            }
+                                            made_stamp[mi] = cur_made_stamp;
+                                            push_poly_tris(made[mi].v, false);
+                                        }
+                                        auto ga = key(qlo), gb = key(qhi);
+                                        for (int d = 0; d < 3; ++d) {
+                                            ga[d] = std::max(ga[d], k_lo[d]);
+                                            gb[d] = std::min(gb[d], k_hi[d]);
+                                        }
+                                        if (ga[0] <= gb[0] && ga[1] <= gb[1] && ga[2] <= gb[2]) {
+                                            for (const auto& kv : grid) {
+                                                const auto& ck = kv.first;
+                                                if (ck[0] < ga[0] || ck[0] > gb[0] ||
+                                                    ck[1] < ga[1] || ck[1] > gb[1] ||
+                                                    ck[2] < ga[2] || ck[2] > gb[2]) {
+                                                    continue;
+                                                }
+                                                for (const uint32_t pid : kv.second) {
+                                                    if (!polys[pid].alive ||
+                                                        seen_stamp[pid] == cur_stamp) {
+                                                        continue;
+                                                    }
+                                                    if (!box_hits_any_inc(
+                                                            polys[pid].lo,
+                                                            polys[pid].hi)) {
+                                                        continue;
+                                                    }
+                                                    seen_stamp[pid] = cur_stamp;
+                                                    near_pids.push_back(pid);
+                                                }
+                                            }
+                                        }
+                                        const auto scan_near_list =
+                                            [&](const std::vector<uint32_t>& list) {
+                                                for (const uint32_t pid : list) {
+                                                    if (!polys[pid].alive ||
+                                                        seen_stamp[pid] == cur_stamp) {
+                                                        continue;
+                                                    }
+                                                    const Poly& P = polys[pid];
+                                                    if (!box_hits_any_inc(P.lo, P.hi)) continue;
+                                                    seen_stamp[pid] = cur_stamp;
+                                                    near_pids.push_back(pid);
+                                                }
+                                            };
+                                        scan_near_list(large_polys);
+                                        scan_near_list(outside_polys);
+                                    }
+                                    for (const uint32_t pid : near_pids) {
+                                        push_poly_tris(polys[pid].v, true);
+                                    }
+                                }
+                                bool bp_y_ready = false;
+                                bounded::Point bp_y;
+                                const auto run_cert_pair = [&](const std::array<uint32_t, 3>& s_tri,
+                                                               const std::array<uint32_t, 3>& t_tri,
+                                                               const bool use_cand,
+                                                               const double err_tu) -> bool {
+                                    uint32_t n_loc = 0;
+                                    auto map_v = [&](const uint32_t v) -> uint32_t {
+                                        for (uint32_t j = 0; j < n_loc; ++j) {
+                                            if (loc_vid[j] == v) return j;
+                                        }
+                                        const uint32_t idx = n_loc++;
+                                        loc_vid[idx] = v;
+                                        const bounded::Point& bp =
+                                            (use_cand && v == id)
+                                                ? (bp_y_ready
+                                                       ? bp_y
+                                                       : (bp_y_ready = true, bp_y = bounded::of(y)))
+                                                : get_bp(v);
+                                        loc_d1[idx] = {{bp[0].v.hi, bp[1].v.hi, bp[2].v.hi}};
+                                        loc_d2[idx] = {{bp[0].v.lo, bp[1].v.lo, bp[2].v.lo}};
+                                        loc_e2[idx] = std::max({bp[0].e, bp[1].e, bp[2].e});
+                                        return idx;
+                                    };
+                                    const std::array<uint32_t, 3> ls = {
+                                        {map_v(s_tri[0]), map_v(s_tri[1]), map_v(s_tri[2])}};
+                                    const std::array<uint32_t, 3> lt = {
+                                        {map_v(t_tri[0]), map_v(t_tri[1]), map_v(t_tri[2])}};
+                                    const auto x_loc = [&](const uint32_t li) -> const QPoint& {
+                                        const uint32_t v = loc_vid[li];
+                                        return (use_cand && v == id) ? y : pos[v];
+                                    };
+                                    const auto d_loc = [&](const uint32_t li) -> const CertDP& {
+                                        return loc_d1[li];
+                                    };
+                                    return cert_triangles_meet(
+                                        ls,
+                                        lt,
+                                        x_loc,
+                                        d_loc,
+                                        err_tu,
+                                        &loc_d1,
+                                        &loc_d2,
+                                        &loc_e2,
+                                        nullptr,
+                                        false);
+                                };
+                                bool guard_dd_reject = false;
+                                for (const NearTri& U : near_tris) {
+                                    Eigen::Vector3d ulo = (U.v[0] == id) ? dy : pos_d[U.v[0]];
+                                    Eigen::Vector3d uhi = ulo;
+                                    for (int ki = 1; ki < 3; ++ki) {
+                                        const Eigen::Vector3d& pu =
+                                            (U.v[ki] == id) ? dy : pos_d[U.v[ki]];
+                                        ulo = ulo.cwiseMin(pu);
+                                        uhi = uhi.cwiseMax(pu);
+                                    }
+                                    const double u_max = std::max(
+                                        {1.0,
+                                         ulo.cwiseAbs().maxCoeff(),
+                                         uhi.cwiseAbs().maxCoeff()});
+                                    for (const size_t ti : inc_it->second) {
+                                        const IncTri& T = inc_tris[ti];
+                                        if ((T.v[0] == U.v[0] || T.v[0] == U.v[1] ||
+                                             T.v[0] == U.v[2]) &&
+                                            (T.v[1] == U.v[0] || T.v[1] == U.v[1] ||
+                                             T.v[1] == U.v[2]) &&
+                                            (T.v[2] == U.v[0] || T.v[2] == U.v[1] ||
+                                             T.v[2] == U.v[2])) {
+                                            continue;
+                                        }
+                                        Eigen::Vector3d tlo = (T.v[0] == id) ? dy : pos_d[T.v[0]];
+                                        Eigen::Vector3d thi = tlo;
+                                        for (int ki = 1; ki < 3; ++ki) {
+                                            const Eigen::Vector3d& pt =
+                                                (T.v[ki] == id) ? dy : pos_d[T.v[ki]];
+                                            tlo = tlo.cwiseMin(pt);
+                                            thi = thi.cwiseMax(pt);
+                                        }
+                                        const double M_tu = std::max(
+                                            {u_max,
+                                             tlo.cwiseAbs().maxCoeff(),
+                                             thi.cwiseAbs().maxCoeff()});
+                                        const double pad_tu =
+                                            rem_safe + 8.0 * kCertU * M_tu + 1e-280;
+                                        const Eigen::Vector3d pv_tu =
+                                            Eigen::Vector3d::Constant(pad_tu);
+                                        if (!boxes_meet({tlo - pv_tu, thi + pv_tu}, {ulo, uhi})) {
+                                            continue;
+                                        }
+                                        const double err_tu = 4.0 * kCertU * M_tu + 1e-300;
+                                        // Sound zero-GMP 106-bit DD non-intersection certificate:
+                                        // accept rounding y only when 53-bit / 106-bit interval
+                                        // predicates prove every incident triangle T(y) has zero
+                                        // improper intersection with every nearby triangle U;
+                                        // otherwise conservatively retain exact pos[id].
+                                        if (run_cert_pair(T.v, U.v, true, err_tu)) {
+                                            ok = false;
+                                            guard_dd_reject = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!ok) break;
+                                }
+                                if (guard_dd_reject) break;
+                            }
+                            if (!ok) continue;
+                            const bool pos_d_changed = (dy != pos_d[id]);
                             occupied.erase(pos[id]);
                             set_pos(id, y, dy);
+                            bp_cache.erase(id);
                             occupied.emplace(pos[id], id);
+                            if (std::isfinite(rem_d)) {
+                                max_round_shift = std::max(max_round_shift, rem_d);
+                            }
+                            if (inc_it != inc_of.end()) {
+                                for (const size_t ti : inc_it->second) {
+                                    refresh_inc_tri(inc_tris[ti]);
+                                }
+                            }
+                            if (pos_d_changed) {
+                                if (const auto mit = made_of.find(id); mit != made_of.end()) {
+                                    for (const uint32_t mi : mit->second) {
+                                        index_made(mi);
+                                        op_dirty_made.push_back(mi);
+                                    }
+                                }
+                                if (const auto ait = around_of.find(id); ait != around_of.end()) {
+                                    for (const uint32_t pid : ait->second) {
+                                        if (polys[pid].alive) {
+                                            insert(pid);
+                                            op_dirty_polys.push_back(pid);
+                                        }
+                                    }
+                                }
+                            }
                             rounded.insert(id);
                             changed.emplace_back(id, dy);
                             break;
