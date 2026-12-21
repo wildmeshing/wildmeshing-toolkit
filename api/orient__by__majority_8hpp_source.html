@@ -104,17 +104,19 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00021" name="l00021"></a><span class="lineno"><a class="line" href="structwmtk_1_1utils_1_1_orientation_repair.html#a9f78e95107b1e99290c52938db331ffb">   21</a></span>    std::vector&lt;bool&gt; <a class="code hl_variable" href="structwmtk_1_1utils_1_1_orientation_repair.html#a9f78e95107b1e99290c52938db331ffb">turn</a>;</div>
 <div class="line"><a id="l00022" name="l00022"></a><span class="lineno">   22</span>    <span class="keywordtype">size_t</span> n_turned = 0;</div>
 <div class="line"><a id="l00025" name="l00025"></a><span class="lineno"><a class="line" href="structwmtk_1_1utils_1_1_orientation_repair.html#afc83547cf2bd5ba4868166c41073a029">   25</a></span>    <span class="keywordtype">size_t</span> <a class="code hl_variable" href="structwmtk_1_1utils_1_1_orientation_repair.html#afc83547cf2bd5ba4868166c41073a029">n_non_orientable</a> = 0;</div>
-<div class="line"><a id="l00026" name="l00026"></a><span class="lineno">   26</span>};</div>
+<div class="line"><a id="l00027" name="l00027"></a><span class="lineno"><a class="line" href="structwmtk_1_1utils_1_1_orientation_repair.html#a950c751fc289a97cc072c92a45c14d8c">   27</a></span>    std::vector&lt;bool&gt; <a class="code hl_variable" href="structwmtk_1_1utils_1_1_orientation_repair.html#a950c751fc289a97cc072c92a45c14d8c">non_orientable</a>;</div>
+<div class="line"><a id="l00028" name="l00028"></a><span class="lineno">   28</span>};</div>
 </div>
-<div class="line"><a id="l00027" name="l00027"></a><span class="lineno">   27</span> </div>
-<div class="line"><a id="l00038" name="l00038"></a><span class="lineno">   38</span><a class="code hl_struct" href="structwmtk_1_1utils_1_1_orientation_repair.html">OrientationRepair</a> orient_by_majority(</div>
-<div class="line"><a id="l00039" name="l00039"></a><span class="lineno">   39</span>    <span class="keywordtype">size_t</span> n,</div>
-<div class="line"><a id="l00040" name="l00040"></a><span class="lineno">   40</span>    <span class="keyword">const</span> std::vector&lt;OrientationLink&gt;&amp; links,</div>
-<div class="line"><a id="l00041" name="l00041"></a><span class="lineno">   41</span>    <span class="keyword">const</span> std::vector&lt;double&gt;&amp; weight);</div>
-<div class="line"><a id="l00042" name="l00042"></a><span class="lineno">   42</span> </div>
-<div class="line"><a id="l00043" name="l00043"></a><span class="lineno">   43</span>} <span class="comment">// namespace wmtk::utils</span></div>
+<div class="line"><a id="l00029" name="l00029"></a><span class="lineno">   29</span> </div>
+<div class="line"><a id="l00040" name="l00040"></a><span class="lineno">   40</span><a class="code hl_struct" href="structwmtk_1_1utils_1_1_orientation_repair.html">OrientationRepair</a> orient_by_majority(</div>
+<div class="line"><a id="l00041" name="l00041"></a><span class="lineno">   41</span>    <span class="keywordtype">size_t</span> n,</div>
+<div class="line"><a id="l00042" name="l00042"></a><span class="lineno">   42</span>    <span class="keyword">const</span> std::vector&lt;OrientationLink&gt;&amp; links,</div>
+<div class="line"><a id="l00043" name="l00043"></a><span class="lineno">   43</span>    <span class="keyword">const</span> std::vector&lt;double&gt;&amp; weight);</div>
+<div class="line"><a id="l00044" name="l00044"></a><span class="lineno">   44</span> </div>
+<div class="line"><a id="l00045" name="l00045"></a><span class="lineno">   45</span>} <span class="comment">// namespace wmtk::utils</span></div>
 <div class="ttc" id="astructwmtk_1_1utils_1_1_orientation_link_html"><div class="ttname"><a href="structwmtk_1_1utils_1_1_orientation_link.html">wmtk::utils::OrientationLink</a></div><div class="ttdef"><b>Definition</b> orient_by_majority.hpp:12</div></div>
 <div class="ttc" id="astructwmtk_1_1utils_1_1_orientation_repair_html"><div class="ttname"><a href="structwmtk_1_1utils_1_1_orientation_repair.html">wmtk::utils::OrientationRepair</a></div><div class="ttdef"><b>Definition</b> orient_by_majority.hpp:19</div></div>
+<div class="ttc" id="astructwmtk_1_1utils_1_1_orientation_repair_html_a950c751fc289a97cc072c92a45c14d8c"><div class="ttname"><a href="structwmtk_1_1utils_1_1_orientation_repair.html#a950c751fc289a97cc072c92a45c14d8c">wmtk::utils::OrientationRepair::non_orientable</a></div><div class="ttdeci">std::vector&lt; bool &gt; non_orientable</div><div class="ttdoc">Per element: is it in such a component.</div><div class="ttdef"><b>Definition</b> orient_by_majority.hpp:27</div></div>
 <div class="ttc" id="astructwmtk_1_1utils_1_1_orientation_repair_html_a9f78e95107b1e99290c52938db331ffb"><div class="ttname"><a href="structwmtk_1_1utils_1_1_orientation_repair.html#a9f78e95107b1e99290c52938db331ffb">wmtk::utils::OrientationRepair::turn</a></div><div class="ttdeci">std::vector&lt; bool &gt; turn</div><div class="ttdoc">Per element: must it be reversed.</div><div class="ttdef"><b>Definition</b> orient_by_majority.hpp:21</div></div>
 <div class="ttc" id="astructwmtk_1_1utils_1_1_orientation_repair_html_afc83547cf2bd5ba4868166c41073a029"><div class="ttname"><a href="structwmtk_1_1utils_1_1_orientation_repair.html#afc83547cf2bd5ba4868166c41073a029">wmtk::utils::OrientationRepair::n_non_orientable</a></div><div class="ttdeci">size_t n_non_orientable</div><div class="ttdef"><b>Definition</b> orient_by_majority.hpp:25</div></div>
 </div><!-- fragment --></div><!-- contents -->

@@ -9,5 +9,6 @@ var searchData=
   ['degenerate_6',['degenerate',['../structwmtk_1_1components_1_1shortest__edge__collapse_1_1_crossings.html#a82d3a0ba70f69e20e3c6ed720278e0b6',1,'wmtk::components::shortest_edge_collapse::Crossings']]],
   ['degenerate_5fin_5fdoubles_7',['degenerate_in_doubles',['../structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a3654f42061dd33e098674485ff992de5',1,'wmtk::components::tracking::VolumeSurfaceStats']]],
   ['diag_8',['diag',['../structwmtk_1_1components_1_1simwild_1_1_input_data.html#a5afd233dbfb3b82f0fa2ce7b3d163ff9',1,'wmtk::components::simwild::InputData']]],
-  ['disabled_9',['disabled',['../classwmtk_1_1_envelope.html#aa44c3ad1ae6d6b18179c765beb558cdb',1,'wmtk::Envelope']]]
+  ['direction_9',['direction',['../structwmtk_1_1utils_1_1_extrusion_direction.html#a4966d76da7d80fab84db21f0b1a5bdb9',1,'wmtk::utils::ExtrusionDirection']]],
+  ['disabled_10',['disabled',['../classwmtk_1_1_envelope.html#aa44c3ad1ae6d6b18179c765beb558cdb',1,'wmtk::Envelope']]]
 ];

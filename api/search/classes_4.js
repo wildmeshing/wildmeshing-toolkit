@@ -119,5 +119,7 @@ var searchData=
   ['exit_116',['Exit',['../structwmtk_1_1components_1_1tracking_1_1volume_1_1_star_patch_1_1_exit.html',1,'wmtk::components::tracking::volume::StarPatch']]],
   ['expansion_117',['Expansion',['../structwmtk_1_1components_1_1tracking_1_1bounded_1_1_expansion.html',1,'wmtk::components::tracking::bounded']]],
   ['exportstruct_118',['ExportStruct',['../structwmtk_1_1components_1_1tetwild_1_1_tet_wild_mesh_1_1_export_struct.html',1,'wmtk::components::tetwild::TetWildMesh']]],
-  ['expression_119',['Expression',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_expression.html',1,'wmtk::components::simwild::expression_parser']]]
+  ['expression_119',['Expression',['../classwmtk_1_1components_1_1simwild_1_1expression__parser_1_1_expression.html',1,'wmtk::components::simwild::expression_parser']]],
+  ['extrusiondirection_120',['ExtrusionDirection',['../structwmtk_1_1utils_1_1_extrusion_direction.html',1,'wmtk::utils']]],
+  ['extrusiondirections_121',['ExtrusionDirections',['../structwmtk_1_1_tet_optimizer_mesh_1_1_extrusion_directions.html',1,'wmtk::TetOptimizerMesh']]]
 ];

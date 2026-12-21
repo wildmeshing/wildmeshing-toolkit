@@ -2528,6 +2528,61 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#check_extrusion_directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        check_extrusion_directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#force_extrusion_directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        force_extrusion_directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_max_refinement_passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_max_refinement_passes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_direction_epsilon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_direction_epsilon
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_directions_output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_directions_output
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#split_high_valence_threshold" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4564,6 +4619,61 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#check_extrusion_directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        check_extrusion_directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#force_extrusion_directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        force_extrusion_directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_max_refinement_passes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_max_refinement_passes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_direction_epsilon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_direction_epsilon
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#extrusion_directions_output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        extrusion_directions_output
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#split_high_valence_threshold" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5129,6 +5239,21 @@
 <h3 id="sizing_mesh"><code>sizing_mesh</code><a class="headerlink" href="#sizing_mesh" title="Permanent link">&para;</a></h3>
 <p><strong>string</strong> · default <code>""</code></p>
 <p>A target edge length that varies over space: a tet mesh whose vertices carry the absolute target length as the field 'target_length' (one value per vertex), interpolated linearly inside its tets. On the memory route the name of a mesh of the call, on the file route the path of a mesh file with a node field 'target_length', relative to input_dir. It sets the sizing of the vertices it covers, the scalar that scales the target length and that stuck-element refinement lowers, as triwild's sizing_mesh does: at the start of the optimization, and after every pass as a ceiling, so the vertices a pass makes follow it and refinement is kept. Outside its tets the global length (length, else length_rel) applies; the background mesh fills the input's bounding box grown by 1/15 of its diagonal on each side, so a sizing mesh meant to cover all of it must reach that far. The bounded coarsening pass (coarsen_pass with coarsen_unbounded off) stops at 0.8 of the field's length instead of the global one. Empty: none, and the run is the same as without the option. The field is a largest edge length: with it, limit_collapse_length is on unless set to false, and the optimization goes on past stop_energy while more than 1% of the edges are longer than 4/3 of their target and that share still drops.</p>
+<h3 id="check_extrusion_directions"><code>check_extrusion_directions</code><a class="headerlink" href="#check_extrusion_directions" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>false</code></p>
+<p>Require a feasible unit extrusion direction at every vertex of the tracked surface, as in section 3.3 of Bijective Projection in a Shell: a unit d with d . n &gt;= extrusion_direction_epsilon for the unit normal n of every tracked face around the vertex, each face oriented as the output mesh's triangle block has it. The check needs a manifold, orientable surface: a vertex on an edge with more than two tracked faces, whose tracked faces form more than one fan (the surface touches itself there: pinched), in a component that cannot be oriented consistently, or on a face of zero area has no feasible direction; an inconsistently oriented component is oriented as most of its area is, and faces whose orientation count is 0 (coincident sheets facing opposite ways) face as the faces around them. TetWild checks the surface the insertion made, then refuses every collapse, swap, smoothing and split that would take a feasible direction from a vertex (as check_surface_folds refuses folds), and checks the output's surface. So no operation makes a failure; unless force_extrusion_directions is enabled, the optimization loop and its stopping criteria are unchanged (the vetoed operations are simply not applied), and colored smoothing is turned off. The report gives extrusion_direction_failures (the output's surface vertices without a feasible direction), #extrusion_directions (its vertices), extrusion_direction_failures_inserted, extrusion_direction_refusals, the failures by cause, which add up to extrusion_direction_failures (extrusion_non_manifold_failures: a non-manifold edge or a pinched vertex; extrusion_non_orientable_failures; extrusion_degenerate_failures: a face of zero area; extrusion_manifold_failures: the normals alone, on a single fan of valid faces), and the counts of non-manifold edges, pinched vertices, non-orientable components, zero-area faces, turned faces and faces of orientation count 0 (extrusion_non_manifold_edges, extrusion_pinched_vertices, extrusion_non_orientable_components, extrusion_degenerate_faces, extrusion_turned_faces, extrusion_zero_orientation_faces). A vertex of high valence costs time linear in its valence per solver iteration, not more. The directions are always returned (extrusion_directions_output); with throw_on_fail, a vertex without a feasible direction, or an empty surface, is an error.</p>
+<h3 id="force_extrusion_directions"><code>force_extrusion_directions</code><a class="headerlink" href="#force_extrusion_directions" title="Permanent link">&para;</a></h3>
+<p><strong>bool</strong> · default <code>false</code></p>
+<p>Enable check_extrusion_directions and try to recover missing directions at ordinary convergence. Lower local sizing in the tet one-rings of failed vertices with a single surface fan (cycle or boundary path), nondegenerate faces and an orientable component. Skip disconnected fans and non-manifold edges. Use the same stuck_refine_factor, stuck_refine_min_scalar and stuck_refine_gradation as stuck-element refinement. Inspect extrusion_recovery_success on the final surface: true when the surface is nonempty and every vertex has a feasible direction. The failures recovery does not address (extrusion_non_manifold_failures, extrusion_non_orientable_failures, extrusion_degenerate_failures) make it false too, and throw_on_fail rejects any failure.</p>
+<h3 id="extrusion_max_refinement_passes"><code>extrusion_max_refinement_passes</code><a class="headerlink" href="#extrusion_max_refinement_passes" title="Permanent link">&para;</a></h3>
+<p><strong>int</strong> · default <code>5</code> · min <code>0</code></p>
+<p>Maximum local sizing reductions for extrusion recovery, within max_iterations. Zero only reports the final status.</p>
+<h3 id="extrusion_direction_epsilon"><code>extrusion_direction_epsilon</code><a class="headerlink" href="#extrusion_direction_epsilon" title="Permanent link">&para;</a></h3>
+<p><strong>float</strong> · default <code>0.001</code></p>
+<p>Minimum dot product that a feasible unit extrusion direction must have with every incident oriented unit face normal. Must be in (0, 1].</p>
+<h3 id="extrusion_directions_output"><code>extrusion_directions_output</code><a class="headerlink" href="#extrusion_directions_output" title="Permanent link">&para;</a></h3>
+<p><strong>string</strong> · default <code>""</code></p>
+<p>Path of the extrusion directions, a .vtu or a .msh (any other extension is refused before the run): the tracked surface, oriented as for check_extrusion_directions, with per vertex extrusion_direction (the unit direction of largest margin; for a vertex without a feasible direction the best one the solver found, zero if it has no face of nonzero area), extrusion_margin (its smallest dot product with the vertex's unit face normals), extrusion_feasible (1 or 0) and tet_vertex_id (zero-based, the vertex's row in the output tet mesh). TetWild also writes a .txt with the same stem, a row per vertex: tet_vertex_id dx dy dz feasible. A nonempty path turns check_extrusion_directions on. With the check on, the file route writes &lt;output&gt;_extrusion_directions.vtu by default; the memory route returns the surface as the output mesh extrusion_directions, and writes the files only if a path is given.</p>
 <h3 id="split_high_valence_threshold"><code>split_high_valence_threshold</code><a class="headerlink" href="#split_high_valence_threshold" title="Permanent link">&para;</a></h3>
 <p><strong>int</strong> · default <code>0</code></p>
 <p>Incident-tet count above which a vertex accepts only one valence-increasing split per split pass, or 0 to disable. A well-shaped tet mesh has valence around 20-30; a split cascade can drive one vertex into the thousands, at which point every operation touching it is O(valence) and the pass stalls. Splitting an edge leaves its endpoints' counts unchanged and adds one to each vertex in the edge's link, so the gate applies to the link.</p>
@@ -5191,7 +5316,7 @@
 <p>Graph rings around each worst tet included in the stuck refinement. 0 =&gt; only the worst tet itself, 1 =&gt; its neighbors, 2 =&gt; neighbors of neighbors, etc.</p>
 <h3 id="stuck_refine_factor"><code>stuck_refine_factor</code><a class="headerlink" href="#stuck_refine_factor" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>0.5</code></p>
-<p>Multiplicative reduction of the sizing scalar per stuck refinement (0.5 =&gt; halve).</p>
+<p>Multiplier for local sizing during stuck refinement and extrusion recovery. The default halves target lengths. With force_extrusion_directions enabled the factor must be in (0, 1).</p>
 <h3 id="stuck_refine_min_scalar"><code>stuck_refine_min_scalar</code><a class="headerlink" href="#stuck_refine_min_scalar" title="Permanent link">&para;</a></h3>
 <p><strong>float</strong> · default <code>-1</code></p>
 <p>Lower bound on the sizing scalar during stuck refinement: refinement cannot ask for edges shorter than this times the global length. Negative (the default): min(1e-3, l_min / length), with l_min = eps, so refinement can reach edges as short as eps. That is 1e-3 unless eps_rel is below 1e-3 * length_rel; at the defaults l_min / length is 0.02. A fixed 1e-3 stalled runs at small eps where the inserted surface leaves vertices closer than eps that may not be merged, as under preserve_topology. When a refinement finds every vertex around the worst cells already at the floor, the run logs a warning.</p>

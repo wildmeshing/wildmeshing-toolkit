@@ -3541,7 +3541,7 @@ adding one, check that <code>ctest --test-dir build -N</code> lists it.</p>
 <tr>
 <td>Python</td>
 <td><code>tests/python/</code></td>
-<td><code>python_memory_io</code>, <code>python_tracking</code>, <code>python_tracking_correspondences</code></td>
+<td><code>python_memory_io</code>, <code>python_tracking</code>, <code>python_extrusion_directions</code>, <code>python_tracking_correspondences</code></td>
 <td>the Python module is built and its interpreter has NumPy; the last in non-Debug builds only</td>
 </tr>
 <tr>
@@ -3615,7 +3615,7 @@ ctest entry of its own and runs in CI; to run it alone:</p>
 commit that has it (<a href="../writing-a-component/#6-an-integration-config">writing a component</a>).</p>
 <h2 id="python-tests">Python tests<a class="headerlink" href="#python-tests" title="Permanent link">&para;</a></h2>
 <p>The tests in <a href="https://github.com/wildmeshing/wildmeshing-toolkit/tree/main/tests/python"><code>tests/python</code></a>
-run the bindings. Four are registered in <code>tests/CMakeLists.txt</code>, when the module is built
+run the bindings. Five are registered in <code>tests/CMakeLists.txt</code>, when the module is built
 (<code>WMTK_PYBIND</code>, on by default) and the interpreter CMake found imports NumPy:</p>
 <table>
 <thead>
@@ -3635,6 +3635,11 @@ run the bindings. Four are registered in <code>tests/CMakeLists.txt</code>, when
 <td><code>python_tracking</code></td>
 <td><code>test_tracking.py</code></td>
 <td>histories as bytes and files, <code>wm.Tracking</code>, <code>wm.CurveTracking</code>, <code>wm.VolumeTracking</code></td>
+</tr>
+<tr>
+<td><code>python_extrusion_directions</code></td>
+<td><code>test_extrusion_directions.py</code></td>
+<td>TetWild's <code>check_extrusion_directions</code> on the memory route: the returned surface and its fields, its orientation, an infeasible and a non-manifold input, the option off</td>
 </tr>
 <tr>
 <td><code>python_pipeline</code></td>

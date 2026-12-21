@@ -108,7 +108,28 @@ std::vector&lt; std::pair&lt; <a class="el" href="classwmtk_1_1_surface_tag_attr
 std::map&lt; std::array&lt; size_t, 2 &gt;, <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_feature_edge_attributes.html">FeatureEdgeAttributes</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>changed_edges</b></td></tr>
 <tr class="memdesc:a68287bf0ab10443784b8f2fe88db7685"><td class="mdescLeft">&#160;</td><td class="mdescRight">Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges). <br /></td></tr>
 <tr class="separator:a68287bf0ab10443784b8f2fe88db7685"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8a6e686bd9c1ed92a69344edef54bb16" id="r_a8a6e686bd9c1ed92a69344edef54bb16"><td class="memItemLeft" align="right" valign="top">std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_split_info_cache.html#a8a6e686bd9c1ed92a69344edef54bb16">extrusion_vertices</a></td></tr>
+<tr class="separator:a8a6e686bd9c1ed92a69344edef54bb16"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1dcdfc24a01139b329399d1e7c6c36f7" id="r_a1dcdfc24a01139b329399d1e7c6c36f7"><td class="memItemLeft" align="right" valign="top"><a id="a1dcdfc24a01139b329399d1e7c6c36f7" name="a1dcdfc24a01139b329399d1e7c6c36f7"></a>
+std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>extrusion_infeasible</b></td></tr>
+<tr class="separator:a1dcdfc24a01139b329399d1e7c6c36f7"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
+<h2 class="groupheader">Member Data Documentation</h2>
+<a id="a8a6e686bd9c1ed92a69344edef54bb16" name="a8a6e686bd9c1ed92a69344edef54bb16"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8a6e686bd9c1ed92a69344edef54bb16">&#9670;&#160;</a></span>extrusion_vertices</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;size_t&gt; wmtk::TetOptimizerMesh::SplitInfoCache::extrusion_vertices</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>check_extrusion_directions, on a surface edge: the ends and the third corners of its tracked faces, the vertices whose stars the split changes, sorted; and those of them with no feasible extrusion direction before it. </p>
+
+</div>
+</div>
 <hr/>The documentation for this struct was generated from the following file:<ul>
 <li>src/wmtk/<a class="el" href="_tet_optimizer_mesh_8h_source.html">TetOptimizerMesh.h</a></li>
 </ul>
