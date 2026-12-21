@@ -247,3 +247,88 @@ TEST_CASE("extrusion_direction_degenerate", "[extrusion][utils]")
         CHECK(extrusion_direction_bound(1e-3) > 1e-3 * (1 - 1e-14));
     }
 }
+
+TEST_CASE("extrusion_direction_high_valence", "[extrusion][utils]")
+{
+    // A cone of n normals around a random axis, up to `spread` from it.
+    const auto cone = [](std::mt19937& rng, int n, double spread) {
+        std::uniform_real_distribution<double> u(0, 1);
+        const Vector3d axis = spherical(std::acos(1 - 2 * u(rng)), 2 * pi * u(rng));
+        const Vector3d side = axis.unitOrthogonal();
+        std::vector<Vector3d> normals;
+        for (int i = 0; i < n; ++i) {
+            const double polar = spread * u(rng);
+            const Eigen::AngleAxisd spin(2 * pi * u(rng), axis);
+            normals.push_back(
+                (spin * (std::cos(polar) * axis + std::sin(polar) * side)).normalized());
+        }
+        return normals;
+    };
+
+    SECTION("Wolfe's algorithm against the exhaustive search")
+    {
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<double> u(0, 1);
+        for (int trial = 0; trial < 60; ++trial) {
+            const int n = int(extrusion_direction_exhaustive_limit) + 1 + int(40 * u(rng));
+            const double spread = 0.1 + 1.6 * u(rng); // some wider than a hemisphere
+            const auto normals = cone(rng, n, spread);
+            const auto wolfe = max_margin_extrusion_direction(normals);
+            const auto exact = max_margin_extrusion_direction_exhaustive(normals);
+            INFO("trial " << trial << ", " << n << " normals, exact margin " << exact.margin);
+            REQUIRE(std::isfinite(wolfe.margin));
+            CHECK(std::abs(wolfe.direction.norm() - 1) < 1e-14);
+            CHECK(margin_of(normals, wolfe.direction) == Approx(wolfe.margin).margin(1e-15));
+            // Exact whenever the optimum is positive; otherwise no better than it.
+            if (exact.margin > 1e-9) {
+                CHECK(wolfe.margin == Approx(exact.margin).margin(1e-12));
+            } else {
+                CHECK(wolfe.margin <= 1e-9);
+            }
+            for (const double bound : {1e-3, 0.05, 0.3, 0.7}) {
+                if (std::abs(exact.margin - bound) < 1e-9) continue;
+                CHECK(has_extrusion_direction(normals, bound) == (exact.margin >= bound));
+                CHECK(has_extrusion_direction(normals, bound) == (wolfe.margin >= bound));
+            }
+        }
+    }
+    // Each of these would take hours through the exhaustive search: 5000 normals have about
+    // 2e10 triples.
+    SECTION("a cone vertex of high valence")
+    {
+        std::vector<Vector3d> normals;
+        for (int i = 0; i < 5000; ++i) normals.push_back(spherical(pi / 3, 2 * pi * i / 5000));
+        const auto d = max_margin_extrusion_direction(normals);
+        CHECK(d.margin == Approx(0.5).margin(1e-12));
+        CHECK((d.direction - Vector3d::UnitZ()).norm() < 1e-9);
+        CHECK(has_extrusion_direction(normals, 0.5 - 1e-9));
+        CHECK_FALSE(has_extrusion_direction(normals, 0.5 + 1e-9));
+    }
+    SECTION("an infeasible vertex of high valence")
+    {
+        std::mt19937 rng(3);
+        std::uniform_real_distribution<double> u(0, 1);
+        std::vector<Vector3d> normals;
+        for (int i = 0; i < 5000; ++i) {
+            normals.push_back(spherical(std::acos(1 - 2 * u(rng)), 2 * pi * u(rng)));
+        }
+        CHECK_FALSE(has_extrusion_direction(normals, 1e-3));
+        CHECK(max_margin_extrusion_direction(normals).margin < 0);
+        // A fan folded over: a cone of 2500 and its mirror image.
+        std::mt19937 rng2(5);
+        auto folded = cone(rng2, 2500, 0.4);
+        for (int i = 0; i < 2500; ++i) folded.push_back(-folded[i]);
+        CHECK_FALSE(has_extrusion_direction(folded, 1e-3));
+    }
+    SECTION("a few normals repeated many times")
+    {
+        const std::vector<Vector3d> three = {
+            spherical(0.3, 0),
+            spherical(0.5, 2 * pi / 3),
+            spherical(0.4, 4 * pi / 3)};
+        std::vector<Vector3d> normals;
+        for (int r = 0; r < 2000; ++r) normals.push_back(three[r % 3]);
+        const auto d = max_margin_extrusion_direction(normals);
+        CHECK(d.margin == Approx(max_margin_extrusion_direction(three).margin).margin(1e-12));
+    }
+}

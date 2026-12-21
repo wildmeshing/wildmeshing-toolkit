@@ -10,11 +10,70 @@
 
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <tuple>
-#include <unordered_map>
 
 namespace wmtk {
+
+namespace {
+
+/// The link of a vertex v: per face of its star, the edge (a, b) opposite v, the face running
+/// v -> a and b -> v.
+using Link = std::vector<std::array<size_t, 2>>;
+
+/// Whether the faces meet consistently: each neighbour starts at most one face's edge from v and
+/// ends at most one, so at most two faces meet at an edge, running it in opposite directions.
+/// O(m log m) for m faces.
+bool link_consistent(const Link& link)
+{
+    std::vector<size_t> heads, tails;
+    heads.reserve(link.size());
+    tails.reserve(link.size());
+    for (const auto& e : link) {
+        heads.push_back(e[0]);
+        tails.push_back(e[1]);
+    }
+    std::sort(heads.begin(), heads.end());
+    std::sort(tails.begin(), tails.end());
+    return std::adjacent_find(heads.begin(), heads.end()) == heads.end() &&
+           std::adjacent_find(tails.begin(), tails.end()) == tails.end();
+}
+
+/// Whether the link is connected: the faces form one fan (a cycle, or a path on an open
+/// boundary), not several meeting only at v, where the surface touches itself. O(m log m).
+bool link_connected(const Link& link)
+{
+    if (link.size() <= 1) return true;
+    std::vector<size_t> ids;
+    ids.reserve(2 * link.size());
+    for (const auto& e : link) {
+        ids.push_back(e[0]);
+        ids.push_back(e[1]);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    const auto index = [&](const size_t v) {
+        return size_t(std::lower_bound(ids.begin(), ids.end(), v) - ids.begin());
+    };
+    std::vector<size_t> parent(ids.size());
+    std::iota(parent.begin(), parent.end(), size_t(0));
+    const auto root = [&](size_t i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    size_t components = ids.size();
+    for (const auto& e : link) {
+        const size_t a = root(index(e[0])), b = root(index(e[1]));
+        if (a != b) {
+            parent[a] = b;
+            --components;
+        }
+    }
+    return components == 1;
+}
+
+} // namespace
 
 std::vector<size_t> TetOptimizerMesh::face_corners(const std::vector<std::array<size_t, 3>>& faces)
 {
@@ -28,21 +87,9 @@ std::vector<size_t> TetOptimizerMesh::face_corners(const std::vector<std::array<
 
 bool TetOptimizerMesh::extrusion_feasible_at(const size_t v) const
 {
-    // Per neighbour w across an edge of the star: how many of v's faces run v -> w, and how many
-    // w -> v. Two faces oriented alike at a manifold edge run it once each way.
-    struct Link
-    {
-        size_t w;
-        int out = 0;
-        int in = 0;
-    };
-    std::vector<Link> links;
-    const auto link = [&](const size_t w) -> Link& {
-        for (Link& l : links) {
-            if (l.w == w) return l;
-        }
-        return links.emplace_back(Link{w});
-    };
+    // Per face of the star, its link edge; and its normal. O(m log m) for m faces, then the solver
+    // (O(m) per iteration at high valence): a vertex of a bad input may have thousands.
+    Link link;
     std::vector<Vector3d> normals;
     const auto& p = m_vertex_attribute;
     // The star from v's tets alone (faces_at_vertex), as tracked_star_folds() reads it: the
@@ -51,16 +98,14 @@ bool TetOptimizerMesh::extrusion_feasible_at(const size_t v) const
         if (!m_face_attribute.at(vf.fid).m_is_surface_fs) continue;
         const auto f = orient_tracked_face(vf.face, vf.tets);
         const int k = f[0] == v ? 0 : (f[1] == v ? 1 : 2);
-        ++link(f[(k + 1) % 3]).out;
-        ++link(f[(k + 2) % 3]).in;
+        link.push_back({f[(k + 1) % 3], f[(k + 2) % 3]});
         const auto n =
             utils::triangle_unit_normal(p.at(f[0]).m_posf, p.at(f[1]).m_posf, p.at(f[2]).m_posf);
         if (!n) return false;
         normals.push_back(*n);
     }
-    for (const Link& l : links) {
-        if (l.out > 1 || l.in > 1) return false;
-    }
+    // Faces that meet inconsistently, more than two at an edge, or in more than one fan.
+    if (!link_consistent(link) || !link_connected(link)) return false;
     return utils::has_extrusion_direction(
         normals,
         utils::extrusion_direction_bound(m_params.extrusion_direction_epsilon));
@@ -127,7 +172,7 @@ TetOptimizerMesh::ExtrusionDirections TetOptimizerMesh::extrusion_directions() c
         return size_t(
             std::lower_bound(res.vertices.begin(), res.vertices.end(), v) - res.vertices.begin());
     };
-    enum Flag : uint8_t { non_manifold = 1, non_orientable = 2, degenerate = 4 };
+    enum Flag : uint8_t { non_manifold = 1, non_orientable = 2, degenerate = 4, pinched = 8 };
     std::vector<uint8_t> flags(n_vertices, 0);
 
     // The edges: more than two faces make one non-manifold; two link their faces, consistently
@@ -208,6 +253,21 @@ TetOptimizerMesh::ExtrusionDirections TetOptimizerMesh::extrusion_directions() c
         }
     }
 
+    // A vertex whose faces form more than one fan -- the surface touches itself there -- has no
+    // extrusion direction, whatever its normals.
+    {
+        Link link;
+        for (size_t k = 0; k < n_vertices; ++k) {
+            link.clear();
+            for (size_t s = offset[k]; s < offset[k + 1]; ++s) {
+                const auto& f = res.faces[star[s]];
+                const int j = int(std::find(f.begin(), f.end(), res.vertices[k]) - f.begin());
+                link.push_back({f[(j + 1) % 3], f[(j + 2) % 3]});
+            }
+            if (!link_connected(link)) flags[k] |= pinched;
+        }
+    }
+
     // One solve per vertex.
     res.directions.assign(n_vertices, Vector3d::Zero());
     res.margins.assign(n_vertices, -std::numeric_limits<double>::infinity());
@@ -230,39 +290,24 @@ TetOptimizerMesh::ExtrusionDirections TetOptimizerMesh::extrusion_directions() c
         },
         NUM_THREADS);
 
-    // Every edge at a candidate already has one or two incident triangles. Its link
-    // therefore has degrees 1 or 2. Connectivity distinguishes a path/cycle from
-    // several fans meeting only at the center (e.g. two spheres touching there).
-    const auto connected_link = [&](size_t k) {
-        std::unordered_map<size_t, std::vector<size_t>> adj;
-        for (size_t s = offset[k]; s < offset[k + 1]; ++s) {
-            const auto& f = res.faces[star[s]];
-            const int j = int(std::find(f.begin(), f.end(), res.vertices[k]) - f.begin());
-            const size_t a = f[(j + 1) % 3], b = f[(j + 2) % 3];
-            adj[a].push_back(b);
-            adj[b].push_back(a);
-        }
-        std::vector<size_t> stack{adj.begin()->first};
-        while (!stack.empty()) {
-            const auto it = adj.find(stack.back());
-            stack.pop_back();
-            if (it == adj.end()) continue;
-            stack.insert(stack.end(), it->second.begin(), it->second.end());
-            adj.erase(it);
-        }
-        return adj.empty();
-    };
-
+    // Each failure in one class, the first that applies: a non-manifold edge or a pinched vertex;
+    // a non-orientable component; a face of zero area; else the normals alone, on a single fan of
+    // valid faces -- the failures force_extrusion_directions refines around.
     for (size_t k = 0; k < n_vertices; ++k) {
         if (!res.feasible[k]) {
-            if ((flags[k] & non_manifold) || !connected_link(k)) {
+            ++res.n_failures;
+            if (flags[k] & (non_manifold | pinched)) {
                 ++res.n_non_manifold_failures;
-            } else if (flags[k] == 0) {
+            } else if (flags[k] & non_orientable) {
+                ++res.n_non_orientable_failures;
+            } else if (flags[k] & degenerate) {
+                ++res.n_degenerate_failures;
+            } else {
                 res.manifold_failures.push_back(res.vertices[k]);
             }
         }
-        res.n_failures += !res.feasible[k];
         res.n_non_manifold_vertices += (flags[k] & non_manifold) != 0;
+        res.n_pinched_vertices += (flags[k] & pinched) != 0;
         res.n_non_orientable_vertices += (flags[k] & non_orientable) != 0;
         res.n_degenerate_vertices += (flags[k] & degenerate) != 0;
     }

@@ -6,6 +6,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 using namespace wmtk;
 using namespace wmtk::components::tetwild;
 
@@ -197,6 +199,12 @@ TEST_CASE("tetwild-extrusion-whole-surface", "[tetwild][extrusion]")
 {
     Block b(1e-3);
     TetWildMesh& mesh = *b.mesh;
+    // Every failure in exactly one class.
+    const auto classes_add_up = [](const TetOptimizerMesh::ExtrusionDirections& e) {
+        return e.n_non_manifold_failures + e.n_non_orientable_failures + e.n_degenerate_failures +
+                   e.manifold_failures.size() ==
+               e.n_failures;
+    };
 
     SECTION("a flat top")
     {
@@ -204,7 +212,9 @@ TEST_CASE("tetwild-extrusion-whole-surface", "[tetwild][extrusion]")
         CHECK(e.faces.size() == 8);
         REQUIRE(e.vertices.size() == 9);
         CHECK(e.n_failures == 0);
+        CHECK(classes_add_up(e));
         CHECK(e.n_non_manifold_edges == 0);
+        CHECK(e.n_pinched_vertices == 0);
         CHECK(e.n_turned_faces == 0);
         CHECK(e.n_degenerate_faces == 0);
         for (size_t k = 0; k < e.vertices.size(); ++k) {
@@ -262,6 +272,8 @@ TEST_CASE("tetwild-extrusion-whole-surface", "[tetwild][extrusion]")
         CHECK(e.n_non_manifold_edges == 2);
         CHECK(e.n_non_manifold_vertices == 3);
         CHECK(e.n_failures >= 3);
+        CHECK(e.n_non_manifold_failures >= 3);
+        CHECK(classes_add_up(e));
         for (size_t k = 0; k < e.vertices.size(); ++k) {
             if (e.vertices[k] >= 9 && e.vertices[k] % 3 == 1) CHECK(e.feasible[k] == 0);
         }
@@ -275,7 +287,42 @@ TEST_CASE("tetwild-extrusion-whole-surface", "[tetwild][extrusion]")
         CHECK(e.n_degenerate_faces == 1);
         CHECK(e.n_degenerate_vertices == 3);
         CHECK(e.n_failures >= 3);
+        CHECK(e.n_degenerate_failures == 3);
+        CHECK(classes_add_up(e));
         CHECK_FALSE(mesh.extrusion_feasible_at(block_vid(0, 0, 1)));
+    }
+    SECTION("two fans meeting at a vertex")
+    {
+        // Only the top squares (0,0) and (1,1) stay tracked: their faces meet at the centre
+        // alone. Every normal there points up, but the centre joins two fans: pinched.
+        for (const auto& t : mesh.get_tets()) {
+            for (int j = 0; j < 4; ++j) {
+                const TetMesh::Tuple face = mesh.tuple_from_face(t.tid(mesh), j);
+                const auto vs = mesh.get_face_vids(face);
+                if (!std::all_of(vs.begin(), vs.end(), [](size_t v) { return v >= 9; })) continue;
+                const size_t x = std::min({vs[0] % 3, vs[1] % 3, vs[2] % 3});
+                const size_t y = std::min({(vs[0] / 3) % 3, (vs[1] / 3) % 3, (vs[2] / 3) % 3});
+                if (x != y) mesh.m_face_attribute[face.fid(mesh)].m_is_surface_fs = false;
+            }
+        }
+        const size_t centre = block_vid(1, 1, 1);
+        CHECK_FALSE(mesh.extrusion_feasible_at(centre));
+        CHECK(mesh.extrusion_feasible_at(block_vid(0, 0, 1)));
+        CHECK(mesh.extrusion_feasible_at(block_vid(2, 2, 1)));
+        const auto e = mesh.extrusion_directions();
+        CHECK(e.faces.size() == 4);
+        REQUIRE(e.vertices.size() == 7);
+        CHECK(e.n_non_manifold_edges == 0);
+        CHECK(e.n_pinched_vertices == 1);
+        CHECK(e.n_failures == 1);
+        CHECK(e.n_non_manifold_failures == 1);
+        CHECK(e.manifold_failures.empty());
+        CHECK(classes_add_up(e));
+        for (size_t k = 0; k < e.vertices.size(); ++k) {
+            CHECK(e.feasible[k] == (e.vertices[k] != centre ? 1 : 0));
+            // Its normals alone would do.
+            if (e.vertices[k] == centre) CHECK(e.margins[k] == 1);
+        }
     }
 }
 

@@ -157,6 +157,13 @@ class ExtrusionDirections(unittest.TestCase):
         self.assertEqual(oriented(ids[F]), oriented(Ft))
         self.assertEqual(report["#extrusion_directions"], len(V))
         self.assertEqual(report["extrusion_direction_failures"], int((ok == 0).sum()))
+        # Every failure in exactly one class; success means none at all.
+        self.assertEqual(
+            report["extrusion_non_manifold_failures"] + report["extrusion_non_orientable_failures"]
+            + report["extrusion_degenerate_failures"] + report["extrusion_manifold_failures"],
+            report["extrusion_direction_failures"])
+        self.assertEqual(report["extrusion_recovery_success"],
+                         len(V) > 0 and report["extrusion_direction_failures"] == 0)
         self.assertTrue(np.allclose(np.linalg.norm(D, axis=1), 1))
         self.assertTrue(np.allclose(margins(V, F, D), M))
         self.assertTrue(np.all((M >= eps * (1 - 1e-12)) | (ok == 0)))
@@ -202,6 +209,8 @@ class ExtrusionDirections(unittest.TestCase):
         V, F, D, M, ok = self.check_surface(outputs, report)
         self.assertGreaterEqual(report["extrusion_direction_failures"], 1)
         self.assertGreaterEqual(report["extrusion_direction_failures_inserted"], 1)
+        # The touching vertex joins two fans.
+        self.assertGreaterEqual(report["extrusion_pinched_vertices"], 1)
         self.assertLess(report["#iterations"], 80)
         bad = np.where(ok == 0)[0]
         self.assertTrue(np.all(np.linalg.norm(V[bad], axis=1) < 1e-9))
@@ -228,12 +237,15 @@ class ExtrusionDirections(unittest.TestCase):
     def test_recovery_disconnected_fans(self):
         # The two spheres meet only at a vertex. Checking edge degrees alone
         # would make this a recovery target even though its link has two cycles.
-        _, report = run(*touching_spheres(), force_extrusion_directions=True)
+        outputs, report = run(*touching_spheres(), force_extrusion_directions=True)
+        self.check_surface(outputs, report)
         self.assertEqual(report["extrusion_non_manifold_edges"], 0)
+        self.assertGreaterEqual(report["extrusion_pinched_vertices"], 1)
         self.assertGreater(report["extrusion_non_manifold_failures"], 0)
         self.assertEqual(report["extrusion_manifold_failures"], 0)
         self.assertEqual(report["extrusion_recovery_passes"], 0)
-        self.assertTrue(report["extrusion_recovery_success"])
+        # Not a success: a vertex is left without a direction, one recovery cannot fix.
+        self.assertFalse(report["extrusion_recovery_success"])
 
     def test_recovery_octocat(self):
         # data2, same directory convention as test_integration.py.
@@ -243,7 +255,8 @@ class ExtrusionDirections(unittest.TestCase):
         if not path.is_file():
             self.skipTest("Octocat.obj unavailable")
         source = wm.read_mesh(str(path))
-        meshes, _ = wm.qslim(dict(input="s", target_abs=400, num_threads=0), {"s": source})
+        # One thread: the same decimated input on every run.
+        meshes, _ = wm.qslim(dict(input="s", target_abs=400, num_threads=1), {"s": source})
         V = meshes["mesh"]["V"]
         F = meshes["mesh"]["cells"]["triangle"]["connectivity"]
         opts = dict(force_extrusion_directions=True, check_extrusion_directions=False,

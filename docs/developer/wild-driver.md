@@ -124,10 +124,12 @@ at the floor, at `extrusion_max_refinement_passes` (default 5), or at the overal
 
 Check `extrusion_manifold_failures_inserted` and `extrusion_manifold_failures` to compare
 eligible failures before optimization and on the final output. `extrusion_recovery_passes`
-counts sizing reductions. `extrusion_recovery_success` means the final surface is nonempty
-and has no eligible failures. It can be true when `extrusion_non_manifold_failures` is positive.
-For a strict check of every tracked vertex, use `throw_on_fail` or check the total
-`extrusion_direction_failures` and surface size.
+counts sizing reductions. The failures recovery does not address are counted apart:
+`extrusion_non_manifold_failures` (an edge with more than two tracked faces, or a pinched vertex,
+whose faces form more than one fan), `extrusion_non_orientable_failures` and
+`extrusion_degenerate_failures` (a face of zero area); with `extrusion_manifold_failures` the four
+add up to `extrusion_direction_failures`. `extrusion_recovery_success` means the final surface is
+nonempty and every vertex has a feasible direction; `throw_on_fail` makes any failure an error.
 
 **Consolidation.** After every iteration that does not stop, `consolidate_mesh()` compacts the
 storage: ids change, and every tuple held across it is invalid.

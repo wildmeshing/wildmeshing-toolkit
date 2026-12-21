@@ -267,13 +267,14 @@ struct OptimizerParameters
      * direction it had (section 3.3 of "Bijective Projection in a Shell"): a unit d with d . n >=
      * extrusion_direction_epsilon for the unit normal n of every tracked face around it, the faces
      * oriented as orient_tracked_face does. A vertex also has none on an edge with more than two
-     * tracked faces, on an edge whose two faces are not oriented alike, or with a face of zero
-     * area. Every collapse, swap and smoothing is checked as check_surface_folds checks them, on
-     * the surface vertices of the tracked faces it changes; a split of a surface edge is checked
-     * too, and its new vertex may lack a direction only where both ends of the edge do. A vertex
-     * without one (the insertion made it so) may stay so, so no failure is ever made, and the
-     * check changes nothing else. Turns colored smoothing off, for the reason check_surface_folds
-     * does. TetOptimizerMesh::extrusion_directions() checks the whole surface.
+     * tracked faces, on an edge whose two faces are not oriented alike, where its faces form more
+     * than one fan (pinched), or with a face of zero area. Every collapse, swap and smoothing is
+     * checked as check_surface_folds checks them, on the surface vertices of the tracked faces it
+     * changes; a split of a surface edge is checked too, and its new vertex may lack a direction
+     * only where both ends of the edge do. A vertex without one (the insertion made it so) may stay
+     * so, so no failure is ever made, and the check changes nothing else. Turns colored smoothing
+     * off, for the reason check_surface_folds does. TetOptimizerMesh::extrusion_directions() checks
+     * the whole surface.
      */
     bool check_extrusion_directions = false;
     /// TetWild only. At ordinary convergence refine around valid manifold stars

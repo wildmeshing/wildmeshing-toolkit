@@ -1306,7 +1306,8 @@ public:
      * the tagged output's triangle block has it -- except where a component of faces joined at
      * manifold edges is not oriented consistently: there the faces against the side with the
      * larger area are turned (utils::orient_by_majority()). A vertex has no feasible direction
-     * (`feasible` 0) when it is on an edge with more than two tracked faces, in a component no
+     * (`feasible` 0) when it is on an edge with more than two tracked faces, where its faces form
+     * more than one fan (the surface touches itself there: pinched), in a component no
      * orientation makes consistent, on a face of zero area, or when no unit d has d . n >=
      * extrusion_direction_epsilon for the unit normal n of each of its faces.
      */
@@ -1323,13 +1324,19 @@ public:
         std::vector<double> margins;
         std::vector<uint8_t> feasible;
         size_t n_failures = 0;
-        /// Mesh vertex IDs of failed single fans with valid, orientable faces.
-        std::vector<size_t> manifold_failures;
-        /// Failed vertices whose link is disconnected or branches.
+        /// The failures, each in the first class that applies, so that the four add up to
+        /// n_failures: on an edge with more than two tracked faces or pinched; in a component no
+        /// orientation makes consistent; on a face of zero area; and the rest, a single fan of
+        /// valid faces whose normals alone admit no direction -- by mesh vertex id, the vertices
+        /// force_extrusion_directions refines around.
         size_t n_non_manifold_failures = 0;
-        /// Of those, the vertices on an edge with more than two tracked faces, in a component no
-        /// orientation makes consistent, and on a face of zero area.
+        size_t n_non_orientable_failures = 0;
+        size_t n_degenerate_failures = 0;
+        std::vector<size_t> manifold_failures;
+        /// The vertices on an edge with more than two tracked faces, pinched, in a component no
+        /// orientation makes consistent, and on a face of zero area (a vertex may be several).
         size_t n_non_manifold_vertices = 0;
+        size_t n_pinched_vertices = 0;
         size_t n_non_orientable_vertices = 0;
         size_t n_degenerate_vertices = 0;
         /// Edges with more than two tracked faces; components no orientation makes consistent;

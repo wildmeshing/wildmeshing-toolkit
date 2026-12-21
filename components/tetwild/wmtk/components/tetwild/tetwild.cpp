@@ -143,6 +143,13 @@ static void log_extrusion_directions(
             e.n_non_manifold_edges,
             e.n_non_manifold_vertices);
     }
+    if (e.n_pinched_vertices > 0) {
+        logger().warn(
+            "extrusion directions {}: at {} vertices the tracked faces form more than one fan: "
+            "does the input touch itself at a vertex?",
+            when,
+            e.n_pinched_vertices);
+    }
     if (e.n_non_orientable_components > 0) {
         logger().warn(
             "extrusion directions {}: {} components of the tracked surface are not orientable, "
@@ -2041,11 +2048,16 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         extrusion = mesh_new.extrusion_directions();
         log_extrusion_directions(*extrusion, "final", params.extrusion_direction_epsilon);
         extrusion_mesh = extrusion_direction_mesh(mesh_new, *extrusion);
-        if (params.force_extrusion_directions && !extrusion->manifold_failures.empty()) {
+        if (params.force_extrusion_directions && extrusion->n_failures > 0) {
             logger().warn(
-                "Extrusion recovery incomplete: {} manifold failures after {} passes.",
+                "Extrusion recovery incomplete after {} passes: {} manifold failures, and {} it "
+                "does not address (non-manifold or pinched {}, non-orientable {}, zero-area {}).",
+                mesh_new.m_extrusion_recovery_passes,
                 extrusion->manifold_failures.size(),
-                mesh_new.m_extrusion_recovery_passes);
+                extrusion->n_failures - extrusion->manifold_failures.size(),
+                extrusion->n_non_manifold_failures,
+                extrusion->n_non_orientable_failures,
+                extrusion->n_degenerate_failures);
         }
     }
 
@@ -2066,9 +2078,14 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
             report["extrusion_manifold_failures_inserted"] = manifold_failures_inserted;
             report["extrusion_manifold_failures"] = extrusion->manifold_failures.size();
             report["extrusion_non_manifold_failures"] = extrusion->n_non_manifold_failures;
+            report["extrusion_non_orientable_failures"] = extrusion->n_non_orientable_failures;
+            report["extrusion_degenerate_failures"] = extrusion->n_degenerate_failures;
+            report["extrusion_pinched_vertices"] = extrusion->n_pinched_vertices;
             report["extrusion_recovery_passes"] = mesh_new.m_extrusion_recovery_passes;
+            // Every vertex of a nonempty surface has a direction: the failures recovery does not
+            // address count too.
             report["extrusion_recovery_success"] =
-                !extrusion->vertices.empty() && extrusion->manifold_failures.empty();
+                !extrusion->vertices.empty() && extrusion->n_failures == 0;
             report["#extrusion_directions"] = extrusion->vertices.size();
             report["extrusion_direction_failures_inserted"] = extrusion_failures_inserted;
             report["extrusion_direction_refusals"] = mesh_new.m_extrusion_refusals.load();
