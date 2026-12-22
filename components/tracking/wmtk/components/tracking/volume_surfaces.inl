@@ -1612,7 +1612,8 @@ inline bool cert_bounded_wedge_reject(
     return cert_bounded_cone_reject(be1, be2, bq);
 }
 
-/// Exact 106-bit cone-pair separation for two triangles sharing a vertex (shifted to the origin):
+/// Whether two triangles sharing a vertex (shifted to the origin; b0, b1 the other corners of one,
+/// b2, b3 of the other) meet only there, in 106-bit bounded arithmetic:
 /// checks axis half-spaces, 3D plane separation, 2D edge-ray separation, and 2D gap-bisector
 /// linear separation (handling 180-deg collinear edges).
 inline bool cert_bounded_cone_pair_sep(
@@ -1681,6 +1682,84 @@ inline bool cert_bounded_cone_pair_sep(
     return false;
 }
 
+/// Whether two triangles sharing an edge, from the origin to e_ab, with third corners e_ac and
+/// e_ad (all relative to that end of the edge), meet only along it: they are not coplanar, or
+/// the third corners are on opposite sides of the edge in a projection.
+inline bool cert_bounded_edge_pair_sep(
+    const bounded::Point& e_ab,
+    const bounded::Point& e_ac,
+    const bounded::Point& e_ad)
+{
+    if (bounded::det3(e_ab, e_ac, e_ad).sign() != 0) return true;
+    constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+    for (const auto& ax : axes) {
+        const int u1 = ax[0], u2 = ax[1];
+        const int sc = (e_ab[u1] * e_ac[u2] - e_ab[u2] * e_ac[u1]).sign();
+        if (sc != 0 && sc * (e_ab[u1] * e_ad[u2] - e_ab[u2] * e_ad[u1]).sign() < 0) return true;
+    }
+    return false;
+}
+
+/// Whether the triangles (origin, bp[0], bp[1]) and (bp[2], bp[3], bp[4]) are disjoint: their
+/// boxes apart, one strictly on one side of the other's plane, or, in a projection, one
+/// strictly outside an edge line of the other.
+inline bool cert_bounded_tris_disjoint(const bounded::Point (&bp)[5])
+{
+    const bounded::Point bzero = {
+        {bounded::Bounded(0.0), bounded::Bounded(0.0), bounded::Bounded(0.0)}};
+    for (int d = 0; d < 3; ++d) {
+        const double slo = std::min({0.0, bp[0][d].lower(), bp[1][d].lower()});
+        const double shi = std::max({0.0, bp[0][d].upper(), bp[1][d].upper()});
+        const double tlo = std::min({bp[2][d].lower(), bp[3][d].lower(), bp[4][d].lower()});
+        const double thi = std::max({bp[2][d].upper(), bp[3][d].upper(), bp[4][d].upper()});
+        if (shi < tlo || thi < slo) return true;
+    }
+    const int bst = bounded::orient(bp[2], bp[3], bp[4], bzero).sign();
+    if (bst != 0 && bst == bounded::orient(bp[2], bp[3], bp[4], bp[0]).sign() &&
+        bst == bounded::orient(bp[2], bp[3], bp[4], bp[1]).sign()) {
+        return true;
+    }
+    const int bts = bounded::orient(bzero, bp[0], bp[1], bp[2]).sign();
+    if (bts != 0 && bts == bounded::orient(bzero, bp[0], bp[1], bp[3]).sign() &&
+        bts == bounded::orient(bzero, bp[0], bp[1], bp[4]).sign()) {
+        return true;
+    }
+    constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+    const bounded::Point* sv_p[3] = {&bzero, &bp[0], &bp[1]};
+    const bounded::Point* tv_p[3] = {&bp[2], &bp[3], &bp[4]};
+    for (const auto& ax : axes) {
+        const int u1 = ax[0], u2 = ax[1];
+        const auto bsep = [u1,
+                           u2](const bounded::Point* const A[3], const bounded::Point* const B[3]) {
+            const auto o2 =
+                [u1,
+                 u2](const bounded::Point& u, const bounded::Point& v, const bounded::Point& w) {
+                    return (v[u1] - u[u1]) * (w[u2] - u[u2]) - (v[u2] - u[u2]) * (w[u1] - u[u1]);
+                };
+            for (int k = 0; k < 3; ++k) {
+                const auto& u = *A[k];
+                const auto& v = *A[(k + 1) % 3];
+                const auto& w = *A[(k + 2) % 3];
+                const auto fw = o2(u, v, w);
+                const auto f0 = o2(u, v, *B[0]);
+                const auto f1 = o2(u, v, *B[1]);
+                const auto f2 = o2(u, v, *B[2]);
+                const double a_lo = std::min(0.0, fw.lower());
+                const double a_hi = std::max(0.0, fw.upper());
+                const double b_lo = std::min({f0.lower(), f1.lower(), f2.lower()});
+                const double b_hi = std::max({f0.upper(), f1.upper(), f2.upper()});
+                if (b_lo > a_hi || b_hi < a_lo) return true;
+            }
+            return false;
+        };
+        if (bsep(sv_p, tv_p) || bsep(tv_p, sv_p)) return true;
+    }
+    return false;
+}
+
+/// Whether triangles s and t meet other than where they share corners (exactly, at x_at),
+/// filtered in doubles d_at (error at most err a coordinate), then in double-doubles (d1, d2, e2)
+/// or expansions (vp).
 template <typename XAt, typename DAt>
 bool cert_triangles_meet(
     const std::array<uint32_t, 3>& s,
@@ -1691,8 +1770,7 @@ bool cert_triangles_meet(
     const std::vector<CertDP>* d1_opt = nullptr,
     const std::vector<CertDP>* d2_opt = nullptr,
     const std::vector<double>* e2_opt = nullptr,
-    const std::vector<VolumePoint>* vp_opt = nullptr,
-    const bool allow_exact = true)
+    const std::vector<VolumePoint>* vp_opt = nullptr)
 {
     std::array<uint32_t, 3> shared_v = {{0, 0, 0}};
     size_t n_shared = 0;
@@ -1728,16 +1806,9 @@ bool cert_triangles_meet(
             bounded::Point e_ab, e_ac, e_ad;
             if (cert_exp_vec_norm(e_ab, *vp_opt, eb, ea) &&
                 cert_exp_vec_norm(e_ac, *vp_opt, vc, ea) &&
-                cert_exp_vec_norm(e_ad, *vp_opt, vd, ea)) {
-                if (bounded::det3(e_ab, e_ac, e_ad).sign() != 0) return false;
-                constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
-                for (const auto& ax : axes) {
-                    const int u1 = ax[0], u2 = ax[1];
-                    const int sc = (e_ab[u1] * e_ac[u2] - e_ab[u2] * e_ac[u1]).sign();
-                    if (sc != 0 && sc * (e_ab[u1] * e_ad[u2] - e_ab[u2] * e_ad[u1]).sign() < 0) {
-                        return false;
-                    }
-                }
+                cert_exp_vec_norm(e_ad, *vp_opt, vd, ea) &&
+                cert_bounded_edge_pair_sep(e_ab, e_ac, e_ad)) {
+                return false;
             }
             if (cert_exp_orient3_sign(*vp_opt, ea, eb, vc, vd) != 0) return false;
         } else if (d1_opt && d2_opt && e2_opt) {
@@ -1745,16 +1816,7 @@ bool cert_triangles_meet(
             const bounded::Point e_ab = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, eb) - bpa;
             const bounded::Point e_ac = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, vc) - bpa;
             const bounded::Point e_ad = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, vd) - bpa;
-            if (bounded::det3(e_ab, e_ac, e_ad).sign() != 0) return false;
-            constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
-            for (const auto& ax : axes) {
-                const int u1 = ax[0], u2 = ax[1];
-                const int sc = (e_ab[u1] * e_ac[u2] - e_ab[u2] * e_ac[u1]).sign();
-                if (sc != 0 && sc * (e_ab[u1] * e_ad[u2] - e_ab[u2] * e_ad[u1]).sign() < 0) {
-                    return false;
-                }
-            }
-            if (!allow_exact) return true;
+            if (cert_bounded_edge_pair_sep(e_ab, e_ac, e_ad)) return false;
         }
         const QPoint& xa = x_at(ea);
         const QPoint& xb = x_at(eb);
@@ -1820,12 +1882,6 @@ bool cert_triangles_meet(
             CertDP dp[4];
             double err_r = 0.0;
             if (cert_scale_exp_vecs(bp, dp, err_r, *vp_opt, va, ids, 4)) {
-                // Axis half-space separation at va
-                for (int d = 0; d < 3; ++d) {
-                    const int s0 = bp[0][d].sign(), s1 = bp[1][d].sign();
-                    const int t0 = bp[2][d].sign(), t1 = bp[3][d].sign();
-                    if (s0 != 0 && s0 == s1 && t0 == -s0 && t1 == -s0) return false;
-                }
                 const CertDP z0 = {{0.0, 0.0, 0.0}};
                 const int rstd = cert_orient3_d(z0, dp[0], dp[1], dp[2], err_r);
                 if (rstd != 0 && rstd == cert_orient3_d(z0, dp[0], dp[1], dp[3], err_r)) {
@@ -1835,35 +1891,9 @@ bool cert_triangles_meet(
                 if (rtsb != 0 && rtsb == cert_orient3_d(z0, dp[2], dp[3], dp[1], err_r)) {
                     return false;
                 }
-                const int bstd = bounded::orient(bzero, bp[0], bp[1], bp[2]).sign();
-                if (bstd != 0 && bstd == bounded::orient(bzero, bp[0], bp[1], bp[3]).sign()) {
-                    return false;
-                }
-                const int btsb = bounded::orient(bzero, bp[2], bp[3], bp[0]).sign();
-                if (btsb != 0 && btsb == bounded::orient(bzero, bp[2], bp[3], bp[1]).sign()) {
-                    return false;
-                }
-                // 2D ray separation at va in 106-bit bounded coordinates across all 3 projections
-                constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
-                for (const auto& ax : axes) {
-                    const int u1 = ax[0], u2 = ax[1];
-                    const auto c2 = [u1, u2](const bounded::Point& u, const bounded::Point& v) {
-                        return (u[u1] * v[u2] - u[u2] * v[u1]).sign();
-                    };
-                    const auto b_ray_sep = [&](const bounded::Point& r,
-                                               const bounded::Point& o,
-                                               const bounded::Point& p,
-                                               const bounded::Point& q) {
-                        const int so = c2(r, o);
-                        return so != 0 && c2(r, p) == -so && c2(r, q) == -so;
-                    };
-                    if (b_ray_sep(bp[0], bp[1], bp[2], bp[3]) ||
-                        b_ray_sep(bp[1], bp[0], bp[2], bp[3]) ||
-                        b_ray_sep(bp[2], bp[3], bp[0], bp[1]) ||
-                        b_ray_sep(bp[3], bp[2], bp[0], bp[1])) {
-                        return false;
-                    }
-                }
+                // Axis half-spaces, planes and lines through va, in 106-bit bounded
+                // coordinates
+                if (cert_bounded_cone_pair_sep(bp[0], bp[1], bp[2], bp[3])) return false;
             }
             // Per-vector normalized plane separation (immune to needle cancellation)
             const int nstd = cert_exp_orient3_sign(*vp_opt, va, sb, sc, td);
@@ -1964,49 +1994,7 @@ bool cert_triangles_meet(
                 }
                 if (sat_2d_d(z0, dp[0], dp[1], dp[2], dp[3], dp[4], err_r)) return false;
                 // Shifted 106-bit bounded plane + 2D SAT
-                const int bst = bounded::orient(bp[2], bp[3], bp[4], bzero).sign();
-                if (bst != 0 && bst == bounded::orient(bp[2], bp[3], bp[4], bp[0]).sign() &&
-                    bst == bounded::orient(bp[2], bp[3], bp[4], bp[1]).sign()) {
-                    return false;
-                }
-                const int bts = bounded::orient(bzero, bp[0], bp[1], bp[2]).sign();
-                if (bts != 0 && bts == bounded::orient(bzero, bp[0], bp[1], bp[3]).sign() &&
-                    bts == bounded::orient(bzero, bp[0], bp[1], bp[4]).sign()) {
-                    return false;
-                }
-                constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
-                const bounded::Point* sv_p[3] = {&bzero, &bp[0], &bp[1]};
-                const bounded::Point* tv_p[3] = {&bp[2], &bp[3], &bp[4]};
-                for (const auto& ax : axes) {
-                    const int u1 = ax[0], u2 = ax[1];
-                    const auto bsep = [u1, u2](
-                                          const bounded::Point* const A[3],
-                                          const bounded::Point* const B[3]) {
-                        const auto o2 = [u1, u2](
-                                            const bounded::Point& u,
-                                            const bounded::Point& v,
-                                            const bounded::Point& w) {
-                            return (v[u1] - u[u1]) * (w[u2] - u[u2]) -
-                                   (v[u2] - u[u2]) * (w[u1] - u[u1]);
-                        };
-                        for (int k = 0; k < 3; ++k) {
-                            const auto& u = *A[k];
-                            const auto& v = *A[(k + 1) % 3];
-                            const auto& w = *A[(k + 2) % 3];
-                            const auto fw = o2(u, v, w);
-                            const auto f0 = o2(u, v, *B[0]);
-                            const auto f1 = o2(u, v, *B[1]);
-                            const auto f2 = o2(u, v, *B[2]);
-                            const double a_lo = std::min(0.0, fw.lower());
-                            const double a_hi = std::max(0.0, fw.upper());
-                            const double b_lo = std::min({f0.lower(), f1.lower(), f2.lower()});
-                            const double b_hi = std::max({f0.upper(), f1.upper(), f2.upper()});
-                            if (b_lo > a_hi || b_hi < a_lo) return true;
-                        }
-                        return false;
-                    };
-                    if (bsep(sv_p, tv_p) || bsep(tv_p, sv_p)) return false;
-                }
+                if (cert_bounded_tris_disjoint(bp)) return false;
             }
         } else if (d1_opt && d2_opt && e2_opt) {
             const bounded::Point bps0 = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, s[0]);
@@ -2016,55 +2004,7 @@ bool cert_triangles_meet(
                 cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[0]) - bps0,
                 cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[1]) - bps0,
                 cert_dd_point(*d1_opt, *d2_opt, *e2_opt, t[2]) - bps0};
-            for (int d = 0; d < 3; ++d) {
-                const double slo = std::min({0.0, bp[0][d].lower(), bp[1][d].lower()});
-                const double shi = std::max({0.0, bp[0][d].upper(), bp[1][d].upper()});
-                const double tlo = std::min({bp[2][d].lower(), bp[3][d].lower(), bp[4][d].lower()});
-                const double thi = std::max({bp[2][d].upper(), bp[3][d].upper(), bp[4][d].upper()});
-                if (shi < tlo || thi < slo) return false;
-            }
-            const int bst = bounded::orient(bp[2], bp[3], bp[4], bzero).sign();
-            if (bst != 0 && bst == bounded::orient(bp[2], bp[3], bp[4], bp[0]).sign() &&
-                bst == bounded::orient(bp[2], bp[3], bp[4], bp[1]).sign()) {
-                return false;
-            }
-            const int bts = bounded::orient(bzero, bp[0], bp[1], bp[2]).sign();
-            if (bts != 0 && bts == bounded::orient(bzero, bp[0], bp[1], bp[3]).sign() &&
-                bts == bounded::orient(bzero, bp[0], bp[1], bp[4]).sign()) {
-                return false;
-            }
-            constexpr int axes[3][2] = {{0, 1}, {1, 2}, {2, 0}};
-            const bounded::Point* sv_p[3] = {&bzero, &bp[0], &bp[1]};
-            const bounded::Point* tv_p[3] = {&bp[2], &bp[3], &bp[4]};
-            for (const auto& ax : axes) {
-                const int u1 = ax[0], u2 = ax[1];
-                const auto bsep =
-                    [u1, u2](const bounded::Point* const A[3], const bounded::Point* const B[3]) {
-                        const auto o2 = [u1, u2](
-                                            const bounded::Point& u,
-                                            const bounded::Point& v,
-                                            const bounded::Point& w) {
-                            return (v[u1] - u[u1]) * (w[u2] - u[u2]) -
-                                   (v[u2] - u[u2]) * (w[u1] - u[u1]);
-                        };
-                        for (int k = 0; k < 3; ++k) {
-                            const auto& u = *A[k];
-                            const auto& v = *A[(k + 1) % 3];
-                            const auto& w = *A[(k + 2) % 3];
-                            const auto fw = o2(u, v, w);
-                            const auto f0 = o2(u, v, *B[0]);
-                            const auto f1 = o2(u, v, *B[1]);
-                            const auto f2 = o2(u, v, *B[2]);
-                            const double a_lo = std::min(0.0, fw.lower());
-                            const double a_hi = std::max(0.0, fw.upper());
-                            const double b_lo = std::min({f0.lower(), f1.lower(), f2.lower()});
-                            const double b_hi = std::max({f0.upper(), f1.upper(), f2.upper()});
-                            if (b_lo > a_hi || b_hi < a_lo) return true;
-                        }
-                        return false;
-                    };
-                if (bsep(sv_p, tv_p) || bsep(tv_p, sv_p)) return false;
-            }
+            if (cert_bounded_tris_disjoint(bp)) return false;
         }
     }
     const auto allowed = [&](const QPoint& x) {
@@ -2109,7 +2049,6 @@ bool cert_triangles_meet(
             const bounded::Point bpq = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, iq);
             if (cert_bounded_seg_disjoint(bpa, bpb, bpc, bpp, bpq)) return false;
         }
-        if (!allow_exact) return true;
         if (vp_opt) {
             const uint32_t tri_v[3] = {ia, ib, ic};
             const int sh = cert_tri_short_shift(*vp_opt, ia, ib, ic);
@@ -2282,7 +2221,6 @@ bool cert_triangles_meet(
                     const bounded::Point bpq = cert_dd_point(*d1_opt, *d2_opt, *e2_opt, other);
                     if (cert_bounded_wedge_reject(bpa, bpb, bpc, bpq)) continue;
                 }
-                if (!allow_exact) return true;
                 if (vp_opt) {
                     bounded::Point e1_n, e2_n, q_n;
                     if (cert_exp_vec_norm(e1_n, *vp_opt, vb, va) &&
@@ -5630,9 +5568,10 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
         // tet it is in, a zero kept zero, so it stays on the faces it is on); outside the moving
         // tets, each coordinate to kTerms doubles. Every >3-gon holding a candidate vertex is
         // triangulated first on the exact unrounded points (where every polygon is planar and
-        // convex), and each rounding is accepted only if it collides with no other vertex and
-        // keeps every incident triangle's normal oriented with its exact unrounded normal
-        // (escalating precision or keeping exact coordinates on ultra-thin slivers).
+        // convex), and each rounding is accepted only if it collides with no other vertex, keeps
+        // every incident triangle's normal oriented with its exact unrounded normal, and leaves
+        // every incident triangle off every triangle near it (but where they share corners);
+        // else the next precision is tried, and failing all, the exact coordinates are kept.
         {
             constexpr size_t kLimbs = 20;
             const auto limbs = [](const ExactPoint& x) {
@@ -5808,9 +5747,8 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     for (const uint32_t pid : around) {
                         if (polys[pid].alive) reg_tri(polys[pid].v, pid);
                     }
-                    // Compact O(log N) AABB BVH built once per op over op_large_polys,
-                    // op_outside_polys, and made_large (and lazily over op_grid_buckets when an
-                    // incident triangle spans >512 grid cells), avoiding O(|cand_round| * N) scans.
+                    // A box tree over polygons (alive ones by id, this operation's new ones by
+                    // index into made), for the candidates' searches for triangles near theirs.
                     struct CandBoxBvh
                     {
                         struct Item
@@ -5902,9 +5840,11 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             }
                         }
                     };
-                    // Unified O(log K) AABB BVH built ONCE per op over ALL alive polygons (from
-                    // grid, large_polys, outside_polys) and made polygons intersecting [all_qlo,
-                    // all_qhi], eliminating repeated per-vertex linear scans of dense grid buckets.
+                    // Built once per operation, over the alive polygons (from the grid,
+                    // large_polys and outside_polys) and this operation's new polygons whose
+                    // boxes meet [all_qlo, all_qhi], the padded box of every incident triangle
+                    // and every 4-term rounding. A search reaching outside it, or with a larger
+                    // pad, scans instead; polygons moved since (op_dirty_*) are checked apart.
                     CandBoxBvh op_cand_bvh;
                     std::vector<uint32_t> op_dirty_polys;
                     std::vector<uint32_t> op_dirty_made;
@@ -6005,18 +5945,13 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                     };
                     std::vector<uint32_t> near_pids;
                     std::vector<NearTri> near_tris;
-                    std::unordered_map<uint32_t, bounded::Point> bp_cache;
-                    const auto get_bp = [&](const uint32_t v) -> const bounded::Point& {
-                        const auto [it, fresh] = bp_cache.emplace(v, bounded::Point{});
-                        if (fresh) it->second = bounded::of(pos[v]);
-                        return it->second;
-                    };
                     std::vector<uint32_t> loc_vid(6);
-                    std::vector<CertDP> loc_d1(6), loc_d2(6);
-                    std::vector<double> loc_e2(6);
+                    std::vector<CertDP> rel_d1(6), rel_d2(6);
+                    std::vector<double> rel_e2(6);
                     double max_round_shift = 0.0;
 
                     DrExact dr_exact;
+                    st.capping_candidates += cand_round.size();
                     for (const uint32_t id : cand_round) {
                         const size_t cur_limbs = limbs(pos[id]);
                         bool near_ready = false;
@@ -6134,10 +6069,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                 }
                             }
                             if (!ok) continue;
-                            // Exact local non-intersection guard: ensure moving pos[id] -> y
-                            // introduces no new intersection between any incident triangle of id
-                            // and any other alive triangle (incident or nearby non-incident), and
-                            // does not jump pos[id] across a nearby non-incident triangle's plane.
+                            // No new intersection: with id at y, no incident triangle of id may
+                            // meet another triangle (incident or not) near it, but where they
+                            // share corners.
                             if (inc_it != inc_of.end() && !inc_it->second.empty()) {
                                 const double rem_safe = std::isfinite(rem_d) ? rem_d : 0.0;
                                 Eigen::Vector3d ilo = pos_d[id].cwiseMin(dy);
@@ -6322,55 +6256,103 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                         push_poly_tris(polys[pid].v, true);
                                     }
                                 }
-                                bool bp_y_ready = false;
-                                bounded::Point bp_y;
-                                const auto run_cert_pair = [&](const std::array<uint32_t, 3>& s_tri,
-                                                               const std::array<uint32_t, 3>& t_tri,
-                                                               const bool use_cand,
-                                                               const double err_tu) -> bool {
+                                // Coordinates relative to y, exact differences rounded to 106
+                                // bits: where a candidate's neighbours agree with it in 106
+                                // bits, its tiny triangles still keep their shape there.
+                                struct Rel
+                                {
+                                    QPoint x;
+                                    bounded::Point b;
+                                };
+                                std::unordered_map<uint32_t, Rel> rel_cache;
+                                const auto get_rel = [&](const uint32_t v) -> const Rel& {
+                                    const auto [it, fresh] = rel_cache.emplace(v, Rel{});
+                                    if (fresh) {
+                                        for (int d = 0; d < 3; ++d) {
+                                            it->second.x[d] =
+                                                (v == id) ? wmtk::Rational(0.0) : pos[v][d] - y[d];
+                                        }
+                                        it->second.b = bounded::of(it->second.x);
+                                    }
+                                    return it->second;
+                                };
+                                // Whether, with id at y, triangles s_tri and t_tri may meet
+                                // other than where they share corners: filtered in doubles and
+                                // double-doubles relative to y (scaled to unit size), then
+                                // decided exactly.
+                                const auto run_cert_pair =
+                                    [&](const std::array<uint32_t, 3>& s_tri,
+                                        const std::array<uint32_t, 3>& t_tri) -> bool {
                                     uint32_t n_loc = 0;
-                                    auto map_v = [&](const uint32_t v) -> uint32_t {
+                                    const auto map_v = [&](const uint32_t v) -> uint32_t {
                                         for (uint32_t j = 0; j < n_loc; ++j) {
                                             if (loc_vid[j] == v) return j;
                                         }
-                                        const uint32_t idx = n_loc++;
-                                        loc_vid[idx] = v;
-                                        const bounded::Point& bp =
-                                            (use_cand && v == id)
-                                                ? (bp_y_ready
-                                                       ? bp_y
-                                                       : (bp_y_ready = true, bp_y = bounded::of(y)))
-                                                : get_bp(v);
-                                        loc_d1[idx] = {{bp[0].v.hi, bp[1].v.hi, bp[2].v.hi}};
-                                        loc_d2[idx] = {{bp[0].v.lo, bp[1].v.lo, bp[2].v.lo}};
-                                        loc_e2[idx] = std::max({bp[0].e, bp[1].e, bp[2].e});
-                                        return idx;
+                                        loc_vid[n_loc] = v;
+                                        return n_loc++;
                                     };
                                     const std::array<uint32_t, 3> ls = {
                                         {map_v(s_tri[0]), map_v(s_tri[1]), map_v(s_tri[2])}};
                                     const std::array<uint32_t, 3> lt = {
                                         {map_v(t_tri[0]), map_v(t_tri[1]), map_v(t_tri[2])}};
-                                    const auto x_loc = [&](const uint32_t li) -> const QPoint& {
-                                        const uint32_t v = loc_vid[li];
-                                        return (use_cand && v == id) ? y : pos[v];
+                                    // Relative to y (the predicates are translation and scale
+                                    // invariant), scaled by a power of two to unit size.
+                                    double m = 0.0;
+                                    for (uint32_t j = 0; j < n_loc; ++j) {
+                                        const bounded::Point& r = get_rel(loc_vid[j]).b;
+                                        for (int d = 0; d < 3; ++d) {
+                                            m = std::max(m, std::abs(r[d].v.hi));
+                                        }
+                                    }
+                                    const int sc = (m > 0.0) ? -std::ilogb(m) : 0;
+                                    constexpr double kSub =
+                                        4.0 * std::numeric_limits<double>::denorm_min();
+                                    double err_rel = 0.0;
+                                    for (uint32_t j = 0; j < n_loc; ++j) {
+                                        const bounded::Point& r = get_rel(loc_vid[j]).b;
+                                        double ev = 0.0;
+                                        for (int d = 0; d < 3; ++d) {
+                                            rel_d1[j][d] = std::ldexp(r[d].v.hi, sc);
+                                            rel_d2[j][d] = std::ldexp(r[d].v.lo, sc);
+                                            ev = std::max(ev, std::ldexp(r[d].e, sc) + kSub);
+                                            err_rel = std::max(
+                                                err_rel,
+                                                1.02 * (std::abs(rel_d2[j][d]) + ev) + 4e-308);
+                                        }
+                                        rel_e2[j] = ev;
+                                    }
+                                    const auto d_rel = [&](const uint32_t li) -> const CertDP& {
+                                        return rel_d1[li];
                                     };
-                                    const auto d_loc = [&](const uint32_t li) -> const CertDP& {
-                                        return loc_d1[li];
+                                    // Exactly, relative to y too: the exact predicates' own
+                                    // filters then work at this scale.
+                                    const auto x_rel = [&](const uint32_t li) -> const QPoint& {
+                                        return get_rel(loc_vid[li]).x;
                                     };
                                     return cert_triangles_meet(
                                         ls,
                                         lt,
-                                        x_loc,
-                                        d_loc,
-                                        err_tu,
-                                        &loc_d1,
-                                        &loc_d2,
-                                        &loc_e2,
-                                        nullptr,
-                                        false);
+                                        x_rel,
+                                        d_rel,
+                                        err_rel,
+                                        &rel_d1,
+                                        &rel_d2,
+                                        &rel_e2);
                                 };
-                                bool guard_dd_reject = false;
+                                // Pairs of triangles both at id are met twice, (T, U) and
+                                // (U, T): those found apart, by sorted corners.
+                                std::vector<std::array<uint32_t, 6>> fan_apart;
+                                const auto fan_key = [](std::array<uint32_t, 3> a,
+                                                        std::array<uint32_t, 3> b) {
+                                    std::sort(a.begin(), a.end());
+                                    std::sort(b.begin(), b.end());
+                                    if (b < a) std::swap(a, b);
+                                    return std::array<uint32_t, 6>{
+                                        {a[0], a[1], a[2], b[0], b[1], b[2]}};
+                                };
                                 for (const NearTri& U : near_tris) {
+                                    const bool u_at_id =
+                                        U.v[0] == id || U.v[1] == id || U.v[2] == id;
                                     Eigen::Vector3d ulo = (U.v[0] == id) ? dy : pos_d[U.v[0]];
                                     Eigen::Vector3d uhi = ulo;
                                     for (int ki = 1; ki < 3; ++ki) {
@@ -6412,27 +6394,35 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                         if (!boxes_meet({tlo - pv_tu, thi + pv_tu}, {ulo, uhi})) {
                                             continue;
                                         }
-                                        const double err_tu = 4.0 * kCertU * M_tu + 1e-300;
-                                        // Sound zero-GMP 106-bit DD non-intersection certificate:
-                                        // accept rounding y only when 53-bit / 106-bit interval
-                                        // predicates prove every incident triangle T(y) has zero
-                                        // improper intersection with every nearby triangle U;
-                                        // otherwise conservatively retain exact pos[id].
-                                        if (run_cert_pair(T.v, U.v, true, err_tu)) {
+                                        // The rounding y is accepted only if no incident
+                                        // triangle T(y) meets a nearby triangle U other than
+                                        // where they share corners.
+                                        std::array<uint32_t, 6> fan_pair{};
+                                        if (u_at_id) {
+                                            fan_pair = fan_key(T.v, U.v);
+                                            if (std::find(
+                                                    fan_apart.begin(),
+                                                    fan_apart.end(),
+                                                    fan_pair) != fan_apart.end()) {
+                                                continue;
+                                            }
+                                        }
+                                        if (run_cert_pair(T.v, U.v)) {
                                             ok = false;
-                                            guard_dd_reject = true;
                                             break;
                                         }
+                                        if (u_at_id) fan_apart.push_back(fan_pair);
                                     }
                                     if (!ok) break;
                                 }
-                                if (guard_dd_reject) break;
+                                // A finer rounding (more terms) may keep apart what this one
+                                // brought together: try it.
+                                if (!ok) ++st.capping_refused_meeting;
                             }
                             if (!ok) continue;
                             const bool pos_d_changed = (dy != pos_d[id]);
                             occupied.erase(pos[id]);
                             set_pos(id, y, dy);
-                            bp_cache.erase(id);
                             occupied.emplace(pos[id], id);
                             if (std::isfinite(rem_d)) {
                                 max_round_shift = std::max(max_round_shift, rem_d);
@@ -6460,6 +6450,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             }
                             rounded.insert(id);
                             changed.emplace_back(id, dy);
+                            ++st.capping_rounded;
                             break;
                         }
                     }

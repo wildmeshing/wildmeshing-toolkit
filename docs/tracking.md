@@ -1018,7 +1018,11 @@ the one it ends at.
     kept zero, so it stays on the faces it is on), never an untouched one. Polygons holding such
     a vertex are first triangulated on the exact points, and a rounding is accepted only into a
     point no other vertex holds, keeping every triangle around it turned as before and moving
-    it well below each one's height; otherwise the vertex stays exact. Exact predicates and
+    it well below each one's height, and leaving every triangle around it off every triangle
+    near it but where they share corners (in doubles and double-doubles relative to the rounded
+    point, exactly where those cannot tell); otherwise it is rounded to 8, then 12 doubles
+    instead of 4, and failing those the vertex stays exact (`capping_candidates`,
+    `capping_rounded`, `capping_refused_meeting`; not warnings). Exact predicates and
     clipping (`volume_clip.inl`, `volume_surfaces.inl`) use a three-tier double / 106-bit
     bounded double-double / GCD-free `mpz` cascade (with direct dyadic bit-alignment on
     double-expansion coordinates and precomputed integer tet/cone planes and affine cone maps
@@ -1081,7 +1085,9 @@ the one it ends at.
     operations whose map has no polygon map (`ops_failed`), operations skipped as flat at an
     older history's positions (`skipped_flat_ops`), vertices two pieces placed apart
     (`inconsistent_vertices`), vertices put into edges and the grid cells searched for them
-    (`edge_cells`, a cost), vertices written with further terms, stage 0's vertices checked,
+    (`edge_cells`, a cost), vertices written with further terms, vertices due to be rounded,
+    rounded, and roundings refused as they would meet a nearby triangle (`capping_candidates`,
+    `capping_rounded`, `capping_refused_meeting`), stage 0's vertices checked,
     checked exactly and checked again (`stage0_checked`, `stage0_exact`, `stage0_rechecked`),
     `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, the vertices written exactly
     (`exact_vertices`, not a warning), and give-up/fallback counters

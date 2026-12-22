@@ -92,6 +92,11 @@ struct VolumeSurfaceStats
     size_t inserted_on_edges = 0, edge_cells = 0;
     /// Output vertices stored with further terms.
     size_t tailed = 0;
+    /// Vertices an operation placed with more than kLimbs limbs, to be rounded to 4, 8 or 12
+    /// doubles; those rounded; and roundings refused because a triangle at the rounded point
+    /// would meet a triangle near it (a finer rounding is then tried).
+    /// Candidates not rounded keep their exact coordinates. Not warnings.
+    size_t capping_candidates = 0, capping_rounded = 0, capping_refused_meeting = 0;
     /// Output vertices checked to map back to where their exact points map, to the map's
     /// source_accuracy (VolumeMapOptions::certify; stage 0): every vertex its terms do not hold
     /// exactly; those of them the double-double bounds could not decide, checked exactly; and
