@@ -1019,11 +1019,12 @@ the one it ends at.
     a vertex are first triangulated on the exact points, and a rounding is accepted only into a
     point no other vertex holds, keeping every triangle around it turned as before and moving
     it well below each one's height, and leaving every triangle around it off every triangle
-    near it but where they share corners (in doubles and double-doubles relative to the rounded
-    point, exactly where those cannot tell); otherwise it is rounded to 8, then 12 doubles
-    instead of 4, and failing those the vertex stays exact (`capping_candidates`,
-    `capping_rounded`, `capping_refused_meeting`; not warnings). Exact predicates and
-    clipping (`volume_clip.inl`, `volume_surfaces.inl`) use a three-tier double / 106-bit
+    near it but where they share corners (in doubles relative to the rounded point, then in
+    integers on a grid 384 bits finer than the coordinates, `volume_fixed.hpp`, as the corners
+    can be 1e-60 of a triangle apart; exactly where those cannot tell); otherwise it is rounded
+    to 8, then 12 doubles instead of 4, and failing those the vertex stays exact
+    (`capping_candidates`, `capping_rounded`, `capping_refused_meeting`; not warnings). Exact
+    predicates and clipping (`volume_clip.inl`, `volume_surfaces.inl`) use a three-tier double / 106-bit
     bounded double-double / GCD-free `mpz` cascade (with direct dyadic bit-alignment on
     double-expansion coordinates and precomputed integer tet/cone planes and affine cone maps
     `QAffineTet`). Regions: a surface vertex
@@ -1519,6 +1520,6 @@ iteration counts, and other load moves them too. Compare instruction counts.
 | simwild recording | `components/simwild/.../simwild.cpp`, `EmbedSurface.cpp`, `read_image_msh.cpp`, `SimWildMesh.cpp` |
 | triwild recording | `components/triwild/.../triwild.cpp` |
 | volume history, recorder, shared binary encoding | `src/wmtk/history/VolumeHistory.{hpp,cpp}`, `BinaryIO.hpp`; TetMesh's `start_volume_history` and captures in `TetMesh.cpp` |
-| volume map, its patches, double-double tier, exact atlas, surface tracking, VolumeTracking | `components/tracking/.../VolumeMap.{hpp,cpp}`, `volume_complex.{hpp,cpp}`, `volume_geometry.{hpp,cpp}`, `volume_dd.hpp`, `volume_atlas.{hpp,cpp}`, `volume_clip.inl`, `volume_surfaces.inl`, `volume_io.{hpp,cpp}`, `tracking.hpp`; the app's `volume_app.cpp` |
+| volume map, its patches, double-double tier, exact atlas, surface tracking, VolumeTracking | `components/tracking/.../VolumeMap.{hpp,cpp}`, `volume_complex.{hpp,cpp}`, `volume_geometry.{hpp,cpp}`, `volume_dd.hpp`, `volume_fixed.hpp`, `volume_atlas.{hpp,cpp}`, `volume_clip.inl`, `volume_surfaces.inl`, `volume_io.{hpp,cpp}`, `tracking.hpp`; the app's `volume_app.cpp` |
 | Python classes | `python/src/tracking_bindings.cpp`; tests in `tests/python/test_tracking.py` |
 | tests | `tests/test_history.cpp`; `test_surface_map.cpp`, `test_surface_curves.cpp`, `test_curve_map.cpp`, `test_tracking.cpp`, `test_volume_map.cpp`, `test_volume_ops.cpp`, `test_volume_atlas.cpp`, `test_volume_surfaces.cpp`; `test_remeshing_history.cpp`; `test_tetwild_history.cpp`, `test_tetwild_tracking.cpp`; `test_simwild_history.cpp`, `test_simwild_tracking.cpp`; `test_triwild_tracking.cpp`; curves on a TetMesh: `tests/test_tracked_curves.cpp`, tetwild's `test_feature_tags.cpp` |

@@ -14,6 +14,7 @@ set(SRC_FILES
 	CurveMap.hpp
 	CurveMap.cpp
 	volume_dd.hpp
+	volume_fixed.hpp
 	VolumeMap.hpp
 	VolumeMap.cpp
 	volume_clip.inl
