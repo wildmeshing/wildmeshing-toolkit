@@ -2,6 +2,7 @@
 
 #include "volume_atlas.hpp"
 #include "volume_complex.hpp"
+#include "volume_fixed.hpp"
 #include "volume_geometry.hpp"
 
 #include <wmtk/history/Replay.hpp>
