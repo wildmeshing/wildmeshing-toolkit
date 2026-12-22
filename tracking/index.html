@@ -4924,11 +4924,12 @@ the one it ends at.</p>
     a vertex are first triangulated on the exact points, and a rounding is accepted only into a
     point no other vertex holds, keeping every triangle around it turned as before and moving
     it well below each one's height, and leaving every triangle around it off every triangle
-    near it but where they share corners (in doubles and double-doubles relative to the rounded
-    point, exactly where those cannot tell); otherwise it is rounded to 8, then 12 doubles
-    instead of 4, and failing those the vertex stays exact (<code>capping_candidates</code>,
-    <code>capping_rounded</code>, <code>capping_refused_meeting</code>; not warnings). Exact predicates and
-    clipping (<code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>) use a three-tier double / 106-bit
+    near it but where they share corners (in doubles relative to the rounded point, then in
+    integers on a grid 384 bits finer than the coordinates, <code>volume_fixed.hpp</code>, as the corners
+    can be 1e-60 of a triangle apart; exactly where those cannot tell); otherwise it is rounded
+    to 8, then 12 doubles instead of 4, and failing those the vertex stays exact
+    (<code>capping_candidates</code>, <code>capping_rounded</code>, <code>capping_refused_meeting</code>; not warnings). Exact
+    predicates and clipping (<code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>) use a three-tier double / 106-bit
     bounded double-double / GCD-free <code>mpz</code> cascade (with direct dyadic bit-alignment on
     double-expansion coordinates and precomputed integer tet/cone planes and affine cone maps
     <code>QAffineTet</code>). Regions: a surface vertex
@@ -5543,7 +5544,7 @@ iteration counts, and other load moves them too. Compare instruction counts.</p>
 </tr>
 <tr>
 <td>volume map, its patches, double-double tier, exact atlas, surface tracking, VolumeTracking</td>
-<td><code>components/tracking/.../VolumeMap.{hpp,cpp}</code>, <code>volume_complex.{hpp,cpp}</code>, <code>volume_geometry.{hpp,cpp}</code>, <code>volume_dd.hpp</code>, <code>volume_atlas.{hpp,cpp}</code>, <code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>, <code>volume_io.{hpp,cpp}</code>, <code>tracking.hpp</code>; the app's <code>volume_app.cpp</code></td>
+<td><code>components/tracking/.../VolumeMap.{hpp,cpp}</code>, <code>volume_complex.{hpp,cpp}</code>, <code>volume_geometry.{hpp,cpp}</code>, <code>volume_dd.hpp</code>, <code>volume_fixed.hpp</code>, <code>volume_atlas.{hpp,cpp}</code>, <code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>, <code>volume_io.{hpp,cpp}</code>, <code>tracking.hpp</code>; the app's <code>volume_app.cpp</code></td>
 </tr>
 <tr>
 <td>Python classes</td>
