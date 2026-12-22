@@ -97,6 +97,8 @@ struct VolumeSurfaceStats
     /// would meet a triangle near it (a finer rounding is then tried).
     /// Candidates not rounded keep their exact coordinates. Not warnings.
     size_t capping_candidates = 0, capping_rounded = 0, capping_refused_meeting = 0;
+    /// Pairs of triangles, near each other, checked for that (a cost).
+    size_t capping_pairs = 0;
     /// Output vertices checked to map back to where their exact points map, to the map's
     /// source_accuracy (VolumeMapOptions::certify; stage 0): every vertex its terms do not hold
     /// exactly; those of them the double-double bounds could not decide, checked exactly; and

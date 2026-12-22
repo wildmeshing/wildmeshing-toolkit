@@ -1088,7 +1088,8 @@ the one it ends at.
     (`inconsistent_vertices`), vertices put into edges and the grid cells searched for them
     (`edge_cells`, a cost), vertices written with further terms, vertices due to be rounded,
     rounded, and roundings refused as they would meet a nearby triangle (`capping_candidates`,
-    `capping_rounded`, `capping_refused_meeting`), stage 0's vertices checked,
+    `capping_rounded`, `capping_refused_meeting`), the pairs of triangles checked for that
+    (`capping_pairs`, a cost), stage 0's vertices checked,
     checked exactly and checked again (`stage0_checked`, `stage0_exact`, `stage0_rechecked`),
     `degenerate_in_doubles`, `duplicate_vertices_in_doubles`, the vertices written exactly
     (`exact_vertices`, not a warning), and give-up/fallback counters

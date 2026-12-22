@@ -5870,9 +5870,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             all_ilo = all_ilo.cwiseMin(dy4);
                             all_ihi = all_ihi.cwiseMax(dy4);
                         }
-                        const double all_M = std::max(
-                            {1.0, all_ilo.cwiseAbs().maxCoeff(), all_ihi.cwiseAbs().maxCoeff()});
-                        op_prefilter_pad = 1e-6 * all_M + 1e-6;
+                        op_prefilter_pad =
+                            2e-6 *
+                            std::max(all_ilo.cwiseAbs().maxCoeff(), all_ihi.cwiseAbs().maxCoeff());
                         const Eigen::Vector3d all_pad =
                             grid_pad(all_ilo).cwiseMax(grid_pad(all_ihi)) +
                             Eigen::Vector3d::Constant(op_prefilter_pad);
@@ -6114,13 +6114,15 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                     ihi = ihi.cwiseMax(thi);
                                     inc_boxes.emplace_back(tlo, thi);
                                 }
-                                const double M_inc = std::max(
-                                    {1.0, ilo.cwiseAbs().maxCoeff(), ihi.cwiseAbs().maxCoeff()});
+                                // Relative to the coordinates, as grid_pad is: an absolute pad
+                                // would make every triangle of a tiny model near every other.
+                                const double M_inc =
+                                    std::max(ilo.cwiseAbs().maxCoeff(), ihi.cwiseAbs().maxCoeff());
                                 const double need_pad =
-                                    rem_safe + max_round_shift + 16.0 * kCertU * M_inc + 1e-12;
+                                    rem_safe + max_round_shift + 16.0 * kCertU * M_inc;
                                 if (!near_ready || need_pad > near_pad_built) {
                                     near_ready = true;
-                                    near_pad_built = std::max(need_pad, 1e-12);
+                                    near_pad_built = need_pad;
                                     const Eigen::Vector3d ip =
                                         grid_pad(ilo).cwiseMax(grid_pad(ihi)) +
                                         Eigen::Vector3d::Constant(near_pad_built);
@@ -6338,18 +6340,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                                 loc_d[j][d] = std::ldexp(loc_d[j][d], sc);
                                             }
                                         }
-                                        // Scaled, every |coordinate| < 2: off by 2^-51 at most, a
-                                        // unit of the grid, what underflows in fixed::difference
-                                        // (2^-1074 before scaling), and what underflows here.
-                                        err_rel = 1.02 * (0x1p-51 +
-                                                          std::ldexp(
-                                                              1.0,
-                                                              int(std::clamp(
-                                                                  long(sc) - grid_k,
-                                                                  -2000L,
-                                                                  2000L))) +
-                                                          std::ldexp(1.0, sc - 1074)) +
-                                                  4e-308;
+                                        err_rel = fixed::scaled_difference_error(sc, grid_k);
                                     } else {
                                         for (uint32_t j = 0; j < n_loc; ++j) {
                                             loc_d[j] = {{0.0, 0.0, 0.0}};
@@ -6396,9 +6387,8 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                         uhi = uhi.cwiseMax(pu);
                                     }
                                     const double u_max = std::max(
-                                        {1.0,
-                                         ulo.cwiseAbs().maxCoeff(),
-                                         uhi.cwiseAbs().maxCoeff()});
+                                        ulo.cwiseAbs().maxCoeff(),
+                                        uhi.cwiseAbs().maxCoeff());
                                     for (const size_t ti : inc_it->second) {
                                         const IncTri& T = inc_tris[ti];
                                         if ((T.v[0] == U.v[0] || T.v[0] == U.v[1] ||
@@ -6441,6 +6431,7 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                                 continue;
                                             }
                                         }
+                                        ++st.capping_pairs;
                                         if (run_cert_pair(T.v, U.v)) {
                                             ok = false;
                                             break;

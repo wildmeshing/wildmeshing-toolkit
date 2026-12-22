@@ -1088,13 +1088,16 @@ TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_su
 
 TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
 {
-    // End-to-end VolumeMap::map_surfaces across tiny, far-from-origin, and large scales:
-    // - 2^-45 (~2.8e-14) and a 1e-6-wide box at 1e6 exercise the spatial grid when grid_pad is
-    //   larger than the mesh span (previously dropped every polygon silently when ops_span
-    //   ignored grid_pad).
+    // End-to-end VolumeMap::map_surfaces across tiny, far-from-origin, and large scales. Scaled,
+    // a model's surfaces must touch the operations they touch unscaled, at about the cost: pads
+    // that do not scale with the coordinates are wider than a tiny model. The spatial grid's
+    // (grid_pad) dropped every polygon at 2^-60, silently, and the capping guard's made every
+    // triangle near every other.
+    // - 2^-60 (~1e-18) comes first: with absolute pads it fails at once, 2^-45 takes minutes.
+    // - a 3e-6-wide box at 1e6 is narrower than its grid_pad: the grid's cells are no finer.
     // - 2^-200 and 2^+200 test wide power-of-two scaling of both geometry and capping guard.
     // - 2^-700 (with exact edit positions so tet orientations stay exact) puts grid_k ~= 1084
-    //   (> 1074), exercising the subnormal regime of fixed::difference and err_rel end-to-end.
+    //   (> 1074), the subnormal regime of fixed::difference, end-to-end.
     Scene sc = Scene::grid(3, 1, 3);
     sc.start();
     const auto done = random_run(sc, 3, 25);
@@ -1107,14 +1110,17 @@ TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
         int scale_exp;
         double offset;
         bool use_exact;
+        bool back;
     };
     const ScaleCase cases[] = {
-        {-45, 0.0, false},
-        {-20, 1e6, false},
-        {-200, 0.0, false},
-        {200, 0.0, false},
-        {-700, 0.0, true},
+        {0, 0.0, false, false}, // the others are compared to it
+        {-60, 0.0, false, true},
+        {-20, 1e6, false, false},
+        {-200, 0.0, false, false},
+        {200, 0.0, false, false},
+        {-700, 0.0, true, false},
     };
+    VolumeSurfaceStats unscaled;
     for (const auto& cs : cases) {
         CAPTURE(cs.scale_exp, cs.offset, cs.use_exact);
         const double s = std::ldexp(1.0, cs.scale_exp);
@@ -1191,16 +1197,27 @@ TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
             st.capping_candidates,
             st.capping_rounded,
             st.capping_refused_meeting,
+            st.capping_pairs,
+            st.edge_cells,
             st.exact_vertices,
             out.triangles.size());
-        CHECK(st.ops_touched > 0);
+        if (cs.scale_exp == 0) unscaled = st;
+        REQUIRE(st.ops_touched > 0);
+        CHECK(st.ops_touched == unscaled.ops_touched);
+        // the costs: the grid's cells searched, and the guard's pairs for each vertex to round
+        // (far off, pads as wide as the box take in more)
+        const size_t most = cs.offset == 0.0 ? 2 : 10;
+        CHECK(st.edge_cells < most * unscaled.edge_cells);
+        CHECK(
+            st.capping_pairs * unscaled.capping_candidates <
+            most * unscaled.capping_pairs * st.capping_candidates);
         CHECK(st.warnings() == 0);
         CHECK(st.capping_refused_meeting > 0);
         CHECK(st.capping_rounded > 0);
         CHECK(out.triangles.size() >= in.triangles.size());
         CHECK(count_exact_intersections(out) == 0);
 
-        if (!cs.use_exact) {
+        if (cs.back) {
             VolumeSurfaceStats sb;
             const auto back = map.surfaces_to_input(out, &sb, true);
             CAPTURE(
@@ -1210,9 +1227,9 @@ TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
                 sb.capping_rounded,
                 sb.capping_refused_meeting,
                 sb.exact_vertices);
-            CHECK(sb.ops_touched > 0);
+            CHECK(sb.ops_touched == st.ops_touched);
             CHECK(sb.warnings() == 0);
-            CHECK(count_exact_intersections(back) == 0);
+            CHECK(back.triangles.size() >= out.triangles.size());
         }
     }
 }

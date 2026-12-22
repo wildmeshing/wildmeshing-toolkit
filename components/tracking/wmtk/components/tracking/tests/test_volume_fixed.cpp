@@ -148,10 +148,7 @@ TEST_CASE("fixed-differences", "[fixed]")
         REQUIRE(std::isfinite(m));
         REQUIRE(m > 0.0);
         const int sc = -std::ilogb(m);
-        const double err_rel =
-            1.02 * (0x1p-51 + std::ldexp(1.0, int(std::clamp(long(sc) - k, -2000L, 2000L))) +
-                    std::ldexp(1.0, sc - 1074)) +
-            4e-308;
+        const double err_rel = fixed::scaled_difference_error(sc, k);
         const Rat scale_sc(std::ldexp(1.0, sc / 2));
         const Rat scale_rem(std::ldexp(1.0, sc - sc / 2));
         const Rat scale = scale_sc * scale_rem;

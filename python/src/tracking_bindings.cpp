@@ -883,6 +883,7 @@ py::tuple volume_surfaces(
             {"capping_candidates", st.capping_candidates},
             {"capping_rounded", st.capping_rounded},
             {"capping_refused_meeting", st.capping_refused_meeting},
+            {"capping_pairs", st.capping_pairs},
             {"stage0_checked", st.stage0_checked},
             {"stage0_exact", st.stage0_exact},
             {"stage0_rechecked", st.stage0_rechecked},

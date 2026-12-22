@@ -275,4 +275,15 @@ inline std::array<double, 3> difference(const Point& a, const Point& b, const lo
     return r;
 }
 
+/// How far a coordinate of difference(a, b, k), times 2^s in doubles, may be from the exact one
+/// times 2^s, where all of them are below 2 then: by 2^-51 (relative), a unit of the grid, what
+/// underflowed in difference (2^-1074 before the scaling), and what underflows in the scaling.
+inline double scaled_difference_error(const int s, const long k)
+{
+    const auto pow2 = [](const long e) {
+        return std::ldexp(1.0, int(std::clamp(e, -2000L, 2000L)));
+    };
+    return 1.02 * (0x1p-51 + pow2(long(s) - k) + pow2(long(s) - 1074L)) + 4e-308;
+}
+
 } // namespace wmtk::components::tracking::fixed
