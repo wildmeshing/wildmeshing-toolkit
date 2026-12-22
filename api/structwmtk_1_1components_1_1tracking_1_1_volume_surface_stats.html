@@ -135,6 +135,14 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>edge_cells</b> = 0<
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>tailed</b> = 0</td></tr>
 <tr class="memdesc:addeb6fb9b509457ec86ed8cf6718c611"><td class="mdescLeft">&#160;</td><td class="mdescRight">Output vertices stored with further terms. <br /></td></tr>
 <tr class="separator:addeb6fb9b509457ec86ed8cf6718c611"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aec00cf6b0f3cb4be109f3f1703313636" id="r_aec00cf6b0f3cb4be109f3f1703313636"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#aec00cf6b0f3cb4be109f3f1703313636">capping_candidates</a> = 0</td></tr>
+<tr class="separator:aec00cf6b0f3cb4be109f3f1703313636"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abc019de63ab25cda38ac8b89ec7dc3fc" id="r_abc019de63ab25cda38ac8b89ec7dc3fc"><td class="memItemLeft" align="right" valign="top"><a id="abc019de63ab25cda38ac8b89ec7dc3fc" name="abc019de63ab25cda38ac8b89ec7dc3fc"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>capping_rounded</b> = 0</td></tr>
+<tr class="separator:abc019de63ab25cda38ac8b89ec7dc3fc"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a13e42dc30131650ed1d680ffc5225a3f" id="r_a13e42dc30131650ed1d680ffc5225a3f"><td class="memItemLeft" align="right" valign="top"><a id="a13e42dc30131650ed1d680ffc5225a3f" name="a13e42dc30131650ed1d680ffc5225a3f"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>capping_refused_meeting</b> = 0</td></tr>
+<tr class="separator:a13e42dc30131650ed1d680ffc5225a3f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9c9d805996bd511f8061b54f86ba6b22" id="r_a9c9d805996bd511f8061b54f86ba6b22"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_volume_surface_stats.html#a9c9d805996bd511f8061b54f86ba6b22">stage0_checked</a> = 0</td></tr>
 <tr class="separator:a9c9d805996bd511f8061b54f86ba6b22"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a136aa2dfc2948dd421067c5f9230a90a" id="r_a136aa2dfc2948dd421067c5f9230a90a"><td class="memItemLeft" align="right" valign="top"><a id="a136aa2dfc2948dd421067c5f9230a90a" name="a136aa2dfc2948dd421067c5f9230a90a"></a>
@@ -203,6 +211,21 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>seconds</b> = 0</td
 </div>
 </div>
 <h2 class="groupheader">Member Data Documentation</h2>
+<a id="aec00cf6b0f3cb4be109f3f1703313636" name="aec00cf6b0f3cb4be109f3f1703313636"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aec00cf6b0f3cb4be109f3f1703313636">&#9670;&#160;</a></span>capping_candidates</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::tracking::VolumeSurfaceStats::capping_candidates = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Vertices an operation placed with more than kLimbs limbs, to be rounded to 4, 8 or 12 doubles; those rounded; and roundings refused because a triangle at the rounded point would meet a triangle near it (a finer rounding is then tried). Candidates not rounded keep their exact coordinates. Not warnings. </p>
+
+</div>
+</div>
 <a id="a3654f42061dd33e098674485ff992de5" name="a3654f42061dd33e098674485ff992de5"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3654f42061dd33e098674485ff992de5">&#9670;&#160;</a></span>degenerate_in_doubles</h2>
 

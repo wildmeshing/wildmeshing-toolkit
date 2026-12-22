@@ -4923,7 +4923,11 @@ the one it ends at.</p>
     kept zero, so it stays on the faces it is on), never an untouched one. Polygons holding such
     a vertex are first triangulated on the exact points, and a rounding is accepted only into a
     point no other vertex holds, keeping every triangle around it turned as before and moving
-    it well below each one's height; otherwise the vertex stays exact. Exact predicates and
+    it well below each one's height, and leaving every triangle around it off every triangle
+    near it but where they share corners (in doubles and double-doubles relative to the rounded
+    point, exactly where those cannot tell); otherwise it is rounded to 8, then 12 doubles
+    instead of 4, and failing those the vertex stays exact (<code>capping_candidates</code>,
+    <code>capping_rounded</code>, <code>capping_refused_meeting</code>; not warnings). Exact predicates and
     clipping (<code>volume_clip.inl</code>, <code>volume_surfaces.inl</code>) use a three-tier double / 106-bit
     bounded double-double / GCD-free <code>mpz</code> cascade (with direct dyadic bit-alignment on
     double-expansion coordinates and precomputed integer tet/cone planes and affine cone maps
@@ -4986,7 +4990,9 @@ the one it ends at.</p>
     operations whose map has no polygon map (<code>ops_failed</code>), operations skipped as flat at an
     older history's positions (<code>skipped_flat_ops</code>), vertices two pieces placed apart
     (<code>inconsistent_vertices</code>), vertices put into edges and the grid cells searched for them
-    (<code>edge_cells</code>, a cost), vertices written with further terms, stage 0's vertices checked,
+    (<code>edge_cells</code>, a cost), vertices written with further terms, vertices due to be rounded,
+    rounded, and roundings refused as they would meet a nearby triangle (<code>capping_candidates</code>,
+    <code>capping_rounded</code>, <code>capping_refused_meeting</code>), stage 0's vertices checked,
     checked exactly and checked again (<code>stage0_checked</code>, <code>stage0_exact</code>, <code>stage0_rechecked</code>),
     <code>degenerate_in_doubles</code>, <code>duplicate_vertices_in_doubles</code>, the vertices written exactly
     (<code>exact_vertices</code>, not a warning), and give-up/fallback counters
