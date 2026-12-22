@@ -342,12 +342,20 @@ $(document).ready(function() { init_codefold(0); });
 <div class="line"><a id="l00270" name="l00270"></a><span class="lineno">  270</span>        mpz_sub(t.z, a[d].z, b[d].z);</div>
 <div class="line"><a id="l00271" name="l00271"></a><span class="lineno">  271</span>        <span class="keywordtype">signed</span> <span class="keywordtype">long</span> e = 0;</div>
 <div class="line"><a id="l00272" name="l00272"></a><span class="lineno">  272</span>        <span class="keyword">const</span> <span class="keywordtype">double</span> f = mpz_get_d_2exp(&amp;e, t.z); <span class="comment">// truncated</span></div>
-<div class="line"><a id="l00273" name="l00273"></a><span class="lineno">  273</span>        r[d] = std::ldexp(f, <span class="keywordtype">int</span>(std::max(<span class="keywordtype">long</span>(e) - k, -2000L)));</div>
+<div class="line"><a id="l00273" name="l00273"></a><span class="lineno">  273</span>        r[d] = std::ldexp(f, <span class="keywordtype">int</span>(std::clamp(<span class="keywordtype">long</span>(e) - k, -2000L, 2000L)));</div>
 <div class="line"><a id="l00274" name="l00274"></a><span class="lineno">  274</span>    }</div>
 <div class="line"><a id="l00275" name="l00275"></a><span class="lineno">  275</span>    <span class="keywordflow">return</span> r;</div>
 <div class="line"><a id="l00276" name="l00276"></a><span class="lineno">  276</span>}</div>
 <div class="line"><a id="l00277" name="l00277"></a><span class="lineno">  277</span> </div>
-<div class="line"><a id="l00278" name="l00278"></a><span class="lineno">  278</span>} <span class="comment">// namespace wmtk::components::tracking::fixed</span></div>
+<div class="line"><a id="l00281" name="l00281"></a><span class="lineno">  281</span><span class="keyword">inline</span> <span class="keywordtype">double</span> scaled_difference_error(<span class="keyword">const</span> <span class="keywordtype">int</span> s, <span class="keyword">const</span> <span class="keywordtype">long</span> k)</div>
+<div class="line"><a id="l00282" name="l00282"></a><span class="lineno">  282</span>{</div>
+<div class="line"><a id="l00283" name="l00283"></a><span class="lineno">  283</span>    <span class="keyword">const</span> <span class="keyword">auto</span> pow2 = [](<span class="keyword">const</span> <span class="keywordtype">long</span> e) {</div>
+<div class="line"><a id="l00284" name="l00284"></a><span class="lineno">  284</span>        <span class="keywordflow">return</span> std::ldexp(1.0, <span class="keywordtype">int</span>(std::clamp(e, -2000L, 2000L)));</div>
+<div class="line"><a id="l00285" name="l00285"></a><span class="lineno">  285</span>    };</div>
+<div class="line"><a id="l00286" name="l00286"></a><span class="lineno">  286</span>    <span class="keywordflow">return</span> 1.02 * (0x1p-51 + pow2(<span class="keywordtype">long</span>(s) - k) + pow2(<span class="keywordtype">long</span>(s) - 1074L)) + 4e-308;</div>
+<div class="line"><a id="l00287" name="l00287"></a><span class="lineno">  287</span>}</div>
+<div class="line"><a id="l00288" name="l00288"></a><span class="lineno">  288</span> </div>
+<div class="line"><a id="l00289" name="l00289"></a><span class="lineno">  289</span>} <span class="comment">// namespace wmtk::components::tracking::fixed</span></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1tracking_1_1fixed_1_1_int_html"><div class="ttname"><a href="structwmtk_1_1components_1_1tracking_1_1fixed_1_1_int.html">wmtk::components::tracking::fixed::Int</a></div><div class="ttdoc">An mpz_t that cleans up after itself.</div><div class="ttdef"><b>Definition</b> volume_fixed.hpp:25</div></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1tracking_1_1fixed_1_1_int_html_a82d616372e8f69742c9461e1a2825662"><div class="ttname"><a href="structwmtk_1_1components_1_1tracking_1_1fixed_1_1_int.html#a82d616372e8f69742c9461e1a2825662">wmtk::components::tracking::fixed::Int::bits</a></div><div class="ttdeci">long bits() const</div><div class="ttdoc">|z| &lt; 2^bits().</div><div class="ttdef"><b>Definition</b> volume_fixed.hpp:43</div></div>
 <div class="ttc" id="astructwmtk_1_1components_1_1tracking_1_1fixed_1_1_plane_html"><div class="ttname"><a href="structwmtk_1_1components_1_1tracking_1_1fixed_1_1_plane.html">wmtk::components::tracking::fixed::Plane</a></div><div class="ttdoc">The plane through three points, for the sides of other points.</div><div class="ttdef"><b>Definition</b> volume_fixed.hpp:98</div></div>
