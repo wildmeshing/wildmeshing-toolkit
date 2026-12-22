@@ -90,6 +90,10 @@ TEST_CASE("volume-surfaces-random-ops", "[volume_surfaces]" + release_only)
             const auto c = check_surface(map, in, out, planes, 0, 4);
             require_clean(c, st);
             if (conforming) CHECK(c.seam_edges > 0);
+            // Bit-length capping still rounds (nearly) every vertex it means to: the guard
+            // against intersections refuses few, and those are rounded more finely instead.
+            CAPTURE(st.capping_candidates, st.capping_rounded, st.capping_refused_meeting);
+            CHECK(st.capping_rounded * 10 >= st.capping_candidates * 9);
             VolumeSurfaceStats sb;
             const auto back = map.surfaces_to_input(out, &sb);
             CHECK(sb.ops_failed == 0);
@@ -1020,8 +1024,12 @@ TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_su
     // backward): when a vertex's exact coordinate exceeds kLimbs=20 machine words and sits
     // closer to a non-incident sheet than the 4/8/12-term rounding perturbation (~2^-212..2^-636),
     // rounding without checking non-incident intersections punches the vertex across the nearby
-    // sheet. Sandwiching a >20-limb sheet between two parallel sheets separated by 2^-745 must
-    // yield strictly 0 exact triangle-pair intersections after remeshing.
+    // sheet. A >20-limb sheet sandwiched between two parallel sheets `gap` away must come out
+    // with no exact triangle-pair intersection, every candidate the guard refuses kept exact or
+    // rounded more finely. At 2^-745 some keep their exact coordinates; at 2^-300 the 4-term
+    // rounding (~2^-212) would cross the sheets but the 8-term one (~2^-424) does not, so every
+    // candidate is rounded. The sheets are 106-bit identical, so only the guard's exact check
+    // can tell a safe rounding from one that crosses.
     Scene sc = Scene::grid(3, 1, 3);
     sc.start();
     const auto done = random_run(sc, 3, 25);
@@ -1055,18 +1063,25 @@ TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_su
         mesh.triangles.push_back({{{v0 + 0, v0 + 3, v0 + 2}}, sheet_id, VolumePoint::kAnyRegion});
     };
 
-    VolumeSurfaceMesh in;
-    const double base_z = 1.05;
-    const double gap = std::ldexp(1.0, -745);
-    make_sheet(in, 0, base_z, 0.0);
-    make_sheet(in, 1, base_z, gap);
-    make_sheet(in, 2, base_z, -gap);
-    REQUIRE(count_exact_intersections(in) == 0);
+    for (const int gap_exp : {-745, -300}) {
+        CAPTURE(gap_exp);
+        VolumeSurfaceMesh in;
+        const double base_z = 1.05;
+        const double gap = std::ldexp(1.0, gap_exp);
+        make_sheet(in, 0, base_z, 0.0);
+        make_sheet(in, 1, base_z, gap);
+        make_sheet(in, 2, base_z, -gap);
+        REQUIRE(count_exact_intersections(in) == 0);
 
-    VolumeSurfaceStats st;
-    const auto out = map.surfaces_to_output(in, &st, true);
-    CHECK(st.ops_touched > 0);
-    CHECK(st.warnings() == 0);
-    CHECK(out.triangles.size() >= in.triangles.size());
-    CHECK(count_exact_intersections(out) == 0);
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched > 0);
+        CHECK(st.warnings() == 0);
+        CHECK(out.triangles.size() >= in.triangles.size());
+        CHECK(count_exact_intersections(out) == 0);
+        // The guard refused roundings, yet capping went on.
+        CHECK(st.capping_refused_meeting > 0);
+        CHECK(st.capping_rounded > 0);
+        if (gap_exp == -300) CHECK(st.capping_rounded == st.capping_candidates);
+    }
 }
