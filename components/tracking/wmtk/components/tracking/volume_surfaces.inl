@@ -2782,12 +2782,18 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
     // casting to int64, and polygons spanning more than kMaxPolyCells cells go to `large_polys`.
     const size_t n_edits = m_volume.edits.size();
     const auto grid_pad = [](const Eigen::Vector3d& x) {
-        return Eigen::Vector3d::Constant(std::max(1.0, x.cwiseAbs().maxCoeff()) * 0x1p-38);
+        return Eigen::Vector3d::Constant(
+            x.cwiseAbs().maxCoeff() * 0x1p-38 + std::numeric_limits<double>::min());
     };
-    const Eigen::Vector3d ops_lo = m_grid_lo - grid_pad(m_grid_lo);
-    const Eigen::Vector3d ops_hi = m_grid_hi + grid_pad(m_grid_hi);
-    const Eigen::Vector3d ops_span = (m_grid_hi - m_grid_lo).cwiseMax(0.0);
-    const double h = std::max({m_grid_cell / 4.0, ops_span.maxCoeff() / 256.0, 1e-300});
+    const Eigen::Vector3d ops_pad = grid_pad(m_grid_lo).cwiseMax(grid_pad(m_grid_hi));
+    Eigen::Vector3d ops_lo = m_grid_lo - ops_pad;
+    Eigen::Vector3d ops_hi = m_grid_hi + ops_pad;
+    if (!ops_lo.allFinite() || !ops_hi.allFinite() || !(ops_hi - ops_lo).allFinite()) {
+        ops_lo = m_grid_lo;
+        ops_hi = m_grid_hi;
+    }
+    const Eigen::Vector3d ops_span = (ops_hi - ops_lo).cwiseMax(0.0);
+    const double h = std::max({m_grid_cell / 4.0, ops_span.maxCoeff() / 256.0, ops_pad[0], 1e-300});
     const std::array<int64_t, 3> k_lo = {{0, 0, 0}};
     std::array<int64_t, 3> k_hi = {{0, 0, 0}};
     for (int d = 0; d < 3; ++d) {
@@ -5956,8 +5962,9 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                             grid_max = std::max(grid_max, pos_d[v].cwiseAbs().maxCoeff());
                         }
                     }
-                    const long grid_k =
-                        kGridBits - (grid_max > 0.0 ? long(std::ilogb(grid_max)) : 0);
+                    const long grid_k = kGridBits - (grid_max > 0.0 && std::isfinite(grid_max)
+                                                         ? long(std::ilogb(grid_max))
+                                                         : 0);
                     std::unordered_map<uint32_t, fixed::Point> pos_fx;
                     fixed::Point y_fx;
                     double max_round_shift = 0.0;
@@ -6323,17 +6330,31 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                                             m = std::max(m, std::abs(r.d[d]));
                                         }
                                     }
-                                    const int sc = (m > 0.0) ? -std::ilogb(m) : 0;
-                                    for (uint32_t j = 0; j < n_loc; ++j) {
-                                        for (int d = 0; d < 3; ++d) {
-                                            loc_d[j][d] = std::ldexp(loc_d[j][d], sc);
+                                    double err_rel = std::numeric_limits<double>::infinity();
+                                    if (std::isfinite(m)) {
+                                        const int sc = (m > 0.0) ? -std::ilogb(m) : 0;
+                                        for (uint32_t j = 0; j < n_loc; ++j) {
+                                            for (int d = 0; d < 3; ++d) {
+                                                loc_d[j][d] = std::ldexp(loc_d[j][d], sc);
+                                            }
+                                        }
+                                        // Scaled, every |coordinate| < 2: off by 2^-51 at most, a
+                                        // unit of the grid, what underflows in fixed::difference
+                                        // (2^-1074 before scaling), and what underflows here.
+                                        err_rel = 1.02 * (0x1p-51 +
+                                                          std::ldexp(
+                                                              1.0,
+                                                              int(std::clamp(
+                                                                  long(sc) - grid_k,
+                                                                  -2000L,
+                                                                  2000L))) +
+                                                          std::ldexp(1.0, sc - 1074)) +
+                                                  4e-308;
+                                    } else {
+                                        for (uint32_t j = 0; j < n_loc; ++j) {
+                                            loc_d[j] = {{0.0, 0.0, 0.0}};
                                         }
                                     }
-                                    // Scaled, every |coordinate| < 2: off by 2^-51 at most, a
-                                    // unit of the grid, and what underflows.
-                                    const double err_rel =
-                                        1.02 * (0x1p-51 + std::ldexp(1.0, int(sc - grid_k))) +
-                                        4e-308;
                                     const auto d_rel = [&](const uint32_t li) -> const CertDP& {
                                         return loc_d[li];
                                     };

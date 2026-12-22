@@ -1085,3 +1085,134 @@ TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_su
         if (gap_exp == -300) CHECK(st.capping_rounded == st.capping_candidates);
     }
 }
+
+TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
+{
+    // End-to-end VolumeMap::map_surfaces across tiny, far-from-origin, and large scales:
+    // - 2^-45 (~2.8e-14) and a 1e-6-wide box at 1e6 exercise the spatial grid when grid_pad is
+    //   larger than the mesh span (previously dropped every polygon silently when ops_span
+    //   ignored grid_pad).
+    // - 2^-200 and 2^+200 test wide power-of-two scaling of both geometry and capping guard.
+    // - 2^-700 (with exact edit positions so tet orientations stay exact) puts grid_k ~= 1084
+    //   (> 1074), exercising the subnormal regime of fixed::difference and err_rel end-to-end.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 25);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const auto sh0 = sc.surface_history();
+    const auto vh0 = sc.volume_history();
+
+    struct ScaleCase
+    {
+        int scale_exp;
+        double offset;
+        bool use_exact;
+    };
+    const ScaleCase cases[] = {
+        {-45, 0.0, false},
+        {-20, 1e6, false},
+        {-200, 0.0, false},
+        {200, 0.0, false},
+        {-700, 0.0, true},
+    };
+    for (const auto& cs : cases) {
+        CAPTURE(cs.scale_exp, cs.offset, cs.use_exact);
+        const double s = std::ldexp(1.0, cs.scale_exp);
+        const Eigen::Vector3d off = Eigen::Vector3d::Constant(cs.offset);
+        auto sh = sh0;
+        for (auto& v : sh.vertices) v = v * s + off;
+        for (auto& v : sh.vertices_lo) v *= s;
+        for (auto& e : sh.edits) {
+            for (auto& m : e.moves) {
+                m.pos = m.pos * s + off;
+                m.lo *= s;
+            }
+        }
+        auto vh = vh0;
+        for (auto& e : vh.edits) {
+            for (auto& p : e.positions) p = p * s + off;
+            for (auto& p : e.positions_lo) p *= s;
+            for (auto& mv : e.moved) mv.second = mv.second * s + off;
+            for (auto& p : e.moved_lo) p *= s;
+            if (cs.use_exact) {
+                for (uint32_t v = 0; v < uint32_t(e.positions.size()); ++v) {
+                    const auto& p = e.positions[v];
+                    e.exact.emplace(
+                        v,
+                        history::ExactPoint{{Rational(p[0]), Rational(p[1]), Rational(p[2])}});
+                }
+                for (const auto& [v, p] : e.moved) {
+                    e.moved_exact.emplace(
+                        v,
+                        history::ExactPoint{{Rational(p[0]), Rational(p[1]), Rational(p[2])}});
+                }
+            }
+        }
+        vh.surface = history::surface_key(sh);
+
+        const VolumeMap map(sh, vh, judge_options());
+
+        VolumeSurfaceMesh in;
+        const double xs[2] = {0.25 * s + cs.offset, 2.75 * s + cs.offset};
+        const double ys[2] = {0.25 * s + cs.offset, 2.75 * s + cs.offset};
+        const double base_z = 1.05 * s + cs.offset;
+        const auto add_sheet = [&](const uint32_t sid, const double dz_scale) {
+            const uint32_t v0 = uint32_t(in.vertices.size());
+            for (int iy = 0; iy < 2; ++iy) {
+                for (int ix = 0; ix < 2; ++ix) {
+                    VolumePoint vp;
+                    vp.position = Eigen::Vector3d(xs[ix], ys[iy], base_z);
+                    for (int k = 1; k <= 14; ++k) {
+                        const double term = std::ldexp((k & 1) ? 1.0 : -1.0, cs.scale_exp - 53 * k);
+                        if (term != 0.0) vp.tail.emplace_back(0.0, 0.0, term);
+                    }
+                    if (dz_scale != 0.0) {
+                        vp.tail.emplace_back(0.0, 0.0, dz_scale);
+                    }
+                    in.vertices.push_back(std::move(vp));
+                }
+            }
+            in.triangles.push_back({{{v0 + 0, v0 + 1, v0 + 3}}, sid, VolumePoint::kAnyRegion});
+            in.triangles.push_back({{{v0 + 0, v0 + 3, v0 + 2}}, sid, VolumePoint::kAnyRegion});
+        };
+        const double gap =
+            (cs.scale_exp <= -700) ? std::ldexp(1.0, -1070) : std::ldexp(1.0, cs.scale_exp - 300);
+        add_sheet(0, 0.0);
+        add_sheet(1, gap);
+        add_sheet(2, -gap);
+        REQUIRE(count_exact_intersections(in) == 0);
+
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(in, &st, true);
+        CAPTURE(
+            st.ops_touched,
+            st.ops_failed,
+            st.warnings(),
+            st.capping_candidates,
+            st.capping_rounded,
+            st.capping_refused_meeting,
+            st.exact_vertices,
+            out.triangles.size());
+        CHECK(st.ops_touched > 0);
+        CHECK(st.warnings() == 0);
+        CHECK(st.capping_refused_meeting > 0);
+        CHECK(st.capping_rounded > 0);
+        CHECK(out.triangles.size() >= in.triangles.size());
+        CHECK(count_exact_intersections(out) == 0);
+
+        if (!cs.use_exact) {
+            VolumeSurfaceStats sb;
+            const auto back = map.surfaces_to_input(out, &sb, true);
+            CAPTURE(
+                sb.ops_touched,
+                sb.warnings(),
+                sb.capping_candidates,
+                sb.capping_rounded,
+                sb.capping_refused_meeting,
+                sb.exact_vertices);
+            CHECK(sb.ops_touched > 0);
+            CHECK(sb.warnings() == 0);
+            CHECK(count_exact_intersections(back) == 0);
+        }
+    }
+}
