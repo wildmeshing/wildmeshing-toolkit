@@ -3749,6 +3749,91 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::string b1_kept_f;
     size_t b1_take_lines = 0,
            b1_rel_u0 = 0; // b1_rel_u0: releases with U empty (REVIEW 5 asks U non-empty), log only
+    // Task RC1 (12-22), Rule 1 (purity) as the manuscript's g = d (main.tex 256-303), under
+    // WMTK_GROW_PURE: the local growth operation at s claims tets only, each with its faces, so
+    // nothing below a tet is claimed on its own (a face of a tracked surface, an edge of a tracked
+    // curve, a vertex); and when tets are given up, every label-2 face, edge and vertex of them
+    // that no tet of O (label != 0) has as a face goes back to label 0, tracked ones included. Why:
+    // before, the claim took tracked faces and edges on their own, the give-up skipped tracked
+    // simplices, and an edge (vertex) stayed in O while a labelled face (edge) contained it, so O
+    // was not a union of tets with their faces. MEASURED (GD1, the same change behind a switch, 40
+    // pairs of the final arm): md5 of out.msh equal to C14's on 40 of 40, every count below 0 in
+    // every run. Log counts, this round (p1_r) and the run (p1_t), of what the code before RC1
+    // would have done and this code does not: [0] [1] the take's candidates, tracked faces, edges;
+    // [2] [3] [4] faces, edges, vertices the commit after a Rule 2 refusal kept on their own (not
+    // faces of an accepted tet); [5] the cut phase's third list, tracked faces; [6] [7] the R2
+    // star, tracked faces, edges; [8] [9] [10] faces, edges, vertices a give-up returns to label 0
+    // that the tracked-feature skip left; [11] [12] tips_now(), tracked faces, edges; [13] [14]
+    // edges (vertices) a give-up returns to label 0 that a labelled face (edge) kept in O before.
+    std::array<size_t, 15> p1_r{}, p1_t{};
+    // Task RC1, measure only: the label-2 faces, edges and vertices that no tet of O has as a face,
+    // after Growth and after each remeshing operation of R3 (close_labels() after an operation only
+    // raises labels from the tets, so an operation can leave such a simplex). The first three
+    // operations that make the count grow are named in the log.
+    std::array<size_t, 3> p1_free_last{};
+    size_t p1_named = 0;
+    const auto p1_free = [&](const int rnd, const char* op) {
+        std::array<size_t, 3> c{};
+        std::string ex;
+        for (const Tuple& t : get_faces()) {
+            if (m_face_extra[t.fid(*this)].label != 2) continue;
+            bool in_o = m_tet_attribute[t.tid(*this)].label != 0;
+            if (const std::optional<Tuple> o = t.switch_tetrahedron(*this))
+                in_o = in_o || m_tet_attribute[o->tid(*this)].label != 0;
+            if (in_o) continue;
+            if (c[0]++ == 0) {
+                const auto f = get_face_vids(t);
+                ex += fmt::format(
+                    " face ({} {} {}) feature {}",
+                    f[0],
+                    f[1],
+                    f[2],
+                    feature_dim[size_t(feature_f(fkey(f)))]);
+            }
+        }
+        for (const Tuple& e : get_edges()) {
+            if (m_edge_attribute[e.eid(*this)].label != 2) continue;
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            bool in_o = false;
+            for (const size_t t : tids_at_edge(a, b)) in_o = in_o || m_tet_attribute[t].label != 0;
+            if (in_o) continue;
+            if (c[1]++ == 0)
+                ex += fmt::format(
+                    " edge ({} {}) feature {}",
+                    a,
+                    b,
+                    feature_dim[size_t(feature_e(a, b))]);
+        }
+        for (const Tuple& vt : get_vertices()) {
+            const size_t v = vt.vid(*this);
+            if (m_vertex_extra[v].label != 2) continue;
+            bool in_o = false;
+            for (const size_t t : tids_at(v)) in_o = in_o || m_tet_attribute[t].label != 0;
+            if (in_o) continue;
+            if (c[2]++ == 0)
+                ex += fmt::format(" vertex {} feature {}", v, feature_dim[size_t(feature_v(v))]);
+        }
+        const bool grew =
+            c[0] > p1_free_last[0] || c[1] > p1_free_last[1] || c[2] > p1_free_last[2];
+        if (grew && p1_named < 3) {
+            ++p1_named;
+            logger().info(
+                "\t[grow] RULE1 round {} after {}: label-2 simplices that no tet of O has as a "
+                "face grew from {}/{}/{} "
+                "to {}/{}/{} (faces/edges/vertices); first of each:{}",
+                rnd,
+                op,
+                p1_free_last[0],
+                p1_free_last[1],
+                p1_free_last[2],
+                c[0],
+                c[1],
+                c[2],
+                ex);
+        }
+        p1_free_last = c;
+        return c;
+    };
     // Log only (WMTK_GROW_STAR_LOG=1): the label-2 faces, edges and vertices that no solid tet
     // holds, off the tracked complex and on it.
     std::array<size_t, 6> b1_pure_prev{};
@@ -8585,7 +8670,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                 fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
                 for (const F3& f : fs) {
                     if (feature_dim[size_t(feature_f(f))] != 2 || inO_f(f) || !ds_f(f)) continue;
-                    if (within(f[0]) && within(f[1]) && within(f[2])) add_third({f[0], f[1], f[2]});
+                    if (within(f[0]) && within(f[1]) && within(f[2])) {
+                        if (pure_on) { // Task RC1, Rule 1 (purity): no tracked face on its own
+                            ++p1_r[5];
+                            continue;
+                        }
+                        add_third({f[0], f[1], f[2]});
+                    }
                 }
                 for (const auto& e : third) {
                     const size_t x = e[0], y = e[1];
@@ -8815,13 +8906,21 @@ void TopoOffsetTetMesh::t_ops_grow()
                 std::vector<std::vector<size_t>> cand;
                 for (const size_t x : link(s)) {
                     if (!inO_e(s, x) && ds_e(s, x) && claim_v(x) &&
-                        feature_dim[size_t(feature_e(s, x))] == 1)
-                        cand.push_back({std::min(s, x), std::max(s, x)});
+                        feature_dim[size_t(feature_e(s, x))] == 1) {
+                        if (pure_on)
+                            ++p1_r[1]; // Task RC1, Rule 1 (purity): no tracked edge on its own
+                        else
+                            cand.push_back({std::min(s, x), std::max(s, x)});
+                    }
                 }
                 std::vector<std::vector<size_t>> faces, tets;
                 for (const F3& f : faces_at(s)) {
                     if (inO_f(f) || !ds_f(f) || feature_dim[size_t(feature_f(f))] != 2) continue;
                     if (!(claim_v(f[0]) && claim_v(f[1]) && claim_v(f[2]))) continue;
+                    if (pure_on) { // Task RC1, Rule 1 (purity): no tracked face on its own
+                        ++p1_r[0];
+                        continue;
+                    }
                     faces.push_back({f[0], f[1], f[2]});
                 }
                 for (const size_t tid : tids_at(s)) {
@@ -9371,13 +9470,23 @@ void TopoOffsetTetMesh::t_ops_grow()
                         for (const F3& f : faces_at(s)) {
                             if (inO_f(f) || !ds_f(f) || feature_dim[size_t(feature_f(f))] != 2)
                                 continue;
-                            if (claim_v(f[0]) && claim_v(f[1]) && claim_v(f[2]))
-                                cs.push_back({f[0], f[1], f[2]});
+                            if (claim_v(f[0]) && claim_v(f[1]) && claim_v(f[2])) {
+                                if (pure_on)
+                                    ++p1_r[11]; // Task RC1, Rule 1 (purity): not a candidate of the
+                                                // claim
+                                else
+                                    cs.push_back({f[0], f[1], f[2]});
+                            }
                         }
                         for (const size_t x : link(s)) {
                             if (!inO_e(s, x) && ds_e(s, x) && claim_v(x) &&
-                                feature_dim[size_t(feature_e(s, x))] == 1)
-                                cs.push_back({std::min(s, x), std::max(s, x)});
+                                feature_dim[size_t(feature_e(s, x))] == 1) {
+                                if (pure_on)
+                                    ++p1_r[12]; // Task RC1, Rule 1 (purity): not a candidate of the
+                                                // claim
+                                else
+                                    cs.push_back({std::min(s, x), std::max(s, x)});
+                            }
                         }
                         for (const auto& sg : cs)
                             for (size_t i = 0; i < sg.size(); ++i)
@@ -9956,12 +10065,21 @@ void TopoOffsetTetMesh::t_ops_grow()
                     hsx.r2_pass_max = std::max(hsx.r2_pass_max, pass);
                     std::vector<std::vector<size_t>> star;
                     for (const size_t x : link(s)) {
-                        if (!inO_e(s, x) && ds_e(s, x) && feature_dim[size_t(feature_e(s, x))] == 1)
-                            star.push_back({std::min(s, x), std::max(s, x)});
+                        if (!inO_e(s, x) && ds_e(s, x) &&
+                            feature_dim[size_t(feature_e(s, x))] == 1) {
+                            if (pure_on)
+                                ++p1_r[7]; // Task RC1, Rule 1 (purity)
+                            else
+                                star.push_back({std::min(s, x), std::max(s, x)});
+                        }
                     }
                     for (const F3& f : faces_at(s)) {
-                        if (!inO_f(f) && ds_f(f) && feature_dim[size_t(feature_f(f))] == 2)
-                            star.push_back({f[0], f[1], f[2]});
+                        if (!inO_f(f) && ds_f(f) && feature_dim[size_t(feature_f(f))] == 2) {
+                            if (pure_on)
+                                ++p1_r[6]; // Task RC1, Rule 1 (purity)
+                            else
+                                star.push_back({f[0], f[1], f[2]});
+                        }
                     }
                     for (const size_t tid : tids_at(s)) {
                         if (inO_t(tid) || !ds_t(tid)) continue;
@@ -11999,19 +12117,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                     b1_left[bc] += rej.size();
                     // C keeps the accepted tets, the simplices claimed on their own (a face of a
                     // tracked surface, an edge of a tracked curve), and the faces of those; the
-                    // rest only a rejected tet held.
+                    // rest only a rejected tet held. Task RC1, Rule 1 (purity): under
+                    // WMTK_GROW_PURE, C keeps only the accepted tets and their faces.
                     std::set<std::vector<size_t>> top, C2;
+                    std::vector<std::vector<size_t>>
+                        p1_skip; // entries kept on their own before RC1, log only
                     for (const auto& t : C) {
                         if (t.size() == 4) {
                             if (acc.count(tid_of({{t[0], t[1], t[2], t[3]}}))) top.insert(t);
                         } else if (
                             t.size() == 3 &&
                             feature_dim[size_t(feature_f({{t[0], t[1], t[2]}}))] == 2)
-                            top.insert(t);
+                            (pure_on ? p1_skip.push_back(t) : (void)top.insert(t));
                         else if (t.size() == 2 && feature_dim[size_t(feature_e(t[0], t[1]))] == 1)
-                            top.insert(t);
+                            (pure_on ? p1_skip.push_back(t) : (void)top.insert(t));
                         else if (t.size() == 1 && feature_dim[size_t(feature_v(t[0]))] == 0)
-                            top.insert(t);
+                            (pure_on ? p1_skip.push_back(t) : (void)top.insert(t));
                     }
                     for (const auto& t : C)
                         for (const auto& q : top) {
@@ -12023,6 +12144,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                                 break;
                             }
                         }
+                    for (const auto& q :
+                         p1_skip) // Task RC1: counted only if no accepted tet has it as a face
+                        if (!C2.count(q)) ++p1_r[q.size() == 3 ? 2 : (q.size() == 2 ? 3 : 4)];
                     C.swap(C2);
                     for (const size_t t : rej) {
                         const T4 q = sorted_tet(t);
@@ -17107,6 +17231,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (g_any && fold_left) g_scan(round, "after R3a"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3a"); // Task G, log only
         if (star_on) star_step(round, "after R3a", false); // Task A2, log only
+        if (pure_on) p1_free(round, "R3a (length splits)"); // Task RC1, measure only
         gp_step(round, "after R3a", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -17358,6 +17483,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (g_any && fold_left) g_scan(round, "after R3b"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3b"); // Task G, log only
         if (star_on) star_step(round, "after R3b", false); // Task A2, log only
+        if (pure_on) p1_free(round, "R3b (length collapses)"); // Task RC1, measure only
         gp_step(round, "after R3b", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -17382,6 +17508,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             g_scan(round, "after the quality step"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after the quality step"); // Task G, log only
         if (star_on) star_step(round, "after the quality step", false); // Task A2, log only
+        if (pure_on) p1_free(round, "the quality step"); // Task RC1, measure only
         gp_step(round, "after the quality step", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -17421,6 +17548,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (g_any && fold_left) g_scan(round, "after R3c"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3c"); // Task G, log only
         if (star_on) star_step(round, "after R3c", false); // Task A2, log only
+        if (pure_on) p1_free(round, "R3c (swaps)"); // Task RC1, measure only
         gp_step(round, "after R3c", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -17472,6 +17600,17 @@ void TopoOffsetTetMesh::t_ops_grow()
             vol_O());
         flat_scan("after R3d");
         if (star_on) star_step(round, "after R3d", false); // Task A2, log only
+        if (pure_on) { // Task RC1, measure only: after remeshing
+            const std::array<size_t, 3> c = p1_free(round, "R3d (smoothing)");
+            logger().info(
+                "\t[grow] RULE1 round {} after remeshing: label-2 simplices that no tet of O has "
+                "as a face: faces {}, "
+                "edges {}, vertices {}",
+                round,
+                c[0],
+                c[1],
+                c[2]);
+        }
         if (g_any && fold_left) g_scan(round, "after R3d"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_folds(round, "after R3"); // Task G, log only
         if (fold_left) rs_round(round, "after R3"); // Task R4, log only
@@ -20701,6 +20840,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                         m_vertex_extra[s].label = 0;
                     }
                 }
+                // Task RC1, Rule 1 (purity): a face, edge or vertex of the given-up tets stays in O
+                // iff a tet of O (label
+                // != 0) has it as a face; tracked surfaces, curves and points included; label 1 is
+                // never changed here. Before RC1 the tracked ones were skipped, and an edge
+                // (vertex) also stayed while a labelled face (edge) contained it; p1_r[8..10] and
+                // [13] [14] count what that left.
                 if (pure_on) { // Task B1, rule A: the link simplices of the tets given up that
                                // nothing solid holds
                     std::set<F3> lf;
@@ -20717,8 +20862,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     for (const F3& f : lf) {
                         const size_t fid = fid_of(f);
-                        if (m_face_extra[fid].label != 2 || feature_dim[size_t(feature_f(f))] <= 2)
-                            continue;
+                        if (m_face_extra[fid].label != 2) continue;
                         bool held = false;
                         for (const size_t t : tids_at_face(f))
                             held = held || m_tet_attribute[t].label != 0;
@@ -20726,36 +20870,38 @@ void TopoOffsetTetMesh::t_ops_grow()
                         m_face_extra[fid].label = 0;
                         fband.erase(fkey(f));
                         ++b1_pure_f;
+                        if (feature_dim[size_t(feature_f(f))] <= 2) ++p1_r[8];
                     }
                     for (const E2& e : le) {
                         const size_t eid = eid_of(e[0], e[1]);
-                        if (m_edge_attribute[eid].label != 2 ||
-                            feature_dim[size_t(feature_e(e[0], e[1]))] <= 2)
-                            continue;
-                        bool held = false;
+                        if (m_edge_attribute[eid].label != 2) continue;
+                        bool in_o = false, by_face = false;
                         for (const size_t t : tids_at_edge(e[0], e[1])) {
-                            held = held || m_tet_attribute[t].label != 0;
+                            in_o = in_o || m_tet_attribute[t].label != 0;
                             for (const size_t z : sorted_tet(t))
                                 if (z != e[0] && z != e[1]) {
                                     F3 f{{e[0], e[1], z}};
                                     std::sort(f.begin(), f.end());
-                                    held = held || m_face_extra[fid_of(f)].label != 0;
+                                    by_face = by_face || m_face_extra[fid_of(f)].label != 0;
                                 }
                         }
-                        if (held) continue;
+                        if (in_o) continue;
+                        if (by_face) ++p1_r[13];
+                        if (feature_dim[size_t(feature_e(e[0], e[1]))] <= 2) ++p1_r[9];
                         m_edge_attribute[eid].label = 0;
                         eband.erase(ekey(e[0], e[1]));
                         ++b1_pure_e;
                     }
                     for (const size_t v : lv) {
-                        if (m_vertex_extra[v].label != 2 || feature_dim[size_t(feature_v(v))] <= 2)
-                            continue;
-                        bool held = false;
+                        if (m_vertex_extra[v].label != 2) continue;
+                        bool in_o = false, by_edge = false;
                         for (const size_t t : tids_at(v))
-                            held = held || m_tet_attribute[t].label != 0;
+                            in_o = in_o || m_tet_attribute[t].label != 0;
                         for (const size_t y : get_one_ring_vids_for_vertex(v))
-                            held = held || m_edge_attribute[eid_of(v, y)].label != 0;
-                        if (held) continue;
+                            by_edge = by_edge || m_edge_attribute[eid_of(v, y)].label != 0;
+                        if (in_o) continue;
+                        if (by_edge) ++p1_r[14];
+                        if (feature_dim[size_t(feature_v(v))] <= 2) ++p1_r[10];
                         m_vertex_extra[v].label = 0;
                         set_vband(v, -1);
                         ++b1_pure_v;
@@ -23801,6 +23947,47 @@ void TopoOffsetTetMesh::t_ops_grow()
                         c1_why_thin,
                         c1_why_b,
                         c1_why_other);
+                if (pure_on) { // Task RC1, log only
+                    for (size_t i = 0; i < p1_r.size(); ++i) p1_t[i] += p1_r[i];
+                    const auto gs = [](const std::array<size_t, 15>& g) {
+                        return fmt::format(
+                            "take candidates: tracked faces {} edges {}; commit after a Rule 2 "
+                            "refusal: faces {} edges {} "
+                            "vertices {}; cut phase: tracked faces {}; R2 star: tracked faces {} "
+                            "edges {}; tips_now: "
+                            "tracked faces {} edges {}; give-up returns to label 0 on tracked "
+                            "faces {} edges {} "
+                            "vertices {}; give-up returns to label 0 that a labelled face (edge) "
+                            "kept before: edges {} "
+                            "vertices {}",
+                            g[0],
+                            g[1],
+                            g[2],
+                            g[3],
+                            g[4],
+                            g[5],
+                            g[6],
+                            g[7],
+                            g[11],
+                            g[12],
+                            g[8],
+                            g[9],
+                            g[10],
+                            g[13],
+                            g[14]);
+                    };
+                    logger().info(
+                        "\t[grow] RULE1 round {} (Rule 1 (purity), g = d; WMTK_GROW_PURE) this "
+                        "round: {}",
+                        round,
+                        gs(p1_r));
+                    logger().info(
+                        "\t[grow] RULE1 round {} summed over the run: {}",
+                        round,
+                        gs(p1_t));
+                    p1_r.fill(0);
+                    p1_free(round, "Growth");
+                }
                 star_step(round, "after Growth", true);
             }
             gp_step(round, "after Growth", true); // Task G', log only
