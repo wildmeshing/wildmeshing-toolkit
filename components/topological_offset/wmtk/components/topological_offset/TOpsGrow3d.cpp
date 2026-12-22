@@ -1,3 +1,6 @@
+#include "LabelChangeBall.hpp" // Task G1 (WMTK_GROW_LC_GUARD)
+#include "LabelChangeMeshes.hpp"
+#include "LabelChangeTest.hpp"
 #include "TopoOffsetTetMesh.h"
 
 #include <wmtk/utils/AMIPS.h>
@@ -1275,6 +1278,30 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_SHEET_ONESWEEP");
         return e != nullptr && std::string(e) == "1";
     }();
+    // EXPERIMENTAL (T6, 12-22; STATEMENT G' of agents/rule_exit_driven_cuts.txt), env
+    // WMTK_GROW_EXIT_CUTS=1, off by default; unset, m26 (TOpsGrow3d_c10a.cpp) exactly.
+    // G'1: in every round the take makes only R1 and the label: the three R1ROUNDS gates (R-dip,
+    // tips_now() for S and M, rule D) are closed in every round, and unlike R1ROUNDS the exit may
+    // pass. G'2: after Growth's fixed point (drain, step passes, STEP_FIX, the R2/R1 alternation)
+    // the exit's own scan (keep_scan()'s loops and scope: ks_tip_tet(), ks_dip_tet(),
+    // ks_edge_tip() ... ks_face_dip()) lists the failing simplices and each gets ONE split at
+    // its extreme point, by the point functions the take's cuts use: a tip edge at its highest
+    // point (sheet_tip(), M-edge's point; cut log kind 41), a tip face at its witness
+    // (sheet_tip_face(), M-face's; kind 42), a dip edge at the point edge_min() returns below
+    // delta - tol (D-edge's; kind 43), a dip face at face_min()'s point (D-face's; kind 44), or
+    // under WMTK_GROW_SHEET_DFACE=edge at its longest edge's midpoint, as the take's D-face does
+    // then (kind 45). A face is listed only if none of its edges fails (ks_face_tip() and
+    // ks_face_dip() return false then). G'3: back to the fixed point (queue1 = every front
+    // vertex, drain_e(), the R2/R1 alternation); G'2 and G'3 repeat until the scan finds
+    // nothing, a sweep makes no split, or 12 sweeps. Requires WMTK_GROW_SHEET_KEEP=1 (REVIEW 11,
+    // L3: KEEP's refusal of an R3 operation that makes or changes a tip or dip simplex closes the
+    // split / collapse cycle) and WMTK_GROW_STEP_FIX=1 (the fixed point G'3 returns to). Why:
+    // T2 (port_runs_i/T2/T2_report.txt), t100033_in at max_tol 20: round 1's Growth made 16858
+    // cut vertices and R3 removed 15316, at least 98% of them made by that Growth.
+    const bool exit_cuts = [] {
+        const char* e = std::getenv("WMTK_GROW_EXIT_CUTS");
+        return e != nullptr && std::string(e) == "1";
+    }();
     size_t os_v0 = 0; // vertex capacity when the round's Growth began (vertices below it are old)
     std::set<std::array<size_t, 2>> os_done_tip_e, os_done_d_e, os_done_rdip; // per round: treated
     std::set<std::array<size_t, 3>> os_done_tip_f, os_done_d_f;
@@ -1509,7 +1536,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         // kind 11 (a face or tet split), unless the caller is face_split_w() (M-face 21, D-face
         // 23): up to sheet27 those rows carried 11 too (PORT.md section 23). The logged position
         // is the split's own point; face_split_w() then moves the vertex to its exact point.
-        if (cut_kind != 21 && cut_kind != 23 && cut_kind != 28) cut_kind = 11; // 28: Task X
+        if (cut_kind != 21 && cut_kind != 23 && cut_kind != 28 && cut_kind != 42 && cut_kind != 44)
+            cut_kind = 11; // T6: 42, 44 // 28: Task X
         cut_note(m, size_t(-1), size_t(-1));
         if (post_split) post_split(m);
         return m;
@@ -2061,6 +2089,69 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (l != 0) l = 1;
     }
     assign_bands();
+    // Task C6 (12-22 night), EXPERIMENTAL env WMTK_GROW_INIT_BAND_TAG=<tag name> (off by default):
+    // the shrink test. The tets carrying that input tag, unless of I, start in O as a claim would
+    // put them there: label 2 and a band entry; so do their faces, edges and vertices not of I
+    // (vertices: m_is_on_input false, as the take sets it). f stays the distance to I (the distance
+    // tree is built from the label-1 complex before t_ops_grow()). Why here: Task C5 gave the label
+    // in topological_offset.cpp, before t_ops_grow(), and the setup above set it back to 1 (Z17C5S:
+    // 0 label-2 tets with a vertex beyond delta + tau before the first Growth, every release
+    // "releasable 0"). One band only.
+    if (const char* bt = std::getenv("WMTK_GROW_INIT_BAND_TAG")) {
+        if (nb != 1) log_and_throw_error("WMTK_GROW_INIT_BAND_TAG needs one band");
+        const auto it = m_tag_name_to_id.find(bt);
+        if (it == m_tag_name_to_id.end())
+            log_and_throw_error("WMTK_GROW_INIT_BAND_TAG: the input has no tag named {}", bt);
+        size_t nt = 0, nt1 = 0, nf = 0, ne = 0, nv = 0, nbeyond = 0;
+        for (const size_t tid : all_tids()) {
+            if (!m_tet_attribute[tid].tag.count(it->second)) continue;
+            if (m_tet_attribute[tid].label == 1) {
+                ++nt1;
+                continue;
+            }
+            const T4 q = sorted_tet(tid);
+            m_tet_attribute[tid].label = 2;
+            tband[q] = 0;
+            ++nt;
+            bool beyond = false;
+            for (const size_t v : q) beyond = beyond || dist(v) - deltas[0] > vtols[0];
+            nbeyond += beyond;
+            for (const F3& f : faces_of(q)) {
+                int& l = m_face_extra[fid_of(f)].label;
+                if (l == 0) {
+                    l = 2;
+                    fband[f] = 0;
+                    ++nf;
+                }
+            }
+            for (const E2& e : edges_of_tet(q)) {
+                int& l = m_edge_attribute[eid_of(e[0], e[1])].label;
+                if (l == 0) {
+                    l = 2;
+                    eband[ekey(e[0], e[1])] = 0;
+                    ++ne;
+                }
+            }
+            for (const size_t v : q) {
+                if (m_vertex_extra[v].label != 0) continue;
+                m_vertex_extra[v].label = 2;
+                m_vertex_extra[v].m_is_on_input = false;
+                set_vband(v, 0);
+                ++nv;
+            }
+        }
+        logger().info(
+            "\t[grow] WMTK_GROW_INIT_BAND_TAG={}: label 2 given to tets {} (tagged tets of I left "
+            "1: {}), faces {}, "
+            "edges {}, vertices {}; of the tets, with a vertex beyond delta + vtols at entry {}",
+            bt,
+            nt,
+            nt1,
+            nf,
+            ne,
+            nv,
+            nbeyond);
+    }
     std::string bands_str;
     for (size_t k = 0; nb > 1 && k < nb; ++k) {
         bands_str += fmt::format(
@@ -2706,7 +2797,29 @@ void TopoOffsetTetMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SHEET_DFACE=edge needs WMTK_GROW_SHEET_D=1");
     // Task R2 (12-21): rule R's lowest-point branch and the log of the fold edges left (at the fold
     // release, near the end of this function)
-    const bool fold_band = [] {
+    // Task C7 (12-22 night): WMTK_GROW_FOLD_RELEASE=step, THE PASS' (comment at the fold release).
+    // Under it WMTK_GROW_FOLD_RELEASE_BAND, _FREE and _STARTS are not read (logged at the pass when
+    // set).
+    const bool fold_step = [] {
+        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE");
+        return e != nullptr && std::string(e) == "step";
+    }();
+    // Task C9 (12-22 night), EXPERIMENTAL env WMTK_GROW_FOLD_STEP_ANY=1 (off by default; needs
+    // WMTK_GROW_FOLD_RELEASE=step): THE PASS'' (comment at the fold release).
+    const bool fold_any = [] {
+        const char* e = std::getenv("WMTK_GROW_FOLD_STEP_ANY");
+        return e != nullptr && (std::string(e) == "1" || std::string(e) == "tet");
+    }();
+    // Task C10: =tet keeps C9's form (B's other side bounded on the whole tet); =1 reads it on T's
+    // edges and faces
+    const bool fold_any_tet = [] {
+        const char* e = std::getenv("WMTK_GROW_FOLD_STEP_ANY");
+        return e != nullptr && std::string(e) == "tet";
+    }();
+    if (fold_any && !fold_step)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_STEP_ANY needs WMTK_GROW_FOLD_RELEASE=step");
+    const bool fold_band = !fold_step && [] {
         const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_BAND");
         return e != nullptr && std::string(e) == "1";
     }();
@@ -2719,7 +2832,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_BAND needs WMTK_GROW_FOLD_RELEASE "
             "(tau or v)");
     // Task R3 (12-21): rule R' at the fold release (comment there)
-    const bool fold_free = [] {
+    const bool fold_free = !fold_step && [] {
         const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_FREE");
         return e != nullptr && std::string(e) == "1";
     }();
@@ -2730,6 +2843,1629 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE needs "
                 "WMTK_GROW_FOLD_RELEASE=v");
     }
+    // Task R4 (12-21): rule R' with the larger start set at the fold release (comment there)
+    const bool fold_starts = !fold_step && [] {
+        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_STARTS");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (fold_starts && !fold_free)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_STARTS needs "
+            "WMTK_GROW_FOLD_RELEASE_FREE=1");
+    // Task G1 (12-21), EXPERIMENTAL env WMTK_GROW_LC_GUARD=1 (off by default; agents/rule_G_guard.txt, its
+    // SPECIFICATION FOR THE CODER). Invariant: every change of a tet's label that Growth makes
+    // passes main's one-cell label-change test (label_change::keeps_topology_3d,
+    // LabelChangeTest.hpp, Theorem 2), main's ball rule (keeps_topology_ball_3d) or main's sequence
+    // of proven steps (steps_ok, Optimize3d.cpp), read on the labels as they stand, so each change
+    // keeps every stratum of tet types (the band, its front, the input region, the box) up to a
+    // homeomorphism isotopic to the identity, and the front stays a manifold surface from a
+    // manifold start. Types: main's (label, topology tag set) plus the band index for label 2; the
+    // box is the test's own outside. Marks: a face of the input complex (face label 1) or with no
+    // tet across (the box); an edge of label 1 or on a marked face; a vertex of label 1 or on a
+    // marked edge. Tagged feature edges and anchors are not marked (task
+    // G1, point 3). Why: Task N1 (port_runs_i/N1/N1_report.txt) found every edge with more than two front faces and
+    // every vertex whose front faces form more than one group, in three traced runs, made by a
+    // statement of Growth that sets a tet's label with no topology test: release_at() (PR 1253's
+    // cases) and the take's commit (ours: labels 2 0 0 2 0 0 around an edge). The guard acts only
+    // for a band whose self_touch is 0.
+    const bool g_env = [] {
+        const char* e = std::getenv("WMTK_GROW_LC_GUARD");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    std::vector<char> g_act(nb, 0);
+    if (g_env) {
+        for (size_t k = 0; k < nb; ++k) {
+            g_act[k] = self_touch[k] ? 0 : 1;
+            if (self_touch[k])
+                logger().info(
+                    "\t[grow] LC_GUARD (WMTK_GROW_LC_GUARD=1): band {} may touch itself "
+                    "(self_touch 1): the guard does "
+                    "nothing for it",
+                    k);
+        }
+        // The x3 relabel sets the labels of an operation's new tets inside m_t_ops_grow_check(),
+        // with no test; its switch is not part of the candidate configuration (task G1, point 4).
+        if (const char* e = std::getenv("WMTK_GROW_X3"); e != nullptr && std::string(e) == "1")
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LC_GUARD needs WMTK_GROW_X3 unset (its relabel "
+                "sets tet labels "
+                "inside a mesh operation with no test)");
+    }
+    bool g_any = false;
+    for (const char a : g_act) g_any = g_any || a != 0;
+    // Task G1b (T3): the scope of the two types, checked at the start with the guard on; each is an
+    // error that stops the run: more than one band (a band other than the tet's own would need a
+    // type of its own, not coded); a face of the input complex that no tet of label 1 holds
+    // (lower-dimensional input: the solid region has no volume there). Both counts are logged in
+    // any case.
+    if (g_env) {
+        size_t n_if = 0, n_if_free = 0;
+        for (const Tuple& t : get_faces()) {
+            if (m_face_extra[t.fid(*this)].label != 1) continue;
+            ++n_if;
+            bool held = m_tet_attribute[t.tid(*this)].label == 1;
+            if (const std::optional<Tuple> o = t.switch_tetrahedron(*this))
+                held = held || m_tet_attribute[o->tid(*this)].label == 1;
+            n_if_free += held ? 0 : 1;
+        }
+        logger().info(
+            "\t[grow] LC_GUARD scope (WMTK_GROW_LC_GUARD=1): bands {}; faces of the input complex "
+            "{}, of them held by no tet "
+            "of label 1 {}",
+            nb,
+            n_if,
+            n_if_free);
+        if (nb > 1)
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LC_GUARD: more than one band (the two types "
+                "cover one band)");
+        if (n_if_free > 0)
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LC_GUARD: {} faces of the input complex are "
+                "held by no tet of label 1 "
+                "(the two types need an input complex made of tets)",
+                n_if_free);
+    }
+    std::set<int> g_exit_guard_rounds; // Task G1b: rounds whose exit check was held only by the
+                                       // guard (definition at the exit check)
+    const auto g_on_k = [&](const int k) {
+        return k >= 0 && size_t(k) < nb && g_act[size_t(k)] != 0;
+    };
+    using GTags = std::decay_t<decltype(m_offset_params.topology_tags(m_tet_attribute[0].tag))>;
+    struct GType
+    {
+        int label = 0, band = -1;
+        GTags tags;
+        bool operator==(const GType& o) const
+        {
+            return label == o.label && band == o.band && tags == o.tags;
+        }
+    };
+    const label_change::TetView g_view{*this};
+    // Task G1b (T1, rule_G_guard.txt's CORRECTION AFTER THE FIRST MEASUREMENT): two kinds of type.
+    // SOLID (label 1, set here as 1): a tet of label 1 (the input complex) or 2 (the band), with no
+    // tag set; OPEN (0): a tet of label 0 with its topology tag set as main has it. A change is
+    // asked as OPEN -> SOLID (the take's commit) or SOLID -> OPEN (a release); the label written
+    // stays 2 or 0. Why: with main's types (label 1 and 2 apart) rule L1 refused every first tet
+    // next to the input complex, as no neighbour had the band's type. MEASURED (Task G1, m9): 0
+    // tets committed; 26668 (p05_piece15_in, PR 1253's behaviour) and 575160 (t100033_in at 0.20
+    // delta) refused by L1.
+    const auto g_type = [&](const size_t c) {
+        GType r;
+        r.label = m_tet_attribute[c].label != 0 ? 1 : 0;
+        r.band = -1;
+        if (r.label == 0) r.tags = m_offset_params.topology_tags(m_tet_attribute[c].tag);
+        return r;
+    };
+    const auto g_to = [&](const size_t c, const int to_label, const int to_band) {
+        (void)to_band;
+        GType r;
+        r.label = to_label != 0 ? 1 : 0;
+        r.band = -1;
+        if (r.label == 0) r.tags = m_offset_params.topology_tags(m_tet_attribute[c].tag);
+        return r;
+    };
+    // Task G1b (T2): marks, the box only: a face with no tet across, and the edges and vertices of
+    // such a face. Nothing of the input complex: the band's first layer changes exactly the tets on
+    // the input complex's boundary.
+    const auto g_mark_face = [&](const std::array<size_t, 3>& fv) {
+        F3 f{{fv[0], fv[1], fv[2]}};
+        std::sort(f.begin(), f.end());
+        return tids_at_face(f).size() < 2; // the box
+    };
+    const auto g_mark_edge = [&](const size_t a, const size_t b) {
+        for (const size_t t : tids_at_edge(a, b))
+            for (const size_t z : sorted_tet(t)) {
+                if (z == a || z == b) continue;
+                if (g_mark_face({{a, b, z}})) return true;
+            }
+        return false;
+    };
+    const auto g_mark_vertex = [&](const size_t v) {
+        for (const size_t t : tids_at(v))
+            for (const size_t w : sorted_tet(t))
+                if (w != v && g_mark_edge(v, w)) return true;
+        return false;
+    };
+    const auto g_why_name = [](const label_change::Refusal w) {
+        using R = label_change::Refusal;
+        return w == R::Sides    ? "Sides"
+               : w == R::Edge   ? "Edge"
+               : w == R::Vertex ? "Vertex"
+               : w == R::Held   ? "Held"
+                                : "none";
+    };
+    // G1: tet t to (to_label, to_band), on the labels as they stand
+    const auto g1 =
+        [&](const size_t t, const int to_label, const int to_band, label_change::Refusal* why) {
+            return label_change::keeps_topology_3d(
+                g_view,
+                t,
+                g_to(t, to_label, to_band),
+                g_type,
+                g_mark_face,
+                g_mark_edge,
+                g_mark_vertex,
+                why);
+        };
+    // Task G2 (12-21), log only (WMTK_GROW_LC_LEFT=1): where main's test refuses tet t's change to
+    // to_label: the rule and the simplex of t, read in the test's own order (LabelChangeTest.hpp,
+    // keeps_topology_3d: L1; M on the four faces; the edges i < j: M, then L2; the vertices: M,
+    // then L3 (i), (ii), (iii)) with the guard's types and marks, and with the header's own
+    // helpers. The test returns the rule only; the lead asked for the simplex (Task G2, A.2). why
+    // None: the test passes now.
+    struct GWhere
+    {
+        label_change::Refusal why = label_change::Refusal::None;
+        int dim = -1; // the refusing simplex: 3 the tet, 2 a face, 1 an edge, 0 a vertex
+        std::array<size_t, 3> s{{0, 0, 0}};
+        std::string sub;
+    };
+    const auto g_where = [&](const size_t t, const int to_label) {
+        using OT = std::optional<GType>;
+        using R = label_change::Refusal;
+        namespace lcd = label_change::detail;
+        GWhere r;
+        const GType ta = g_type(t), tb = g_to(t, to_label, -1);
+        if (ta == tb) return r;
+        const std::array<size_t, 4> tv = g_view.cell_vertices(t);
+        std::array<OT, 4> phi;
+        std::array<std::array<size_t, 3>, 4> face;
+        for (int i = 0; i < 4; ++i) {
+            int j2 = 0;
+            for (int j = 0; j < 4; ++j)
+                if (j != i) face[size_t(i)][size_t(j2++)] = tv[size_t(j)];
+            std::sort(face[size_t(i)].begin(), face[size_t(i)].end());
+            const std::optional<size_t> o = g_view.cell_across(t, face[size_t(i)]);
+            phi[size_t(i)] = o ? OT(g_type(*o)) : OT();
+        }
+        const auto tn = [](const OT& x) {
+            return !x ? std::string("box") : std::string(x->label != 0 ? "solid" : "open");
+        };
+        const auto tl = [&](const std::vector<OT>& v) {
+            std::string q;
+            for (const OT& x : v) q += (q.empty() ? "" : " ") + tn(x);
+            return q;
+        };
+        bool ha = false, hb = false;
+        for (const OT& x : phi) {
+            ha = ha || x == OT(ta);
+            hb = hb || x == OT(tb);
+        }
+        if (!ha || !hb) {
+            r.why = R::Sides;
+            r.dim = 3;
+            r.sub = fmt::format(
+                "types across its four faces {} {} {} {}",
+                tn(phi[0]),
+                tn(phi[1]),
+                tn(phi[2]),
+                tn(phi[3]));
+            return r;
+        }
+        for (size_t i = 0; i < 4; ++i)
+            if (g_mark_face(face[i])) {
+                r.why = R::Held;
+                r.dim = 2;
+                r.s = face[i];
+                r.sub = "a face with no tet across";
+                return r;
+            }
+        const auto fixed = [&](const std::vector<OT>& Pt) {
+            return lcd::has(Pt, OT(ta)) && lcd::has(Pt, OT(tb));
+        };
+        for (size_t i = 0; i < 4; ++i)
+            for (size_t j = i + 1; j < 4; ++j) {
+                std::vector<OT> Pt;
+                for (size_t q = 0; q < 4; ++q)
+                    if (q != i && q != j) lcd::add(Pt, phi[q]);
+                if (fixed(Pt)) continue;
+                if (g_mark_edge(tv[i], tv[j])) {
+                    r.why = R::Held;
+                    r.dim = 1;
+                    r.s = {{tv[i], tv[j], 0}};
+                    r.sub = "an edge on the box";
+                    return r;
+                }
+                const int ch = lcd::changes_around_edge_3d(
+                    g_view,
+                    tv[i],
+                    tv[j],
+                    std::optional<size_t>(t),
+                    g_type);
+                if (ch > 1) {
+                    r.why = R::Edge;
+                    r.dim = 1;
+                    r.s = {{tv[i], tv[j], 0}};
+                    r.sub = fmt::format("L2: type changes around it, the tet left out, {}", ch);
+                    return r;
+                }
+            }
+        for (size_t i = 0; i < 4; ++i) {
+            std::vector<OT> Pt;
+            for (size_t q = 0; q < 4; ++q)
+                if (q != i) lcd::add(Pt, phi[q]);
+            if (fixed(Pt)) continue;
+            const size_t v = tv[i];
+            r.dim = 0;
+            r.s = {{v, 0, 0}};
+            if (g_mark_vertex(v)) {
+                r.why = R::Held;
+                r.sub = "a vertex on the box";
+                return r;
+            }
+            std::vector<size_t> cs;
+            for (const size_t c : g_view.cells_around_vertex(v))
+                if (c != t) cs.push_back(c);
+            std::map<size_t, size_t> idx;
+            for (size_t q = 0; q < cs.size(); ++q) idx[cs[q]] = q;
+            std::vector<OT> T0;
+            bool on_box = false;
+            for (size_t q = 0; q < 4; ++q)
+                if (q != i && !phi[q]) on_box = true;
+            lcd::UnionFind uf(cs.size());
+            for (const size_t c : cs) {
+                lcd::add(T0, OT(g_type(c)));
+                const std::array<size_t, 4> cv = g_view.cell_vertices(c);
+                for (size_t s4 = 0; s4 < 4; ++s4) {
+                    if (cv[s4] == v) continue;
+                    std::array<size_t, 3> f;
+                    size_t j2 = 0;
+                    for (size_t q = 0; q < 4; ++q)
+                        if (q != s4) f[j2++] = cv[q];
+                    std::sort(f.begin(), f.end());
+                    const std::optional<size_t> o = g_view.cell_across(c, f);
+                    if (!o)
+                        on_box = true;
+                    else if (*o != t && g_type(c) == g_type(*o))
+                        uf.join(idx.at(c), idx.at(*o));
+                }
+            }
+            if (on_box) lcd::add(T0, OT());
+            r.why = R::Vertex;
+            if (!lcd::same_set(T0, Pt)) {
+                r.sub = fmt::format(
+                    "L3 (i): the types at it other than the tet's ({}) are not its "
+                    "face-neighbours' ({})",
+                    tl(T0),
+                    tl(Pt));
+                return r;
+            }
+            size_t regions = on_box ? 1 : 0;
+            for (size_t q = 0; q < cs.size(); ++q)
+                if (uf.find(q) == q) ++regions;
+            if (regions != Pt.size()) {
+                r.sub = fmt::format(
+                    "L3 (ii): {} regions through faces for {} types ({})",
+                    regions,
+                    Pt.size(),
+                    tl(Pt));
+                return r;
+            }
+            std::vector<size_t> xs;
+            for (const size_t c : cs)
+                for (const size_t x : g_view.cell_vertices(c))
+                    if (x != v && std::find(tv.begin(), tv.end(), x) == tv.end() &&
+                        std::find(xs.begin(), xs.end(), x) == xs.end())
+                        xs.push_back(x);
+            int junctions = 0, junctions3 = 0;
+            for (const size_t x : xs) {
+                const int ch = lcd::changes_around_edge_3d(g_view, v, x, std::nullopt, g_type);
+                if (ch >= 3) {
+                    ++junctions;
+                    junctions3 += ch == 3 ? 1 : 0;
+                }
+            }
+            if ((Pt.size() <= 2 && junctions != 0) ||
+                (Pt.size() == 3 && !(junctions == 1 && junctions3 == 1))) {
+                r.sub = fmt::format(
+                    "L3 (iii): edges vx (x not of the tet) with three or more type changes {} "
+                    "(three exactly {}), types {} ({})",
+                    junctions,
+                    junctions3,
+                    Pt.size(),
+                    tl(Pt));
+                return r;
+            }
+            r.why = R::None;
+            r.dim = -1;
+        }
+        return r;
+    };
+    const auto g_where_str = [&](const GWhere& w) {
+        if (w.why == label_change::Refusal::None) return std::string("the test passes");
+        const std::string sx = w.dim == 3   ? std::string("the tet")
+                               : w.dim == 2 ? fmt::format("face ({} {} {})", w.s[0], w.s[1], w.s[2])
+                               : w.dim == 1 ? fmt::format("edge {}-{}", w.s[0], w.s[1])
+                                            : fmt::format("vertex {}", w.s[0]);
+        return fmt::format("{} at {}: {}", g_why_name(w.why), sx, w.sub);
+    };
+    const auto g_set = [&](const size_t t, const int to_label, const int to_band) {
+        const T4 q = sorted_tet(t);
+        m_tet_attribute[t].label = to_label;
+        if (to_label == 2 && to_band >= 0)
+            tband[q] = to_band;
+        else
+            tband.erase(q);
+    };
+    // main's sequence of proven steps (steps_ok): each tet alone by G1, on the labels the steps
+    // before it leave, passes until a pass changes none; the labels are set back; returns the tets
+    // no step got through (each with its last refusal in *last)
+    const auto g_steps = [&](const std::vector<size_t>& group,
+                             const int to_label,
+                             const int to_band,
+                             std::map<size_t, label_change::Refusal>* last) {
+        std::vector<std::tuple<size_t, int, int>> saved;
+        for (const size_t t : group) saved.emplace_back(t, m_tet_attribute[t].label, band_t(t));
+        std::set<size_t> left(group.begin(), group.end());
+        for (bool progress = true; progress && !left.empty();) {
+            progress = false;
+            for (const size_t t : std::vector<size_t>(left.begin(), left.end())) {
+                label_change::Refusal w = label_change::Refusal::None;
+                if (g1(t, to_label, to_band, &w)) {
+                    g_set(t, to_label, to_band);
+                    left.erase(t);
+                    progress = true;
+                } else if (last)
+                    (*last)[t] = w;
+            }
+        }
+        for (const auto& [t, l, b] : saved) g_set(t, l, b);
+        return std::vector<size_t>(left.begin(), left.end());
+    };
+    // main's ball rule for a group (ball_refusal(), Optimize3d.cpp): parted by (type, new type), at
+    // most two parts, asked in either order with the parts before it changed; Refusal::None if it
+    // passes
+    const auto g_ball =
+        [&](const std::vector<size_t>& group, const int to_label, const int to_band) {
+            using R = label_change::Refusal;
+            if (group.empty()) return R::None;
+            std::vector<std::pair<GType, std::vector<size_t>>> parts;
+            std::vector<GType> from;
+            for (const size_t t : group) {
+                const GType to = g_to(t, to_label, to_band), fr = g_type(t);
+                size_t i = 0;
+                while (i < parts.size() && !(parts[i].first == to && from[i] == fr)) ++i;
+                if (i == parts.size()) {
+                    parts.push_back({to, {}});
+                    from.push_back(fr);
+                }
+                parts[i].second.push_back(t);
+            }
+            if (parts.size() > 2) return R::Sides;
+            R first = R::None;
+            std::vector<size_t> order(parts.size());
+            std::iota(order.begin(), order.end(), size_t(0));
+            do {
+                std::map<size_t, GType> moved_to;
+                const auto ty = [&](const size_t c) {
+                    const auto it = moved_to.find(c);
+                    return it != moved_to.end() ? it->second : g_type(c);
+                };
+                R why = R::None;
+                for (const size_t i : order) {
+                    if (!label_change::keeps_topology_ball_3d(
+                            g_view,
+                            parts[i].second,
+                            parts[i].first,
+                            ty,
+                            g_mark_face,
+                            g_mark_edge,
+                            g_mark_vertex,
+                            &why))
+                        break;
+                    for (const size_t c : parts[i].second) moved_to.emplace(c, parts[i].first);
+                }
+                if (why == R::None) return R::None;
+                if (first == R::None) first = why;
+            } while (std::next_permutation(order.begin(), order.end()));
+            return first;
+        };
+    // G2's refused set R (per round): the tets a take's commit refused, each with its vertices'
+    // positions; a tet in R is not a candidate of the take nor of ef_star(). An entry is dropped
+    // when a vertex of the tet moved; a split tet is gone (its sorted vertices no longer form a
+    // tet), so its entry is never read again.
+    std::map<T4, std::array<Vector3d, 4>> g_R;
+    const auto g_in_R = [&](const T4& q) {
+        const auto it = g_R.find(q);
+        if (it == g_R.end()) return false;
+        for (size_t i = 0; i < 4; ++i)
+            if (!(P(q[i]) == it->second[i])) {
+                g_R.erase(it);
+                return false;
+            }
+        return true;
+    };
+    std::set<size_t>
+        g_rel_refused; // G3: the vertices whose release was refused this round (read by drain)
+    std::vector<int> c14_lab; // Task C14: the tet labels at the end of the round's last fixed-point
+                              // pass (WMTK_GROW_FRESH=1)
+    size_t c14_vc = 0;
+    bool c14_lab_ok = false;
+    // Task G2 (12-21), log only, EXPERIMENTAL env WMTK_GROW_LC_LEFT=1 (off by default; needs
+    // WMTK_GROW_LC_GUARD=1): the rule and the simplex of each tet the take's commit refused this
+    // round, read when it was refused (g_where()).
+    const bool lcl_env = [] {
+        const char* e = std::getenv("WMTK_GROW_LC_LEFT");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (lcl_env && !g_env)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LC_LEFT needs WMTK_GROW_LC_GUARD=1");
+    std::map<T4, std::string> g_R_note;
+    struct GRound
+    {
+        std::array<size_t, 5>
+            why{}; // the take's refused tets by their last refusal (index: Refusal)
+        size_t refused = 0, inside = 0, tests = 0, committed = 0, rel_ref = 0, other_ref = 0,
+               lc_ref = 0, v3_ref = 0;
+        double inside_min = std::numeric_limits<double>::infinity(),
+               rel_max = -std::numeric_limits<double>::infinity();
+    };
+    GRound g_round, g_total;
+    size_t g_fr_ref = 0,
+           g_fr_ref_c14 =
+               0; // the fold release: refused by G1; of them with conditions 1 to 4 holding
+    size_t g_scan_n = 0, g_scan_max_e = 0, g_scan_max_v = 0, g_scan_bad = 0;
+    double g_scan_s = 0;
+    // G5: the whole-mesh scan. A front face is a face between a tet of label 1 or 2 and a tet of
+    // label 0 (task G1's words; the box is not a tet). Counts: edges with more than two front
+    // faces, vertices whose front faces form more than one group (faces joined across the edges at
+    // the vertex). With the guard on both must be 0.
+    const auto g_ring = [&](const size_t a,
+                            const size_t b) { // the labels around edge a-b in cyclic order
+        const std::vector<size_t> ts = tids_at_edge(a, b);
+        const auto across = [&](const size_t t, const size_t z) -> size_t {
+            F3 f{{a, b, z}};
+            std::sort(f.begin(), f.end());
+            for (const size_t t2 : tids_at_face(f))
+                if (t2 != t) return t2;
+            return size_t(-1);
+        };
+        size_t start = ts.empty() ? size_t(-1) : ts[0];
+        for (const size_t t : ts)
+            for (const size_t z : sorted_tet(t))
+                if (z != a && z != b && across(t, z) == size_t(-1)) start = t;
+        std::string r;
+        std::set<size_t> seen;
+        for (size_t cur = start; cur != size_t(-1) && seen.insert(cur).second;) {
+            r += fmt::format(" {}", m_tet_attribute[cur].label);
+            size_t nx = size_t(-1);
+            for (const size_t z : sorted_tet(cur))
+                if (z != a && z != b) {
+                    const size_t o = across(cur, z);
+                    if (o != size_t(-1) && !seen.count(o)) nx = o;
+                }
+            cur = nx;
+        }
+        return fmt::format("edge {}-{}: labels around it (tets {}):{}", a, b, ts.size(), r);
+    };
+    const auto g_scan = [&](const int rnd, const char* when) {
+        const double t0 = elapsed();
+        std::map<E2, size_t> ec;
+        std::map<size_t, std::vector<F3>> vf;
+        for (const Tuple& t : get_faces()) {
+            const std::optional<Tuple> o = t.switch_tetrahedron(*this);
+            if (!o) continue;
+            if ((m_tet_attribute[t.tid(*this)].label != 0) ==
+                (m_tet_attribute[o->tid(*this)].label != 0))
+                continue;
+            const auto fv = get_face_vids(t);
+            F3 f{{fv[0], fv[1], fv[2]}};
+            std::sort(f.begin(), f.end());
+            for (int i = 0; i < 3; ++i) {
+                ++ec[ekey(f[size_t(i)], f[size_t((i + 1) % 3)])];
+                vf[f[size_t(i)]].push_back(f);
+            }
+        }
+        std::vector<E2> bad_e;
+        for (const auto& [e, n] : ec)
+            if (n > 2) bad_e.push_back(e);
+        size_t bad_v = 0;
+        std::vector<size_t> bad_vs;
+        for (const auto& [x, ff] : vf) {
+            std::vector<size_t> p(ff.size());
+            std::iota(p.begin(), p.end(), size_t(0));
+            const std::function<size_t(size_t)> root = [&](const size_t i) {
+                return p[i] == i ? i : (p[i] = root(p[i]));
+            };
+            std::map<size_t, size_t> first;
+            for (size_t i = 0; i < ff.size(); ++i)
+                for (const size_t v : ff[i]) {
+                    if (v == x) continue;
+                    const auto [it, ins] = first.insert({v, i});
+                    if (!ins) p[root(i)] = root(it->second);
+                }
+            size_t g = 0;
+            for (size_t i = 0; i < p.size(); ++i) g += root(i) == i ? 1 : 0;
+            if (g > 1) {
+                ++bad_v;
+                if (bad_vs.size() < 5) bad_vs.push_back(x);
+            }
+        }
+        const double dt = elapsed() - t0;
+        g_scan_s += dt;
+        ++g_scan_n;
+        g_scan_max_e = std::max(g_scan_max_e, bad_e.size());
+        g_scan_max_v = std::max(g_scan_max_v, bad_v);
+        logger().info(
+            "\t[grow] round {} LC_GUARD scan {}: edges with more than two front faces {}, vertices "
+            "whose front faces form "
+            "more than one group {}; scan {:.3f} s",
+            rnd,
+            when,
+            bad_e.size(),
+            bad_v,
+            dt);
+        if (bad_e.empty() && bad_v == 0) return;
+        ++g_scan_bad;
+        std::string w;
+        for (size_t i = 0; i < bad_e.size() && i < 5; ++i)
+            w += " [" + g_ring(bad_e[i][0], bad_e[i][1]) + "]";
+        for (const size_t x : bad_vs) w += fmt::format(" [vertex {}]", x);
+        logger().error(
+            "\t[grow] round {} LC_GUARD scan {}: the front is not a manifold surface with the "
+            "guard on: edges with more "
+            "than two front faces {}, vertices whose front faces form more than one group {};{}",
+            rnd,
+            when,
+            bad_e.size(),
+            bad_v,
+            w);
+    };
+    // Task B1 (12-21), EXPERIMENTAL, both OFF BY DEFAULT (Uday 19:15: the manuscript's step plus
+    // two rules for the
+    // volumetric case; agents/rule_G_guard.txt, REVIEW 4 and REVIEW 5, both proved and reviewed).
+    // Rule A, env WMTK_GROW_PURE=1 (purity): when release_at() gives tets up, every face, edge and
+    // vertex of them with label 2 that no solid tet (label 1 or 2) holds any more, and no simplex
+    // of O one dimension up, leaves O, link simplices included. Simplices of label 1 and simplices
+    // of the tracked complex (a feature of dimension <= 2) are never touched. Why: REVIEW 3 (F3)
+    // and A2's record 5: a link face left in O by a release counts in Cl St_O of its vertices, so S
+    // full can fail at a later take and a whole star can make the band touch itself (K3). Rule B,
+    // env WMTK_GROW_DISC=1 (the disc condition, REVIEW 4 C* and REVIEW 5 E2, E3). L is the link of
+    // s, closed on the box by a cone over its boundary edges from one extra point (its triangles
+    // are not solid). The disc test of a set X of triangles of L: X = L passes; else X must be
+    // non-empty, connected through shared edges, one fan at each of its vertices, and the rest of L
+    // connected through shared edges (REVIEW 4, point 4). Take: D u P must pass (D the link
+    // triangles of the solid tets at s, P those of the tets to be claimed); else each piece Q of P
+    // (pieces joined through a vertex) is claimed iff D u Q passes, the others are left out.
+    // Release: the mirror, with U (the link triangles of the open tets at s, plus the cone) and the
+    // mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where the band touches
+    // itself at the end was made by a change that fails this test.
+    const bool pure_on = [] {
+        const char* e = std::getenv("WMTK_GROW_PURE");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const bool disc_on = [] {
+        const char* e = std::getenv("WMTK_GROW_DISC");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    const size_t b1_omega = std::numeric_limits<size_t>::max(); // the cone's extra point
+    struct B1Link
+    {
+        std::map<size_t, F3> tri; // per tet at s, its link triangle (sorted)
+        std::vector<F3> cone; // one triangle per boundary edge of L (s on the box)
+    };
+    const auto b1_link = [&](const size_t s) {
+        B1Link r;
+        std::map<E2, size_t> ec;
+        for (const size_t t : tids_at(s)) {
+            F3 f{{0, 0, 0}};
+            size_t i = 0;
+            for (const size_t v : sorted_tet(t))
+                if (v != s && i < 3) f[i++] = v;
+            r.tri[t] = f;
+            for (const E2& e : edges_of_face(f)) ++ec[e];
+        }
+        for (const auto& [e, n] : ec)
+            if (n == 1) r.cone.push_back(F3{{e[0], e[1], b1_omega}});
+        return r;
+    };
+    const auto b1_edge_conn = [&](const std::vector<F3>& T) {
+        if (T.empty()) return true;
+        std::vector<size_t> p(T.size());
+        std::iota(p.begin(), p.end(), size_t(0));
+        const std::function<size_t(size_t)> r = [&](const size_t i) {
+            return p[i] == i ? i : (p[i] = r(p[i]));
+        };
+        std::map<E2, size_t> first;
+        for (size_t i = 0; i < T.size(); ++i)
+            for (const E2& e : edges_of_face(T[i])) {
+                const auto [it, ins] = first.insert({e, i});
+                if (!ins) p[r(i)] = r(it->second);
+            }
+        size_t n = 0;
+        for (size_t i = 0; i < T.size(); ++i) n += r(i) == i;
+        return n == 1;
+    };
+    // X a subset of A (A: all of L with the cone)
+    const auto b1_disc = [&](const std::set<F3>& X, const std::set<F3>& A) {
+        if (X.size() == A.size()) return true;
+        if (X.empty()) return false;
+        const std::vector<F3> xv(X.begin(), X.end());
+        std::vector<F3> cv;
+        for (const F3& f : A)
+            if (!X.count(f)) cv.push_back(f);
+        if (!b1_edge_conn(xv) || !b1_edge_conn(cv)) return false;
+        std::map<size_t, std::vector<size_t>> at;
+        for (size_t i = 0; i < xv.size(); ++i)
+            for (const size_t v : xv[i]) at[v].push_back(i);
+        for (const auto& [v, idx] : at) {
+            std::vector<size_t> p(idx.size());
+            std::iota(p.begin(), p.end(), size_t(0));
+            const std::function<size_t(size_t)> r = [&](const size_t i) {
+                return p[i] == i ? i : (p[i] = r(p[i]));
+            };
+            for (size_t a = 0; a < idx.size(); ++a)
+                for (size_t b = a + 1; b < idx.size(); ++b) {
+                    size_t common = 0;
+                    for (const size_t x : xv[idx[a]])
+                        common +=
+                            std::find(xv[idx[b]].begin(), xv[idx[b]].end(), x) != xv[idx[b]].end();
+                    if (common >= 2) p[r(a)] = r(b);
+                }
+            size_t n = 0;
+            for (size_t a = 0; a < idx.size(); ++a) n += r(a) == a;
+            if (n > 1) return false;
+        }
+        return true;
+    };
+    // the pieces of a set of tets at s, by their link triangles joined through a vertex
+    const auto b1_pieces = [&](const std::vector<size_t>& ts, const B1Link& lk) {
+        std::vector<size_t> p(ts.size());
+        std::iota(p.begin(), p.end(), size_t(0));
+        const std::function<size_t(size_t)> r = [&](const size_t i) {
+            return p[i] == i ? i : (p[i] = r(p[i]));
+        };
+        std::map<size_t, size_t> first;
+        for (size_t i = 0; i < ts.size(); ++i)
+            for (const size_t v : lk.tri.at(ts[i])) {
+                const auto [it, ins] = first.insert({v, i});
+                if (!ins) p[r(i)] = r(it->second);
+            }
+        std::map<size_t, std::vector<size_t>> g;
+        for (size_t i = 0; i < ts.size(); ++i) g[r(i)].push_back(ts[i]);
+        std::vector<std::vector<size_t>> out;
+        for (auto& [k0, v] : g) out.push_back(v);
+        return out;
+    };
+    // Task T9 (12-22), EXPERIMENTAL env WMTK_GROW_BOX_MEMO=1 (off by default): b1_on_box() by
+    // counting, not by a face query per face. Invariant: every tet holding a face f with sig[0] in
+    // f is a tet at sig[0], so the number of tets at sig[0] that have f as a face is
+    // tids_at_face(f).size(); a face of them holding sig with count one is a face with one tet, the
+    // same answer as below. No labels are read and nothing is kept between calls, so no write site
+    // needs a hook. (The name says memo; it is a recount of the star, exact by the identity above.)
+    // MEASURED (T8, check D, arm G1 on t100033_in max_tol 20): the box test was 73% of round 1's
+    // Growth samples, through tids_at_face().
+    const bool box_memo = [] {
+        const char* e = std::getenv("WMTK_GROW_BOX_MEMO");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // sig (sorted vertices) lies on the box: it is a face of a face with one tet
+    const auto b1_on_box = [&](const std::vector<size_t>& sig) {
+        if (box_memo) { // Task T9 (comment at box_memo)
+            std::vector<F3> fs;
+            for (const size_t t : tids_at(sig[0]))
+                for (const F3& f : faces_of(sorted_tet(t))) {
+                    bool all = true;
+                    for (const size_t x : sig)
+                        all = all && std::find(f.begin(), f.end(), x) != f.end();
+                    if (all) fs.push_back(f);
+                }
+            std::sort(fs.begin(), fs.end());
+            for (size_t i = 0; i < fs.size();) {
+                size_t j = i + 1;
+                while (j < fs.size() && fs[j] == fs[i]) ++j;
+                if (j - i == 1) return true;
+                i = j;
+            }
+            return false;
+        }
+        for (const size_t t : tids_at(sig[0]))
+            for (const F3& f : faces_of(sorted_tet(t))) {
+                bool all = true;
+                for (const size_t x : sig) all = all && std::find(f.begin(), f.end(), x) != f.end();
+                if (all && tids_at_face(f).size() == 1) return true;
+            }
+        return false;
+    };
+    // Task C1 (12-21 night), one step with no direction (agents/rule_ONE_step.txt, REVIEW 6 and the lead's handling):
+    // the release is the take's step for the open side, so it reads the take's own forbidden rule,
+    // l exemption and gap cut, called with the side as a parameter (take(s, st, mode, claimed_vs,
+    // 1, &out); no copy). Side 1 reads W, the open tets with their faces and the box boundary (the
+    // cone of REVIEW 5, E3), no tags (they forbid claims only), and label-1 tets are never given up
+    // (REVIEW 6, Q4 (c)). MEASURED (C1 trace, p05_piece15_in PR-1253, PURE + DISC): all 500 band
+    // tets the release kept were kept by a forbidden link vertex, none by the disc test.
+    // EXPERIMENTAL, OFF BY DEFAULT, env WMTK_GROW_DISC_GAP=1 (needs WMTK_GROW_DISC=1): the gap cut
+    // for the give-up side, the take's (C) pass with side 1 (REVIEW 6, Q4 (a): without it a vertex
+    // of L in W outside Cl St_W(s) blocks the tets through it for good). One cut per release, as
+    // one per take; tets thinner than l exempt.
+    const bool c1_gap_on = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_DISC_GAP");
+        return e != nullptr && (std::string(e) == "1" || std::string(e) == "w");
+    }();
+    // WMTK_GROW_DISC_GAP=w (test, 12-21 night): the give-up side cuts (s, w) at min(l/2, |s w|/2) from w, the gap cut's
+    // first form (12-14), which the take left for the midpoint on 12-15 (the comment at the cut
+    // gives the measurement). Why test it here: the midpoint form leaves the new vertex halfway
+    // out, past the level set, and the halving goes on (C1 (a), p05_piece15_in PR-1253: cap at 10
+    // rounds, 793 band vertices past the level set at the end).
+    const bool c1_gap_w = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_DISC_GAP");
+        return e != nullptr && std::string(e) == "w";
+    }();
+    struct C1Side
+    {
+        std::set<size_t> releasable; // label-2 tets at s in D_W(s), after the cut
+        size_t thin = 0, thick = 0; // label-2 tets at s not in D_W(s): thinner than l, or not
+        std::map<size_t, std::pair<std::vector<size_t>, size_t>>
+            forb; // log: per such tet, its first forbidden link
+                  // simplex (lowest dimension) and how many
+        size_t breaking = 0; // Task C3: tets at s breaking (C) on side 1 with size >= l after the
+                             // cut (or with no cut)
+    };
+    const auto c1_inW_v = [&](const size_t v) {
+        for (const size_t t : tids_at(v))
+            if (m_tet_attribute[t].label == 0) return true;
+        return b1_on_box({v});
+    };
+    const auto c1_inW_e = [&](const size_t a, const size_t b) {
+        for (const size_t t : tids_at_edge(a, b))
+            if (m_tet_attribute[t].label == 0) return true;
+        return b1_on_box({std::min(a, b), std::max(a, b)});
+    };
+    const auto c1_inW_f = [&](const F3& f) {
+        const auto ts = tids_at_face(f);
+        if (ts.size() == 1) return true;
+        for (const size_t t : ts)
+            if (m_tet_attribute[t].label == 0) return true;
+        return false;
+    };
+    // Task C2 (12-21 night), EXPERIMENTAL env WMTK_GROW_DISC_HELD=1 (off by default; read only
+    // under WMTK_GROW_DISC=1; refused with WMTK_GROW_DISC_GAP, whose cut would change the mesh
+    // inside the exit check): the give-up side's half of the exit check. A band front vertex s past
+    // the level set (the drain's own test, !within_k) is held, and does not fail the exit, iff a
+    // release at s now would give up nothing: every band tet at s is outside D_W(s) or refused by
+    // rule B. Evaluated, not applied: take() side 1 (no cut, no label change), then rule B as
+    // release_at() reads it (c2_link_sets(), c2_rule_b(): one routine for both). The take side has
+    // this half already: ef_star() and ef_held() read only unclaimed tets in D(s), so a thin tet
+    // outside D(s) is neither claimed nor counted. MEASURED (Task C1, the 5 cap runs of B1 with
+    // PURE + DISC): the exit fails only on front vertices past the level set, not held, whose band
+    // tets are all outside D_W(s) and thinner than l; the gap cut on the give-up side only moves
+    // the block.
+    const bool c2_held_on = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_DISC_HELD");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // Task C3 (arm G): with WMTK_GROW_DISC_GAP the held test still makes no cut: take() side 1 is
+    // called with c3_eval_only set, and a vertex is held only if the release would give up nothing
+    // and its gap cut would cut nothing (no tet at s breaks (C) on the give-up side with size >= l;
+    // C1Side::breaking), as ef_held() reads !breaks_c(s) on the take side. C2 refused the pair
+    // because the evaluation would have cut inside the exit check.
+    bool c3_eval_only = false; // set only around an evaluation (the held test, WMTK_GROW_E_LOG):
+                               // side 1 makes no cut
+    // Task C3, EXPERIMENTAL env WMTK_GROW_E_LOG=1 (log only, off by default; read only under
+    // WMTK_GROW_DISC=1;
+    // agents/rule_E_every_vertex.txt): at the final exit, the give-up step at every vertex p of every OUT band tet
+    // (label 2, a vertex beyond delta + tau), candidates the OUT band tets of St(p) only, evaluated
+    // as release_at() reads it (take() side 1 on W, no cut, then rule B), not applied. Why: the
+    // drain evaluates the give-up only at a vertex that is itself beyond; MEASURED (C2,
+    // screw15_out:5): tet 227544, three front faces, is refused at its beyond vertex 44041 and left
+    // with a fold edge after every fold switch.
+    const bool c3_elog_on = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_E_LOG");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // rule B's link sets at s: A all of the link L with the cone, U the link triangles of the open
+    // tets with the cone
+    const auto c2_link_sets = [&](const B1Link& lk, std::set<F3>& A, std::set<F3>& U) {
+        for (const auto& [t, f] : lk.tri) {
+            A.insert(f);
+            if (m_tet_attribute[t].label == 0) U.insert(f);
+        }
+        A.insert(lk.cone.begin(), lk.cone.end());
+        U.insert(lk.cone.begin(), lk.cone.end());
+    };
+    // rule B at the release: of the band tets relb at s in D_W(s), those given up (all, if U with
+    // them passes; else each piece that passes with U)
+    const auto c2_rule_b = [&](const std::vector<size_t>& relb,
+                               const B1Link& lk,
+                               const std::set<F3>& U,
+                               const std::set<F3>& A) {
+        std::set<size_t> fin;
+        if (!relb.empty()) {
+            std::set<F3> UP = U;
+            for (const size_t t : relb) UP.insert(lk.tri.at(t));
+            if (b1_disc(UP, A))
+                fin.insert(relb.begin(), relb.end());
+            else
+                for (const auto& g : b1_pieces(relb, lk)) {
+                    std::set<F3> UQ = U;
+                    for (const size_t t : g) UQ.insert(lk.tri.at(t));
+                    if (b1_disc(UQ, A)) fin.insert(g.begin(), g.end());
+                }
+        }
+        return fin;
+    };
+    // per round, the give-up side under WMTK_GROW_DISC_GAP
+    size_t c1_gap_rels = 0, c1_gap_splits = 0, c1_cut_after = 0, c1_why_thin = 0, c1_why_b = 0,
+           c1_why_other = 0;
+    std::map<size_t, std::string>
+        c1_rel_why; // per vertex whose release was cut down this round (the exit holders' log)
+    // Log only (WMTK_GROW_STAR_LOG=1), CONTRA: label-2 tets with a vertex beyond delta + tau (band
+    // 0; every run has one band), and those new since the previous count (a new tet, or a vertex
+    // moved beyond). REVIEW 6, Q3 (ii).
+    std::set<T4> c1_contra_prev;
+    bool c1_contra_first = true;
+    const auto c1_contra = [&](const int rnd, const char* when) {
+        std::set<T4> cur;
+        for (const Tuple& tt : get_tets()) {
+            const size_t tid = tt.tid(*this);
+            if (m_tet_attribute[tid].label != 2) continue;
+            const T4 q = sorted_tet(tid);
+            bool beyond = false;
+            for (const size_t v : q) beyond = beyond || f_band(0, v) - deltas[0] > vtols[0];
+            if (beyond) cur.insert(q);
+        }
+        size_t nw = 0;
+        for (const T4& q : cur) nw += !c1_contra_prev.count(q);
+        logger().info(
+            "\t[grow] CONTRA round {} {}: label-2 tets with a vertex beyond delta + tau {}, new "
+            "since the previous count {}{}",
+            rnd,
+            when,
+            cur.size(),
+            nw,
+            c1_contra_first ? " (first count)" : "");
+        c1_contra_prev.swap(cur);
+        c1_contra_first = false;
+    };
+    // per round (index: class of s, 0 inside, 1 on, 2 outside)
+    std::array<size_t, 3> b1_takes{}, b1_cut{}, b1_left{};
+    // Task C1 (A), log only: the tets a release of this Growth opened, by sorted vertices, with the
+    // release's vertex (a tet split after it has new vertices and is not found).
+    std::map<T4, size_t> c1_opened;
+    size_t b1_rels = 0, b1_rel_cut = 0, b1_rel_kept = 0, b1_pure_f = 0, b1_pure_e = 0,
+           b1_pure_v = 0;
+    std::string b1_kept_f;
+    size_t b1_take_lines = 0,
+           b1_rel_u0 = 0; // b1_rel_u0: releases with U empty (REVIEW 5 asks U non-empty), log only
+    // Log only (WMTK_GROW_STAR_LOG=1): the label-2 faces, edges and vertices that no solid tet
+    // holds, off the tracked complex and on it.
+    std::array<size_t, 6> b1_pure_prev{};
+    bool b1_pure_first = true;
+    const auto b1_pure_count = [&](const int rnd, const char* when) {
+        std::array<size_t, 6> c{};
+        for (const Tuple& t : get_faces()) {
+            if (m_face_extra[t.fid(*this)].label != 2) continue;
+            bool held = m_tet_attribute[t.tid(*this)].label != 0;
+            if (const std::optional<Tuple> o = t.switch_tetrahedron(*this))
+                held = held || m_tet_attribute[o->tid(*this)].label != 0;
+            if (held) continue;
+            ++c[feature_dim[size_t(feature_f(fkey(get_face_vids(t))))] <= 2 ? 3 : 0];
+        }
+        for (const Tuple& e : get_edges()) {
+            if (m_edge_attribute[e.eid(*this)].label != 2) continue;
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            bool held = false;
+            for (const size_t t : tids_at_edge(a, b)) held = held || m_tet_attribute[t].label != 0;
+            if (held) continue;
+            ++c[feature_dim[size_t(feature_e(a, b))] <= 2 ? 4 : 1];
+        }
+        for (const Tuple& vt : get_vertices()) {
+            const size_t v = vt.vid(*this);
+            if (m_vertex_extra[v].label != 2) continue;
+            bool held = false;
+            for (const size_t t : tids_at(v)) held = held || m_tet_attribute[t].label != 0;
+            if (held) continue;
+            ++c[feature_dim[size_t(feature_v(v))] <= 2 ? 5 : 2];
+        }
+        std::string up;
+        const char* nm[6] =
+            {"faces", "edges", "vertices", "tracked faces", "tracked edges", "tracked vertices"};
+        for (size_t i = 0; i < 6; ++i)
+            if (!b1_pure_first && c[i] > b1_pure_prev[i])
+                up += fmt::format(" {} +{}", nm[i], c[i] - b1_pure_prev[i]);
+        logger().info(
+            "\t[grow] PURE round {} {}: label-2 simplices that no solid tet holds: faces {}, edges "
+            "{}, vertices {}; on "
+            "the tracked complex: faces {}, edges {}, vertices {}; increase since the previous "
+            "count:{}",
+            rnd,
+            when,
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            c[4],
+            c[5],
+            up.empty() ? " none" : up);
+        b1_pure_prev = c;
+        b1_pure_first = false;
+    };
+    // Task A2 (12-21), log only (env WMTK_GROW_STAR_LOG=1, off by default; nothing here changes the
+    // mesh or a label):
+    // REVIEW 3's test of a label change at s (agents/rule_G_guard.txt, "REVIEW 3 (12-21)", Q1, Q4 and Q5), read only
+    // inside Cl St(s). L is the link of s (the far faces of the tets at s). Take: D the link
+    // triangles of the solid tets at s (label 1 or 2) with their faces, E the other link triangles
+    // with theirs, P the link triangles of the tets the take claims with theirs. GOOD iff (G1)
+    // every simplex of L that is a face of a solid tet anywhere is in D (read also: a simplex of L
+    // with a label not 0, so that a simplex of O that no solid tet holds counts; the line says
+    // which), and (G2) P = E, or every piece of P (triangles joined even through one vertex) is a
+    // disc that meets D in one arc (a path of edges, not empty, not closed, no other vertex).
+    // Release: the same with the open side (label 0; a face of the box counts as open, so a link
+    // edge (a, b) with the face (s, a, b) on the box is in U), P the link triangles of the band
+    // tets given up.
+    const bool star_on = [] {
+        const char* e = std::getenv("WMTK_GROW_STAR_LOG");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    struct StarEval
+    {
+        bool g1 = true, g1_impure = false, g2 = true, whole = false, box = false;
+        size_t g1_n = 0, g1_label_only = 0, pieces = 0;
+        std::string g1_why = "ok", g2_why = "ok";
+    };
+    const auto star_eval = [&](const size_t s, const std::set<size_t>& P_tets, const bool release) {
+        StarEval r;
+        const auto ref_t = [&](const size_t t) {
+            return release ? m_tet_attribute[t].label == 0 : m_tet_attribute[t].label != 0;
+        };
+        const auto solid_t = [&](const size_t t) { return m_tet_attribute[t].label != 0; };
+        std::set<F3> Lt, Dt, Pt;
+        std::set<size_t> Lv, Dv;
+        std::set<E2> Le, De;
+        std::map<F3, size_t> tet_of;
+        for (const size_t t : tids_at(s)) {
+            F3 f{{0, 0, 0}};
+            size_t i = 0;
+            for (const size_t v : sorted_tet(t))
+                if (v != s && i < 3) f[i++] = v;
+            Lt.insert(f);
+            tet_of[f] = t;
+            for (const size_t v : f) Lv.insert(v);
+            for (const E2& e : edges_of_face(f)) Le.insert(e);
+            if (ref_t(t)) {
+                Dt.insert(f);
+                for (const size_t v : f) Dv.insert(v);
+                for (const E2& e : edges_of_face(f)) De.insert(e);
+            }
+            if (P_tets.count(t)) Pt.insert(f);
+        }
+        std::set<E2> box_e;
+        std::set<size_t> box_v;
+        for (const E2& e : Le) {
+            F3 f{{s, e[0], e[1]}};
+            std::sort(f.begin(), f.end());
+            if (tids_at_face(f).size() == 1) {
+                box_e.insert(e);
+                box_v.insert(e[0]);
+                box_v.insert(e[1]);
+            }
+        }
+        r.box = !box_e.empty();
+        if (release) {
+            De.insert(box_e.begin(), box_e.end());
+            Dv.insert(box_v.begin(), box_v.end());
+        }
+        const auto on_box_face = [&](const std::vector<size_t>& sig) {
+            for (const size_t t : tids_at(sig[0]))
+                for (const F3& f : faces_of(sorted_tet(t))) {
+                    bool all = true;
+                    for (const size_t x : sig)
+                        all = all && std::find(f.begin(), f.end(), x) != f.end();
+                    if (all && tids_at_face(f).size() == 1) return true;
+                }
+            return false;
+        };
+        std::string first, first_imp;
+        const auto g1_test = [&](const std::vector<size_t>& sig,
+                                 const std::vector<size_t>& ts,
+                                 const int lab,
+                                 const int jlab,
+                                 const std::vector<size_t>& jts,
+                                 const std::string& name) {
+            bool held_t = false, solid_held = false, jsolid = false;
+            for (const size_t t : ts) {
+                held_t = held_t || ref_t(t);
+                solid_held = solid_held || solid_t(t);
+            }
+            for (const size_t t : jts) jsolid = jsolid || solid_t(t);
+            const bool held_box = release && !held_t && on_box_face(sig);
+            const bool by_label = !release && lab != 0;
+            if (!held_t && !held_box && !by_label) return;
+            ++r.g1_n;
+            r.g1 = false;
+            if (!held_t && !held_box) ++r.g1_label_only;
+            const bool imp = !release && ((lab != 0 && !solid_held) || (jlab != 0 && !jsolid));
+            if (imp) r.g1_impure = true;
+            const std::string w = fmt::format(
+                "{} label {}, a face of {} tet {}{}; its join with s: label {}, a face of a solid "
+                "tet {}{}",
+                name,
+                lab,
+                release ? "an open" : "a solid",
+                held_t ? "yes" : "no",
+                held_box ? ", on a box face" : "",
+                jlab,
+                jsolid ? "yes" : "no",
+                imp ? " (O not pure here)" : "");
+            if (first.empty()) first = w;
+            if (imp && first_imp.empty()) first_imp = w;
+        };
+        for (const size_t v : Lv) {
+            if (Dv.count(v)) continue;
+            const size_t je = eid_of(s, v);
+            g1_test(
+                {v},
+                tids_at(v),
+                m_vertex_extra[v].label,
+                m_edge_attribute[je].label,
+                tids_at_edge(s, v),
+                fmt::format("vertex {}", v));
+        }
+        for (const E2& e : Le) {
+            if (De.count(e)) continue;
+            F3 jf{{s, e[0], e[1]}};
+            std::sort(jf.begin(), jf.end());
+            g1_test(
+                {e[0], e[1]},
+                tids_at_edge(e[0], e[1]),
+                m_edge_attribute[eid_of(e[0], e[1])].label,
+                m_face_extra[fid_of(jf)].label,
+                tids_at_face(jf),
+                fmt::format("edge {}-{}", e[0], e[1]));
+        }
+        for (const F3& f : Lt) {
+            if (Dt.count(f)) continue;
+            const size_t jt = tet_of[f];
+            g1_test(
+                {f[0], f[1], f[2]},
+                tids_at_face(f),
+                m_face_extra[fid_of(f)].label,
+                m_tet_attribute[jt].label,
+                {jt},
+                fmt::format("triangle ({} {} {})", f[0], f[1], f[2]));
+        }
+        if (!r.g1) r.g1_why = first_imp.empty() ? first : first_imp;
+        std::set<F3> Et;
+        for (const F3& f : Lt)
+            if (!Dt.count(f)) Et.insert(f);
+        if (Pt == Et) {
+            r.whole = true;
+            return r;
+        }
+        const std::vector<F3> pv(Pt.begin(), Pt.end());
+        std::vector<size_t> par(pv.size());
+        std::iota(par.begin(), par.end(), size_t(0));
+        const std::function<size_t(size_t)> root = [&](const size_t i) {
+            return par[i] == i ? i : (par[i] = root(par[i]));
+        };
+        std::map<size_t, size_t> fv;
+        for (size_t i = 0; i < pv.size(); ++i)
+            for (const size_t v : pv[i]) {
+                const auto [it, ins] = fv.insert({v, i});
+                if (!ins) par[root(i)] = root(it->second);
+            }
+        std::map<size_t, std::vector<size_t>> groups;
+        for (size_t i = 0; i < pv.size(); ++i) groups[root(i)].push_back(i);
+        r.pieces = groups.size();
+        size_t pi = 0;
+        for (const auto& [g0, idx] : groups) {
+            ++pi;
+            std::map<E2, size_t> ec;
+            std::set<size_t> vs;
+            for (const size_t i : idx) {
+                for (const size_t v : pv[i]) vs.insert(v);
+                for (const E2& e : edges_of_face(pv[i])) ++ec[e];
+            }
+            std::string why;
+            for (const auto& [e, n] : ec)
+                if (n > 2) {
+                    why = fmt::format("not a disc: edge {}-{} in {} triangles", e[0], e[1], n);
+                    break;
+                }
+            if (why.empty())
+                for (const size_t v : vs) {
+                    std::vector<size_t> tv;
+                    for (const size_t i : idx)
+                        if (std::find(pv[i].begin(), pv[i].end(), v) != pv[i].end())
+                            tv.push_back(i);
+                    std::vector<size_t> q(tv.size());
+                    std::iota(q.begin(), q.end(), size_t(0));
+                    const std::function<size_t(size_t)> rq = [&](const size_t i) {
+                        return q[i] == i ? i : (q[i] = rq(q[i]));
+                    };
+                    for (size_t a = 0; a < tv.size(); ++a)
+                        for (size_t b = a + 1; b < tv.size(); ++b) {
+                            size_t common = 0;
+                            for (const size_t x : pv[tv[a]])
+                                common += std::find(pv[tv[b]].begin(), pv[tv[b]].end(), x) !=
+                                          pv[tv[b]].end();
+                            if (common >= 2) q[rq(a)] = rq(b);
+                        }
+                    size_t ng = 0;
+                    for (size_t a = 0; a < tv.size(); ++a) ng += rq(a) == a;
+                    if (ng > 1) {
+                        why = fmt::format(
+                            "not a disc: at vertex {} its triangles form {} groups",
+                            v,
+                            ng);
+                        break;
+                    }
+                }
+            const long chi = long(vs.size()) - long(ec.size()) + long(idx.size());
+            if (why.empty() && chi != 1) why = fmt::format("not a disc: V - E + F = {}", chi);
+            if (why.empty()) {
+                bool bnd = false;
+                for (const auto& [e, n] : ec) bnd = bnd || n == 1;
+                if (!bnd) why = "not a disc: no boundary";
+            }
+            if (why.empty()) {
+                std::vector<size_t> mv;
+                for (const size_t v : vs)
+                    if (Dv.count(v)) mv.push_back(v);
+                std::vector<E2> me;
+                for (const auto& [e, n] : ec)
+                    if (De.count(e)) me.push_back(e);
+                const char* side = release ? "U" : "D";
+                if (me.empty())
+                    why = fmt::format("meets {} in no edge ({} vertices)", side, mv.size());
+                else {
+                    std::map<size_t, size_t> pp, deg;
+                    for (const size_t v : mv) pp[v] = v;
+                    const std::function<size_t(size_t)> rp = [&](const size_t v) {
+                        return pp[v] == v ? v : (pp[v] = rp(pp[v]));
+                    };
+                    for (const E2& e : me) {
+                        ++deg[e[0]];
+                        ++deg[e[1]];
+                        pp[rp(e[0])] = rp(e[1]);
+                    }
+                    size_t comps = 0, dmax = 0, dmin = 99;
+                    for (const size_t v : mv) {
+                        comps += rp(v) == v;
+                        dmax = std::max(dmax, deg[v]);
+                        dmin = std::min(dmin, deg[v]);
+                    }
+                    if (comps == 1 && mv.size() == me.size() + 1 && dmax <= 2) {
+                    } else if (comps == 1 && mv.size() == me.size() && dmin == 2 && dmax == 2)
+                        why =
+                            fmt::format("meets {} in a closed circle of {} edges", side, me.size());
+                    else
+                        why = fmt::format(
+                            "meets {} in {} vertices, {} edges, {} connected parts, largest degree "
+                            "{}",
+                            side,
+                            mv.size(),
+                            me.size(),
+                            comps,
+                            dmax);
+                }
+            }
+            if (!why.empty()) {
+                if (r.g2)
+                    r.g2_why = fmt::format(
+                        "piece {} of {} ({} triangles): {}",
+                        pi,
+                        groups.size(),
+                        idx.size(),
+                        why);
+                r.g2 = false;
+            }
+        }
+        return r;
+    };
+    struct StarRec
+    {
+        int kind = 0;
+        std::set<size_t> vs; // the vertices of Cl St(s) when the change was logged
+    };
+    std::vector<StarRec> star_rec;
+    std::array<size_t, 9> star_k{}, star_k_all{};
+    size_t star_takes = 0, star_rels = 0, star_takes_all = 0, star_rels_all = 0;
+    const auto star_note = [&](const size_t s, const int kind) {
+        StarRec q;
+        q.kind = kind;
+        q.vs.insert(s);
+        for (const size_t t : tids_at(s))
+            for (const size_t v : sorted_tet(t)) q.vs.insert(v);
+        star_rec.push_back(std::move(q));
+        ++star_k[size_t(kind)];
+        ++star_k_all[size_t(kind)];
+    };
+    // The whole-mesh scan of the guard (G5, g_scan() above), returning its places.
+    const auto star_places = [&](std::set<E2>& bad_e, std::set<size_t>& bad_v) {
+        std::map<E2, size_t> ec;
+        std::map<size_t, std::vector<F3>> vf;
+        for (const Tuple& t : get_faces()) {
+            const std::optional<Tuple> o = t.switch_tetrahedron(*this);
+            if (!o) continue;
+            if ((m_tet_attribute[t.tid(*this)].label != 0) ==
+                (m_tet_attribute[o->tid(*this)].label != 0))
+                continue;
+            const auto fv = get_face_vids(t);
+            F3 f{{fv[0], fv[1], fv[2]}};
+            std::sort(f.begin(), f.end());
+            for (int i = 0; i < 3; ++i) {
+                ++ec[ekey(f[size_t(i)], f[size_t((i + 1) % 3)])];
+                vf[f[size_t(i)]].push_back(f);
+            }
+        }
+        for (const auto& [e, n] : ec)
+            if (n > 2) bad_e.insert(e);
+        for (const auto& [x, ff] : vf) {
+            std::vector<size_t> p(ff.size());
+            std::iota(p.begin(), p.end(), size_t(0));
+            const std::function<size_t(size_t)> root = [&](const size_t i) {
+                return p[i] == i ? i : (p[i] = root(p[i]));
+            };
+            std::map<size_t, size_t> first;
+            for (size_t i = 0; i < ff.size(); ++i)
+                for (const size_t v : ff[i]) {
+                    if (v == x) continue;
+                    const auto [it, ins] = first.insert({v, i});
+                    if (!ins) p[root(i)] = root(it->second);
+                }
+            size_t g = 0;
+            for (size_t i = 0; i < p.size(); ++i) g += root(i) == i ? 1 : 0;
+            if (g > 1) bad_v.insert(x);
+        }
+    };
+    // The local form of the scan, on Cl St(s): the edges of the tets at s with more than two front
+    // faces, the vertices of the tets at s whose front faces form more than one group. A label
+    // change at s changes front faces only on faces of tets at s, so a place it makes is among
+    // these. Read before and after each change.
+    const auto star_local = [&](const size_t s, std::set<E2>& be, std::set<size_t>& bv) {
+        std::set<size_t> V;
+        std::set<E2> Es;
+        for (const size_t t : tids_at(s)) {
+            const T4 q = sorted_tet(t);
+            for (const size_t v : q) V.insert(v);
+            for (const auto& [a, b] : edges_of_tet(q)) Es.insert(ekey(a, b));
+        }
+        const auto front = [&](const F3& f) {
+            const std::vector<size_t> ts = tids_at_face(f);
+            return ts.size() == 2 &&
+                   (m_tet_attribute[ts[0]].label != 0) != (m_tet_attribute[ts[1]].label != 0);
+        };
+        for (const E2& e : Es) {
+            std::set<F3> fs;
+            for (const size_t t : tids_at_edge(e[0], e[1]))
+                for (const size_t z : sorted_tet(t))
+                    if (z != e[0] && z != e[1]) {
+                        F3 f{{e[0], e[1], z}};
+                        std::sort(f.begin(), f.end());
+                        fs.insert(f);
+                    }
+            size_t n = 0;
+            for (const F3& f : fs) n += front(f);
+            if (n > 2) be.insert(e);
+        }
+        for (const size_t x : V) {
+            std::set<F3> fs;
+            for (const size_t t : tids_at(x))
+                for (const F3& f : faces_of(sorted_tet(t)))
+                    if (std::find(f.begin(), f.end(), x) != f.end() && front(f)) fs.insert(f);
+            const std::vector<F3> ff(fs.begin(), fs.end());
+            std::vector<size_t> p(ff.size());
+            std::iota(p.begin(), p.end(), size_t(0));
+            const std::function<size_t(size_t)> root = [&](const size_t i) {
+                return p[i] == i ? i : (p[i] = root(p[i]));
+            };
+            std::map<size_t, size_t> first;
+            for (size_t i = 0; i < ff.size(); ++i)
+                for (const size_t v : ff[i]) {
+                    if (v == x) continue;
+                    const auto [it, ins] = first.insert({v, i});
+                    if (!ins) p[root(i)] = root(it->second);
+                }
+            size_t g = 0;
+            for (size_t i = 0; i < p.size(); ++i) g += root(i) == i ? 1 : 0;
+            if (g > 1) bv.insert(x);
+        }
+    };
+    std::map<E2, std::string>
+        star_made_e; // this round's places made by a logged change: "K<kind> at s" or "GOOD at s"
+    std::map<size_t, std::string> star_made_v;
+    std::array<size_t, 9> star_touch{},
+        star_touch_all{}; // changes that made a place, by kind (0: GOOD)
+    const auto star_after = [&](const size_t s,
+                                const bool release,
+                                const bool good,
+                                const int kind,
+                                const std::set<E2>& pe,
+                                const std::set<size_t>& pv,
+                                const std::set<size_t>& changed) {
+        std::set<E2> be;
+        std::set<size_t> bv;
+        star_local(s, be, bv);
+        std::string w;
+        size_t n = 0;
+        const std::string tag =
+            good ? fmt::format("GOOD at {}", s) : fmt::format("K{} at {}", kind, s);
+        for (const E2& e : be)
+            if (!pe.count(e)) {
+                ++n;
+                star_made_e[e] = tag;
+                w += fmt::format(" [{}]", g_ring(e[0], e[1]));
+            }
+        for (const size_t v : bv)
+            if (!pv.count(v)) {
+                ++n;
+                star_made_v[v] = tag;
+                w += fmt::format(" [vertex {}]", v);
+            }
+        if (n == 0) return;
+        ++star_touch[size_t(good ? 0 : kind)];
+        ++star_touch_all[size_t(good ? 0 : kind)];
+        logger().info(
+            "\t[grow] STAR_TOUCH round {} {} s {}: GOOD {}{}; new places in Cl St(s) {}:{}",
+            round,
+            release ? "release" : "take",
+            s,
+            good ? "yes" : "no",
+            good ? std::string() : fmt::format(", kind K{}", kind),
+            n,
+            w);
+        if (good) {
+            std::string d;
+            for (const size_t t : tids_at(s)) {
+                const T4 q = sorted_tet(t);
+                d += fmt::format(
+                    " [tet {} ({} {} {} {}) label {}]",
+                    t,
+                    q[0],
+                    q[1],
+                    q[2],
+                    q[3],
+                    m_tet_attribute[t].label);
+            }
+            logger().info(
+                "\t[grow] STAR_GOODTOUCH round {} s {}: the star after the change:{}",
+                round,
+                s,
+                d);
+            // the full neighbourhood: every tet at a vertex of Cl St(s), with its label before and
+            // after the change and its faces on the box (bit i: the face opposite its i-th sorted
+            // vertex has one tet)
+            std::set<size_t> V{s}, T;
+            for (const size_t t : tids_at(s))
+                for (const size_t v : sorted_tet(t)) V.insert(v);
+            for (const size_t v : V)
+                for (const size_t t : tids_at(v)) T.insert(t);
+            std::string dd;
+            for (const size_t t : T) {
+                const T4 q = sorted_tet(t);
+                const int la = m_tet_attribute[t].label;
+                const int lb = changed.count(t) ? (release ? 2 : 0) : la;
+                int bf = 0;
+                for (int i = 0; i < 4; ++i) {
+                    F3 f{{0, 0, 0}};
+                    size_t j = 0;
+                    for (int u = 0; u < 4; ++u)
+                        if (u != i) f[j++] = q[size_t(u)];
+                    if (tids_at_face(f).size() == 1) bf |= 1 << i;
+                }
+                dd +=
+                    fmt::format(" {}:{},{},{},{}:{}:{}:{}", t, q[0], q[1], q[2], q[3], lb, la, bf);
+            }
+            logger().info(
+                "\t[grow] STAR_DUMP round {} {} s {} places{}; tets (id:vertices:label "
+                "before:label after:box faces):{}",
+                round,
+                release ? "release" : "take",
+                s,
+                w,
+                dd);
+        }
+    };
+    std::set<E2> star_pe;
+    std::set<size_t> star_pv;
+    std::map<E2, std::string> star_oe;
+    std::map<size_t, std::string> star_ov;
+    const auto star_where = [&](const std::vector<size_t>& vs) {
+        for (const StarRec& q : star_rec) {
+            bool all = true;
+            for (const size_t v : vs) all = all && q.vs.count(v) > 0;
+            if (all) return q.kind;
+        }
+        return 0;
+    };
+    const auto star_vring = [&](const size_t x) {
+        size_t n1 = 0, n0 = 0;
+        for (const size_t t : tids_at(x)) ++(m_tet_attribute[t].label != 0 ? n1 : n0);
+        return fmt::format(
+            "vertex {} f - delta {:.4g} tol, label {}, tets at it {} (solid {}, open {})",
+            x,
+            (f_band(0, x) - deltas[0]) / tols0[0],
+            m_vertex_extra[x].label,
+            n1 + n0,
+            n1,
+            n0);
+    };
+    const auto star_step = [&](const int rnd, const char* when, const bool growth) {
+        b1_pure_count(rnd, when); // Task B1, log only
+        c1_contra(rnd, when); // Task C1, log only
+        std::set<E2> be;
+        std::set<size_t> bv;
+        star_places(be, bv);
+        std::map<E2, std::string> oe;
+        std::map<size_t, std::string> ov;
+        std::array<size_t, 9> by{}, by_made{};
+        size_t miss = 0, printed = 0, ne = 0, nv = 0, made = 0, good_made = 0;
+        std::string ex;
+        for (const E2& e : be) {
+            if (star_pe.count(e)) {
+                oe[e] = star_oe[e];
+                continue;
+            }
+            ++ne;
+            if (ex.size() < 400) ex += fmt::format(" [{}]", g_ring(e[0], e[1]));
+            if (!growth) {
+                oe[e] = fmt::format("round {} {}", rnd, when);
+                continue;
+            }
+            const auto mk = star_made_e.find(e);
+            const int kd = star_where({e[0], e[1]});
+            if (mk != star_made_e.end()) {
+                ++made;
+                good_made += mk->second.rfind("GOOD", 0) == 0;
+                if (mk->second.rfind("K", 0) == 0) ++by_made[size_t(mk->second[1] - '0')];
+                oe[e] = fmt::format("round {} Growth, made by the change {}", rnd, mk->second);
+            } else if (kd > 0) {
+                ++by[size_t(kd)];
+                oe[e] = fmt::format(
+                    "round {} Growth, in the closed star of a STAR line of kind K{}",
+                    rnd,
+                    kd);
+            } else {
+                ++miss;
+                oe[e] = fmt::format("round {} Growth, STAR_MISS", rnd);
+                if (printed++ < 20)
+                    logger().info(
+                        "\t[grow] STAR_MISS round {} {}; {}; {}",
+                        rnd,
+                        g_ring(e[0], e[1]),
+                        star_vring(e[0]),
+                        star_vring(e[1]));
+            }
+        }
+        for (const size_t v : bv) {
+            if (star_pv.count(v)) {
+                ov[v] = star_ov[v];
+                continue;
+            }
+            ++nv;
+            if (ex.size() < 600) ex += fmt::format(" [vertex {}]", v);
+            if (!growth) {
+                ov[v] = fmt::format("round {} {}", rnd, when);
+                continue;
+            }
+            const auto mk = star_made_v.find(v);
+            const int kd = star_where({v});
+            if (mk != star_made_v.end()) {
+                ++made;
+                good_made += mk->second.rfind("GOOD", 0) == 0;
+                if (mk->second.rfind("K", 0) == 0) ++by_made[size_t(mk->second[1] - '0')];
+                ov[v] = fmt::format("round {} Growth, made by the change {}", rnd, mk->second);
+            } else if (kd > 0) {
+                ++by[size_t(kd)];
+                ov[v] = fmt::format(
+                    "round {} Growth, in the closed star of a STAR line of kind K{}",
+                    rnd,
+                    kd);
+            } else {
+                ++miss;
+                ov[v] = fmt::format("round {} Growth, STAR_MISS", rnd);
+                if (printed++ < 20)
+                    logger().info("\t[grow] STAR_MISS round {} {}", rnd, star_vring(v));
+            }
+        }
+        star_pe = be;
+        star_pv = bv;
+        star_oe = oe;
+        star_ov = ov;
+        if (growth) {
+            std::string kk, km;
+            for (size_t i = 1; i <= 8; ++i) {
+                kk += fmt::format(" K{} {}", i, by[i]);
+                km += fmt::format(" K{} {}", i, by_made[i]);
+            }
+            logger().info(
+                "\t[grow] STAR round {} scan {}: edges with more than two front faces {}, vertices "
+                "whose front faces form "
+                "more than one group {}; new since the scan before Growth: edges {}, vertices {}; "
+                "of them made by a logged "
+                "change {} (by a GOOD change {}; by kind:{}), else in the closed star of a STAR "
+                "line of this round, by kind:{}; "
+                "STAR_MISS {}",
+                rnd,
+                when,
+                be.size(),
+                bv.size(),
+                ne,
+                nv,
+                made,
+                good_made,
+                km,
+                kk,
+                miss);
+        } else if (ne + nv > 0)
+            logger().info(
+                "\t[grow] STAR_REMESH round {} {}: new edges with more than two front faces {}, "
+                "new vertices whose front "
+                "faces form more than one group {} (now {} and {}):{}",
+                rnd,
+                when,
+                ne,
+                nv,
+                be.size(),
+                bv.size(),
+                ex);
+        else
+            logger().info(
+                "\t[grow] STAR round {} scan {}: edges {}, vertices {}; nothing new",
+                rnd,
+                when,
+                be.size(),
+                bv.size());
+    };
+    const auto g_add = [](GRound& t, const GRound& r) {
+        for (size_t i = 0; i < 5; ++i) t.why[i] += r.why[i];
+        t.refused += r.refused;
+        t.inside += r.inside;
+        t.tests += r.tests;
+        t.committed += r.committed;
+        t.rel_ref += r.rel_ref;
+        t.other_ref += r.other_ref;
+        t.lc_ref += r.lc_ref;
+        t.v3_ref += r.v3_ref;
+        t.inside_min = std::min(t.inside_min, r.inside_min);
+        t.rel_max = std::max(t.rel_max, r.rel_max);
+    };
+    const auto g_fmt = [](const GRound& r) {
+        return fmt::format(
+            "the take's tets committed {}, refused {} (Sides {}, Edge {}, Vertex {}, Held {}), of "
+            "them with an inside "
+            "vertex {} (lowest vertex value {:.4g} tol), tests on refused tets {}; releases "
+            "refused {} (largest f(s) - "
+            "delta {:.4g} tol); other statements' tets refused {} (WMTK_GROW_SHEET_LABEL {}, "
+            "WMTK_GROW_SHEET_V3 {})",
+            r.committed,
+            r.refused,
+            r.why[1],
+            r.why[2],
+            r.why[3],
+            r.why[4],
+            r.inside,
+            r.inside == 0 ? 0. : r.inside_min,
+            r.tests,
+            r.rel_ref,
+            r.rel_ref == 0 ? 0. : r.rel_max,
+            r.other_ref,
+            r.lc_ref,
+            r.v3_ref);
+    };
     if (sheet_lc && !cut_sheet)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_SHEET_LABEL needs WMTK_GROW_CUT=sheet");
@@ -4296,6 +6032,99 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (c.size() == 2) r[{{c[0], c[1]}}] = {ff[i], ff[i + 1]};
         }
         return r;
+    };
+    // Task R4 (12-21): the three counts of rule R' with the larger start set
+    // (WMTK_GROW_FOLD_RELEASE_STARTS, at the fold release), with count_folds()'s front face (a live
+    // offset face with a normal out of the band): the fold edges (count_folds()), the front edges
+    // whose number of front faces is not two, and the front vertices whose front faces form more
+    // than one group (faces joined across the edges at the vertex). count_folds() and
+    // fold_edge_test() see only edges with exactly two front faces (Optimize3d.cpp 4851, 2119), so
+    // the two other counts are blind to them. Logged before and after the pass, and per round
+    // (after Growth, after R3) under WMTK_GROW_FOLD_LEFT=1: the lead asked which of the two makes
+    // the edges with four front faces.
+    struct RsCount
+    {
+        size_t folds = 0, e1 = 0, e3 = 0, e4 = 0, multi = 0;
+        std::vector<E2> fold_e, odd_e;
+        std::vector<size_t> multi_v;
+    };
+    const auto rs_ff = [&](const F3& f) { // as ff_front() at the fold release
+        const auto found = try_tuple_from_face(f);
+        if (!found) return false;
+        const Tuple& ft = std::get<0>(*found);
+        if (!face_is_offset_surface_live(ft)) return false;
+        Vector3d n;
+        return offset_face_normal_out_of_band(ft, n);
+    };
+    const auto rs_fans = [&](const size_t x) { // as fans_g(x, true) at the fold release
+        std::vector<F3> ff;
+        std::set<F3> seen;
+        for (const size_t t : tids_at(x))
+            for (const F3& f : faces_of(sorted_tet(t))) {
+                if (std::find(f.begin(), f.end(), x) == f.end() || !seen.insert(f).second) continue;
+                if (rs_ff(f)) ff.push_back(f);
+            }
+        std::vector<size_t> p(ff.size());
+        for (size_t i = 0; i < p.size(); ++i) p[i] = i;
+        const auto root = [&](size_t i) {
+            while (p[i] != i) i = p[i] = p[p[i]];
+            return i;
+        };
+        std::map<size_t, size_t> first;
+        for (size_t i = 0; i < ff.size(); ++i)
+            for (const size_t v : ff[i]) {
+                if (v == x) continue;
+                const auto [it, ins] = first.insert({v, i});
+                if (!ins) p[root(i)] = root(it->second);
+            }
+        size_t n = 0;
+        for (size_t i = 0; i < p.size(); ++i) n += root(i) == i ? 1 : 0;
+        return n;
+    };
+    const auto rs_counts = [&]() {
+        RsCount r;
+        std::map<E2, size_t> ec;
+        std::set<size_t> fvs;
+        for (const Tuple& t : get_faces()) {
+            if (!face_is_offset_surface_live(t)) continue;
+            Vector3d n;
+            if (!offset_face_normal_out_of_band(t, n)) continue;
+            const auto f = get_face_vids(t);
+            for (int i = 0; i < 3; ++i) {
+                ++ec[ekey(f[size_t(i)], f[size_t((i + 1) % 3)])];
+                fvs.insert(f[size_t(i)]);
+            }
+        }
+        for (const auto& [e, n] : ec) {
+            if (n == 2) continue;
+            r.odd_e.push_back(e);
+            (n == 1 ? r.e1 : n == 3 ? r.e3 : r.e4) += 1;
+        }
+        for (const size_t v : fvs)
+            if (rs_fans(v) > 1) r.multi_v.push_back(v);
+        r.multi = r.multi_v.size();
+        for (const auto& [e, fs] : fp_folds()) r.fold_e.push_back(e);
+        r.folds = r.fold_e.size();
+        return r;
+    };
+    const auto rs_fmt = [](const RsCount& c) {
+        return fmt::format(
+            "fold edges {}, edges with a number of front faces other than two {} (one {}, three "
+            "{}, four or more {}), "
+            "vertices whose front faces form more than one group {}",
+            c.folds,
+            c.odd_e.size(),
+            c.e1,
+            c.e3,
+            c.e4,
+            c.multi);
+    };
+    const auto rs_round = [&](const int rnd, const char* when) {
+        logger().info(
+            "\t[grow] round {} front {} (WMTK_GROW_FOLD_LEFT, log only): {}",
+            rnd,
+            when,
+            rs_fmt(rs_counts()));
     };
     const auto fp_grad = [&](const Vector3d& x) {
         const double h = 1e-6 * deltas[0];
@@ -6136,10 +7965,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     // Task X4, diagnostic only: when set, each TAKE_CHECK appends (s, breaking tet, its size, l_k).
     std::vector<std::tuple<size_t, T4, double, double>>* x4_br = nullptr;
-    const auto take = [&](const size_t s,
-                          TakeStats& st,
-                          const TakeMode mode,
-                          std::vector<size_t>& claimed_vs) -> bool {
+    const auto take =
+        [&](const size_t s,
+            TakeStats& st,
+            const TakeMode mode,
+            std::vector<size_t>& claimed_vs,
+            const int c1_side =
+                0, // Task C1: 0 claims (O), 1 gives up (W); side 1 ends after the gap cut
+            C1Side* side_out = nullptr) -> bool {
         struct CallerG // Task M, log only: dip searches inside a take count as Growth's
         {
             int& c;
@@ -6149,6 +7982,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (mode != TAKE_CHECK) m_caller = 0;
         TAcc ta_take(mode != TAKE_CHECK ? m_take_s : m_dummy_s);
         const int k = band_v(s);
+        const size_t star_m0 =
+            vert_capacity(); // Task A2, log only: the vertices this take makes have ids from here
         const auto within = [&](const size_t v) { return within_k(k, v); };
         // Framework, the permission for this take, as 2D's: a simplex is forbidden if a tagged
         // object forbids it to the band, or if the band has no contact with itself and the simplex
@@ -6163,25 +7998,39 @@ void TopoOffsetTetMesh::t_ops_grow()
         const auto has_s = [&](const auto& vs) {
             return std::find(vs.begin(), vs.end(), s) != vs.end();
         };
-        const auto clst_o_v = [&](const size_t v) { return v == s || inO_e(s, v); };
+        // Task C1: the side's complex, O for claims, W for give-ups (W: the open tets with their
+        // faces and the box boundary; no tags on the give-up side; a label-1 tet is never given
+        // up).
+        const auto inX_v = [&](const size_t v) { return c1_side == 0 ? inO_v(v) : c1_inW_v(v); };
+        const auto inX_e = [&](const size_t a, const size_t b) {
+            return c1_side == 0 ? inO_e(a, b) : c1_inW_e(a, b);
+        };
+        const auto inX_f = [&](const F3& f) { return c1_side == 0 ? inO_f(f) : c1_inW_f(f); };
+        const auto inX_t = [&](const size_t tid) {
+            return c1_side == 0 ? inO_t(tid) : m_tet_attribute[tid].label == 0;
+        };
+        const auto clst_o_v = [&](const size_t v) { return v == s || inX_e(s, v); };
         const auto clst_o_e = [&](const size_t a, const size_t b) {
-            if (a == s || b == s) return inO_e(a, b);
-            return inO_f({{s, a, b}});
+            if (a == s || b == s) return inX_e(a, b);
+            return inX_f({{s, a, b}});
         };
         const auto clst_o_f = [&](const F3& f) {
-            if (has_s(f)) return inO_f(f);
-            return inO_t(tid_of({{s, f[0], f[1], f[2]}}));
+            if (has_s(f)) return inX_f(f);
+            return inX_t(tid_of({{s, f[0], f[1], f[2]}}));
         };
         const auto forb_v = [&](const size_t v) {
-            return !allowed_vertex_k(k, v) || (!self && inO_v(v) && !clst_o_v(v));
+            return (c1_side == 0 && !allowed_vertex_k(k, v)) || (!self && inX_v(v) && !clst_o_v(v));
         };
         const auto forb_e = [&](const size_t a, const size_t b) {
-            return !allowed_edge_k(k, a, b) || (!self && inO_e(a, b) && !clst_o_e(a, b));
+            return (c1_side == 0 && !allowed_edge_k(k, a, b)) ||
+                   (!self && inX_e(a, b) && !clst_o_e(a, b));
         };
         const auto forb_f = [&](const F3& f) {
-            return !allowed_face_k(k, f) || (!self && inO_f(f) && !clst_o_f(f));
+            return (c1_side == 0 && !allowed_face_k(k, f)) || (!self && inX_f(f) && !clst_o_f(f));
         };
         const auto forb_t = [&](const size_t tid) {
+            if (c1_side == 1)
+                return m_tet_attribute[tid].label == 1 || (!self && inX_t(tid) && !has_s_t(tid));
             return !allowed_tet_k(k, tid) || (!self && inO_t(tid) && !has_s_t(tid));
         };
         // SCRATCH 12-15 night, exact: inside breaking() (no mesh change there) the link of s is
@@ -6343,7 +8192,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                     logger().info("\t[diag-in] s {} (C) broken, take_no_split refused", s);
                 return false;
             }
-            if (br.size() > 0) {
+            if (br.size() > 0 &&
+                (c1_side == 0 ||
+                 (c1_gap_on && !c3_eval_only))) { // Task C1: the give-up side cuts under
+                                                  // WMTK_GROW_DISC_GAP; C3: not when evaluating
                 std::vector<bool> at_s(br.tets.size(), false);
                 for (size_t i = 0; i < br.tets.size(); ++i) {
                     const T4& vs = br.tets[i];
@@ -6420,7 +8272,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 for (const size_t w : ws) {
                     const double len = (P(w) - P(s)).norm();
-                    const Rational from_s(0.5);
+                    const Rational from_s = c1_side == 1 && c1_gap_w && len > 0
+                                                ? Rational(1.0 - std::min(l / 2, len / 2) / len)
+                                                : Rational(0.5); // Task C1: =w, the give-up side
                     {
                         const double fr = from_s.to_double();
                         ++near_gc[near_bin(std::min(fr, 1.0 - fr) * len / l)];
@@ -6442,6 +8296,42 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
         const Breaking left = breaking();
+        if (c1_side == 1) { // Task C1: the give-up side ends here; release_at() applies rule B to
+                            // the tets in D_W(s)
+            if (side_out != nullptr) {
+                side_out->breaking = left.size(); // Task C3
+                const std::set<T4> thick(left.tets.begin(), left.tets.end());
+                for (const size_t t : tids_at(s)) {
+                    if (m_tet_attribute[t].label != 2) continue;
+                    if (ds_t(t)) {
+                        side_out->releasable.insert(t);
+                        continue;
+                    }
+                    ++(thick.count(sorted_tet(t)) ? side_out->thick : side_out->thin);
+                    if (!star_on) continue;
+                    F3 f{{0, 0, 0}};
+                    size_t i = 0;
+                    for (const size_t v : sorted_tet(t))
+                        if (v != s && i < 3) f[i++] = v;
+                    auto& [fq, n] = side_out->forb[t];
+                    n = 0;
+                    for (size_t dim = 1; dim <= 3; ++dim)
+                        for (unsigned m = 1; m < 8; ++m) {
+                            std::vector<size_t> q;
+                            for (size_t a = 0; a < 3; ++a)
+                                if (m & (1u << a)) q.push_back(f[a]);
+                            if (q.size() != dim) continue;
+                            const bool fb = dim == 1   ? forb_v(q[0])
+                                            : dim == 2 ? forb_e(q[0], q[1])
+                                                       : forb_f({{q[0], q[1], q[2]}});
+                            if (!fb) continue;
+                            ++n;
+                            if (fq.empty()) fq = q;
+                        }
+                }
+            }
+            return true;
+        }
         st.left += left.size();
         st.left_diam = std::max(st.left_diam, left.diam / l);
         if (mode == TAKE_RESTORED && left.size() > 0) {
@@ -6940,6 +8830,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (!(claim_v(t[0]) && claim_v(t[1]) && claim_v(t[2]) && claim_v(t[3])))
                         continue;
                     if (lc_declines(k, t)) continue; // L' (off: never)
+                    if ((g_on_k(k) || disc_on) && g_in_R(t))
+                        continue; // Task G1 (G2), Task B1: refused by the commit this round
                     tets.push_back({t[0], t[1], t[2], t[3]});
                 }
                 std::sort(tets.begin(), tets.end());
@@ -6992,6 +8884,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                             if (m_tet_attribute[tid].label != 2) continue;
                             const T4 q = sorted_tet(tid);
                             if (!lc_declines(k, q)) continue;
+                            if (g_on_k(k) &&
+                                !g1(tid,
+                                    0,
+                                    -1,
+                                    nullptr)) { // Task G1 (G4): a refused tet keeps its label
+                                ++g_round.other_ref;
+                                ++g_round.lc_ref;
+                                continue;
+                            }
                             m_tet_attribute[tid].label = 0;
                             tband.erase(q);
                             ++released;
@@ -7360,8 +9261,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                             r_new.push_back(m);
                             return 1;
                         } else if (
-                            sheet_rdip && round > sheet_r1rounds && !sheet_v3 && !sheet_v4 &&
-                            os_ok_e(os_done_rdip, e) && // Task P
+                            sheet_rdip && !exit_cuts && round > sheet_r1rounds && !sheet_v3 &&
+                            !sheet_v4 && os_ok_e(os_done_rdip, e) && // Task P
                             ca >= 0 && cb >= 0 && (ca == 1 || cb == 1) &&
                             dip_lb(fa, fb, L) < rdip_thr) {
                             // R-dip. dip_lb() is edge_min()'s own first bound (both ends are at
@@ -7509,7 +9410,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                             }
                         }
                     };
-                    if (sheet_stage >= 2 && round > sheet_r1rounds && !sheet_v3 && !sheet_v4)
+                    if (sheet_stage >= 2 && !exit_cuts && round > sheet_r1rounds && !sheet_v3 &&
+                        !sheet_v4)
                         tips_now(); // Task V, X: no S, M // Task P: R1ROUNDS
                     if (!tips.empty() || !tipf.empty()) {
                         std::vector<E2> os_t0e; // Task P: the tips at the block's start
@@ -7790,7 +9692,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     // D (WMTK_GROW_SHEET_D=1), only after a pass in which R, S and M made
                     // nothing: D-edges, then D-faces, each split exact; the next pass runs R on
                     // the edges of the tets they changed.
-                    if (sheet_d && round > sheet_r1rounds && !sheet_v3 &&
+                    if (sheet_d && !exit_cuts && round > sheet_r1rounds && !sheet_v3 &&
                         !sheet_v4) { // Task V, X: no D // Task P: R1ROUNDS
                         TAcc ta_d(m_dblock_s); // Task M, log only (D, its roots first included)
                         const double thr = dk - tk;
@@ -10068,6 +11970,81 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return true;
             }
         }
+        if (disc_on) { // Task B1, rule B at the take's commit
+            std::vector<size_t> Pt;
+            for (const auto& t : C)
+                if (t.size() == 4) Pt.push_back(tid_of({{t[0], t[1], t[2], t[3]}}));
+            if (!Pt.empty()) {
+                const double bg = f_band(k, s) - deltas[size_t(k)];
+                const size_t bc = bg < -vtols[size_t(k)] ? 0 : (bg > vtols[size_t(k)] ? 2 : 1);
+                ++b1_takes[bc];
+                const B1Link lk = b1_link(s);
+                std::set<F3> A, D;
+                for (const auto& [t, f] : lk.tri) {
+                    A.insert(f);
+                    if (m_tet_attribute[t].label != 0) D.insert(f);
+                }
+                A.insert(lk.cone.begin(), lk.cone.end());
+                std::set<F3> DP = D;
+                for (const size_t t : Pt) DP.insert(lk.tri.at(t));
+                if (!b1_disc(DP, A)) {
+                    std::set<size_t> acc, rej;
+                    const std::vector<std::vector<size_t>> pcs = b1_pieces(Pt, lk);
+                    for (const auto& g : pcs) {
+                        std::set<F3> DQ = D;
+                        for (const size_t t : g) DQ.insert(lk.tri.at(t));
+                        (b1_disc(DQ, A) ? acc : rej).insert(g.begin(), g.end());
+                    }
+                    ++b1_cut[bc];
+                    b1_left[bc] += rej.size();
+                    // C keeps the accepted tets, the simplices claimed on their own (a face of a
+                    // tracked surface, an edge of a tracked curve), and the faces of those; the
+                    // rest only a rejected tet held.
+                    std::set<std::vector<size_t>> top, C2;
+                    for (const auto& t : C) {
+                        if (t.size() == 4) {
+                            if (acc.count(tid_of({{t[0], t[1], t[2], t[3]}}))) top.insert(t);
+                        } else if (
+                            t.size() == 3 &&
+                            feature_dim[size_t(feature_f({{t[0], t[1], t[2]}}))] == 2)
+                            top.insert(t);
+                        else if (t.size() == 2 && feature_dim[size_t(feature_e(t[0], t[1]))] == 1)
+                            top.insert(t);
+                        else if (t.size() == 1 && feature_dim[size_t(feature_v(t[0]))] == 0)
+                            top.insert(t);
+                    }
+                    for (const auto& t : C)
+                        for (const auto& q : top) {
+                            bool sub = true;
+                            for (const size_t x : t)
+                                sub = sub && std::find(q.begin(), q.end(), x) != q.end();
+                            if (sub) {
+                                C2.insert(t);
+                                break;
+                            }
+                        }
+                    C.swap(C2);
+                    for (const size_t t : rej) {
+                        const T4 q = sorted_tet(t);
+                        g_R[q] = {{P(q[0]), P(q[1]), P(q[2]), P(q[3])}};
+                    }
+                    if (b1_take_lines++ < 40)
+                        logger().info(
+                            "\t[grow] DISC round {} take at {} (f(s) - delta {:.4g} tol) cut down: "
+                            "tets to claim {} in {} "
+                            "pieces, solid at s {} of {}; claimed {}, left unclaimed {}",
+                            round,
+                            s,
+                            bg / tols0[size_t(k)],
+                            Pt.size(),
+                            pcs.size(),
+                            D.size(),
+                            lk.tri.size(),
+                            acc.size(),
+                            rej.size());
+                }
+            }
+        }
         for (const auto& t : C) {
             if (!in_D(t)) ++st.outside_D;
         }
@@ -10075,7 +12052,197 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++st.n_nothing;
             return true;
         }
+        bool star_did = false, star_good = true;
+        int star_kind = 0;
+        std::set<size_t> star_Pc;
+        std::set<E2> star_pre_e;
+        std::set<size_t> star_pre_v;
+        if (star_on) { // Task A2, log only: REVIEW 3's test of this take, before its commit
+            std::set<size_t> star_P;
+            for (const auto& t : C)
+                if (t.size() == 4) star_P.insert(tid_of({{t[0], t[1], t[2], t[3]}}));
+            if (!star_P.empty()) {
+                ++star_takes;
+                ++star_takes_all;
+                star_did = true;
+                star_Pc = star_P;
+                star_local(s, star_pre_e, star_pre_v);
+                const StarEval ev = star_eval(s, star_P, false);
+                star_good = ev.g1 && ev.g2;
+                if (!star_good) {
+                    const double sg = f_band(k, s) - dk;
+                    const bool son = std::abs(sg) <= vtols[size_t(k)];
+                    size_t n_thin = 0, n_tag = 0, n_beyond = 0, n_beyond_new = 0, n_notd = 0,
+                           n_other = 0, n_tets = 0, n_solid = 0;
+                    for (const size_t t : tids_at(s)) {
+                        ++n_tets;
+                        if (m_tet_attribute[t].label != 0) {
+                            ++n_solid;
+                            continue;
+                        }
+                        if (star_P.count(t)) continue;
+                        const T4 q = sorted_tet(t);
+                        bool tag = !allowed_tet_k(k, t);
+                        for (const F3& f : faces_of(q)) tag = tag || !allowed_face_k(k, f);
+                        for (const auto& [a, b] : edges_of_tet(q))
+                            tag = tag || !allowed_edge_k(k, a, b);
+                        for (const size_t v : q) tag = tag || !allowed_vertex_k(k, v);
+                        bool beyond = false, beyond_new = false;
+                        for (const size_t v : q)
+                            if (!claim_v(v)) {
+                                beyond = true;
+                                beyond_new = beyond_new || v >= star_m0;
+                            }
+                        const bool nd = !ds_t(t);
+                        const Vector3d su = P(q[1]) - P(q[0]), sw = P(q[2]) - P(q[0]),
+                                       sz = P(q[3]) - P(q[0]);
+                        double sarea = 0;
+                        for (const F3& f : faces_of(q))
+                            sarea += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
+                        const double sd = sarea > 0 ? std::abs(su.dot(sw.cross(sz))) / sarea : 0.0;
+                        if (nd && !tag && sd < l)
+                            ++n_thin;
+                        else if (tag)
+                            ++n_tag;
+                        else if (beyond) {
+                            ++n_beyond;
+                            n_beyond_new += beyond_new;
+                        } else if (nd)
+                            ++n_notd;
+                        else
+                            ++n_other;
+                    }
+                    int kind = 8;
+                    if (son && !ev.whole)
+                        kind = 1;
+                    else if (ev.g1_impure)
+                        kind = 3;
+                    else if (!ev.whole && n_thin > 0)
+                        kind = 4;
+                    else if (!ev.whole && n_tag > 0)
+                        kind = 5;
+                    else if (!ev.whole)
+                        kind = 6;
+                    else if (!ev.g1)
+                        kind = 7;
+                    star_note(s, kind);
+                    star_kind = kind;
+                    logger().info(
+                        "\t[grow] STAR round {} take s {} f(s) - delta {:.4g} tol, class {}, on "
+                        "the box {}, tets at s {}, solid "
+                        "{}, claimed {}; whole star {}; G1 {}{}{}; G2 {} (pieces {}); kind K{}; "
+                        "open tets at s left "
+                        "unclaimed: thinner than l and not in D(s) {}, tag-forbidden {}, a vertex "
+                        "beyond delta + tau {} "
+                        "(made in this take {}), not in D(s) and at least l {}, other {}",
+                        round,
+                        s,
+                        sg / tols0[size_t(k)],
+                        son ? 0 : (sg < 0 ? -1 : 1),
+                        ev.box ? "yes" : "no",
+                        n_tets,
+                        n_solid,
+                        star_P.size(),
+                        ev.whole ? "yes" : "no",
+                        ev.g1 ? std::string("ok")
+                              : fmt::format(
+                                    "broken by {} simplices ({} by the label only), shown: ",
+                                    ev.g1_n,
+                                    ev.g1_label_only),
+                        ev.g1 ? std::string() : ev.g1_why,
+                        ev.g1_impure ? " [O not pure]" : "",
+                        ev.g2_why,
+                        ev.pieces,
+                        kind,
+                        n_thin,
+                        n_tag,
+                        n_beyond,
+                        n_beyond_new,
+                        n_notd,
+                        n_other);
+                }
+            }
+        }
+        // Task G1 (G2): with the guard, C's tets are committed as main's sequence of proven steps,
+        // each by G1 on the labels the steps before it left: passes over the tets with an inside
+        // vertex until a pass commits none, then over all remaining, until a pass commits none. The
+        // tets left go into the round's R; of C's faces, edges and vertices, those of a committed
+        // tet or of no tet left are committed, the others are left out of O.
+        std::set<std::vector<size_t>> g_skip, g_done;
+        if (g_on_k(k)) {
+            std::set<size_t> left;
+            std::map<size_t, label_change::Refusal> last;
+            std::map<size_t, size_t> tests;
+            for (const auto& t : C)
+                if (t.size() == 4) left.insert(tid_of({{t[0], t[1], t[2], t[3]}}));
+            const double g_dk = deltas[size_t(k)], g_tk0 = tols0[size_t(k)];
+            const auto inside_t = [&](const size_t tid) {
+                for (const size_t v : sorted_tet(tid))
+                    if (f_band(k, v) - g_dk < -vtols[size_t(k)]) return true;
+                return false;
+            };
+            const auto g_pass = [&](const bool only_inside) {
+                bool any = false;
+                for (const size_t tid : std::vector<size_t>(left.begin(), left.end())) {
+                    if (only_inside && !inside_t(tid)) continue;
+                    ++tests[tid];
+                    label_change::Refusal w = label_change::Refusal::None;
+                    if (g1(tid, 2, k, &w)) {
+                        g_set(tid, 2, k);
+                        left.erase(tid);
+                        any = true;
+                    } else
+                        last[tid] = w;
+                }
+                return any;
+            };
+            while (g_pass(true)) {
+            }
+            while (g_pass(false)) {
+            }
+            std::vector<T4> refused;
+            for (const auto& t : C) {
+                if (t.size() != 4) continue;
+                const size_t tid = tid_of({{t[0], t[1], t[2], t[3]}});
+                if (left.count(tid)) {
+                    g_skip.insert(t);
+                    refused.push_back({{t[0], t[1], t[2], t[3]}});
+                } else {
+                    g_done.insert(t);
+                    ++g_round.committed;
+                }
+            }
+            for (const size_t tid : left) {
+                const T4 q = sorted_tet(tid);
+                g_R[q] = {{P(q[0]), P(q[1]), P(q[2]), P(q[3])}};
+                if (lcl_env) g_R_note[q] = g_where_str(g_where(tid, 2)); // Task G2, log only
+                ++g_round.refused;
+                ++g_round.why[size_t(last[tid])];
+                g_round.tests += tests[tid];
+                double lo = std::numeric_limits<double>::infinity();
+                bool ins = false;
+                for (const size_t v : q) {
+                    lo = std::min(lo, (f_band(k, v) - g_dk) / g_tk0);
+                    ins = ins || f_band(k, v) - g_dk < -vtols[size_t(k)];
+                }
+                if (ins) {
+                    ++g_round.inside;
+                    g_round.inside_min = std::min(g_round.inside_min, lo);
+                }
+            }
+            if (!refused.empty())
+                for (const auto& t : C) {
+                    if (t.size() == 4) continue;
+                    bool of_done = false, of_left = false;
+                    for (const auto& d : g_done)
+                        of_done = of_done || std::includes(d.begin(), d.end(), t.begin(), t.end());
+                    for (const T4& q : refused)
+                        of_left = of_left || std::includes(q.begin(), q.end(), t.begin(), t.end());
+                    if (!of_done && of_left) g_skip.insert(t);
+                }
+        }
         for (const auto& t : C) {
+            if (g_skip.count(t)) continue; // Task G1 (G2): left out of O
             if (t.size() == 1) {
                 if (inO_v(t[0])) ++in_two_bands;
                 m_vertex_extra[t[0]].label = 2;
@@ -10093,9 +12260,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             } else {
                 const T4 q{{t[0], t[1], t[2], t[3]}};
                 const size_t tid = tid_of(q);
-                if (inO_t(tid)) ++in_two_bands;
-                m_tet_attribute[tid].label = 2;
-                tband[q] = k;
+                if (!g_done.count(t)) { // Task G1 (G2): a tet the guard committed is already in O
+                    if (inO_t(tid)) ++in_two_bands;
+                    m_tet_attribute[tid].label = 2;
+                    tband[q] = k;
+                }
                 if (ft_on) { // SCRATCH FOLD_TRACE, log only
                     ft_ops.push_back(
                         fmt::format("claimed tet ({} {} {} {})", t[0], t[1], t[2], t[3]));
@@ -10103,6 +12272,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             }
         }
+        if (star_did)
+            star_after(s, false, star_good, star_kind, star_pre_e, star_pre_v, star_Pc); // Task A2,
+                                                                                         // log only
         if (ft_on && !C.empty()) ft_ops.push_back(fmt::format("claimed simplices {}", C.size()));
         ++st.n_claimed;
         st.simplices += C.size();
@@ -10882,6 +13054,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_D_EXIT needs WMTK_GROW_SHEET_DIPQ=1 (the exit's "
             "dip test is the query)");
+    // Task R4 (12-21): rule R''s condition 2 reads the exit's dip test (ks_edge_dip(),
+    // ks_face_dip()), which is exact only with the query; without it ks_face_dip() reads f on a
+    // lattice and a descent, so a point below
+    // delta - max_tol between lattice points could leave the band (review of agents/rule_R_starts.txt, X2).
+    if (fold_free && dipq_mode != 1)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE needs WMTK_GROW_SHEET_DIPQ=1 "
+            "(condition 2 reads the "
+            "exit's dip test, exact only with the query)");
     if (d_exit && !sheet_dface_edge)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_D_EXIT needs WMTK_GROW_SHEET_DFACE=edge (the new "
@@ -14923,7 +17104,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t lg_a = n_long();
         const double v_a = vol_O();
         flat_scan("after R3a");
+        if (g_any && fold_left) g_scan(round, "after R3a"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3a"); // Task G, log only
+        if (star_on) star_step(round, "after R3a", false); // Task A2, log only
         gp_step(round, "after R3a", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -15172,7 +17355,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t lg_b = n_long();
         const double v_b = vol_O();
         flat_scan("after R3b");
+        if (g_any && fold_left) g_scan(round, "after R3b"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3b"); // Task G, log only
+        if (star_on) star_step(round, "after R3b", false); // Task A2, log only
         gp_step(round, "after R3b", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -15193,7 +17378,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t lg_q = n_long();
         const double v_q = vol_O();
         flat_scan("after the quality step");
+        if (g_any && fold_left)
+            g_scan(round, "after the quality step"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after the quality step"); // Task G, log only
+        if (star_on) star_step(round, "after the quality step", false); // Task A2, log only
         gp_step(round, "after the quality step", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -15230,7 +17418,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         const size_t lg_c = n_long();
         const double v_c = vol_O();
         flat_scan("after R3c");
+        if (g_any && fold_left) g_scan(round, "after R3c"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_step(round, "after R3c"); // Task G, log only
+        if (star_on) star_step(round, "after R3c", false); // Task A2, log only
         gp_step(round, "after R3c", false); // Task G', log only
         if (x5_on) {
             x5_fill();
@@ -15281,7 +17471,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             v_c,
             vol_O());
         flat_scan("after R3d");
+        if (star_on) star_step(round, "after R3d", false); // Task A2, log only
+        if (g_any && fold_left) g_scan(round, "after R3d"); // Task G1 (G5), WMTK_GROW_FOLD_LEFT
         g_folds(round, "after R3"); // Task G, log only
+        if (fold_left) rs_round(round, "after R3"); // Task R4, log only
+        if (g_any) g_scan(round, "after R3"); // Task G1 (G5)
         in_r3 = false; // Task G'
         st_end(round); // Task G', log only
         gp_step(round, "after R3", true); // Task G', log only
@@ -17380,6 +19574,247 @@ void TopoOffsetTetMesh::t_ops_grow()
             n_one,
             n_none);
     };
+    // Task C3 (WMTK_GROW_E_LOG, comment at c3_elog_on): the give-up step at p evaluated, candidates
+    // the OUT band tets of St(p) (and tet extra, for a fold edge's tried tet that is not OUT); not
+    // applied
+    struct C3Step
+    {
+        bool nob = false; // p has no band
+        std::set<size_t> rel; // candidates in D_W(p)
+        std::set<size_t> fin; // given up: rule B on rel
+        std::map<size_t, std::pair<std::vector<size_t>, size_t>> forb;
+    };
+    const auto c3_out_t = [&](const size_t t) {
+        if (m_tet_attribute[t].label != 2) return false;
+        for (const size_t v : sorted_tet(t))
+            if (ks_cls(v) > 0) return true;
+        return false;
+    };
+    // Task C4 (12-21 night), EXPERIMENTAL env WMTK_GROW_STEP_EVERY=1 (off by default; read only
+    // under WMTK_GROW_DISC=1;
+    // refused with WMTK_GROW_DISC_GAP): rule E1' (agents/rule_E_every_vertex.txt, LEAD'S HANDLING OF REVIEW 8). After
+    // the drain (whose releases are today's, at vertices past the level set), visit in vertex-id
+    // order every front vertex p (a band tet and an open tet at p, the outside of the box counted
+    // as open) that is not past the level set and has a candidate in its star; candidate at p: a
+    // band tet with a vertex beyond delta + tau and no inside vertex (a band tet with no beyond
+    // vertex is never given up here). Give the candidates up as release_at() does (take() side 1 on
+    // W with the box counted as open, no cut; rule B by the pieces of Rule 2), then drain again
+    // (the takes there read the labels as they now are: D(p) and the claim side's forbidden set are
+    // rebuilt by every take); repeat until a pass gives up nothing. Exit rule "held" under this
+    // switch: a band tet with a beyond vertex is held iff the step refuses it at each of its front
+    // vertices where it is a candidate (every band tet at a beyond vertex); a band vertex past the
+    // level set is held iff every band tet at it is held. MEASURED (Task C3, E_LOG on the 6 runs of
+    // C2 with a held vertex): of the 34 band tets with a beyond vertex at held vertices, the step
+    // at the beyond vertex gives up none and the step at another vertex gives up 19 (none of them
+    // with an inside vertex).
+    const bool c4_on = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_STEP_EVERY");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // Task C7 (12-22 night), arm G2, EXPERIMENTAL (WMTK_GROW_STEP_EVERY=1 with
+    // WMTK_GROW_DISC_GAP=1; off unless both are set): the gap cut for give-ups as the last resort.
+    // Inside the drain and the step's passes no release cuts (take() side 1 is called with
+    // c3_eval_only, as the step at a vertex not past the level set is). When they stop (a pass
+    // gives up nothing), each band front vertex s past the level set (the drain's test, !within_k)
+    // that still has band tets and where the gap cut would cut (take() side 1 evaluated first:
+    // C1Side::breaking > 0) gets its release with the cut (release_at(s), m14's routine unchanged:
+    // one cut of the tets at s that break (C) on W with size >= l, then rule B on the tets in
+    // D_W(s)); after such a pass the drain and the step's passes run again, until a pass cuts
+    // nothing and gives up nothing (guard: 100 passes per call, an error line). Exit rule "held"
+    // (Task C2) under it: the step refuses every band tet at s at each front vertex (Task C4's
+    // rule) AND the gap cut at s would cut nothing (C1Side::breaking == 0, as m16 reads it under
+    // WMTK_GROW_DISC_GAP). Why: Uday calls "held" a hack; C3's arm G (gap cut alone) made 3555 cut
+    // releases on screw15_in at 20 and hit the round cap. WMTK_GROW_DISC_GAP=w is still refused
+    // with the step.
+    if (c4_on && c1_gap_w)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_STEP_EVERY is not read with WMTK_GROW_DISC_GAP=w");
+    const bool c7g_on = c4_on && c1_gap_on;
+    // Task C8 (12-22 night), EXPERIMENTAL env WMTK_GROW_STEP_FIX=1 (off by default; needs
+    // WMTK_GROW_STEP_EVERY=1): the Growth phase ends exactly when no step changes anything
+    // (manuscript, "End state"). Today's drain skips, for the rest of the
+    // round, a vertex whose release rule B cut down (g_rel_refused, Task G1 (G3) / B1), so its release is not tried again
+    // after a label it reads has changed. MEASURED (Task C8 part 0, m21's last-resort pass, which
+    // repeated such releases): the repeats gave up tets with no cut (C8_report.txt). Under the
+    // switch, after today's drain and the step's passes, whole passes run until one changes no tet
+    // label and makes no split: in vertex-id order the release at every band front vertex past the
+    // level set (release_at(), as the drain calls it, without the skip) and the step at every other
+    // front vertex with a candidate (release_at(p, true), as c4_passes()), then the claim side
+    // (drain()). No new test. Guard: 100 passes per call (an error line).
+    const bool c8_fix_on = [] {
+        const char* e = std::getenv("WMTK_GROW_STEP_FIX");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (c8_fix_on && !c4_on)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_STEP_FIX needs WMTK_GROW_STEP_EVERY=1 (and "
+            "WMTK_GROW_DISC=1)");
+    // Task C14 (12-22), EXPERIMENTAL env WMTK_GROW_FRESH=1 (off by default; needs
+    // WMTK_GROW_STEP_FIX=1): a refusal is a fact about the labels and the mesh when it was judged,
+    // and may be reused only while nothing has changed since (the fixed point, rule_two_sided.txt
+    // S2.1). MEASURED (Task C13, v025_screw15_in at max_tol 5): rule B refused a 1-tet piece at
+    // vertex 1568, judged against the band before the same take claimed the other 10 tets; after
+    // that claim the piece passes rule B, but the refused set R (g_R) hid it from every later take
+    // and from the exit check's held test, and the exit passed with a front vertex at -99.87 tol.
+    // Under the switch: (F1a) every fixed-point pass (c8_fix) starts with R and the refused
+    // releases (g_rel_refused) empty, and the vertices of their entries are queued again for the
+    // drain; the fixed point is a whole pass that changes nothing with both sets empty at its
+    // start. (F1b) At the exit check, if any tet label or the vertex count changed after the last
+    // fixed-point pass of the round, both sets are emptied before the held test, so it reads only
+    // refusals judged in the present state. Not emptied: x10_def_set (WMTK_GROW_TAKE_DEFER) and
+    // x11_left (WMTK_GROW_DEPTH_DEFER); they end cut chains (a take that cuts in N passes, a chain
+    // of takes deeper than N) and are caps.
+    const bool c14_fresh = [] {
+        const char* e = std::getenv("WMTK_GROW_FRESH");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (c14_fresh && !c8_fix_on)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_FRESH needs WMTK_GROW_STEP_FIX=1");
+    // Task T8 (12-22), EXPERIMENTAL env WMTK_GROW_STEP_DIRTY=1 (off by default): a step visit
+    // (release_at(p, true), from c4_passes() and c8_fix() (b)) that changed nothing is not made
+    // again while every input it reads is unchanged. The
+    // inputs (port_runs_i/T8/T8_report.txt, part 1): tet labels and oriented vertex ids of every tet with a vertex in
+    // N[p] = p and its link, the vertex label and band of p, N[p] and the positions of N[p]; the
+    // rest it reads is fixed within one call. Each such visit stores them; the next pass rebuilds
+    // and compares them, all equal = skipped. Records are cleared at the start of each call. Exact:
+    // a skipped visit would change nothing (same inputs, same reads). MEASURED (T7, G' on
+    // t100033_in max_tol 20): one call made 86 passes, 97221 visits, about 96000 of them changing
+    // nothing, 152 s of 177.6 s of Growth; 97% of the time in the give-up take() of the visit.
+    const bool step_dirty = [] {
+        const char* e = std::getenv("WMTK_GROW_STEP_DIRTY");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (step_dirty && !c4_on)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_STEP_DIRTY needs WMTK_GROW_STEP_EVERY=1");
+    bool c7g_gap_now = false; // set only around the last-resort pass: release_at() may cut
+    if (exit_cuts && !(sheet_keep && c8_fix_on))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_EXIT_CUTS=1 needs WMTK_GROW_SHEET_KEEP=1 and "
+            "WMTK_GROW_STEP_FIX=1 (comment at exit_cuts)");
+    size_t c4_given = 0; // tets given up by the step at front vertices not past the level set
+    std::map<size_t, C3Step> c4_cache; // the held test's evaluations, within one exit check
+    const auto c4_front = [&](const size_t p) {
+        bool band = false, open = b1_on_box({p});
+        for (const size_t t : tids_at(p)) {
+            band = band || m_tet_attribute[t].label == 2;
+            open = open || m_tet_attribute[t].label == 0;
+        }
+        return band && open;
+    };
+    const auto c4_inside = [&](const size_t t) {
+        for (const size_t v : sorted_tet(t))
+            if (ks_cls(v) < 0) return true;
+        return false;
+    };
+    // a give-up candidate at p: at a beyond p every band tet (release_at()); else a band tet with a
+    // beyond vertex and no inside vertex
+    const auto c4_cand_at = [&](const size_t t, const size_t p) {
+        return c3_out_t(t) && (ks_cls(p) > 0 || !c4_inside(t));
+    };
+    const auto c3_step = [&](const size_t p, const size_t extra) {
+        C3Step r;
+        if (band_v(p) < 0) {
+            r.nob = true;
+            return r;
+        }
+        C1Side cs;
+        TakeStats tsd;
+        std::vector<size_t> none;
+        c3_eval_only = true;
+        take(p, tsd, TAKE_ALL, none, 1, &cs);
+        c3_eval_only = false;
+        const B1Link lk = b1_link(p);
+        std::set<F3> A, U;
+        c2_link_sets(lk, A, U);
+        std::vector<size_t> relb;
+        for (const size_t t : cs.releasable)
+            if (c4_cand_at(t, p) || t == extra)
+                relb.push_back(t); // Task C4: the no-inside-vertex check
+        r.rel.insert(relb.begin(), relb.end());
+        r.fin = c2_rule_b(relb, lk, U, A);
+        r.forb = cs.forb;
+        return r;
+    };
+    // one tet at its four vertices; kind 0: given up at a beyond vertex, 1: only at a vertex not
+    // beyond, 2: at none
+    const auto c3_tet =
+        [&](const size_t t, std::map<size_t, C3Step>& cache, int& kind) -> std::string {
+        const T4 q = sorted_tet(t);
+        const bool out = c3_out_t(t);
+        const auto cls = [&](const size_t v) {
+            return ks_cls(v) > 0 ? "beyond" : (ks_cls(v) < 0 ? "inside" : "on");
+        };
+        size_t nf = 0;
+        for (const F3& f : faces_of(q)) {
+            const auto ts = tids_at_face(f);
+            bool w = ts.size() == 1;
+            for (const size_t t2 : ts) w = w || (t2 != t && m_tet_attribute[t2].label == 0);
+            nf += w ? 1 : 0;
+        }
+        bool at_b = false, at_o = false;
+        std::string goes, stays;
+        const bool inside = c4_inside(t);
+        for (const size_t p : q) {
+            if (ks_cls(p) <= 0 && !c4_front(p)) { // Task C4: the step runs at front vertices only
+                stays += fmt::format(" at {} ({}): not a front vertex;", p, cls(p));
+                continue;
+            }
+            if (ks_cls(p) <= 0 &&
+                inside) { // Task C4: a tet with an inside vertex waits for its beyond vertex
+                stays += fmt::format(" at {} ({}): not a candidate (an inside vertex);", p, cls(p));
+                continue;
+            }
+            C3Step fresh;
+            if (!out)
+                fresh = c3_step(p, t);
+            else if (!cache.count(p))
+                cache[p] = c3_step(p, size_t(-1));
+            const C3Step& st = out ? cache[p] : fresh;
+            if (st.nob) {
+                stays += fmt::format(" at {} ({}): no band at the vertex;", p, cls(p));
+                continue;
+            }
+            if (st.fin.count(t)) {
+                (ks_cls(p) > 0 ? at_b : at_o) = true;
+                goes += fmt::format(" {} ({})", p, cls(p));
+                continue;
+            }
+            std::string why = "rule B";
+            if (!st.rel.count(t)) {
+                const auto it = st.forb.find(t);
+                const size_t d = it == st.forb.end() ? 0 : it->second.first.size();
+                why = d == 1   ? "forbidden vertex"
+                      : d == 2 ? "forbidden edge"
+                      : d == 3 ? "forbidden face"
+                               : "outside D_W(p), no forbidden link simplex recorded";
+                if (d > 0) {
+                    std::string sv;
+                    for (const size_t x : it->second.first) sv += fmt::format(" {}", x);
+                    why += fmt::format(" ({} )", sv);
+                }
+            }
+            stays += fmt::format(" at {} ({}): {};", p, cls(p), why);
+        }
+        kind = at_b ? 0 : at_o ? 1 : 2;
+        return fmt::format(
+            "tet {} ({} {} {} {}), vertices {} {} {} {}, label {}, OUT {}, faces with W across {}; "
+            "given up at:{}; stays{}",
+            t,
+            q[0],
+            q[1],
+            q[2],
+            q[3],
+            cls(q[0]),
+            cls(q[1]),
+            cls(q[2]),
+            cls(q[3]),
+            m_tet_attribute[t].label,
+            out ? "yes" : "no (evaluated as a candidate)",
+            nf,
+            goes.empty() ? " none" : goes,
+            stays.empty() ? " nowhere" : ":" + stays);
+    };
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         if (!tsched.empty()) {
@@ -17397,6 +19832,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         n3_made.clear(); // Task N-3, log only
         n3_hold.clear();
         x10_def.clear(); // Task X10
+        g_R.clear(); // Task G1: the round's refused tets and releases
+        g_R_note.clear(); // Task G2, log only
+        g_rel_refused.clear();
+        c14_lab_ok = false; // Task C14
         x10_def_set.clear();
         x11_depth.assign(
             vert_capacity(),
@@ -17404,6 +19843,25 @@ void TopoOffsetTetMesh::t_ops_grow()
         x11_left.clear();
         x11_left_set.clear();
         x11_left_near.clear();
+        if (star_on) { // Task A2, log only
+            star_step(round, "before Growth", false);
+            star_rec.clear();
+            c1_opened.clear();
+            c1_gap_rels = c1_gap_splits = c1_cut_after = c1_why_thin = c1_why_b = c1_why_other = 0;
+            c1_rel_why.clear();
+            b1_takes.fill(0);
+            b1_cut.fill(0);
+            b1_left.fill(0);
+            b1_rels = b1_rel_cut = b1_rel_kept = b1_pure_f = b1_pure_e = b1_pure_v = b1_take_lines =
+                b1_rel_u0 = 0;
+            b1_kept_f.clear();
+            star_made_e.clear();
+            star_made_v.clear();
+            star_touch.fill(0);
+            star_takes = 0;
+            star_rels = 0;
+            star_k.fill(0);
+        }
         n3_in_growth = true;
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
@@ -17842,73 +20300,542 @@ void TopoOffsetTetMesh::t_ops_grow()
             // and scene_d0.6_in (1 release) of the 65 2D cases; no front vertex was past after R1
             // and R2 in any round, O's topology as before. S4p: two_segments 3 rounds, worst AMIPS
             // 93.87.
-            const auto release_at = [&](const size_t s) {
+            const auto release_at = [&](const size_t s,
+                                        const bool c4p =
+                                            false) { // Task C4: c4p, the step at a front vertex not
+                                                     // past the level set
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
                 note_pre(s);
                 const int k = band_v(s);
                 const double dk = deltas[size_t(k)];
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y) || std::abs(f_band(k, y) - dk) <= vtols[size_t(k)]) continue;
-                    // WMTK_GROW_CUT=sheet: an edge of O from s (outside) to an inside y is cut at
-                    // the root of f = delta between them, as rule R1; one to an outside y leaves
-                    // whole.
-                    if (cut_sheet) {
-                        if (!(f_band(k, y) < dk)) {
-                            ++st.release_whole;
+                if (!c4p) // Task C4: no cut at a vertex that is not past the level set
+                    for (const size_t y : link(s)) {
+                        if (!inO_e(s, y) || std::abs(f_band(k, y) - dk) <= vtols[size_t(k)])
+                            continue;
+                        // WMTK_GROW_CUT=sheet: an edge of O from s (outside) to an inside y is cut
+                        // at the root of f = delta between them, as rule R1; one to an outside y
+                        // leaves whole.
+                        if (cut_sheet) {
+                            if (!(f_band(k, y) < dk)) {
+                                ++st.release_whole;
+                                continue;
+                            }
+                            const double L = (P(s) - P(y)).norm();
+                            const double t =
+                                e12_root(k, P(y), P(s), f_band(k, y) - dk, f_band(k, s) - dk, dk);
+                            const Rational fr = Rational(t) / Rational(L);
+                            cut_kind = 13;
+                            split_mid(y, s, &fr);
+                            ++st.release_splits;
                             continue;
                         }
-                        const double L = (P(s) - P(y)).norm();
-                        const double t =
-                            e12_root(k, P(y), P(s), f_band(k, y) - dk, f_band(k, s) - dk, dk);
-                        const Rational fr = Rational(t) / Rational(L);
-                        cut_kind = 13;
-                        split_mid(y, s, &fr);
-                        ++st.release_splits;
-                        continue;
+                        Rational fr;
+                        if (root_from(k, s, y, fr)) {
+                            cut_kind = 13;
+                            split_mid(s, y, &fr);
+                            ++st.release_splits;
+                        } else
+                            ++st.release_whole;
                     }
-                    Rational fr;
-                    if (root_from(k, s, y, fr)) {
-                        cut_kind = 13;
-                        split_mid(s, y, &fr);
-                        ++st.release_splits;
-                    } else
-                        ++st.release_whole;
-                }
                 const auto not_I = [&](const int label) {
                     if (label == 1)
                         log_and_throw_error(
                             "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
                             s);
                 };
-                for (const size_t tid : tids_at(s)) {
-                    if (!inO_t(tid)) continue;
-                    not_I(m_tet_attribute[tid].label);
-                    m_tet_attribute[tid].label = 0;
-                    tband.erase(sorted_tet(tid));
+                // Task G1 (G3): the band tets at s to label 0 by the ball rule, else by the
+                // sequence of proven steps; if neither passes, no label changes, no after_take(),
+                // and s joins the round's refused releases (drain reads them before it calls
+                // release_at() again). A refused release leaves a band vertex past the level set: a
+                // failure of the result there, logged as a warning.
+                if (!c4p && g_on_k(k)) {
+                    std::vector<size_t> U;
+                    for (const size_t tid : tids_at(s))
+                        if (m_tet_attribute[tid].label == 2) U.push_back(tid);
+                    const label_change::Refusal bw = g_ball(U, 0, -1);
+                    if (bw != label_change::Refusal::None) {
+                        std::map<size_t, label_change::Refusal> last;
+                        const std::vector<size_t> left = g_steps(U, 0, -1, &last);
+                        if (!left.empty()) {
+                            std::map<std::string, size_t> lw;
+                            for (const size_t t : left) ++lw[g_why_name(last[t])];
+                            std::string sw;
+                            for (const auto& [n, c] : lw) sw += fmt::format(" {} {}", n, c);
+                            size_t open_link = 0, link_faces = 0;
+                            for (const size_t tid : tids_at(s)) {
+                                F3 f{{0, 0, 0}};
+                                size_t i = 0;
+                                for (const size_t v : sorted_tet(tid))
+                                    if (v != s) f[i++] = v;
+                                ++link_faces;
+                                for (const size_t t2 : tids_at_face(f))
+                                    if (t2 != tid && m_tet_attribute[t2].label == 0) {
+                                        ++open_link;
+                                        break;
+                                    }
+                            }
+                            const double fs = (f_band(k, s) - dk) / tols0[size_t(k)];
+                            ++g_round.rel_ref;
+                            g_round.rel_max = std::max(g_round.rel_max, fs);
+                            g_rel_refused.insert(s);
+                            logger().warn(
+                                "\t[grow] round {} LC_GUARD release REFUSED at vertex {}: f(s) - "
+                                "delta {:.4g} tol; tets at it {}, "
+                                "in the band {}; the ball rule refused ({}), then the sequence of "
+                                "proven steps left {} tets "
+                                "(last refusal:{}); faces of its link with an open tet across {} "
+                                "of {}; s stays a band vertex "
+                                "past the level set",
+                                round,
+                                s,
+                                fs,
+                                tids_at(s).size(),
+                                U.size(),
+                                g_why_name(bw),
+                                left.size(),
+                                sw,
+                                open_link,
+                                link_faces);
+                            return;
+                        }
+                    }
                 }
-                for (const F3& f : faces_at(s)) {
-                    if (!inO_f(f)) continue;
-                    not_I(m_face_extra[fid_of(f)].label);
-                    m_face_extra[fid_of(f)].label = 0;
-                    fband.erase(fkey(f));
+                // Task C1: the take's forbidden rule, l exemption and (under WMTK_GROW_DISC_GAP)
+                // gap cut for the give-up side; its result is rule B's set of tets that may be
+                // given up.
+                C1Side c1s;
+                const size_t c1_p0 = st.passes, c1_e0 = st.split_e;
+                if (disc_on) {
+                    std::vector<size_t> c1_none;
+                    c3_eval_only =
+                        c4p || (c7g_on && !c7g_gap_now); // Task C4: no gap cut on this side; C7
+                                                         // (G2): cuts only in the last-resort pass
+                    take(s, st, TAKE_ALL, c1_none, 1, &c1s);
+                    c3_eval_only = false;
                 }
-                for (const size_t y : link(s)) {
-                    if (!inO_e(s, y)) continue;
-                    not_I(m_edge_attribute[eid_of(s, y)].label);
-                    m_edge_attribute[eid_of(s, y)].label = 0;
-                    eband.erase(ekey(s, y));
+                const size_t c1_cuts = st.passes - c1_p0, c1_splits = st.split_e - c1_e0;
+                // Task B1: the tets this release gives up: every tet of O at s, unless rule B cuts
+                // the set down.
+                std::set<size_t> b1_rel;
+                for (const size_t tid : tids_at(s))
+                    if (inO_t(tid) && (!c4p || c4_cand_at(tid, s)))
+                        b1_rel.insert(tid); // Task C4: candidates only
+                if (disc_on) { // Task B1, rule B at the release (REVIEW 5, E3)
+                    if (!c4p) ++b1_rels;
+                    const B1Link lk = b1_link(s);
+                    std::set<F3> A, U;
+                    c2_link_sets(lk, A, U); // Task C2: one routine with the exit's held test
+                    if (U.empty()) ++b1_rel_u0;
+                    // Task C1: the band tets at s that may be given up are those in D_W(s), by the
+                    // take's rule (above).
+                    std::vector<size_t> relb;
+                    for (const size_t t : c1s.releasable)
+                        if (!c4p || c4_cand_at(t, s)) relb.push_back(t); // Task C4: candidates only
+                    if (star_on &&
+                        !c4p) { // Task C1 (A), log only: why a band tet at s is not releasable
+                        const std::vector<size_t> ring_s = link(s);
+                        const auto cls = [&](const size_t v) {
+                            const double g = f_band(k, v) - dk;
+                            return fmt::format(
+                                "{} {} {:.4g}",
+                                v,
+                                std::abs(g) <= vtols[size_t(k)] ? "on"
+                                                                : (g < 0 ? "inside" : "outside"),
+                                g / tols0[size_t(k)]);
+                        };
+                        for (const auto& [t, fw] : c1s.forb) {
+                            const auto& [fq, n_forb] = fw;
+                            if (fq.empty()) continue;
+                            size_t n_hold = 0, n_this = 0, n_adj = 0;
+                            std::string shown;
+                            bool shown_this = false;
+                            for (const size_t h : tids_at(fq[0])) {
+                                if (m_tet_attribute[h].label != 0) continue;
+                                const T4 q = sorted_tet(h);
+                                bool all = std::find(q.begin(), q.end(), s) == q.end();
+                                for (const size_t x : fq)
+                                    all = all && std::find(q.begin(), q.end(), x) != q.end();
+                                if (!all) continue;
+                                ++n_hold;
+                                const auto it = c1_opened.find(q);
+                                const bool adj =
+                                    it != c1_opened.end() &&
+                                    std::find(ring_s.begin(), ring_s.end(), it->second) !=
+                                        ring_s.end();
+                                n_this += it != c1_opened.end();
+                                n_adj += adj;
+                                if (shown.empty() || (it != c1_opened.end() && !shown_this)) {
+                                    shown_this = it != c1_opened.end();
+                                    shown = fmt::format(
+                                        "({} {} {} {}) {}",
+                                        q[0],
+                                        q[1],
+                                        q[2],
+                                        q[3],
+                                        it == c1_opened.end()
+                                            ? std::string(
+                                                  "open before this Growth (no release of this "
+                                                  "Growth opened it)")
+                                            : fmt::format(
+                                                  "opened by the release at {} in this Growth, "
+                                                  "adjacent to s {}",
+                                                  it->second,
+                                                  adj ? "yes" : "no"));
+                                }
+                            }
+                            const char* cause = n_adj    ? "opened this Growth, adjacent"
+                                                : n_this ? "opened this Growth, not adjacent"
+                                                : n_hold ? "open before this Growth"
+                                                         : "box only";
+                            const T4 q = sorted_tet(t);
+                            const Vector3d u = P(q[1]) - P(q[0]), w = P(q[2]) - P(q[0]),
+                                           z = P(q[3]) - P(q[0]);
+                            double area = 0;
+                            for (const F3& g : faces_of(q))
+                                area += 0.5 * (P(g[1]) - P(g[0])).cross(P(g[2]) - P(g[0])).norm();
+                            const double ball = area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
+                            std::string fv;
+                            for (const size_t x : fq)
+                                fv += fmt::format("{}[{}]", fv.empty() ? "" : ", ", cls(x));
+                            logger().info(
+                                "\t[grow] RELKEEP round {} s {} f(s) - delta {:.4g} tol, on the "
+                                "box {}; kept tet ({} {} {} {}) "
+                                "inside ball / l {:.4g}; cause: forbidden simplex, {}; forbidden "
+                                "{} {}; forbidden simplices "
+                                "of its link triangle {}; open tets holding it not at s {} (opened "
+                                "by a release of this "
+                                "Growth {}, at a vertex adjacent to s {}); shown: {}; gap cut at "
+                                "this release {}",
+                                round,
+                                s,
+                                (f_band(k, s) - dk) / tols0[size_t(k)],
+                                lk.cone.empty() ? "no" : "yes",
+                                q[0],
+                                q[1],
+                                q[2],
+                                q[3],
+                                ball / l_term,
+                                cause,
+                                fq.size() == 1   ? "vertex"
+                                : fq.size() == 2 ? "edge"
+                                                 : "face",
+                                fv,
+                                n_forb,
+                                n_hold,
+                                n_this,
+                                n_adj,
+                                shown.empty() ? "none" : shown,
+                                c1_cuts ? fmt::format("yes ({} splits)", c1_splits)
+                                        : std::string("no"));
+                        }
+                    }
+                    std::set<size_t> fin =
+                        c2_rule_b(relb, lk, U, A); // Task C2: one routine with the exit's held test
+                    if (star_on &&
+                        !c4p) // Task C1 (A), log only: releasable tets kept by the disc test
+                        for (const size_t t : relb)
+                            if (!fin.count(t)) {
+                                const T4 q = sorted_tet(t);
+                                logger().info(
+                                    "\t[grow] RELKEEP round {} s {} f(s) - delta {:.4g} tol, on "
+                                    "the box {}; kept tet ({} {} {} "
+                                    "{}); cause: disc test (releasable, its piece fails rule B)",
+                                    round,
+                                    s,
+                                    (f_band(k, s) - dk) / tols0[size_t(k)],
+                                    lk.cone.empty() ? "no" : "yes",
+                                    q[0],
+                                    q[1],
+                                    q[2],
+                                    q[3]);
+                            }
+                    if (!c4p && fin.size() < b1_rel.size()) {
+                        ++b1_rel_cut;
+                        b1_rel_kept += b1_rel.size() - fin.size();
+                        g_rel_refused.insert(s);
+                        const double fs = (f_band(k, s) - dk) / tols0[size_t(k)];
+                        if (b1_kept_f.size() < 600) b1_kept_f += fmt::format(" {}:{:.4g}", s, fs);
+                        logger().info(
+                            "\t[grow] DISC round {} release at {} (f(s) - delta {:.4g} tol) cut "
+                            "down: tets of O at s {}, "
+                            "releasable {}, released {}, kept {}",
+                            round,
+                            s,
+                            fs,
+                            b1_rel.size(),
+                            relb.size(),
+                            fin.size(),
+                            b1_rel.size() - fin.size());
+                    }
+                    if (c1_gap_on) { // Task C1: the give-up side's round counts
+                        if (c1_cuts) {
+                            ++c1_gap_rels;
+                            c1_gap_splits += c1_splits;
+                        }
+                        if (fin.size() < b1_rel.size()) {
+                            ++c1_cut_after;
+                            c1_why_thin += c1s.thin > 0;
+                            c1_why_b += relb.size() > fin.size();
+                            c1_why_other += c1s.thick > 0;
+                            c1_rel_why[s] = fmt::format(
+                                "f(s) - delta {:.4g} tol, tets of O at s {}, releasable {}, "
+                                "released {}, kept {}; gap cut {} ({} splits); "
+                                "after it: forbidden and thinner than l {}, forbidden and at least "
+                                "l {}, kept by rule B {}",
+                                (f_band(k, s) - dk) / tols0[size_t(k)],
+                                b1_rel.size(),
+                                relb.size(),
+                                fin.size(),
+                                b1_rel.size() - fin.size(),
+                                c1_cuts ? "yes" : "no",
+                                c1_splits,
+                                c1s.thin,
+                                c1s.thick,
+                                relb.size() - fin.size());
+                        }
+                    }
+                    b1_rel.swap(fin);
+                    if (b1_rel
+                            .empty()) { // nothing given up: no label changes, as a refused release
+                        if (c1_gap_on && st.splits() != splits0)
+                            after_take(s, splits0); // Task C1: queue the cut's vertices
+                        return;
+                    }
                 }
-                not_I(m_vertex_extra[s].label);
-                m_vertex_extra[s].label = 0;
+                if (c4p) c4_given += b1_rel.size(); // Task C4
+                bool star_did = false, star_good = true;
+                std::set<size_t> star_Pc;
+                std::set<E2> star_pre_e;
+                std::set<size_t> star_pre_v;
+                if (star_on) { // Task A2, log only: REVIEW 3's test (Q4) of this release, before
+                               // its labels change
+                    star_did = true;
+                    star_local(s, star_pre_e, star_pre_v);
+                    std::set<size_t> star_P = b1_rel;
+                    const size_t n_tets = tids_at(s).size();
+                    ++star_rels;
+                    ++star_rels_all;
+                    star_Pc = star_P;
+                    const StarEval ev = star_eval(s, star_P, true);
+                    star_good = ev.g1 && ev.g2;
+                    if (!star_good) {
+                        star_note(s, 2);
+                        const double sg = f_band(k, s) - dk;
+                        logger().info(
+                            "\t[grow] STAR round {} release s {} f(s) - delta {:.4g} tol, class "
+                            "{}, on the box {}, tets at s "
+                            "{}, solid {}, given up {}; everything not U given up {}; G1' {}{}; "
+                            "G2' {} (pieces {}); kind K2",
+                            round,
+                            s,
+                            sg / tols0[size_t(k)],
+                            std::abs(sg) <= vtols[size_t(k)] ? 0 : (sg < 0 ? -1 : 1),
+                            ev.box ? "yes" : "no",
+                            n_tets,
+                            star_P.size(),
+                            star_P.size(),
+                            ev.whole ? "yes" : "no",
+                            ev.g1 ? std::string("ok")
+                                  : fmt::format("broken by {} simplices, shown: ", ev.g1_n),
+                            ev.g1 ? std::string() : ev.g1_why,
+                            ev.g2_why,
+                            ev.pieces);
+                    }
+                }
+                bool b1_s_left =
+                    true; // Task B1: s leaves O (always, unless rule B keeps a band tet at s)
+                if (!disc_on) {
+                    for (const size_t tid : tids_at(s)) {
+                        if (!inO_t(tid)) continue;
+                        not_I(m_tet_attribute[tid].label);
+                        m_tet_attribute[tid].label = 0;
+                        tband.erase(sorted_tet(tid));
+                    }
+                    for (const F3& f : faces_at(s)) {
+                        if (!inO_f(f)) continue;
+                        not_I(m_face_extra[fid_of(f)].label);
+                        m_face_extra[fid_of(f)].label = 0;
+                        fband.erase(fkey(f));
+                    }
+                    for (const size_t y : link(s)) {
+                        if (!inO_e(s, y)) continue;
+                        not_I(m_edge_attribute[eid_of(s, y)].label);
+                        m_edge_attribute[eid_of(s, y)].label = 0;
+                        eband.erase(ekey(s, y));
+                    }
+                    not_I(m_vertex_extra[s].label);
+                    m_vertex_extra[s].label = 0;
+                } else { // Task B1, rule B: the tets given up; a simplex at s keeps its label while
+                         // a solid tet holds it
+                    for (const size_t tid : b1_rel) {
+                        not_I(m_tet_attribute[tid].label);
+                        m_tet_attribute[tid].label = 0;
+                        tband.erase(sorted_tet(tid));
+                        if (star_on) c1_opened[sorted_tet(tid)] = s; // Task C1 (A), log only
+                    }
+                    for (const F3& f : faces_at(s)) {
+                        if (!inO_f(f)) continue;
+                        bool held = false;
+                        for (const size_t t : tids_at_face(f))
+                            held = held || m_tet_attribute[t].label != 0;
+                        if (held) continue;
+                        not_I(m_face_extra[fid_of(f)].label);
+                        m_face_extra[fid_of(f)].label = 0;
+                        fband.erase(fkey(f));
+                    }
+                    for (const size_t y : link(s)) {
+                        if (!inO_e(s, y)) continue;
+                        bool held = false;
+                        for (const size_t t : tids_at_edge(s, y))
+                            held = held || m_tet_attribute[t].label != 0;
+                        if (held) continue;
+                        not_I(m_edge_attribute[eid_of(s, y)].label);
+                        m_edge_attribute[eid_of(s, y)].label = 0;
+                        eband.erase(ekey(s, y));
+                    }
+                    for (const size_t t : tids_at(s))
+                        b1_s_left = b1_s_left && m_tet_attribute[t].label == 0;
+                    if (b1_s_left) {
+                        not_I(m_vertex_extra[s].label);
+                        m_vertex_extra[s].label = 0;
+                    }
+                }
+                if (pure_on) { // Task B1, rule A: the link simplices of the tets given up that
+                               // nothing solid holds
+                    std::set<F3> lf;
+                    std::set<E2> le;
+                    std::set<size_t> lv;
+                    for (const size_t tid : b1_rel) {
+                        F3 f{{0, 0, 0}};
+                        size_t i = 0;
+                        for (const size_t v : sorted_tet(tid))
+                            if (v != s && i < 3) f[i++] = v;
+                        lf.insert(f);
+                        for (const E2& e : edges_of_face(f)) le.insert(e);
+                        lv.insert(f.begin(), f.end());
+                    }
+                    for (const F3& f : lf) {
+                        const size_t fid = fid_of(f);
+                        if (m_face_extra[fid].label != 2 || feature_dim[size_t(feature_f(f))] <= 2)
+                            continue;
+                        bool held = false;
+                        for (const size_t t : tids_at_face(f))
+                            held = held || m_tet_attribute[t].label != 0;
+                        if (held) continue;
+                        m_face_extra[fid].label = 0;
+                        fband.erase(fkey(f));
+                        ++b1_pure_f;
+                    }
+                    for (const E2& e : le) {
+                        const size_t eid = eid_of(e[0], e[1]);
+                        if (m_edge_attribute[eid].label != 2 ||
+                            feature_dim[size_t(feature_e(e[0], e[1]))] <= 2)
+                            continue;
+                        bool held = false;
+                        for (const size_t t : tids_at_edge(e[0], e[1])) {
+                            held = held || m_tet_attribute[t].label != 0;
+                            for (const size_t z : sorted_tet(t))
+                                if (z != e[0] && z != e[1]) {
+                                    F3 f{{e[0], e[1], z}};
+                                    std::sort(f.begin(), f.end());
+                                    held = held || m_face_extra[fid_of(f)].label != 0;
+                                }
+                        }
+                        if (held) continue;
+                        m_edge_attribute[eid].label = 0;
+                        eband.erase(ekey(e[0], e[1]));
+                        ++b1_pure_e;
+                    }
+                    for (const size_t v : lv) {
+                        if (m_vertex_extra[v].label != 2 || feature_dim[size_t(feature_v(v))] <= 2)
+                            continue;
+                        bool held = false;
+                        for (const size_t t : tids_at(v))
+                            held = held || m_tet_attribute[t].label != 0;
+                        for (const size_t y : get_one_ring_vids_for_vertex(v))
+                            held = held || m_edge_attribute[eid_of(v, y)].label != 0;
+                        if (held) continue;
+                        m_vertex_extra[v].label = 0;
+                        set_vband(v, -1);
+                        ++b1_pure_v;
+                    }
+                }
+                if (star_did)
+                    star_after(s, true, star_good, 2, star_pre_e, star_pre_v, star_Pc); // Task A2,
+                                                                                        // log only
                 if (cut_e12 && e12_past_O.count(s)) ++e12x.released; // log only
-                set_vband(s, -1);
-                ++st.releases;
+                if (b1_s_left) set_vband(s, -1);
+                if (!c4p) ++st.releases;
                 if (ft_on) ft_ops.push_back(fmt::format("release at {}", s));
                 ft_check(s, "release", pre_vcap);
                 claimed_vs = link(s);
                 claimed_vs.push_back(s);
                 after_take(s, splits0);
+            };
+            // Task T8 (comment at step_dirty): per vertex, the inputs of its last step visit that
+            // changed nothing
+            std::map<size_t, std::pair<std::vector<size_t>, std::vector<double>>> sd_rec;
+            size_t sd_made = 0, sd_skipped = 0, sd_made_r = 0,
+                   sd_skipped_r = 0; // per call; per round (sd_*_r)
+            std::vector<size_t> sd_I;
+            std::vector<double> sd_D;
+            const auto sd_inputs =
+                [&](const size_t s, std::vector<size_t>& I, std::vector<double>& D) {
+                    I.clear();
+                    D.clear();
+                    I.push_back(size_t(long(m_vertex_extra[s].label) + 8));
+                    I.push_back(size_t(long(s < vband.size() ? vband[s] : -9) + 16));
+                    std::vector<size_t> ring = link(s);
+                    ring.push_back(s);
+                    I.push_back(ring.size());
+                    I.insert(I.end(), ring.begin(), ring.end());
+                    const std::vector<size_t> ts_s = tids_at(s); // in its own order
+                    I.push_back(ts_s.size());
+                    I.insert(I.end(), ts_s.begin(), ts_s.end());
+                    std::vector<size_t> ts;
+                    for (const size_t v : ring) {
+                        const std::vector<size_t> tv = tids_at(v);
+                        ts.insert(ts.end(), tv.begin(), tv.end());
+                    }
+                    std::sort(ts.begin(), ts.end());
+                    ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
+                    I.push_back(ts.size());
+                    for (const size_t t : ts) {
+                        I.push_back(t);
+                        I.push_back(size_t(long(m_tet_attribute[t].label) + 8));
+                        const T4 q = oriented_tet_vids(t);
+                        I.insert(I.end(), q.begin(), q.end());
+                    }
+                    for (const size_t v : ring) {
+                        const Vector3d& x = P(v);
+                        D.push_back(x[0]);
+                        D.push_back(x[1]);
+                        D.push_back(x[2]);
+                    }
+                };
+            // the step visit at p, as release_at(p, true), skipped under the switch when its record
+            // is unchanged
+            const auto sd_step = [&](const size_t p) {
+                if (!step_dirty) {
+                    release_at(p, true);
+                    return;
+                }
+                sd_inputs(p, sd_I, sd_D);
+                const auto it = sd_rec.find(p);
+                if (it != sd_rec.end() && it->second.first == sd_I && it->second.second == sd_D) {
+                    ++sd_skipped;
+                    ++sd_skipped_r;
+                    return;
+                }
+                const size_t g0 = c4_given, sp0 = st.splits(), vc0 = vert_capacity();
+                release_at(p, true);
+                ++sd_made;
+                ++sd_made_r;
+                if (c4_given == g0 && st.splits() == sp0 && vert_capacity() == vc0)
+                    sd_rec[p] = {sd_I, sd_D};
+                else
+                    sd_rec.erase(p);
             };
             size_t q1_pops = 0;
             std::set<size_t> dbg_popped; // SCRATCH, log only
@@ -17975,6 +20902,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (take_defer > 0 && x10_def_set.count(s))
                         continue; // Task X10: deferred this round
                     if (remesh && !within_k(band_v(s), s)) { // R1: past the level set
+                        if ((g_on_k(band_v(s)) || disc_on) && g_rel_refused.count(s))
+                            continue; // Task G1 (G3), B1: refused this round
                         release_at(s);
                         continue;
                     }
@@ -18074,7 +21003,239 @@ void TopoOffsetTetMesh::t_ops_grow()
                     q2_pushed.insert(s);
                 }
             };
-            drain();
+            // Task C4 (comment at c4_on): after the drain, passes of the step at front vertices not
+            // past the level set, each followed by the drain, until a pass gives up nothing. A pass
+            // reads the vertices of the mesh when it starts (the step makes no cut) and checks each
+            // again when it comes to it. Guard: at most 100 passes per call (a pass gives up at
+            // least one tet with a beyond vertex, and only cuts make new ones); an error line if
+            // reached.
+            size_t c4_call = 0;
+            const auto c4_passes = [&]() {
+                ++c4_call;
+                size_t passes = 0, visited = 0;
+                const size_t g0 = c4_given;
+                sd_rec.clear(); // Task T8: records live within one call
+                sd_made = sd_skipped = 0;
+                while (!stopped) {
+                    ++passes;
+                    const size_t gp = c4_given;
+                    std::vector<size_t> ps;
+                    for (const Tuple& tv : get_vertices()) {
+                        const size_t v = tv.vid(*this);
+                        if (band_v(v) >= 0 && ks_cls(v) <= 0) ps.push_back(v);
+                    }
+                    std::sort(ps.begin(), ps.end());
+                    for (const size_t p : ps) {
+                        if (stopped) break;
+                        if (band_v(p) < 0 || ks_cls(p) > 0 || !c4_front(p)) continue;
+                        bool has = false;
+                        for (const size_t t : tids_at(p)) has = has || c4_cand_at(t, p);
+                        if (!has) continue;
+                        ++visited;
+                        sd_step(p); // Task T8: release_at(p, true), or skipped under
+                                    // WMTK_GROW_STEP_DIRTY
+                    }
+                    if (c4_given == gp) break;
+                    drain();
+                    if (passes >= 100) {
+                        logger().error(
+                            "\t[grow] round {} STEPEVERY: 100 passes in one call, stopped (the "
+                            "guard)",
+                            round);
+                        break;
+                    }
+                }
+                logger().info(
+                    "\t[grow] STEPEVERY round {} (drain call {} of this round): front vertices "
+                    "visited {}, tets given up {}, passes {}{}",
+                    round,
+                    c4_call,
+                    visited,
+                    c4_given - g0,
+                    passes,
+                    step_dirty ? fmt::format(
+                                     "; WMTK_GROW_STEP_DIRTY: visits made {}, skipped {}",
+                                     sd_made,
+                                     sd_skipped)
+                               : std::string());
+            };
+            // Task C8: whole passes to the fixed point (comment at c8_fix_on)
+            const auto c8_fix = [&]() {
+                if (!c8_fix_on) return;
+                std::string per;
+                size_t passes = 0;
+                sd_rec.clear(); // Task T8: records live within one call
+                sd_made = sd_skipped = 0;
+                for (size_t it = 1; !stopped; ++it) {
+                    size_t c14_r = 0, c14_rr = 0, c14_q = 0;
+                    if (c14_fresh) { // Task C14 (F1a): the pass starts with no remembered refusal;
+                                     // their vertices are judged again
+                        std::set<size_t> rv;
+                        for (const auto& kv : g_R)
+                            for (const size_t v : kv.first) rv.insert(v);
+                        for (const size_t v : g_rel_refused) rv.insert(v);
+                        c14_r = g_R.size();
+                        c14_rr = g_rel_refused.size();
+                        g_R.clear();
+                        g_R_note.clear();
+                        g_rel_refused.clear();
+                        for (const size_t v : rv)
+                            if (on_front(v)) {
+                                queue1.insert(key(v));
+                                ++c14_q;
+                            }
+                    }
+                    std::vector<int> lab0;
+                    for (const size_t tid : all_tids()) {
+                        if (lab0.size() <= tid) lab0.resize(tid + 1, -1);
+                        lab0[tid] = m_tet_attribute[tid].label;
+                    }
+                    const size_t sp0 = st.splits(), vc0 = vert_capacity();
+                    std::vector<size_t> ps;
+                    for (const Tuple& tv : get_vertices()) {
+                        const size_t v = tv.vid(*this);
+                        if (band_v(v) >= 0) ps.push_back(v);
+                    }
+                    std::sort(ps.begin(), ps.end());
+                    size_t na = 0, nb_ = 0;
+                    for (const size_t p : ps) {
+                        if (stopped) break;
+                        const int kb = band_v(p);
+                        if (kb < 0) continue;
+                        if (!within_k(kb, p)) { // (a) the release, as the drain calls it
+                            if (!on_front(p)) continue;
+                            ++na;
+                            release_at(p);
+                            continue;
+                        }
+                        if (ks_cls(p) > 0 || !c4_front(p))
+                            continue; // (b) the step, as c4_passes() calls it
+                        bool has = false;
+                        for (const size_t t : tids_at(p)) has = has || c4_cand_at(t, p);
+                        if (!has) continue;
+                        ++nb_;
+                        sd_step(p); // Task T8: release_at(p, true), or skipped under
+                                    // WMTK_GROW_STEP_DIRTY
+                    }
+                    drain(); // the claim side, as today
+                    size_t ch = 0;
+                    for (const size_t tid : all_tids())
+                        ch +=
+                            (tid >= lab0.size() || lab0[tid] != m_tet_attribute[tid].label) ? 1 : 0;
+                    const size_t sp = st.splits() - sp0;
+                    passes = it;
+                    per += fmt::format(
+                        " pass {}: releases {}, steps {}, tet labels changed {}, splits {}, new "
+                        "vertex slots {};",
+                        it,
+                        na,
+                        nb_,
+                        ch,
+                        sp,
+                        vert_capacity() - vc0);
+                    if (c14_fresh)
+                        per += fmt::format(
+                            " (fresh: refused tets emptied {}, refused releases emptied {}, "
+                            "vertices queued {})",
+                            c14_r,
+                            c14_rr,
+                            c14_q);
+                    if (ch == 0 && sp == 0 && vert_capacity() == vc0) {
+                        if (c14_fresh) { // Task C14 (F1b): the state the remembered refusals were
+                                         // judged in
+                            c14_lab.assign(lab0.size(), -1);
+                            for (const size_t tid : all_tids()) {
+                                if (c14_lab.size() <= tid) c14_lab.resize(tid + 1, -1);
+                                c14_lab[tid] = m_tet_attribute[tid].label;
+                            }
+                            c14_vc = vert_capacity();
+                            c14_lab_ok = true;
+                        }
+                        break;
+                    }
+                    if (it >= 100) {
+                        logger().error(
+                            "\t[grow] round {} STEPFIX: 100 passes in one call, stopped (the "
+                            "guard)",
+                            round);
+                        break;
+                    }
+                }
+                logger().info(
+                    "\t[grow] STEPFIX round {} (WMTK_GROW_STEP_FIX=1): passes {};{}{}",
+                    round,
+                    passes,
+                    per,
+                    step_dirty ? fmt::format(
+                                     " WMTK_GROW_STEP_DIRTY: step visits made {}, skipped {}",
+                                     sd_made,
+                                     sd_skipped)
+                               : std::string());
+            };
+            const auto drain_e = [&]() {
+                drain();
+                if (!c4_on) return;
+                c4_passes();
+                c8_fix(); // Task C8 (off unless WMTK_GROW_STEP_FIX=1)
+                if (!c7g_on) return;
+                for (size_t it = 1; !stopped;
+                     ++it) { // Task C7 (G2): the last-resort pass (comment at c7g_on)
+                    std::vector<size_t> ps;
+                    for (const Tuple& tv : get_vertices()) {
+                        const size_t v = tv.vid(*this);
+                        const int kb = band_v(v);
+                        if (kb >= 0 && !within_k(kb, v)) ps.push_back(v);
+                    }
+                    std::sort(ps.begin(), ps.end());
+                    const size_t p0 = st.passes, r0 = st.releases, e0 = st.split_e;
+                    size_t visited = 0;
+                    c7g_gap_now = true;
+                    for (const size_t p : ps) {
+                        if (stopped) break;
+                        const int kb = band_v(p);
+                        if (kb < 0 || within_k(kb, p) || !on_front(p)) continue;
+                        bool pend = false;
+                        for (const size_t t : tids_at(p))
+                            pend = pend || m_tet_attribute[t].label == 2;
+                        if (!pend) continue;
+                        { // only where the gap cut would cut: the release itself is the drain's,
+                          // not repeated here
+                            C1Side cs;
+                            TakeStats tsd;
+                            std::vector<size_t> none;
+                            c3_eval_only = true;
+                            take(p, tsd, TAKE_ALL, none, 1, &cs);
+                            c3_eval_only = false;
+                            if (cs.breaking == 0) continue;
+                        }
+                        ++visited;
+                        release_at(p);
+                    }
+                    c7g_gap_now = false;
+                    logger().info(
+                        "\t[grow] G2GAP round {} pass {}: band front vertices past the level set "
+                        "with band tets where the gap cut would cut, visited {}, gap cuts {} "
+                        "(edge splits {}), releases that gave up tets {}",
+                        round,
+                        it,
+                        visited,
+                        st.passes - p0,
+                        st.split_e - e0,
+                        st.releases - r0);
+                    if (st.passes == p0 && st.releases == r0) break;
+                    drain();
+                    c4_passes();
+                    c8_fix(); // Task C8: after a cut, to the fixed point again
+                    if (it >= 100) {
+                        logger().error(
+                            "\t[grow] round {} G2GAP: 100 last-resort passes in one call, stopped "
+                            "(the guard)",
+                            round);
+                        break;
+                    }
+                }
+            };
+            drain_e();
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
             // R1, over the whole front. While a vertex of queue2 is restorable (on the front, not
             // restored this round, and not skipped: a restore that changed nothing is not repeated
@@ -18115,6 +21276,249 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (restorable(std::get<3>(q))) return true;
                 return false;
             };
+            // T6, WMTK_GROW_EXIT_CUTS=1 (comment at exit_cuts): G'2 and G'3. Unset, nothing below
+            // runs.
+            struct XcSweep
+            {
+                std::array<size_t, 4> fail{}; // tip edges, tip faces, dip edges, dip faces
+                std::array<size_t, 5> made{}; // kinds 41, 42, 43, 44, 45
+                size_t rel0 = 0, giv0 = 0, cl0 = 0, sim0 = 0, o0 = 0;
+                std::vector<size_t> tipv; // the tip splits' vertices
+            };
+            int xc_n = 0;
+            XcSweep xc_cur;
+            bool xc_open = false;
+            std::string xc_why = "the sweeps did not run (stopped)";
+            size_t xc_left = 0;
+            const auto xc_o_tets = [&]() {
+                size_t n = 0;
+                for (const size_t t : all_tids()) n += inO_t(t) ? 1 : 0;
+                return n;
+            };
+            const auto xc_face_ok =
+                [&](const F3& f) { // the take's face_splittable(): not tracked, not on the box
+                    return feature_dim[size_t(feature_f(f))] == 3 &&
+                           wmtk::set_intersection(
+                               wmtk::set_intersection(
+                                   m_vertex_attribute[f[0]].on_bbox_faces,
+                                   m_vertex_attribute[f[1]].on_bbox_faces),
+                               m_vertex_attribute[f[2]].on_bbox_faces)
+                               .empty();
+                };
+            // the take's split_at() and face_split_w() without what they read from the take (its
+            // vertex s, its band k, its (C) check at s, its log-only counters): the same split code
+            // (split_mid() at an exact rational fraction; split_face_c() then the exact position)
+            const auto xc_split_e =
+                [&](const E2& e, const double t, const double L, const int kind) {
+                    const Rational fr = Rational(t) / Rational(L);
+                    if (sheet_valid && !valid_cut(e[0], e[1], fr).ok) return size_t(-1);
+                    const size_t m = vert_capacity();
+                    cut_kind = kind;
+                    split_mid(e[0], e[1], &fr);
+                    return vert_capacity() > m ? m : size_t(-1);
+                };
+            const auto xc_split_f = [&](const F3& f, std::array<double, 3> w, const int kind) {
+                for (double& c : w) c = std::max(c, 1e-9);
+                const Rational W0(w[0]), W1(w[1]), W2(w[2]);
+                const Rational Ws = W0 + W1 + W2;
+                const auto& p0 = m_vertex_attribute[f[0]].pos();
+                const auto& p1 = m_vertex_attribute[f[1]].pos();
+                const auto& p2 = m_vertex_attribute[f[2]].pos();
+                Vector3r q;
+                for (int c = 0; c < 3; ++c) q[c] = (W0 * p0[c] + W1 * p1[c] + W2 * p2[c]) / Ws;
+                const size_t m = vert_capacity();
+                cut_kind = kind;
+                split_face_c(f);
+                set_exact_vertex_position(m, q);
+                return m;
+            };
+            // the sweep's EXITCUT line, after the fixed point it returned to
+            const auto xc_close = [&]() {
+                if (!xc_open) return;
+                xc_open = false;
+                std::string ref;
+                size_t nref = 0;
+                for (const size_t m : xc_cur.tipv) {
+                    if (!tuple_from_vertex(m).is_valid(*this) || band_v(m) < 0) continue;
+                    bool held = false;
+                    for (const size_t t : tids_at(m)) held = held || m_tet_attribute[t].label == 2;
+                    if (!held) continue; // released
+                    ++nref;
+                    std::string why;
+                    if (!on_front(m))
+                        why = "not on the front (no step visits it)";
+                    else {
+                        const C3Step r =
+                            c3_step(m, size_t(-1)); // the release's own evaluation, no change
+                        size_t fv = 0, fe = 0, ff = 0;
+                        for (const auto& [t, fs] : r.forb) {
+                            fv += fs.first.size() == 1;
+                            fe += fs.first.size() == 2;
+                            ff += fs.first.size() == 3;
+                        }
+                        why = fmt::format(
+                            "band tets {}, of them refused by the forbidden rule at a vertex {} "
+                            "edge {} face {}; "
+                            "releasable {}, kept by rule B {}",
+                            r.rel.size() + r.forb.size(),
+                            fv,
+                            fe,
+                            ff,
+                            r.rel.size(),
+                            r.rel.size() - r.fin.size());
+                    }
+                    if (nref <= 20)
+                        ref += fmt::format(
+                            " [v{} f - delta {:.4g} tol: {}]",
+                            m,
+                            (f_band(0, m) - deltas[0]) / tols0[0],
+                            why);
+                }
+                logger().info(
+                    "\t[grow] EXITCUT round {} sweep {}: failing tip edges {} tip faces {} dip "
+                    "edges {} dip faces {}; "
+                    "splits tip edge {} tip face {} dip edge {} dip face {} (at the longest edge's "
+                    "midpoint {}); "
+                    "after the fixed point: releases {}, tets given up by the step {}, takes that "
+                    "claimed {}, "
+                    "claimed simplices {}, tets of O {} -> {}; tip splits whose release was "
+                    "refused {}{}",
+                    round,
+                    xc_n,
+                    xc_cur.fail[0],
+                    xc_cur.fail[1],
+                    xc_cur.fail[2],
+                    xc_cur.fail[3],
+                    xc_cur.made[0],
+                    xc_cur.made[1],
+                    xc_cur.made[2],
+                    xc_cur.made[3],
+                    xc_cur.made[4],
+                    st.releases - xc_cur.rel0,
+                    c4_given - xc_cur.giv0,
+                    st.n_claimed - xc_cur.cl0,
+                    st.simplices - xc_cur.sim0,
+                    xc_cur.o0,
+                    xc_o_tets(),
+                    nref,
+                    nref > 20 ? ref + " (first 20)" : ref);
+            };
+            // one sweep: G'2, then G'3's return to the fixed point (the caller runs the R2/R1 alternation);
+            // false when the sweeps stop
+            const auto xc_sweep = [&]() -> bool {
+                xc_close();
+                ks_in_scan = true;
+                std::set<E2> s_te, s_de;
+                std::set<F3> s_tf, s_df;
+                std::vector<E2> te, de;
+                std::vector<F3> tf, df;
+                for (const size_t tid : all_tids()) {
+                    const T4 t4 = sorted_tet(tid);
+                    if (ks_tip_tet(tid, t4)) {
+                        for (const E2& e0 : edges_of_tet(t4)) {
+                            const E2 e = ekey(e0[0], e0[1]);
+                            if (s_te.insert(e).second && ks_edge_tip(e)) te.push_back(e);
+                        }
+                        for (const F3& f : faces_of(t4))
+                            if (s_tf.insert(f).second && ks_face_tip(f)) tf.push_back(f);
+                    }
+                    if (ks_dip_tet(tid, t4)) {
+                        for (const E2& e0 : edges_of_tet(t4)) {
+                            const E2 e = ekey(e0[0], e0[1]);
+                            if (s_de.insert(e).second && ks_edge_dip(e)) de.push_back(e);
+                        }
+                        for (const F3& f : faces_of(t4))
+                            if (s_df.insert(f).second && ks_face_dip(f)) df.push_back(f);
+                    }
+                }
+                ks_in_scan = false;
+                xc_left = te.size() + tf.size() + de.size() + df.size();
+                if (xc_left == 0) {
+                    xc_why = "the scan found nothing";
+                    return false;
+                }
+                if (xc_n >= 12) {
+                    xc_why = "12 sweeps";
+                    return false;
+                }
+                ++xc_n;
+                xc_cur = XcSweep{};
+                xc_cur.fail = {{te.size(), tf.size(), de.size(), df.size()}};
+                xc_cur.rel0 = st.releases;
+                xc_cur.giv0 = c4_given;
+                xc_cur.cl0 = st.n_claimed;
+                xc_cur.sim0 = st.simplices;
+                xc_cur.o0 = xc_o_tets();
+                xc_open = true;
+                const double thr = deltas[0] - tols[0];
+                for (const E2& e : te) { // M-edge's point
+                    if (!edge_exists(e[0], e[1])) continue;
+                    const auto tr = sheet_tip(0, e[0], e[1]);
+                    if (!tr.tip) continue;
+                    const size_t m = xc_split_e(e, tr.t, tr.L, 41);
+                    if (m == size_t(-1)) continue;
+                    ++xc_cur.made[0];
+                    xc_cur.tipv.push_back(m);
+                }
+                for (const F3& f : tf) { // M-face's point: the witness, in barycentric weights
+                    if (tids_at_face(f).empty() || !xc_face_ok(f)) continue;
+                    const auto x = sheet_tip_face(0, f);
+                    if (!x.tip) continue;
+                    const Vector3d e1 = P(f[1]) - P(f[0]), e2 = P(f[2]) - P(f[0]),
+                                   r = x.at - P(f[0]);
+                    const double a11 = e1.dot(e1), a12 = e1.dot(e2), a22 = e2.dot(e2);
+                    const double det = a11 * a22 - a12 * a12;
+                    const double u = (a22 * e1.dot(r) - a12 * e2.dot(r)) / det;
+                    const double v = (a11 * e2.dot(r) - a12 * e1.dot(r)) / det;
+                    const size_t m = xc_split_f(f, {{1. - u - v, u, v}}, 42);
+                    ++xc_cur.made[1];
+                    xc_cur.tipv.push_back(m);
+                }
+                for (const E2& e : de) { // D-edge's point
+                    if (!edge_exists(e[0], e[1])) continue;
+                    const double L = (P(e[1]) - P(e[0])).norm();
+                    const EMax r =
+                        edge_min(0, P(e[0]), P(e[1]), f_band(0, e[0]), f_band(0, e[1]), thr);
+                    if (!(r.best < thr) || !(r.t > 1e-9 * L) || !(r.t < L - 1e-9 * L)) continue;
+                    if (xc_split_e(e, r.t, L, 43) != size_t(-1)) ++xc_cur.made[2];
+                }
+                for (const F3& f : df) { // D-face's point (or, under WMTK_GROW_SHEET_DFACE=edge, as
+                                         // the take's D-face)
+                    if (tids_at_face(f).empty()) continue;
+                    if (sheet_dface_edge) {
+                        E2 le = ekey(f[0], f[1]);
+                        double ll = -1.;
+                        for (const E2& e0 : edges_of_face(f)) {
+                            const E2 e = ekey(e0[0], e0[1]);
+                            const double l2 = (P(e[1]) - P(e[0])).squaredNorm();
+                            if (l2 > ll) ll = l2, le = e;
+                        }
+                        const double L = std::sqrt(ll);
+                        if (xc_split_e(le, L / 2., L, 45) != size_t(-1)) ++xc_cur.made[4];
+                        continue;
+                    }
+                    if (!xc_face_ok(f)) continue;
+                    const FMin r = face_min(0, {{P(f[0]), P(f[1]), P(f[2])}}, thr);
+                    if (!r.found) continue;
+                    xc_split_f(f, r.w, 44);
+                    ++xc_cur.made[3];
+                }
+                const size_t nm = xc_cur.made[0] + xc_cur.made[1] + xc_cur.made[2] +
+                                  xc_cur.made[3] + xc_cur.made[4];
+                if (nm == 0) {
+                    xc_close();
+                    xc_why = "a sweep made no split";
+                    return false;
+                }
+                // G'3: back to the fixed point; the R2/R1 alternation follows in the caller
+                queue1.clear();
+                for (const Tuple& tv : get_vertices()) {
+                    const size_t v = tv.vid(*this);
+                    if (on_front(v)) queue1.insert(key(v));
+                }
+                drain_e();
+                return true;
+            };
             size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_held = 0, n_nothing = 0;
             std::string per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
             logger().info(
@@ -18124,68 +21528,91 @@ void TopoOffsetTetMesh::t_ops_grow()
                 st.n_claimed,
                 st.cuts,
                 queue2.size());
-            while (!stopped && any_restorable()) {
-                // R2: each restorable vertex of queue2 once.
-                ++r2_passes;
-                const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
-                             nothing0 = n_nothing, claimed0 = st.n_claimed, splits00 = st.splits();
-                const std::vector<Key> q2(queue2.begin(), queue2.end());
-                for (const Key& q : q2) {
-                    if (stopped) break;
-                    const size_t s = std::get<3>(q);
-                    if (!queue2.count(q) || !restorable(s)) continue;
-                    queue2.erase(q);
-                    if (take_no_split(s)) {
-                        ++n_held;
-                        continue;
+            for (;;) { // T6: once, unless WMTK_GROW_EXIT_CUTS=1 (the sweeps after the alternation)
+                while (!stopped && any_restorable()) {
+                    // R2: each restorable vertex of queue2 once.
+                    ++r2_passes;
+                    const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
+                                 nothing0 = n_nothing, claimed0 = st.n_claimed,
+                                 splits00 = st.splits();
+                    const std::vector<Key> q2(queue2.begin(), queue2.end());
+                    for (const Key& q : q2) {
+                        if (stopped) break;
+                        const size_t s = std::get<3>(q);
+                        if (!queue2.count(q) || !restorable(s)) continue;
+                        queue2.erase(q);
+                        if (take_no_split(s)) {
+                            ++n_held;
+                            continue;
+                        }
+                        claimed_vs.clear();
+                        const size_t splits0 = st.splits();
+                        note_pre(s);
+                        take(s, st, TAKE_RESTORED, claimed_vs);
+                        ft_check(s, "restored take (R2)", pre_vcap);
+                        restored.insert(s);
+                        ++q2_takes;
+                        ++n_restored;
+                        const bool changed = !claimed_vs.empty() || st.splits() != splits0;
+                        if (changed)
+                            el_skip.erase(s);
+                        else
+                            el_skip[s] = star_sig(s);
+                        n_nothing += !changed;
+                        after_take(s, splits0);
                     }
-                    claimed_vs.clear();
-                    const size_t splits0 = st.splits();
-                    note_pre(s);
-                    take(s, st, TAKE_RESTORED, claimed_vs);
-                    ft_check(s, "restored take (R2)", pre_vcap);
-                    restored.insert(s);
-                    ++q2_takes;
-                    ++n_restored;
-                    const bool changed = !claimed_vs.empty() || st.splits() != splits0;
-                    if (changed)
-                        el_skip.erase(s);
-                    else
-                        el_skip[s] = star_sig(s);
-                    n_nothing += !changed;
-                    after_take(s, splits0);
+                    logger().info(
+                        "\t[grow] round {} R2 pass {}: queue2 {}, "
+                        "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
+                        "claims {}",
+                        round,
+                        r2_passes,
+                        q2_size,
+                        n_restored - restored0,
+                        n_nothing - nothing0,
+                        n_held - held0,
+                        st.splits() - splits00,
+                        st.n_claimed - claimed0);
+                    // R1 again, over the whole front.
+                    queue1.clear();
+                    for (const Tuple& t : get_vertices()) {
+                        const size_t v = t.vid(*this);
+                        if (on_front(v)) queue1.insert(key(v));
+                    }
+                    const size_t c0 = st.n_claimed, k0 = st.cuts;
+                    drain_e();
+                    ++r1_passes;
+                    per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
+                    logger().info(
+                        "\t[grow] round {} R1 pass {} over the whole "
+                        "front: claims {}, metric cuts {}; queue2 {}",
+                        round,
+                        r1_passes,
+                        st.n_claimed - c0,
+                        st.cuts - k0,
+                        queue2.size());
                 }
-                logger().info(
-                    "\t[grow] round {} R2 pass {}: queue2 {}, "
-                    "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
-                    "claims {}",
-                    round,
-                    r2_passes,
-                    q2_size,
-                    n_restored - restored0,
-                    n_nothing - nothing0,
-                    n_held - held0,
-                    st.splits() - splits00,
-                    st.n_claimed - claimed0);
-                // R1 again, over the whole front.
-                queue1.clear();
-                for (const Tuple& t : get_vertices()) {
-                    const size_t v = t.vid(*this);
-                    if (on_front(v)) queue1.insert(key(v));
-                }
-                const size_t c0 = st.n_claimed, k0 = st.cuts;
-                drain();
-                ++r1_passes;
-                per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
-                logger().info(
-                    "\t[grow] round {} R1 pass {} over the whole "
-                    "front: claims {}, metric cuts {}; queue2 {}",
-                    round,
-                    r1_passes,
-                    st.n_claimed - c0,
-                    st.cuts - k0,
-                    queue2.size());
+                if (!exit_cuts || stopped || !xc_sweep()) break;
             }
+            if (exit_cuts) {
+                xc_close();
+                logger().info(
+                    "\t[grow] EXITCUT round {}: vertices made by Growth {}, sweeps {}, failing "
+                    "simplices when the "
+                    "sweeps stopped {}, stopped because {}",
+                    round,
+                    vert_capacity() - os_v0,
+                    xc_n,
+                    xc_left,
+                    xc_why);
+            }
+            if (step_dirty) // Task T8, log only
+                logger().info(
+                    "\t[grow] STEPDIRTY round {}: step visits made {}, skipped {} "
+                    "(WMTK_GROW_STEP_DIRTY=1)",
+                    round,
+                    sd_made_r,
+                    sd_skipped_r);
             g1_m0 = vert_capacity(); // Task G', log only
             if (fouron_mode == 3 && !stopped) { // Task Q3, rule Q at level-set folds (experiment)
                 const double t_q3 = elapsed();
@@ -18235,7 +21662,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (on_front(v)) queue1.insert(key(v));
                     }
                     const size_t c0 = st.n_claimed, k0 = st.cuts;
-                    drain();
+                    drain_e();
                     per += fmt::format(
                         "{}pass {}: tets {} split by M-edge {}, M-face {}; R1 after it claims {}, "
                         "cuts {}",
@@ -18641,7 +22068,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (on_front(v)) queue1.insert(key(v));
                 }
                 const size_t c0 = st.n_claimed, k0 = st.cuts;
-                drain();
+                drain_e();
                 const double x_t2 = elapsed();
                 size_t k2 = 0;
                 v3_len_fail = 0;
@@ -18771,6 +22198,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     for (const size_t tid : rel) {
                         const T4 q = sorted_tet(tid);
+                        if (g_on_k(0) &&
+                            !g1(tid,
+                                0,
+                                -1,
+                                nullptr)) { // Task G1 (G4): a refused tet keeps its label
+                            ++g_round.other_ref;
+                            ++g_round.v3_ref;
+                            continue;
+                        }
                         m_tet_attribute[tid].label = 0;
                         tband.erase(q);
                         ++n;
@@ -18946,7 +22382,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (on_front(v)) queue1.insert(key(v));
                 }
                 const size_t c0 = st.n_claimed, k0 = st.cuts;
-                drain();
+                drain_e();
                 const size_t v3_rel2 = stopped ? 0 : v3_release();
                 const double g3_t2 = elapsed();
                 // W, its longest edges for the split step, and the census of the tets with no
@@ -19334,6 +22770,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     size_t out = 0;
                     for (const size_t v : t) out += !cv(v);
+                    if (r.empty() && (g_on_k(k) || disc_on) && g_in_R(t))
+                        r = "refused by the label-change guard or rule B this round"; // Task G1, C1
                     const bool c = r.empty() && out == 0 && !lc_declines(k, t);
                     n += c;
                     if (why != nullptr)
@@ -19364,6 +22802,113 @@ void TopoOffsetTetMesh::t_ops_grow()
             const auto ef_held = [&](const size_t s) {
                 return dist(s) < fdelta && ef_star(s, nullptr) == 0 && !breaks_c(s);
             };
+            // Task C2 (comment at c2_held_on): the release at s evaluated, not applied. take() side
+            // 1 with WMTK_GROW_DISC_GAP unset makes no cut and changes no label (it reads
+            // breaking() twice and returns); its TakeStats is a scratch one, so the round's counts
+            // (st.left, which the exit reads) do not change.
+            struct C2Eval
+            {
+                size_t s = 0, kept = 0, in_dw = 0, alone_b = 0;
+                bool held = false, box = false;
+                double fs = 0, ball_max = 0;
+                std::vector<size_t> kept_t;
+            };
+            const auto c2_eval = [&](const size_t s) {
+                C2Eval r;
+                r.s = s;
+                const int k = band_v(s);
+                r.fs = (f_band(k, s) - deltas[size_t(k)]) / tols0[size_t(k)];
+                C1Side cs;
+                TakeStats tsd;
+                std::vector<size_t> none;
+                c3_eval_only = true; // Task C3: no cut under WMTK_GROW_DISC_GAP
+                take(s, tsd, TAKE_ALL, none, 1, &cs);
+                c3_eval_only = false;
+                const B1Link lk = b1_link(s);
+                std::set<F3> A, U;
+                c2_link_sets(lk, A, U);
+                r.box = !lk.cone.empty();
+                const std::vector<size_t> relb(cs.releasable.begin(), cs.releasable.end());
+                const std::set<size_t> fin = c2_rule_b(relb, lk, U, A);
+                r.held =
+                    fin.empty() &&
+                    (!c1_gap_on || cs.breaking == 0); // Task C3: under the gap cut, also no cut
+                if (c4_on) { // Task C4: held iff every band tet at s is held (the step refuses it
+                             // at each front vertex where it is a candidate)
+                    bool all = true;
+                    for (const size_t t : tids_at(s)) {
+                        if (m_tet_attribute[t].label != 2) continue;
+                        int kind = 2;
+                        c3_tet(t, c4_cache, kind);
+                        all = all && kind == 2;
+                    }
+                    r.held = all && (!c7g_on ||
+                                     cs.breaking ==
+                                         0); // Task C7 (G2): and the gap cut at s would cut nothing
+                }
+                r.in_dw = relb.size() - fin.size();
+                for (const size_t t : tids_at(s)) {
+                    if (m_tet_attribute[t].label != 2 || fin.count(t)) continue;
+                    ++r.kept;
+                    r.kept_t.push_back(t);
+                    const T4 q = sorted_tet(t);
+                    const Vector3d u = P(q[1]) - P(q[0]), w = P(q[2]) - P(q[0]),
+                                   z = P(q[3]) - P(q[0]);
+                    double area = 0;
+                    for (const F3& g : faces_of(q))
+                        area += 0.5 * (P(g[1]) - P(g[0])).cross(P(g[2]) - P(g[0])).norm();
+                    r.ball_max = std::max(
+                        r.ball_max,
+                        (area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0) / l_term);
+                    std::set<F3> U1 = U;
+                    U1.insert(lk.tri.at(t));
+                    r.alone_b += b1_disc(U1, A) ? 0 : 1;
+                }
+                return r;
+            };
+            // Task C2 (part B), log only: would giving up tet t alone keep both sides a manifold,
+            // read from the open side W (open tets, with the box boundary as C1's give-up side
+            // reads it): the faces of t that W holds through another tet or the box are 1, 2 or 3
+            // (any two faces of a tet share an edge), and W holds no other edge or vertex of t
+            // (rule R's case list, Task R3's condition 3, with the two sides exchanged)
+            const auto c2_partb = [&](const size_t t, std::string& desc) {
+                const T4 q = sorted_tet(t);
+                const auto w_by = [&](const std::vector<size_t>& ts) {
+                    for (const size_t t2 : ts)
+                        if (t2 != t && m_tet_attribute[t2].label == 0) return true;
+                    return false;
+                };
+                std::set<size_t> fv;
+                std::set<E2> fe;
+                size_t nf = 0, ne = 0, nv = 0, ne_x = 0, nv_x = 0;
+                for (const F3& f : faces_of(q)) {
+                    const auto ts = tids_at_face(f);
+                    if (!(w_by(ts) || ts.size() == 1)) continue;
+                    ++nf;
+                    for (const size_t v : f) fv.insert(v);
+                    for (const E2& e : edges_of_face(f)) fe.insert(ekey(e[0], e[1]));
+                }
+                for (const E2& e0 : edges_of_tet(q)) {
+                    const E2 e = ekey(e0[0], e0[1]);
+                    if (!(w_by(tids_at_edge(e[0], e[1])) || b1_on_box({e[0], e[1]}))) continue;
+                    ++ne;
+                    ne_x += fe.count(e) ? 0 : 1;
+                }
+                for (const size_t v : q) {
+                    if (!(w_by(tids_at(v)) || b1_on_box({v}))) continue;
+                    ++nv;
+                    nv_x += fv.count(v) ? 0 : 1;
+                }
+                desc = fmt::format(
+                    "faces held by W {}, edges held by W {} (not on those faces {}), vertices held "
+                    "by W {} (not on those faces {})",
+                    nf,
+                    ne,
+                    ne_x,
+                    nv,
+                    nv_x);
+                return nf >= 1 && nf <= 3 && ne_x == 0 && nv_x == 0;
+            };
             const auto exit_check = [&](const char* when) {
                 if (stopped) return;
                 size_t n_bad = 0;
@@ -19374,18 +22919,99 @@ void TopoOffsetTetMesh::t_ops_grow()
                     n_bad += q > m_params.stop_energy;
                 }
                 r12_exit = n_bad == 0;
+                // Task G1b, log only: was this exit check held back only by the guard? A failing
+                // part counts as the guard's when it is a front vertex not on and not held that is
+                // a refused release this round, or dip edges and faces of the KEEP scan no more
+                // than those of the tets the guard refused (R); any other failing part (tets above
+                // stop_energy, deferred or left vertices, (C), tips, other dips, in-scope
+                // inside-outside edges, a settle failure, folds under EXIT_NOFOLD) makes it not the
+                // guard's alone.
+                bool g_ex_other =
+                    n_bad > 0 || (depth_defer >= 0 && !x11_left.empty()) || (sheet_v3 && v3_w > 0);
+                bool g_ex_guard = false;
                 // Task M (WMTK_GROW_DEPTH_DEFER): no exit in a round whose Growth left a vertex;
                 // the exit check reads tets alone, and a vertex left holds an unfinished take.
                 if (depth_defer >= 0 && !x11_left.empty()) r12_exit = false;
                 if (sheet_v3 && v3_w > 0) r12_exit = false; // Task V: no tet of W left
                 std::string ef_what; // WMTK_GROW_EXIT_FULL, its counts for the exit line
+                std::set<size_t> c2_held; // Task C2: band front vertices past the level set that a
+                                          // release would not change
+                std::vector<C2Eval> c2_ev;
+                if (c2_held_on) {
+                    c4_cache.clear(); // Task C4: evaluations are valid within this check only
+                    size_t past = 0;
+                    double mx = -std::numeric_limits<double>::infinity();
+                    for (const size_t v : off_band_front()) {
+                        const int kb = band_v(v);
+                        if (kb < 0 || within_k(kb, v)) continue;
+                        ++past;
+                        C2Eval e = c2_eval(v);
+                        if (!e.held) continue;
+                        c2_held.insert(v);
+                        mx = std::max(mx, e.fs);
+                        c2_ev.push_back(std::move(e));
+                    }
+                    logger().info(
+                        "\t[grow] HELDW round {} exit check {} R3: band front vertices past the "
+                        "level set {}, held (a release now "
+                        "would give up nothing) {}, largest f - delta among the held {} tol",
+                        round,
+                        when,
+                        past,
+                        c2_held.size(),
+                        c2_held.empty() ? std::string("-") : fmt::format("{:.4g}", mx));
+                }
                 if (exit_full) {
                     const std::string at = fmt::format("at the exit check {} R3", when);
                     const std::set<size_t> off = off_band_front();
                     const size_t n_off0 = off.size(); // Task M2's count, for comparison
                     std::vector<size_t> held, not_held; // Task M3
-                    for (const size_t v : off) (ef_held(v) ? held : not_held).push_back(v);
+                    std::vector<size_t> held_w; // Task C2: held by the give-up side (empty unless
+                                                // WMTK_GROW_DISC_HELD=1)
+                    if (c14_fresh) { // Task C14 (F1b): the held test reads only refusals judged in
+                                     // the present state
+                        size_t chg = c14_lab_ok ? (vert_capacity() == c14_vc ? 0 : 1) : 1;
+                        if (c14_lab_ok)
+                            for (const size_t tid : all_tids())
+                                chg += (tid >= c14_lab.size() ||
+                                        c14_lab[tid] != m_tet_attribute[tid].label)
+                                           ? 1
+                                           : 0;
+                        logger().info(
+                            "\t[grow] C14 FRESH round {} exit check: fixed point reached this "
+                            "round {}, changes since it {}, refused tets {} "
+                            "and refused releases {} {}",
+                            round,
+                            c14_lab_ok ? "yes" : "no",
+                            chg,
+                            g_R.size(),
+                            g_rel_refused.size(),
+                            chg ? "emptied before the held test"
+                                : "kept (judged in the present state)");
+                        if (chg) {
+                            g_R.clear();
+                            g_R_note.clear();
+                            g_rel_refused.clear();
+                        }
+                    }
+                    for (const size_t v : off)
+                        (ef_held(v) ? held : c2_held.count(v) ? held_w : not_held).push_back(v);
                     const size_t n_off = not_held.size();
+                    if (c1_gap_on &&
+                        round + 1 >= max_rounds) // Task C1, log only: the vertices holding the exit
+                        for (const size_t v : not_held) {
+                            const auto it = c1_rel_why.find(v);
+                            logger().info(
+                                "\t[grow] C1HOLD round {} front vertex not on and not held {}: f - "
+                                "delta {:.4g} tol; release "
+                                "cut down this round: {}",
+                                round,
+                                v,
+                                (f_band(std::max(band_v(v), 0), v) -
+                                 deltas[size_t(std::max(band_v(v), 0))]) /
+                                    tols0[0],
+                                it == c1_rel_why.end() ? std::string("no") : it->second);
+                        }
                     for (size_t i = 0; i < 3; ++i) {
                         std::string w;
                         if (i < not_held.size()) {
@@ -19429,7 +23055,51 @@ void TopoOffsetTetMesh::t_ops_grow()
                         ks[3],
                         n_io,
                         r12_exit && !full ? " (the exit fails for these alone)" : "");
+                    if (c2_held_on)
+                        ef_what += fmt::format(
+                            "; WMTK_GROW_DISC_HELD: front vertices past the level set held by the "
+                            "give-up side {} (in "
+                            "the count of front vertices not on, not in the two after it)",
+                            held_w.size());
                     r12_exit = r12_exit && full;
+                    if (g_any) { // Task G1b, log only (above)
+                        size_t nh_rel = 0, de_R = 0, df_R = 0;
+                        for (const size_t v : not_held) nh_rel += g_rel_refused.count(v) ? 1 : 0;
+                        if (ks[2] + ks[3] > 0) {
+                            std::set<E2> es;
+                            std::set<F3> fs;
+                            for (const auto& [q, pos] :
+                                 g_R) { // read only: an entry whose vertices moved is skipped, as
+                                        // g_in_R would drop it
+                                bool same = true;
+                                for (size_t i = 0; i < 4; ++i) same = same && P(q[i]) == pos[i];
+                                if (!same) continue;
+                                for (const E2& e0 : edges_of_tet(q)) es.insert(ekey(e0[0], e0[1]));
+                                for (const F3& f : faces_of(q)) fs.insert(f);
+                            }
+                            for (const E2& e : es) de_R += ks_edge_dip(e) ? 1 : 0;
+                            for (const F3& f : fs) df_R += ks_face_dip(f) ? 1 : 0;
+                        }
+                        g_ex_other = g_ex_other || not_held.size() > nh_rel || !x10_def.empty() ||
+                                     !x11_left.empty() || st.left != 0 || ks[0] != 0 ||
+                                     ks[1] != 0 || ks[2] > de_R || ks[3] > df_R || n_io != 0;
+                        g_ex_guard =
+                            nh_rel > 0 || std::min(ks[2], de_R) > 0 || std::min(ks[3], df_R) > 0;
+                        logger().info(
+                            "\t[grow] round {} LC_GUARD exit check {} R3: front vertices not on "
+                            "and not held {}, of them refused "
+                            "releases {}; dip edges {} (of the guard's refused tets {}), dip faces "
+                            "{} (of them {}); tets in R {}",
+                            round,
+                            when,
+                            not_held.size(),
+                            nh_rel,
+                            ks[2],
+                            de_R,
+                            ks[3],
+                            df_R,
+                            g_R.size());
+                    }
                 }
                 if (exit_after && std::string(when) == "after") {
                     const std::set<size_t> off_r = off_band_front();
@@ -19542,6 +23212,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const ExitFront x = exit_front(false);
                     exit_split_after = x.e_fail + x.f_fail > 0;
                     r12_exit = r12_exit && x.e_fail == 0 && x.f_fail == 0;
+                    g_ex_other = g_ex_other || x.e_fail != 0 || x.f_fail != 0; // Task G1b, log only
                     logger().info(
                         "\t[grow] round {} exit check, front edges and faces "
                         "(settle_mark \"{}\"): edges {} failing {} (shorter than l_k {}), faces "
@@ -19593,6 +23264,104 @@ void TopoOffsetTetMesh::t_ops_grow()
                         nf,
                         r12_exit && nf > 0 ? "; the exit fails for the folds alone" : "");
                     r12_exit = r12_exit && nf == 0;
+                    g_ex_other = g_ex_other || nf != 0; // Task G1b, log only
+                }
+                if (c2_held_on &&
+                    (r12_exit || round >= max_rounds)) { // Task C2, log only: at the final exit
+                    size_t n_kept = 0, b_yes = 0, b_no = 0;
+                    for (const C2Eval& e : c2_ev) n_kept += e.kept;
+                    const bool b_lines = n_kept <= 40;
+                    for (const C2Eval& e : c2_ev) {
+                        logger().info(
+                            "\t[grow] HELDW round {} final exit check {} R3 (exit {}): held vertex "
+                            "{} at ({:.17g} {:.17g} {:.17g}): f - delta {:.4g} tol, on the box {}, "
+                            "kept band tets {}, largest inside ball / l among them {:.4g}, in "
+                            "D_W(s) and refused by rule B {}, refused "
+                            "by rule B if given up alone {}",
+                            round,
+                            when,
+                            r12_exit ? "yes" : "no, round cap",
+                            e.s,
+                            P(e.s)[0],
+                            P(e.s)[1],
+                            P(e.s)[2],
+                            e.fs,
+                            e.box ? "yes" : "no",
+                            e.kept,
+                            e.ball_max,
+                            e.in_dw,
+                            e.alone_b);
+                        for (const size_t t : e.kept_t) {
+                            std::string d;
+                            const bool y = c2_partb(t, d);
+                            ++(y ? b_yes : b_no);
+                            if (!b_lines) continue;
+                            const T4 q = sorted_tet(t);
+                            logger().info(
+                                "\t[grow] PARTB round {} held vertex {} kept tet {} ({} {} {} {}): "
+                                "giving it up alone keeps both "
+                                "sides a manifold {}; {}",
+                                round,
+                                e.s,
+                                t,
+                                q[0],
+                                q[1],
+                                q[2],
+                                q[3],
+                                y ? "yes" : "no",
+                                d);
+                        }
+                    }
+                    logger().info(
+                        "\t[grow] PARTB round {} final exit check {} R3: held vertices {}, kept "
+                        "band tets at them {}; giving one up "
+                        "alone keeps both sides a manifold: yes {}, no {}{}",
+                        round,
+                        when,
+                        c2_ev.size(),
+                        n_kept,
+                        b_yes,
+                        b_no,
+                        b_lines ? "" : "; per-tet lines skipped (more than 40 kept tets)");
+                }
+                if (c3_elog_on &&
+                    (r12_exit || round >= max_rounds)) { // Task C3, log only: at the final exit
+                    std::map<size_t, C3Step> cache;
+                    size_t n_out = 0;
+                    std::array<size_t, 3> nk{{0, 0, 0}};
+                    std::vector<std::string> lines;
+                    for (const size_t t : all_tids()) {
+                        if (!c3_out_t(t)) continue;
+                        ++n_out;
+                        int kind = 2;
+                        const std::string l = c3_tet(t, cache, kind);
+                        ++nk[size_t(kind)];
+                        if (kind > 0) lines.push_back(l);
+                    }
+                    logger().info(
+                        "\t[grow] ELOG round {} final exit check {} R3 (exit {}): OUT band tets "
+                        "{}; given up at a beyond vertex {}; given up "
+                        "only at a vertex that is not beyond {}; given up at none {}; vertices "
+                        "evaluated {}{}",
+                        round,
+                        when,
+                        r12_exit ? "yes" : "no, round cap",
+                        n_out,
+                        nk[0],
+                        nk[1],
+                        nk[2],
+                        cache.size(),
+                        lines.size() < 60 ? "" : "; per-tet lines skipped (60 or more)");
+                    if (lines.size() < 60)
+                        for (const std::string& l : lines)
+                            logger().info("\t[grow] ELOGT round {}: {}", round, l);
+                }
+                if (g_any && !r12_exit && g_ex_guard && !g_ex_other) { // Task G1b, log only
+                    g_exit_guard_rounds.insert(round);
+                    logger().info(
+                        "\t[grow] round {} LC_GUARD exit check {} R3: held back only by the guard",
+                        round,
+                        when);
                 }
                 logger().info(
                     "\t[grow] round {} exit check {} R3: tets above stop_energy {} {} (worst "
@@ -19961,6 +23730,79 @@ void TopoOffsetTetMesh::t_ops_grow()
             x1_scan("after growth", round); // Task X1, log only
             x2_scan("after growth", round); // Task X2, log only
             g_folds(round, "after Growth"); // Task G, log only
+            if (fold_left) rs_round(round, "after Growth"); // Task R4, log only
+            if (g_any) { // Task G1 (G5)
+                g_scan(round, "after Growth");
+                logger().info(
+                    "\t[grow] round {} LC_GUARD Growth: {}; splits restoring (C) so far this round "
+                    "{}",
+                    round,
+                    g_fmt(g_round),
+                    st.split_e);
+                g_add(g_total, g_round);
+                g_round = GRound{};
+            }
+            if (star_on) { // Task A2, log only
+                std::string kk;
+                size_t snb = 0;
+                for (size_t i = 1; i <= 8; ++i) {
+                    kk += fmt::format(" K{} {}", i, star_k[i]);
+                    snb += star_k[i];
+                }
+                std::string kt;
+                for (size_t i = 1; i <= 8; ++i) kt += fmt::format(" K{} {}", i, star_touch[i]);
+                logger().info(
+                    "\t[grow] STAR round {} Growth: takes that claimed a tet {}, releases {}, not "
+                    "GOOD {}:{}; changes that made a "
+                    "new place in Cl St(s): GOOD {}, not GOOD by kind:{}",
+                    round,
+                    star_takes,
+                    star_rels,
+                    snb,
+                    kk,
+                    star_touch[0],
+                    kt);
+                if (disc_on || pure_on)
+                    logger().info(
+                        "\t[grow] DISC round {} Growth (WMTK_GROW_DISC {}, WMTK_GROW_PURE {}): "
+                        "takes that claimed a tet, by the "
+                        "class of s (inside/on/outside) {}/{}/{}; cut down {}/{}/{}; tets left "
+                        "unclaimed {}/{}/{}; releases {}, "
+                        "cut down {}, band tets kept at s {}; kept s (f(s) - delta, tol):{}; rule "
+                        "A: faces {}, edges {}, "
+                        "vertices {} left O; releases with U empty {}; give-up side "
+                        "(WMTK_GROW_DISC_GAP {}): releases with a gap cut {}, "
+                        "their splits {}; releases cut down {} (thin exempt {}, rule B {}, other "
+                        "{})",
+                        round,
+                        disc_on ? 1 : 0,
+                        pure_on ? 1 : 0,
+                        b1_takes[0],
+                        b1_takes[1],
+                        b1_takes[2],
+                        b1_cut[0],
+                        b1_cut[1],
+                        b1_cut[2],
+                        b1_left[0],
+                        b1_left[1],
+                        b1_left[2],
+                        b1_rels,
+                        b1_rel_cut,
+                        b1_rel_kept,
+                        b1_kept_f.empty() ? " none" : b1_kept_f,
+                        b1_pure_f,
+                        b1_pure_e,
+                        b1_pure_v,
+                        b1_rel_u0,
+                        c1_gap_on ? 1 : 0,
+                        c1_gap_rels,
+                        c1_gap_splits,
+                        c1_cut_after,
+                        c1_why_thin,
+                        c1_why_b,
+                        c1_why_other);
+                star_step(round, "after Growth", true);
+            }
             gp_step(round, "after Growth", true); // Task G', log only
             x12_moment(fmt::format("m1 round {}", round)); // Task L0, log only
             if (g_step_on)
@@ -21661,6 +25503,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             "\t[grow] fold release: skipped (the run did not converge, or more than one band)");
         if (fold_left)
             logger().info("\t[grow] fold left: not read (the fold release was skipped)"); // Task R2
+        if (fold_starts) // Task R4
+            logger().info(
+                "\t[grow] fold release starts (WMTK_GROW_FOLD_RELEASE_STARTS=1): converged {}, "
+                "bands {}; the pass did not run; "
+                "{}; offset_is_manifold() {}",
+                converged ? "yes" : "no",
+                nb,
+                rs_fmt(rs_counts()),
+                offset_is_manifold() ? "yes" : "no");
     } else if (x13) {
         const double tl = tols0[0];
         const double lim = (std::string(x13) == "v" ? tols[0] : vtols[0]) / tl;
@@ -22039,6 +25890,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const size_t v : t)
                 if (!cv(v)) return fmt::format("vertex {} fails the claim's vertex test", v);
             if (lc_declines(k, t)) return "declined by L'";
+            if ((g_on_k(k) || disc_on) && g_in_R(t))
+                return "refused by the label-change guard or rule B this round"; // Task G1, C1
             return std::string();
         };
         const auto fr_why_unclaimed = [&](const size_t tid) {
@@ -22079,88 +25932,1346 @@ void TopoOffsetTetMesh::t_ops_grow()
                 cands,
                 per);
         };
-        const size_t before_any = fp_folds().size();
-        const size_t before = ls_count();
-        if (fold_left) fr_topo("before the pass");
-        size_t released = 0;
-        std::map<std::string, size_t> why;
-        // One try from a fold edge: unclaim the claimed tet at it with the most front faces, if (1)
-        // and (2) hold; if the fold edges over the edges read so far are not fewer yet, go on from
-        // a fold edge among them, in the state with that tet unclaimed. A try that ends without
-        // fewer fold edges is undone in full. Each step unclaims another tet of the finite set, so
-        // a try ends.
-        struct X13Undo
-        {
-            size_t tid;
-            T4 q;
-            bool hadb;
-            int b0;
-            double fmax, fmin;
-            size_t nfront;
-            bool band;
-        };
-        std::map<size_t, std::string>
-            tet_why; // WMTK_GROW_FOLD_LEFT: each tet's reason at its last try
-        size_t released_band = 0; // WMTK_GROW_FOLD_RELEASE_BAND: tets unclaimed by that branch
-        std::vector<X13Undo> undo;
-        std::set<E2> Eacc;
-        std::map<E2, size_t> ff0;
-        size_t fb = 0;
-        std::string top_reason;
-        std::map<size_t, size_t>
-            fans0; // per vertex of the group's tets: its groups of front faces before the group
-        std::set<size_t>
-            tried; // a tet is unclaimed at most once in one group search, so the search is linear
-        E2 seed{{0, 0}};
-        std::function<bool(size_t, size_t, bool)> chain = [&](const size_t ea,
-                                                              const size_t eb,
-                                                              const bool top) {
-            size_t cur =
-                size_t(-1); // the tet this step reads (WMTK_GROW_FOLD_LEFT keeps its reason)
-            const auto fail = [&](const char* r) {
-                if (top) top_reason = r;
-                if (fold_left && cur != size_t(-1)) tet_why[cur] = r;
+        // Task G2 (12-21), log only (WMTK_GROW_LC_LEFT=1), after the final exit and after the fold
+        // release pass (the R3 path: WMTK_GROW_FOLD_RELEASE_STARTS unset): what is left where the
+        // guard made the candidate end with more fold edges and a dip above max_tol (Task G1b: 39
+        // fold edges on 13 of 24 runs, at most 15 on all 40 Z17k runs without the guard; L2 30.57
+        // tol at max_tol 20 on t100033_in, 5.183 at 5 on screw15_out). (1) every fold edge
+        // (count_folds()) with its two front faces and the tets at each; (2) the open tets with an
+        // inside vertex that the guard refused in the last round, deepest first, 30 at most; (3)
+        // their count against all open tets with an inside vertex. The rule and simplex "at the
+        // refusal" were read when the commit refused the tet; "now" reads the test again on the
+        // labels at this moment. Reads only: nothing here writes the mesh.
+        const auto lc_left = [&](const char* when) {
+            if (!lcl_env) return;
+            const double lt = tols0[0];
+            const bool self = self_touch[0] != 0;
+            const auto vd = [&](const size_t v) {
+                const int c = ks_cls(v);
+                return fmt::format(
+                    "{} {} {:.4g}",
+                    v,
+                    c < 0 ? "inside" : (c > 0 ? "outside" : "on"),
+                    (f_band(0, v) - deltas[0]) / lt);
+            };
+            const auto in_R = [&](const size_t tid) { // g_in_R() without its erase
+                const T4 q = sorted_tet(tid);
+                const auto it = g_R.find(q);
+                if (it == g_R.end()) return false;
+                for (size_t i = 0; i < 4; ++i)
+                    if (!(P(q[i]) == it->second[i])) return false;
+                return true;
+            };
+            const auto has_out = [&](const size_t tid) {
+                for (const size_t v : sorted_tet(tid))
+                    if (ks_cls(v) > 0) return true;
                 return false;
             };
-            size_t best = size_t(-1), best_n = 0;
-            for (const size_t t : x2_tets(ea, eb)) {
-                if (m_tet_attribute[t].label != 2) continue;
-                size_t fn = 0;
-                for (const F3& f : faces_of(sorted_tet(t))) {
-                    size_t o = size_t(-1);
-                    for (const size_t t2 : tids_at_face(f))
-                        if (t2 != t) o = t2;
-                    fn += fold_free ? (ff_front(f) ? 1 : 0)
-                                    : ((o == size_t(-1) || m_tet_attribute[o].label == 0) ? 1 : 0);
+            const auto note = [&](const T4& q) {
+                const auto it = g_R_note.find(q);
+                return it != g_R_note.end() ? it->second : std::string("not recorded");
+            };
+            const auto td = [&](const size_t tid) {
+                const T4 q = sorted_tet(tid);
+                size_t non = 0;
+                for (const size_t v : q) non += ks_cls(v) == 0 ? 1 : 0;
+                std::string r = fmt::format(
+                    "tet {} label {}: {}, {}, {}, {}; four on {}",
+                    tid,
+                    m_tet_attribute[tid].label,
+                    vd(q[0]),
+                    vd(q[1]),
+                    vd(q[2]),
+                    vd(q[3]),
+                    non == 4 ? "yes" : "no");
+                if (m_tet_attribute[tid].label == 0) {
+                    const bool rr = in_R(tid);
+                    r += fmt::format(
+                        "; refused by the guard in the last round {}",
+                        rr ? "yes" : "no");
+                    if (rr)
+                        r += fmt::format(
+                            " (at the refusal: {}; now: {})",
+                            note(q),
+                            g_where_str(g_where(tid, 2)));
                 }
-                if (best == size_t(-1) || fn > best_n) {
-                    best = t;
-                    best_n = fn;
+                return r;
+            };
+            const auto ring_t =
+                [&](const size_t a,
+                    const size_t b) { // the tets around edge a-b in cyclic order (g_ring()'s walk)
+                    const std::vector<size_t> ts = tids_at_edge(a, b);
+                    const auto across = [&](const size_t t, const size_t z) -> size_t {
+                        F3 f{{a, b, z}};
+                        std::sort(f.begin(), f.end());
+                        for (const size_t t2 : tids_at_face(f))
+                            if (t2 != t) return t2;
+                        return size_t(-1);
+                    };
+                    size_t start = ts.empty() ? size_t(-1) : ts[0];
+                    for (const size_t t : ts)
+                        for (const size_t z : sorted_tet(t))
+                            if (z != a && z != b && across(t, z) == size_t(-1)) start = t;
+                    std::vector<size_t> r;
+                    std::set<size_t> seen;
+                    for (size_t cur = start; cur != size_t(-1) && seen.insert(cur).second;) {
+                        r.push_back(cur);
+                        size_t nx = size_t(-1);
+                        for (const size_t z : sorted_tet(cur))
+                            if (z != a && z != b) {
+                                const size_t o = across(cur, z);
+                                if (o != size_t(-1) && !seen.count(o)) nx = o;
+                            }
+                        cur = nx;
+                    }
+                    return r;
+                };
+            // (1)
+            const auto folds = fp_folds();
+            size_t i_e = 0;
+            for (const auto& [e0, fs] : folds) {
+                ++i_e;
+                std::string s = fmt::format(
+                    "\t[grow] LC_LEFT {} fold edge {}/{}: edge {}-{} (vertices {}; {});",
+                    when,
+                    i_e,
+                    folds.size(),
+                    e0[0],
+                    e0[1],
+                    vd(e0[0]),
+                    vd(e0[1]));
+                for (const F3& f : {fs.first, fs.second}) {
+                    s += fmt::format(" front face ({} {} {}):", f[0], f[1], f[2]);
+                    for (const size_t t : tids_at_face(f)) s += " [" + td(t) + "]";
+                    s += ";";
+                }
+                logger().info("{}", s);
+            }
+            if (folds.empty()) logger().info("\t[grow] LC_LEFT {} fold edges: none", when);
+            // (2), (3)
+            std::vector<std::pair<double, size_t>> ref;
+            size_t n_open_in = 0;
+            for (const size_t tid : all_tids()) {
+                if (m_tet_attribute[tid].label != 0) continue;
+                double lo = std::numeric_limits<double>::infinity();
+                bool ins = false;
+                for (const size_t v : sorted_tet(tid)) {
+                    ins = ins || ks_cls(v) < 0;
+                    lo = std::min(lo, f_band(0, v));
+                }
+                if (!ins) continue;
+                ++n_open_in;
+                if (in_R(tid)) ref.push_back({lo, tid});
+            }
+            std::sort(ref.begin(), ref.end());
+            for (size_t i = 0; i < ref.size() && i < 30; ++i) {
+                const size_t tid = ref[i].second;
+                const T4 q = sorted_tet(tid);
+                const Vector3d u = P(q[1]) - P(q[0]), w = P(q[2]) - P(q[0]), z = P(q[3]) - P(q[0]);
+                double area = 0;
+                for (const F3& f : faces_of(q))
+                    area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
+                const double dball = area > 0 ? std::abs(u.dot(w.cross(z))) / area
+                                              : 0.0; // the take's breaking(): 6 V / A
+                const GWhere gw = g_where(tid, 2);
+                std::string s = fmt::format(
+                    "\t[grow] LC_LEFT {} refused open tet {}/{}: tet {} ({}; {}; {}; {}); lowest "
+                    "point on its faces by "
+                    "the exit's query (tet_fmin(), dipq_min()) {:.4g} tol; in the exit's dip scope "
+                    "(ks_dip_tet_all(): "
+                    "no inside vertex) {}; inside ball's diameter (6 V / A) {:.4g} l; at the "
+                    "refusal: {}; now: {}",
+                    when,
+                    i + 1,
+                    ref.size(),
+                    tid,
+                    vd(q[0]),
+                    vd(q[1]),
+                    vd(q[2]),
+                    vd(q[3]),
+                    tet_fmin(q),
+                    ks_dip_tet_all(tid, q) ? "yes" : "no",
+                    dball / l_term,
+                    note(q),
+                    g_where_str(gw));
+                if (gw.why != label_change::Refusal::None) {
+                    std::vector<size_t> around;
+                    bool ino = false;
+                    int lab = 0;
+                    if (gw.dim == 1) {
+                        around = ring_t(gw.s[0], gw.s[1]);
+                        ino = inO_e(gw.s[0], gw.s[1]);
+                        lab = m_edge_attribute[eid_of(gw.s[0], gw.s[1])].label;
+                    } else if (gw.dim == 0) {
+                        around = tids_at(gw.s[0]);
+                        ino = inO_v(gw.s[0]);
+                        lab = m_vertex_extra[gw.s[0]].label;
+                    } else if (gw.dim == 2) {
+                        const F3 f{{gw.s[0], gw.s[1], gw.s[2]}};
+                        around = tids_at_face(f);
+                        ino = inO_f(f);
+                        lab = m_face_extra[fid_of(f)].label;
+                    } else {
+                        for (const F3& f : faces_of(q))
+                            for (const size_t t2 : tids_at_face(f))
+                                if (t2 != tid) around.push_back(t2);
+                        ino = inO_t(tid);
+                        lab = m_tet_attribute[tid].label;
+                    }
+                    s += fmt::format(
+                        "; around the simplex ({}, tet:label, + an outside vertex):",
+                        gw.dim == 1   ? "the ring in cyclic order"
+                        : gw.dim == 0 ? "the tets at the vertex"
+                        : gw.dim == 2 ? "the tets at the face"
+                                      : "the face-neighbours");
+                    for (const size_t t2 : around)
+                        s += fmt::format(
+                            " {}:{}{}",
+                            t2,
+                            m_tet_attribute[t2].label,
+                            has_out(t2) ? "+" : "");
+                    s += fmt::format(
+                        "; the simplex in O {}, its label {}; the take's values at it "
+                        "(take.forb_*, clst_o_*, read outside a take "
+                        "with take()'s own formulas, at each vertex s of the tet):",
+                        ino ? "yes" : "no",
+                        lab);
+                    for (const size_t s0 : q) {
+                        bool cl = false, fb = false;
+                        if (gw.dim == 0) {
+                            const size_t v = gw.s[0];
+                            cl = v == s0 || inO_e(s0, v);
+                            fb = !allowed_vertex_k(0, v) || (!self && ino && !cl);
+                        } else if (gw.dim == 1) {
+                            const size_t a = gw.s[0], b = gw.s[1];
+                            F3 f3{{s0, a, b}};
+                            std::sort(f3.begin(), f3.end());
+                            cl = (a == s0 || b == s0) ? ino : inO_f(f3);
+                            fb = !allowed_edge_k(0, a, b) || (!self && ino && !cl);
+                        } else if (gw.dim == 2) {
+                            const F3 f{{gw.s[0], gw.s[1], gw.s[2]}};
+                            cl = std::find(f.begin(), f.end(), s0) != f.end() ? ino : inO_t(tid);
+                            fb = !allowed_face_k(0, f) || (!self && ino && !cl);
+                        } else {
+                            cl = true;
+                            fb = !allowed_tet_k(0, tid) || (!self && ino && !cl);
+                        }
+                        s += fmt::format(
+                            " s {}: inO {} clst_o {} forb {};",
+                            s0,
+                            ino ? 1 : 0,
+                            cl ? 1 : 0,
+                            fb ? 1 : 0);
+                    }
+                }
+                s += "; the take's candidate test at its vertices (fr_admit(); with the guard off "
+                     "its last step, the guard's refused set, is "
+                     "not read):";
+                for (const size_t s0 : q) {
+                    const std::string r = fr_admit(s0, tid);
+                    s += fmt::format(
+                        " at {} (on the front {}): {};",
+                        s0,
+                        on_front(s0) ? "yes" : "no",
+                        r.empty() ? std::string("a candidate")
+                        : r.rfind("refused by the label-change guard", 0) == 0
+                            ? std::string("a candidate with the guard off")
+                            : r);
+                }
+                logger().info("{}", s);
+            }
+            logger().info(
+                "\t[grow] LC_LEFT {}: open tets with an inside vertex {}, of them refused by the "
+                "guard in the last round {}",
+                when,
+                n_open_in,
+                ref.size());
+        };
+        if (fold_step) {
+            // Task C7 (12-22 night), EXPERIMENTAL env WMTK_GROW_FOLD_RELEASE=step (off by default;
+            // a third value beside tau
+            // and v): THE PASS' (agents/rule_final_pass.txt, LEAD'S HANDLING OF REVIEW 9). After the final exit of a
+            // converged run with one band (rule R's C3, the test above), repeated until nothing
+            // changes: from each fold edge (count_folds(), fold_edge_test(); any kind) every tet at
+            // it, band and open, is tried in a fixed order (most front faces first, then tet id;
+            // front face: count_folds()'s, ff_front()). A free tet T changes its label iff
+            //  P1: at some front vertex p of T off the box (c4_front(), !b1_on_box()) the change of
+            //  T alone passes the
+            //      forbidden rule of the gaining side, read with the take's own formulas (take()'s forb_v/e/f/t and D(s) on
+            //      T's simplices: for a claim O, the input tets inside it, with the config's
+            //      permission; for a give-up W, the box boundary counted as open), and rule B at p
+            //      (b1_disc() on the gaining side's link triangles with T's added, as the take's
+            //      commit reads it for claims and c2_rule_b() for give-ups). For a give-up the
+            //      answer on D_W(p) is also read from take() side 1 (no cut), and the two are
+            //      compared (logged);
+            //  P2: the fold edges over the edges read are strictly fewer and the fold edge the
+            //  search started from is gone
+            //      (rule R's count and group search, unchanged: where one change does not reach P2,
+            //      the search goes on from a fold edge that change made, in the state reached; a
+            //      group that ends without P2 is undone in full; a tet is tried once per search).
+            // Free: four vertices on; to be given up, the lowest point (tet_fmin(), exact unless
+            // the input meets the tet) at least delta - max_tol; to be claimed, the highest point
+            // at most delta + max_tol certified from ABOVE (c7_below_tet(): bx->distance_bound(),
+            // the upper bound the tip test's ks_below_face() reads, an upper bound of f on the
+            // convex hull of its points, refined as ks_below_face() refines a face, here the tet
+            // split in eight at its edge midpoints, until every part is proven or 256 bounds are
+            // spent; not tet_fmax(), a lower bound). Purity (main.tex Rule 1) after every change,
+            // inside a group and at every undo: a claim puts T's faces, edges and vertices of label
+            // 0 into O with a band entry (vertices: m_is_on_input false, as the take); a give-up
+            // takes out T's simplices of label 2 that no other tet of O holds; an undo restores the
+            // labels and entries saved before the change. Not read for the decision: R'3, B2, the
+            // edge condition, the side rule, and
+            // WMTK_GROW_FOLD_RELEASE_BAND / _FREE / _STARTS; the first four are evaluated at every kept change and counted
+            // (log only). Invariants (REVIEW 9): every point that leaves the band has f >= delta -
+            // max_tol and every point that enters it f <= delta + max_tol; no vertex moves; each
+            // change is one step at a front vertex off the box with O pure, so both sides stay
+            // manifolds and keep their homotopy type (main.tex 270, 289); each kept change or group
+            // lowers the number of fold edges, so the pass ends.
+            const double c7_v = tols[0]; // max_tol (the volume tolerance; rule R's limit under "v")
+            // Task C9 (12-22 night), WMTK_GROW_FOLD_STEP_ANY=1: THE PASS'' (agents/rule_final_pass.txt, REVIEW 12, "yes with
+            // changes", all four taken). "Free" is dropped: every tet at a fold edge is a
+            // candidate, whatever its vertex classes. B is two-sided in both directions: a tet may
+            // change label only if every point of it is within max_tol of the level set, lowest
+            // point >= delta - max_tol (tet_fmin(), exact) AND highest point <= delta + max_tol
+            // (c7_below_tet(), the certified upper bound). P1 and P2 unchanged; the search goes on
+            // from the start edge (as WMTK_GROW_FOLD_STEP_SEARCH=start) as part of the rule. Why:
+            // REVIEW 12, FQ1 fails with a one-sided B once "free" is dropped (a band tet with a
+            // vertex beyond, not a front vertex, given up makes that vertex a front vertex past
+            // max_tol); two-sided, every new front simplex is a simplex of T and is within max_tol.
+            // MEASURED (C8 arm FG): 3 fold edges left on 21 runs, every tet at them "not free", and
+            // at two of them tets that pass P1. Gives up: a front vertex of a changed tet may end
+            // off the level set by more than tau, at most max_tol; logged after the pass with the
+            // exit's max_tol scan run once more (log only, nothing refused by it).
+            const bool c9_any = fold_any;
+            // Task C10 (12-22 night), WMTK_GROW_FOLD_STEP_ANY=1 (C9's form: =tet): B's other side
+            // is read on T's edges and faces with the exit's own tests at max_tol, not by the bound
+            // on the whole tet. What must hold after T changes label is that every new front
+            // simplex is within max_tol of the level set, and the new front simplices are exactly
+            // faces, edges and vertices of T (REVIEW 12, Q1). A give-up keeps the own side (lowest
+            // point of T >= delta - max_tol, exact) and asks every edge and face of T to pass the
+            // rise test of the exit's scan (ks_edge_tip, ks_face_tip); a claim keeps the own side
+            // (highest point of T <= delta + max_tol, certified) and asks every edge and face of T
+            // to pass the dip test (ks_edge_dip, ks_face_dip). MEASURED (C9 arm FGA): the bound on
+            // the whole tet refused band tets with four vertices on that arm FG gave up (135897 on
+            // screw15_out:5, upper bound 6.013 tol, max_tol 5), and 3 of 21 runs kept more fold
+            // edges. The C9SCAN line after the pass checks the statement (log only).
+            const bool c10_on = c9_any && !fold_any_tet;
+            const bool c7_self = self_touch[0] != 0;
+            const double c7_t1 = elapsed();
+            const RsCount c7_c0 = rs_counts();
+            const bool c7_man0 = offset_is_manifold();
+            const auto c7_cls = [&](const size_t v) {
+                const int c = ks_cls(v);
+                return c < 0 ? "inside" : (c > 0 ? "beyond" : "on");
+            };
+            const auto c7_nfront = [&](const T4& q) {
+                size_t n = 0;
+                for (const F3& f : faces_of(q)) n += ff_front(f) ? 1 : 0;
+                return n;
+            };
+            const auto c7_pts = [&](const T4& q) {
+                return std::array<Vector3d, 4>{{P(q[0]), P(q[1]), P(q[2]), P(q[3])}};
+            };
+            const auto c7_below_tet = [&](const T4& q, const double thr) {
+                std::vector<std::array<Vector3d, 4>> st{c7_pts(q)};
+                for (int spent = 0; !st.empty();) {
+                    const std::array<Vector3d, 4> t = st.back();
+                    st.pop_back();
+                    if (++spent > 256) return false;
+                    if (bx->distance_bound(t.data(), 4) <= thr - 1e-9) continue;
+                    const Vector3d m01 = 0.5 * (t[0] + t[1]), m02 = 0.5 * (t[0] + t[2]),
+                                   m03 = 0.5 * (t[0] + t[3]);
+                    const Vector3d m12 = 0.5 * (t[1] + t[2]), m13 = 0.5 * (t[1] + t[3]),
+                                   m23 = 0.5 * (t[2] + t[3]);
+                    st.push_back({{t[0], m01, m02, m03}});
+                    st.push_back({{t[1], m01, m12, m13}});
+                    st.push_back({{t[2], m02, m12, m23}});
+                    st.push_back({{t[3], m03, m13, m23}});
+                    st.push_back({{m02, m13, m01, m03}});
+                    st.push_back({{m02, m13, m03, m23}});
+                    st.push_back({{m02, m13, m23, m12}});
+                    st.push_back({{m02, m13, m12, m01}});
+                }
+                return true;
+            };
+            // Task C9, log only: a certified upper bound of f - delta on T in tol (pieces refined,
+            // as c7_below_tet(), while above delta + max_tol; at most about 256 bounds, then every
+            // piece left is taken as it is)
+            const auto c9_hi = [&](const T4& q) {
+                std::vector<std::array<Vector3d, 4>> st{c7_pts(q)};
+                double mx = -std::numeric_limits<double>::infinity();
+                for (int spent = 0; !st.empty();) {
+                    const std::array<Vector3d, 4> t = st.back();
+                    st.pop_back();
+                    const double b = bx->distance_bound(t.data(), 4);
+                    if (++spent > 248 || b <= deltas[0] + c7_v - 1e-9) {
+                        mx = std::max(mx, b);
+                        continue;
+                    }
+                    const Vector3d m01 = 0.5 * (t[0] + t[1]), m02 = 0.5 * (t[0] + t[2]),
+                                   m03 = 0.5 * (t[0] + t[3]);
+                    const Vector3d m12 = 0.5 * (t[1] + t[2]), m13 = 0.5 * (t[1] + t[3]),
+                                   m23 = 0.5 * (t[2] + t[3]);
+                    st.push_back({{t[0], m01, m02, m03}});
+                    st.push_back({{t[1], m01, m12, m13}});
+                    st.push_back({{t[2], m02, m12, m23}});
+                    st.push_back({{t[3], m03, m13, m23}});
+                    st.push_back({{m02, m13, m01, m03}});
+                    st.push_back({{m02, m13, m03, m23}});
+                    st.push_back({{m02, m13, m23, m12}});
+                    st.push_back({{m02, m13, m12, m01}});
+                }
+                return (mx - deltas[0]) / tl;
+            };
+            const auto c9_b = [&](const T4& q) { // Task C9, log only: B's two values
+                return fmt::format(
+                    "B: lowest point {:.4g} tol, highest point at most {:.4g} tol (max_tol {:.4g} "
+                    "tol)",
+                    tet_fmin(q),
+                    c9_hi(q),
+                    c7_v / tl);
+            };
+            // Task C10: B's other side on T's edges and faces (empty: every one passes; else the
+            // first that fails, with a value)
+            const auto c10_other = [&](const T4& q, const bool give_up) -> std::string {
+                for (const E2& e0 : edges_of_tet(q)) {
+                    const E2 e = ekey(e0[0], e0[1]);
+                    if (give_up ? ks_edge_tip(e) : ks_edge_dip(e)) {
+                        if (give_up)
+                            return fmt::format(
+                                "edge ({} {}) fails the exit's rise test (the tip test's witness f "
+                                "- delta {:.4g} tol)",
+                                e[0],
+                                e[1],
+                                (sheet_tip(0, e[0], e[1]).best - deltas[0]) / tl);
+                        return fmt::format(
+                            "edge ({} {}) fails the exit's dip test (its ends f - delta {:.4g}, "
+                            "{:.4g} tol)",
+                            e[0],
+                            e[1],
+                            (f_band(0, e[0]) - deltas[0]) / tl,
+                            (f_band(0, e[1]) - deltas[0]) / tl);
+                    }
+                }
+                for (const F3& f : faces_of(q))
+                    if (give_up ? ks_face_tip(f) : ks_face_dip(f))
+                        return fmt::format(
+                            "face ({} {} {}) fails the exit's {} test (its vertices f - delta "
+                            "{:.4g}, {:.4g}, {:.4g} tol)",
+                            f[0],
+                            f[1],
+                            f[2],
+                            give_up ? "rise" : "dip",
+                            (f_band(0, f[0]) - deltas[0]) / tl,
+                            (f_band(0, f[1]) - deltas[0]) / tl,
+                            (f_band(0, f[2]) - deltas[0]) / tl);
+                return std::string();
+            };
+            const auto c10_sides = [&](const T4& q,
+                                       const bool claim) { // Task C10, log only: both sides of B
+                if (!claim) {
+                    const double fm = tet_fmin(q);
+                    const std::string o = c10_other(q, true);
+                    return fmt::format(
+                        "C10 give-up: own side lowest point {:.4g} tol ({}); other side, rise test "
+                        "on T's edges and faces: {}",
+                        fm,
+                        fm >= -c7_v / tl ? "pass" : "fails",
+                        o.empty() ? std::string("pass") : o);
+                }
+                const bool ok = c7_below_tet(q, deltas[0] + c7_v);
+                const std::string o = c10_other(q, false);
+                return fmt::format(
+                    "C10 claim: own side highest point at most {:.4g} tol ({}); other side, dip "
+                    "test on T's edges and faces: {}",
+                    c9_hi(q),
+                    ok ? "pass" : "not certified",
+                    o.empty() ? std::string("pass") : o);
+            };
+            // free, or why not
+            const auto c7_free = [&](const size_t tid, const T4& q) -> std::string {
+                const int lab = m_tet_attribute[tid].label;
+                if (lab == 1) return "an input tet (label 1)";
+                if (c10_on) { // Task C10: own side as C9; other side on T's edges and faces by the
+                              // exit's tests
+                    if (lab == 2) {
+                        const double fm = tet_fmin(q);
+                        if (!(fm >= -c7_v / tl))
+                            return fmt::format(
+                                "B fails (own side): lowest point {:.4g} tol, below delta - "
+                                "max_tol",
+                                fm);
+                        const std::string o = c10_other(q, true);
+                        return o.empty() ? std::string() : "B fails (other side): " + o;
+                    }
+                    if (!c7_below_tet(q, deltas[0] + c7_v))
+                        return fmt::format(
+                            "B fails (own side): highest point not certified at most delta + "
+                            "max_tol (upper bound {:.4g} tol)",
+                            c9_hi(q));
+                    const std::string o = c10_other(q, false);
+                    return o.empty() ? std::string() : "B fails (other side): " + o;
+                }
+                if (c9_any) { // Task C9: THE PASS'': no vertex classes; B two-sided for both
+                              // directions
+                    const double fm = tet_fmin(q);
+                    if (!(fm >= -c7_v / tl))
+                        return fmt::format(
+                            "B fails: lowest point {:.4g} tol, below delta - max_tol",
+                            fm);
+                    if (!c7_below_tet(q, deltas[0] + c7_v))
+                        return fmt::format(
+                            "B fails: highest point not certified at most delta + max_tol (upper "
+                            "bound {:.4g} tol)",
+                            c9_hi(q));
+                    return std::string();
+                }
+                for (const size_t v : q)
+                    if (ks_cls(v) != 0) return fmt::format("vertex {} is {}", v, c7_cls(v));
+                if (lab == 2) {
+                    const double fm = tet_fmin(q);
+                    if (!(fm >= -c7_v / tl))
+                        return fmt::format("lowest point {:.4g} tol, below delta - max_tol", fm);
+                } else if (!c7_below_tet(q, deltas[0] + c7_v)) {
+                    const auto pq = c7_pts(q);
+                    return fmt::format(
+                        "highest point not certified at most delta + max_tol from above (unrefined "
+                        "upper bound {:.4g} tol "
+                        "over delta, max_tol {:.4g} tol)",
+                        (bx->distance_bound(pq.data(), 4) - deltas[0]) / tl,
+                        c7_v / tl);
+                }
+                return std::string();
+            };
+            size_t c7_take_cmp = 0,
+                   c7_take_dis = 0; // give-ups: D_W(p) by the formulas against take() side 1
+            // P1 at front vertex p for T: empty, it passes; else the first reason
+            const auto c7_p1_at =
+                [&](const size_t tid, const T4& q, const size_t p) -> std::string {
+                const bool claim = m_tet_attribute[tid].label == 0;
+                const auto inG_v = [&](const size_t v) { return claim ? inO_v(v) : c1_inW_v(v); };
+                const auto inG_e = [&](const size_t a, const size_t b) {
+                    return claim ? inO_e(a, b) : c1_inW_e(a, b);
+                };
+                const auto inG_f = [&](const F3& f) { return claim ? inO_f(f) : c1_inW_f(f); };
+                const auto inG_t = [&](const size_t t) {
+                    return claim ? inO_t(t) : m_tet_attribute[t].label == 0;
+                };
+                const auto srt = [](F3 f) {
+                    std::sort(f.begin(), f.end());
+                    return f;
+                };
+                const auto clv = [&](const size_t v) { return v == p || inG_e(p, v); };
+                const auto cle = [&](const size_t a, const size_t b) {
+                    return (a == p || b == p) ? inG_e(a, b) : inG_f(srt({{p, a, b}}));
+                };
+                const auto clf = [&](const F3& f) {
+                    if (f[0] == p || f[1] == p || f[2] == p) return inG_f(f);
+                    return inG_t(tid_of({{p, f[0], f[1], f[2]}}));
+                };
+                const auto fv = [&](const size_t v) {
+                    return (claim && !allowed_vertex_k(0, v)) || (!c7_self && inG_v(v) && !clv(v));
+                };
+                const auto fe = [&](const size_t a, const size_t b) {
+                    return (claim && !allowed_edge_k(0, a, b)) ||
+                           (!c7_self && inG_e(a, b) && !cle(a, b));
+                };
+                const auto ff = [&](const F3& f) {
+                    return (claim && !allowed_face_k(0, f)) || (!c7_self && inG_f(f) && !clf(f));
+                };
+                std::string why;
+                if (claim ? !allowed_tet_k(0, tid) : m_tet_attribute[tid].label == 1)
+                    why = "the tet is forbidden";
+                for (const size_t v : q)
+                    if (why.empty() && fv(v)) why = fmt::format("vertex {} forbidden", v);
+                for (const E2& e : edges_of_tet(q))
+                    if (why.empty() && fe(e[0], e[1]))
+                        why = fmt::format("edge {}-{} forbidden", e[0], e[1]);
+                for (const F3& f : faces_of(q))
+                    if (why.empty() && ff(f))
+                        why = fmt::format("face ({} {} {}) forbidden", f[0], f[1], f[2]);
+                if (!claim &&
+                    band_v(p) >= 0) { // the same question to take() side 1, evaluated with no cut
+                    C1Side cs;
+                    TakeStats tsd;
+                    std::vector<size_t> none;
+                    c3_eval_only = true;
+                    take(p, tsd, TAKE_ALL, none, 1, &cs);
+                    c3_eval_only = false;
+                    ++c7_take_cmp;
+                    if ((cs.releasable.count(tid) > 0) != why.empty()) {
+                        ++c7_take_dis;
+                        logger().error(
+                            "\t[grow] fold release step: D_W({}) for tet {} by the formulas says "
+                            "{} ({}), take() side 1 says {}",
+                            p,
+                            tid,
+                            why.empty() ? "in" : "out",
+                            why.empty() ? std::string("-") : why,
+                            cs.releasable.count(tid) ? "in" : "out");
+                    }
+                }
+                if (!why.empty()) return why;
+                const B1Link lk = b1_link(p);
+                std::set<F3> A, X;
+                for (const auto& [t, f] : lk.tri) {
+                    A.insert(f);
+                    if (claim ? m_tet_attribute[t].label != 0 : m_tet_attribute[t].label == 0)
+                        X.insert(f);
+                }
+                A.insert(lk.cone.begin(), lk.cone.end());
+                if (!claim) X.insert(lk.cone.begin(), lk.cone.end());
+                X.insert(lk.tri.at(tid));
+                if (!b1_disc(X, A)) return "rule B";
+                return std::string();
+            };
+            struct C7P1
+            {
+                bool ok = false, box_only = false;
+                std::string per;
+            };
+            const auto c7_p1 = [&](const size_t tid, const T4& q) {
+                C7P1 r;
+                bool box_pass = false;
+                for (const size_t p : q) {
+                    if (!c4_front(p)) {
+                        r.per += fmt::format(" {} not a front vertex;", p);
+                        continue;
+                    }
+                    const bool box = b1_on_box({p});
+                    const std::string w = c7_p1_at(tid, q, p);
+                    r.per += fmt::format(
+                        " {}{} {};",
+                        p,
+                        box ? " (on the box)" : "",
+                        w.empty() ? std::string("passes") : w);
+                    if (w.empty()) (box ? box_pass : r.ok) = true;
+                }
+                r.box_only = !r.ok && box_pass;
+                return r;
+            };
+            // the old tests (log only): K, the simplices of T that another tet of one side holds
+            // (solid: label 1 or 2; open: label 0), connected with V - E + F = 1 (as fr_shared())
+            const auto c7_K = [&](const size_t tid, const T4& q, const bool open) {
+                const auto other = [&](const std::vector<size_t>& ts) {
+                    for (const size_t t : ts)
+                        if (t != tid && ((m_tet_attribute[t].label == 0) == open)) return true;
+                    return false;
+                };
+                std::array<size_t, 4> p{{0, 1, 2, 3}};
+                const auto root = [&](size_t i) {
+                    while (p[i] != i) i = p[i];
+                    return i;
+                };
+                std::array<bool, 4> hv{};
+                size_t V = 0, E = 0, F = 0, comps = 0;
+                for (size_t i = 0; i < 4; ++i) V += (hv[i] = other(tids_at(q[i]))) ? 1 : 0;
+                for (size_t i = 0; i < 4; ++i)
+                    for (size_t j = i + 1; j < 4; ++j)
+                        if (other(x2_tets(q[i], q[j]))) {
+                            ++E;
+                            p[root(i)] = root(j);
+                        }
+                for (const F3& f : faces_of(q)) F += other(tids_at_face(f)) ? 1 : 0;
+                for (size_t i = 0; i < 4; ++i) comps += (hv[i] && root(i) == i) ? 1 : 0;
+                return std::make_pair(
+                    comps == 1 && V + F == E + 1,
+                    fmt::format("V {} E {} F {} components {}", V, E, F, comps));
+            };
+            struct C7Old
+            {
+                bool r3 = false, side = false;
+                std::string r3d, sided;
+                std::map<E2, size_t> n0;
+                std::map<size_t, size_t> g0;
+                size_t m2 = 0, pc = 0;
+            };
+            // before the change: R'3 (the losing side's K) and the side rule 3U (the gaining side's
+            // K, or four front faces), read for a give-up as coded and mirrored for a claim; the
+            // edges and vertices the edge condition and B2 read
+            const auto c7_old_before = [&](const size_t tid, const T4& q) {
+                C7Old o;
+                const bool claim = m_tet_attribute[tid].label == 0;
+                const auto ks = c7_K(tid, q, false), ku = c7_K(tid, q, true);
+                const auto& lose = claim ? ku : ks;
+                const auto& gain = claim ? ks : ku;
+                o.r3 = lose.first;
+                o.r3d = lose.second;
+                o.side = gain.first || c7_nfront(q) == 4;
+                o.sided = gain.second;
+                std::set<size_t> nbt{tid};
+                for (const F3& f : faces_of(q))
+                    for (const size_t t2 : tids_at_face(f)) nbt.insert(t2);
+                for (const size_t t2 : nbt)
+                    for (const E2& e0 : edges_of_tet(sorted_tet(t2))) {
+                        const E2 e = ekey(e0[0], e0[1]);
+                        if (!o.n0.count(e)) o.n0[e] = front_faces_of_edge_g(e[0], e[1], true);
+                    }
+                for (const size_t v : q) o.g0[v] = fans_g(v, true);
+                return o;
+            };
+            const auto c7_old_after = [&](C7Old& o) {
+                for (const auto& [e, n0] : o.n0) {
+                    const size_t n = front_faces_of_edge_g(e[0], e[1], true);
+                    if (n > 2 && n0 < n) ++o.m2;
+                }
+                for (const auto& [v, g] : o.g0)
+                    o.pc += fans_g(v, true) > std::max<size_t>(1, g) ? 1 : 0;
+            };
+            const auto c7_old_str = [&](const C7Old& o) {
+                return fmt::format(
+                    "R'3 {} ({}), side rule {} ({}), edges pushed above two front faces {}, "
+                    "vertices whose front faces would "
+                    "form more groups {}",
+                    o.r3 ? "holds" : "fails",
+                    o.r3d,
+                    o.side ? "holds" : "fails",
+                    o.sided,
+                    o.m2,
+                    o.pc);
+            };
+            const auto c7_old_ok = [&](const C7Old& o) {
+                return o.r3 && o.side && o.m2 == 0 && o.pc == 0;
+            };
+            // one change with purity, and its exact undo
+            struct C7Snap
+            {
+                size_t tid = 0;
+                T4 q;
+                bool claim = false;
+                int lab = 0, bt = 0;
+                bool hadt = false;
+                std::vector<std::tuple<F3, int, bool, int>> fs;
+                std::vector<std::tuple<E2, int, bool, int>> es;
+                std::vector<std::tuple<size_t, int, bool, int>> vs;
+                size_t nfront = 0;
+                std::string p1, old;
+                bool old_ok = false;
+            };
+            const auto c7_heldO = [&](const std::vector<size_t>& ts) {
+                for (const size_t t : ts)
+                    if (m_tet_attribute[t].label != 0) return true;
+                return false;
+            };
+            const auto c7_apply = [&](const size_t tid, const T4& q) {
+                C7Snap sn;
+                sn.tid = tid;
+                sn.q = q;
+                sn.lab = m_tet_attribute[tid].label;
+                sn.claim = sn.lab == 0;
+                const auto it = tband.find(q);
+                sn.hadt = it != tband.end();
+                sn.bt = sn.hadt ? it->second : 0;
+                for (const F3& f0 : faces_of(q)) {
+                    const F3 f = fkey(f0);
+                    const auto jt = fband.find(f);
+                    sn.fs.push_back(
+                        {f,
+                         m_face_extra[fid_of(f)].label,
+                         jt != fband.end(),
+                         jt != fband.end() ? jt->second : 0});
+                }
+                for (const E2& e0 : edges_of_tet(q)) {
+                    const E2 e = ekey(e0[0], e0[1]);
+                    const auto jt = eband.find(e);
+                    sn.es.push_back(
+                        {e,
+                         m_edge_attribute[eid_of(e[0], e[1])].label,
+                         jt != eband.end(),
+                         jt != eband.end() ? jt->second : 0});
+                }
+                for (const size_t v : q)
+                    sn.vs.push_back(
+                        {v,
+                         m_vertex_extra[v].label,
+                         m_vertex_extra[v].m_is_on_input,
+                         v < vband.size() ? vband[v] : -1});
+                if (sn.claim) {
+                    m_tet_attribute[tid].label = 2;
+                    tband[q] = 0;
+                    for (const auto& x : sn.fs) {
+                        const F3& f = std::get<0>(x);
+                        int& l = m_face_extra[fid_of(f)].label;
+                        if (l == 0) {
+                            l = 2;
+                            fband[f] = 0;
+                        }
+                    }
+                    for (const auto& x : sn.es) {
+                        const E2& e = std::get<0>(x);
+                        int& l = m_edge_attribute[eid_of(e[0], e[1])].label;
+                        if (l == 0) {
+                            l = 2;
+                            eband[e] = 0;
+                        }
+                    }
+                    for (const size_t v : q) {
+                        if (m_vertex_extra[v].label != 0) continue;
+                        m_vertex_extra[v].label = 2;
+                        m_vertex_extra[v].m_is_on_input = false;
+                        set_vband(v, 0);
+                    }
+                } else {
+                    m_tet_attribute[tid].label = 0;
+                    if (sn.hadt) tband.erase(q);
+                    for (const auto& x : sn.fs) {
+                        const F3& f = std::get<0>(x);
+                        int& l = m_face_extra[fid_of(f)].label;
+                        if (l == 2 && !c7_heldO(tids_at_face(f))) {
+                            l = 0;
+                            fband.erase(f);
+                        }
+                    }
+                    for (const auto& x : sn.es) {
+                        const E2& e = std::get<0>(x);
+                        int& l = m_edge_attribute[eid_of(e[0], e[1])].label;
+                        if (l == 2 && !c7_heldO(x2_tets(e[0], e[1]))) {
+                            l = 0;
+                            eband.erase(e);
+                        }
+                    }
+                    for (const size_t v : q) {
+                        if (m_vertex_extra[v].label != 2 || c7_heldO(tids_at(v))) continue;
+                        m_vertex_extra[v].label = 0;
+                        set_vband(v, -1);
+                    }
+                }
+                return sn;
+            };
+            const auto c7_undo = [&](const C7Snap& sn) {
+                m_tet_attribute[sn.tid].label = sn.lab;
+                if (sn.hadt)
+                    tband[sn.q] = sn.bt;
+                else
+                    tband.erase(sn.q);
+                for (const auto& [f, l, h, b] : sn.fs) {
+                    m_face_extra[fid_of(f)].label = l;
+                    if (h)
+                        fband[f] = b;
+                    else
+                        fband.erase(f);
+                }
+                for (const auto& [e, l, h, b] : sn.es) {
+                    m_edge_attribute[eid_of(e[0], e[1])].label = l;
+                    if (h)
+                        eband[e] = b;
+                    else
+                        eband.erase(e);
+                }
+                for (const auto& [v, l, oi, b] : sn.vs) {
+                    m_vertex_extra[v].label = l;
+                    m_vertex_extra[v].m_is_on_input = oi;
+                    set_vband(v, b);
+                }
+            };
+            // purity (log): simplices of label 2 that no tet of O holds; simplices of a tet of O
+            // with label 0
+            const auto c7_purity = [&]() {
+                size_t un = 0, miss = 0;
+                for (const Tuple& t : get_faces()) {
+                    if (m_face_extra[t.fid(*this)].label != 2) continue;
+                    bool held = m_tet_attribute[t.tid(*this)].label != 0;
+                    if (const std::optional<Tuple> o = t.switch_tetrahedron(*this))
+                        held = held || m_tet_attribute[o->tid(*this)].label != 0;
+                    un += held ? 0 : 1;
+                }
+                for (const Tuple& e : get_edges()) {
+                    if (m_edge_attribute[e.eid(*this)].label != 2) continue;
+                    un += c7_heldO(tids_at_edge(e.vid(*this), e.switch_vertex(*this).vid(*this)))
+                              ? 0
+                              : 1;
+                }
+                for (const Tuple& vt : get_vertices()) {
+                    const size_t v = vt.vid(*this);
+                    if (m_vertex_extra[v].label == 2 && !c7_heldO(tids_at(v))) ++un;
+                }
+                for (const size_t tid : all_tids()) {
+                    if (m_tet_attribute[tid].label == 0) continue;
+                    const T4 q = sorted_tet(tid);
+                    for (const F3& f : faces_of(q))
+                        miss += m_face_extra[fid_of(f)].label == 0 ? 1 : 0;
+                    for (const E2& e : edges_of_tet(q))
+                        miss += m_edge_attribute[eid_of(e[0], e[1])].label == 0 ? 1 : 0;
+                    for (const size_t v : q) miss += m_vertex_extra[v].label == 0 ? 1 : 0;
+                }
+                return fmt::format(
+                    "simplices of label 2 held by no tet of O {}, simplices of a tet of O with "
+                    "label 0 (counted per tet) {}",
+                    un,
+                    miss);
+            };
+            const std::string c7_pure0 = c7_purity();
+            // the group search (rule R's chain(), every tet at the edge tried)
+            std::vector<C7Snap> c7_stack;
+            std::set<size_t> c7_tried;
+            std::set<E2> c7_E;
+            size_t c7_fb = 0;
+            E2 c7_seed{{0, 0}};
+            std::map<size_t, std::string>
+                c7_why; // per tet, its reason at its last try (log; not the final state)
+            size_t c7_box_ref = 0, c7_tries = 0, c7_depth_max = 0, c7_searches = 0;
+            // Task C7, ablation (EXPERIMENTAL env WMTK_GROW_FOLD_STEP_SEARCH=start, off by
+            // default): the search goes on also from the edge the step was taken at and from the
+            // start edge while they are fold edges (WMTK_GROW_FOLD_RELEASE_STARTS' "the step's
+            // start, the group's start"). MEASURED (C7 (a), screw15_out:5): rule R's search leaves
+            // 3 fold edges where tets 118249 and 221618 are free and pass P1 each, and giving up
+            // one alone makes no fold edge to go on from.
+            const bool c7_search_start = [] {
+                const char* e = std::getenv("WMTK_GROW_FOLD_STEP_SEARCH");
+                return e != nullptr && std::string(e) == "start";
+            }() || c9_any; // Task C9: part of THE PASS''
+            const auto c7_cands = [&](const size_t a, const size_t b) {
+                std::vector<std::pair<size_t, size_t>> c;
+                for (const size_t t : x2_tets(a, b)) c.push_back({c7_nfront(sorted_tet(t)), t});
+                std::sort(c.begin(), c.end(), [](const auto& x, const auto& y) {
+                    return x.first != y.first ? x.first > y.first : x.second < y.second;
+                });
+                std::vector<size_t> r;
+                for (const auto& pr : c) r.push_back(pr.second);
+                return r;
+            };
+            std::function<bool(size_t, size_t, size_t)> c7_chain =
+                [&](const size_t ea, const size_t eb, const size_t depth) -> bool {
+                c7_depth_max = std::max(c7_depth_max, depth);
+                for (const size_t t : c7_cands(ea, eb)) {
+                    if (!c7_tried.insert(t).second) continue;
+                    ++c7_tries;
+                    const T4 q = sorted_tet(t);
+                    const std::string w = c7_free(t, q);
+                    if (!w.empty()) {
+                        c7_why[t] = (c9_any ? std::string() : std::string("not free: ")) + w;
+                        continue;
+                    }
+                    const C7P1 r = c7_p1(t, q);
+                    if (!r.ok) {
+                        if (r.box_only) {
+                            ++c7_box_ref;
+                            logger().info(
+                                "\t[grow] fold release step: tet {} ({} {} {} {}) label {} not "
+                                "changed: P1 passes only at a front vertex on "
+                                "the box:{}",
+                                t,
+                                q[0],
+                                q[1],
+                                q[2],
+                                q[3],
+                                m_tet_attribute[t].label,
+                                r.per);
+                        }
+                        c7_why[t] =
+                            (r.box_only ? "P1 passes only on the box:" : "P1 fails:") + r.per;
+                        continue;
+                    }
+                    std::set<size_t> nbt{t};
+                    for (const F3& f : faces_of(q))
+                        for (const size_t t2 : tids_at_face(f)) nbt.insert(t2);
+                    for (const size_t t2 : nbt)
+                        for (const E2& e0 : edges_of_tet(sorted_tet(t2))) {
+                            const E2 e = ekey(e0[0], e0[1]);
+                            if (!c7_E.insert(e).second) continue;
+                            c7_fb += fold_edge_test(e) ? 1 : 0;
+                        }
+                    std::set<E2> pre;
+                    for (const E2& e : c7_E)
+                        if (fold_edge_test(e)) pre.insert(e);
+                    C7Old old = c7_old_before(t, q);
+                    const size_t nfront = c7_nfront(q);
+                    c7_stack.push_back(c7_apply(t, q));
+                    c7_old_after(old);
+                    c7_stack.back().nfront = nfront;
+                    c7_stack.back().p1 = r.per;
+                    c7_stack.back().old = c7_old_str(old);
+                    c7_stack.back().old_ok = c7_old_ok(old);
+                    size_t fa = 0;
+                    std::vector<E2> made;
+                    for (const E2& e : c7_E)
+                        if (fold_edge_test(e)) {
+                            ++fa;
+                            if (!pre.count(e)) made.push_back(e);
+                        }
+                    const bool gone = !fold_edge_test(c7_seed);
+                    if (fa < c7_fb && gone) return true;
+                    for (const E2& e : made)
+                        if (c7_chain(e[0], e[1], depth + 1)) return true;
+                    if (c7_search_start)
+                        for (const E2& e : {ekey(ea, eb), c7_seed})
+                            if (fold_edge_test(e) && c7_chain(e[0], e[1], depth + 1)) return true;
+                    c7_undo(c7_stack.back());
+                    c7_stack.pop_back();
+                    c7_why[t] = fmt::format(
+                        "P1 holds:{}; P2 fails for the group with it, at its step (fold edges over "
+                        "the edges read {} -> {}, "
+                        "the start edge gone {})",
+                        r.per,
+                        c7_fb,
+                        fa,
+                        gone ? "yes" : "no");
+                }
+                return false;
+            };
+            size_t c7_given = 0, c7_claimed = 0, c7_groups = 0, c7_from_group = 0, c7_agree = 0,
+                   c7_disagree = 0;
+            bool c7_any = true;
+            while (c7_any) {
+                c7_any = false;
+                for (const auto& [e0, fs] : fp_folds()) {
+                    c7_stack.clear();
+                    c7_tried.clear();
+                    c7_E.clear();
+                    c7_fb = 0;
+                    c7_seed = ekey(e0[0], e0[1]);
+                    ++c7_searches;
+                    if (!c7_chain(e0[0], e0[1], 0)) continue;
+                    size_t fa = 0;
+                    for (const E2& e : c7_E) fa += fold_edge_test(e) ? 1 : 0;
+                    ++c7_groups;
+                    for (const C7Snap& sn : c7_stack) {
+                        (sn.claim ? c7_claimed : c7_given) += 1;
+                        c7_from_group += c7_stack.size() > 1 ? 1 : 0;
+                        (sn.old_ok ? c7_agree : c7_disagree) += 1;
+                        logger().info(
+                            "\t[grow] fold release step: from fold edge {}-{}: tet {} ({} {} {} "
+                            "{}) {}: front faces {}, lowest point {:.4g} tol; "
+                            "P1 at its front vertices:{}; {} tets in this group, fold edges over "
+                            "the edges read {} -> {}; the old tests "
+                            "would {}: {}{}",
+                            e0[0],
+                            e0[1],
+                            sn.tid,
+                            sn.q[0],
+                            sn.q[1],
+                            sn.q[2],
+                            sn.q[3],
+                            sn.claim ? "claimed" : "given up",
+                            sn.nfront,
+                            tet_fmin(sn.q),
+                            sn.p1,
+                            c7_stack.size(),
+                            c7_fb,
+                            fa,
+                            sn.old_ok ? "agree" : "DISAGREE",
+                            sn.old,
+                            c9_any
+                                ? fmt::format(
+                                      "; C9 (WMTK_GROW_FOLD_STEP_ANY): vertices {} {} {} {}; {}{}",
+                                      c7_cls(sn.q[0]),
+                                      c7_cls(sn.q[1]),
+                                      c7_cls(sn.q[2]),
+                                      c7_cls(sn.q[3]),
+                                      c9_b(sn.q),
+                                      c10_on ? "; " + c10_sides(sn.q, sn.claim) : std::string())
+                                : std::string());
+                    }
+                    c7_any = true;
+                    break; // the fold edges changed: read them again
                 }
             }
-            if (best == size_t(-1)) return fail("no claimed tet at the edge");
-            if (!tried.insert(best).second) return fail("fold edges not fewer");
-            cur = best;
-            const T4 q = sorted_tet(best);
-            for (const size_t v : q)
-                if (ks_cls(v) != 0) return fail("a vertex of the tet is not on");
-            const double fmax = tet_fmax(q), fmin = tet_fmin(q);
-            bool by_band = false;
-            std::vector<F3> front, att;
-            if (fold_free) { // Task R3, rule R' (comment above): conditions 2 and 3
+            const double c7_t2 = elapsed();
+            const RsCount c7_c1 = rs_counts();
+            const bool c7_man1 = offset_is_manifold();
+            std::string c7_ign;
+            for (const char* n :
+                 {"WMTK_GROW_FOLD_RELEASE_BAND",
+                  "WMTK_GROW_FOLD_RELEASE_FREE",
+                  "WMTK_GROW_FOLD_RELEASE_STARTS"})
+                if (std::getenv(n)) c7_ign += fmt::format(" {}", n);
+            logger().info(
+                "\t[grow] fold release step (WMTK_GROW_FOLD_RELEASE=step, THE PASS'; max_tol "
+                "{:.4g} tol): converged {}, bands {}; before the "
+                "pass: {}, offset_is_manifold() {}; after the pass: {}, offset_is_manifold() {}; "
+                "given up {}, claimed {}; groups kept {}, "
+                "changes kept from a group of two or more tets {}; changes refused only because P1 "
+                "passed only on the box {}; old tests "
+                "at kept changes agree {}, disagree {}; D_W(p) by the formulas against take() side "
+                "1: compared {}, disagreements {}; "
+                "purity before: {}; after: {}; searches {}, tets tried {}, deepest step {}; set "
+                "and not read:{}; the pass took {:.3f} s{}",
+                c7_v / tl,
+                converged ? "yes" : "no",
+                nb,
+                rs_fmt(c7_c0),
+                c7_man0 ? "yes" : "no",
+                rs_fmt(c7_c1),
+                c7_man1 ? "yes" : "no",
+                c7_given,
+                c7_claimed,
+                c7_groups,
+                c7_from_group,
+                c7_box_ref,
+                c7_agree,
+                c7_disagree,
+                c7_take_cmp,
+                c7_take_dis,
+                c7_pure0,
+                c7_purity(),
+                c7_searches,
+                c7_tries,
+                c7_depth_max,
+                c7_ign.empty() ? " none" : c7_ign,
+                c7_t2 - c7_t1,
+                c7_search_start ? "; WMTK_GROW_FOLD_STEP_SEARCH=start (ablation): the search goes "
+                                  "on also from the step's edge and the start edge"
+                                : "");
+            // every fold edge left: one line per tet at it, in the final state (P1 read again
+            // there; the reason at the tet's last try in a search is given too, not the final
+            // state)
+            size_t c7_ie = 0;
+            const auto c7_left = fp_folds();
+            for (const auto& [e0, fs] : c7_left) {
+                ++c7_ie;
+                for (const size_t t : c7_cands(e0[0], e0[1])) {
+                    const T4 q = sorted_tet(t);
+                    const std::string w = c7_free(t, q);
+                    const auto it = c7_why.find(t);
+                    logger().info(
+                        "\t[grow] C7LEFT {}/{} edge {}-{}: tet {} ({} {} {} {}): label {}, "
+                        "vertices {} {} {} {}, front faces {}, {}; P1 in the "
+                        "final state:{}; at its last try in a search: {}{}",
+                        c7_ie,
+                        c7_left.size(),
+                        e0[0],
+                        e0[1],
+                        t,
+                        q[0],
+                        q[1],
+                        q[2],
+                        q[3],
+                        m_tet_attribute[t].label,
+                        c7_cls(q[0]),
+                        c7_cls(q[1]),
+                        c7_cls(q[2]),
+                        c7_cls(q[3]),
+                        c7_nfront(q),
+                        c9_any ? (w.empty() ? std::string("B holds") : w)
+                               : (w.empty() ? std::string("free") : "not free: " + w),
+                        m_tet_attribute[t].label == 1 ? std::string(" not read (an input tet)")
+                                                      : c7_p1(t, q).per,
+                        it == c7_why.end() ? std::string("not tried") : it->second,
+                        c9_any && m_tet_attribute[t].label != 1
+                            ? "; C9 " + c9_b(q) +
+                                  (c10_on ? "; " + c10_sides(q, m_tet_attribute[t].label == 0)
+                                          : std::string())
+                            : std::string());
+                }
+            }
+            if (c7_left.empty())
+                logger().info("\t[grow] C7LEFT none: no fold edge left after the pass");
+            if (c9_any) { // Task C9, log only: the exit's max_tol scan once more, and the front
+                          // vertices not on
+                std::array<size_t, 4> ks{{0, 0, 0, 0}};
+                keep_scan("after the fold pass (WMTK_GROW_FOLD_STEP_ANY, log only)", &ks);
+                const size_t n_io =
+                    r1_io_count(false, "after the fold pass (WMTK_GROW_FOLD_STEP_ANY, log only)");
+                size_t n_fr = 0, n_off = 0;
+                double mx = 0;
+                std::string offs;
+                std::vector<size_t> vs;
+                for (const Tuple& tv : get_vertices()) vs.push_back(tv.vid(*this));
+                std::sort(vs.begin(), vs.end());
+                for (const size_t v : vs) {
+                    if (!on_front(v)) continue;
+                    ++n_fr;
+                    const double g = (f_band(0, v) - deltas[0]) / tl;
+                    mx = std::max(mx, std::abs(g));
+                    if (ks_cls(v) == 0) continue;
+                    ++n_off;
+                    offs += fmt::format(" [{} {:.4g}]", v, g);
+                }
+                logger().info(
+                    "\t[grow] C9SCAN after the fold pass (WMTK_GROW_FOLD_STEP_ANY=1, log only): "
+                    "the exit's max_tol scan: tip edges {} tip "
+                    "faces {} dip edges {} dip faces {}, in-scope inside-outside edges {}; front "
+                    "vertices {}, not on {}, largest |f - delta| "
+                    "over the front vertices {:.4g} tol (max_tol {:.4g}); front vertices not on "
+                    "[vertex, f - delta in tol]:{}",
+                    ks[0],
+                    ks[1],
+                    ks[2],
+                    ks[3],
+                    n_io,
+                    n_fr,
+                    n_off,
+                    mx,
+                    c7_v / tl,
+                    offs.empty() ? std::string(" none") : offs);
+            }
+        } else if (fold_starts) {
+            // Task R4 (12-21), EXPERIMENTAL env WMTK_GROW_FOLD_RELEASE_STARTS=1 (off by default;
+            // needs WMTK_GROW_FOLD_RELEASE_FREE=1, which needs WMTK_GROW_SHEET_DIPQ=1): rule R'
+            // with the larger start set
+            // (agents/rule_R_starts.txt, FORM FOR THE CODER). One front face throughout: count_folds()'s (ff_front()).
+            // A bad edge is a front edge that is a fold edge (fold_edge_test()) or whose number of
+            // front faces is not two; a bad vertex is a front vertex whose front faces form more
+            // than one group (faces joined across the edges at the vertex). Repeated until nothing
+            // changes, from every bad edge and bad vertex (the start): the claimed tets that hold
+            // the start, most front faces first (then by id), each tried once per search; a
+            // candidate is unclaimed iff (1) its four vertices are on; (2) once unclaimed none of
+            // its edges and faces is a dip simplex by the exit's test at max_tol (the exact query);
+            // (3) as Task R3: the simplices of the tet that another tet of label 1 or 2 holds form
+            // a connected complex with V - E + F = 1. The group is kept iff (4), over the edges and
+            // vertices read (those of the group's tets and of the tets sharing a face with them):
+            // the count (fold edges + edges with a number of front faces other than two + bad
+            // vertices) is strictly smaller; the start is no longer bad (an edge off the front, or
+            // with two front faces and not a fold edge; a vertex with at most one group: its own
+            // predicate, as B1's !fold_edge_test(start) is true at once on an edge with four front
+            // faces); no edge with more than two front faces gains one, and no edge with two or
+            // fewer gets more than two; at every vertex of the group the front faces form no more
+            // groups than before, or one (rule R's test). Where (4) fails, the search goes on, in
+            // that state, from the bad edges and bad vertices the step leaves (the step's start,
+            // the group's start, then the tet's edges and vertices); a group that fails (4) is
+            // undone in full. Why: on 18 of the 40 Z17k runs the final front is not a manifold
+            // surface (26 edges with four front faces on 15 runs, 4 vertices with more than one
+            // group;
+            // vol_1219_coord/page_export/manif_Z17k.jsonl), and the fold count sees neither. The invariants of Task
+            // R3 hold (no point below delta - max_tol leaves the band, no vertex moves, the claimed
+            // region keeps its homotopy type). A step changes front faces only at its tet's faces,
+            // whose edges and vertices are read, so a kept group lowers the global count by its
+            // drop over the simplices read, and the pass ends.
+            const size_t NV = size_t(-1);
+            const RsCount rs_c0 = rs_counts();
+            const bool rs_man0 = offset_is_manifold();
+            const double rs_t1 = elapsed();
+            struct RsStart
+            {
+                size_t a, b; // an edge a-b (a < b), or the vertex a (b == size_t(-1))
+            };
+            const auto rs_nf = [&](const E2& e) { return front_faces_of_edge_g(e[0], e[1], true); };
+            const auto rs_bad_e = [&](const E2& e) {
+                const size_t n = rs_nf(e);
+                return (n > 0 && n != 2) || fold_edge_test(e);
+            };
+            const auto rs_bad = [&](const RsStart& st) {
+                return st.b == NV ? fans_g(st.a, true) > 1 : rs_bad_e(E2{{st.a, st.b}});
+            };
+            const auto rs_name = [&](const RsStart& st) {
+                return st.b == NV ? fmt::format("vertex {}", st.a)
+                                  : fmt::format("edge {}-{}", st.a, st.b);
+            };
+            const auto rs_nfront_tet = [&](const T4& q) {
+                size_t n = 0;
+                for (const F3& f : faces_of(q)) n += ff_front(f) ? 1 : 0;
+                return n;
+            };
+            const auto rs_cands = [&](const RsStart& st) { // the claimed tets that hold the start,
+                                                           // most front faces first, then by id
+                std::vector<std::pair<size_t, size_t>> c;
+                for (const size_t t : st.b == NV ? tids_at(st.a) : x2_tets(st.a, st.b))
+                    if (m_tet_attribute[t].label == 2)
+                        c.push_back({rs_nfront_tet(sorted_tet(t)), t});
+                std::sort(c.begin(), c.end(), [](const auto& x, const auto& y) {
+                    return x.first != y.first ? x.first > y.first : x.second < y.second;
+                });
+                std::vector<size_t> r;
+                for (const auto& pr : c) r.push_back(pr.second);
+                return r;
+            };
+            struct RsUndo
+            {
+                size_t tid;
+                T4 q;
+                bool hadb;
+                int b0;
+                size_t nfront;
+            };
+            std::vector<RsUndo> rs_undo;
+            std::set<size_t> rs_tried;
+            std::set<E2> rs_E; // the edges read in this search
+            std::set<size_t> rs_V; // the vertices read in this search
+            std::map<E2, size_t> rs_n0; // per edge read: its front faces before the group
+            std::map<E2, bool> rs_f0; // per edge read: a fold edge before the group
+            std::map<size_t, size_t>
+                rs_g0; // per vertex read: its groups of front faces before the group
+            RsStart rs_seed{0, NV};
+            std::map<size_t, std::string> rs_search_why; // a tet's reason at its last try in a
+                                                         // search (log; not the final state)
+            size_t rs_steps = 0, rs_unc_steps = 0, rs_depth_max = 0, rs_searches = 0, rs_incons = 0;
+            // the edges and vertices of tet tid and of the tets sharing a face with it, those not
+            // read yet read now; an earlier step of this search changed front faces only at its own
+            // tet's faces, whose edges and vertices were read then, so what is read now is the
+            // state before the group
+            const auto rs_read = [&](const size_t tid, const T4& q) {
+                std::set<size_t> nb_t{tid};
+                for (const F3& f : faces_of(q))
+                    for (const size_t t2 : tids_at_face(f)) nb_t.insert(t2);
+                for (const size_t t2 : nb_t) {
+                    const T4 r = sorted_tet(t2);
+                    for (const E2& e0 : edges_of_tet(r)) {
+                        const E2 e = ekey(e0[0], e0[1]);
+                        if (!rs_E.insert(e).second) continue;
+                        rs_n0[e] = rs_nf(e);
+                        rs_f0[e] = fold_edge_test(e);
+                    }
+                    for (const size_t v : r)
+                        if (rs_V.insert(v).second) rs_g0[v] = fans_g(v, true);
+                }
+            };
+            const auto rs_count_read = [&](const bool now) {
+                size_t c = 0;
+                for (const E2& e : rs_E) {
+                    const size_t n = now ? rs_nf(e) : rs_n0[e];
+                    c += (n > 0 && n != 2) ? 1 : 0;
+                    c += (now ? fold_edge_test(e) : rs_f0[e]) ? 1 : 0;
+                }
+                for (const size_t v : rs_V) c += (now ? fans_g(v, true) : rs_g0[v]) > 1 ? 1 : 0;
+                return c;
+            };
+            // condition 4 in the present state against the values read before the group; empty: it
+            // holds
+            const auto rs_c4 = [&](const RsStart& start,
+                                   const std::vector<size_t>& gv,
+                                   size_t& c0,
+                                   size_t& c1) {
+                c0 = rs_count_read(false);
+                c1 = rs_count_read(true);
+                size_t gain = 0, over = 0, more = 0;
+                for (const E2& e : rs_E) {
+                    const size_t n = rs_nf(e), n0 = rs_n0[e];
+                    if (n0 > 2 && n > n0) ++gain;
+                    if (n0 <= 2 && n > 2) ++over;
+                }
+                for (const size_t v : gv)
+                    more += fans_g(v, true) > std::max<size_t>(1, rs_g0[v]) ? 1 : 0;
+                std::string r;
+                if (!(c1 < c0))
+                    r += fmt::format(
+                        " the count over the simplices read is not smaller ({} -> {});",
+                        c0,
+                        c1);
+                if (rs_bad(start)) r += " the start is still bad;";
+                if (gain > 0)
+                    r += fmt::format(
+                        " edges with more than two front faces that gain one {};",
+                        gain);
+                if (over > 0)
+                    r += fmt::format(
+                        " edges with two or fewer front faces that get more than two {};",
+                        over);
+                if (more > 0)
+                    r +=
+                        fmt::format(" vertices whose front faces would form more groups {};", more);
+                return r;
+            };
+            // conditions 1 to 3 on claimed tet tid; empty: all hold
+            const auto rs_c123 = [&](const size_t tid, const T4& q) -> std::string {
+                for (const size_t v : q)
+                    if (ks_cls(v) != 0)
+                        return fmt::format("condition 1 fails: vertex {} is not on", v);
                 size_t de = 0, df = 0;
                 if (!fr_dip(q, de, df))
-                    return fail(
-                        "once unclaimed it would hold a dip simplex (the exit's test at max_tol)");
-                const FrK K = fr_shared(best, q);
+                    return fmt::format(
+                        "condition 2 fails: once unclaimed it would hold dip edges {}, dip faces "
+                        "{} (the exit's test at max_tol)",
+                        de,
+                        df);
+                const FrK K = fr_shared(tid, q);
                 if (K.list >= 0 && (K.list == 1) != K.ok) {
                     logger().error(
-                        "\t[grow] fold release (WMTK_GROW_FOLD_RELEASE_FREE): condition 3 says {} "
-                        "and the case list says {} "
+                        "\t[grow] fold release (WMTK_GROW_FOLD_RELEASE_STARTS): condition 3 says "
+                        "{} and the case list says {} "
                         "on tet {} ({} {} {} {}), faces no other tet of label 1 or 2 holds {}; {}",
                         K.ok ? "yes" : "no",
                         K.list == 1 ? "yes" : "no",
-                        best,
+                        tid,
                         q[0],
                         q[1],
                         q[2],
@@ -22168,389 +27279,1142 @@ void TopoOffsetTetMesh::t_ops_grow()
                         K.nfront,
                         K.desc);
                     log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE: condition 3 and the "
-                        "case list disagree (log above)");
+                        "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_STARTS: condition 3 and "
+                        "the case list disagree (log above)");
                 }
                 if (K.list >= 0) ++fr_list_n;
-                if (!K.ok)
-                    return fail(
-                        "what it shares with tets of label 1 or 2 is not connected with V - E + F "
-                        "= 1");
-                for (const F3& f : faces_of(q))
-                    if (ff_front(f)) front.push_back(f);
-            } else {
-                // (1) and (2); else WMTK_GROW_FOLD_RELEASE_BAND=1's branch: the lowest point at
-                // least delta - tau (comment above)
-                const bool old_ok = fmax > vtols[0] / tl && fmax > -fmin && fmin >= -lim;
-                by_band = !old_ok && fold_band && fmin >= -vtols[0] / tl;
-                if (!old_ok && !by_band) {
-                    if (!(fmax > vtols[0] / tl)) return fail("no point above delta + tau");
-                    if (!(fmax > -fmin))
-                        return fail("it dips below the level set more than it rises above it");
-                    if (!(fmin >= -lim)) return fail("lowest point below the limit");
-                }
-                for (const F3& f : faces_of(q)) {
-                    size_t o = size_t(-1);
-                    for (const size_t t2 : tids_at_face(f))
-                        if (t2 != best) o = t2;
-                    ((o == size_t(-1) || m_tet_attribute[o].label == 0) ? front : att).push_back(f);
-                }
-                bool ok2 = false;
-                if (front.size() == 1) {
-                    ok2 = true;
-                } else if (front.size() == 2) {
-                    std::vector<size_t> c;
-                    std::set_intersection(
-                        front[0].begin(),
-                        front[0].end(),
-                        front[1].begin(),
-                        front[1].end(),
-                        std::back_inserter(c));
-                    ok2 = c.size() == 2 && !held_edge(c[0], c[1], best);
-                } else if (front.size() == 3 && att.size() == 1) {
-                    size_t apex = size_t(-1);
-                    for (const size_t v : q)
-                        if (std::find(att[0].begin(), att[0].end(), v) == att[0].end()) apex = v;
-                    size_t nh = 0;
-                    for (const size_t v : att[0]) nh += held_edge(apex, v, best) ? 1 : 0;
-                    ok2 = nh == 1 || (nh == 0 && !held_vertex(apex, best));
-                }
-                if (!ok2) return fail("not a contractible contact with the other claimed tets");
-            }
-            // the edges of the tet and of the tets sharing a face with it: those not read yet are
-            // read now; an earlier step of this try changed only edges of its own tet, which were
-            // read then
-            std::set<size_t> nb_t{best};
-            for (const F3& f : faces_of(q))
-                for (const size_t t2 : tids_at_face(f)) nb_t.insert(t2);
-            for (const size_t tid : nb_t)
-                for (const E2& e0 : edges_of_tet(sorted_tet(tid))) {
-                    const E2 e = ekey(e0[0], e0[1]);
-                    if (!Eacc.insert(e).second) continue;
-                    fb += fold_edge_test(e) ? 1 : 0;
-                    ff0[e] = front_faces_of_edge(e[0], e[1]);
-                }
-            std::set<E2> pre;
-            for (const E2& e : Eacc)
-                if (fold_edge_test(e)) pre.insert(e);
-            for (const size_t v : q)
-                if (!fans0.count(v))
-                    fans0[v] = fans(v); // unchanged so far: earlier steps changed front faces at
-                                        // their own vertices only
-            const auto it = tband.find(q);
-            const bool hadb = it != tband.end();
-            const int b0 = hadb ? int(it->second) : 0;
-            m_tet_attribute[best].label = 0;
-            if (hadb) tband.erase(it);
-            undo.push_back({best, q, hadb, b0, fmax, fmin, front.size(), by_band});
-            size_t fa = 0, more2 = 0, pinch = 0;
-            std::vector<E2> made, pushed;
-            for (const E2& e : Eacc) {
-                if (fold_edge_test(e)) {
-                    ++fa;
-                    if (!pre.count(e)) made.push_back(e);
-                }
-                const size_t n = front_faces_of_edge(e[0], e[1]);
-                if (n > 2 && ff0[e] < n) {
-                    ++more2;
-                    pushed.push_back(e);
-                }
-            }
-            for (const auto& [v, g0] : fans0) pinch += fans(v) > std::max<size_t>(1, g0) ? 1 : 0;
-            // kept: the state reached has strictly fewer fold edges than before the group, the fold
-            // edge the group started from is gone, and (4)'s and (3)'s tests on edges and vertices
-            // hold in it
-            if (more2 == 0 && pinch == 0 && fa < fb && !fold_edge_test(seed)) return true;
-            for (const E2& e : made)
-                if (chain(e[0], e[1], false)) return true;
-            if (fold_free) // Task R3: also from an edge this step pushed above two front faces
-                for (const E2& e : pushed)
-                    if (chain(e[0], e[1], false)) return true;
-            m_tet_attribute[best].label = 2;
-            if (hadb) tband[q] = b0;
-            undo.pop_back();
-            return fail(
-                more2 > 0   ? "an edge would get more than two front faces"
-                : pinch > 0 ? "the front faces at a vertex would split into more groups"
-                            : "fold edges not fewer");
-        };
-        std::vector<T4> all_released;
-        const bool seed_any = std::getenv("WMTK_GROW_FOLD_RELEASE_ANY") != nullptr;
-        bool any = true;
-        while (any) {
-            any = false;
-            why.clear();
-            for (const auto& [e0, fs] : fp_folds()) {
-                // MEASUREMENT SWITCH, off by default (env WMTK_GROW_FOLD_RELEASE_ANY=1, 12-21):
-                // start also from a fold edge with a contact face. Why: p025_piece15_in at 0.10 and
-                // 0.20 delta end with 2 fold edges each, all with a contact face, which the pass as
-                // reviewed does not look at.
-                if (!seed_any && !fold_free && !(ls_face(fs.first) && ls_face(fs.second))) continue;
-                undo.clear();
-                Eacc.clear();
-                ff0.clear();
-                fb = 0;
-                top_reason.clear();
-                fans0.clear();
-                tried.clear();
-                seed = ekey(e0[0], e0[1]);
-                if (!chain(e0[0], e0[1], true)) {
-                    ++why[top_reason];
-                    continue;
-                }
-                size_t fa = 0;
-                for (const E2& e : Eacc) fa += fold_edge_test(e) ? 1 : 0;
-                for (const X13Undo& u : undo)
-                    logger().info(
-                        "\t[grow] fold release: tet ({}, {}, {}, {}) from fold edge {}-{}: front "
-                        "faces {}, f - delta at least {:.4g} "
-                        "min {:.4g} tol; {} tets in this step, fold edges over their neighbourhood "
-                        "{} -> {}{}",
-                        u.q[0],
-                        u.q[1],
-                        u.q[2],
-                        u.q[3],
-                        e0[0],
-                        e0[1],
-                        u.nfront,
-                        u.fmax,
-                        u.fmin,
-                        undo.size(),
-                        fb,
-                        fa,
-                        !fold_band
-                            ? ""
-                            : (u.band ? "; by the lowest-point branch" : "; by (1) and (2)"));
-                released += undo.size();
-                for (const X13Undo& u : undo) released_band += u.band ? 1 : 0;
-                for (const X13Undo& u : undo) all_released.push_back(u.q);
-                any = true;
-                break; // the fold edges changed: read them again
-            }
-        }
-        // closure: what only the unclaimed tets held leaves O
-        std::set<F3> cf;
-        std::set<E2> ce;
-        std::set<size_t> cv;
-        for (const T4& q : all_released) {
-            for (const F3& f : faces_of(q)) cf.insert(f);
-            for (const E2& e : edges_of_tet(q)) ce.insert(ekey(e[0], e[1]));
-            for (const size_t v : q) cv.insert(v);
-        }
-        size_t left_f = 0, left_e = 0, left_v = 0;
-        for (const F3& f : cf) {
-            int& lf = m_face_extra[fid_of(f)].label;
-            if (lf != 2) continue;
-            bool cl = false;
-            for (const size_t t : tids_at_face(f)) cl = cl || m_tet_attribute[t].label == 2;
-            if (!cl) {
-                lf = 0;
-                fband.erase(fkey(f));
-                ++left_f;
-            }
-        }
-        for (const E2& e : ce) {
-            int& le = m_edge_attribute[eid_of(e[0], e[1])].label;
-            if (le != 2) continue;
-            bool cl = false;
-            for (const size_t t : x2_tets(e[0], e[1])) cl = cl || m_tet_attribute[t].label == 2;
-            if (!cl) {
-                le = 0;
-                eband.erase(ekey(e[0], e[1]));
-                ++left_e;
-            }
-        }
-        for (const size_t v : cv) {
-            int& lv = m_vertex_extra[v].label;
-            if (lv != 2) continue;
-            bool cl = false;
-            for (const size_t t : tids_at(v)) cl = cl || m_tet_attribute[t].label == 2;
-            if (!cl) {
-                lv = 0;
-                set_vband(v, -1);
-                ++left_v;
-            }
-        }
-        std::string w;
-        for (const auto& [k, n] : why) w += fmt::format(" {} {};", k, n);
-        logger().info(
-            "\t[grow] fold release ({}; lowest point allowed {:.3g} tol below delta): unclaimed {} "
-            "tets ({} faces, {} edges, "
-            "{} vertices left O); fold edges of any kind {} -> {}, with two level-set faces {} -> "
-            "{}; left, by the reason at the first tet tried:{}{}",
-            x13,
-            lim,
-            released,
-            left_f,
-            left_e,
-            left_v,
-            before_any,
-            fp_folds().size(),
-            before,
-            ls_count(),
-            w.empty() ? " -" : w,
-            fold_free ? fmt::format(
-                            "; WMTK_GROW_FOLD_RELEASE_FREE=1: rule R' (WMTK_GROW_FOLD_RELEASE_BAND "
-                            "{}), condition 3 read "
-                            "against the case list on {} tets with one to three front faces, "
-                            "disagreements 0",
-                            fold_band ? "set and ignored" : "unset",
-                            fr_list_n)
-            : fold_band ? fmt::format(
-                              "; WMTK_GROW_FOLD_RELEASE_BAND=1: unclaimed by the lowest-point "
-                              "branch {}, by (1) and (2) {}",
-                              released_band,
-                              released - released_band)
-                        : std::string());
-        // Task R2 (12-21), log only (env WMTK_GROW_FOLD_LEFT=1): every fold edge left (any kind,
-        // count_folds()): its vertices and positions; its two front faces, each a level-set face
-        // (ls_face(): the tet outside O at it has a vertex outside) or a contact face, the label of
-        // the tet outside O at it, and its angle to the field (front_face_field_angle(),
-        // fold_test()'s); and every claimed tet at the edge with a front face: its vertex classes,
-        // its front faces, its largest and smallest f - delta (tet_fmax(), tet_fmin(): the
-        // release's certified values) and the release's reason at its last try, or why it was not
-        // tried.
-        if (fold_left) fr_topo("after the pass");
-        if (fold_left) {
-            const auto cls_name = [&](const size_t v) {
-                const int c = ks_cls(v);
-                return c < 0 ? "inside" : (c > 0 ? "outside" : "on");
+                if (!K.ok) return "condition 3 fails: " + K.desc;
+                return std::string();
             };
-            const auto left = fp_folds();
-            size_t i_e = 0;
-            for (const auto& [e0, fs] : left) {
-                ++i_e;
-                const Vector3d pa = P(e0[0]), pb = P(e0[1]);
-                std::string s = fmt::format(
-                    "\t[grow] fold left {}/{}: edge {}-{} at ({:.17g} {:.17g} {:.17g}) ({:.17g} "
-                    "{:.17g} {:.17g});",
-                    i_e,
-                    left.size(),
-                    e0[0],
-                    e0[1],
-                    pa[0],
-                    pa[1],
-                    pa[2],
-                    pb[0],
-                    pb[1],
-                    pb[2]);
-                for (const F3& f : {fs.first, fs.second}) {
-                    std::string other = "none (the mesh's boundary)";
-                    for (const size_t t : tids_at_face(f))
-                        if (m_tet_attribute[t].label != 2)
-                            other = fmt::format("tet {} label {}", t, m_tet_attribute[t].label);
-                    s += fmt::format(
-                        " front face ({} {} {}): {} face, outside O {}, angle to the field {:.4g} "
-                        "deg;",
-                        f[0],
-                        f[1],
-                        f[2],
-                        ls_face(f) ? "level-set" : "contact",
-                        other,
-                        front_face_field_angle(f[0], f[1], f[2]));
-                    // Task R3: the unclaimed tet across the face, and why the take did not claim it
-                    for (const size_t t : tids_at_face(f)) {
-                        if (m_tet_attribute[t].label == 2) continue;
-                        const T4 u = sorted_tet(t);
-                        size_t nout = 0;
-                        for (const size_t v : u) nout += ks_cls(v) > 0 ? 1 : 0;
-                        s += fmt::format(
-                            " [tet {} ({} {} {} {}) across it: label {}, vertices {} {} {} {}, f - "
-                            "delta largest {:.4g} smallest {:.4g} tol{}]",
-                            t,
-                            u[0],
-                            u[1],
-                            u[2],
-                            u[3],
-                            m_tet_attribute[t].label,
-                            cls_name(u[0]),
-                            cls_name(u[1]),
-                            cls_name(u[2]),
-                            cls_name(u[3]),
-                            tet_fmax(u),
-                            tet_fmin(u),
-                            nout > 0 || m_tet_attribute[t].label != 0
-                                ? std::string()
-                                : "; why unclaimed: " + fr_why_unclaimed(t));
+            const auto rs_unclaim = [&](const size_t tid, const T4& q, bool& hadb, int& b0) {
+                const auto it = tband.find(q);
+                hadb = it != tband.end();
+                b0 = hadb ? int(it->second) : 0;
+                m_tet_attribute[tid].label = 0;
+                if (hadb) tband.erase(it);
+            };
+            const auto rs_reclaim =
+                [&](const size_t tid, const T4& q, const bool hadb, const int b0) {
+                    m_tet_attribute[tid].label = 2;
+                    if (hadb) tband[q] = b0;
+                };
+            std::function<bool(const RsStart&, size_t)> rs_chain = [&](const RsStart& st,
+                                                                       const size_t depth) -> bool {
+                rs_depth_max = std::max(rs_depth_max, depth);
+                for (const size_t c : rs_cands(st)) {
+                    if (!rs_tried.insert(c).second) continue;
+                    ++rs_steps;
+                    const T4 q = sorted_tet(c);
+                    const std::string r = rs_c123(c, q);
+                    if (!r.empty()) {
+                        rs_search_why[c] = r;
+                        continue;
                     }
+                    const bool g_ok =
+                        !g_on_k(0) || g1(c, 0, -1, nullptr); // Task G1 (G4), as in chain()
+                    rs_read(c, q);
+                    const size_t nfront = rs_nfront_tet(q);
+                    bool hadb = false;
+                    int b0 = 0;
+                    rs_unclaim(c, q, hadb, b0);
+                    rs_undo.push_back({c, q, hadb, b0, nfront});
+                    ++rs_unc_steps;
+                    std::vector<size_t> gv;
+                    for (const RsUndo& u : rs_undo)
+                        for (const size_t v : u.q) gv.push_back(v);
+                    std::sort(gv.begin(), gv.end());
+                    gv.erase(std::unique(gv.begin(), gv.end()), gv.end());
+                    size_t c0 = 0, c1 = 0;
+                    const std::string w4 = rs_c4(rs_seed, gv, c0, c1);
+                    if (!g_ok) { // Task G1: refused, as a failed condition 3
+                        ++g_fr_ref;
+                        if (w4.empty()) ++g_fr_ref_c14;
+                        rs_reclaim(c, q, hadb, b0);
+                        rs_undo.pop_back();
+                        rs_search_why[c] = "refused by the label-change test (WMTK_GROW_LC_GUARD)";
+                        continue;
+                    }
+                    if (w4.empty()) return true;
+                    std::vector<RsStart> nx{st, rs_seed};
+                    for (const E2& e0 : edges_of_tet(q))
+                        nx.push_back({std::min(e0[0], e0[1]), std::max(e0[0], e0[1])});
+                    for (const size_t v : q) nx.push_back({v, NV});
+                    std::set<std::pair<size_t, size_t>> seen;
+                    for (const RsStart& n : nx) {
+                        if (!seen.insert({n.a, n.b}).second || !rs_bad(n)) continue;
+                        if (rs_chain(n, depth + 1)) return true;
+                    }
+                    rs_reclaim(c, q, hadb, b0);
+                    rs_undo.pop_back();
+                    rs_search_why[c] = "condition 4 fails for the group with it, at its step:" + w4;
                 }
-                const bool seeded =
-                    seed_any || fold_free || (ls_face(fs.first) && ls_face(fs.second));
-                size_t nt = 0;
-                for (const size_t t : x2_tets(e0[0], e0[1])) {
-                    if (m_tet_attribute[t].label != 2) continue;
-                    const T4 q = sorted_tet(t);
-                    size_t nfront = 0, nfront_e = 0;
-                    for (const F3& f : faces_of(q)) {
-                        size_t o = size_t(-1);
-                        for (const size_t t2 : tids_at_face(f))
-                            if (t2 != t) o = t2;
-                        if (fold_free ? !ff_front(f)
-                                      : (o != size_t(-1) && m_tet_attribute[o].label == 2))
-                            continue;
-                        ++nfront;
-                        const bool has_a = std::find(f.begin(), f.end(), e0[0]) != f.end();
-                        const bool has_b = std::find(f.begin(), f.end(), e0[1]) != f.end();
-                        nfront_e += (has_a && has_b) ? 1 : 0;
+                return false;
+            };
+            const auto rs_clear = [&]() {
+                rs_undo.clear();
+                rs_tried.clear();
+                rs_E.clear();
+                rs_V.clear();
+                rs_n0.clear();
+                rs_f0.clear();
+                rs_g0.clear();
+            };
+            size_t rs_released = 0, rs_groups = 0;
+            std::vector<T4> rs_all;
+            bool rs_any = true;
+            while (rs_any) {
+                rs_any = false;
+                const RsCount cc = rs_counts();
+                std::vector<RsStart> starts;
+                for (const E2& e : cc.fold_e) starts.push_back({e[0], e[1]});
+                for (const E2& e : cc.odd_e) starts.push_back({e[0], e[1]});
+                for (const size_t v : cc.multi_v) starts.push_back({v, NV});
+                for (const RsStart& st : starts) {
+                    if (!rs_bad(st)) { // the global count and the local predicate disagree
+                                       // (counted, logged)
+                        ++rs_incons;
+                        continue;
                     }
-                    if (nfront == 0) continue;
-                    ++nt;
-                    const auto it = tet_why.find(t);
-                    const std::string r =
-                        it != tet_why.end() ? "refused at its last try: " + it->second
-                        : !seeded
-                            ? std::string(
-                                  "not tried: the release starts only from fold edges with two "
-                                  "level-set faces, and no try reached it from another edge")
-                            : std::string(
-                                  "not tried: no try reached it (at an edge a try reads only the "
-                                  "claimed tet with the most front faces)");
-                    s += fmt::format(
-                        " claimed tet {} ({} {} {} {}): vertices {} {} {} {}, front faces {} (at "
-                        "this edge {}), f - delta "
-                        "largest {:.4g} smallest {:.4g} tol, {};",
+                    rs_clear();
+                    rs_seed = st;
+                    ++rs_searches;
+                    if (!rs_chain(st, 0)) continue;
+                    const size_t c0 = rs_count_read(false), c1 = rs_count_read(true);
+                    for (const RsUndo& u : rs_undo)
+                        logger().info(
+                            "\t[grow] fold release starts: from {}: tet {} ({} {} {} {}) "
+                            "unclaimed: front faces {}, tet_fmin {:.17g} tol, "
+                            "f - delta at least {:.4g} tol (tet_fmax); {} tets in this group, "
+                            "count over the simplices read {} -> {}",
+                            rs_name(st),
+                            u.tid,
+                            u.q[0],
+                            u.q[1],
+                            u.q[2],
+                            u.q[3],
+                            u.nfront,
+                            tet_fmin(u.q),
+                            tet_fmax(u.q),
+                            rs_undo.size(),
+                            c0,
+                            c1);
+                    rs_released += rs_undo.size();
+                    ++rs_groups;
+                    for (const RsUndo& u : rs_undo) rs_all.push_back(u.q);
+                    rs_any = true;
+                    break; // the front changed: read the starts again
+                }
+            }
+            // closure: what only the unclaimed tets held leaves O (as Task R3's)
+            std::set<F3> cf;
+            std::set<E2> ce;
+            std::set<size_t> cv;
+            for (const T4& q : rs_all) {
+                for (const F3& f : faces_of(q)) cf.insert(f);
+                for (const E2& e : edges_of_tet(q)) ce.insert(ekey(e[0], e[1]));
+                for (const size_t v : q) cv.insert(v);
+            }
+            size_t left_f = 0, left_e = 0, left_v = 0;
+            for (const F3& f : cf) {
+                int& lf = m_face_extra[fid_of(f)].label;
+                if (lf != 2) continue;
+                bool cl = false;
+                for (const size_t t : tids_at_face(f)) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    lf = 0;
+                    fband.erase(fkey(f));
+                    ++left_f;
+                }
+            }
+            for (const E2& e : ce) {
+                int& le = m_edge_attribute[eid_of(e[0], e[1])].label;
+                if (le != 2) continue;
+                bool cl = false;
+                for (const size_t t : x2_tets(e[0], e[1])) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    le = 0;
+                    eband.erase(ekey(e[0], e[1]));
+                    ++left_e;
+                }
+            }
+            for (const size_t v : cv) {
+                int& lv = m_vertex_extra[v].label;
+                if (lv != 2) continue;
+                bool cl = false;
+                for (const size_t t : tids_at(v)) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    lv = 0;
+                    set_vband(v, -1);
+                    ++left_v;
+                }
+            }
+            const double rs_t2 = elapsed();
+            const RsCount rs_c1 = rs_counts();
+            const bool rs_man1 = offset_is_manifold();
+            logger().info(
+                "\t[grow] fold release starts (WMTK_GROW_FOLD_RELEASE_STARTS=1, rule R' with the "
+                "larger start set): converged {}, bands {}; "
+                "before the pass: {}, offset_is_manifold() {}; after the pass: {}, "
+                "offset_is_manifold() {}; unclaimed {} tets in {} groups "
+                "({} faces, {} edges, {} vertices left O); searches {}, tets tried {}, steps that "
+                "unclaimed a tet {}, deepest step {}, "
+                "starts the local test did not find bad {}; condition 3 read against the case list "
+                "on {} tets, disagreements 0; "
+                "the pass took {:.3f} s",
+                converged ? "yes" : "no",
+                nb,
+                rs_fmt(rs_c0),
+                rs_man0 ? "yes" : "no",
+                rs_fmt(rs_c1),
+                rs_man1 ? "yes" : "no",
+                rs_released,
+                rs_groups,
+                left_f,
+                left_e,
+                left_v,
+                rs_searches,
+                rs_steps,
+                rs_unc_steps,
+                rs_depth_max,
+                rs_incons,
+                fr_list_n,
+                rs_t2 - rs_t1);
+            // Task C2 (part C), log only (WMTK_GROW_DISC_HELD=1): one line per fold edge left after
+            // this pass (fold_edge_test(), the start set's kind): the first claimed tet a search
+            // tries at it (most front faces, then by id), its vertex classes, label, front faces,
+            // certified rise and dip, and the reason recorded in the search (rs_search_why; not the
+            // final state), or why none
+            if (c2_held_on) {
+                const auto cls_c = [&](const size_t v) {
+                    const int c = ks_cls(v);
+                    return c < 0 ? "inside" : (c > 0 ? "outside" : "on");
+                };
+                size_t i_e = 0;
+                for (const E2& e : rs_c1.fold_e) {
+                    ++i_e;
+                    const std::vector<size_t> ct = rs_cands(RsStart{e[0], e[1]});
+                    if (ct.empty()) {
+                        logger().info(
+                            "\t[grow] C2FOLD {}/{} edge {}-{}: none tried: no claimed tet (label "
+                            "2) at the edge",
+                            i_e,
+                            rs_c1.fold_e.size(),
+                            e[0],
+                            e[1]);
+                        continue;
+                    }
+                    const size_t t = ct[0];
+                    const T4 q = sorted_tet(t);
+                    const auto it = rs_search_why.find(t);
+                    logger().info(
+                        "\t[grow] C2FOLD {}/{} edge {}-{}: tet {} ({} {} {} {}) (first of {} "
+                        "claimed tets at it), vertices {} {} {} {}, label "
+                        "{}, front faces {}, rise {:.4g} tol, dip {:.4g} tol; {}",
+                        i_e,
+                        rs_c1.fold_e.size(),
+                        e[0],
+                        e[1],
                         t,
                         q[0],
                         q[1],
                         q[2],
                         q[3],
-                        cls_name(q[0]),
-                        cls_name(q[1]),
-                        cls_name(q[2]),
-                        cls_name(q[3]),
-                        nfront,
-                        nfront_e,
+                        ct.size(),
+                        cls_c(q[0]),
+                        cls_c(q[1]),
+                        cls_c(q[2]),
+                        cls_c(q[3]),
+                        m_tet_attribute[t].label,
+                        rs_nfront_tet(q),
                         tet_fmax(q),
                         tet_fmin(q),
-                        r);
-                    { // Task R3: conditions 2, 3 and 4 of rule R', each read
+                        it == rs_search_why.end() ? std::string("none tried: no search reached it")
+                                                  : "refused in the search: " + it->second);
+                    if (c3_elog_on) { // Task C3, log only
+                        std::map<size_t, C3Step> cache;
+                        int kind = 2;
+                        const std::string l = c3_tet(t, cache, kind);
+                        logger().info(
+                            "\t[grow] ELOGF {}/{} edge {}-{}: {}",
+                            i_e,
+                            rs_c1.fold_e.size(),
+                            e[0],
+                            e[1],
+                            l);
+                    }
+                }
+                if (rs_c1.fold_e.empty())
+                    logger().info("\t[grow] C2FOLD none: no fold edge left after the pass");
+            }
+            // Task R4, log only (WMTK_GROW_FOLD_LEFT=1): every start still bad after the pass, read
+            // in the final state
+            if (fold_left) {
+                const auto cls_name = [&](const size_t v) {
+                    const int c = ks_cls(v);
+                    return c < 0 ? "inside" : (c > 0 ? "outside" : "on");
+                };
+                // condition 4 for tet tid alone from start st, in the final state (the tet is put
+                // back)
+                const auto rs_c4_alone = [&](const RsStart& st, const size_t tid, const T4& q) {
+                    rs_clear();
+                    rs_read(tid, q);
+                    bool hadb = false;
+                    int b0 = 0;
+                    rs_unclaim(tid, q, hadb, b0);
+                    std::vector<size_t> gv(q.begin(), q.end());
+                    size_t c0 = 0, c1 = 0;
+                    const std::string w = rs_c4(st, gv, c0, c1);
+                    rs_reclaim(tid, q, hadb, b0);
+                    rs_clear();
+                    return w.empty() ? fmt::format(
+                                           "holds (count over the simplices read {} -> {})",
+                                           c0,
+                                           c1)
+                                     : "fails:" + w;
+                };
+                // the tets at v of label 2 (claimed) or 0 (unclaimed), joined across the faces at
+                // v: the groups
+                const auto rs_tet_groups = [&](const size_t v, const int lab) {
+                    std::vector<size_t> ts;
+                    for (const size_t t : tids_at(v))
+                        if (m_tet_attribute[t].label == lab) ts.push_back(t);
+                    std::map<size_t, size_t> p;
+                    for (const size_t t : ts) p[t] = t;
+                    std::function<size_t(size_t)> root = [&](const size_t x) {
+                        return p[x] == x ? x : (p[x] = root(p[x]));
+                    };
+                    for (const size_t t : ts)
+                        for (const F3& f : faces_of(sorted_tet(t))) {
+                            if (std::find(f.begin(), f.end(), v) == f.end()) continue;
+                            for (const size_t t2 : tids_at_face(f))
+                                if (t2 != t && p.count(t2)) p[root(t2)] = root(t);
+                        }
+                    std::map<size_t, std::vector<size_t>> g;
+                    for (const size_t t : ts) g[root(t)].push_back(t);
+                    std::vector<std::vector<size_t>> r;
+                    for (auto& kv : g) r.push_back(kv.second);
+                    return r;
+                };
+                std::vector<RsStart> left;
+                for (const E2& e : rs_c1.fold_e) left.push_back({e[0], e[1]});
+                for (const E2& e : rs_c1.odd_e) left.push_back({e[0], e[1]});
+                for (const size_t v : rs_c1.multi_v) left.push_back({v, NV});
+                size_t i_s = 0;
+                for (const RsStart& st : left) {
+                    ++i_s;
+                    std::string s = fmt::format(
+                        "\t[grow] fold left (starts) {}/{}: {}",
+                        i_s,
+                        left.size(),
+                        rs_name(st));
+                    if (st.b == NV)
+                        s += fmt::format(" (groups of front faces {})", fans_g(st.a, true));
+                    else
+                        s += fmt::format(
+                            " (front faces {}, a fold edge {})",
+                            rs_nf(E2{{st.a, st.b}}),
+                            fold_edge_test(E2{{st.a, st.b}}) ? "yes" : "no");
+                    const std::vector<size_t> ct = rs_cands(st);
+                    std::vector<size_t> c4on;
+                    for (const size_t t : ct) {
+                        bool on = true;
+                        for (const size_t v : sorted_tet(t)) on = on && ks_cls(v) == 0;
+                        if (on) c4on.push_back(t);
+                    }
+                    s += fmt::format(
+                        "; claimed tets that hold it {}, of them with four vertices on {};",
+                        ct.size(),
+                        c4on.size());
+                    for (const size_t t : c4on) {
+                        const T4 q = sorted_tet(t);
                         size_t de = 0, df = 0;
                         const bool c2 = fr_dip(q, de, df);
                         const FrK K = fr_shared(t, q);
+                        const std::string c4 = rs_c4_alone(st, t, q);
+                        size_t nf12 = 0, ne12 = 0, nv12 = 0;
+                        for (const F3& f : faces_of(q))
+                            for (const size_t t2 : tids_at_face(f))
+                                nf12 += (t2 != t && m_tet_attribute[t2].label != 0) ? 1 : 0;
+                        for (const E2& e0 : edges_of_tet(q)) {
+                            bool all = true;
+                            for (const size_t t2 : x2_tets(e0[0], e0[1]))
+                                all = all && m_tet_attribute[t2].label != 0;
+                            ne12 += all ? 1 : 0;
+                        }
+                        for (const size_t v : q) {
+                            bool all = true;
+                            for (const size_t t2 : tids_at(v))
+                                all = all && m_tet_attribute[t2].label != 0;
+                            nv12 += all ? 1 : 0;
+                        }
+                        const auto it = rs_search_why.find(t);
                         s += fmt::format(
-                            " [rule R': condition 2 {} (dip edges {}, dip faces {}; keep_scan() "
-                            "would read it once unclaimed {}; "
-                            "tet_fmin {:.17g} tol); condition 3 {} ({}; case list {}); condition "
-                            "4, this tet alone: {}]",
+                            " [claimed tet {} ({} {} {} {}), four vertices on: front faces {}, "
+                            "tet_fmin {:.17g} tol; in the final state: "
+                            "condition 2 {} (dip edges {}, dip faces {}), condition 3 {} ({}), "
+                            "condition 4 for this tet alone {}; "
+                            "faces with a tet of label 1 or 2 across {}, edges with all their tets "
+                            "of label 1 or 2 {}, vertices with all "
+                            "their tets of label 1 or 2 {}; reason recorded during the search (not "
+                            "the final state): {}]",
+                            t,
+                            q[0],
+                            q[1],
+                            q[2],
+                            q[3],
+                            rs_nfront_tet(q),
+                            tet_fmin(q),
                             c2 ? "holds" : "fails",
                             de,
                             df,
-                            fr_scan_reads(t, q) ? "yes" : "no",
-                            tet_fmin(q),
                             K.ok ? "holds" : "fails",
                             K.desc,
-                            K.list < 0 ? std::string("no case")
-                                       : (K.list == 1 ? std::string("yes") : std::string("no")),
-                            fr_step(t, e0));
+                            c4,
+                            nf12,
+                            ne12,
+                            nv12,
+                            it == rs_search_why.end() ? std::string("not tried") : it->second);
+                    }
+                    if (c4on.empty()) {
+                        s += " no claimed tet at it has four vertices on:";
+                        for (const size_t t : ct) {
+                            const T4 q = sorted_tet(t);
+                            s += fmt::format(
+                                " tet {} ({} {} {} {}) vertices {} {} {} {};",
+                                t,
+                                q[0],
+                                q[1],
+                                q[2],
+                                q[3],
+                                cls_name(q[0]),
+                                cls_name(q[1]),
+                                cls_name(q[2]),
+                                cls_name(q[3]));
+                        }
+                    }
+                    if (st.b == NV) {
+                        const size_t v = st.a;
+                        const auto gc = rs_tet_groups(v, 2);
+                        s += fmt::format(
+                            " groups of claimed tets at the vertex (joined across faces at it) {}",
+                            gc.size());
+                        if (gc.size() == 1) {
+                            const auto gu = rs_tet_groups(v, 0);
+                            std::map<size_t, size_t> gi;
+                            s += fmt::format("; groups of unclaimed tets at it {}:", gu.size());
+                            for (size_t k = 0; k < gu.size(); ++k) {
+                                double fm = -std::numeric_limits<double>::infinity();
+                                for (const size_t t : gu[k]) {
+                                    gi[t] = k;
+                                    for (const size_t u : sorted_tet(t))
+                                        fm = std::max(fm, (dist(u) - deltas[0]) / tl);
+                                }
+                                s += fmt::format(
+                                    " group {}: tets {}, largest vertex f - delta {:.4g} tol;",
+                                    k,
+                                    gu[k].size(),
+                                    fm);
+                            }
+                            for (const size_t t : c4on) {
+                                std::string to;
+                                for (const F3& f : faces_of(sorted_tet(t))) {
+                                    if (std::find(f.begin(), f.end(), v) == f.end() || !ff_front(f))
+                                        continue;
+                                    for (const size_t t2 : tids_at_face(f))
+                                        if (t2 != t)
+                                            to += gi.count(t2) ? fmt::format(" {}", gi[t2])
+                                                               : fmt::format(
+                                                                     " (tet {} label {})",
+                                                                     t2,
+                                                                     m_tet_attribute[t2].label);
+                                }
+                                s += fmt::format(
+                                    " claimed tet {} has front faces at the vertex toward "
+                                    "groups{};",
+                                    t,
+                                    to.empty() ? std::string(" none") : to);
+                            }
+                        }
+                    }
+                    logger().info("{}", s);
+                }
+                if (left.empty()) logger().info("\t[grow] fold left (starts): none");
+            }
+        } else { // Task R4: the R3 path (WMTK_GROW_FOLD_RELEASE_STARTS unset), unchanged
+            const size_t before_any = fp_folds().size();
+            const size_t before = ls_count();
+            lc_left("after the final exit"); // Task G2, log only
+            if (fold_left) fr_topo("before the pass");
+            size_t released = 0;
+            std::map<std::string, size_t> why;
+            // One try from a fold edge: unclaim the claimed tet at it with the most front faces, if
+            // (1) and (2) hold; if the fold edges over the edges read so far are not fewer yet, go
+            // on from a fold edge among them, in the state with that tet unclaimed. A try that ends
+            // without fewer fold edges is undone in full. Each step unclaims another tet of the
+            // finite set, so a try ends.
+            struct X13Undo
+            {
+                size_t tid;
+                T4 q;
+                bool hadb;
+                int b0;
+                double fmax, fmin;
+                size_t nfront;
+                bool band;
+            };
+            std::map<size_t, std::string>
+                tet_why; // WMTK_GROW_FOLD_LEFT: each tet's reason at its last try
+            size_t released_band = 0; // WMTK_GROW_FOLD_RELEASE_BAND: tets unclaimed by that branch
+            std::vector<X13Undo> undo;
+            std::set<E2> Eacc;
+            std::map<E2, size_t> ff0;
+            size_t fb = 0;
+            std::string top_reason;
+            std::map<size_t, size_t>
+                fans0; // per vertex of the group's tets: its groups of front faces before the group
+            std::set<size_t> tried; // a tet is unclaimed at most once in one group search, so the
+                                    // search is linear
+            E2 seed{{0, 0}};
+            std::function<bool(size_t, size_t, bool)> chain = [&](const size_t ea,
+                                                                  const size_t eb,
+                                                                  const bool top) {
+                size_t cur =
+                    size_t(-1); // the tet this step reads (WMTK_GROW_FOLD_LEFT keeps its reason)
+                const auto fail = [&](const char* r) {
+                    if (top) top_reason = r;
+                    if ((fold_left || c2_held_on) && cur != size_t(-1))
+                        tet_why[cur] = r; // Task C2: part C reads it
+                    return false;
+                };
+                size_t best = size_t(-1), best_n = 0;
+                for (const size_t t : x2_tets(ea, eb)) {
+                    if (m_tet_attribute[t].label != 2) continue;
+                    size_t fn = 0;
+                    for (const F3& f : faces_of(sorted_tet(t))) {
+                        size_t o = size_t(-1);
+                        for (const size_t t2 : tids_at_face(f))
+                            if (t2 != t) o = t2;
+                        fn += fold_free
+                                  ? (ff_front(f) ? 1 : 0)
+                                  : ((o == size_t(-1) || m_tet_attribute[o].label == 0) ? 1 : 0);
+                    }
+                    if (best == size_t(-1) || fn > best_n) {
+                        best = t;
+                        best_n = fn;
                     }
                 }
-                s += fmt::format(" claimed tets at the edge with a front face: {}", nt);
-                logger().info("{}", s);
+                if (best == size_t(-1)) return fail("no claimed tet at the edge");
+                if (!tried.insert(best).second) return fail("fold edges not fewer");
+                cur = best;
+                const T4 q = sorted_tet(best);
+                for (const size_t v : q)
+                    if (ks_cls(v) != 0) return fail("a vertex of the tet is not on");
+                const double fmax = tet_fmax(q), fmin = tet_fmin(q);
+                bool by_band = false;
+                std::vector<F3> front, att;
+                if (fold_free) { // Task R3, rule R' (comment above): conditions 2 and 3
+                    size_t de = 0, df = 0;
+                    if (!fr_dip(q, de, df))
+                        return fail(
+                            "once unclaimed it would hold a dip simplex (the exit's test at "
+                            "max_tol)");
+                    const FrK K = fr_shared(best, q);
+                    if (K.list >= 0 && (K.list == 1) != K.ok) {
+                        logger().error(
+                            "\t[grow] fold release (WMTK_GROW_FOLD_RELEASE_FREE): condition 3 says "
+                            "{} and the case list says {} "
+                            "on tet {} ({} {} {} {}), faces no other tet of label 1 or 2 holds {}; "
+                            "{}",
+                            K.ok ? "yes" : "no",
+                            K.list == 1 ? "yes" : "no",
+                            best,
+                            q[0],
+                            q[1],
+                            q[2],
+                            q[3],
+                            K.nfront,
+                            K.desc);
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE: condition 3 and "
+                            "the case list disagree (log above)");
+                    }
+                    if (K.list >= 0) ++fr_list_n;
+                    if (!K.ok)
+                        return fail(
+                            "what it shares with tets of label 1 or 2 is not connected with V - E "
+                            "+ F = 1");
+                    for (const F3& f : faces_of(q))
+                        if (ff_front(f)) front.push_back(f);
+                } else {
+                    // (1) and (2); else WMTK_GROW_FOLD_RELEASE_BAND=1's branch: the lowest point at
+                    // least delta - tau (comment above)
+                    const bool old_ok = fmax > vtols[0] / tl && fmax > -fmin && fmin >= -lim;
+                    by_band = !old_ok && fold_band && fmin >= -vtols[0] / tl;
+                    if (!old_ok && !by_band) {
+                        if (!(fmax > vtols[0] / tl)) return fail("no point above delta + tau");
+                        if (!(fmax > -fmin))
+                            return fail("it dips below the level set more than it rises above it");
+                        if (!(fmin >= -lim)) return fail("lowest point below the limit");
+                    }
+                    for (const F3& f : faces_of(q)) {
+                        size_t o = size_t(-1);
+                        for (const size_t t2 : tids_at_face(f))
+                            if (t2 != best) o = t2;
+                        ((o == size_t(-1) || m_tet_attribute[o].label == 0) ? front : att)
+                            .push_back(f);
+                    }
+                    bool ok2 = false;
+                    if (front.size() == 1) {
+                        ok2 = true;
+                    } else if (front.size() == 2) {
+                        std::vector<size_t> c;
+                        std::set_intersection(
+                            front[0].begin(),
+                            front[0].end(),
+                            front[1].begin(),
+                            front[1].end(),
+                            std::back_inserter(c));
+                        ok2 = c.size() == 2 && !held_edge(c[0], c[1], best);
+                    } else if (front.size() == 3 && att.size() == 1) {
+                        size_t apex = size_t(-1);
+                        for (const size_t v : q)
+                            if (std::find(att[0].begin(), att[0].end(), v) == att[0].end())
+                                apex = v;
+                        size_t nh = 0;
+                        for (const size_t v : att[0]) nh += held_edge(apex, v, best) ? 1 : 0;
+                        ok2 = nh == 1 || (nh == 0 && !held_vertex(apex, best));
+                    }
+                    if (!ok2) return fail("not a contractible contact with the other claimed tets");
+                }
+                // the edges of the tet and of the tets sharing a face with it: those not read yet
+                // are read now; an earlier step of this try changed only edges of its own tet,
+                // which were read then
+                std::set<size_t> nb_t{best};
+                for (const F3& f : faces_of(q))
+                    for (const size_t t2 : tids_at_face(f)) nb_t.insert(t2);
+                for (const size_t tid : nb_t)
+                    for (const E2& e0 : edges_of_tet(sorted_tet(tid))) {
+                        const E2 e = ekey(e0[0], e0[1]);
+                        if (!Eacc.insert(e).second) continue;
+                        fb += fold_edge_test(e) ? 1 : 0;
+                        ff0[e] = front_faces_of_edge(e[0], e[1]);
+                    }
+                std::set<E2> pre;
+                for (const E2& e : Eacc)
+                    if (fold_edge_test(e)) pre.insert(e);
+                for (const size_t v : q)
+                    if (!fans0.count(v))
+                        fans0[v] = fans(v); // unchanged so far: earlier steps changed front faces
+                                            // at their own vertices only
+                // Task G1 (G4): the tet through G1 at the moment it is unclaimed; a refusal ends
+                // this branch as a failed condition 3 does (read here, on the labels before it is
+                // unclaimed)
+                const bool g_ok = !g_on_k(0) || g1(best, 0, -1, nullptr);
+                const auto it = tband.find(q);
+                const bool hadb = it != tband.end();
+                const int b0 = hadb ? int(it->second) : 0;
+                m_tet_attribute[best].label = 0;
+                if (hadb) tband.erase(it);
+                undo.push_back({best, q, hadb, b0, fmax, fmin, front.size(), by_band});
+                size_t fa = 0, more2 = 0, pinch = 0;
+                std::vector<E2> made, pushed;
+                for (const E2& e : Eacc) {
+                    if (fold_edge_test(e)) {
+                        ++fa;
+                        if (!pre.count(e)) made.push_back(e);
+                    }
+                    const size_t n = front_faces_of_edge(e[0], e[1]);
+                    if (n > 2 && ff0[e] < n) {
+                        ++more2;
+                        pushed.push_back(e);
+                    }
+                }
+                for (const auto& [v, g0] : fans0)
+                    pinch += fans(v) > std::max<size_t>(1, g0) ? 1 : 0;
+                if (!g_ok) { // Task G1: refused; counted with whether (4) held in the state with it
+                             // unclaimed
+                    ++g_fr_ref;
+                    if (more2 == 0 && pinch == 0 && fa < fb && !fold_edge_test(seed))
+                        ++g_fr_ref_c14;
+                    m_tet_attribute[best].label = 2;
+                    if (hadb) tband[q] = b0;
+                    undo.pop_back();
+                    return fail("refused by the label-change test (WMTK_GROW_LC_GUARD)");
+                }
+                // kept: the state reached has strictly fewer fold edges than before the group, the
+                // fold edge the group started from is gone, and (4)'s and (3)'s tests on edges and
+                // vertices hold in it
+                if (more2 == 0 && pinch == 0 && fa < fb && !fold_edge_test(seed)) return true;
+                for (const E2& e : made)
+                    if (chain(e[0], e[1], false)) return true;
+                if (fold_free) // Task R3: also from an edge this step pushed above two front faces
+                    for (const E2& e : pushed)
+                        if (chain(e[0], e[1], false)) return true;
+                m_tet_attribute[best].label = 2;
+                if (hadb) tband[q] = b0;
+                undo.pop_back();
+                return fail(
+                    more2 > 0   ? "an edge would get more than two front faces"
+                    : pinch > 0 ? "the front faces at a vertex would split into more groups"
+                                : "fold edges not fewer");
+            };
+            std::vector<T4> all_released;
+            const bool seed_any = std::getenv("WMTK_GROW_FOLD_RELEASE_ANY") != nullptr;
+            bool any = true;
+            while (any) {
+                any = false;
+                why.clear();
+                for (const auto& [e0, fs] : fp_folds()) {
+                    // MEASUREMENT SWITCH, off by default (env WMTK_GROW_FOLD_RELEASE_ANY=1, 12-21):
+                    // start also from a fold edge with a contact face. Why: p025_piece15_in at 0.10
+                    // and 0.20 delta end with 2 fold edges each, all with a contact face, which the
+                    // pass as reviewed does not look at.
+                    if (!seed_any && !fold_free && !(ls_face(fs.first) && ls_face(fs.second)))
+                        continue;
+                    undo.clear();
+                    Eacc.clear();
+                    ff0.clear();
+                    fb = 0;
+                    top_reason.clear();
+                    fans0.clear();
+                    tried.clear();
+                    seed = ekey(e0[0], e0[1]);
+                    if (!chain(e0[0], e0[1], true)) {
+                        ++why[top_reason];
+                        continue;
+                    }
+                    size_t fa = 0;
+                    for (const E2& e : Eacc) fa += fold_edge_test(e) ? 1 : 0;
+                    for (const X13Undo& u : undo)
+                        logger().info(
+                            "\t[grow] fold release: tet ({}, {}, {}, {}) from fold edge {}-{}: "
+                            "front faces {}, f - delta at least {:.4g} "
+                            "min {:.4g} tol; {} tets in this step, fold edges over their "
+                            "neighbourhood {} -> {}{}",
+                            u.q[0],
+                            u.q[1],
+                            u.q[2],
+                            u.q[3],
+                            e0[0],
+                            e0[1],
+                            u.nfront,
+                            u.fmax,
+                            u.fmin,
+                            undo.size(),
+                            fb,
+                            fa,
+                            !fold_band
+                                ? ""
+                                : (u.band ? "; by the lowest-point branch" : "; by (1) and (2)"));
+                    released += undo.size();
+                    for (const X13Undo& u : undo) released_band += u.band ? 1 : 0;
+                    for (const X13Undo& u : undo) all_released.push_back(u.q);
+                    any = true;
+                    break; // the fold edges changed: read them again
+                }
             }
-            if (left.empty()) logger().info("\t[grow] fold left: none");
-        }
+            // closure: what only the unclaimed tets held leaves O
+            std::set<F3> cf;
+            std::set<E2> ce;
+            std::set<size_t> cv;
+            for (const T4& q : all_released) {
+                for (const F3& f : faces_of(q)) cf.insert(f);
+                for (const E2& e : edges_of_tet(q)) ce.insert(ekey(e[0], e[1]));
+                for (const size_t v : q) cv.insert(v);
+            }
+            size_t left_f = 0, left_e = 0, left_v = 0;
+            for (const F3& f : cf) {
+                int& lf = m_face_extra[fid_of(f)].label;
+                if (lf != 2) continue;
+                bool cl = false;
+                for (const size_t t : tids_at_face(f)) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    lf = 0;
+                    fband.erase(fkey(f));
+                    ++left_f;
+                }
+            }
+            for (const E2& e : ce) {
+                int& le = m_edge_attribute[eid_of(e[0], e[1])].label;
+                if (le != 2) continue;
+                bool cl = false;
+                for (const size_t t : x2_tets(e[0], e[1])) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    le = 0;
+                    eband.erase(ekey(e[0], e[1]));
+                    ++left_e;
+                }
+            }
+            for (const size_t v : cv) {
+                int& lv = m_vertex_extra[v].label;
+                if (lv != 2) continue;
+                bool cl = false;
+                for (const size_t t : tids_at(v)) cl = cl || m_tet_attribute[t].label == 2;
+                if (!cl) {
+                    lv = 0;
+                    set_vband(v, -1);
+                    ++left_v;
+                }
+            }
+            std::string w;
+            for (const auto& [k, n] : why) w += fmt::format(" {} {};", k, n);
+            logger().info(
+                "\t[grow] fold release ({}; lowest point allowed {:.3g} tol below delta): "
+                "unclaimed {} tets ({} faces, {} edges, "
+                "{} vertices left O); fold edges of any kind {} -> {}, with two level-set faces {} "
+                "-> {}; left, by the reason at the first tet tried:{}{}",
+                x13,
+                lim,
+                released,
+                left_f,
+                left_e,
+                left_v,
+                before_any,
+                fp_folds().size(),
+                before,
+                ls_count(),
+                w.empty() ? " -" : w,
+                fold_free ? fmt::format(
+                                "; WMTK_GROW_FOLD_RELEASE_FREE=1: rule R' "
+                                "(WMTK_GROW_FOLD_RELEASE_BAND {}), condition 3 read "
+                                "against the case list on {} tets with one to three front faces, "
+                                "disagreements 0",
+                                fold_band ? "set and ignored" : "unset",
+                                fr_list_n)
+                : fold_band ? fmt::format(
+                                  "; WMTK_GROW_FOLD_RELEASE_BAND=1: unclaimed by the lowest-point "
+                                  "branch {}, by (1) and (2) {}",
+                                  released_band,
+                                  released - released_band)
+                            : std::string());
+            // Task C2 (part C), log only (WMTK_GROW_DISC_HELD=1): one line per fold edge left after
+            // this pass (count_folds()): the tet a try reads at it (the claimed tet with the most
+            // front faces, as chain() picks it, read in the final state), its vertex classes,
+            // label, front faces, certified rise (tet_fmax(), a lower bound of the largest f -
+            // delta) and dip (tet_fmin(), the exact smallest), and the reason recorded at its last
+            // try, or why none
+            if (c2_held_on) {
+                const auto cls_c = [&](const size_t v) {
+                    const int c = ks_cls(v);
+                    return c < 0 ? "inside" : (c > 0 ? "outside" : "on");
+                };
+                const auto left = fp_folds();
+                size_t i_e = 0;
+                for (const auto& [e0, fs] : left) {
+                    ++i_e;
+                    size_t best = size_t(-1), best_n = 0;
+                    for (const size_t t : x2_tets(e0[0], e0[1])) {
+                        if (m_tet_attribute[t].label != 2) continue;
+                        size_t fn = 0;
+                        for (const F3& f : faces_of(sorted_tet(t))) {
+                            size_t o = size_t(-1);
+                            for (const size_t t2 : tids_at_face(f))
+                                if (t2 != t) o = t2;
+                            fn +=
+                                fold_free
+                                    ? (ff_front(f) ? 1 : 0)
+                                    : ((o == size_t(-1) || m_tet_attribute[o].label == 0) ? 1 : 0);
+                        }
+                        if (best == size_t(-1) || fn > best_n) {
+                            best = t;
+                            best_n = fn;
+                        }
+                    }
+                    if (best == size_t(-1)) {
+                        logger().info(
+                            "\t[grow] C2FOLD {}/{} edge {}-{}: none tried: no claimed tet (label "
+                            "2) at the edge",
+                            i_e,
+                            left.size(),
+                            e0[0],
+                            e0[1]);
+                        continue;
+                    }
+                    const T4 q = sorted_tet(best);
+                    const bool seeded =
+                        seed_any || fold_free || (ls_face(fs.first) && ls_face(fs.second));
+                    const auto it = tet_why.find(best);
+                    const std::string r =
+                        it != tet_why.end() ? "refused at its last try: " + it->second
+                        : !seeded           ? std::string(
+                                        "none tried: the pass starts only from fold edges with two "
+                                                  "level-set faces, and no try reached it")
+                                  : std::string("none tried: no try reached it");
+                    logger().info(
+                        "\t[grow] C2FOLD {}/{} edge {}-{}: tet {} ({} {} {} {}), vertices {} {} {} "
+                        "{}, label {}, front faces {}, rise {:.4g} "
+                        "tol, dip {:.4g} tol; {}",
+                        i_e,
+                        left.size(),
+                        e0[0],
+                        e0[1],
+                        best,
+                        q[0],
+                        q[1],
+                        q[2],
+                        q[3],
+                        cls_c(q[0]),
+                        cls_c(q[1]),
+                        cls_c(q[2]),
+                        cls_c(q[3]),
+                        m_tet_attribute[best].label,
+                        best_n,
+                        tet_fmax(q),
+                        tet_fmin(q),
+                        r);
+                    if (c3_elog_on) { // Task C3, log only
+                        std::map<size_t, C3Step> cache;
+                        int kind = 2;
+                        const std::string l = c3_tet(best, cache, kind);
+                        logger().info(
+                            "\t[grow] ELOGF {}/{} edge {}-{}: {}",
+                            i_e,
+                            left.size(),
+                            e0[0],
+                            e0[1],
+                            l);
+                    }
+                }
+                if (left.empty())
+                    logger().info("\t[grow] C2FOLD none: no fold edge left after the pass");
+            }
+            // Task R2 (12-21), log only (env WMTK_GROW_FOLD_LEFT=1): every fold edge left (any
+            // kind, count_folds()): its vertices and positions; its two front faces, each a
+            // level-set face (ls_face(): the tet outside O at it has a vertex outside) or a contact
+            // face, the label of the tet outside O at it, and its angle to the field
+            // (front_face_field_angle(), fold_test()'s); and every claimed tet at the edge with a
+            // front face: its vertex classes, its front faces, its largest and smallest f - delta
+            // (tet_fmax(), tet_fmin(): the release's certified values) and the release's reason at
+            // its last try, or why it was not tried.
+            if (fold_left) fr_topo("after the pass");
+            lc_left("after the fold release pass"); // Task G2, log only
+            if (fold_left) {
+                const auto cls_name = [&](const size_t v) {
+                    const int c = ks_cls(v);
+                    return c < 0 ? "inside" : (c > 0 ? "outside" : "on");
+                };
+                const auto left = fp_folds();
+                size_t i_e = 0;
+                for (const auto& [e0, fs] : left) {
+                    ++i_e;
+                    const Vector3d pa = P(e0[0]), pb = P(e0[1]);
+                    std::string s = fmt::format(
+                        "\t[grow] fold left {}/{}: edge {}-{} at ({:.17g} {:.17g} {:.17g}) "
+                        "({:.17g} {:.17g} {:.17g});",
+                        i_e,
+                        left.size(),
+                        e0[0],
+                        e0[1],
+                        pa[0],
+                        pa[1],
+                        pa[2],
+                        pb[0],
+                        pb[1],
+                        pb[2]);
+                    for (const F3& f : {fs.first, fs.second}) {
+                        std::string other = "none (the mesh's boundary)";
+                        for (const size_t t : tids_at_face(f))
+                            if (m_tet_attribute[t].label != 2)
+                                other = fmt::format("tet {} label {}", t, m_tet_attribute[t].label);
+                        s += fmt::format(
+                            " front face ({} {} {}): {} face, outside O {}, angle to the field "
+                            "{:.4g} deg;",
+                            f[0],
+                            f[1],
+                            f[2],
+                            ls_face(f) ? "level-set" : "contact",
+                            other,
+                            front_face_field_angle(f[0], f[1], f[2]));
+                        // Task R3: the unclaimed tet across the face, and why the take did not
+                        // claim it
+                        for (const size_t t : tids_at_face(f)) {
+                            if (m_tet_attribute[t].label == 2) continue;
+                            const T4 u = sorted_tet(t);
+                            size_t nout = 0;
+                            for (const size_t v : u) nout += ks_cls(v) > 0 ? 1 : 0;
+                            s += fmt::format(
+                                " [tet {} ({} {} {} {}) across it: label {}, vertices {} {} {} {}, "
+                                "f - delta largest {:.4g} smallest {:.4g} tol{}]",
+                                t,
+                                u[0],
+                                u[1],
+                                u[2],
+                                u[3],
+                                m_tet_attribute[t].label,
+                                cls_name(u[0]),
+                                cls_name(u[1]),
+                                cls_name(u[2]),
+                                cls_name(u[3]),
+                                tet_fmax(u),
+                                tet_fmin(u),
+                                nout > 0 || m_tet_attribute[t].label != 0
+                                    ? std::string()
+                                    : "; why unclaimed: " + fr_why_unclaimed(t));
+                        }
+                    }
+                    const bool seeded =
+                        seed_any || fold_free || (ls_face(fs.first) && ls_face(fs.second));
+                    size_t nt = 0;
+                    for (const size_t t : x2_tets(e0[0], e0[1])) {
+                        if (m_tet_attribute[t].label != 2) continue;
+                        const T4 q = sorted_tet(t);
+                        size_t nfront = 0, nfront_e = 0;
+                        for (const F3& f : faces_of(q)) {
+                            size_t o = size_t(-1);
+                            for (const size_t t2 : tids_at_face(f))
+                                if (t2 != t) o = t2;
+                            if (fold_free ? !ff_front(f)
+                                          : (o != size_t(-1) && m_tet_attribute[o].label == 2))
+                                continue;
+                            ++nfront;
+                            const bool has_a = std::find(f.begin(), f.end(), e0[0]) != f.end();
+                            const bool has_b = std::find(f.begin(), f.end(), e0[1]) != f.end();
+                            nfront_e += (has_a && has_b) ? 1 : 0;
+                        }
+                        if (nfront == 0) continue;
+                        ++nt;
+                        const auto it = tet_why.find(t);
+                        const std::string r =
+                            it != tet_why.end() ? "refused at its last try: " + it->second
+                            : !seeded
+                                ? std::string(
+                                      "not tried: the release starts only from fold edges with two "
+                                      "level-set faces, and no try reached it from another edge")
+                                : std::string(
+                                      "not tried: no try reached it (at an edge a try reads only "
+                                      "the claimed tet with the most front faces)");
+                        s += fmt::format(
+                            " claimed tet {} ({} {} {} {}): vertices {} {} {} {}, front faces {} "
+                            "(at this edge {}), f - delta "
+                            "largest {:.4g} smallest {:.4g} tol, {};",
+                            t,
+                            q[0],
+                            q[1],
+                            q[2],
+                            q[3],
+                            cls_name(q[0]),
+                            cls_name(q[1]),
+                            cls_name(q[2]),
+                            cls_name(q[3]),
+                            nfront,
+                            nfront_e,
+                            tet_fmax(q),
+                            tet_fmin(q),
+                            r);
+                        { // Task R3: conditions 2, 3 and 4 of rule R', each read
+                            size_t de = 0, df = 0;
+                            const bool c2 = fr_dip(q, de, df);
+                            const FrK K = fr_shared(t, q);
+                            s += fmt::format(
+                                " [rule R': condition 2 {} (dip edges {}, dip faces {}; "
+                                "keep_scan() would read it once unclaimed {}; "
+                                "tet_fmin {:.17g} tol); condition 3 {} ({}; case list {}); "
+                                "condition 4, this tet alone: {}]",
+                                c2 ? "holds" : "fails",
+                                de,
+                                df,
+                                fr_scan_reads(t, q) ? "yes" : "no",
+                                tet_fmin(q),
+                                K.ok ? "holds" : "fails",
+                                K.desc,
+                                K.list < 0 ? std::string("no case")
+                                           : (K.list == 1 ? std::string("yes") : std::string("no")),
+                                fr_step(t, e0));
+                        }
+                    }
+                    s += fmt::format(" claimed tets at the edge with a front face: {}", nt);
+                    logger().info("{}", s);
+                }
+                if (left.empty()) logger().info("\t[grow] fold left: none");
+            }
+        } // Task R4: end of the R3 path
     }
     x12_moment("m2"); // Task L0, log only
+    if (star_on) { // Task A2, log only
+        star_step(-1, "at the end (after the fold release)", false);
+        { // Task B1, log only: band vertices past the level set at the end
+            size_t n_past = 0;
+            double f_max = -std::numeric_limits<double>::infinity();
+            for (const Tuple& vt : get_vertices()) {
+                const size_t v = vt.vid(*this);
+                const int kb = band_v(v);
+                if (kb < 0 || m_vertex_extra[v].label != 2) continue;
+                const double g = f_band(kb, v) - deltas[size_t(kb)];
+                if (g > vtols[size_t(kb)]) {
+                    ++n_past;
+                    f_max = std::max(f_max, g / tols0[size_t(kb)]);
+                }
+            }
+            logger().info(
+                "\t[grow] DISC at the end: band vertices (label 2) past the level set (f - delta > "
+                "tau) {}, the largest "
+                "f - delta {:.4g} tol",
+                n_past,
+                n_past ? f_max : 0.);
+        }
+        size_t n_end = 0, n_traced = 0;
+        for (const auto& [e, o] : star_oe) {
+            ++n_end;
+            n_traced +=
+                o.find("kind K") != std::string::npos || o.find("change K") != std::string::npos;
+            logger().info(
+                "\t[grow] STAR_FINAL edge {}-{}: first seen {}; {}",
+                e[0],
+                e[1],
+                o,
+                g_ring(e[0], e[1]));
+        }
+        for (const auto& [v, o] : star_ov) {
+            ++n_end;
+            n_traced +=
+                o.find("kind K") != std::string::npos || o.find("change K") != std::string::npos;
+            logger().info("\t[grow] STAR_FINAL vertex {}: first seen {}", v, o);
+        }
+        std::string kk;
+        size_t snb = 0;
+        for (size_t i = 1; i <= 8; ++i) {
+            kk += fmt::format(" K{} {}", i, star_k_all[i]);
+            snb += star_k_all[i];
+        }
+        std::string kt;
+        for (size_t i = 1; i <= 8; ++i) kt += fmt::format(" K{} {}", i, star_touch_all[i]);
+        logger().info(
+            "\t[grow] STAR at the end: takes that claimed a tet {}, releases {}, not GOOD {}:{}; "
+            "changes that made a new place "
+            "in Cl St(s): GOOD {}, not GOOD by kind:{}; places at the end {}, of them first seen "
+            "after a Growth and made by a "
+            "not-GOOD change or in the closed star of a STAR line {}",
+            star_takes_all,
+            star_rels_all,
+            snb,
+            kk,
+            star_touch_all[0],
+            kt,
+            n_end,
+            n_traced);
+    }
+    if (g_any) { // Task G1 (G5): at the end
+        g_add(g_total, g_round);
+        g_scan(-1, "at the end");
+        logger().info(
+            "\t[grow] LC_GUARD at the end (WMTK_GROW_LC_GUARD=1): {}; fold release: tets refused "
+            "by G1 {}, of them with "
+            "conditions 1 to 4 holding {}; scans {}, largest edges with more than two front faces "
+            "{}, largest vertices with "
+            "more than one group {}, scans with a count not 0 {}, scan time {:.3f} s; "
+            "offset_is_manifold() {}; rounds whose "
+            "exit check was held back only by the guard {}",
+            g_fmt(g_total),
+            g_fr_ref,
+            g_fr_ref_c14,
+            g_scan_n,
+            g_scan_max_e,
+            g_scan_max_v,
+            g_scan_bad,
+            g_scan_s,
+            offset_is_manifold() ? "yes" : "no",
+            g_exit_guard_rounds.size());
+    }
     // The count at the end (WMTK_GROW_CARRY's check, logged always): vertices un-rounded, and
     // tets inverted in double positions (what the output holds). Both 0 when the exit check
     // passed, by the argument at positively_oriented().
