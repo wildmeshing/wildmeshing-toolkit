@@ -3604,6 +3604,23 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_DISC_GAP");
         return e != nullptr && (std::string(e) == "1" || std::string(e) == "w");
     }();
+    // Task PO1 (12-22), the manuscript's "Partial operations (option)", env WMTK_GROW_DISC_PARTS=1
+    // (off by default; read only under WMTK_GROW_DISC=1). Unset: when the tets an operation would
+    // change at s fail Rule 2 together, the operation is not made and no part is tried (the claim
+    // at the take's commit, the give-up in c2_rule_b(), which the step's evaluation, the release
+    // and the exit's evaluation share, so all of them read one rule). =1: the set is split into the
+    // pieces of b1_pieces() and each piece that passes Rule 2 alone is made (the behaviour before
+    // PO1). Why an option: the result of the parts depends on the order in which they are made, and
+    // the manuscript states the rule without it. A refused set is recorded as before (g_R for the
+    // claim, the tets left at s for the give-up).
+    const bool po_parts_on = disc_on && [] {
+        const char* e = std::getenv("WMTK_GROW_DISC_PARTS");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    // per round, [0] claims at the take's commit, [1] give-ups at the release: whole sets refused
+    // by Rule 2; of them made in parts (at least one part made, WMTK_GROW_DISC_PARTS=1); of them
+    // not made (no part made, or the switch unset)
+    std::array<size_t, 2> po_whole{}, po_parts{}, po_none{};
     // WMTK_GROW_DISC_GAP=w (test, 12-21 night): the give-up side cuts (s, w) at min(l/2, |s w|/2) from w, the gap cut's
     // first form (12-14), which the take left for the midpoint on 12-15 (the comment at the cut
     // gives the measurement). Why test it here: the midpoint form leaves the new vertex halfway
@@ -3687,22 +3704,30 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // rule B at the release: of the band tets relb at s in D_W(s), those given up (all, if U with
     // them passes; else each piece that passes with U)
+    // Task PO1: the pieces only under WMTK_GROW_DISC_PARTS=1; po_count only at the applied release
     const auto c2_rule_b = [&](const std::vector<size_t>& relb,
                                const B1Link& lk,
                                const std::set<F3>& U,
-                               const std::set<F3>& A) {
+                               const std::set<F3>& A,
+                               const bool po_count = false) {
         std::set<size_t> fin;
         if (!relb.empty()) {
             std::set<F3> UP = U;
             for (const size_t t : relb) UP.insert(lk.tri.at(t));
             if (b1_disc(UP, A))
                 fin.insert(relb.begin(), relb.end());
-            else
-                for (const auto& g : b1_pieces(relb, lk)) {
-                    std::set<F3> UQ = U;
-                    for (const size_t t : g) UQ.insert(lk.tri.at(t));
-                    if (b1_disc(UQ, A)) fin.insert(g.begin(), g.end());
+            else {
+                if (po_parts_on)
+                    for (const auto& g : b1_pieces(relb, lk)) {
+                        std::set<F3> UQ = U;
+                        for (const size_t t : g) UQ.insert(lk.tri.at(t));
+                        if (b1_disc(UQ, A)) fin.insert(g.begin(), g.end());
+                    }
+                if (po_count) {
+                    ++po_whole[1];
+                    ++(fin.empty() ? po_none[1] : po_parts[1]);
                 }
+            }
         }
         return fin;
     };
@@ -12107,12 +12132,17 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const size_t t : Pt) DP.insert(lk.tri.at(t));
                 if (!b1_disc(DP, A)) {
                     std::set<size_t> acc, rej;
-                    const std::vector<std::vector<size_t>> pcs = b1_pieces(Pt, lk);
+                    // Task PO1: the pieces only under WMTK_GROW_DISC_PARTS=1; unset, every tet of
+                    // the set is refused
+                    const std::vector<std::vector<size_t>> pcs =
+                        po_parts_on ? b1_pieces(Pt, lk) : std::vector<std::vector<size_t>>{Pt};
                     for (const auto& g : pcs) {
                         std::set<F3> DQ = D;
                         for (const size_t t : g) DQ.insert(lk.tri.at(t));
-                        (b1_disc(DQ, A) ? acc : rej).insert(g.begin(), g.end());
+                        (po_parts_on && b1_disc(DQ, A) ? acc : rej).insert(g.begin(), g.end());
                     }
+                    ++po_whole[0];
+                    ++(acc.empty() ? po_none[0] : po_parts[0]);
                     ++b1_cut[bc];
                     b1_left[bc] += rej.size();
                     // C keeps the accepted tets, the simplices claimed on their own (a face of a
@@ -20669,8 +20699,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                                         : std::string("no"));
                         }
                     }
-                    std::set<size_t> fin =
-                        c2_rule_b(relb, lk, U, A); // Task C2: one routine with the exit's held test
+                    std::set<size_t> fin = c2_rule_b(
+                        relb,
+                        lk,
+                        U,
+                        A,
+                        true); // Task C2: one routine with the exit's evaluation; PO1: counted
                     if (star_on &&
                         !c4p) // Task C1 (A), log only: releasable tets kept by the disc test
                         for (const size_t t : relb)
@@ -23947,6 +23981,24 @@ void TopoOffsetTetMesh::t_ops_grow()
                         c1_why_thin,
                         c1_why_b,
                         c1_why_other);
+                if (disc_on) { // Task PO1, log only
+                    logger().info(
+                        "\t[grow] PARTS round {} (WMTK_GROW_DISC_PARTS {}): whole sets refused by "
+                        "Rule 2: claims {}, "
+                        "give-ups {}; of them made in parts: claims {}, give-ups {}; not made: "
+                        "claims {}, give-ups {}",
+                        round,
+                        po_parts_on ? 1 : 0,
+                        po_whole[0],
+                        po_whole[1],
+                        po_parts[0],
+                        po_parts[1],
+                        po_none[0],
+                        po_none[1]);
+                    po_whole.fill(0);
+                    po_parts.fill(0);
+                    po_none.fill(0);
+                }
                 if (pure_on) { // Task RC1, log only
                     for (size_t i = 0; i < p1_r.size(); ++i) p1_t[i] += p1_r[i];
                     const auto gs = [](const std::array<size_t, 15>& g) {
