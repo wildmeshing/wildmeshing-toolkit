@@ -132,6 +132,47 @@ TEST_CASE("fixed-differences", "[fixed]")
             }
         }
     }
+    // Subnormal regime (k > 1074, e.g. coordinates around 2^-700): differences can flush to
+    // subnormals or zero, adding up to 2^-1074 before scaling by 2^sc.
+    {
+        const long k = 1084L;
+        const Rat half(0.5);
+        Rat p1075(std::ldexp(1.0, -1000));
+        for (int i = 0; i < 75; ++i) p1075 = p1075 * half;
+        Rat unit_k(std::ldexp(1.0, -1000));
+        for (int i = 0; i < 84; ++i) unit_k = unit_k * half;
+        const Q3 a = {{Rat(0.), Rat(0.), Rat(0.)}};
+        const Q3 b = {{Rat(std::ldexp(1.0, -1070)), Rat(0.), p1075}};
+        const auto d = fixed::difference(on_grid(b, k), on_grid(a, k), k);
+        const double m = std::max({std::abs(d[0]), std::abs(d[1]), std::abs(d[2])});
+        REQUIRE(std::isfinite(m));
+        REQUIRE(m > 0.0);
+        const int sc = -std::ilogb(m);
+        const double err_rel = fixed::scaled_difference_error(sc, k);
+        const Rat scale_sc(std::ldexp(1.0, sc / 2));
+        const Rat scale_rem(std::ldexp(1.0, sc - sc / 2));
+        const Rat scale = scale_sc * scale_rem;
+        for (int c = 0; c < 3; ++c) {
+            const double scaled_d = std::ldexp(d[c], sc);
+            const Rat scaled_off = (b[c] - a[c]) * scale - Rat(scaled_d);
+            REQUIRE(scaled_off <= Rat(err_rel));
+            REQUIRE(Rat(0.) - scaled_off <= Rat(err_rel));
+            const Rat unscaled_off = b[c] - a[c] - Rat(d[c]);
+            const Rat unscaled_bound =
+                unit_k + Rat(0x1p-51 * std::abs(d[c])) + Rat(std::ldexp(1.0, -1074));
+            REQUIRE(unscaled_off <= unscaled_bound);
+            REQUIRE(Rat(0.) - unscaled_off <= unscaled_bound);
+        }
+    }
+    // Overflow regime: differences exceeding DBL_MAX return infinity cleanly without int overflow.
+    {
+        const long k = -600L;
+        const Q3 a = {{Rat(std::ldexp(-1.0, 1023)), Rat(0.), Rat(0.)}};
+        const Q3 b = {{Rat(std::ldexp(1.0, 1023)), Rat(0.), Rat(0.)}};
+        const auto d = fixed::difference(on_grid(b, k), on_grid(a, k), k);
+        REQUIRE(std::isinf(d[0]));
+        REQUIRE(d[0] > 0.0);
+    }
 }
 
 TEST_CASE("fixed-meeting-triangles-are-not-apart", "[fixed]")
