@@ -1240,6 +1240,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::array<std::array<size_t, 8>, 2> lk_op{};
         std::array<std::array<size_t, 5>, 2> lk_part{};
         size_t lk_chk = 0;
+        // Per side, whole sets refused by Rule 2 (links) whose first refusing vertex lies in
+        // I_{<k} (0 under WMTK_GROW_LINKS_ILOW, which tests no such vertex).
+        std::array<size_t, 2> lk_low{};
         size_t splits() const { return split_e + cuts + third + release_splits; }
         void add(const TakeStats& o)
         {
@@ -1271,6 +1274,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (size_t i = 0; i < 5; ++i) lk_part[j][i] += o.lk_part[j][i];
             }
             lk_chk += o.lk_chk;
+            for (size_t j = 0; j < 2; ++j) lk_low[j] += o.lk_low[j];
         }
     };
     TakeStats run_st;
@@ -1278,6 +1282,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Log only: the breaking triangles the gap cut (the take, below) restored, of them those with
     // a forbidden edge at s, and the edges off s it bisected.
     size_t gap_tris = 0, gap_at_s = 0, gap_opp_cuts = 0;
+    // WMTK_GROW_GAP_ALLDIM: the breaking edges at s in the gap cuts, and of them those no breaking
+    // triangle's cut splits.
+    size_t gap_edges = 0, gap_edges_alone = 0;
     // Step 6, the root rule (STEP6_PLAN.md), as 3D's (TOpsGrow3d.cpp says each rule): the metric
     // cut's rule (S2) and the third-edge splits (S3) in the take, the release (S4) in R1; per
     // round, the third-edge splits as 3D's.
@@ -1469,6 +1476,47 @@ void TopoOffsetTriMesh::t_ops_grow()
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LINKS needs WMTK_GROW_PURE=1 (Rule 2 (links) and "
             "Theorem 7 assume Rule 1 (purity))");
+    // Rules 1 and 2 for any input I (main.tex, sec:onedim and thm:manifold), EXPERIMENTAL, OFF BY
+    // DEFAULT, env WMTK_GROW_LINKS_ILOW=1, read only under WMTK_GROW_LINKS. O_k: the triangles of O
+    // with their faces. I_{<k}: the edges of I in no triangle of I, with their vertices; a point of
+    // I on no edge of I is not in it. Rule 1 (purity): every simplex of O is a face of a triangle
+    // of O or a simplex of I; a give-up never removes a simplex of I (label 1; lk_after). Rule 2
+    // (links), in S and in L, at every vertex v of C: v not in I_{<k}: Lk_{O_k}(v), read from the
+    // triangles of O alone, is an arc, the circle, or empty; v in I_{<k}: no test, for k = d = 2
+    // its condition (Lk_{O_k}(v) embeds in the circle) always holds. An edge of C needs no test of
+    // its own: it lies in at most two triangles. Failure that motivated it: the rule above reads
+    // the edges of a curve of I as points of the link and refuses every claim at the curve;
+    // MEASURED (12-22, the 65 cases): 1433 claims tested at curves, 0 made, 36 cases with O = I at
+    // the end. I_{<k} is not stored: it is read from the labels 1, set once from the input, and
+    // every operation keeps them the image of I. A split gives an edge's label to its halves and
+    // its midpoint, a triangle's to its pieces and new edges; a claim or a give-up writes no label
+    // 1; a swap keeps the four rim edges' labels and swaps no tracked edge; a collapse gives a
+    // merged simplex label 1 if either was (merge_label()), and I is a union of tracked features,
+    // which the engine's rules collapse only along themselves and under their link condition, so no
+    // edge of I_{<k} joins a triangle of I. low_state() reads its topology each round, which must
+    // not change.
+    const bool lk_ilow = gd_links && gd_env("WMTK_GROW_LINKS_ILOW");
+    // The gap cut on simplices of every dimension (main.tex, sec:enforcement), EXPERIMENTAL, OFF BY
+    // DEFAULT, env WMTK_GROW_GAP_ALLDIM=1, read only under WMTK_GROW_LINKS; what it adds is said at
+    // breaking() in the take.
+    const bool gap_alldim = gd_links && gd_env("WMTK_GROW_GAP_ALLDIM");
+    if (gd_links)
+        logger().info(
+            "\t[grow] LINKS switches: WMTK_GROW_LINKS_ILOW {}, WMTK_GROW_GAP_ALLDIM {}",
+            lk_ilow ? 1 : 0,
+            gap_alldim ? 1 : 0);
+    const auto low_e = [&](const size_t a, const size_t b) {
+        if (m_edge_extra[eid_of(a, b)].label != 1) return false;
+        for (const size_t f : get_incident_fids_for_edge(a, b))
+            if (m_face_extra[f].label == 1) return false;
+        return true;
+    };
+    const auto low_v = [&](const size_t v) {
+        if (m_vertex_extra[v].label != 1) return false;
+        for (const size_t y : link(v))
+            if (low_e(v, y)) return true;
+        return false;
+    };
     struct LkState
     {
         std::set<size_t> f_off, f_on, v_off, v_on;
@@ -1487,9 +1535,22 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto ov_v = [&](const LkState& o, const size_t v) {
         return o.v_on.count(v) > 0 || (inO_v(v) && o.v_off.count(v) == 0);
     };
+    // Lk_{O_k}(v) in state o: 0 empty, 1 an arc or the circle, 2 neither.
+    const auto lk_shape = [&](const LkState& o, const size_t v) {
+        const GdLink lk = gd_link(v);
+        std::set<GdE> A, X;
+        for (const auto& [f, e] : lk.edge) {
+            A.insert(e);
+            if (ov_f(o, f)) X.insert(e);
+        }
+        A.insert(lk.cone.begin(), lk.cone.end());
+        return X.empty() ? 0 : gd_arc(X, A) ? 1 : 2;
+    };
     // Rule 2 (links) at v in state o: 0 passes; 1 Lk_O(v) is not an arc or the circle; 2 Lk_O(v)
     // holds a point in no edge of it; 3 Lk_O(v) is empty, v in O and not a point of I.
+    // Under WMTK_GROW_LINKS_ILOW only 0 and 1, and 0 at every vertex of I_{<k}.
     const auto lk_rule2 = [&](const LkState& o, const size_t v) {
+        if (lk_ilow) return !low_v(v) && lk_shape(o, v) == 2 ? 1 : 0;
         const GdLink lk = gd_link(v);
         std::set<GdE> A, X;
         for (const auto& [f, e] : lk.edge) {
@@ -1603,19 +1664,22 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
     // One operation at s changing T from the state o: 0 made (o becomes the state after), 1
     // refused by Rule 2 (links) at s, 2 by Rule 2 at another vertex of C only, 3 by the meeting
-    // set only (tested only when O may not touch itself). pt: a refusing link held a point.
+    // set only (tested only when O may not touch itself). pt: a refusing link held a point; low:
+    // the refusing vertex lies in I_{<k}.
     const auto lk_decide = [&](const size_t s,
                                const std::vector<size_t>& T,
                                const bool claim,
                                const bool self,
                                LkState& o,
-                               bool& pt) {
+                               bool& pt,
+                               bool& low) {
         const LkState after = lk_after(o, s, T, claim);
         const LkState& S = claim ? o : after;
         const LkState& L = claim ? after : o;
         const auto r2 = [&](const size_t v) {
             const int a = lk_rule2(S, v), b = a != 0 ? a : lk_rule2(L, v);
             pt = pt || b == 2;
+            if (b != 0) low = low_v(v);
             return b != 0;
         };
         if (r2(s)) return 1;
@@ -1641,14 +1705,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         auto& c = st.lk_op[j];
         auto& cp = st.lk_part[j];
         ++c[0];
-        bool pt = false;
-        const int w = lk_decide(s, T, claim, self, o, pt);
+        bool pt = false, low = false;
+        const int w = lk_decide(s, T, claim, self, o, pt, low);
         if (w == 0) {
             ++c[1];
             return T;
         }
         ++c[size_t(w) + 1];
         c[5] += pt;
+        st.lk_low[j] += low;
         std::vector<size_t> made;
         if (!lk_parts) return made;
         const auto parts = gd_pieces(T, gd_link(s));
@@ -1658,8 +1723,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         for (const auto& g : parts) {
             ++cp[0];
-            bool ptg = false;
-            const int wg = lk_decide(s, g, claim, self, o, ptg);
+            bool ptg = false, lowg = false;
+            const int wg = lk_decide(s, g, claim, self, o, ptg, lowg);
             if (wg == 0) {
                 ++cp[1];
                 made.insert(made.end(), g.begin(), g.end());
@@ -1903,8 +1968,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         struct Breaking
         {
             std::vector<std::array<size_t, 3>> tris;
+            std::vector<size_t> far; // WMTK_GROW_GAP_ALLDIM: the x of the breaking edges (s, x)
             double diam = 0; // the largest size among them
-            size_t size() const { return tris.size(); }
+            size_t size() const { return tris.size() + far.size(); }
         };
         const auto breaking = [&]() {
             Breaking br;
@@ -1950,6 +2016,34 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!forb_face || d < l) continue;
                 br.tris.push_back({{vs[0], vs[1], vs[2]}});
                 br.diam = std::max(br.diam, d);
+            }
+            // WMTK_GROW_GAP_ALLDIM: B holds the allowed simplices of St(s) of every dimension with
+            // a forbidden face, so also the allowed edges (s, x) with x forbidden. Its only
+            // forbidden face is x, off s, so the gap cut splits it at its midpoint. Size: an edge
+            // is smaller than l_k when every triangle that holds it is, allowed or not (main.tex,
+            // sec:termination). Failure that motivated it: the comment above has the edge's cut
+            // come from a triangle at it, but when all of them are forbidden none is in B, and the
+            // edge breaks (C) for ever (the triangle s = (0,0), x = (1,0), y = (0,1), it and x
+            // forbidden, all else allowed: a curve through a forbidden region to a forbidden
+            // point). Each cut halves (s, x), so the triangles that hold it at s fall below l_k.
+            if (gap_alldim) {
+                for (const size_t x : link(s)) {
+                    if (forb_e(s, x) || !forb_v(x)) continue;
+                    double size = 0;
+                    for (const size_t f : get_incident_fids_for_edge(s, x)) {
+                        const auto vs = oriented_tri_vids(f);
+                        const double perim =
+                            len(vs[0], vs[1]) + len(vs[1], vs[2]) + len(vs[2], vs[0]);
+                        const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
+                        if (perim > 0)
+                            size = std::max(
+                                size,
+                                2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim);
+                    }
+                    if (size < l) continue;
+                    br.far.push_back(x);
+                    br.diam = std::max(br.diam, size);
+                }
             }
             return br;
         };
@@ -2056,6 +2150,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                         ws.insert(w);
                     }
                 }
+                const size_t ws_tris = ws.size();
+                ws.insert(br.far.begin(), br.far.end()); // none unless WMTK_GROW_GAP_ALLDIM
+                gap_edges += br.far.size();
+                gap_edges_alone += ws.size() - ws_tris;
                 size_t cuts_made = 0;
                 std::set<std::array<size_t, 2>> opp; // the edges off s with a forbidden end
                 for (const auto& t3 : br.tris) {
@@ -3816,8 +3914,50 @@ void TopoOffsetTriMesh::t_ops_grow()
             r2[3],
             r2[0]);
     }
+    // I_{<k} as the labels give it now: edges, vertices, components, the vertices on other than two
+    // of its edges (ends and junctions), length. Components, V - E and the ends and junctions are
+    // the input's for the whole run (the comment at WMTK_GROW_LINKS_ILOW); low_bad counts the
+    // rounds where they are not (must be 0).
+    struct LowState
+    {
+        size_t e = 0, v = 0, comp = 0, ends = 0;
+        double len = 0;
+        bool same_topology(const LowState& o) const
+        {
+            return comp == o.comp && ends == o.ends && v + o.e == o.v + e;
+        }
+    };
+    const auto low_state = [&]() {
+        LowState r;
+        std::map<size_t, std::vector<size_t>> adj;
+        for (const auto& [a, b] : all_edges()) {
+            if (!low_e(a, b)) continue;
+            ++r.e;
+            r.len += (P(a) - P(b)).norm();
+            adj[a].push_back(b);
+            adj[b].push_back(a);
+        }
+        r.v = adj.size();
+        std::set<size_t> seen;
+        for (const auto& [v, ys] : adj) {
+            r.ends += ys.size() != 2;
+            if (!seen.insert(v).second) continue;
+            ++r.comp;
+            std::vector<size_t> stack{v};
+            while (!stack.empty()) {
+                const size_t x = stack.back();
+                stack.pop_back();
+                for (const size_t y : adj[x])
+                    if (seen.insert(y).second) stack.push_back(y);
+            }
+        }
+        return r;
+    };
+    const LowState low0 = lk_ilow ? low_state() : LowState();
+    size_t low_bad = 0;
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
+        if (lk_ilow && !low_state().same_topology(low0)) ++low_bad;
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
@@ -4768,6 +4908,102 @@ void TopoOffsetTriMesh::t_ops_grow()
             r2[2],
             r2[3],
             r2[0]);
+        logger().info(
+            "\t[grow] LINKS run: whole sets refused by Rule 2 (links) at a vertex of I_{{<k}}: "
+            "claims {}, give-ups {}; gap cut: breaking edges at s {}, of them split by no breaking "
+            "triangle's cut {}",
+            run_st.lk_low[0],
+            run_st.lk_low[1],
+            gap_edges,
+            gap_edges_alone);
+        // Where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) non-empty
+        // and neither an arc nor the circle. A forbidden simplex in St(x): x, an edge or a triangle
+        // at x that a tagged object forbids to x's band. And the vertices of I_{<k} whose closed
+        // star is not wholly in O; an allowed triangle left out there must be smaller than l_k.
+        const auto forb_in_star = [&](const size_t x) {
+            const int k = std::max(band_v(x), 0);
+            bool r = !allowed_vertex_k(k, x);
+            for (const size_t y : link(x)) r = r || !allowed_edge_k(k, x, y);
+            for (const size_t f : get_one_ring_fids_for_vertex(x)) r = r || !allowed_face_k(k, f);
+            return r;
+        };
+        size_t n_touch = 0, touch_low = 0, touch_forb = 0, n_low = 0, open = 0, open_forb = 0,
+               open_allowed = 0;
+        double open_size = 0; // the largest such triangle's inscribed disk's diameter
+        for (const Tuple& tv : get_vertices()) {
+            const size_t x = tv.vid(*this);
+            if (!inO_v(x)) continue;
+            const bool low = low_v(x);
+            if (low) {
+                ++n_low;
+                bool whole = true, left = false; // left: an allowed triangle at x not in O
+                for (const size_t f : get_one_ring_fids_for_vertex(x)) {
+                    whole = whole && inO_f(f);
+                    if (inO_f(f) || !allowed_face_k(std::max(band_v(x), 0), f)) continue;
+                    left = true;
+                    const auto t = oriented_tri_vids(f);
+                    const Vector2d u = P(t[1]) - P(t[0]), w = P(t[2]) - P(t[0]);
+                    const double perim = u.norm() + w.norm() + (u - w).norm();
+                    open_size =
+                        std::max(open_size, 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim);
+                }
+                open_allowed += left;
+                if (!whole) {
+                    ++open;
+                    open_forb += forb_in_star(x);
+                }
+            }
+            if (lk_shape(LkState(), x) != 2) continue;
+            const bool forb = forb_in_star(x);
+            ++n_touch;
+            touch_low += low;
+            touch_forb += forb;
+            logger().info(
+                "\t[grow] LINKS touch: vertex {} at ({:.6g}, {:.6g}), in I_{{<k}} {}, a forbidden "
+                "simplex in its star {}",
+                x,
+                P(x).x(),
+                P(x).y(),
+                low ? "yes" : "no",
+                forb ? "yes" : "no");
+        }
+        logger().info(
+            "\t[grow] LINKS end: O touches itself at {} vertices, in I_{{<k}} {}, with a forbidden "
+            "simplex in the star {}; vertices of I_{{<k}} {}, star not wholly in O {}, of them "
+            "with a "
+            "forbidden simplex in the star {}, with an allowed triangle at it not in O {} (the "
+            "largest {:.4g} l_k); folds "
+            "of the front {}",
+            n_touch,
+            touch_low,
+            touch_forb,
+            n_low,
+            open,
+            open_forb,
+            open_allowed,
+            open_size / l_term,
+            count_folds().folds);
+        if (lk_ilow) {
+            const LowState low1 = low_state();
+            low_bad += !low1.same_topology(low0);
+            logger().info(
+                "\t[grow] LINKS end: I_{{<k}} at the start and the end: edges {} {}, vertices {} "
+                "{}, "
+                "components {} {}, ends and junctions {} {}, length {:.6g} {:.6g}; rounds where "
+                "its "
+                "topology was not the input's {} (must be 0)",
+                low0.e,
+                low1.e,
+                low0.v,
+                low1.v,
+                low0.comp,
+                low1.comp,
+                low0.ends,
+                low1.ends,
+                low0.len,
+                low1.len,
+                low_bad);
+        }
     }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
