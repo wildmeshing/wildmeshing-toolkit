@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include <wmtk/Types.hpp>
+
 // clang-format off
 #include <wmtk/utils/DisableWarnings.hpp>
 #include <fastenvelope/FastEnvelope.h>
@@ -101,6 +103,28 @@ public:
      */
     void set_max_threads(int n) { m_max_threads = n < 1 ? 1 : n; }
     bool use_exact = true;
+    /**
+     * @brief Width zero: a query is inside when it lies ON the input, not within eps of it.
+     *
+     * Decided by exact orientation signs and exact comparisons, never by a distance. A triangle
+     * is inside when it is coplanar with an input triangle, no boundary edge of that plane's
+     * input patch meets its open interior, and its open interior meets an input triangle of the
+     * patch; a segment, when the input primitives whose plane or line contains it cover it; a
+     * point, when it lies on an input primitive. A patch's boundary edge is an edge of an input
+     * triangle with no coplanar input triangle across it, on its other side. So nothing off the
+     * input is ever accepted, and on an input that does not conform (a T-junction, overlapping
+     * triangles) something on it may be refused, at such an edge.
+     *
+     * For tracked features held exactly (OptimizerParameters::zero_width_envelope): within an
+     * eps envelope a tracked vertex may drift anywhere within eps of the input, and the input's
+     * own surface and curves are kept only to eps.
+     *
+     * Set before init(), with use_exact. init() then ignores the eps it is given, builds no
+     * FastEnvelope -- there is no zero-width one, see init_exact_edges() -- and eps() is 0. An
+     * exact envelope given eps 0 without this flag still serves nearest queries only and refuses
+     * containment.
+     */
+    bool zero_width = false;
 
     /**
      * Debug escape hatch: when set, every is_outside() answers "inside".
@@ -166,6 +190,26 @@ public:
     virtual bool is_outside(const std::array<Eigen::Vector2d, 2>& edge) const;
     virtual bool is_outside(const Eigen::Vector3d& pts) const;
     virtual bool is_outside(const Eigen::Vector2d& pts) const;
+    /**
+     * The same queries at exact positions, for a mesh vertex kept in rationals because no double
+     * lies where it is. A zero-width envelope answers them exactly. Any other rounds them and
+     * asks the double query, which is what its callers asked, with the vertex's double position,
+     * before these existed. Virtual where their double twins are, for the composites.
+     */
+    virtual bool is_outside_exact(const std::array<Vector3r, 3>& tri) const;
+    bool is_outside_exact(const std::array<Vector3r, 2>& edge) const;
+    virtual bool is_outside_exact(const std::array<Vector2r, 2>& edge) const;
+    virtual bool is_outside_exact(const Vector3r& p) const;
+    virtual bool is_outside_exact(const Vector2r& p) const;
+    /**
+     * @brief The point of the input nearest p, exactly: p projected orthogonally, in rationals,
+     * onto the plane, line or point of the feature nearest_point_feature() finds nearest -- a
+     * triangle's interior, an edge, a vertex. For smoothing at width zero, whose candidate has to
+     * lie exactly on the input. Which feature is nearest is decided in doubles; the exact
+     * containment test then decides whether the foot is on the input.
+     */
+    Vector3r exact_foot(const Eigen::Vector3d& p) const;
+    Vector2r exact_foot(const Eigen::Vector2d& p) const;
 
     /// One containment question of an operation: is this triangle outside this envelope?
     using TriangleQuery = std::pair<const Envelope*, std::array<Eigen::Vector3d, 3>>;
@@ -343,6 +387,26 @@ private:
     std::vector<Eigen::Vector3i> m_f3;
     std::vector<Eigen::Vector2i> m_e3;
     std::shared_ptr<SimpleBVH::BVH> m_bvh;
+
+    /// Zero width, Triangles3d: per input triangle, bit k (k < 3) when its edge from vertex k to
+    /// vertex k+1 bounds its plane's patch (see zero_width); bit 3 when it is degenerate, with no
+    /// plane, and holds nothing; bits 4-5 the coordinate dropped to project its plane, one along
+    /// which it does not collapse.
+    std::vector<uint8_t> m_zw_bits;
+    /// With zero_width: refuse an init() it cannot honour (no use_exact) and fill m_zw_bits
+    /// (Triangles3d; the edge kinds' queries need no table). Nothing without it.
+    void init_zero_width();
+    /// The zero-width answers, at double and at exact positions; ZeroWidthEnvelope.cpp.
+    bool zw_outside(const std::array<Eigen::Vector3d, 3>& tri) const;
+    bool zw_outside(const std::array<Vector3r, 3>& tri) const;
+    bool zw_outside(const std::array<Eigen::Vector3d, 2>& edge) const;
+    bool zw_outside(const std::array<Vector3r, 2>& edge) const;
+    bool zw_outside(const std::array<Eigen::Vector2d, 2>& edge) const;
+    bool zw_outside(const std::array<Vector2r, 2>& edge) const;
+    bool zw_outside(const Eigen::Vector3d& p) const;
+    bool zw_outside(const Vector3r& p) const;
+    bool zw_outside(const Eigen::Vector2d& p) const;
+    bool zw_outside(const Vector2r& p) const;
 
 private:
     /// Serves both Triangles3d and Edges3d: FastEnvelope has an init() for each.

@@ -148,6 +148,16 @@ def test_label_options_and_the_inputs_table(tmp_path, monkeypatch):
                      ("offset", "/offsets"), ("offset", "/protected_tags")}
     assert ("mesh", "/input") not in drawn  # the table draws its entries
     assert red == {"unknown label: the stage can name box, ambient, wire"}
+    # Typed in, a label's text is not checked: each keystroke is a new text, which the parser
+    # would read and log ("Tag name teeth_mandibl does not exist!" for each prefix of a name).
+    red.clear()
+    parsed, active, problem = [], imgui.IsItemActive, gui._expression_problem
+    monkeypatch.setattr(imgui, "IsItemActive", lambda: True)
+    monkeypatch.setattr(gui, "_expression_problem", lambda expr, labels: parsed.append(expr))
+    gui.run_window(b, "mock")
+    assert not parsed and not red
+    monkeypatch.setattr(imgui, "IsItemActive", active)
+    monkeypatch.setattr(gui, "_expression_problem", problem)
 
     b.append_stage_input("mesh")
     options = b.stage("mesh")["options"]
@@ -280,8 +290,8 @@ def test_the_view_numbers_a_stage_as_the_pipeline_does(tmp_path, monkeypatch):
 
 def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_path, monkeypatch):
     """With PolyFEM built in, "new stage" lists the PolyFEM operations; a selection is a label
-    expression or a region and filter with their dropdowns, as its rule's types allow; a section
-    PolyFEM checks (an object of any keys) is one JSON box."""
+    expression with its dropdown of labels, smoothing's and separation's collision sides alike; a
+    section PolyFEM checks (an object of any keys) is one JSON box."""
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     monkeypatch.setattr(pipeline, "_in_process", lambda: True)
     box(tmp_path)
@@ -289,14 +299,17 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
     b.add_input("box", "box.obj")
     b.add_stage("mesh", "simwild")
     b.add_stage("smooth", "laplacian_smoothing")
+    b.add_stage("push", "minimum_separation")
     b.add_stage("sim", "polyfem_sim")
     assert b.stage("smooth")["options"]["input"] == {"from": "mesh", "output": "mesh"}
     assert b.stage("sim")["options"]["bodies"] == [""]  # min 1
-    rules = b.spec("laplacian_smoothing")[0]
-    assert gui._new(rules, "/interfaces/*") == ""  # the first type it lists
-    b.set_option("smooth", "interfaces", [{"region": "box", "filter": "ambient"}, "box"])
+    rules = b.spec("minimum_separation")[0]
+    assert gui._new(rules, "/collision_pairs/*/*") == ""  # a string
+    b.set_option("smooth", "selection", "box & ambient")
+    b.set_option("push", "collision_pairs", [["box & ambient", "box"]])
     b.set_option("sim", "materials", {"box": {"type": "NeoHookean", "E": 1e6}})
-    b.set_option("sim", "input", {"from": "mesh", "output": "mesh"})  # labels known: mesh ran
+    for name in ("push", "sim"):  # labels known: mesh ran
+        b.set_option(name, "input", {"from": "mesh", "output": "mesh"})
     b.pipeline.results["mesh"] = {"key": "k", "report": {}, "outputs": {"mesh": {"cells": {
         "tetrahedron": {"attributes": {"tags": {"values": [[1, 0]],
                                                 "labels": ["box", "ambient"]}}}}}}}
@@ -315,13 +328,50 @@ def test_the_polyfem_operations_are_stages_drawn_as_their_spec_types_them(tmp_pa
     gui.run_window(b, "mock")
     assert {"laplacian_smoothing", "minimum_separation", "polyfem_sim"} <= set(
         dropdowns["new stage"])
-    assert drawn >= {("smooth", "/interfaces/*"), ("smooth", "/interfaces/*/region"),
-                     ("smooth", "/interfaces/*/filter"), ("sim", "/materials"),
-                     ("sim", "/bodies/*")}
+    assert drawn >= {("smooth", "/selection"), ("push", "/collision_pairs/*/*"),
+                     ("sim", "/materials"), ("sim", "/bodies/*")}
     assert ("sim", "/materials/box") not in drawn and any(k.endswith("materials") for k in boxes)
-    for path in ["interfaces/0/region", "interfaces/0/filter", "interfaces/1", "bodies/0"]:
+    for path in ["smooth/selection", "collision_pairs/0/0", "collision_pairs/0/1", "bodies/0"]:
         found = [k for k in dropdowns if k.startswith("##labels") and path in k]
         assert found and all(dropdowns[k] == ["box", "ambient"] for k in found), path
+
+
+def test_a_frozen_region_takes_axes_in_the_window(tmp_path, monkeypatch):
+    """A selection drawn as its text (a string its rule also takes as an object of one required
+    field) has "+", a dropdown of that object's optional fields: one chosen makes the text the
+    object's region, beside it the field chosen at its new value."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("push", "minimum_separation")
+    rules = b.spec("minimum_separation")[0]
+    assert gui._widens(rules["/frozen_regions/*"]) == ["axes"]
+    assert gui._widens(rules["/collision_pairs/*/*"]) == []  # a string alone
+    assert gui._widens(rules["/materials/*/selection"]) == []  # a string alone
+    assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
+    b.set_option("push", "frozen_regions", ["box", {"region": "box", "axes": "z"}])
+
+    imgui = pytest.importorskip("polyscope.imgui")
+    combo, dropdowns, picked = imgui.Combo, {}, []
+
+    def pick(label, i, items):  # "axes" in the first region's "+", once
+        dropdowns[label] = list(items)
+        if "frozen_regions" in label and label.endswith("/0/widen") and not picked:
+            picked.append(label)
+            return True, list(items).index("axes")
+        return combo(label, i, items)
+    monkeypatch.setattr(imgui, "Combo", pick)
+    gui.run_window(b, "mock")
+    assert len(picked) == 1
+    assert b.stage("push")["options"]["frozen_regions"] == [
+        {"region": "box", "axes": ""}, {"region": "box", "axes": "z"}]
+    widened = {k: v for k, v in dropdowns.items() if k.endswith("/widen")}
+    # one "+": on the first region, a string; none on the second, already an object
+    assert [v for k, v in widened.items() if "frozen_regions" in k] == [["axes"]]
+    polyscope.clear_user_callback()
 
 
 def test_a_window_error_is_shown_and_the_window_stays(tmp_path, monkeypatch, capsys):
@@ -395,12 +445,12 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     imgui = pytest.importorskip("polyscope.imgui")
     small, buttons = imgui.SmallButton, []
     monkeypatch.setattr(imgui, "SmallButton", lambda label: (
-        buttons.append(label), small(label))[1] or label in ("remove##removeb", "log##loga"))
+        buttons.append(label), small(label))[1] or label in ("x##removeb", "log##loga"))
     collapse, folds = imgui.SetNextWindowCollapsed, []
     monkeypatch.setattr(imgui, "SetNextWindowCollapsed", lambda *a: (
         folds.append(a[0]), collapse(*a))[1])
     gui.run_window(b, "mock")  # every stage folded
-    assert {"run##runa", "log##loga", "remove##removea"} <= set(buttons)
+    assert {"run##runa", "log##loga", "x##removea"} <= set(buttons)
     assert [s["name"] for s in b.pipeline.stages] == ["a"]
     assert b.log_stage == "a" and False in folds  # "log" unfolds the log window
     # Unfolded, a stage removed from its line draws nothing more.
@@ -411,7 +461,166 @@ def test_a_stage_line_has_its_buttons_folded_or_not(tmp_path, monkeypatch):
     assert not b.message.startswith("window error")
 
 
-def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkeypatch):
+def test_while_a_run_goes_on_the_stages_browse_but_do_not_edit(tmp_path, monkeypatch):
+    """A run reads the stages as it goes: while it does, every edit is off -- an option's value,
+    "+" for another, a stage's "run", "^", "x" and save field, the inputs, a new stage -- and the
+    rest stays on: a stage's fold, "other options" and its filter, "log", "save checkpoint", the
+    pipeline file's "save", "stop". With no run, the edits are on again."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    for name in ["a", "b", "c"]:
+        b.add_stage(name, "isotropic_remeshing")
+    b.set_option("c", "length_rel", 0.3)
+    b.pipeline.results["c"] = {"key": "k", "report": {}, "outputs": {}, "log": None}
+    imgui = pytest.importorskip("polyscope.imgui")
+    off, drawn = [], {}  # the BeginDisabled stack; each widget's label: whether drawn disabled
+    begin, end = imgui.BeginDisabled, imgui.EndDisabled
+    monkeypatch.setattr(imgui, "BeginDisabled", lambda disabled=True: (
+        off.append(disabled), begin(disabled))[1])
+    monkeypatch.setattr(imgui, "EndDisabled", lambda: (off.pop(), end())[1])
+    for widget in ["TreeNode", "SmallButton", "Button", "InputText", "InputTextWithHint",
+                   "InputDouble", "Combo"]:
+        draw = getattr(imgui, widget)
+        monkeypatch.setattr(imgui, widget, lambda label, *a, draw=draw, **k: (
+            drawn.__setitem__(label, any(off)), draw(label, *a, **k))[1])
+    edits = ["run##runc", "^##upc", "x##removec", "length_rel##c/length_rel", "##savec",
+             "##namebox", "new stage"]
+    browsing = ["###stagec", "log##logc", "##otherc", "filter##filterc",
+                "save checkpoint##checkpointc", "save"]
+
+    def disabled(label):  # the first widget drawn whose label ends so
+        return next(was for drawn_label, was in drawn.items() if drawn_label.endswith(label))
+    b.running = lambda: True
+    gui.run_window(b, "mock")
+    assert not b.message.startswith("window error") and not off
+    added = next(label for label in drawn if label.startswith("+##addc/"))
+    assert all(disabled(label) for label in edits + [added])
+    assert not any(disabled(label) for label in browsing + ["stop"])
+    drawn.clear()
+    b.running = lambda: False
+    polyscope.show(1)
+    assert not any(disabled(label) for label in edits + browsing + [added])
+
+
+def test_a_stage_goes_in_between_and_moves_along_its_chain(tmp_path, monkeypatch):
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("fix", "simwild")
+    b.add_stage("offset", "topological_offset")
+    eps = {"from": "mesh", "option": "eps"}
+    b.set_option("offset", "envelope_size", eps)  # not the chain: it stays
+
+    def order():
+        return [s["name"] for s in b.pipeline.stages]
+
+    def reads(name):
+        """The stage its input's mesh and its envelope come from."""
+        options = b.stage(name)["options"]
+        mesh = options["input"][0] if isinstance(options["input"], list) else options["input"]
+        return mesh["from"], options.get("envelope", {}).get("from")
+    assert reads("fix") == ("mesh", "mesh") and reads("offset") == ("fix", "fix")
+
+    # In between: after fix, before offset, which reads it instead.
+    b.add_stage("seal", "simwild", after="fix")
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # One place up: the two swap places in the chain.
+    b.status = {"fix": "run", "seal": "run", "offset": "run"}
+    b.move_stage("offset", up=True)
+    assert order() == ["mesh", "fix", "offset", "seal"]
+    assert reads("offset") == ("fix", "fix") and reads("seal") == ("offset", "offset")
+    assert b.stage("offset")["options"]["envelope_size"] == eps
+    assert b.status == {"fix": "run", "seal": "edited", "offset": "edited"}
+    b.move_stage("offset", up=False)
+    assert order() == ["mesh", "fix", "seal", "offset"]
+    assert reads("seal") == ("fix", "fix") and reads("offset") == ("seal", "seal")
+
+    # A reference that is not the stage before it stays; each of input and envelope apart.
+    b.set_option("seal", "input", [{"from": "mesh", "output": "mesh"}])
+    b.move_stage("seal", up=True)
+    assert order() == ["mesh", "seal", "fix", "offset"]
+    assert reads("seal") == ("mesh", "mesh")  # its envelope read fix, the stage before it
+    assert reads("fix") == ("seal", "seal") and reads("offset") == ("fix", "fix")
+
+    # The first stage stays first; a move leaving a reference to a stage below is refused.
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("seal", up=True)
+    with pytest.raises(ValueError, match="reads the inputs"):
+        b.move_stage("mesh", up=False)
+    with pytest.raises(ValueError, match="last"):
+        b.move_stage("offset", up=False)
+    b.set_option("offset", "envelope_size", {"from": "fix", "option": "eps"})
+    stages = [dict(s, options=dict(s["options"])) for s in b.pipeline.stages]
+    with pytest.raises(ValueError, match="offset reads fix, which would be below it"):
+        b.move_stage("offset", up=True)
+    assert b.pipeline.stages == stages
+
+    # The window: "^" on a stage's line; "add stage" after the stage chosen, then after the one
+    # just added.
+    imgui = pytest.importorskip("polyscope.imgui")
+    small, button, combo = imgui.SmallButton, imgui.Button, imgui.Combo
+    clicks = {"^##upfix", "add stage"}
+    monkeypatch.setattr(imgui, "SmallButton", lambda label: (
+        small(label), label in clicks and not clicks.discard(label))[1])
+    monkeypatch.setattr(imgui, "Button", lambda label: (
+        button(label), label in clicks and not clicks.discard(label))[1])
+    chosen = ["seal"]  # once: then the window keeps what it has
+    monkeypatch.setattr(imgui, "Combo", lambda label, k, items: (
+        (True, items.index(chosen.pop())) if label == "after##new" and chosen
+        else combo(label, k, items)))
+    b.new.update(name="smooth", kind=pipeline.components().index("simwild"))
+    gui.run_window(b, "mock")
+    assert order() == ["mesh", "fix", "seal", "smooth", "offset"]
+    # seal read mesh, the stage before it: it reads fix now
+    assert reads("fix") == ("mesh", "mesh") and reads("seal") == ("fix", "fix")
+    assert reads("smooth") == ("seal", "seal") and reads("offset") == ("smooth", "smooth")
+    assert b.new["after"] == "smooth"  # the next one goes after it
+
+    # Removed from the chain: the stage after it reads what it read. One another reference
+    # reads, and the first stage while anything reads it, stay.
+    b.remove("smooth")
+    assert order() == ["mesh", "fix", "seal", "offset"] and reads("offset") == ("seal", "seal")
+    with pytest.raises(ValueError, match="offset reads fix$"):
+        b.remove("fix")  # offset's envelope_size
+    with pytest.raises(ValueError, match="mesh is read by"):
+        b.remove("mesh")
+    assert order() == ["mesh", "fix", "seal", "offset"]
+
+
+def typed_and_clicked(monkeypatch, shown):
+    """The panel's path fields and buttons driven by hand: text typed into a field (typing:
+    label -> text) lets go of it in the frame it is typed; a button whose label leads `clicks` is
+    clicked, once. Each path field's (hint, value) as drawn is appended to shown[label]."""
+    imgui = pytest.importorskip("polyscope.imgui")
+    field, let_go, button = imgui.InputTextWithHint, imgui.IsItemDeactivatedAfterEdit, \
+        imgui.Button
+    typing, clicks, released = {}, [], []
+
+    def text(label, hint, value):
+        shown.setdefault(label, []).append((hint, value))
+        if label in typing:
+            released.append(True)
+            return True, typing.pop(label)
+        return field(label, hint, value)
+
+    def click(label):
+        pressed = button(label)
+        if clicks and label == clicks[0]:
+            clicks.pop(0)
+            return True
+        return pressed
+    monkeypatch.setattr(imgui, "InputTextWithHint", text)
+    monkeypatch.setattr(imgui, "IsItemDeactivatedAfterEdit",
+                        lambda: bool(released and released.pop()) or let_go())
+    monkeypatch.setattr(imgui, "Button", click)
+    return typing, clicks
+
+
+def test_save_checkpoint_writes_the_shown_result_and_keeps_its_path(tmp_path, monkeypatch):
     monkeypatch.setattr(viewer, "OPEN_ALL", True)
     box(tmp_path)
     b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
@@ -422,6 +631,7 @@ def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkey
         b.set_option("remesh", key, value)
     with pytest.raises(ValueError, match="run it first"):
         b.save_checkpoint("remesh", "remesh.msh")
+    gui.run_window(b, "mock")  # the panel takes in what the run finishes
     run(b)
     result = b.pipeline.results["remesh"]
     b.save_checkpoint("remesh", "out/remesh.msh")
@@ -431,32 +641,95 @@ def test_save_checkpoint_writes_the_shown_result_then_and_there(tmp_path, monkey
     assert np.array_equal(checkpoint.load(stem)["mesh"]["V"],
                           result["outputs"]["mesh"]["V"])
     assert os.path.exists(f"{stem}.log")
-    assert "save" not in b.stage("remesh") and not (tmp_path / "p.json").exists()
+    # The path is the stage's save, which the pipeline file keeps once saved; not an edit.
+    assert b.stage("remesh")["save"] == "out/remesh" and not (tmp_path / "p.json").exists()
+    assert b.status["remesh"] == "run"
+    b.save_checkpoint("remesh", "out/remesh")  # with or without .msh; it holds this result
+    checkpoint.save(result["outputs"], str(tmp_path / "other"), key="another result")
     with pytest.raises(ValueError, match="already there"):
-        b.save_checkpoint("remesh", "out/remesh")  # with or without .msh
-    b.save_checkpoint("remesh", "out/remesh", overwrite=True)
+        b.save_checkpoint("remesh", "other.msh")
+    b.save_checkpoint("remesh", "other", overwrite=True)
+    assert checkpoint.verified(str(tmp_path / "other"))["key"] == result["key"]
+    b.save(str(tmp_path / "p.json"))
+    assert Pipeline.load(str(tmp_path / "p.json")).stages[0]["save"] == "other"
+    b.set_save("remesh", "")
+    assert "save" not in b.stage("remesh")
 
-    # In the window: the field starts at the stage's name; a second "save checkpoint" asks,
-    # and "overwrite" writes.
-    imgui = pytest.importorskip("polyscope.imgui")
-    button, text = imgui.Button, imgui.InputText
-    clicks, seen, fields = ["save checkpoint##checkpointremesh"] * 2 + ["overwrite"], [], {}
-
-    def click(label):
-        pressed = button(label)
-        if clicks and label == clicks[0]:
-            seen.append((clicks.pop(0), b.message))
-            return True
-        return pressed
-    monkeypatch.setattr(imgui, "Button", click)
-    monkeypatch.setattr(imgui, "InputText", lambda label, v: (
-        fields.__setitem__(label, v), text(label, v))[1])
-    gui.run_window(b, "mock")
-    assert fields["##checkpointremesh"] == "remesh.msh"
-    assert not clicks
-    assert seen[1][1] == "saved remesh.msh"  # the first: nothing was there
-    assert b.message == "saved remesh.msh"
+    # In the window: none set, the field shows the stage's name as its hint, and "save
+    # checkpoint" writes there and sets it. Typed, the field sets the save once it lets go; over a
+    # file holding another result, "save checkpoint" asks, and "overwrite" writes.
+    shown = {}
+    typing, clicks = typed_and_clicked(monkeypatch, shown)
+    polyscope.show(1)
+    assert shown["##saveremesh"][-1] == ("remesh.msh", "")
+    clicks.append("save checkpoint##checkpointremesh")
+    polyscope.show(1)
+    assert b.message == "saved remesh.msh" and b.stage("remesh")["save"] == "remesh"
     assert checkpoint.verified(str(tmp_path / "remesh"))["key"] == result["key"]
+    checkpoint.save(result["outputs"], str(tmp_path / "foreign"), key="another result")
+    typing["##saveremesh"] = "foreign.msh"
+    polyscope.show(2)
+    assert b.stage("remesh")["save"] == "foreign"
+    assert shown["##saveremesh"][-1] == ("remesh.msh", "foreign.msh")
+    # It asks: "overwrite" is the popup's (opened and answered in one show(): the mock closes a
+    # popup between two).
+    clicks += ["save checkpoint##checkpointremesh", "overwrite"]
+    polyscope.show(2)
+    assert not clicks and b.message == "saved foreign.msh"
+    assert checkpoint.verified(str(tmp_path / "foreign"))["key"] == result["key"]
+    typing["##saveremesh"] = ""
+    polyscope.show(1)
+    assert "save" not in b.stage("remesh")
+
+
+def test_a_simulation_stage_has_a_frames_field_that_sets_save_frames(tmp_path, monkeypatch):
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("remesh", "isotropic_remeshing")
+    b.add_stage("sim", "polyfem_sim")
+    with pytest.raises(ValueError, match="only a simulation"):
+        b.set_frames("remesh", "f")
+    with pytest.raises(ValueError, match="run it first"):
+        b.save_frames("sim", "f")
+    # The simulation's result, without PolyFEM: a tet, and its one frame moved up by 0.5.
+    tet = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+           "vertex_attributes": {"displacement_1": np.tile([0.0, 0.0, 0.5], (4, 1))},
+           "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                     "attributes": {}}}}
+    b.pipeline.results["sim"] = {"outputs": {"mesh": tet}, "report": {"time": [0.1]},
+                                 "key": "result key", "source": "run", "log": None}
+
+    # Only the simulation has the field. None set, "write frames" writes into the hint's
+    # folder and sets it; typed, the field sets the folder; over frames the stage did not
+    # write, "write frames" asks; emptied, none.
+    shown = {}
+    typing, clicks = typed_and_clicked(monkeypatch, shown)
+    gui.run_window(b, "mock")
+    assert shown["##save_framessim"][-1] == ("sim_frames", "")
+    assert "##save_framesremesh" not in shown and "##saveremesh" in shown
+    clicks.append("write frames##framessim")
+    polyscope.show(1)
+    assert b.message == "saved sim_frames" and b.stage("sim")["save_frames"] == "sim_frames"
+    assert sorted(os.listdir(tmp_path / "sim_frames")) == ["sim.pvd", "sim_1.vtu",
+                                                           "sim_frames.json"]
+    typing["##save_framessim"] = "out/f"
+    polyscope.show(2)
+    assert b.stage("sim")["save_frames"] == "out/f"
+    assert shown["##save_framessim"][-1] == ("sim_frames", "out/f")
+    (tmp_path / "out" / "f").mkdir(parents=True)
+    (tmp_path / "out" / "f" / "sim.pvd").write_text("not this stage's")
+    clicks += ["write frames##framessim", "overwrite"]  # it asks, as the checkpoint's does
+    polyscope.show(2)
+    assert not clicks and b.message == "saved out/f"
+    assert 'file="sim_1.vtu"' in (tmp_path / "out" / "f" / "sim.pvd").read_text()
+    b.save(str(tmp_path / "p.json"))
+    assert Pipeline.load(str(tmp_path / "p.json")).stages[1]["save_frames"] == "out/f"
+    typing["##save_framessim"] = ""
+    polyscope.show(1)
+    assert "save_frames" not in b.stage("sim")
 
 
 def slow(b, name):
@@ -580,7 +853,7 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
     log = tmp_path / "s.log"
     log.write_text("\n".join(lines) + "\n")
     b = gui.Gui(Pipeline([], str(tmp_path)))
-    b.logs["s"], b.log_stage, b.unfold_log, b.plotting = str(log), "s", True, True
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
     implot = pytest.importorskip("polyscope.implot")
     line, setup = implot.PlotLine, implot.SetupAxes
     drawn, fits = {}, []
@@ -593,6 +866,132 @@ def test_the_log_plot_reads_each_operation_of_a_simwild_log(tmp_path, monkeypatc
                      "##max relative quality": [25, 0.9, 0.8]}
     # Fit to the data on the frame it was read, then left as zoomed.
     assert fits[:3] == [implot.ImPlotAxisFlags_AutoFit] * 3 and set(fits[3:]) == {0}
+
+
+def test_the_log_plot_reads_the_energy_of_an_offset_log(tmp_path, monkeypatch):
+    p = "[2026-12-02 16:49:15.712] [wmtk] [info] "
+    lines = [
+        p + "\t[energy step] turn 0 start: E 30 | AMIPS term 40 | band term -10",  # construction
+        "========it 0========",
+        p + "==splitting 0==",
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 0 tetwild: E -9 | AMIPS term 1 | band term -10",
+        p + "\t[energy step] turn 1 start: E -9 | AMIPS term 1 | band term -10",  # measured again
+        p + "==collapsing 0==",
+        p + "==smoothing 0==",
+        p + "\t[exact_swept] front moves: 3 solves, accepted at full step 3",
+        p + "\t[energy step] turn 1 ops: E -9.5 | AMIPS term 0.75 | band term -10.25",
+        p + "\t[energy step] turn 2 start: E -9.4 | AMIPS term 0.8 | band term -10.2",  # moved
+        p + "==smoothing 0==",
+        p + "\t[energy step] turn 2 ops: E -9.6 | AMIPS term 0.7 | band term -10.3"]
+    steps = [(-0.5, 0, "start", 30.0, 40.0, -10.0), (1.5, 0, "tetwild", -9.0, 1.0, -10.0),
+             (1.5, 1, "start", -9.0, 1.0, -10.0), (3.5, 1, "ops", -9.5, 0.75, -10.25),
+             (3.5, 2, "start", -9.4, 0.8, -10.2), (4.5, 2, "ops", -9.6, 0.7, -10.3)]
+    # Each between the operations it came after and before; an iteration starts at "it 0" and
+    # at each turn's first line.
+    assert gui._energy(lines) == {"steps": steps, "iterations": [0, 2, 4], "swept": True}
+    assert gui._passes(steps) == steps[:2] + steps[3:]  # turn 1's start repeats the line before
+    assert gui._operations(lines)["ops"] == []  # no simwild operations
+
+    log = tmp_path / "s.log"
+    log.write_text("\n".join(lines) + "\n")
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.logs["s"], b.log_stage, b.unfold_log, b.log_tab = str(log), "s", True, "plot"
+    implot = pytest.importorskip("polyscope.implot")
+    line = implot.PlotLine
+    drawn = {}
+    monkeypatch.setattr(implot, "PlotLine", lambda label, xs, ys: (
+        drawn.__setitem__(label, (list(xs), list(ys))), line(label, xs, ys))[1])
+    gui.run_window(b, "mock")
+    bound = " (upper bound: exact_swept)"
+    x = [-0.5, 1.5, 1.5, 3.5, 3.5, 4.5]
+    assert drawn == {f"##E{bound}": (x, [30, -9, -9, -9.5, -9.4, -9.6]),
+                     "##AMIPS term": (x, [40, 1, 1, 0.75, 0.8, 0.7]),
+                     f"##band term{bound}": (x, [-10, -10, -10, -10.25, -10.2, -10.3])}
+    b.by_pass, b.unfold_log = True, True  # a show() after run_window's starts the log folded
+    polyscope.show(1)
+    assert drawn[f"##E{bound}"] == ([0, 1, 2, 3, 4], [30, -9, -9.5, -9.4, -9.6])
+
+
+def test_stats_count_each_body_and_read_amips_as_the_engine():
+    h, z = np.sqrt(3), np.sqrt(2 / 3)
+    V = np.array([(0, 0, 0), (1, 0, 0), (0.5, h / 2, 0), (0.5, h / 6, z), (0.5, h / 6, -z),
+                  (0.5, h / 6, 2 * z)])
+    # The regular tet, it stretched to twice its height (J = diag(1, 1, 2): AMIPS 6 / 2^(2/3)),
+    # its mirror image below the base (regular), and that one turned inside out.
+    tets = np.array([(0, 1, 2, 3), (0, 1, 2, 5), (0, 2, 1, 4), (0, 1, 2, 4)])
+    tags = np.array([(1, 0), (1, 1), (0, 1), (0, 0)], np.uint8)  # an overlay on a, untagged
+    mesh = {"V": V, "cells": {"tetrahedron": {"connectivity": tets, "attributes": {
+        "tags": {"values": tags, "labels": ["a", "b"]}}}}}
+    stretched = 6 / 2 ** (2 / 3)
+    stats = gui._stats(mesh)
+    assert stats["cell"] == "T"
+    assert stats["whole"] == pytest.approx((6, 4, 3, np.inf))
+    assert [b[0] for b in stats["bodies"]] == ["a", "b", viewer.UNTAGGED]
+    assert [b[1:] for b in stats["bodies"]] == [pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((5, 2, 3, stretched)),
+                                                pytest.approx((4, 1, np.inf, np.inf))]
+    # A 2D mesh's triangle turned clockwise is inverted; a surface's has no side to turn.
+    tris = np.array([(0, 1, 2), (0, 2, 1)])
+    assert list(gui._amips(V[:3], tris)) == pytest.approx([2, np.inf])
+    surface = np.array([(0, 1, 2), (0, 2, 1), (0, 1, 3)])
+    assert list(gui._amips(V[:4], surface)[:2]) == pytest.approx([2, 2])
+
+
+def test_the_run_column_reads_what_an_offset_run_did_from_its_report():
+    assert gui._run_notes({"#unrounded": 0}) == ""  # not an offset's loop
+    assert gui._run_notes({"loop_turns": 9, "converged": True}) == "9 turns, converged"
+    assert gui._run_notes({
+        "loop_turns": 4, "converged": False, "remesh_pass_before_growth": False,
+        "remesh_pass_after_growth": True}) == (
+        "4 turns, not converged | remesh passes: after growth")
+    assert gui._run_notes({"loop_turns": 2, "remesh_pass_after_growth": False}) == (
+        "2 turns | remesh passes: none")
+
+
+def test_the_stats_table_shows_each_stage_and_the_time_its_run_took(tmp_path, monkeypatch):
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("remesh", "isotropic_remeshing")
+    for key, value in {"length_rel": 0.3, "eps_rel": 1e-2, "max_iterations": 2,
+                       "num_threads": 0, "use_sample_envelope": False}.items():
+        b.set_option("remesh", key, value)
+    b.add_stage("simplify", "qslim")
+    b.set_option("simplify", "target_rel", 0.6)
+    b.set_option("simplify", "eps_rel", 1e-2)
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    b.log_tab, b.unfold_log = "stats", True
+    gui.run_window(b, "mock")
+    assert shown.count("not run") >= 2  # each frame, both stages
+    b.start(until="remesh")
+    b.thread.join()
+
+    def row(g):
+        """The texts of the remesh row as the window shows them: vertices, cells, min and max
+        AMIPS, time."""
+        shown.clear()
+        g.unfold_log = True  # a show() after run_window's starts the log window folded again
+        polyscope.show(1)
+        v, f, lo, hi = g._stage_stats("remesh")["whole"]
+        want = [f"{v:,}", f"{f:,} F", f"{lo:.4g}", f"{hi:.4g}"]
+        k = next(k for k in range(len(shown)) if shown[k:k + 4] == want)
+        return shown[k:k + 5]  # the "run" column is empty: not an offset
+    mesh = b.pipeline.results["remesh"]["outputs"]["mesh"]
+    first = row(b)
+    faces = len(mesh["cells"]["triangle"]["connectivity"])
+    assert first[:2] == [f"{len(mesh['V']):,}", f"{faces:,} F"]
+    assert first[4].endswith(" s") and "not run" in shown  # remesh ran; simplify did not
+    b.save(str(tmp_path / "p.json"))
+    again = gui.Gui(Pipeline.load(str(tmp_path / "p.json")), str(tmp_path / "p.json"))
+    again.log_tab = "stats"
+    gui.run_window(again, "mock")
+    again.start(until="remesh")
+    again.thread.join()
+    assert row(again) == first  # the same mesh, and its run's time from the cache
 
 
 def test_move_places_an_input_in_input_transform_of_its_simwild_readers(tmp_path):
@@ -905,3 +1304,341 @@ def test_a_tracking_stage_reads_the_last_history(tmp_path):
     b.add_stage("collapse", "shortest_edge_collapse")
     b.add_stage("map_again", "tracking")
     assert b.stage("map_again")["options"]["history"] == {"from": "remesh", "report": "history"}
+
+
+def test_a_running_simulation_shows_its_frames_so_far(tmp_path, monkeypatch):
+    """The frames a simulation sends while it runs (Pipeline.run's on_frame, through the queue):
+    the first shows the stage alone, at rest, then each goes on its slider; the result then
+    replaces that view, on the frame shown. A frame of another run starts the view again. While
+    it runs, the top of the view counts the frame drawn out of the last step."""
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)), str(tmp_path / "p.json"))
+    b.add_input("box", "box.obj")
+    b.add_stage("sim", "polyfem_sim")
+    b.set_option("sim", "time", {"tend": 0.2, "dt": 0.1})  # steps 0, 1, 2
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+
+    def counted():
+        found = [t for t in shown if t.startswith("frame ")]
+        shown.clear()
+        return found
+    gui.run_window(b, "mock")
+    assert counted() == []
+    b.viewer.set_stage("box", {"mesh": pipeline.read_input(str(tmp_path / "box.obj"))})
+    rest = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+            "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                      "attributes": {}}}}
+    U = [np.tile([0.0, 0.0, 0.5 * k], (4, 1)) for k in range(3)]
+    for k in range(2):
+        b.queue.put(("frame", "sim", (rest, k, 0.1 * k, U[k])))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert [s["shown"] for s in b.viewer.stages if s["name"] != "sim"] == [False]
+    assert sim["shown"] and sim["frames"]["steps"] == [0, 1] and sim["frames"]["frame"] == 1
+    assert counted() == ["frame 1/2"]
+    b.viewer._frame(sim, 0)  # the slider moved back: the count follows the frame drawn
+    polyscope.show(1)
+    assert counted() == ["frame 0/2"]
+    b.queue.put(("frame", "sim", (rest, 2, 0.2, U[2])))
+    polyscope.show(1)
+    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 0
+    assert counted() == ["frame 0/2"]
+    b.viewer._frame(sim, 2)
+    polyscope.show(1)
+    assert counted() == ["frame 2/2"]
+
+    done = dict(rest, vertex_attributes={f"displacement_{k}": u for k, u in enumerate(U)})
+    b.queue.put(("done", "sim", {"outputs": {"mesh": done}, "report": {"time": [0, 0.1, 0.2]},
+                                 "key": "k", "source": "run", "log": None}))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert b.viewed["sim"] == "k" and "sim" not in b.live
+    assert sim["frames"]["steps"] == [0, 1, 2] and sim["frames"]["frame"] == 2
+    assert counted() == []  # done: no count
+
+    again = dict(rest)  # a new run: its own mesh at rest
+    b.queue.put(("frame", "sim", (again, 0, 0.0, U[0])))
+    polyscope.show(1)
+    sim = next(s for s in b.viewer.stages if s["name"] == "sim")
+    assert sim["frames"]["steps"] == [0] and "sim" not in b.viewed
+    polyscope.clear_user_callback()
+
+
+# A PolyFEM operation's log, as PolyFEM and the operations write it (gui._polyfem).
+DEBUG = "[2026-12-15 16:53:01.573] [polyfem] [debug] "
+INFO = "[2026-12-15 16:53:01.574] [polyfem] [info] "
+CALL = INFO + "Using variational formulation: NonlinearElasticTransient"
+
+
+def _newton(k, gradient, change="nan"):
+    return (DEBUG + f"[SparseNewton][RobustArmijo] iters={k} Δf={change} ‖∇f‖={gradient} "
+            "‖∇f‖_rel=nan ‖Δx‖=0.02 (stopping criteria: iters=1000 Δf=0 ‖∇f‖=1e-06)")
+
+
+def _starting(f0):
+    return (DEBUG + f"Starting SparseNewton with RobustArmijo solve f₀={f0} (stopping criteria: "
+            "iters=1000 Δf=0 ‖∇f‖=1e-06 ‖∇f‖_rel=1e-08)")
+
+
+def _finished(reason, iterations, gradient):
+    return (INFO + f"\x1b[32m[SparseNewton][RobustArmijo] Finished: {reason} took 0.85s "
+            f"(iters={iterations} Δf=3e-13 ‖∇f‖={gradient} ‖∇f‖_rel=1e-09)\x1b[0m")
+
+
+def _distance(active, dhat):
+    return DEBUG + f"Minimum distance during solve: {active}, active distance: {active}, dhat: {dhat}"
+
+
+# minimum separation, strategy stiffness: its first solve done, its second running.
+SEPARATING = [
+    "  collision side 1 ('a & ambient'): 4 faces",
+    "[minimum_separation] strategy stiffness, sep 2.000000e-03, max_iterations 10, "
+    "max_nl_iterations 1000",
+    CALL, _distance(7.9e-05, 0.00202), _newton(0, 9365.64), _newton(1, 8684.14),
+    _finished("Relative gradient vector too small", 2, 1.1e-05),
+    "Current active distance: 1.777508e-03  (kappa=1.000000e+00)",
+    "Deficit 2.424917e-04 (tolerance 2.000000e-05, exponent -0.500); raising barrier stiffness "
+    "x100 to 1.000000e+02",
+    CALL, _distance(1.968e-03, 0.00202), _newton(0, 448.2)]
+SEPARATED = SEPARATING + [
+    _finished("Gradient vector norm too small", 1, 3.3e-09),
+    "Current active distance: 2.010157e-03  (kappa=1.000000e+02)",
+    "Desired separation achieved (active distance 2.010157e-03 >= 2.000000e-03, bounded above by "
+    "dhat=2.020000e-03). Stopping."]
+# laplacian smoothing: its one solve running.
+SMOOTHING = ["[laplacian_smoothing] max_nl_iterations 1000", CALL, _newton(0, 0.025),
+             _newton(1, 0.00031)]
+
+
+def test_a_separation_log_tells_its_solves():
+    p = gui._polyfem(SEPARATING)
+    assert (p["strategy"], p["sep"], p["solve_cap"], p["newton_cap"], p["ended"]) == (
+        "stiffness", 2e-3, 10, 1000, None)
+    first, second = p["solves"]
+    assert first == {"newton": [(0, 9365.64), (1, 8684.14)], "f0": None, "energy": [None, None],
+                     "finished": ("Relative gradient vector too small", 2, 1.1e-05),
+                     "active": 7.9e-05, "dhat": 0.00202, "gap": 1.777508e-03, "kappa": 1.0,
+                     "probe": False, "overshot": False}
+    assert second["newton"] == [(0, 448.2)] and second["finished"] is None
+    assert (second["active"], second["gap"], second["kappa"]) == (1.968e-03, None, None)
+    columns = gui._solve_columns("minimum_separation", p)
+    assert columns == ["solve", "kappa", "Newton iterations", "gradient", "stopped", "gap"]
+    assert gui._solve_row(1, first, columns, False) == [
+        "1", "1", "2", "1.1e-05", "Relative gradient vector too small", "1.7775e-03"]
+    assert gui._solve_row(2, second, columns, True) == [
+        "2", "", "1 so far", "448", "solving", "1.9680e-03 (solving)"]
+    assert gui._solve_row(2, second, columns, False)[4:] == ["unfinished", ""]  # a log cut short
+    assert gui._counter_text("minimum_separation", p) == \
+        "solve 2, Newton 1/1000, gap 1.968e-03 / 2.000e-03"
+    assert gui._progress_title("minimum_separation", p, True) == (
+        "minimum separation, strategy stiffness, target sep 2.0000e-03, at most 1000 Newton "
+        "iterations a solve: running")
+
+    p = gui._polyfem(SEPARATED)
+    assert p["ended"] == "reached" and p["solves"][1]["kappa"] == 100.0
+    assert gui._progress_title("minimum_separation", p, False).endswith(": reached the target sep")
+    assert gui._counter_text("minimum_separation", p) == \
+        "solve 2, Newton 1/1000, gap 2.010e-03 / 2.000e-03"
+
+
+def test_a_dhat_ramp_log_tells_its_probe_and_overshoot():
+    lines = [
+        "[minimum_separation] strategy dhat, sep 1.500000e-03, max_iterations 2, "
+        "max_nl_iterations 500",
+        CALL, _distance(1e-03, 0.0015), _finished("Gradient vector norm too small", 0, 0.0),
+        "Probe: initial gap 1.000000e-03", "Starting dhat ramp at 1.900000e-03",
+        CALL, _distance(1.6e-03, 0.0019), _newton(0, 10.0),
+        _finished("Gradient vector norm too small", 1, 1e-09),
+        "Current active distance: 1.600000e-03",
+        "Overshot target separation. Reverting to previous state. Reducing line search alpha to "
+        "0.500000", "Updated dhat to 1.450000e-03 for next iteration",
+        CALL, _distance(1.4e-03, 0.00145), _newton(0, 5.0),
+        _finished("Gradient vector norm too small", 1, 1e-09),
+        "Current active distance: 1.400000e-03",
+        "Reached maximum iterations (2) without achieving desired separation. Final active "
+        "distance: 1.400000e-03"]
+    p = gui._polyfem(lines)
+    assert p["ended"] == "max_iterations" and p["newton_cap"] == 500
+    columns = gui._solve_columns("minimum_separation", p)
+    assert columns[1] == "dhat"
+    assert [gui._solve_row(i, s, columns, False) for i, s in enumerate(p["solves"], 1)] == [
+        ["1 (probe)", "0.0015", "0", "0", "Gradient vector norm too small", "1.0000e-03"],
+        ["2", "0.0019", "1", "1e-09", "Gradient vector norm too small",
+         "1.6000e-03, overshot: discarded"],
+        ["3", "0.00145", "1", "1e-09", "Gradient vector norm too small", "1.4000e-03"]]
+    assert gui._progress_title("minimum_separation", p, False).endswith(
+        ": stopped at max_iterations, short of the target sep")
+    already = ["[minimum_separation] strategy dhat, sep 1.0e-03, max_iterations 2, "
+               "nl_max_iterations 500", CALL, _finished("Gradient vector norm too small", 0, 0.0),
+               "Probe: initial gap 2.000000e-03 >= sep 1.000000e-03 — already separated. Stopping."]
+    p = gui._polyfem(already)
+    assert p["ended"] == "already separated" and p["solves"][0]["gap"] == 2e-3
+
+
+def test_each_newton_iteration_has_its_energy():
+    """The energy at each Newton iterate: the solve's f₀, then the last iterate's minus the |Δf|
+    its Newton line logs; each solve from its own f₀; None in a log without f₀. The plot's
+    series run one solve after another, nan where the log does not tell."""
+    lines = [CALL, _starting(1.0), _newton(0, 10.0), _newton(1, 5.0, 0.25),
+             _newton(2, 1.0, 0.125), _finished("Gradient vector norm too small", 3, 1e-09),
+             CALL, _starting("0.5"), _newton(0, 2.0), _newton(1, 1.0, 0.5),
+             CALL, _newton(0, 3.0), _newton(1, 2.0, 0.1)]
+    p = gui._polyfem(lines)
+    first, second, third = p["solves"]
+    assert (first["f0"], first["energy"]) == (1.0, [1.0, 0.75, 0.625])
+    assert first["newton"] == [(0, 10.0), (1, 5.0), (2, 1.0)]
+    assert (second["f0"], second["energy"]) == (0.5, [0.5, 0.0])
+    assert (third["f0"], third["energy"]) == (None, [None, None])
+    gradients, energies, starts = gui._newton_series(p)
+    np.testing.assert_array_equal(gradients, [10.0, 5.0, 1.0, 2.0, 1.0, 3.0, 2.0])
+    np.testing.assert_array_equal(energies, [1.0, 0.75, 0.625, 0.5, 0.0, np.nan, np.nan])
+    assert starts == [0, 3, 5]
+
+
+def test_a_solve_through_regularized_newton_keeps_every_iteration():
+    """PolyFEM's regularized Newton names itself with its weight, "[SparseRegularizedNewton
+    (reg_weight=10)]": its iterations and its "Finished:" line count as plain Newton's do."""
+    regularized = "[SparseRegularizedNewton (reg_weight=10)][RobustArmijo] "
+    lines = [CALL, _newton(0, 471.0), _newton(1, 276.0),
+             DEBUG + regularized + "iters=2 Δf=1e-3 ‖∇f‖=2.5 ‖∇f‖_rel=0.005",
+             DEBUG + "[SparseRegularizedNewton (reg_weight=1e+07)][RobustArmijo] iters=3 "
+             "Δf=1e-4 ‖∇f‖=0.5 ‖∇f‖_rel=0.001",
+             INFO + regularized + "Finished: Iteration limit reached took 922.186s (iters=4 "
+             "Δf=1.68551e-06 ‖∇f‖=2.70491e+06 ‖∇f‖_rel=1)"]
+    solve, = gui._polyfem(lines)["solves"]
+    assert solve["newton"] == [(0, 471.0), (1, 276.0), (2, 2.5), (3, 0.5)]
+    assert solve["finished"] == ("Iteration limit reached", 4, 2.70491e+06)
+
+
+def test_a_smoothing_log_tells_its_newton_iterations():
+    p = gui._polyfem(SMOOTHING)
+    assert p["newton_cap"] == 1000 and len(p["solves"]) == 1 and p["ended"] is None
+    assert gui._counter_text("laplacian_smoothing", p) == "Newton 2/1000, gradient 0.00031"
+    p = gui._polyfem(SMOOTHING + [_finished("Gradient vector norm too small", 3, 9.3e-09)])
+    assert gui._counter_text("laplacian_smoothing", p) == "Newton 3/1000, gradient 9.3e-09"
+    columns = gui._solve_columns("laplacian_smoothing", p)
+    assert columns == ["solve", "Newton iterations", "gradient", "stopped"]
+    assert gui._solve_row(1, p["solves"][0], columns, False) == [
+        "1", "3", "9.3e-09", "Gradient vector norm too small"]
+    assert gui._progress_title("laplacian_smoothing", p, False) == \
+        "laplacian smoothing, at most 1000 Newton iterations a solve"
+    assert gui._polyfem(["[laplacian_smoothing] max_nl_iterations 1000"])["solves"] == []
+    # the names a log from before 2026-12-15 gives the caps
+    assert gui._polyfem(["[laplacian_smoothing] max_iterations 700"])["newton_cap"] == 700
+    old = gui._polyfem(["[minimum_separation] strategy dhat, sep 1.0e-03, max_iterations 2, "
+                        "nl_max_iterations 600"])
+    assert (old["solve_cap"], old["newton_cap"]) == (2, 600)
+
+
+def _polyfem_gui(tmp_path, monkeypatch):
+    """A window on a separation stage, sep, and a smoothing stage, smooth."""
+    monkeypatch.setattr(viewer, "OPEN_ALL", True)
+    monkeypatch.setattr(pipeline, "_in_process", lambda: True)
+    box(tmp_path)
+    b = gui.Gui(Pipeline([], str(tmp_path)))
+    b.add_input("box", "box.obj")
+    b.add_stage("mesh", "simwild")
+    b.add_stage("sep", "minimum_separation")
+    b.add_stage("smooth", "laplacian_smoothing")
+    return b
+
+
+def test_the_progress_tab_shows_each_solve(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    log = tmp_path / "sep.log"
+    log.write_text("\n".join(SEPARATED) + "\n", encoding="utf-8")
+    b.logs["sep"], b.log_stage, b.unfold_log, b.log_tab = str(log), "sep", True, "progress"
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    assert ("minimum separation, strategy stiffness, target sep 2.0000e-03, at most 1000 Newton "
+            "iterations a solve: reached the target sep") in shown
+    start = shown.index("Relative gradient vector too small") - 4
+    assert shown[start:start + 12] == [
+        "1", "1", "2", "1.1e-05", "Relative gradient vector too small", "1.7775e-03",
+        "2", "100", "1", "3.3e-09", "Gradient vector norm too small", "2.0102e-03"]
+    shown.clear()
+    b.logs["smooth"], b.log_stage, b.unfold_log = str(log), "mesh", True  # simwild: no solves
+    polyscope.show(1)
+    assert "no smoothing or separation solve in this log" in shown
+    polyscope.clear_user_callback()
+
+
+def test_a_running_smoothing_or_separation_counts_its_solves(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    sep, smooth = tmp_path / "sep.log", tmp_path / "smooth.log"
+    sep.write_text("\n".join(SEPARATING) + "\n", encoding="utf-8")
+    smooth.write_text("\n".join(SMOOTHING) + "\n", encoding="utf-8")
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    assert not [t for t in shown if t.startswith(("solve ", "Newton "))]  # nothing runs
+    b.pipeline.running = ("sep", str(sep))
+    polyscope.show(1)
+    assert "solve 2, Newton 1/1000, gap 1.968e-03 / 2.000e-03" in shown
+    with open(sep, "a", encoding="utf-8") as f:  # the log grows: the count follows
+        f.write(_newton(1, 97.0) + "\n")
+    shown.clear()
+    polyscope.show(1)
+    assert "solve 2, Newton 2/1000, gap 1.968e-03 / 2.000e-03" in shown
+    b.pipeline.running = ("smooth", str(smooth))
+    shown.clear()
+    polyscope.show(1)
+    assert "Newton 2/1000, gradient 0.00031" in shown
+    b.pipeline.running = None
+    shown.clear()
+    polyscope.show(1)
+    assert not [t for t in shown if t.startswith(("solve ", "Newton "))]
+    polyscope.clear_user_callback()
+
+
+def test_a_running_separation_shows_each_solve_without_a_frame_count(tmp_path, monkeypatch):
+    """A separation's frames, one per solve, go on its slider as a simulation's do, the newest
+    shown; the top of the view counts no frames for it (its solve counter is there)."""
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    imgui = pytest.importorskip("polyscope.imgui")
+    text = imgui.TextUnformatted
+    shown = []
+    monkeypatch.setattr(imgui, "TextUnformatted", lambda t: (shown.append(t), text(t))[1])
+    gui.run_window(b, "mock")
+    rest = {"V": np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+            "cells": {"tetrahedron": {"connectivity": np.array([[0, 1, 2, 3]]),
+                                      "attributes": {}}}}
+    for k in (1, 2):
+        b.queue.put(("frame", "sep", (rest, k, float(k), np.full((4, 3), 0.1 * k))))
+    shown.clear()
+    polyscope.show(1)
+    sep = next(s for s in b.viewer.stages if s["name"] == "sep")
+    assert sep["shown"] and sep["frames"]["steps"] == [1, 2] and sep["frames"]["frame"] == 1
+    assert b.last_step["sep"] is None
+    assert not [t for t in shown if t.startswith("frame ")]
+    polyscope.clear_user_callback()
+
+
+def test_the_plot_tab_shows_newton_iterations_and_the_gap(tmp_path, monkeypatch):
+    b = _polyfem_gui(tmp_path, monkeypatch)
+    log = tmp_path / "sep.log"
+    log.write_text("\n".join(SEPARATED) + "\n", encoding="utf-8")
+    b.logs["sep"], b.log_stage, b.unfold_log, b.log_tab = str(log), "sep", True, "plot"
+    implot = pytest.importorskip("polyscope.implot")
+    line, inf = implot.PlotLine, implot.PlotInfLines
+    drawn, infinite = {}, []
+    monkeypatch.setattr(implot, "PlotLine", lambda label, xs, ys: (
+        drawn.__setitem__(label, (list(xs), list(ys))), line(label, xs, ys))[1])
+    monkeypatch.setattr(implot, "PlotInfLines", lambda label, values, flags=0: (
+        infinite.append((label, list(values), flags)), inf(label, values, flags))[1])
+    gui.run_window(b, "mock")
+    assert drawn == {
+        "##gradient norm per Newton iteration": ([0, 1, 2], [9365.64, 8684.14, 448.2]),
+        "##gap after each solve": ([1, 2], [1.777508e-03, 2.010157e-03])}
+    assert ("solve", [1.5], 0) in infinite
+    assert ("target sep", [2e-3], implot.ImPlotInfLinesFlags_Horizontal) in infinite
+    polyscope.clear_user_callback()

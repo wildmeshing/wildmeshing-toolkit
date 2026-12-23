@@ -59,6 +59,14 @@ void TriOptimizerMesh::mesh_improvement(int max_its)
     double pre_max_metric = std::get<0>(optimization_quality_stats());
     logger().info("max energy {:.6} | stop {:.6}", pre_max_metric, optimization_stop_metric());
     int refine_cooldown = m_params.stuck_refine_cooldown;
+    if (m_params.stuck_refine_min_scalar <= 0 && m_params.stuck_refine_floor() < 1e-3) {
+        logger().info(
+            "stuck refinement may lower the sizing scalar to {:.3g}, following l_min: target "
+            "lengths down to {:.3g} (the fixed floor 1e-3 stops at {:.3g})",
+            m_params.stuck_refine_floor(),
+            m_params.stuck_refine_floor() * m_params.l,
+            1e-3 * m_params.l);
+    }
 
     // The first check of the sizing mesh's stop rule never stops on its progress test.
     m_prev_long_edge_fraction = std::numeric_limits<double>::infinity();
@@ -551,6 +559,13 @@ bool TriOptimizerMesh::round(const Tuple& v)
             return false;
         }
     }
+    // Width zero: rounding moves the vertex, and its double may be off the input it is held to
+    // (vertex_kept_exact()). An eps envelope absorbs the rounding step.
+    if (m_params.zero_width_envelope && !held_at_vertex(i)) {
+        m_vertex_attribute[i].m_is_rounded = false;
+        m_vertex_attribute[i].m_exact = old_exact;
+        return false;
+    }
 
     return true;
 }
@@ -788,10 +803,16 @@ bool TriOptimizerMesh::is_edge_on_bbox(const std::array<size_t, 2>& vids) const
     return m_edge_attribute[eid].m_is_bbox_fs >= 0;
 }
 
-void TriOptimizerMesh::set_input_curve_points(const MatrixXd& V, const MatrixXi& E)
+void TriOptimizerMesh::set_input_curve_points(
+    const MatrixXd& V,
+    const MatrixXi& E,
+    const std::vector<LabelIds>& E_labels)
 {
+    if (!E_labels.empty() && E_labels.size() != size_t(E.rows())) {
+        log_and_throw_error("{} input curve segments and {} label sets", E.rows(), E_labels.size());
+    }
     // Vertices merged by exact position, so curves of different inputs meet, and each segment
-    // counted once.
+    // counted once, with the labels of every copy.
     std::map<std::array<double, 2>, size_t> id_of;
     std::vector<Vector2d> P;
     const auto id = [&](const Eigen::Index v) {
@@ -800,19 +821,27 @@ void TriOptimizerMesh::set_input_curve_points(const MatrixXd& V, const MatrixXi&
         if (added) P.push_back(p);
         return it->second;
     };
-    std::set<std::array<size_t, 2>> segments;
+    std::map<std::array<size_t, 2>, LabelIds> segments;
     for (Eigen::Index i = 0; i < E.rows(); ++i) {
         const size_t a = id(E(i, 0)), b = id(E(i, 1));
-        if (a != b) segments.insert({{std::min(a, b), std::max(a, b)}});
+        if (a == b) continue;
+        LabelIds& labels = segments[{{std::min(a, b), std::max(a, b)}}];
+        if (!E_labels.empty()) labels.merge(E_labels[i]);
     }
-    std::vector<size_t> valence(P.size(), 0);
-    for (const auto& s : segments) {
-        ++valence[s[0]];
-        ++valence[s[1]];
+    std::vector<std::vector<LabelIds>> at(P.size());
+    for (const auto& [s, labels] : segments) {
+        at[s[0]].push_back(labels);
+        at[s[1]].push_back(labels);
     }
+    // As anchor_feature_points() reads the tracked curves: where one input's curve ends, or the
+    // application's count rule holds.
     std::vector<Vector2d> points;
     for (size_t i = 0; i < P.size(); ++i) {
-        if (valence[i] != 2 && holds_order2_vertex(valence[i])) points.push_back(P[i]);
+        const size_t valence = at[i].size();
+        if (valence == 0) continue;
+        if (some_label_on_one(at[i]) || (valence != 2 && holds_order2_vertex(valence))) {
+            points.push_back(P[i]);
+        }
     }
     logger().info("input's own curves: {} curve ends and junctions", points.size());
     m_input_curve_points = std::move(points);
@@ -835,10 +864,12 @@ bool TriOptimizerMesh::anchor_feature_point(const size_t vid, const double radiu
 
 bool TriOptimizerMesh::anchor_feature_point(
     const size_t vid,
-    const double radius,
+    const double radius_given,
     const Vector2d& centre)
 {
     assert(m_track_feature_points);
+    // Width zero holds a point exactly: the ball is its centre (feature_point_ball_contains()).
+    const double radius = m_params.zero_width_envelope ? 0. : radius_given;
     size_t& f = m_feature_point_attribute[vid].m_feature_point_id;
     if (f != NO_FEATURE_POINT) {
         m_feature_point_radius[f] = std::min(m_feature_point_radius[f], radius);
@@ -857,7 +888,7 @@ size_t TriOptimizerMesh::anchor_feature_points(
 {
     // {vertex, radius, centre}: the order-2 vertices first, then the input points.
     std::vector<std::tuple<size_t, double, Vector2d>> anchors;
-    size_t n_ends = 0, n_junctions = 0, n_free = 0;
+    size_t n_ends = 0, n_junctions = 0, n_input_ends = 0, n_free = 0;
     // With the input's own curve points (m_input_curve_points), an order-2 vertex is the
     // input's only where one of them is in its ball, which is then centred there, as in 3D; any
     // other the simplification made, and its ball is centred where it is. An input point keeps
@@ -878,16 +909,21 @@ size_t TriOptimizerMesh::anchor_feature_points(
     }
     for (const Tuple& t : get_vertices()) {
         const size_t vid = t.vid(*this);
-        size_t n_segments = 0;
+        // Each tracked segment's labels: one input's curve ends where a label is on exactly one
+        // of them (some_label_on_one()), anchored whatever the application's count rule.
+        std::vector<LabelIds> sets;
         for (const Tuple& e : get_one_ring_edges_for_vertex(vid)) {
-            n_segments += is_edge_on_surface(e);
+            if (is_edge_on_surface(e)) sets.push_back(m_edge_attribute[e.eid(*this)].labels());
         }
-        if (n_segments == 0 || n_segments == 2) continue;
-        if (!holds_order2_vertex(n_segments)) {
+        const size_t n_segments = sets.size();
+        if (n_segments == 0) continue;
+        const bool input_ends = some_label_on_one(sets);
+        if (n_segments == 2 && !input_ends) continue;
+        if (!input_ends && !holds_order2_vertex(n_segments)) {
             ++n_free;
             continue;
         }
-        ++(n_segments == 1 ? n_ends : n_junctions);
+        ++(n_segments == 1 ? n_ends : n_segments == 2 ? n_input_ends : n_junctions);
         const Vector2d& p = m_vertex_attribute[vid].m_posf;
         if (m_input_curve_points && !is_input_point[vid]) {
             // The nearest curve point, tested as the anchor will hold it
@@ -977,10 +1013,11 @@ size_t TriOptimizerMesh::anchor_feature_points(
     label_feature_points(input_point_vids);
     logger().info(
         "feature points: {} curve ends, {} junctions ({} more left free by the application's "
-        "rule), {} input points; {} anchored",
+        "rule), {} where one input's curve ends, {} input points; {} anchored",
         n_ends,
         n_junctions,
         n_free,
+        n_input_ends,
         input_point_vids.size(),
         n_anchored);
     return n_anchored;
@@ -1025,6 +1062,11 @@ bool TriOptimizerMesh::collapse_breaks_feature_point(const size_t v1_id, const s
     //
     // Two anchors further apart than the radius are still protected, because then v2 --
     // sitting on one of them -- is more than the radius from the other and fails this test.
+    // Radius zero holds the centre alone, compared exactly, which a vertex off the doubles is not.
+    if (m_params.zero_width_envelope) {
+        return !m_vertex_attribute[v2_id].m_is_rounded ||
+               m_vertex_attribute[v2_id].m_posf != m_feature_points[f1];
+    }
     const double r = m_feature_point_radius[f1];
     return (m_vertex_attribute[v2_id].m_posf - m_feature_points[f1]).squaredNorm() > r * r;
 }
@@ -1037,6 +1079,12 @@ bool TriOptimizerMesh::feature_point_ball_contains(const size_t vid, const Vecto
     const size_t f = m_feature_point_attribute[vid].m_feature_point_id;
     if (f == NO_FEATURE_POINT) {
         return true;
+    }
+    // Radius zero (zero_width_envelope, anchor_feature_point()) holds the centre alone, compared
+    // exactly: a squared distance underflows to zero short of it. Every caller asks about the
+    // vertex where it now is, and one off the doubles is not at a double centre.
+    if (m_params.zero_width_envelope) {
+        return m_vertex_attribute[vid].m_is_rounded && p == m_feature_points[f];
     }
     // A ball, not a pin. The vertex may move anywhere within the radius of the feature it
     // stands for, which is exactly the guarantee the envelope gives everywhere else.
@@ -1177,7 +1225,7 @@ void TriOptimizerMesh::init_input_envelopes(
             }
             E_b.push_back(e);
         }
-        auto env = std::make_shared<Envelope>(exact);
+        auto env = make_input_envelope(exact);
         env->init(V_b, E_b, eps);
         return env;
     };
@@ -1199,6 +1247,65 @@ void TriOptimizerMesh::init_input_envelopes(
         }
     }
     m_input_envelopes.set(std::move(members));
+}
+
+std::shared_ptr<Envelope> TriOptimizerMesh::make_input_envelope(const bool exact) const
+{
+    if (m_params.zero_width_envelope && m_params.smoothing_mode == "penalty") {
+        log_and_throw_error(
+            "zero_width_envelope needs smoothing_mode \"projected\": the "
+            "penalty is in units of eps, which is 0");
+    }
+    auto env = std::make_shared<Envelope>(exact || m_params.zero_width_envelope);
+    env->zero_width = m_params.zero_width_envelope;
+    return env;
+}
+
+bool TriOptimizerMesh::vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids)
+    const
+{
+    const auto& VA = m_vertex_attribute;
+    if (env.zero_width && !(VA[vids[0]].m_is_rounded && VA[vids[1]].m_is_rounded)) {
+        return env.is_outside_exact(
+            std::array<Vector2r, 2>{{VA[vids[0]].pos(), VA[vids[1]].pos()}});
+    }
+    return env.is_outside(std::array<Vector2d, 2>{{VA[vids[0]].m_posf, VA[vids[1]].m_posf}});
+}
+
+bool TriOptimizerMesh::vertices_outside(const Envelope& env, const size_t vid) const
+{
+    const auto& v = m_vertex_attribute[vid];
+    if (env.zero_width && !v.m_is_rounded) return env.is_outside_exact(v.pos());
+    return env.is_outside(v.m_posf);
+}
+
+bool TriOptimizerMesh::held_at_vertex(const size_t vid) const
+{
+    // The tracked segments themselves, not m_is_on_surface first as 3D does: topological_offset's
+    // march split leaves the flag unset on a vertex of a tracked segment, and the rounding sweep
+    // then rounded it off the segment (zero-width-split-keeps-the-exact-midpoint-on-a-slanted-
+    // segment-2d).
+    const simplex::SimplexCollection surf = get_surface_edges_for_vertex(vid);
+    for (const simplex::Edge& e : surf.edges()) {
+        const auto& ev = e.vertices();
+        const size_t eid = std::get<1>(tuple_from_edge(ev));
+        if (surface_segment_is_outside(ev[0], ev[1], m_edge_attribute[eid])) return false;
+    }
+    return feature_point_ball_contains(vid, m_vertex_attribute[vid].m_posf);
+}
+
+bool TriOptimizerMesh::vertex_kept_exact(const size_t vid)
+{
+    auto& v = m_vertex_attribute[vid];
+    if (!m_params.zero_width_envelope || v.m_is_rounded) return false;
+    // Ask held_at_vertex() with the vertex at its double position, as round() would leave it.
+    const auto exact = v.m_exact;
+    v.set_pos_to_posf();
+    v.m_is_rounded = true;
+    const bool held = held_at_vertex(vid);
+    v.m_is_rounded = false;
+    v.m_exact = exact;
+    return !held;
 }
 
 void TriOptimizerMesh::require_box_boundary(const std::string& who) const

@@ -18,7 +18,6 @@
 #include <limits>
 #include <map>
 #include <numeric>
-#include <queue>
 #include <set>
 #include <vector>
 
@@ -248,8 +247,7 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     }
 
     // A flip across a junction would detach the new diagonal from one of the boundaries the old
-    // edge lay on: refuse when the endpoints' labels differ from the apexes'. 3D twin: the
-    // face_mask comparison in swap_before_surface().
+    // edge lay on: refuse when the endpoints' labels differ from the apexes'.
     if (edge_boundary_labels({{t.vid(*this), t.switch_vertex(*this).vid(*this)}}) !=
         edge_boundary_labels({{c, d}})) {
         return false;
@@ -260,6 +258,8 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     // outside the two changes energy. Without the band term when it cancels (tri_energy(), BAND
     // TERM THAT CANCELS): both faces share one label, which the new faces keep. Last, so only a
     // flip every other test admitted pays for it. As in 3D (swap_before_interior()).
+    // TriWild's rules (m_op_rules): no sum rule, so no before-half.
+    if (triwild_rules()) return true;
     const std::vector<size_t> fids = {t.fid(*this), opp->fid(*this)};
     const bool band_cancels = band_term_cancels(fids);
     m_swap_band_cancels.local() = band_cancels;
@@ -329,10 +329,10 @@ std::shared_ptr<Envelope> TopoOffsetTriMesh::containment_for(
     // lock is taken.
     const std::shared_ptr<Envelope> region = envelope_for_labels(region_labels);
 
-    // The offset side, for the operations of the frozen-front final pass only: in the loop the
+    // The offset side, for the operations of a remesh pass only: in the loop the
     // offset boundary is held to no envelope, by the operations or the smoother (see
     // smoothing_containment_envelope()), since placing the front is what moves it. Null until
-    // the final pass builds it. As in 3D.
+    // a remesh pass builds it. As in 3D.
     const bool hold_offset = on_offset && m_offset_envelope != nullptr && m_freeze_front;
 
     if (!hold_offset) return region; // may itself be null: nothing contains this simplex
@@ -374,13 +374,17 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
         ++m_repulsion_embed_refused;
         return false;
     }
-    // "exact_swept": the two sums, without the band term (band_term_cancels()), plus the band
-    // term's change (swap_swept_change()).
-    double after = tri_energy_sum(made, !m_swap_band_cancels.local());
-    if (swept_rule()) after += swap_swept_change(made);
-    if (!(after < m_swap_energy_before.local())) {
-        ++iter_cnt_swap_energy_reject; // a NaN refuses
-        return false;
+    // TriWild's rules (m_op_rules): the engine's max rule decided before this hook
+    // (swap_quality_allowed()); no sum rule. As 3D's.
+    if (!triwild_rules()) {
+        // "exact_swept": the two sums, without the band term (band_term_cancels()), plus the band
+        // term's change (swap_swept_change()).
+        double after = tri_energy_sum(made, !m_swap_band_cancels.local());
+        if (swept_rule()) after += swap_swept_change(made);
+        if (!(after < m_swap_energy_before.local())) {
+            ++iter_cnt_swap_energy_reject; // a NaN refuses
+            return false;
+        }
     }
     ++iter_cnt_swap;
     return true;
@@ -389,22 +393,10 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
 bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
     const size_t v2_id = collapse_cache.local().v2_id;
-    // growth_mode "individual_op_reject": the edges through the survivor are every offset edge
-    // the collapse changed (it moves no vertex); refused, the engine rolls the collapse back, as
-    // for the energy rule below and in the same place, before the base's hook. As in 3D
-    // (collapse_after_connectivity()).
-    if (const int before = m_collapse_turned_before.local(); before >= 0) {
-        std::set<std::array<size_t, 2>> f;
-        turned_front_edges_at(v2_id, f);
-        if (int(f.size()) > before) {
-            ++m_turned_reject_collapse;
-            return false;
-        }
-    }
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
-    // (collapse_before_vertex()). A tie passes, as in TriWild's collapse rule, which
+    // (collapse_rules_and_state()). A tie passes, as in TriWild's collapse rule, which
     // collapse_quality_allowed() switches off; a NaN refuses.
     //
     // HERE, first, before the base's after-hook: TriMesh::collapse_edge() has committed the
@@ -414,10 +406,9 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
     // which counts the collapse as done: a refusal after it would be counted as a collapse and
     // then rolled back. The 3D twin applies the rule in collapse_after_connectivity(), an engine
     // hook 2D does not have; a refusal here returns false and the engine rolls the collapse back.
-    //
-    // Not in coarsening, where the engine skips its own collapse rule as well and judges the
-    // region after re-smoothing.
-    if (!m_coarsen_mode) {
+    // Not under TriWild's rules (m_op_rules), where the engine's collapse_quality_allowed()
+    // decides. As 3D's.
+    if (!triwild_rules()) {
         const CollapseVolume& cv = m_collapse_volume.local();
         double after = 0.;
         for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
@@ -453,22 +444,6 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
     if (!TriOptimizerMesh::collapse_edge_after(t)) {
         return false;
     }
-    // Coarsening keeps an absolute bar besides, because it runs after the loop and trades
-    // elements for nothing but the promise that the result is still good. As in 3D.
-    // face_criterion_rel() is the max of AMIPS over stop_energy and the chord measure.
-    if (m_coarsen_mode && m_offset_potential) {
-        double after = 0.;
-        for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
-            after = std::max(after, face_criterion_rel(fid));
-        }
-        if (after > 1.0) {
-            ++iter_cnt_collapse_offset_reject;
-            return false;
-        }
-    }
-    if (m_offset_params.sizing_collapse_min) { // see collapse_edge_before()
-        m_vertex_attribute[v2_id].m_sizing_scalar = m_collapse_survivor_sizing.local();
-    }
     return true;
 }
 
@@ -479,65 +454,73 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!TriOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    // The survivor's sizing scalar for sizing_collapse_min = true, the smaller of the two: the
-    // base collapse keeps the survivor's own, and collapse_edge_after() writes this one.
-    // collapse_cache is the base's, filled by the call above; v2 survives.
-    if (m_offset_params.sizing_collapse_min) {
-        const auto& cc = collapse_cache.local();
-        m_collapse_survivor_sizing.local() = std::min(
-            m_vertex_attribute[cc.v1_id].m_sizing_scalar,
-            m_vertex_attribute[cc.v2_id].m_sizing_scalar);
-    }
-    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
-    {
-        const auto& cc = collapse_cache.local();
-        m_collapse_region_pre.local() = std::max(
-            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
-            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
-    }
     // Applied unconditionally, where the base asks only when both endpoints already sit on a
     // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return false;
     }
-    // growth_mode "individual_op_reject": the turned edges through the two ends, for
-    // collapse_edge_after(); -1 (no rule) when neither end is on the front. As in 3D.
-    {
-        const auto& cc = collapse_cache.local();
-        int& turned = m_collapse_turned_before.local();
-        turned = -1;
-        if (turned_reject_active() &&
-            (m_vertex_extra[cc.v1_id].m_is_on_offset || m_vertex_extra[cc.v2_id].m_is_on_offset)) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(cc.v1_id, f);
-            turned_front_edges_at(cc.v2_id, f);
-            turned = int(f.size());
-        }
+    // The class rules and the state the after-hooks read, after the engine's cheap tests (the
+    // length limit, the walls, no face inverted, the quality gate, the envelope): the engine asks
+    // collapse_before_vertex() before those, and this state (the energy rule's before-half, the
+    // swept edges, the edge's link) was taken there for every try. As 3D's
+    // (TopoOffsetTetMesh::collapse_edge_before() says why the order changes no answer).
+    const auto& cc = collapse_cache.local();
+    if (!collapse_rules_and_state(cc.v1_id, cc.v2_id)) {
+        return false;
     }
-    // The energy rule's before-half is taken in collapse_before_vertex(), which the engine calls
-    // before its scoring loop, so that collapse_quality_allowed() can refuse on it early.
+    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
+    m_collapse_region_pre.local() = std::max(
+        region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
+        region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
     return true;
 }
 
-std::vector<TopoOffsetTriMesh::Tuple> TopoOffsetTriMesh::offset_surface_edges_live_at(
-    const size_t vid) const
+bool TopoOffsetTriMesh::collapse_rules_and_state(const size_t v1_id, const size_t v2_id)
 {
-    std::vector<Tuple> result;
-    std::set<size_t> seen;
-    for (const Tuple& e : get_one_ring_edges_for_vertex(tuple_from_vertex(vid))) {
-        if (!seen.insert(e.eid(*this)).second) continue;
-        if (edge_is_offset_surface_live(e)) result.push_back(e);
-    }
-    return result;
-}
+    const auto& VE = m_vertex_extra;
 
-bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
-{
+    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
+    // vertex on any tracked boundary -- input complex or region boundary -- may be removed
+    // provided it merges onto a vertex of the same class (the per-class rules below), the result
+    // stays inside its tags' envelopes, and the substructure link condition survives. That is
+    // TriWild's rule for its input surface, applied uniformly. The wall is the box rule's: the
+    // base's on_bbox_faces subset rule lets a wall vertex merge only along the walls it is on.
+
+    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
+    // and is asked to sit at target_distance from it at once. Refused here, and asserted
+    // independently by check_no_vertex_on_both_surfaces().
+    {
+        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
+        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
+        if (input && offset) {
+            return false;
+        }
+    }
+
+    // The front is always length-limited, whatever the pass says: it deliberately has no
+    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
+        return false;
+    }
+
+    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
+    // the particular surface it belongs to, and each class is checked separately because a vertex
+    // can be on more than one: satisfying the union is not enough.
+    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
+        return false;
+    }
+    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
+        return false;
+    }
+    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
+        return false;
+    }
+
     // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
-    // the faces the collapse changes, and v2's other faces, which it does not. Not in
-    // coarsening, where the engine skips its own collapse rule as well. As in 3D.
-    if (!m_coarsen_mode) {
+    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
+    if (!triwild_rules()) {
         std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
         CollapseVolume& cv = m_collapse_volume.local();
         // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
@@ -588,44 +571,6 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
         wmtk::vector_unique(link);
     }
 
-    const auto& VE = m_vertex_extra;
-
-    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
-    // vertex on any tracked boundary -- input complex or region boundary -- may be removed
-    // provided it merges onto a vertex of the same class (the per-class rules below), the result
-    // stays inside its tags' envelopes, and the substructure link condition survives. That is
-    // TriWild's rule for its input surface, applied uniformly. The wall is the box rule's: the
-    // base's on_bbox_faces subset rule lets a wall vertex merge only along the walls it is on.
-
-    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
-    // and is asked to sit at target_distance from it at once. Refused here, and asserted
-    // independently by check_no_vertex_on_both_surfaces().
-    {
-        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
-        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
-        if (input && offset) {
-            return false;
-        }
-    }
-
-    // The front is always length-limited, whatever the pass says: it deliberately has no
-    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
-        return false;
-    }
-
-    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
-    // the particular surface it belongs to, and each class is checked separately because a vertex
-    // can be on more than one: satisfying the union is not enough.
-    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
-        return false;
-    }
-    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
-        return false;
-    }
-    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
-        return false;
-    }
     return true;
 }
 
@@ -659,8 +604,15 @@ void TopoOffsetTriMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         if (w == v1_id || w == v2_id) continue;
         refresh_offset_membership(w);
     }
-    m_vertex_extra[v2_id].m_is_on_region =
-        m_vertex_extra.at(v1_id).m_is_on_region || m_vertex_extra.at(v2_id).m_is_on_region;
+    // The region half is not an OR either: re-derived from the region edges, which the base has
+    // written back by now (vertex_has_region_edge()), for v2 and for the link -- the dead edge
+    // may have been the last region edge at its ends. As 3D, which measured it
+    // (TopoOffsetTetMesh::collapse_after_vertex()).
+    m_vertex_extra[v2_id].m_is_on_region = vertex_has_region_edge(v2_id);
+    for (const size_t w : m_collapse_edge_link.local()) {
+        if (w == v1_id || w == v2_id) continue;
+        m_vertex_extra[w].m_is_on_region = vertex_has_region_edge(w);
+    }
     // The survivor now carries both vertices' geometry, so it lies on the union of their
     // boundaries. See VertexExtra2d::m_boundary_labels.
     m_vertex_extra[v2_id].m_boundary_labels.merge(m_vertex_extra.at(v1_id).m_boundary_labels);
@@ -901,10 +853,9 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
 {
     ++m_smooth_trace.attempted;
     const size_t vid = t.vid(*this);
-    // The final pass does not move the front: it is converged by then, its smoothing there
-    // would be AMIPS alone with the front free anywhere inside the offset tube, and nothing
-    // follows to put it back.
-    if (m_freeze_front && m_vertex_extra[vid].m_is_on_offset) return false;
+    // A frozen front (m_freeze_front without m_final_front_tube) is not moved; in its tube
+    // (m_final_front_tube) a front vertex is smoothed as a held one (smooth_after()).
+    if (m_freeze_front && !m_final_front_tube && m_vertex_extra[vid].m_is_on_offset) return false;
 
     // Diagnostic, recorded for every visit; only visits whose ring already holds a needle are
     // counted, and smooth_after() reads this back.
@@ -921,8 +872,9 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // ulp off the box: simwild, which takes a mesh that fills its box, then refused the output.
     // Wall edges still split (the base's split_edge_after() keeps the new vertex on the walls
     // both ends share).
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact, as the base's.
     const bool rounded_now = round(t);
-    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
+    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now && !vertex_kept_exact(vid)) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }
@@ -947,7 +899,9 @@ polysolve::nonlinear::Solver& TopoOffsetTriMesh::smoothing_solver()
             1,
             opt_logger());
     }
-    solver->stop_criteria().relGradNorm = kSmoothRelGradNormTol;
+    // TriWild's rules (m_op_rules): the engine's own criterion, basic_nonlinear_solver_params'
+    // rel_grad_norm_tol 0. As 3D's.
+    solver->stop_criteria().relGradNorm = triwild_rules() ? 0. : kSmoothRelGradNormTol;
     return *solver;
 }
 
@@ -979,9 +933,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::amips3_energy(
     const size_t vid) const
 {
     // See the declaration. The faces exactly as the shared smoother assembles them for its own
-    // AMIPS term (smooth_vertex_2d()): the moving vertex first, winding preserved. 3D's plastic
-    // cells (use_rest_pose, VolAMIPSEnergy3D against a stamped rest) have no twin: no 2D face's
-    // energy reads a rest (tri_energy()).
+    // AMIPS term (smooth_vertex_2d()): the moving vertex first, winding preserved.
     std::vector<std::array<double, 6>> cells;
     for (const size_t fid : get_one_ring_fids_for_vertex(vid)) {
         const std::array<size_t, 3> vs = oriented_tri_vids(fid);
@@ -1056,18 +1008,6 @@ bool TopoOffsetTriMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
     // own sums above. The front does not ask, as 3D's.
     const bool cancels_before = !front && !projected && !swept && band_term_cancels(ring);
     const double before_no_band = cancels_before ? tri_energy_sum(ring, false) : 0.;
-    // FRONT, DEBUG_crossings (log-only): the ring measures this move can change -- of vid and of
-    // every vertex that shares a front chord with it -- before the solve.
-    std::vector<size_t> nb;
-    std::vector<double> nb_before;
-    if (front && m_offset_params.debug_crossings) {
-        nb.push_back(vid);
-        for (const Tuple& et : offset_surface_edges_live_at(vid)) {
-            for (const size_t u : get_edge_vids(et)) nb.push_back(u);
-        }
-        wmtk::vector_unique(nb);
-        for (const size_t u : nb) nb_before.push_back(ring_measure_at(u));
-    }
     // The solve is folded into the pass's m_newton (FRONT: m_newton_front; under DEBUG_output its
     // outcome is also pinned to vid, m_front_solve_log). At most one solve (two_stage is off),
     // none when the ring is already inverted; nothing after the solve touches the solver, so it
@@ -1107,19 +1047,6 @@ bool TopoOffsetTriMesh::smooth_vertex_under_energy(const Tuple& t, const bool fr
         --m_smooth_rejects.accepted;
         ++m_smooth_rejects.quality;
         return false;
-    }
-    if (front) {
-        if (m_offset_params.debug_crossings) {
-            for (size_t k = 0; k < nb.size(); ++k) {
-                const double after = ring_measure_at(nb[k]);
-                if (!(nb_before[k] <= 1.) || !(after > 1.)) continue;
-                if (nb[k] == vid) {
-                    ++m_cross_own;
-                } else {
-                    ++m_cross_neighbour;
-                }
-            }
-        }
     }
     return true;
 }
@@ -1172,26 +1099,20 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // The repulsion passes before the march (repulsion_smoothing()); false at every other time.
     if (is_repulsion_vertex(vid)) return smooth_repulsion_vertex(t);
 
+    // TriWild's rules (m_op_rules): TriWild's own smoother, every vertex -- the raw sum of AMIPS
+    // over the ring (smoothing_extra_energy() gives none), its quality veto on the ring's max, a
+    // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
+    // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
+    if (triwild_rules()) return TriOptimizerMesh::smooth_after(t);
+
     // Every vertex, front or not, goes through the shared smoother -- same solver, line search and
     // accept tests -- with the offset's options: its objective is its part of the energy
     // (smoothing_extra_energy), and the veto is on tri_energy() instead of AMIPS, since a front
     // vertex must be able to worsen its ring's shape on the way to the level set but not the
-    // energy, which charges both (see smooth_vertex_under_energy()). A front vertex reaches here
-    // only outside the final pass: smooth_before() refuses it while m_freeze_front is set. As in
-    // 3D.
-    if (ve.m_is_on_offset) {
-        // growth_mode "individual_op_reject": the turned offset edges through vid before the
-        // move, which may not raise them (every edge it changes goes through vid). As in 3D, but
-        // around smooth_vertex_under_energy() rather than after its veto inside it, so that the 2D
-        // smoother's own edits (the exact_swept step) merge with this one: the same test at the
-        // same point of the move, after the veto passed. A move refused here was counted by
-        // DEBUG_crossings (log-only).
-        int turned_before = -1;
-        if (turned_reject_active()) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(vid, f);
-            turned_before = int(f.size());
-        }
+    // energy, which charges both (see smooth_vertex_under_energy()). A remesh pass (TriWild's
+    // rules) took the line above; a frozen front (m_freeze_front without m_final_front_tube) is
+    // refused by smooth_before().
+    if (ve.m_is_on_offset && !m_final_front_tube) {
         // THE CROSSING STEP, 3D's smooth_after() one dimension down: a vertex on the front and on a
         // held curve B -- a crossing of the front with it -- belongs where B meets the level set,
         // and E is lowest on B there. The step minimises E over B itself: the solver's unknown is
@@ -1202,15 +1123,14 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
         // in their tubes and the region sides, and lowers E (the ring's AMIPS terms plus the exact
         // swept band change) is taken; none, no move. The level set enters only through E. A
         // vertex with no chart takes the engine's projected step. As 3D (Uday 2026-11-25: the
-        // chart in 2D too), whose measurement motivates it; where 2D differs: no max_step (2D
-        // damps no step). Containment is asked of every try, the step going on to shorter ones, as
-        // 3D since 2026-11-27. Until 2026-11-25 the step went toward the
-        // curve's crossing point, its nearest point on B projected along grad d onto the level set
-        // and back (MEASURED then, double disk, tag_1 held regions, tag_0 offset to 0.05 by label
-        // growth, front_conv_rel 0.002, 2026-11-23: converged at turn 9 against the engine's
-        // step's 15). It also retired the held-segment split (2026-11-17 to 11-23), restored
-        // below on 2026-11-27 with 3D's held-face split: a try on B can still leave a segment out
-        // of its tube where B bends between its ends.
+        // chart in 2D too), whose measurement motivates it. Containment is asked of every try, the
+        // step going on to shorter ones, as 3D since 2026-11-27. Until 2026-11-25 the step went
+        // toward the curve's crossing point, its nearest point on B projected along grad d onto the
+        // level set and back (MEASURED then, double disk, tag_1 held regions, tag_0 offset to 0.05
+        // by label growth, front_conv_rel 0.002, 2026-11-23: converged at turn 9 against the
+        // engine's step's 15). It also retired the held-segment split (2026-11-17 to 11-23),
+        // restored below on 2026-11-27 with 3D's held-face split: a try on B can still leave a
+        // segment out of its tube where B bends between its ends.
         const auto crossing_step = [&]() -> bool {
             const int piece = place_piece(&vid, 1);
             const std::shared_ptr<const ExactBandIntegral2D>& be = band_exact_for(piece);
@@ -1439,19 +1359,9 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
             return false;
         };
         // smoothing_mode "penalty": no projection, the vertex's energy holding both pulls, as 3D.
-        bool ok = vertex_is_on_region(vid) && m_params.smoothing_mode != "penalty"
-                      ? crossing_step()
-                      : smooth_vertex_under_energy(t, true);
-        if (ok && turned_before >= 0) {
-            std::set<std::array<size_t, 2>> f;
-            turned_front_edges_at(vid, f);
-            if (int(f.size()) > turned_before) {
-                ++m_turned_reject_smooth;
-                --m_smooth_rejects.accepted;
-                ++m_smooth_rejects.quality;
-                ok = false;
-            }
-        }
+        const bool ok = vertex_is_on_region(vid) && m_params.smoothing_mode != "penalty"
+                            ? crossing_step()
+                            : smooth_vertex_under_energy(t, true);
         if (ok) ++m_smooth_trace.offset_accepted;
         return ok;
     }
@@ -1474,124 +1384,19 @@ double TopoOffsetTriMesh::front_vertex_normal_gradient(const size_t vid) const
     return g.norm();
 }
 
-std::vector<double> TopoOffsetTriMesh::front_ring_measures() const
-{
-    // energy_criterion()'s ring measure, chord for chord: one edge_offset_term() per front chord
-    // with two front ends, added to each end; an unmeasurable chord leaves its ends without a
-    // ring measure. As in 3D.
-    const auto front = [&](const size_t vid) {
-        return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
-    };
-    std::vector<double> sum(vert_capacity(), 0.);
-    std::vector<size_t> n(vert_capacity(), 0);
-    std::vector<char> bad(vert_capacity(), 0);
-    for (const auto& e : offset_surface_edges()) {
-        if (!front(e[0]) || !front(e[1])) continue;
-        const double term = edge_offset_term(e[0], e[1]);
-        for (const size_t u : e) {
-            if (term < 0.) {
-                bad[u] = 1;
-            } else {
-                sum[u] += term;
-                ++n[u];
-            }
-        }
-    }
-    std::vector<double> r(vert_capacity(), std::numeric_limits<double>::quiet_NaN());
-    for (size_t v = 0; v < vert_capacity(); ++v) {
-        if (!bad[v] && n[v] > 0) r[v] = std::sqrt(sum[v] / double(n[v]));
-    }
-    return r;
-}
-
-double TopoOffsetTriMesh::ring_measure_at(const size_t vid) const
-{
-    const auto front = [&](const size_t u) {
-        return m_vertex_extra[u].m_is_on_offset && m_vertex_attribute[u].m_is_rounded;
-    };
-    double sum = 0.;
-    size_t n = 0;
-    for (const Tuple& et : offset_surface_edges_live_at(vid)) {
-        const auto e = get_edge_vids(et);
-        if (!front(e[0]) || !front(e[1])) continue;
-        const double term = edge_offset_term(e[0], e[1]);
-        if (term < 0.) return std::numeric_limits<double>::quiet_NaN();
-        sum += term;
-        ++n;
-    }
-    return n > 0 ? std::sqrt(sum / double(n)) : std::numeric_limits<double>::quiet_NaN();
-}
-
-void TopoOffsetTriMesh::crossing_snapshot(
-    const std::string& pass,
-    const bool compare,
-    const bool match_positions)
-{
-    std::vector<double> r = front_ring_measures();
-    std::vector<Vector2d> pos(vert_capacity());
-    for (size_t v = 0; v < vert_capacity(); ++v) pos[v] = m_vertex_attribute[v].m_posf;
-    if (compare && m_cross_valid) {
-        size_t up = 0, down = 0, new_over = 0, gone_over = 0, over = 0, n = 0;
-        const size_t n_old = m_cross_ring.size();
-        for (size_t v = 0; v < std::max(n_old, r.size()); ++v) {
-            const double now_r = v < r.size() ? r[v] : std::numeric_limits<double>::quiet_NaN();
-            const double old_r =
-                v < n_old ? m_cross_ring[v] : std::numeric_limits<double>::quiet_NaN();
-            const bool now = std::isfinite(now_r);
-            bool had = std::isfinite(old_r);
-            const bool same =
-                !(had && now && match_positions && v < m_cross_pos.size() && v < pos.size() &&
-                  pos[v] != m_cross_pos[v]);
-            if (now) {
-                ++n;
-                if (now_r > 1.) ++over;
-            }
-            if (had && now && same) {
-                if (old_r <= 1. && now_r > 1.) ++up;
-                if (old_r > 1. && now_r <= 1.) ++down;
-                continue;
-            }
-            if (now && now_r > 1.) ++new_over;
-            if (had && old_r > 1.) ++gone_over;
-        }
-        std::string extra;
-        if (pass == "smooth") {
-            extra = fmt::format(
-                " | smoothing moves that crossed: own {}, neighbour {}",
-                m_cross_own.exchange(0),
-                m_cross_neighbour.exchange(0));
-        }
-        logger().info(
-            "\t[crossings] turn {} {}: up {} (<= 1 -> > 1), down {}, new over {}, gone over {} | "
-            "over now {} of {}{}",
-            m_round,
-            pass,
-            up,
-            down,
-            new_over,
-            gone_over,
-            over,
-            n,
-            extra);
-    }
-    m_cross_ring = std::move(r);
-    m_cross_pos = std::move(pos);
-    m_cross_valid = true;
-}
-
 void TopoOffsetTriMesh::update_attributes()
 {
+    // The engine's hook for re-deriving the tracked edges, called at the start of
+    // local_operations(), after every pass that ran and after each coarsening round that accepted
+    // a collapse. Intentionally empty for now: the offsets force preserve_topology (Parameters),
+    // and under it nothing is re-derived, as simwild's update_attributes() returns at once. Kept
+    // so that a selective topology preservation, with preserve_topology no longer forced, can
+    // re-derive the tracked edges here, as simwild does without it. A front edge that is no longer
+    // front is untracked by label_cleanup(), not here. As in 3D.
     TriOptimizerMesh::update_attributes();
     // DEBUG_held_topology: after every pass of the base (split, collapse, swap, smoothing), once
     // the baseline is taken. As in 3D.
     if (m_held_topology) held_topology_check(m_debug_pass_name);
-    if (!m_offset_params.debug_crossings || m_round <= 0) return;
-    const std::string& p = m_debug_pass_name;
-    if (p == "split" || p == "collapse" || p == "swap") {
-        crossing_snapshot(p, true, true);
-    } else if (!m_cross_valid) {
-        crossing_snapshot("start", false, false);
-    }
 }
 
 void TopoOffsetTriMesh::log_smoothing_pass_accounting()
@@ -1652,7 +1457,6 @@ void TopoOffsetTriMesh::log_smoothing_pass_accounting()
     }
     m_newton.reset();
     m_newton_front.reset();
-    if (m_offset_params.debug_crossings && m_round > 0) crossing_snapshot("smooth", true, false);
 }
 
 void TopoOffsetTriMesh::optimization_debug_checkpoint()
@@ -2230,7 +2034,7 @@ void TopoOffsetTriMesh::log_stuck_refine_census(const double max_metric, const d
         bool at_floor = true;
         for (const size_t v : vs)
             at_floor &= m_vertex_attribute[v].m_sizing_scalar <=
-                        m_params.stuck_refine_min_scalar * (1. + 1e-9);
+                        m_params.stuck_refine_floor() * (1. + 1e-9);
         if (at_floor) ++n_at_floor;
 
         const Vector2d ctr = (a + b + c) / 3.;
@@ -2339,7 +2143,7 @@ void TopoOffsetTriMesh::log_stuck_refine_census(const double max_metric, const d
         n_max,
         pct(n_below_gate),
         n_at_floor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         pct(n_at_floor));
 
     const size_t split_created = m_deg_split_created.load();
@@ -2755,19 +2559,7 @@ TopoOffsetTriMesh::DistanceSplit TopoOffsetTriMesh::residual_split() const
         s.max_at_vertex = std::max(s.max_at_vertex, err);
         sum_reachable += err;
         ++s.n_reachable;
-        if (band_vertex_is_reachable(vid)) {
-            // The runaway guard's measurement, taken here rather than in its own traversal: this
-            // loop already visits exactly the vertices it cares about, and Phi is the expensive
-            // part. report_outside_support() turns this into the error.
-            if (!potential_for(vid).within_support(p)) {
-                ++s.n_outside_support;
-                const double d = input_complex_distance(p);
-                if (d > s.worst_outside_dist) {
-                    s.worst_outside_dist = d;
-                    s.worst_outside_vid = vid;
-                }
-            }
-        } else {
+        if (!band_vertex_is_reachable(vid)) {
             // Attribution only: the vertex already counted toward the max and the average
             // above; this records that the count includes n_pinned vertices nothing can move.
             s.max_pinned = std::max(s.max_pinned, err);
@@ -2896,19 +2688,11 @@ TopoOffsetTriMesh::EnergyCriterion TopoOffsetTriMesh::energy_criterion()
     const auto front = [&](const size_t vid) {
         return m_vertex_extra[vid].m_is_on_offset && m_vertex_attribute[vid].m_is_rounded;
     };
-    std::vector<char> placed(vert_capacity(), 0);
-    // front_measure "vertex_ring": the ring measure is accumulated per end from the chord loop's
-    // own edge_offset_term() calls below, so it judges exactly the chord numbers the face mode
-    // does, every chord weighted equally. See EnergyCriterion::ring_exit.
-    s.ring_exit = m_offset_params.front_measure == "vertex_ring";
-    std::vector<double> ring_sum;
-    std::vector<size_t> ring_n;
-    std::vector<char> ring_bad;
-    if (s.ring_exit) {
-        ring_sum.assign(vert_capacity(), 0.);
-        ring_n.assign(vert_capacity(), 0);
-        ring_bad.assign(vert_capacity(), 0);
-    }
+    // The ring measure is accumulated per end from the chord loop's own edge_offset_term()
+    // calls below, every chord weighted equally.
+    std::vector<double> ring_sum(vert_capacity(), 0.);
+    std::vector<size_t> ring_n(vert_capacity(), 0);
+    std::vector<char> ring_bad(vert_capacity(), 0);
     for (const Tuple& v : get_vertices()) {
         const size_t vid = v.vid(*this);
         if (!front(vid)) continue;
@@ -2922,11 +2706,7 @@ TopoOffsetTriMesh::EnergyCriterion TopoOffsetTriMesh::energy_criterion()
             ++s.n_unmeasurable;
             continue;
         }
-        if (front_placed_by_ratio(gn)) {
-            placed[vid] = 1;
-        } else {
-            ++s.n_unplaced;
-        }
+        if (!front_placed_by_ratio(gn)) ++s.n_unplaced;
         ++s.n_vertices;
         s.sum_vertex += gn;
         if (gn > s.max_vertex) {
@@ -2939,95 +2719,30 @@ TopoOffsetTriMesh::EnergyCriterion TopoOffsetTriMesh::energy_criterion()
     for (const auto& e : offset_surface_edges()) {
         const size_t va = e[0], vb = e[1];
         if (!front(va) || !front(vb)) continue;
-        // ONE call feeds both jobs: this number is the loop's exit test (max_edge / edges_ok(),
-        // see converged()) AND what decides which chords the refinement is handed. Under
-        // front_measure "vertex_ring" it feeds both through the ring measure instead. gn is the
-        // root of the chord term, the figure the logs print.
+        // ONE call feeds the chord measure and the ring measure. gn is the root of the chord
+        // term, the figure the logs print.
         const double term = edge_offset_term(va, vb);
         const double gn = term < 0. ? -1. : std::sqrt(term);
         if (gn < 0.) {
             ++s.n_unmeasurable;
-            if (s.ring_exit) ring_bad[va] = ring_bad[vb] = 1;
+            ring_bad[va] = ring_bad[vb] = 1;
             continue;
         }
-        const Vector2d& pa = m_vertex_attribute[va].m_posf;
-        const Vector2d& pb = m_vertex_attribute[vb].m_posf;
-        const Vector2d mid = 0.5 * (pa + pb);
-        const double len = (pa - pb).norm();
-        if (s.ring_exit) {
-            for (const size_t u : {va, vb}) {
-                ring_sum[u] += term;
-                ++ring_n[u];
-            }
+        for (const size_t u : {va, vb}) {
+            ring_sum[u] += term;
+            ++ring_n[u];
         }
         ++s.n_edges;
         s.sum_edge += gn;
         if (gn > s.max_edge) {
             s.max_edge = gn;
         }
-        if (gn > s.bar) {
-            ++s.n_edges_over;
-            const bool ends_placed = placed[va] && placed[vb];
-            if (ends_placed) ++s.n_edges_over_placed;
-            // Every chord over the bar is refinable, placed or not: under one unified measure
-            // the ends can be held off the level set BY the error of the very chords a placement
-            // gate would refuse to refine. The placed subset is for reporting only. Under the
-            // ring measure no chord is handed to the refinement: the vertices are, after this
-            // loop. As in 3D.
-            if (!s.ring_exit) {
-                // Refinable only if the rule can still lower a target; judged against the MAX of
-                // the two scalars.
-                const double l = std::max(m_params.l, 1e-300);
-                const double s_floor = std::max(
-                    m_offset_params.min_sizing_scalar,
-                    m_offset_params.min_edge_length / l);
-                const double have = std::max(
-                    m_vertex_attribute[va].m_sizing_scalar,
-                    m_vertex_attribute[vb].m_sizing_scalar);
-                // How short this chord would have to become, as a sizing scalar: the chord rule
-                // inverts the sagitta's power law to a length. Refinement itself is the halving
-                // in refine_front_by_halving(), but the question asked here is the same either
-                // way -- is there any target left below what the ends already carry, or are they
-                // at the floor.
-                const double target = front_chord_target(va, vb, len, gn * s.tube, s.tube);
-                const double sn =
-                    std::clamp(target / l, s_floor, m_offset_params.max_sizing_scalar);
-                if (sn < have) {
-                    s.refinable.push_back({va, vb, gn * s.tube, len});
-                } else {
-                    // Not handed to the refinement, for one of two reasons: either the ends are
-                    // at the sizing floor (have <= s_floor) and nothing can refine the chord, or
-                    // the chord target, at most half the chord, is not below have x l, so the
-                    // chord is at least twice the larger target length at its ends and the split
-                    // pass's length gate takes it.
-                    ++s.n_at_floor;
-                    s.floor_scalar = s_floor;
-                    s.floor_from_min_edge_length =
-                        m_offset_params.min_edge_length / l > m_offset_params.min_sizing_scalar;
-                    if (gn > s.max_edge_at_floor) {
-                        s.max_edge_at_floor = gn;
-                        s.worst_at_floor_mid = mid;
-                        s.worst_at_floor_scalar = have;
-                    }
-                    if (have <= s_floor) {
-                        ++s.n_corners_at_floor;
-                        if (gn > s.max_edge_corners_at_floor) {
-                            s.max_edge_corners_at_floor = gn;
-                            s.worst_corners_at_floor_mid = mid;
-                        }
-                    }
-                }
-                if (ends_placed && gn > s.max_edge_placed) {
-                    s.max_edge_placed = gn;
-                    s.worst_placed_mid = mid;
-                }
-            }
-        }
+        if (gn > s.bar) ++s.n_edges_over;
     }
-    if (s.ring_exit) {
-        // The ring measure and its refinement. A vertex over the bar is refinable while the
-        // halving can still lower its own scalar -- the floor rule of refine_front_by_halving(),
-        // nothing else: no chord target, no placement gate. One at the floor blocks the exit.
+    {
+        // The ring measure. A vertex over the bar is refinable while the halving can still lower
+        // its own scalar -- the floor rule of refine_front_by_halving(): no chord target, no
+        // placement gate. Diagnostics for the turn line and the verdict.
         const double l = std::max(m_params.l, 1e-300);
         const double s_floor =
             std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
@@ -3053,67 +2768,10 @@ TopoOffsetTriMesh::EnergyCriterion TopoOffsetTriMesh::energy_criterion()
                 s.refinable_vertices.push_back(vid);
             } else {
                 ++s.n_rings_at_floor;
-                s.floor_scalar = s_floor;
-                s.floor_from_min_edge_length =
-                    m_offset_params.min_edge_length / l > m_offset_params.min_sizing_scalar;
-                if (r > s.max_ring_at_floor) {
-                    s.max_ring_at_floor = r;
-                    s.worst_ring_at_floor_pos = m_vertex_attribute[vid].m_posf;
-                }
             }
         }
     }
     return s;
-}
-
-std::string TopoOffsetTriMesh::EnergyCriterion::sizing_floor_fact() const
-{
-    if (ring_exit) {
-        if (n_rings_at_floor == 0) return "";
-        const char* origin =
-            floor_from_min_edge_length ? "min_edge_length / l" : "min_sizing_scalar";
-        return fmt::format(
-            "{} front vertex(es) with the {} over the bar have their sizing scalar at the "
-            "sizing floor {:.4g} (from {}), so they cannot be refined and the loop cannot "
-            "converge on them: worst {:.4}x the bar at ({:.4}, {:.4})",
-            n_rings_at_floor,
-            ring_name(),
-            floor_scalar,
-            origin,
-            max_ring_at_floor,
-            worst_ring_at_floor_pos.x(),
-            worst_ring_at_floor_pos.y());
-    }
-    if (n_at_floor == 0) return "";
-    const char* origin = floor_from_min_edge_length ? "min_edge_length / l" : "min_sizing_scalar";
-    if (n_corners_at_floor > 0) {
-        return fmt::format(
-            "{} front chord(s) over the bar have both ends at the sizing floor {:.4g} (from {}), "
-            "so they cannot be refined and the loop cannot converge on them: worst {:.4}x the "
-            "bar at midpoint ({:.4}, {:.4}). Of the {} chord(s) over the bar with no chord target "
-            "below the larger sizing scalar at their ends, the other {} are at least twice that "
-            "target length, which the split pass shortens",
-            n_corners_at_floor,
-            floor_scalar,
-            origin,
-            max_edge_corners_at_floor,
-            worst_corners_at_floor_mid.x(),
-            worst_corners_at_floor_mid.y(),
-            n_at_floor,
-            n_at_floor - n_corners_at_floor);
-    }
-    return fmt::format(
-        "{} front chord(s) over the bar have no chord target below the larger sizing scalar at "
-        "their ends, and none has its ends at the sizing floor {:.4g} (from {}): each is at "
-        "least twice the larger target length at its ends, which the split pass shortens, so no "
-        "refinement is needed; worst {:.4}x the bar at midpoint ({:.4}, {:.4}), end scalar {:.4g}",
-        n_at_floor,
-        floor_scalar,
-        origin,
-        max_edge_at_floor,
-        worst_at_floor_mid.x(),
-        worst_at_floor_mid.y(),
-        worst_at_floor_scalar);
 }
 
 double TopoOffsetTriMesh::front_gradient_linf()
@@ -3204,11 +2862,13 @@ double TopoOffsetTriMesh::edge_offset_term(const size_t a, const size_t b) const
 
 double TopoOffsetTriMesh::tri_energy(const size_t fid, const bool band_term) const
 {
-    // See the declaration. get_quality() is the base's: AMIPS2D or MAX_ENERGY.
+    // See the declaration. get_quality() is the base's: AMIPS2D or MAX_ENERGY. Under TriWild's
+    // rules (a remesh pass) a face's energy is its AMIPS term alone; there only the logs and
+    // frames read it. As 3D's tet_energy() in a TetWild pass.
     return cell_energy(
         oriented_tri_vids(fid),
         get_quality(fid),
-        band_term && face_is_offset_band(fid));
+        band_term && !triwild_rules() && face_is_offset_band(fid));
 }
 
 double TopoOffsetTriMesh::tri_energy_sum(const std::vector<size_t>& fids, const bool band_term)
@@ -3561,9 +3221,7 @@ int TopoOffsetTriMesh::face_piece(const size_t* vids, const CellTag* tag) const
         for (const size_t k : competing) {
             const double d = side_distance(k, c);
             if (!(d < std::numeric_limits<double>::infinity())) continue;
-            const double delta = m_offset_levels.empty()
-                                     ? m_offset_params.offsets[k].target_distance
-                                     : m_offset_levels[k];
+            const double delta = m_offset_params.offsets[k].target_distance;
             const double s = (d - delta) / delta;
             if (s < own_s) {
                 own_s = s;
@@ -3850,61 +3508,6 @@ void TopoOffsetTriMesh::log_front_profile(const size_t vid)
     }
 }
 
-double TopoOffsetTriMesh::front_chord_target(
-    const size_t va,
-    const size_t vb,
-    const double len,
-    const double sag,
-    const double tube) const
-{
-    // The length that resolves this chord: 3/4 L (tube / sag)^(1/p), capped at L/2, with the
-    // exponent p measured rather than assumed. p is how fast the sag falls when the chord is
-    // halved -- 2 on a smooth level set, where sag = L^2 / (8 rho), but 1 where the chord
-    // straddles a kink of the level set (for the Euclidean field, the medial axis of an input
-    // corner): there the turn between the endpoint gradients is a fixed jump halving does not
-    // shrink, so the sag falls only like L.
-    //
-    // p from the turn, with no threshold: phi is the turn between the endpoint gradients, phi_a
-    // and phi_b the turns each half would carry (the midpoint gradient splits it). A smooth arc
-    // splits the turn evenly, so a half's sag is a quarter; a kink puts the whole jump in one
-    // half, whose sag is a half. So ratio = (max(phi_a, phi_b) / phi) / 2 is the predicted sag
-    // fraction, in [1/4, 1/2], and p = -log2(ratio) maps it back: 1/4 -> 2, 1/2 -> 1. (Until
-    // the 3D port was mirrored back this read -1 / log2(ratio), which maps 1/4 to 0.5 and 1/2
-    // to 1 and so over-refined every smooth chord by (sag / tube)^(1..2) instead of the square
-    // root.) Anything degenerate falls back to 2. Same as 3D.
-    double p = 2.;
-    const OffsetPotential2D& pot = potential_for_edge(va, vb);
-    const Vector2d pa = m_vertex_attribute[va].m_posf, pb = m_vertex_attribute[vb].m_posf;
-    const Vector2d ga = pot.gradient(pa), gb = pot.gradient(pb), gm = pot.gradient(0.5 * (pa + pb));
-    const double na = ga.norm(), nb = gb.norm(), nm = gm.norm();
-    if (std::isfinite(na) && na > 0. && std::isfinite(nb) && nb > 0. && std::isfinite(nm) &&
-        nm > 0.) {
-        const Vector2d ua = ga / na, ub = gb / nb, um = gm / nm;
-        const auto turn = [](const Vector2d& u, const Vector2d& v) {
-            return std::atan2(std::abs(u.x() * v.y() - u.y() * v.x()), u.dot(v));
-        };
-        const double phi = turn(ua, ub);
-        if (phi > 0.) {
-            const double ratio =
-                std::clamp(0.5 * std::max(turn(ua, um), turn(um, ub)) / phi, 0.25, 0.5);
-            p = -std::log2(ratio);
-        }
-    }
-    return std::min(0.75 * len * std::pow(tube / sag, 1. / p), 0.5 * len);
-}
-
-size_t TopoOffsetTriMesh::refine_front_by_halving(
-    const std::vector<EnergyCriterion::Refinable>& edges)
-{
-    // The ends, edge by edge in the order given; the vertex form halves each once.
-    std::vector<size_t> ends;
-    ends.reserve(2 * edges.size());
-    for (const EnergyCriterion::Refinable& r : edges) {
-        for (const size_t v : {r.a, r.b}) ends.push_back(v);
-    }
-    return refine_front_by_halving(ends);
-}
-
 size_t TopoOffsetTriMesh::refine_front_by_halving(const std::vector<size_t>& vertices)
 {
     const double l = std::max(m_params.l, 1e-300);
@@ -3924,33 +3527,8 @@ size_t TopoOffsetTriMesh::refine_front_by_halving(const std::vector<size_t>& ver
             changed.push_back(v);
         }
     }
-    grade_sizing(m_offset_params.sizing_gradation, changed);
+    gradation_smooth_sizing(m_offset_params.sizing_gradation, changed);
     return changed.size();
-}
-
-double TopoOffsetTriMesh::edge_stencil_max_sq(const std::array<size_t, 2>& e) const
-{
-    // See the declaration. (d - delta)^2 = (delta r)^2, r the potential's relative_residual() =
-    // (d - delta) / delta. Several entries of offsets: r on the chord's piece's field, in the
-    // run's units (run_units_scale()). As in 3D.
-    if (!m_offset_potential) return 0.;
-    const double delta = run_units_scale(e, m_offset_params.target_distance);
-    const OffsetPotential2D& pot = potential_for_edge(e[0], e[1]);
-    double m = 0.;
-    bool unmeasurable = false;
-    for_each_edge_sample(
-        m_vertex_attribute[e[0]].m_posf,
-        m_vertex_attribute[e[1]].m_posf,
-        [&](const Vector2d& q, double, double) {
-            if (unmeasurable) return;
-            const double r = pot.relative_residual(q);
-            if (!std::isfinite(r)) {
-                unmeasurable = true;
-                return;
-            }
-            m = std::max(m, (delta * r) * (delta * r));
-        });
-    return unmeasurable ? std::numeric_limits<double>::infinity() : m;
 }
 
 bool TopoOffsetTriMesh::settle_refinement_turn(
@@ -3962,12 +3540,12 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     // measurements motivate each test.
     if (!m_band_exact) {
         log_and_throw_error(
-            "EXPERIMENTAL_settle_refinement in 2D reads the distance to the input through the "
+            "The settle test in 2D reads the distance to the input through the "
             "exact band integral, which this run did not build (init_band_exact())");
     }
     const double delta = m_offset_params.target_distance;
     const double eps = m_offset_params.front_conv;
-    const double e_now = settle_metric(); // no AMIPS: see offset_energy()
+    const double e_now = offset_energy(); // no AMIPS: see offset_energy()
     // e_prev NaN: no turn behind the test, the exit test at the loop's entry -- a turn of length
     // zero, dE = 0, settled (dE < b). As in 3D.
     const double de = std::isnan(e_prev) ? 0. : e_prev - e_now;
@@ -3988,26 +3566,22 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
     const double s_floor =
         std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
     size_t n_marked = 0, n_floor = 0, n_halved = 0, n_over_max = 0, n_over_rms = 0;
-    size_t n_over_vertex = 0, n_front_vertices = 0, n_gap_cells = 0, n_gap_over = 0;
+    size_t n_over_vertex = 0, n_front_vertices = 0;
     double max_inside = -std::numeric_limits<double>::infinity(), max_outside = max_inside;
-    double max_rms = 0., max_vertex = 0., max_gap = 0.;
+    double max_rms = 0., max_vertex = 0.;
     const bool rms_mode = m_offset_params.settle_mark == "rms";
     const bool edge_mode = m_offset_params.settle_mark == "vertex_edge";
-    const bool split_mode = m_offset_params.settle_mark == "vertex_split";
-    const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode || split_mode;
-    const bool stencil_mode = m_offset_params.settle_mark == "stencil";
-    size_t n_over_stencil = 0;
-    double max_stencil = 0.;
-    size_t n_edge_over = 0, n_edge_floor = 0, n_off_chords = 0;
-    double max_edge = 0., max_chord = 0.;
-    std::vector<std::array<size_t, 2>> to_split;
+    const bool vertex_mode = m_offset_params.settle_mark == "vertex" || edge_mode;
+    size_t n_edge_over = 0, n_edge_floor = 0;
+    double max_edge = 0.;
+    size_t n_turned = 0, n_turned_floor = 0;
     if (settled) {
         // Per front chord f, how far a point of f lies from the level set: inside_f = delta - min
         // over f of d, exact (ExactBandIntegral2D::min_distance()); outside_f = max over f of d,
         // minus delta, exact up to rounding (ExactBandIntegral2D::max_distance(): f cut by the
         // input's nearest-feature regions, the max at a piece's end; an upper bound only on
-        // rule-(a) pieces). A chord with either over eps has its ends halved. settle_mark "rms",
-        // "vertex" and "stencil" only log outside_f and keep the former bound (distance_bound()).
+        // rule-(a) pieces). A chord with either over eps has its ends halved. settle_mark "rms" and
+        // "vertex" only log outside_f and keep the former bound (distance_bound()).
         // Each test at its place's own target distance and bar (region_delta(), front_conv_of()):
         // with one entry, the run's.
         std::vector<size_t> corners;
@@ -4020,13 +3594,12 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                 {m_vertex_attribute[f[0]].m_posf, m_vertex_attribute[f[1]].m_posf}};
             const double inside = delta_f - eb_f.min_distance(p);
             const double outside =
-                (!rms_mode && !vertex_mode && !stencil_mode ? eb_f.max_distance(p)
-                                                            : eb_f.distance_bound(p)) -
+                (!rms_mode && !vertex_mode ? eb_f.max_distance(p) : eb_f.distance_bound(p)) -
                 delta_f;
             max_inside = std::max(max_inside, inside / eps_f);
             max_outside = std::max(max_outside, outside / eps_f);
             const bool over_max = std::max(inside, outside) > eps_f;
-            // EXPERIMENTAL_settle_mark "rms": the mean over f of (d - delta)^2 cos(theta) by the
+            // settle_mark "rms": the mean over f of (d - delta)^2 cos(theta) by the
             // 2-point Gauss rule, theta between f's normal out of the band and grad d (signed),
             // against front_conv^2. The normal is oriented by the band face carrying f
             // (front_edge_out_normal()).
@@ -4045,16 +3618,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             max_rms = std::max(max_rms, std::sqrt(std::max(q, 0.)) / eps_f);
             n_over_max += over_max;
             n_over_rms += over_rms;
-            // EXPERIMENTAL_settle_mark "stencil": a point of f's stencil at or beyond front_conv,
-            // (d - delta)^2 >= front_conv^2, or unmeasurable.
-            bool over_stencil = false;
-            if (stencil_mode) {
-                const double m = edge_stencil_max_sq(f);
-                max_stencil = std::max(max_stencil, std::sqrt(m) / eps);
-                over_stencil = !(m < eps * eps);
-                n_over_stencil += over_stencil;
-            }
-            if (vertex_mode || !(stencil_mode ? over_stencil : rms_mode ? over_rms : over_max)) {
+            if (vertex_mode || !(rms_mode ? over_rms : over_max)) {
                 continue;
             }
             ++n_marked;
@@ -4065,7 +3629,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             }
             if (at_floor) ++n_floor;
         }
-        // EXPERIMENTAL_settle_mark "vertex": a front vertex whose own distance from the level set,
+        // settle_mark "vertex": a front vertex whose own distance from the level set,
         // |d(v) - delta|, exceeds front_conv (d exact at the vertex). It says nothing about the
         // points of a chord between its ends.
         std::vector<size_t> front_vids;
@@ -4075,7 +3639,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
         const auto level_set_error = [&](const Vector2d& x, const int piece) {
             return std::abs(band_exact_for(piece)->distance(x) - region_delta(piece));
         };
-        std::vector<char> vertex_over(edge_mode || split_mode ? vert_capacity() : 0, 0);
+        std::vector<char> vertex_over(edge_mode ? vert_capacity() : 0, 0);
         for (const size_t v : front_vids) {
             const int piece_v = place_piece(&v, 1);
             const double eps_v = front_conv_of(piece_v);
@@ -4086,14 +3650,14 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             if (!vertex_mode) continue;
             ++n_marked;
             corners.push_back(v);
-            if (edge_mode || split_mode) vertex_over[v] = 1;
+            if (edge_mode) vertex_over[v] = 1;
             if (m_vertex_attribute[v].m_sizing_scalar <= s_floor) ++n_floor;
         }
         // The chords with both ends within front_conv of the level set and the midpoint not:
         // such a chord spans a stretch of the level set its ends do not see, which the vertex test
-        // passes for good. EXPERIMENTAL_settle_mark "vertex_edge" halves their ends,
-        // "vertex_split" lists them to be split; neither holds the exit, which stays the vertex
-        // test. See the 3D twin for the measurements (t100033 inward at 0.5 delta_1, 10%).
+        // passes for good. settle_mark "vertex_edge" halves their ends; that does not hold the
+        // exit, which stays the vertex test. See the 3D twin for the measurements (t100033 inward
+        // at 0.5 delta_1, 10%).
         const auto off_midpoint = [&](const std::array<size_t, 2>& e, double& ratio) {
             if (vertex_over[e[0]] || vertex_over[e[1]]) return false;
             const int piece_e = place_piece(e.data(), 2);
@@ -4116,52 +3680,28 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                 if (at_floor) ++n_edge_floor;
             }
         }
-        // "vertex_split": the chord itself is split (3D: the edge of the face with the midpoint
-        // farthest from the level set; a chord's one edge is itself, its centroid its midpoint).
-        if (split_mode) {
-            for (const auto& e : edges) {
-                if (!off_midpoint(e, max_chord)) continue;
-                ++n_off_chords;
-                to_split.push_back(e);
-            }
-        }
-        // EXPERIMENTAL_gap_refinement: a band face with a front corner whose corner bound may lie
-        // more than a bar above its true integral: md - d(centroid) > front_conv, md the corner
-        // mean of the bounding primitive's distance. Where d is convex on the face the true mean
-        // of d is at least d(centroid) (Jensen), so area (md - d(c)) / delta bounds the gap. As in
-        // 3D (the cylinder outward, 2026-10-09).
-        if (m_offset_params.gap_refinement) {
-            std::vector<size_t> cells;
-            for (const size_t v : front_vids) {
-                for (const size_t t : get_one_ring_fids_for_vertex(v)) {
-                    if (face_is_offset_band(t)) cells.push_back(t);
+        // The turned mark, as in 3D (see there), on a turn whose exit test passes: the ends of
+        // every offset edge turned from the field, fold_test()'s edge half (fold_edge_turned()),
+        // over the edges count_folds() reads (live, not on the domain boundary). Refines only.
+        if (n_marked == 0) {
+            for (const Tuple& t : get_edges()) {
+                if (!edge_is_offset_surface_live(t) || !t.switch_face(*this)) continue;
+                const size_t a = t.vid(*this), b = t.switch_vertex(*this).vid(*this);
+                if (!fold_edge_turned(
+                        front_edge_field_angle(a, b),
+                        m_offset_params.foldover_angle)) {
+                    continue;
                 }
-            }
-            wmtk::vector_unique(cells);
-            n_gap_cells = cells.size();
-            for (const size_t t : cells) {
-                const auto vs = oriented_tri_vids(t);
-                std::array<Vector2d, 3> p;
-                for (int j = 0; j < 3; ++j) p[size_t(j)] = m_vertex_attribute[vs[size_t(j)]].m_posf;
-                int64_t best = -1;
-                const int piece_t = place_piece(vs.data(), 3);
-                const ExactBandIntegral2D& eb = *band_exact_for(piece_t);
-                const double md = eb.min_mean_distance(p.data(), 3, best);
-                const double dc = eb.distance(Vector2d((p[0] + p[1] + p[2]) / 3.));
-                const double eps_t = front_conv_of(piece_t);
-                max_gap = std::max(max_gap, (md - dc) / eps_t);
-                if (!(md - dc > eps_t)) continue;
-                ++n_gap_over;
+                ++n_turned;
                 bool at_floor = true;
-                for (const size_t v : vs) {
+                for (const size_t v : {a, b}) {
                     corners.push_back(v);
                     at_floor = at_floor && m_vertex_attribute[v].m_sizing_scalar <= s_floor;
                 }
-                if (at_floor) ++n_floor;
+                if (at_floor) ++n_turned_floor;
             }
         }
         if (refine_now && !corners.empty()) n_halved = refine_front_by_halving(corners);
-        if (refine_now) m_settle_split_edges = to_split;
     }
     // A marked chord with both ends at the floor is one nothing will refine: it blocks the exit
     // for good, hence the warning, every turn such chords exist.
@@ -4178,7 +3718,7 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
         settled ? fmt::format(
                       " | marked {} {} of {} by the {} test (max test: {} chords over, max "
                       "inside {:.4} bars, max outside {:.4} bars; rms test: {} chords over, max "
-                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars{}{}), {}, {} "
+                      "{:.4} bars; vertex test: {} vertices over, max {:.4} bars), {}, {} "
                       "marked {} at the sizing floor {:.4g}{}",
                       n_marked,
                       vertex_mode ? "vertices" : "chords",
@@ -4192,19 +3732,6 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
                       max_rms,
                       n_over_vertex,
                       max_vertex,
-                      m_offset_params.gap_refinement
-                          ? fmt::format(
-                                "; gap test: {} of {} band faces at the front over, max {:.4} "
-                                "bars (refined)",
-                                n_gap_over,
-                                n_gap_cells,
-                                max_gap)
-                          : std::string(),
-                      stencil_mode ? fmt::format(
-                                         "; stencil test: {} chords over, max {:.4} bars",
-                                         n_over_stencil,
-                                         max_stencil)
-                                   : std::string(),
                       refine_now  ? fmt::format("halved {} vertices", n_halved)
                       : turn == 0 ? std::string("no halving (the exit test at entry)")
                                   : std::string("no halving (this loop does not refine)"),
@@ -4224,158 +3751,18 @@ bool TopoOffsetTriMesh::settle_refinement_turn(
             max_edge,
             n_edge_floor);
     }
-    // The listed chords do not hold the exit, which stays the vertex test: they are split only if
-    // the run goes on (the next turn), and a run that exits leaves them unsplit.
-    if (split_mode && settled) {
+    if (settled && n_marked == 0) {
         logger().info(
-            "\t[settle split] turn {}: {} front chords with both ends within front_conv and the "
-            "midpoint over (max {:.4} bars) | {} chords to split before the next turn's first "
-            "smoothing pass; they do not hold the exit",
+            "\t[settle turned] turn {}: the exit test passes; {} offset edges turned from the "
+            "field (more than foldover_angle {} degrees from it at the midpoint, or not "
+            "measurable), their ends refined, {} with both ends at the sizing floor; they do not "
+            "hold the exit, and the refinement acts only if a fold holds it",
             turn,
-            n_off_chords,
-            max_chord,
-            to_split.size());
+            n_turned,
+            m_offset_params.foldover_angle,
+            n_turned_floor);
     }
-    return settled && n_marked == 0 && n_gap_over == 0;
-}
-
-void TopoOffsetTriMesh::grade_sizing(double grade, const std::vector<size_t>& seeds)
-{
-    if (seeds.empty()) return;
-    if (m_offset_params.sizing_gradation_mode == "distance") {
-        grade_sizing_by_distance(seeds);
-    } else {
-        gradation_smooth_sizing(grade, seeds);
-    }
-}
-
-size_t TopoOffsetTriMesh::grade_sizing_by_distance(const std::vector<size_t>& seeds)
-{
-    // Ported statement for statement from tetwild::TetWild::adjust_sizing_field (the attic/
-    // directory, since deleted; read attic/app/tetwild/TetWild.cpp at 2371c13fe8), one
-    // dimension down: the same R, the same ramp, the same breadth-first walk that stops at R,
-    // the same floor. Two parts of that function are NOT ported on purpose:
-    //   - the seeds are not multiplied. TetWild's seeds are the worst tets' vertices and the
-    //     0.5 at dist 0 IS their refinement; here the caller has just set each seed's scalar to
-    //     the value it wants, and halving it again would refine the seed twice.
-    //   - the 1.5x recovery TetWild applies to every vertex outside the ball. That is TetWild's
-    //     stall response coarsening the field back, not gradation; here it would undo the
-    //     front's resolution on every call.
-    // TetWild finds the nearest seed with geogram's nearest-neighbour search; a uniform grid of
-    // cell size R does the same job exactly for the only question asked, "which seed within R
-    // is nearest", without the dependency.
-    if (seeds.empty()) return 0;
-    const double l = std::max(m_params.l, 1e-16);
-    const double R = 1.8 * l;
-    const double refine_scalar = 0.5;
-    const double s_floor =
-        std::max(m_offset_params.min_sizing_scalar, m_offset_params.min_edge_length / l);
-
-    std::vector<char> is_seed(vert_capacity(), 0);
-    std::vector<Vector2d> pts;
-    pts.reserve(seeds.size());
-    for (const size_t v : seeds) {
-        if (is_seed[v]) continue;
-        is_seed[v] = 1;
-        pts.push_back(m_vertex_attribute[v].m_posf);
-    }
-    // grid of cell size R: every seed within R of a query lies in the query's cell or one of
-    // its 8 neighbours.
-    Vector2d lo = pts[0];
-    for (const Vector2d& p : pts) lo = lo.cwiseMin(p);
-    auto cell_of = [&](const Vector2d& p) {
-        return std::array<int64_t, 2>{
-            static_cast<int64_t>(std::floor((p[0] - lo[0]) / R)),
-            static_cast<int64_t>(std::floor((p[1] - lo[1]) / R))};
-    };
-    std::map<std::array<int64_t, 2>, std::vector<size_t>> grid;
-    for (size_t i = 0; i < pts.size(); ++i) grid[cell_of(pts[i])].push_back(i);
-    auto nearest_seed_dist = [&](const Vector2d& p) {
-        const auto c = cell_of(p);
-        double best2 = std::numeric_limits<double>::infinity();
-        for (int64_t dx = -1; dx <= 1; ++dx)
-            for (int64_t dy = -1; dy <= 1; ++dy) {
-                const auto it = grid.find({c[0] + dx, c[1] + dy});
-                if (it == grid.end()) continue;
-                for (const size_t i : it->second)
-                    best2 = std::min(best2, (p - pts[i]).squaredNorm());
-            }
-        return std::sqrt(std::max(best2, 0.));
-    };
-
-    std::vector<double> scale_multipliers(vert_capacity(), 1.0);
-    std::vector<char> visited(vert_capacity(), 0);
-    std::queue<size_t> v_queue;
-    for (const size_t v : seeds) v_queue.push(v);
-    size_t n_reached = 0;
-    while (!v_queue.empty()) {
-        const size_t vid = v_queue.front();
-        v_queue.pop();
-        if (visited[vid]) continue;
-        visited[vid] = 1;
-        const double dist = nearest_seed_dist(m_vertex_attribute[vid].m_posf);
-        if (dist > R) continue; // outside the R-ball: not graded, and the walk stops here
-        ++n_reached;
-        scale_multipliers[vid] = std::min(
-            scale_multipliers[vid],
-            dist / R * (1 - refine_scalar) + refine_scalar); // linear interpolate
-        for (const size_t n_vid : get_one_ring_vids_for_vertex_duplicate(vid)) {
-            if (visited[n_vid]) continue;
-            v_queue.push(n_vid);
-        }
-    }
-
-    size_t n_lowered = 0;
-    size_t n_floored = 0;
-    for (size_t vid = 0; vid < vert_capacity(); ++vid) {
-        if (!visited[vid] || is_seed[vid] || scale_multipliers[vid] >= 1.) continue;
-        double& sc = m_vertex_attribute[vid].m_sizing_scalar;
-        double ns = sc * scale_multipliers[vid];
-        if (ns < s_floor) {
-            ns = s_floor;
-            ++n_floored;
-        }
-        if (ns < sc) {
-            sc = ns;
-            ++n_lowered;
-        }
-    }
-    logger().info(
-        "\t[gradation] distance (TetWild): {} seeds, {} vertices within R = 1.8 l = {:.6g} of "
-        "one, {} lowered by the 0.5 .. 1 ramp ({} at the floor {:.6g})",
-        pts.size(),
-        n_reached,
-        R,
-        n_lowered,
-        n_floored,
-        s_floor);
-    return n_lowered;
-}
-
-void TopoOffsetTriMesh::check_offset_within_support(const char* when) const
-{
-    report_outside_support(when, residual_split());
-}
-
-void TopoOffsetTriMesh::report_outside_support(const char* when, const DistanceSplit& s) const
-{
-    if (s.n_outside_support == 0) return;
-
-    log_and_throw_error(
-        "{}: {} offset-boundary vertices have left the smooth offset potential's support "
-        "(dhat = {} = offset_dhat_factor x target_distance {}). The worst is vertex {} at "
-        "Euclidean distance {} from the input complex, which is {:.2f}x target_distance. Out "
-        "there Phi is identically zero WITH a zero gradient: the smoothing term gives those "
-        "vertices no direction back, their residual saturates instead of growing, and the "
-        "sizing field refines around vertices nothing can move. Raise offset_dhat_factor if "
-        "the offset legitimately has to travel that far, or reduce target_distance.",
-        when,
-        s.n_outside_support,
-        m_offset_potential->dhat(),
-        m_offset_params.target_distance,
-        s.worst_outside_vid,
-        s.worst_outside_dist,
-        s.worst_outside_dist / std::max(m_offset_params.target_distance, 1e-16));
+    return settled && n_marked == 0;
 }
 
 std::pair<double, double> TopoOffsetTriMesh::compute_distance_deviation() const
@@ -4424,30 +3811,12 @@ TopoOffsetTriMesh::DistanceSplit TopoOffsetTriMesh::distance_deviation_split() c
     return s;
 }
 
-double TopoOffsetTriMesh::face_criterion_rel(const size_t fid) const
-{
-    // The max of the face's AMIPS over stop_energy and, on each live chord it carries, the root of
-    // the chord's edge_offset_term() -- the loop's own chord measure, in units of the bar. Sorted
-    // ends, so a chord reads the same from either face. An unmeasurable chord fails. As in 3D.
-    double score = quality_rel(fid);
-    for (int j = 0; j < 3; ++j) {
-        const Tuple e = tuple_from_edge(fid, j);
-        if (!edge_is_offset_surface_live(e)) continue;
-        std::array<size_t, 2> v = get_edge_vids(e);
-        if (v[0] > v[1]) std::swap(v[0], v[1]);
-        const double term = edge_offset_term(v[0], v[1]);
-        if (!(term >= 0.)) return std::numeric_limits<double>::infinity();
-        score = std::max(score, std::sqrt(term));
-    }
-    return score;
-}
-
 size_t TopoOffsetTriMesh::refine_sizing_around_worst(const double max_metric)
 {
     // TriWildMesh::refine_sizing_around_worst verbatim -- ranked by m_face_attribute[].m_quality,
-    // filtered against stop_energy, seeding the same force-split edges. Final pass only, by
-    // construction: mesh_improvement() is this function's one caller, and the driver only ever
-    // runs that for the frozen-front finishing pass.
+    // filtered against stop_energy, seeding the same force-split edges. Remesh passes only, by
+    // construction: mesh_improvement() is this function's one caller, and only
+    // optimize_construction_pass() runs that.
     //
     // Note the units: max_metric arrives from mesh_improvement() as whatever
     // optimization_quality_stats() returned, which is the engine's absolute AMIPS, and the score
@@ -4502,9 +3871,9 @@ size_t TopoOffsetTriMesh::refine_sizing_around_worst(const double max_metric)
     const auto refined = wmtk::utils::apply_sizing_refinement(
         region,
         m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
+        m_params.stuck_refine_floor(),
         [this](size_t v) -> double& { return m_vertex_attribute[v].m_sizing_scalar; });
-    grade_sizing(m_params.stuck_refine_gradation, refined);
+    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
 
     logger().info(
         "[stuck-refine A] worst {} tris (max energy {:.4}, filter {:.4}), refined {} of {} "
@@ -4589,8 +3958,10 @@ void TopoOffsetTriMesh::log_worst_dist_vertex() const
     const char* fate = "TriWild's smooth_after(): AMIPS, no offset term";
     if (!m_vertex_attribute[vid].m_is_rounded) {
         fate = "REFUSED by smooth_before: not rounded";
-    } else if (m_freeze_front && ve.m_is_on_offset) {
-        fate = "REFUSED by smooth_before: front frozen in the final pass";
+    } else if (m_freeze_front && !m_final_front_tube && ve.m_is_on_offset) {
+        fate = "REFUSED by smooth_before: front frozen";
+    } else if (m_final_front_tube && ve.m_is_on_offset) {
+        fate = "a remesh pass: the pass's energy, held in the offset envelope";
     } else if (ve.m_is_on_offset) {
         fate =
             "the front smoother: AMIPS plus the offset terms (smooth_vertex_under_energy, front)";
@@ -4740,6 +4111,43 @@ void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
     m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_edge(vid);
 }
 
+bool TopoOffsetTriMesh::vertex_has_region_edge(const size_t vid) const
+{
+    // Reads vid's own face list and the faces in it, nothing else, as
+    // vertex_has_live_offset_edge(): eid() and switch_face() read the other end's list, outside
+    // the collapse's lock for a vertex of the dead edge's link. An edge's slot is its lower face's
+    // fid * 3 + local index (Tuple::eid()); both its faces hold vid and vid's list is sorted, so
+    // the first face in the list holding the edge is the lower one, and a second one means it is
+    // not on the domain boundary. As 3D (TopoOffsetTetMesh::vertex_has_region_face()).
+    struct Side
+    {
+        size_t other; ///< the edge's other end
+        size_t slot;
+        bool shared;
+    };
+    std::vector<Side> sides;
+    for (const size_t fid : get_one_ring_fids_for_vertex(vid)) {
+        for (size_t k = 0; k < 3; ++k) {
+            const Tuple e = tuple_from_edge(fid, k);
+            const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+            if (a != vid && b != vid) continue;
+            const size_t u = a == vid ? b : a;
+            const auto it = std::find_if(sides.begin(), sides.end(), [&](const Side& s) {
+                return s.other == u;
+            });
+            if (it == sides.end()) {
+                sides.push_back({u, 3 * fid + k, false});
+            } else {
+                it->shared = true;
+            }
+        }
+    }
+    for (const Side& s : sides) {
+        if (s.shared && edge_is_region(s.slot)) return true;
+    }
+    return false;
+}
+
 bool TopoOffsetTriMesh::vertex_has_tracked_edge(const size_t vid) const
 {
     for (const Tuple& e : get_one_ring_edges_for_vertex(vid)) {
@@ -4796,6 +4204,30 @@ void TopoOffsetTriMesh::check_offset_membership(const char* when) const
             when,
             flag_no_tracked,
             tracked_no_flag);
+    }
+    // m_is_on_region, exactly vertex_has_region_edge(). As 3D.
+    size_t region_no_edge = 0, edge_no_region = 0;
+    for (const Tuple& v : get_vertices()) {
+        const size_t vid = v.vid(*this);
+        const bool edge = vertex_has_region_edge(vid);
+        const bool flag = m_vertex_extra[vid].m_is_on_region;
+        if (flag && !edge) ++region_no_edge;
+        if (edge && !flag) ++edge_no_region;
+    }
+    logger().info(
+        "\t[sanity] m_is_on_region @ {}: flagged without a region edge {}, a region edge without "
+        "the flag {}",
+        when,
+        region_no_edge,
+        edge_no_region);
+    if (region_no_edge != 0 || edge_no_region != 0) {
+        log_and_throw_error(
+            "m_is_on_region is out of step @ {}: {} vertices carry it with no region edge, {} "
+            "have a region edge without it. An operation changed a region edge without "
+            "re-deriving its corners' flag.",
+            when,
+            region_no_edge,
+            edge_no_region);
     }
     if (flagged_not_live != 0 || live_not_flagged != 0) {
         log_and_throw_error(
@@ -4856,7 +4288,7 @@ double TopoOffsetTriMesh::front_edge_field_angle_in(
     const size_t b,
     const size_t band_fid) const
 {
-    // See the declaration. As 3D's front_face_field_angle_in() and front_face_angle_to_field().
+    // See the declaration. As 3D's front_face_field_angle() and front_face_angle_to_field().
     const double nan = std::numeric_limits<double>::quiet_NaN();
     if (!m_band_exact) return nan;
     Vector2d n;
@@ -4927,53 +4359,6 @@ TopoOffsetTriMesh::TurnedEdgeCensus TopoOffsetTriMesh::turned_edge_census() cons
         }
     }
     return c;
-}
-
-void TopoOffsetTriMesh::turned_front_edges_at(
-    const size_t vid,
-    std::set<std::array<size_t, 2>>& out) const
-{
-    // See the declaration. The live offset edges through vid found as vertex_has_live_offset_edge()
-    // finds them, pairing the edges within vid's face list: an edge with one face in the list is
-    // on the domain boundary, the band's when that face is a band face.
-    const std::vector<size_t>& ring = get_one_ring_fids_for_vertex(vid);
-    struct Side
-    {
-        size_t other; ///< the edge's other end
-        size_t fid;
-    };
-    std::vector<Side> sides;
-    sides.reserve(2 * ring.size());
-    for (const size_t fid : ring) {
-        for (const size_t w : oriented_tri_vids(fid)) {
-            if (w != vid) sides.push_back({w, fid});
-        }
-    }
-    std::sort(sides.begin(), sides.end(), [](const Side& a, const Side& b) {
-        return a.other != b.other ? a.other < b.other : a.fid < b.fid;
-    });
-    for (size_t i = 0; i < sides.size();) {
-        size_t j = i + 1;
-        while (j < sides.size() && sides[j].other == sides[i].other) ++j;
-        const size_t fa = sides[i].fid;
-        const std::array<size_t, 2> edge{{vid, sides[i].other}};
-        int64_t band = -1;
-        if (j - i == 1) {
-            if (face_is_offset_band(fa) && !band_edge_on_in_complex(fa, size_t(-1), edge))
-                band = int64_t(fa);
-        } else {
-            const size_t fb = sides[i + 1].fid;
-            const bool a = face_is_offset_band(fa), b = face_is_offset_band(fb);
-            if (a != b && !face_is_input_complex(a ? fb : fa) &&
-                !band_edge_on_in_complex(a ? fa : fb, a ? fb : fa, edge))
-                band = int64_t(a ? fa : fb);
-        }
-        if (band >= 0 && front_edge_field_angle_in(vid, sides[i].other, size_t(band)) >
-                             m_offset_params.foldover_angle) {
-            out.insert({{std::min(vid, sides[i].other), std::max(vid, sides[i].other)}});
-        }
-        i = j;
-    }
 }
 
 std::vector<char> TopoOffsetTriMesh::offset_surface_foldover_labels() const
@@ -5066,19 +4451,135 @@ void TopoOffsetTriMesh::rebuild_offset_envelope()
     }
 
     // The leash as init() resolved it: absolute if the config gave one, else offset_envelope_rel
-    // x the bbox diagonal. Referenced to the BOX, not to target_distance, since 2026-09-24. As
-    // in 3D.
-    const double eps = std::max(m_offset_params.offset_envelope, 1e-12);
+    // x the bbox diagonal. Referenced to the BOX, not to target_distance, since 2026-09-24. A
+    // remesh pass sets its own (m_construction_envelope_eps, 0 at every other time). As in 3D.
+    const bool construction_envelope = m_construction_envelope_eps > 0.;
+    const double eps = construction_envelope ? m_construction_envelope_eps
+                                             : std::max(m_offset_params.offset_envelope, 1e-12);
 
     m_offset_envelope = std::make_shared<Envelope>(/*exact=*/true); // see the tag envelopes
     m_offset_envelope->init(verts, segs, eps);
+    if (construction_envelope) {
+        logger().info(
+            "\t[offset envelope] rebuilt: {} segments, {} (eps {:.6g} = {}, the remesh pass only)",
+            segs.size(),
+            m_offset_envelope->use_exact ? "EXACT" : "sampled",
+            eps,
+            m_construction_envelope_name);
+    } else {
+        logger().info(
+            "\t[offset envelope] rebuilt: {} segments, {} (eps {:.6g} = offset_envelope, "
+            "{:.4} x the bbox diagonal)",
+            segs.size(),
+            m_offset_envelope->use_exact ? "EXACT" : "sampled",
+            eps,
+            m_offset_params.offset_envelope_rel);
+    }
+}
+
+bool TopoOffsetTriMesh::optimize_construction_pass(const std::string& front_envelope)
+{
+    // See the declaration and the spec doc (remesh_pass_before_growth, remesh_pass_after_growth).
+    // 3D's optimize_construction_pass() line for line, but for what 2D's structure changes: the
+    // pass is mesh_improvement() with the front in its tube under TriWild's rules (m_op_rules;
+    // 3D's tetwild_pass()), and 2D has no vertex order to redo.
+    const auto t0 = std::chrono::steady_clock::now();
+    // The sizing field at 1 everywhere. Nothing before this pass lowers it (the march's splits
+    // carry it, at 1), so a vertex that needs resetting here is unexpected: counted and warned.
+    size_t n_reset = 0;
+    for (const Tuple& v : get_vertices()) {
+        double& sz = m_vertex_attribute[v.vid(*this)].m_sizing_scalar;
+        if (sz != 1.) {
+            sz = 1.;
+            ++n_reset;
+        }
+    }
+    if (n_reset > 0) {
+        logger().warn(
+            "\t[optimize construction] {} vertices had a sizing scalar other than 1; set to 1",
+            n_reset);
+    }
+    // The front's tube in this pass only, by `front_envelope`: "half_traced_distance", half the
+    // distance the march traced it to (m_construction_distance; nothing marched: envelope_size);
+    // "front_conv", the exit test's bar; "envelope_size". Every other tracked curve keeps its
+    // tubes (m_tag_envelopes). ONE skip rule for every remesh pass: it runs only when the max
+    // AMIPS is at or over stop_energy. As in 3D.
+    m_construction_envelope_name = front_envelope;
+    m_construction_envelope_eps =
+        front_envelope == "front_conv" ? m_offset_params.front_conv
+        : front_envelope == "half_traced_distance" && m_construction_distance > 0.
+            ? 0.5 * m_construction_distance
+            : 0.;
+    const double amips0 = std::get<0>(optimization_quality_stats());
+    if (!(amips0 >= m_params.stop_energy)) {
+        logger().info(
+            "======== [optimize construction] not run: max AMIPS {:.6g} < stop_energy {} "
+            "(front envelope \"{}\") ========",
+            amips0,
+            m_params.stop_energy,
+            front_envelope);
+        m_construction_envelope_eps = 0.;
+        return false;
+    }
     logger().info(
-        "\t[offset envelope] rebuilt: {} segments, {} (eps {:.6g} = offset_envelope, "
-        "{:.4} x the bbox diagonal)",
-        segs.size(),
-        m_offset_envelope->use_exact ? "EXACT" : "sampled",
-        eps,
-        m_offset_params.offset_envelope_rel);
+        "======== [optimize construction] TriWild on the mesh as constructed, from the sizing "
+        "field at 1, under TriWild's own rules (raw AMIPS sum, max-AMIPS guards; no band term), "
+        "every tracked curve held (the offset boundary to eps {:.6g}, {} {:.6g}; the rest in "
+        "their tubes): max AMIPS {:.6g}, stop_energy {} | #V {}, #F {} ========",
+        m_construction_envelope_eps > 0. ? m_construction_envelope_eps
+                                         : m_offset_params.offset_envelope,
+        front_envelope == "front_conv"      ? "front_conv; the traced distance"
+        : front_envelope == "envelope_size" ? "envelope_size; the traced distance"
+                                            : "half the traced distance",
+        m_construction_distance,
+        amips0,
+        m_params.stop_energy,
+        get_vertices().size(),
+        get_faces().size());
+    // The band regions the start line's energy reads (log_energy_step(), tri_energy(), through
+    // potential_for()), derived on the mesh as it is; the pass's rules read none.
+    assign_band_regions();
+    log_energy_step(0, "start");
+    m_round = 0;
+    rebuild_offset_envelope();
+    m_freeze_front = true;
+    m_final_front_tube = true;
+    // TriWild's own rules for the operations and the smoother (m_op_rules), as 3D's
+    // tetwild_pass().
+    const OpRules rules_was = m_op_rules;
+    m_op_rules = OpRules::TriWild;
+    mesh_improvement(std::max(1, m_offset_params.max_iterations));
+    m_op_rules = rules_was;
+    m_final_front_tube = false;
+    m_freeze_front = false;
+    const double amips1 = std::get<0>(optimization_quality_stats());
+    m_construction_envelope_eps = 0.;
+    // The loop's setup, redone on what the pass left: a compact mesh and the band regions on it.
+    consolidate_mesh();
+    assign_band_regions();
+    log_energy_step(0, "triwild");
+    if (m_offset_params.debug_output) write_smoothing_debug_output("end_construction_triwild");
+    double s_min = std::numeric_limits<double>::infinity(), s_max = 0.;
+    for (const Tuple& v : get_vertices()) {
+        const double sz = m_vertex_attribute[v.vid(*this)].m_sizing_scalar;
+        s_min = std::min(s_min, sz);
+        s_max = std::max(s_max, sz);
+    }
+    const bool under = amips1 < m_params.stop_energy;
+    logger().log(
+        under ? spdlog::level::info : spdlog::level::warn,
+        "\t[optimize construction] max AMIPS {:.6g} -> {:.6g} (stop {}){} | #V {}, #F {} | sizing "
+        "scalar {:.6g} .. {:.6g} | {:.3g} s",
+        amips0,
+        amips1,
+        m_params.stop_energy,
+        under ? "" : ", STILL OVER stop_energy",
+        get_vertices().size(),
+        get_faces().size(),
+        s_min,
+        s_max,
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return true;
 }
 
 namespace {
@@ -6107,32 +5608,24 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // EXPERIMENTAL_label_cleanup (see the spec and the declaration): the 2D twin of
     // TopoOffsetTetMesh::label_cleanup(), whose measurements motivate it (cube_in, target 0.45,
     // 5% tolerance: thin non-band cells left beyond the level set, E 1.2e-7 above its optimum
-    // against a settle bar of 3.5e-5, so nothing removed them). Not in the final pass
+    // against a settle bar of 3.5e-5, so nothing removed them). Not in a remesh pass
     // (m_freeze_front; 3D: a TetWild pass), which loop_group() does not run anyway.
     // Label growth (FlipSide::Corners, label_growth()) runs whatever the key says, under its own
     // side rule; the key picks the clean-up's.
     const bool corners = side == FlipSide::Corners;
     const std::string mode = corners ? "label_growth" : m_offset_params.label_cleanup;
     if (!corners && (mode == "off" || m_freeze_front)) return 0;
-    const bool tips = !corners && mode == "one_sided_tips";
     const bool at_target = !corners && mode == "one_sided_at_target";
-    // "energy_decrease" reads the "surface" rule's face term (3D: label_flip_surface_change()),
-    // which 2D has not: refused. "one_sided_tips" and "one_sided_at_target" flip by the sign of a
-    // triangle's band term b(t) (band_cell_term()), which tri_energy() carries since the energy
-    // step of the 2D lock-step port (see wants_flip()).
-    if (mode == "energy_decrease") {
-        log_and_throw_error(
-            "EXPERIMENTAL_label_cleanup \"energy_decrease\" in 2D: it flips by the \"surface\" "
-            "rule's face term, which has no 2D port; 2D runs \"one_sided\", \"one_sided_tips\", "
-            "\"one_sided_at_target\" or \"off\"");
-    }
+    // "one_sided_at_target" flips by the sign of a triangle's band term b(t) (band_cell_term()),
+    // which tri_energy() carries since the energy step of the 2D lock-step port (see
+    // wants_flip()).
     // one_sided reads d through the exact integral's searches (init_offset_potential() builds it).
     if (!m_band_exact) {
         log_and_throw_error(
-            "EXPERIMENTAL_label_cleanup \"one_sided\" reads the distance to the input through the "
-            "exact band integral, which this run did not build: it needs "
+            "EXPERIMENTAL_label_cleanup \"one_sided_at_target\" reads the distance to the input "
+            "through the exact band integral, which this run did not build: it needs "
             "EXPERIMENTAL_band_volume_rule \"corner_bound\", \"exact\", \"exact_swept\" or "
-            "\"surface\", EXPERIMENTAL_settle_mark \"max\", or DEBUG_output");
+            "\"surface\", settle_mark \"max\", or DEBUG_output");
     }
     const auto label_of = [this](const size_t fid) { return m_face_extra[fid].label; };
 
@@ -6158,9 +5651,10 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     //     iff L(t) > delta, L = d(c) - max_k |v_k - c|, c the centroid: a lower bound of d on t (d
     //     is 1-Lipschitz, and the point of t farthest from c is a corner). L <= d <= U: the two
     //     exclude each other.
-    //   one_sided_tips: one_sided, and also a TIP -- a triangle with two edges on the other label
-    //     (3D: three faces) whose three corners are all within front_conv of the level set --
-    //     flips iff that strictly lowers E. tri_energy() is cell_energy(): the AMIPS term
+    //   THE SIGN RULE (one_sided_at_target's, below; until 2026-12 also the mode "one_sided_tips",
+    //     for a TIP, a triangle with two edges on the other label; 3D: three faces): a triangle
+    //     whose three corners are all within front_conv of the level set flips iff that strictly
+    //     lowers E. tri_energy() is cell_energy(): the AMIPS term
     //     (w / s^3) area A^3, from its corners and quality alone, plus band_cell_term() when it
     //     is band (the repulsion term is 0 in the loop). Every other triangle's energy reads its
     //     own corners and label. So the flip changes E by exactly
@@ -6170,7 +5664,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     //     kind agreeing with the sign of b(t).
     //   one_sided_at_target: one_sided, and also any triangle with a front edge (1 or 2 edges on
     //     the other label; 3D: 1 to 3 faces) whose three corners are all within front_conv of the
-    //     level set, by the tip rule's sign of b(t). As in 3D.
+    //     level set, by the sign rule above. As in 3D.
     //   label growth (FlipSide::Corners): non-band -> band iff every corner is inside or on the
     //     level set, d <= delta + tol, tol the march's trace's (sphere_trace_tol()); band ->
     //     non-band iff every corner is beyond, d > delta + tol. As 3D, whose measurements
@@ -6269,14 +5763,14 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
             for (const Vector2d& q : p) r = std::max(r, (q - c).norm());
             if (band_exact.distance(c) - r > delta) return true;
         }
-        if (!tips && !at_target) return false;
+        if (!at_target) return false;
         const int other = band ? 0 : 2;
         int edges = 0;
         for (int j = 0; j < 3; ++j) {
             const std::optional<Tuple> o = tuple_from_edge(fid, size_t(j)).switch_face(*this);
             if (o && label_of(o->fid(*this)) == other) ++edges;
         }
-        if (tips ? edges != 2 : (edges < 1 || edges > 2)) return false;
+        if (edges < 1 || edges > 2) return false;
         for (const Vector2d& q : p) {
             if (!(std::abs(band_exact.distance(q) - delta) <= front_conv)) return false;
         }
@@ -6286,37 +5780,22 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     };
 
     // ELIGIBILITY: two labels only, so that the topology test sees everything t touches. Every
-    // triangle sharing a vertex with t is band or non-band (no input-complex triangle). And no
-    // corner of t is where a held boundary
-    // -- a tag boundary, the curve group or the box (vertex_is_on_region()) -- and the front
-    // meet along a front edge whose other end is on a held boundary too: the construction makes
-    // edges between band and non-band that are both held and front and carry the offset class,
-    // which the held objects' test cannot see, and an edge on a held boundary has both ends on
-    // it (so this refuses every such edge, and also any front chord between two held vertices).
-    // A corner where the front only crosses a held boundary -- its front edges leave it -- the
-    // held objects' test decides, as every other corner on the input complex, a held point, a
-    // held boundary or the box. MEASURED (2026-11-12, two overlapping disks, tag_0 offset to 0.2
-    // with tag_1 held, 2D): refusing every corner where a held boundary and the front meet, as
-    // 3D does (2026-11-10), froze the labels around each crossing; smoothing alone slid the
-    // crossing along tag_1 at 0.0005 of d per turn, its two folds still there at turn 200, with
-    // 0 front edges on tag_1 at the construction.
-    // Since 2026-11-17 a held edge the front lies along keeps its region class (BOTH HELD AND
-    // FRONT, label_offset_boundary(), flip()), so the held objects' test sees it, and the corner
-    // it ends at is that test's to decide: only a front chord between two held vertices, which no
-    // held object carries, is still refused here.
-    const auto front_edge_to_region = [&](const size_t v) {
-        for (const Tuple& e : get_one_ring_edges_for_vertex(v)) {
-            if (!edge_is_offset_surface_live(e)) continue;
-            if (held_object_edge(e)) continue;
-            const std::array<size_t, 2> ev = get_edge_vids(e);
-            if (vertex_is_on_region(ev[0] == v ? ev[1] : ev[0])) return true;
-        }
-        return false;
-    };
-    // Label growth (corners) decides region contact by THE REGION TEST below, which sees every
-    // tag's triangles, the input complex's too, so it reads neither the front-to-region clause
-    // nor the input-complex neighbours; an input point is no region boundary and the region test
-    // cannot see it, so a triangle at one is left. As 3D.
+    // triangle sharing a vertex with t is band or non-band (no input-complex triangle). A corner
+    // where a held boundary -- a tag boundary, the curve group or the box (vertex_is_on_region())
+    // -- and the front meet is the label-change test's to decide, in the loop as in growth, as
+    // 3D: an edge a flip makes both held and front keeps its region class (flip()) and stays
+    // held (surface_envelope_for_edge()). MEASURED (2026-11-12, two overlapping disks, tag_0
+    // offset to 0.2 with tag_1 held, 2D): refusing every corner where a held boundary and the
+    // front meet, as 3D did (from 2026-11-10 until this change), froze the labels around each
+    // crossing; smoothing alone slid the crossing along tag_1 at 0.0005 of d per turn, its two
+    // folds still there at turn 200, with 0 front edges on tag_1 at the construction. From then
+    // until this change the loop still refused a corner with a front edge to another held vertex
+    // that no held object carries (a front chord between two held vertices, and before 2026-11-17
+    // every held edge the front lies along, which took the offset class then), for the held
+    // objects' test, which could not see it; the label-change test replaced that test on
+    // 2026-11-26. Label growth (corners) does not read the input-complex neighbours: its test sees
+    // every tag's triangles, the input complex's too. An input point is no region boundary and that
+    // test cannot see it, so a triangle at one is left. As 3D.
     const auto input_point = [&](const size_t v) {
         if (!m_points_held) return !m_vertex_extra[v].point_inputs.none();
         if (!m_track_feature_points) return false;
@@ -6326,10 +5805,6 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     const auto eligible = [&](const size_t fid) {
         for (const size_t v : oriented_tri_vids(fid)) {
             if (corners && input_point(v)) return false;
-            if (!corners && vertex_is_on_region(v) && m_vertex_extra[v].m_is_on_offset &&
-                front_edge_to_region(v)) {
-                return false;
-            }
             for (const size_t s : get_one_ring_fids_for_vertex(v)) {
                 const int l = label_of(s);
                 if (!corners && l != 0 && l != 2) return false;
@@ -6368,7 +5843,10 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         if (m_face_extra[e.fid(*this)].label == 1 || m_face_extra[opp->fid(*this)].label == 1) {
             return true; // the input complex, as held_object_edge() reads it
         }
-        return m_face_attribute[e.fid(*this)].tags == m_face_attribute[opp->fid(*this)].tags;
+        // Between triangles of one type: one label and one tag set, as 3D's mark_face_t
+        // (label-growth-band-takes-the-tag-across-a-wall-2d).
+        const size_t s = e.fid(*this), o = opp->fid(*this);
+        return label_of(s) == label_of(o) && m_face_attribute[s].tags == m_face_attribute[o].tags;
     };
     const auto mark_edge = [&](const size_t a, const size_t b) {
         return mark_edge_t(std::get<0>(tuple_from_edge({{a, b}})));
@@ -6422,7 +5900,9 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     // passing outside the held object is already within the bar, so only a held object deeper
     // than that makes the level set out of reach. As in 3D (MEASURED there: double_sphere with
     // tag_1 held, a refused cell's held corner 0.001 inside against front_conv 0.005 threw at
-    // turn 5 before the depth rule; the held point, 0.05 inside against 0.03, throws).
+    // turn 5 before the depth rule; the held point, 0.05 inside against 0.03, throws). A held
+    // corner the front already passes through (m_is_on_offset, a crossing vertex) is left out, as
+    // 3D (which says why, and the measurement).
     const auto held_depth = [&](const size_t fid) {
         const std::array<size_t, 3> vs = oriented_tri_vids(fid);
         const int piece = place_piece(vs.data(), 3);
@@ -6430,7 +5910,7 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
         double depth = -std::numeric_limits<double>::infinity();
         size_t deepest = vs[0];
         for (const size_t v : vs) {
-            if (!be || !held_object_vertex(v)) continue;
+            if (!be || !held_object_vertex(v) || m_vertex_extra[v].m_is_on_offset) continue;
             const double dv = region_delta(piece) - be->distance(m_vertex_attribute[v].m_posf);
             if (dv > depth) {
                 depth = dv;
@@ -6520,6 +6000,8 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
                 } else if (m_edge_attribute[eid].m_surface_class == OFFSET_SURFACE_CLASS) {
                     m_edge_attribute[eid].m_is_surface_fs = false;
                     m_edge_attribute[eid].m_surface_class = 0; // left at 0 off the surface
+                    // And no labels, as in 3D (TopoOffsetTetMesh::label_cleanup() says why).
+                    m_edge_attribute[eid].labels_mut().clear();
                 }
             }
         }
@@ -6792,12 +6274,8 @@ size_t TopoOffsetTriMesh::label_cleanup(const std::string& where, const FlipSide
     size_t band1 = band0, non1 = non0, nm1 = nm0;
     if (to_band + to_non > 0) {
         // What reads the front beyond the flipped triangles' closure: the band-region map,
-        // rebuilt as each turn rebuilds it; DEBUG_crossings' snapshot, taken here so that the
-        // smoothing pass is compared with the front it starts from.
+        // rebuilt as each turn rebuilds it.
         assign_band_regions(/*log=*/false);
-        if (m_offset_params.debug_crossings && m_round > 0) {
-            crossing_snapshot("label cleanup", true, true);
-        }
         check_offset_membership("label cleanup"); // perform_sanity_checks only
         e1 = global_energy();
         band1 = label_components(2);
@@ -6979,16 +6457,35 @@ std::array<size_t, 3> TopoOffsetTriMesh::growth_splits(const std::string& where)
 
 void TopoOffsetTriMesh::label_growth()
 {
-    // Euclidean only: the side rule and the splits read d through the exact band integral's
-    // searches, the Euclidean distance, as the label clean-up does; under offset_field "smooth"
-    // the front would grow to a different level set than the optimization places it on.
-    if (m_offset_params.offset_field != "euclidean") {
-        log_and_throw_error(
-            "label_growth reads the Euclidean distance; offset_field \"{}\" is refused",
-            m_offset_params.offset_field);
-    }
+    // The side rule and the splits read d through the exact band integral's searches, the
+    // Euclidean distance, as the label clean-up does.
     logger().info("Label growth (2D)...");
     prepare_front();
+    // remesh_pass_before_growth: the remesh pass on the march's front, before growth flips and
+    // splits on it, whatever remesh_pass_after_growth says, the front held as
+    // remesh_pass_before_growth_envelope says. Not run when the march already traced every entry
+    // to its target_distance: growth has nothing to carry, and half the traced distance would let
+    // the pass push the front up to half the target beyond the level set, where growth, which
+    // only advances, cannot bring it back. The pass redoes the loop's setup on what it left (a
+    // compact mesh, the band regions); the operations keep the front's flags and classes, which
+    // prepare_front() set once above, and the sanity check after the pass compares them with the
+    // labels. As in 3D.
+    if (m_offset_params.remesh_pass_before_growth) {
+        bool reached = !m_construction_distances.empty();
+        for (size_t k = 0; k < m_construction_distances.size(); ++k)
+            reached = reached && !(m_construction_distances[k] < offset_target(k));
+        if (reached) {
+            logger().info(
+                "\t[optimize construction] the pass before growth not run: the march traced every "
+                "entry to its target_distance");
+        } else {
+            m_remesh_pass_before_growth_ran =
+                optimize_construction_pass(m_offset_params.remesh_pass_before_growth_envelope);
+            if (m_remesh_pass_before_growth_ran) {
+                check_offset_membership("remesh pass before growth");
+            }
+        }
+    }
     // Round 0 flips; every later round splits, then flips, so the flips take in the pieces its
     // splits made and no round ends with split points the front has not reached (a frame after the
     // splits shows them, one after the flips the front through them). A round that splits nothing
@@ -7090,21 +6587,17 @@ void TopoOffsetTriMesh::label_growth()
 void TopoOffsetTriMesh::loop_group(const std::array<int, 4>& ops, const std::string& where)
 {
     // See the declaration; TopoOffsetTetMesh::loop_group(), the same passes in the same order.
-    if (!m_offset_params.front_pocket_split) {
-        local_operations(ops);
-        return;
-    }
-    // EXPERIMENTAL_front_pocket_split: the same passes, one call for the operation passes and one
-    // per smoothing pass. Besides the splits this moves the rounding sweep from after the k-th
-    // smoothing pass to after each, and adds each call's lines. As in 3D.
+    // The pocket splits: the same passes, one call for the operation passes and one per smoothing
+    // pass. Besides the splits this moves the rounding sweep from after the k-th smoothing pass to
+    // after each, and adds each call's lines. As in 3D.
     if (ops[0] > 0 || ops[1] > 0 || ops[2] > 0) local_operations({{ops[0], ops[1], ops[2], 0}});
-    // EXPERIMENTAL_label_cleanup: after the operation passes (none in pre_smooth), before the
-    // pocket splits of the first smoothing pass. A flip with f = 1 edge on the other label (3D: 1
+    // EXPERIMENTAL_label_cleanup: after the operation passes, before the pocket splits of the
+    // first smoothing pass. A flip with f = 1 edge on the other label (3D: 1
     // or 2 faces) leaves the triangle with all three corners on the front -- a pinned cell, which
     // those splits handle -- and a triangle flipped with f = 2 (3D's f = 3) was a pinned cell
     // before its flip; the smoothing pass then moves the new front in the same turn. Under
     // interleaved_smoothing this is once per group, else once per turn. As in 3D. 3D's star
-    // rounds that follow (EXPERIMENTAL_star_retreat: retreat splits, the surface cut, the
+    // rounds that follow (the star retreat: retreat splits, the surface cut, the
     // whole-star retreat) have no 2D twin: MEASURED, the 2D twins of the eight double-sphere
     // cases (in and out, tag_1 protected or not) resolve without them, 24 of 24, the protected
     // ones moving the crossing by pair slides; in 3D the key carries 8 of 8 (2 of 8 without).
@@ -7151,11 +6644,9 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
 {
     // See the declaration; TopoOffsetTetMesh::front_pocket_split() one dimension down, whose
     // measurements motivate it (cube_in at target 0.3: 174 folds, 152 on a pinned cell, without
-    // it; resolved at turn 3 with it). loop_group() calls this only with the key on; the key is
-    // tested here too so that the slot alone is a no-op with it off (the unit test drives the
-    // slot directly). Not in the final pass (m_freeze_front; 3D: a TetWild pass), which
-    // loop_group() does not run anyway.
-    if (!m_offset_params.front_pocket_split || m_freeze_front) {
+    // it; resolved at turn 3 with it). Not in a remesh pass (m_freeze_front; 3D: a TetWild
+    // pass), which loop_group() does not run anyway.
+    if (m_freeze_front) {
         m_held_split_moves.clear(); // the held-segment split has no slot then
         return;
     }
@@ -7208,7 +6699,7 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
                 // instead: the midpoint is on the front, and the edge from it to the third
                 // corner, off the front with both ends on it, is an edge of both children, each
                 // then a pinned cell with that one edge to split, which the next round splits
-                // (with EXPERIMENTAL_front_spanned_split, as a spanned edge first) -- a vertex off
+                // (as a spanned edge first) -- a vertex off
                 // the front inside the triangle, a corner of all four of its descendants
                 // (simplicial_embedding()'s face split, made of two of the loop's edge splits, as
                 // 3D's six-edge split). Before, it was counted and left. MEASURED then
@@ -7240,7 +6731,7 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
         }
         return false;
     };
-    // EXPERIMENTAL_front_spanned_split: the spanned edges (see the declaration), split each round
+    // The spanned edges (see the declaration), split each round
     // before the pinned cells, lowest dimension first. 3D's spanned faces, listed when their
     // three edges are on the offset surface, are 2D's spanned edges themselves.
     const auto off_input = [this](const std::vector<size_t>& fids) {
@@ -7250,7 +6741,6 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
     };
     const auto scan_spanned = [&](std::vector<std::array<size_t, 2>>& edges) {
         edges.clear();
-        if (!m_offset_params.front_spanned_split) return;
         for (const Tuple& e : get_edges()) {
             const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
             if (!on_front(a) || !on_front(b) || edge_is_offset_surface_live(e)) continue;
@@ -7266,34 +6756,6 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
         std::vector<Tuple> new_tris;
         return split_edge(t, new_tris);
     };
-    // EXPERIMENTAL_settle_mark "vertex_split": the chords the last settled turn listed
-    // (settle_refinement_turn()), split here, before the pinned cells, so that the smoothing pass
-    // that follows moves the new front vertices in the same turn. Split at the end of the settled
-    // turn instead, the next turn's collapse pass undid them before any smoothing had moved them:
-    // MEASURED in 3D (t100033 inward at 0.5 delta_1, 10%, 1 thread). A chord this turn's
-    // operation passes removed (split, or collapsed with an end, whose face list the collapse
-    // clears) is skipped; the next settled turn tests it again. The ids hold, as in 3D: the mesh
-    // is consolidated before the settle test, and a vertex made since takes a new slot (SlotPool
-    // hands out slots past the live ones; only consolidation renumbers).
-    if (!m_settle_split_edges.empty()) {
-        size_t n_listed = m_settle_split_edges.size(), n_done = 0, n_gone = 0, n_no = 0;
-        for (const std::array<size_t, 2>& e : m_settle_split_edges) {
-            if (get_incident_fids_for_edge(e[0], e[1]).empty()) {
-                ++n_gone;
-                continue;
-            }
-            split_one(e) ? ++n_done : ++n_no;
-        }
-        m_settle_split_edges.clear();
-        logger().info(
-            "\t[settle split] {}: of the {} chords the last settled turn listed, split {}, gone "
-            "(removed by this turn's operation passes) {}, refused {}",
-            where,
-            n_listed,
-            n_done,
-            n_gone,
-            n_no);
-    }
     // THE HELD-SEGMENT SPLIT (m_held_split_moves, listed by the crossing step): each refused
     // vertex found again by its position, its held segments that leave their tube with it at its
     // refused try asked again now and split here. As 3D's held-face split.
@@ -7410,32 +6872,23 @@ void TopoOffsetTriMesh::front_pocket_split(const std::string& where)
         left_all_front,
         pinned.size() - left_all_front,
         n_band,
-        m_offset_params.front_spanned_split
-            ? fmt::format(
-                  " | spanned edges (both ends on the front, not a front edge) found {}, split "
-                  "{}; left {}",
-                  found_edges,
-                  n_split_edges,
-                  sp_edges.size())
-            : std::string());
+        fmt::format(
+            " | spanned edges (both ends on the front, not a front edge) found {}, split {}; "
+            "left {}",
+            found_edges,
+            n_split_edges,
+            sp_edges.size()));
 }
 
-bool TopoOffsetTriMesh::optimize_offset_loop(
-    const bool final_stage,
-    const bool refine,
-    const std::string& label,
-    const int max_turns,
-    const bool turned_free)
+bool TopoOffsetTriMesh::optimize_offset_loop()
 {
     // One loop: TriWild's operation groups (split / collapse / swap, each followed by smoothing)
     // with the front placed by the offset objective inside the smoothing passes. No offset tube
-    // holds the front in the loop, neither the operations nor the smoothing; only the frozen-front
-    // final pass is held to one (containment_for()). As in 3D.
-    const int a_iters = std::max(1, m_offset_params.max_iterations);
+    // holds the front in the loop, neither the operations nor the smoothing (containment_for()).
+    // As in 3D.
     check_no_vertex_on_both_surfaces("construction");
     log_region_edge_mask_health("construction");
     audit_surface_containment("construction");
-    // Each loop judges its own target (the init_optimize loop, growth_mode's stages). As in 3D.
     m_unreachable_cells = 0;
     needle_scan("after construction, before the loop");
     assign_band_regions();
@@ -7452,12 +6905,8 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         m_offset_params.front_conv_rel);
     logger().info(
         "\t[offset envelope] the loop's operations and smoothing do not hold the offset boundary "
-        "to an envelope; the final pass does (eps {:.6g})",
-        m_offset_params.offset_envelope);
-    // max_turns > 0: growth_mode "smart"'s attempt (smart_growth_attempts) in place of max_rounds.
-    // As in 3D.
-    const int budget = max_turns > 0 ? max_turns : std::max(1, m_offset_params.max_rounds);
-    const char* budget_name = max_turns > 0 ? "smart_growth_attempts" : "max_rounds";
+        "to an envelope");
+    const int budget = std::max(1, m_offset_params.max_rounds);
     // One turn is TriWild's operation groups, run here rather than through mesh_improvement().
     // What mesh_improvement() adds and is left out here on purpose is its stall response, which
     // refines around the worst elements: a moving front stretches cells by design.
@@ -7488,32 +6937,28 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                   "(interleaved_smoothing false)",
                   k));
     partition_mesh_morton();
-    // EXPERIMENTAL_settle_refinement: the settle test refines and exits (settle_refinement_turn());
-    // the energy criterion's refinable sets, its sizing-floor warnings and its exit do not act.
-    // settle_e_prev is the offset energy at the end of the previous turn, for turn 1 before its
-    // first group. As in 3D.
-    const bool settle = m_offset_params.settle_refinement;
+    // The settle test refines and exits (settle_refinement_turn()); the energy criterion is
+    // computed for the turn line only. settle_e_prev is the offset energy at the end of the
+    // previous turn, for turn 1 before its first group. As in 3D.
     double settle_e_prev = 0.;
-    // The turn line: max AMIPS, the exit test's measure and the diagnostics, at the end of every
-    // turn and for the exit test at entry (turn 0).
+    // The turn line: max AMIPS and the diagnostics, at the end of every turn and for the exit test
+    // at entry (turn 0). The exit test is the settle test's (settle_refinement_turn(), its
+    // [settle] line). As in 3D.
     const auto log_turn_line = [&](const int turn,
                                    const double amips,
                                    const double bar,
                                    const EnergyCriterion& ec) {
-        const Vector2d wx = ec.worst_vid != static_cast<size_t>(-1)
-                                ? m_vertex_attribute[ec.worst_vid].m_posf
-                                : Vector2d::Zero();
-        if (ec.ring_exit) {
-            // front_measure "vertex_ring": the ring measure is the exit test; the chord measure
-            // and the vertex measure are the same numbers the face mode prints, as diagnostics.
+        {
+            // The ring, chord and vertex measures: diagnostics.
             const Vector2d rx = ec.worst_ring_vid != static_cast<size_t>(-1)
                                     ? m_vertex_attribute[ec.worst_ring_vid].m_posf
                                     : Vector2d::Zero();
             logger().info(
-                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | {} max "
+                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | diagnostic (the exit test "
+                "is the [settle] line's): {} max "
                 "{:.4}x the bar (avg {:.4}x) (worst v{} at ({:.4}, {:.4})) over {} "
-                "front vertices, {} rings unmeasurable, {} unmeasurable in all (the exit test) | "
-                "diagnostic: chords max {:.4}x (avg {:.4}x), {} chords over the bar of {}; front "
+                "front vertices, {} rings unmeasurable, {} unmeasurable in all | "
+                "chords max {:.4}x (avg {:.4}x), {} chords over the bar of {}; front "
                 "vertices max {:.4}x (avg {:.4}x), {} not placed of {} | vertices over the bar: "
                 "{}, refinable {} (at the sizing floor {}) ========",
                 turn,
@@ -7540,35 +6985,6 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                 ec.n_rings_over,
                 ec.refinable_vertices.size(),
                 ec.n_rings_at_floor);
-        } else {
-            logger().info(
-                "======== turn {} / {}: max AMIPS {:.4} (stop {:.4}) | front vertices "
-                "max {:.4}x the bar (avg {:.4}x) (worst v{} at ({:.4}, {:.4})) "
-                "(diagnostic), chords max {:.4}x (avg {:.4}x), {} unmeasurable (the exit test) | "
-                "{} vertices, {} chords | chords over the bar: {}, of which {} with both ends "
-                "placed (worst {:.4}x, midpoint ({:.4}, {:.4})) | refinable chords {} (at the "
-                "sizing floor {}) ========",
-                turn,
-                budget,
-                amips,
-                bar,
-                ec.max_vertex,
-                ec.avg_vertex(),
-                ec.worst_vid,
-                wx.x(),
-                wx.y(),
-                ec.max_edge,
-                ec.avg_edge(),
-                ec.n_unmeasurable,
-                ec.n_vertices,
-                ec.n_edges,
-                ec.n_edges_over,
-                ec.n_edges_over_placed,
-                ec.max_edge_placed,
-                ec.worst_placed_mid.x(),
-                ec.worst_placed_mid.y(),
-                ec.refinable.size(),
-                ec.n_at_floor);
         }
     };
     const auto hold_for_folds = [&](const int turn, bool resolved) -> bool {
@@ -7624,7 +7040,9 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                     m_offset_params.foldover_angle,
                     fc.ridge_max_angle);
             }
-            if (m_offset_params.exit_no_folds && fc.folds > 0) resolved = false;
+            const bool held = resolved && m_offset_params.exit_no_folds && fc.folds > 0;
+            m_exit_held_by_folds = held ? fc.folds : 0;
+            if (held) resolved = false;
         }
         return resolved;
     };
@@ -7632,135 +7050,32 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
     const auto leave = [&](const int turns,
                            const EnergyCriterion& ec,
                            const double amips,
-                           const double bar) -> bool {
-        // turned_free (growth_mode "smart"): a converged loop with an offset edge turned from the
-        // field has failed, judged here, before the verdict and the final pass, which it does not
-        // get. As in 3D.
-        if (turned_free) {
-            const TurnedEdgeCensus fc = turned_edge_census();
-            if (fc.n_turned > 0) {
-                logger().warn(
-                    "[{}] converged at target_distance {:.6g} after {} turn(s), but {} of {} "
-                    "offset edges are turned from the field (more than foldover_angle {} degrees "
-                    "from grad d; the worst {:.4g} degrees, at ({:.4}, {:.4}))",
-                    label,
-                    m_offset_params.target_distance,
-                    turns,
-                    fc.n_turned,
-                    fc.n_edges,
-                    m_offset_params.foldover_angle,
-                    fc.worst,
-                    fc.worst_at[0],
-                    fc.worst_at[1]);
-                return false;
-            }
-        }
-        if (!final_stage) {
-            // The init_optimize loop ends here; the final pass and the verdict belong to the
-            // ordinary loop that follows it.
-            logger().info(
-                "[{}] converged at target_distance {:.6g} after {} turn(s): {}{} max {:.4}x the "
-                "bar over {} front vertices, max AMIPS {:.4}",
-                label,
-                m_offset_params.target_distance,
-                turns,
-                settle ? "settled, no front chord over the bar (EXPERIMENTAL_settle_refinement); "
-                         "diagnostic: "
-                       : "",
-                ec.ring_exit ? std::string(ec.ring_name()) : std::string("chords"),
-                (ec.ring_exit ? ec.max_ring : ec.max_edge) / ec.bar,
-                ec.n_vertices,
-                amips);
-            return true;
-        }
+                           const double bar) {
         m_energy_verdict = ec;
         m_converged = true;
-        // Provisional: the final pass below overwrites both when it runs. The verdict at the
-        // end of optimize_offset() requires this AND the front's.
-        m_quality_max_amips = amips;
-        m_quality_converged = amips < bar;
-        if (settle) {
+        {
             logger().info(
-                "The front is resolved after {} iteration(s): the turn settled and no front "
-                "chord is more than front_conv from the level set "
-                "(EXPERIMENTAL_settle_refinement); front chords max {:.4}x with {} over the "
-                "bar (diagnostic); front vertices max {:.4}x (diagnostic); max AMIPS {:.4} "
-                "against stop {:.4}",
+                "The front is resolved after {} iteration(s): the turn settled with {} "
+                "(settle_mark \"{}\"); front chords max {:.4}x with "
+                "{} over the bar (diagnostic); front vertices max {:.4}x (diagnostic); max AMIPS "
+                "{:.4} against stop {:.4}",
                 turns,
+                m_offset_params.settle_exit_test("chord"),
+                m_offset_params.settle_mark,
                 ec.max_edge / ec.bar,
                 ec.n_edges_over,
                 ec.max_vertex / ec.bar,
                 amips,
                 bar);
-        } else if (ec.ring_exit) {
-            logger().info(
-                "The front is resolved after {} iteration(s): every front "
-                "vertex's {} within the bar (rings max {:.4}x), nothing unmeasurable; front "
-                "chords max {:.4}x with {} over the bar (diagnostic); front vertices max "
-                "{:.4}x (diagnostic); max AMIPS {:.4} against stop {:.4}",
-                turns,
-                ec.ring_name(),
-                ec.max_ring / ec.bar,
-                ec.max_edge / ec.bar,
-                ec.n_edges_over,
-                ec.max_vertex / ec.bar,
-                amips,
-                bar);
-        } else {
-            logger().info(
-                "The front is resolved after {} iteration(s): every front chord "
-                "within the bar (chords max {:.4}x), nothing unmeasurable; front vertices max "
-                "{:.4}x (diagnostic); max AMIPS {:.4} against stop {:.4}",
-                turns,
-                ec.max_edge / ec.bar,
-                ec.max_vertex / ec.bar,
-                amips,
-                bar);
         }
-        if (amips >= bar) {
-            logger().info(
-                "======== final pass, front frozen: max AMIPS {:.6g} >= stop_energy {} "
-                "========",
-                amips,
-                m_params.stop_energy);
-            m_round = turns + 1;
-            // The front's tube, built from the front as placement left it and held for the
-            // entire pass; the region boundaries stay held in the tubes and masks the load
-            // built (m_tag_envelopes, never rebuilt), as 3D's final pass adds the front's
-            // envelope alone (build_final_envelopes(), 2b8de047ba). Until 2026-11-11
-            // the region tubes and the vertex masks were rebuilt here from the tags and
-            // on_curve, which no operation carries: MEASURED on the mesh the loop leaves (p
-            // offset to 0.3, a held curve-group curve 0.5 from it, 3 to 8 turns, 5 runs), the
-            // rebuild put 1 to 4 of the curve's 7 to 9 tracked edges in its tube and took the
-            // curve bit off 1 to 8 of its 8 to 10 vertices; after 3 turns 4 of its 8 edges
-            // were held by nothing.
-            rebuild_offset_envelope();
-            m_freeze_front = true;
-            mesh_improvement(a_iters);
-            m_freeze_front = false;
-            assign_band_regions();
-            const double final_amips = std::get<0>(optimization_quality_stats());
-            m_quality_max_amips = final_amips;
-            m_quality_converged = final_amips < m_params.stop_energy;
-            logger().log(
-                m_quality_converged ? spdlog::level::info : spdlog::level::warn,
-                "\t[final pass] max element quality {:.4} (stop {:.4}) -> {}",
-                final_amips,
-                optimization_stop_metric(),
-                m_quality_converged ? "ok" : "STILL OVER: the run does not converge");
-            if (m_offset_params.debug_output) {
-                write_smoothing_debug_output(fmt::format("end_{}F", turns + 1));
-            }
-        }
-        return true;
     };
     // The exit test at entry (Uday 2026-11-23), as in 3D (see there for why): before any of the
-    // loop's work, pre_smooth included, the test every turn ends with, reported as turn 0 (2D
-    // has no TetWild pass before the loop). A mesh that passes it leaves by the exit path of a
+    // loop's work, the test every turn ends with, reported as turn 0 (after the remesh pass after
+    // growth, when it ran, as in 3D). A mesh that passes it leaves by the exit path of a
     // turn that passed. The settle test sees a turn of length zero (dE = 0, settled); nothing is
     // halved, so a mesh that fails the test runs the loop exactly as without it (the test changes
-    // nothing: energy_criterion() writes only its own locals, count_folds() and settle_metric()
-    // are const, settle_refinement_turn() halves and lists splits only with refine_now).
+    // nothing: energy_criterion() writes only its own locals, count_folds() and offset_energy()
+    // are const, settle_refinement_turn() halves only with refine_now).
     m_iterations_used = 0;
     m_loop_turns = 0;
     {
@@ -7769,21 +7084,12 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         const EnergyCriterion ec = energy_criterion();
         log_turn_line(0, amips, bar, ec);
         double no_turn = std::numeric_limits<double>::quiet_NaN(); // a turn of length zero
-        const bool resolved = hold_for_folds(
-            0,
-            settle ? settle_refinement_turn(0, no_turn, /*refine_now=*/false) : ec.converged());
-        if (resolved) return leave(0, ec, amips, bar);
-    }
-    if (m_offset_params.pre_smooth) {
-        // One smoothing block on the constructed mesh before turn 1's split pass: the same
-        // block every operation group is followed by. Frames are r0S*.
-        m_round = 0;
-        logger().info(
-            "\t[pre_smooth] one smoothing block before turn 1: {} interleaved smoothing pass(es)",
-            k);
-        // Through loop_group(), as in 3D: the pocket splits precede each of its smoothing passes
-        // too.
-        loop_group({{0, 0, 0, k}}, "pre_smooth");
+        const bool resolved =
+            hold_for_folds(0, settle_refinement_turn(0, no_turn, /*refine_now=*/false));
+        if (resolved) {
+            leave(0, ec, amips, bar);
+            return true;
+        }
     }
     for (int it = 0; it < budget; ++it) {
         m_round = it + 1;
@@ -7793,12 +7099,9 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
             // E before and after each group, the descent check (a collapse or swap group may not
             // raise it; a split group may). As in 3D.
             const double energy_before_group = global_energy();
-            if (settle && it == 0 && gi == 0) settle_e_prev = settle_metric();
+            if (it == 0 && gi == 0) settle_e_prev = offset_energy();
             const int energy_c0 = iter_cnt_collapse_energy_reject.load();
             const int energy_s0 = iter_cnt_swap_energy_reject.load();
-            const int energy_p0 = iter_cnt_split_energy_reject.load();
-            const int fold_c0 = m_turned_reject_collapse.load(),
-                      fold_m0 = m_turned_reject_smooth.load();
             if (gi == 1) needle_scan("collapse pass");
             if (!interleaved) needle_scan("combined ops pass");
             log_energy_step(it + 1, "start");
@@ -7814,8 +7117,7 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
             logger().info(
                 "\t[band volume energy] turn {} {} group: E {:.10g} -> {:.10g} ({:+.4g}) | refused "
                 "by the energy rule over the faces they change: {} collapse(s) for raising E, {} "
-                "swap(s) and {} split(s) (EXPERIMENTAL_split_energy_gate) for not strictly "
-                "lowering it ({} / {} / {} in the run so far)",
+                "swap(s) for not strictly lowering it ({} / {} in the run so far)",
                 it + 1,
                 group_names[gi],
                 energy_before_group,
@@ -7823,48 +7125,15 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
                 energy_after_group - energy_before_group,
                 iter_cnt_collapse_energy_reject.load() - energy_c0,
                 iter_cnt_swap_energy_reject.load() - energy_s0,
-                iter_cnt_split_energy_reject.load() - energy_p0,
                 iter_cnt_collapse_energy_reject.load(),
-                iter_cnt_swap_energy_reject.load(),
-                iter_cnt_split_energy_reject.load());
-            if (turned_reject_active()) {
-                // As in 3D, without its flips (turned_reject_active()).
-                logger().info(
-                    "\t[op reject] turn {} {} group: refused for raising the offset edges turned "
-                    "from the field (growth_mode individual_op_reject): {} collapses, {} "
-                    "smoothing moves",
-                    it + 1,
-                    group_names[gi],
-                    m_turned_reject_collapse.load() - fold_c0,
-                    m_turned_reject_smooth.load() - fold_m0);
-            }
+                iter_cnt_swap_energy_reject.load());
         }
         consolidate_mesh();
-        m_cross_valid = false; // DEBUG_crossings: consolidation renumbered the vertices
         assign_band_regions();
         const double amips = std::get<0>(optimization_quality_stats());
         const double bar = optimization_stop_metric();
         const EnergyCriterion ec = energy_criterion();
         log_turn_line(it + 1, amips, bar, ec);
-        // Chords over the bar with both ends at the sizing floor block the exit (they are over
-        // the bar) and no refinement will ever take them, so a run that keeps them never
-        // converges: a warning, every turn they exist. The turn line's "at the sizing floor"
-        // count also holds chords whose ends are above the floor and which the split pass will
-        // shorten, so the same line says which, at info when none is at the floor.
-        //
-        // Under the ring measure the same line names the VERTICES over the bar at the floor,
-        // always a warning: the vertex form of the halving has no chord rule, so every vertex it
-        // cannot take is one nothing will ever take. As in 3D.
-        if (!settle && ec.n_at_floor > 0) {
-            logger().log(
-                ec.n_corners_at_floor > 0 ? spdlog::level::warn : spdlog::level::info,
-                "\t[sizing floor] turn {}: {}",
-                it + 1,
-                ec.sizing_floor_fact());
-        }
-        if (!settle && ec.ring_exit && ec.n_rings_at_floor > 0) {
-            logger().warn("\t[sizing floor] turn {}: {}", it + 1, ec.sizing_floor_fact());
-        }
         // The 3D loop logs four more lines here -- [swap reject], [ops accounting], [split order]
         // and [flip funnel] -- from instrumentation that lives in the 3D engine (TetOptimizerMesh)
         // and in 3D-only operations (surface flips, longest-edge split order); the 2D engine has
@@ -7873,438 +7142,28 @@ bool TopoOffsetTriMesh::optimize_offset_loop(
         // perform_sanity_checks only: m_is_on_offset against the labels, whole mesh. Free when
         // the key is off, which is the default.
         check_offset_membership(fmt::format("turn {}", it + 1).c_str());
-        if (!settle && !refine &&
-            (!ec.refinable.empty() || (ec.ring_exit && ec.n_rings_over > 0))) {
-            logger().info(
-                "\t[resolution] turn {}: {} -- no refinement ({} front vertex(es) / {} chord(s) "
-                "over the bar left as they are)",
-                it + 1,
-                label,
-                ec.n_rings_over,
-                ec.refinable.size());
-        }
-        if (!settle && refine && !ec.refinable.empty()) {
-            // Refinement is the halving, and only the halving: every refinable chord has the
-            // sizing scalar at its ends halved.
-            const size_t n = refine_front_by_halving(ec.refinable);
-            logger().info(
-                "\t[resolution] turn {}: {} front chord(s) {} whose RMS "
-                "relative error over {} stencil point(s) is over the bar (worst placed {:.4}x, "
-                "midpoint ({:.4}, {:.4})) -> sizing scalar halved at {} vertices",
-                it + 1,
-                ec.refinable.size(),
-                "(placed or not)",
-                stencil_points_per_edge(),
-                ec.max_edge_placed,
-                ec.worst_placed_mid.x(),
-                ec.worst_placed_mid.y(),
-                n);
-        }
-        if (!settle && refine && ec.ring_exit && ec.n_rings_over > 0) {
-            // front_measure "vertex_ring": the halving takes each vertex over the bar, that
-            // vertex alone. refinable is empty in this mode, so the chord line above is silent.
-            const size_t n = refine_front_by_halving(ec.refinable_vertices);
-            logger().info(
-                "\t[resolution] turn {}: {} front vertex(es) whose {} (the RMS of the chord "
-                "measures of its incident front chords, each chord weighted equally) is over the "
-                "bar, {} of them at the sizing floor (worst {:.4}x) -> sizing scalar halved at {} "
-                "vertices",
-                it + 1,
-                ec.n_rings_over,
-                ec.ring_name(),
-                ec.n_rings_at_floor,
-                ec.max_ring,
-                n);
-        }
-        // EXPERIMENTAL_settle_refinement: the settle test, the chord test and the halving; true
-        // when the loop may exit, which then replaces EnergyCriterion::converged() below.
-        const bool settle_exit = settle && settle_refinement_turn(it + 1, settle_e_prev, refine);
+        // The settle test, the chord test and the halving; true when the loop may exit.
+        const bool settle_exit = settle_refinement_turn(it + 1, settle_e_prev, /*refine_now=*/true);
         // At a settled turn the last clean-up's refusals are no longer the front on its way.
-        if (settle && m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
+        if (m_turn_settled) check_level_set_reachable(fmt::format("turn {}", it + 1));
         // The turn's "end" frame is written HERE, after the refinement, not before it: it is the
         // turn's final state, so what it carries is the sizing field the halving just lowered.
         if (m_offset_params.debug_output) {
             write_smoothing_debug_output(fmt::format("end_{}S", it + 1));
         }
-        // Termination: every front chord's measure within the bar and nothing unmeasurable
-        // (EnergyCriterion::converged()) -- then quality with the front frozen (below). Under
-        // front_measure "vertex_ring" the tested measure is every front vertex's ring measure
-        // instead. The loop exits on the FIRST turn that meets the criterion, as TriWild's loop
-        // breaks the moment its max energy is under stop_energy. As in 3D.
-        //
-        // EXPERIMENTAL_settle_refinement: the settle exit (settled, nothing marked) in place of
-        // converged(); the criterion's measures are then diagnostics. As in 3D.
-        bool resolved = settle ? settle_exit : ec.converged();
+        // Termination: the settle exit (settled, nothing marked). The loop exits on the FIRST turn
+        // that meets it; the criterion's measures are diagnostics. As in 3D.
+        bool resolved = settle_exit;
         resolved = hold_for_folds(it + 1, resolved);
-        if (resolved) return leave(it + 1, ec, amips, bar);
+        if (resolved) {
+            leave(it + 1, ec, amips, bar);
+            return true;
+        }
     }
     check_level_set_reachable("the loop's end");
-    logger().warn(
-        "The loop did not converge in {} turns ({}){}",
-        budget,
-        budget_name,
-        label.empty() ? std::string()
-                      : fmt::format(
-                            " -- {} at target_distance {:.6g}",
-                            label,
-                            m_offset_params.target_distance));
+    logger().warn("The loop did not converge in {} turns (max_rounds)", budget);
     log_front_profile(energy_criterion().worst_vid);
     return false;
-}
-
-TopoOffsetTriMesh::MeshSnapshot TopoOffsetTriMesh::take_snapshot()
-{
-    // See the declaration.
-    if (m_track_feature_points) {
-        log_and_throw_error(
-            "take_snapshot: feature-point tracking is on, and the image does not hold its "
-            "collection");
-    }
-    consolidate_mesh();
-    MeshSnapshot s;
-    s.n_vertices = vert_capacity();
-    const size_t n_faces = tri_capacity();
-    s.faces.resize(n_faces);
-    for (size_t f = 0; f < n_faces; ++f) s.faces[f] = oriented_tri_vids(f);
-    // The live slots of a collection, [0, n): consolidate_mesh() packed them there.
-    const auto head = [](const auto& c, const size_t n) {
-        return std::vector(c.m_attributes.begin(), c.m_attributes.begin() + std::ptrdiff_t(n));
-    };
-    s.vertex = head(m_vertex_attribute, s.n_vertices);
-    s.vertex_extra = head(m_vertex_extra, s.n_vertices);
-    s.edge = head(m_edge_attribute, 3 * n_faces);
-    s.edge_extra = head(m_edge_extra, 3 * n_faces);
-    s.face = head(m_face_attribute, n_faces);
-    s.face_extra = head(m_face_extra, n_faces);
-    restore_snapshot(s);
-    return s;
-}
-
-void TopoOffsetTriMesh::restore_snapshot(const MeshSnapshot& s)
-{
-    // See the declaration. init_with_isolated_vertices() leaves every collection cleared and
-    // sized to the new capacity, at least the live count, so the copies fit.
-    init_with_isolated_vertices(s.n_vertices, s.faces);
-    const auto put = [](auto& c, const auto& v) {
-        std::copy(v.begin(), v.end(), c.m_attributes.begin());
-    };
-    put(m_vertex_attribute, s.vertex);
-    put(m_vertex_extra, s.vertex_extra);
-    put(m_edge_attribute, s.edge);
-    put(m_edge_extra, s.edge_extra);
-    put(m_face_attribute, s.face);
-    put(m_face_extra, s.face_extra);
-    assign_band_regions(/*log=*/false);
-}
-
-double TopoOffsetTriMesh::growth_stage_target(
-    const double d0,
-    const double delta,
-    const int k,
-    const int n)
-{
-    return k >= n ? delta : d0 + double(k) * (delta - d0) / double(n);
-}
-
-void TopoOffsetTriMesh::linear_growth()
-{
-    // See the declaration and the spec doc (growth_mode "linear"). Between stages only
-    // target_distance changes, and what init_offset_potential() builds on it: the field, the
-    // per-piece fields, the exact integral. Every other reader of target_distance (the band term,
-    // the settle test, the measures, the front smoother) asks for it when it runs, and no pass is
-    // running here. As in 3D.
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    // growth_mode "individual_op_reject": d_0, then target_distance, nothing between.
-    const int n = m_offset_params.growth_mode == "linear" ? m_offset_params.linear_growth_steps : 1;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): stage k at each entry's own stage target, from
-    // its d_0 to its target_distance (region_delta() reads them, m_offset_levels); the run's
-    // target the smallest. One entry: target_distance itself.
-    const bool several = !m_growth_starts.empty();
-    const auto set_stage = [&](const int k) {
-        if (!several) {
-            set_target(growth_stage_target(d0, delta, k, n));
-            return;
-        }
-        m_offset_levels.resize(m_growth_starts.size());
-        for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-            m_offset_levels[e] = growth_stage_target(
-                m_growth_starts[e],
-                m_offset_params.offsets[e].target_distance,
-                k,
-                n);
-            logger().info(
-                "\t[incremental growth] stage {} / {}: offsets[{}] at {:.6g} (its target_distance "
-                "{:.6g})",
-                k,
-                n,
-                e,
-                m_offset_levels[e],
-                m_offset_params.offsets[e].target_distance);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto set_final = [&]() {
-        m_offset_levels.clear();
-        set_target(delta);
-    };
-    std::string done; // the stages before the last, for the last one's header
-    for (int k = 0; k < n; ++k) {
-        set_stage(k);
-        m_frame_prefix = fmt::format("g{}", k);
-        logger().info(
-            "======== [incremental growth] stage {} / {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}){} ========",
-            k,
-            n,
-            m_offset_params.target_distance,
-            m_offset_params.target_distance / delta,
-            delta,
-            k == 0 ? ", the distance the march traced to" : "");
-        // Parameters::init() refuses front_conv above target_distance itself; a stage's target
-        // below it is not refused, only said.
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[incremental growth] stage {} / {}: front_conv {:.6g} exceeds the stage's "
-                "target_distance {:.6g}, so its tests read nearly every front vertex as within "
-                "the bar",
-                k,
-                n,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-        const bool converged = optimize_offset_loop(
-            /*final_stage=*/false,
-            /*refine=*/true,
-            fmt::format("incremental growth stage {} / {}", k, n));
-        // The loop sets m_iterations_used every turn, and a stage before the last has no final
-        // pass to reset it: its turns.
-        done += fmt::format(
-            "{}stage {} at {:.6g} in {} turn(s)",
-            k == 0 ? "" : ", ",
-            k,
-            m_offset_params.target_distance,
-            m_iterations_used);
-        m_converged = false;
-        m_energy_verdict.reset();
-        if (!converged) {
-            m_frame_prefix.clear();
-            // The verdict and the report measure this mesh against target_distance itself.
-            set_final();
-            logger().warn(
-                "[incremental growth] stage {} / {} at target_distance {:.6g} did not converge in "
-                "max_rounds {} turns: the run stops here, stages {}..{} not run; the verdict "
-                "measures this mesh against target_distance {:.6g}",
-                k,
-                n,
-                growth_stage_target(d0, delta, k, n),
-                m_offset_params.max_rounds,
-                k + 1,
-                n,
-                delta);
-            return;
-        }
-    }
-    m_frame_prefix.clear();
-    set_final();
-    logger().info(
-        "======== [incremental growth] stage {} / {}: target_distance {:.6g}, the ordinary loop "
-        "(converged before it: {}) ========",
-        n,
-        n,
-        delta,
-        done);
-    optimize_offset_loop();
-}
-
-void TopoOffsetTriMesh::smart_growth()
-{
-    // See the declaration and the spec doc (growth_mode "smart"). As in linear_growth(), only
-    // target_distance changes between loops, and what init_offset_potential() builds on it. As in
-    // 3D.
-    const auto t0 = std::chrono::steady_clock::now();
-    const double delta = m_offset_params.target_distance;
-    const double d0 = m_growth_start;
-    const int attempts = m_offset_params.smart_growth_attempts;
-    const auto set_target = [&](const double d) {
-        m_offset_params.target_distance = d;
-        init_offset_potential();
-    };
-    // Several entries of offsets (m_growth_starts): one schedule per entry, from its d_0 to its
-    // target_distance, advanced in lockstep with sched below (the same successes and failures,
-    // so the same j and level): each loop at each entry's own target (m_offset_levels), the run's
-    // the smallest. One entry: sched alone.
-    const bool several = !m_growth_starts.empty();
-    std::vector<SmartGrowthSchedule> entry_sched;
-    for (size_t e = 0; e < m_growth_starts.size(); ++e) {
-        entry_sched.push_back(
-            {m_growth_starts[e],
-             m_offset_params.offsets[e].target_distance,
-             m_offset_params.smart_growth_max_fails});
-    }
-    const auto set_targets = [&](const double d, const bool level0) {
-        if (!several) {
-            set_target(d);
-            return;
-        }
-        m_offset_levels.resize(entry_sched.size());
-        for (size_t e = 0; e < entry_sched.size(); ++e) {
-            const SmartGrowthSchedule& es = entry_sched[e];
-            m_offset_levels[e] = level0 ? m_growth_starts[e] : es.j == 0 ? es.delta : es.target();
-            logger().info(
-                "\t[smart growth] offsets[{}] at {:.6g} (its target_distance {:.6g})",
-                e,
-                m_offset_levels[e],
-                es.delta);
-        }
-        set_target(*std::min_element(m_offset_levels.begin(), m_offset_levels.end()));
-    };
-    const auto report_entries = [&](const bool ok) {
-        for (SmartGrowthSchedule& es : entry_sched) es.report(ok);
-    };
-    // Parameters::init() refuses front_conv above target_distance itself; a smaller loop's target
-    // below it is not refused, only said.
-    const auto warn_front_conv = [&](const std::string& what) {
-        if (m_offset_params.front_conv > m_offset_params.target_distance) {
-            logger().warn(
-                "[smart growth] {}: front_conv {:.6g} exceeds its target_distance {:.6g}, so its "
-                "tests read nearly every front vertex as within the bar",
-                what,
-                m_offset_params.front_conv,
-                m_offset_params.target_distance);
-        }
-    };
-
-    // Level 0: the loop at d_0, from the front as the march left it.
-    set_targets(d0, /*level0=*/true);
-    m_frame_prefix = "s0";
-    logger().info(
-        "======== [smart growth] level 0: target_distance {:.6g} ({:.4g}x target_distance {:.6g}), "
-        "the distance the march traced to; up to max_rounds {} turns ========",
-        d0,
-        d0 / delta,
-        delta,
-        m_offset_params.max_rounds);
-    warn_front_conv("level 0");
-    if (!optimize_offset_loop(/*final_stage=*/false, /*refine=*/true, "smart growth level 0")) {
-        m_frame_prefix.clear();
-        log_and_throw_error(
-            "[smart growth] level 0 at the traced distance {:.6g} did not converge in max_rounds "
-            "{} turns",
-            d0,
-            m_offset_params.max_rounds);
-    }
-    m_converged = false;
-    m_energy_verdict.reset();
-    std::string history = fmt::format("level 0 at {:.6g} in {} turn(s)", d0, m_iterations_used);
-    MeshSnapshot snap = take_snapshot();
-    logger().info(
-        "[smart growth] level 0 converged at target_distance {:.6g}; the mesh is stored (#V {}, "
-        "#F {})",
-        d0,
-        get_vertices().size(),
-        get_faces().size());
-    SmartGrowthSchedule sched{d0, delta, m_offset_params.smart_growth_max_fails};
-    int n_reverted = 0;
-    for (;;) {
-        // j == 0 is target_distance itself, set exactly (not by the formula).
-        const bool at_delta = sched.j == 0;
-        const double t = at_delta ? delta : sched.target();
-        const int level = sched.level, attempt = sched.j + 1;
-        const std::string label = fmt::format("smart growth level {} attempt {}", level, attempt);
-        set_targets(t, /*level0=*/false);
-        m_frame_prefix = fmt::format("s{}a{}", level, attempt);
-        logger().info(
-            "======== [smart growth] level {} attempt {}: target_distance {:.6g} ({:.4g}x "
-            "target_distance {:.6g}), from the converged {:.6g}{}; up to smart_growth_attempts {} "
-            "turns, converged and free of turned edges to succeed ========",
-            level,
-            attempt,
-            t,
-            t / delta,
-            delta,
-            sched.base,
-            at_delta ? ", the final stage" : "",
-            attempts);
-        warn_front_conv(label);
-        const bool ok = optimize_offset_loop(
-            /*final_stage=*/at_delta,
-            /*refine=*/true,
-            label,
-            attempts,
-            /*turned_free=*/true);
-        // m_loop_turns, not m_iterations_used: the final stage can end in the final pass, whose
-        // mesh_improvement() resets m_iterations_used and counts its own iterations there.
-        const int turns = m_loop_turns;
-        const double base = sched.base;
-        report_entries(ok);
-        switch (sched.report(ok)) {
-        case SmartGrowthSchedule::Next::Done:
-            m_frame_prefix.clear();
-            m_offset_levels.clear(); // each entry at its target_distance
-            logger().info(
-                "[smart growth] target_distance {:.6g} reached: {}, level {} at it in {} turn(s); "
-                "{} failed attempt(s) reverted; {:.3g} s",
-                delta,
-                history,
-                level,
-                turns,
-                n_reverted,
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-            return;
-        case SmartGrowthSchedule::Next::Advance:
-            m_converged = false;
-            m_energy_verdict.reset();
-            history += fmt::format(", level {} at {:.6g} in {} turn(s)", level, t, turns);
-            snap = take_snapshot();
-            logger().info(
-                "[smart growth] level {} converged at target_distance {:.6g} (attempt {}); the "
-                "mesh is stored (#V {}, #F {}), the next attempt is at target_distance {:.6g}",
-                level,
-                t,
-                attempt,
-                get_vertices().size(),
-                get_faces().size(),
-                delta);
-            break;
-        case SmartGrowthSchedule::Next::Retry:
-        case SmartGrowthSchedule::Next::GiveUp:
-            ++n_reverted;
-            m_converged = false;
-            m_energy_verdict.reset();
-            restore_snapshot(snap);
-            logger().warn(
-                "[smart growth] level {} attempt {} at target_distance {:.6g} failed (not "
-                "converged in {} turn(s), or with turned edges; see above): the mesh is back at "
-                "the converged {:.6g} (#V {}, #F {}){}",
-                level,
-                attempt,
-                t,
-                turns,
-                base,
-                get_vertices().size(),
-                get_faces().size(),
-                sched.j < m_offset_params.smart_growth_max_fails
-                    ? fmt::format("; next attempt at {:.6g}", sched.target())
-                    : std::string());
-            if (sched.j >= m_offset_params.smart_growth_max_fails) {
-                m_frame_prefix.clear();
-                log_and_throw_error(
-                    "[smart growth] {} attempts from the converged distance {:.6g} failed "
-                    "(smart_growth_max_fails), the last at target_distance {:.6g}; converged "
-                    "before: {}",
-                    m_offset_params.smart_growth_max_fails,
-                    base,
-                    t,
-                    history);
-            }
-            break;
-        }
-    }
 }
 
 void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file)
@@ -8317,9 +7176,6 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     // The optimization split mode, the front edge classes and the baselines; label_growth() may
     // have run them already.
     prepare_front();
-
-    // The front as constructed must already be inside the potential's support.
-    check_offset_within_support("Offset as constructed");
 
     logger().info(
         "\tOffset criterion: |grad (Phi - c)^2 . n| <= (front_conv / target_distance) {} x "
@@ -8358,7 +7214,6 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     iter_cnt_swap = 0;
     iter_cnt_collapse_energy_reject = 0;
     iter_cnt_swap_energy_reject = 0;
-    iter_cnt_split_energy_reject = 0;
     m_smooth_trace.reset();
     optimization_metrics.clear();
 
@@ -8368,65 +7223,38 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
         write_smoothing_debug_output(fmt::format("debug_{}", m_debug_print_counter++));
     }
 
-    if (m_init_optimize) {
-        // init_optimize (see marching_tris()): the loop first runs to convergence under
-        // stencil_order without refinement, the sizing field left as it is, and without the final
-        // pass or the verdict; then the ordinary loop below, with its refinement.
-        // target_distance is not touched. As in 3D.
-        m_frame_prefix = "i";
-        // EXPERIMENTAL_init_optimize_stencil_order >= 0: this loop alone runs at that order
-        // (smoothing energy, energy rules, exit test), restored for the loop below. Switched
-        // here, between the loops, where no pass is running.
-        const int stencil_order = m_offset_params.stencil_order;
-        if (m_offset_params.init_optimize_stencil_order >= 0) {
-            m_offset_params.stencil_order = m_offset_params.init_optimize_stencil_order;
+    // remesh_pass_after_growth: the remesh pass on the mesh label growth left, the front held in
+    // remesh_pass_after_growth_envelope, or without label growth on the mesh as marched, the
+    // front held within half the traced distance. As in 3D.
+    if (m_offset_params.remesh_pass_after_growth) {
+        m_remesh_pass_after_growth_ran = optimize_construction_pass(
+            m_offset_params.label_growth ? m_offset_params.remesh_pass_after_growth_envelope
+                                         : std::string("half_traced_distance"));
+        // perform_sanity_checks only: the front's flags, kept by the operations, against the
+        // labels, as after every turn. As in 3D.
+        if (m_remesh_pass_after_growth_ran) {
+            check_offset_membership("remesh pass after growth");
         }
-        logger().info(
-            "======== [init_optimize] target_distance {:.6g}, stencil_order {}, no "
-            "refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
-        optimize_offset_loop(/*final_stage=*/false, /*refine=*/false, "init_optimize");
-        m_offset_params.stencil_order = stencil_order;
-        m_frame_prefix.clear();
-        m_converged = false;
-        m_energy_verdict.reset();
-        logger().info(
-            "======== [init_optimize] done; the loop at target_distance {:.6g}, "
-            "stencil_order {}, with refinement ========",
-            m_offset_params.target_distance,
-            m_offset_params.stencil_order);
     }
-    // growth_mode (see marching_tris()): "linear" in stages, the last of them the ordinary loop at
-    // target_distance; "smart" in attempts, the one that reaches target_distance its final stage.
-    // As in 3D.
-    if (m_growth_start > 0. && m_offset_params.growth_mode == "smart") {
-        smart_growth();
-    } else if (m_growth_start > 0.) {
-        linear_growth();
-    } else {
-        optimize_offset_loop();
-    }
+
+    optimize_offset_loop();
 
     log_smooth_trace();
     logger().info(
         "splits = {} (offset-edge: {} offered -> {} accepted)  |  collapses = {} ({} removed an "
-        "offset vertex, {} refused by the offset criterion)  |  swaps = {} ({} refused by the "
-        "offset criterion)",
+        "offset vertex)  |  swaps = {} ({} refused by the offset criterion)",
         iter_cnt_split.load(),
         iter_cnt_split_offset_before.load(),
         iter_cnt_split_offset.load(),
         iter_cnt_collapse.load(),
         iter_cnt_collapse_offset_removed.load(),
-        iter_cnt_collapse_offset_reject.load(),
         iter_cnt_swap.load(),
         iter_cnt_swap_offset_reject.load());
     logger().info(
         "energy rule: {} collapses refused for raising E over the faces they change, {} swaps "
-        "and {} splits (EXPERIMENTAL_split_energy_gate) for not strictly lowering it",
+        "for not strictly lowering it",
         iter_cnt_collapse_energy_reject.load(),
-        iter_cnt_swap_energy_reject.load(),
-        iter_cnt_split_energy_reject.load());
+        iter_cnt_swap_energy_reject.load());
 
     // Final metrics and the convergence verdict, one entry for the whole run.
     assign_band_regions();
@@ -8471,61 +7299,49 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     log_worst_dist_vertex();
 
     bool front_ok = false;
-    std::string floor_fact; // quoted again by throw_on_nonconvergence below
-    std::string quality; // and so is this
-    // As in 3D: the quality half of the verdict is judged only once the front is resolved, and
-    // printing the unjudged defaults read "final quality ok: max AMIPS 0" on every run stopped at
-    // max_rounds.
-    const auto quality_fact = [&](const bool judged) {
-        return judged ? fmt::format(
-                            "final quality {}: max AMIPS {:.4} vs stop_energy {}",
-                            m_quality_converged ? "ok" : "OVER",
-                            m_quality_max_amips,
-                            m_params.stop_energy)
-                      : fmt::format(
-                            "final quality not judged (the front is not resolved): max AMIPS "
-                            "{:.4} now vs stop_energy {}",
-                            std::get<0>(optimization_quality_stats()),
-                            m_params.stop_energy);
-    };
+    // Element quality is not part of the verdict: a diagnostic, quoted on the verdict line. As in
+    // 3D.
+    const std::string quality = fmt::format(
+        "max AMIPS {:.4} (diagnostic; stop_energy {})",
+        std::get<0>(optimization_quality_stats()),
+        m_params.stop_energy);
+    // "resolved" or "NOT resolved", naming the folds that held the exit (m_exit_held_by_folds)
+    std::string front_state;
     {
         // Measured at convergence when the loop converged (see m_energy_verdict), else now.
         const EnergyCriterion ec = m_energy_verdict ? *m_energy_verdict : energy_criterion();
-        // Two criteria, both required: the front resolved -- the loop's own exit test,
-        // EnergyCriterion::converged() -- and the final quality under stop_energy (the finishing
-        // pass's verdict; see m_quality_converged). The vertex numbers are printed as a
-        // diagnostic and decide nothing.
-        //
-        // EXPERIMENTAL_settle_refinement: the front half is the loop's settle exit, the one place
-        // that sets m_energy_verdict under the key; the criterion's measures and its sizing-floor
-        // fact (about refinable sets that do not act) are diagnostics. As in 3D.
-        const bool settle = m_offset_params.settle_refinement;
-        front_ok = settle ? m_energy_verdict.has_value() : ec.converged();
-        m_converged = front_ok && m_quality_converged;
-        floor_fact = settle ? std::string() : ec.sizing_floor_fact();
-        quality = quality_fact(front_ok);
-        if (settle) {
+        // One criterion: the front resolved -- the loop's settle exit, the one place that sets
+        // m_energy_verdict. The criterion's measures are diagnostics and decide nothing. As in 3D.
+        front_ok = m_energy_verdict.has_value();
+        front_state = front_ok ? std::string("resolved")
+                      : m_exit_held_by_folds > 0
+                          ? fmt::format(
+                                "NOT resolved (held by {} fold(s): the exit test passed at "
+                                "the last turn, EXPERIMENTAL_exit_no_folds)",
+                                m_exit_held_by_folds)
+                          : std::string("NOT resolved");
+        m_converged = front_ok;
+        {
             logger().info(
                 "[settle] verdict: front {} -- tested: the loop's settle exit (a settled turn with "
-                "no front chord more than front_conv from the level set); the measures on the next "
-                "line are diagnostics",
-                front_ok ? "resolved" : "NOT resolved");
+                "{}, settle_mark \"{}\"); the measures on the next line are diagnostics",
+                front_state,
+                m_offset_params.settle_exit_test("chord"),
+                m_offset_params.settle_mark);
         }
-        if (ec.ring_exit) {
-            // front_measure "vertex_ring": the ring measure is what was tested; the chord and
-            // vertex measures are the diagnostics.
+        {
+            // The ring, chord and vertex measures: diagnostics.
             logger().log(
                 m_converged ? spdlog::level::info : spdlog::level::warn,
-                "{}{}: front {} -- tested (every front vertex's {} within the bar, nothing "
-                "unmeasurable): {} rings max {:.4}x the bar (avg {:.4}x), {} rings "
-                "unmeasurable, {} unmeasurable in all | diagnostic, not tested: {} chords max "
+                "{}{}: front {} by the settle exit | diagnostic, not tested: {}: {} rings max "
+                "{:.4}x the bar (avg {:.4}x), {} rings "
+                "unmeasurable, {} unmeasurable in all; {} chords max "
                 "{:.4}x the bar (avg {:.4}x), {} chords over the bar; {} front vertices max {:.4}x "
                 "the bar (avg {:.4}x), {} | vertices to resolve {} (at the sizing floor {}) | "
-                "front_conv {:.4} || {}{}{}",
+                "front_conv {:.4} || {}",
                 m_converged ? "Converged" : "Optimization did not converge",
-                m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
-                                 : "",
-                front_ok ? "resolved" : "NOT resolved",
+                m_energy_verdict ? " (front measured at convergence)" : "",
+                front_state,
                 ec.ring_name(),
                 ec.n_rings,
                 ec.max_ring,
@@ -8544,44 +7360,16 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
                 ec.refinable_vertices.size(),
                 ec.n_rings_at_floor,
                 m_offset_params.front_conv,
-                quality,
-                floor_fact.empty() ? "" : " || ",
-                floor_fact);
-        } else {
-            logger().log(
-                m_converged ? spdlog::level::info : spdlog::level::warn,
-                "{}{}: front {} -- tested (every chord within the bar, nothing unmeasurable): {} "
-                "chords max {:.4}x the bar (avg {:.4}x), {} unmeasurable | diagnostic, not "
-                "tested: {} front vertices max {:.4}x the bar (avg {:.4}x), {} | chords to "
-                "resolve {} (at the sizing floor {}) | front_conv {:.4} || {}{}{}",
-                m_converged ? "Converged" : "Optimization did not converge",
-                m_energy_verdict ? " (front measured at convergence, before the finishing pass)"
-                                 : "",
-                front_ok ? "resolved" : "NOT resolved",
-                ec.n_edges,
-                ec.max_edge,
-                ec.avg_edge(),
-                ec.n_unmeasurable,
-                ec.n_vertices,
-                ec.max_vertex,
-                ec.avg_vertex(),
-                ec.vertices_ok() ? std::string("all placed")
-                                 : fmt::format("{} not placed", ec.n_unplaced),
-                ec.refinable.size(),
-                ec.n_at_floor,
-                m_offset_params.front_conv,
-                quality,
-                floor_fact.empty() ? "" : " || ",
-                floor_fact);
+                quality);
         }
     }
 
     // Offset edges turned from the field, checked UNCONDITIONALLY -- a defect in the delivered
     // mesh, not a debug curiosity, so it is reported whether or not debug_output is on. Run here,
-    // at the end of optimize_offset, so it describes the mesh the driver is about to write: after
-    // the finishing pass, not at the loop's verdict. Reported for a run that did not converge too.
+    // at the end of optimize_offset, so it describes the mesh the driver is about to write.
+    // Reported for a run that did not converge too.
     // An edge is turned when its normal, out of the band, is more than foldover_angle from the
-    // field's normal (front_edge_turned()). As 3D's [turned faces], but for its pointer to the
+    // field's normal (turned_edge_census()). As 3D's [turned faces], but for its pointer to the
     // debug frames' per-face field_angle_turned, which 2D's frames do not write per edge. Until the
     // growth step of the 2D lock-step port this block counted the folds (fold_test()) as
     // [foldover], the [exit folds] line's count.
@@ -8607,17 +7395,11 @@ void TopoOffsetTriMesh::optimize_offset(const std::filesystem::path& output_file
     // still names which criterion missed before the throw.
     if (!m_converged && m_offset_params.throw_on_nonconvergence) {
         log_and_throw_error(
-            "Optimization did not converge and throw_on_nonconvergence is set: front {} (every "
-            "{} within the bar, nothing unmeasurable), {}. Ran {} of {} iterations; see the "
-            "warnings above.{}{}",
-            front_ok ? "resolved" : "NOT resolved",
-            m_offset_params.front_measure == "vertex_ring" ? "front vertex's ring measure"
-                                                           : "chord",
-            quality,
+            "Optimization did not converge and throw_on_nonconvergence is set: front {} (the "
+            "loop's settle exit). Ran {} of {} iterations; see the warnings above.",
+            front_state,
             optimization_metrics.size(),
-            m_offset_params.max_iterations,
-            floor_fact.empty() ? "" : " ",
-            floor_fact);
+            m_offset_params.max_iterations);
     }
 }
 

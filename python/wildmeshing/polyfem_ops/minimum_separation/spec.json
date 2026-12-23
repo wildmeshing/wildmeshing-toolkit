@@ -10,17 +10,12 @@
         "optional": [
             "output",
             "scale",
-            "use_fitting",
-            "use_laplacian",
-            "use_graph_laplacian",
-            "normalize_penalties",
-            "weight_fitting",
-            "weight_laplacian",
-            "amips_weights",
+            "materials",
             "init_dhat",
             "max_iterations",
             "rtol",
-            "nl_max_iterations",
+            "max_nl_iterations",
+            "throw_on_nonconvergence",
             "barrier_stiffness",
             "alpha_n",
             "alpha_t",
@@ -28,13 +23,9 @@
             "strategy",
             "dhat_growth",
             "max_stiffness_multiplier",
-            "protected_regions",
-            "ambient_like_tags",
-            "use_nh_body",
-            "nh_youngs",
-            "nh_poisson"
+            "frozen_regions"
         ],
-        "doc": "Push collision bodies apart to a target separation with polyfem (AMIPS + fitting + Laplacian + GCP contact); outer loop per `strategy`."
+        "doc": "Push collision bodies apart to a target separation with polyfem (NeoHookean + GCP contact); outer loop per `strategy`."
     },
     {
         "pointer": "/input",
@@ -51,47 +42,20 @@
         "pointer": "/collision_pairs",
         "type": "list",
         "min": 1,
-        "doc": "Pairs of interfaces to push apart."
+        "doc": "Pairs of collision sides to push apart, [[side_a, side_b], ...]; a side may pair with itself, so that its own faces are pushed apart."
     },
     {
         "pointer": "/collision_pairs/*",
         "type": "list",
         "min": 2,
         "max": 2,
-        "doc": "One collision pair: [side_A, side_B]."
+        "doc": "One collision pair: [side_a, side_b]."
     },
     {
         "pointer": "/collision_pairs/*/*",
         "labels": "expression",
-        "type": [
-            "string",
-            "object"
-        ],
-        "required": [
-            "region"
-        ],
-        "optional": [
-            "filter",
-            "id"
-        ],
-        "doc": "One side: the boundary of `region`, kept where the outside cell satisfies `filter` (both wmtk Boolean expressions; a bare string is a region). Normals point out of the region. Identical selections dedupe to one collision body; reuse an explicit id to merge distinct selections into one body."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/region",
-        "labels": "expression",
         "type": "string",
-        "doc": "Boolean expression for the region whose boundary is selected."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/filter",
-        "labels": "expression",
-        "type": "string",
-        "doc": "Boolean expression the outside cell must satisfy (optional; omit to keep the whole boundary)."
-    },
-    {
-        "pointer": "/collision_pairs/*/*/id",
-        "type": "int",
-        "doc": "Collision body id; auto-assigned when omitted."
+        "doc": "One side: a tag expression, as laplacian_smoothing's selection, tested on each face between two cells that is on a region boundary or tracked, on its labels: the tags of the two cells and of the tracked simplices it lies on. E.g. \"dragon & ambient\" holds on dragon's boundary with the background. Every face it holds on must lie between a body cell and a background cell (one carrying ambient, or only overlay tags), and is oriented out of its body; a side with any other face is refused, the error giving each side's count. Identical expressions are one side; join expressions with | to make one side of them."
     },
     {
         "pointer": "/sep",
@@ -105,51 +69,36 @@
         "doc": "Mesh-to-solver unit scale."
     },
     {
-        "pointer": "/use_fitting",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the fitting penalty anchoring interface nodes near rest pose."
+        "pointer": "/materials",
+        "type": "list",
+        "default": [],
+        "doc": "NeoHookean materials for the cells a selection holds on, over the defaults: E 5.6, nu 0.4 on a body's cells; E 4e-6, nu 0 on the background's (a cell carrying ambient, under overlays or not), soft so that it absorbs the motion. A cell several entries hold on takes the entry with the highest E, its nu with it (at equal E, the higher nu), with a warning when they differ. Each E, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background. The defaults give a small change of shape the cost the old AMIPS weights did (E = 4 w (1 + nu))."
     },
     {
-        "pointer": "/use_laplacian",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the Laplacian smoothness penalty."
-    },
-    {
-        "pointer": "/use_graph_laplacian",
-        "type": "bool",
-        "default": false,
-        "doc": "Combinatorial instead of geometric Laplacian."
-    },
-    {
-        "pointer": "/normalize_penalties",
-        "type": "bool",
-        "default": true,
-        "doc": "Normalize the penalty matrices."
-    },
-    {
-        "pointer": "/weight_fitting",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on fitting."
-    },
-    {
-        "pointer": "/weight_laplacian",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on the Laplacian."
-    },
-    {
-        "pointer": "/amips_weights",
+        "pointer": "/materials/*",
         "type": "object",
-        "default": {},
-        "doc": "Per-tag AMIPS weight overrides, e.g. {\"ambient\": 1e-6}."
+        "required": [
+            "selection",
+            "E",
+            "nu"
+        ],
+        "doc": "One entry: the cells `selection` holds on take Young's modulus `E` and Poisson ratio `nu`."
     },
     {
-        "pointer": "/amips_weights/*",
+        "pointer": "/materials/*/selection",
+        "type": "string",
+        "labels": "expression",
+        "doc": "A tag expression, tested on each cell's tags (its body tag or ambient, and its overlays), e.g. \"floor\" or \"dragon & box_1\". It must hold on at least one cell."
+    },
+    {
+        "pointer": "/materials/*/E",
         "type": "float",
-        "doc": "AMIPS weight for one tag."
+        "doc": "Young's modulus of those cells, above 0."
+    },
+    {
+        "pointer": "/materials/*/nu",
+        "type": "float",
+        "doc": "Poisson ratio of those cells: in (-1, 0.5) in 3D; in (-1, 1) in 2D, where PolyFEM converts E and nu with plane-stress formulas."
     },
     {
         "pointer": "/init_dhat",
@@ -161,7 +110,7 @@
         "pointer": "/max_iterations",
         "type": "int",
         "default": 10,
-        "doc": "Max outer iterations (dhat ramp / stiffness loop)."
+        "doc": "The most solves of the outer loop (the dhat ramp's or the stiffness loop's), the dhat ramp's probe aside; stopping there without reaching sep is no error unless throw_on_nonconvergence."
     },
     {
         "pointer": "/rtol",
@@ -170,16 +119,22 @@
         "doc": "Relative tolerance on the achieved separation."
     },
     {
-        "pointer": "/nl_max_iterations",
+        "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap."
+        "doc": "The cap on the Newton iterations of each of PolyFEM's nonlinear solves; reaching it is no error unless throw_on_nonconvergence."
+    },
+    {
+        "pointer": "/throw_on_nonconvergence",
+        "type": "bool",
+        "default": false,
+        "doc": "Throw if a PolyFEM solve stopped at max_nl_iterations without converging, or the outer loop stopped at max_iterations without reaching sep. Either way the report holds why each solve stopped (stop_reasons), after how many Newton iterations (nl_iterations), and how the separation ended (ended: reached, max_iterations, already separated or no contact)."
     },
     {
         "pointer": "/barrier_stiffness",
         "type": "float",
         "default": -1.0,
-        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat; transfers across resolutions with normalize_penalties). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
+        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
     },
     {
         "pointer": "/alpha_n",
@@ -202,12 +157,12 @@
     {
         "pointer": "/strategy",
         "type": "string",
-        "default": "dhat",
+        "default": "stiffness",
         "options": [
             "dhat",
             "stiffness"
         ],
-        "doc": "Outer loop: \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot; \"stiffness\" (experimental) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction)."
+        "doc": "Outer loop: \"stiffness\" (the default) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction); \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot."
     },
     {
         "pointer": "/dhat_growth",
@@ -222,31 +177,13 @@
         "doc": "strategy=stiffness: cap on the per-iteration barrier-stiffness growth factor (protects Newton conditioning)."
     },
     {
-        "pointer": "/use_nh_body",
-        "type": "bool",
-        "default": false,
-        "doc": "Model the bodies with NeoHookean instead of AMIPS (default off). AMIPS scores element SHAPE only and is invariant under uniform scaling, so a body pushed on all sides can inflate or shrink for free; NeoHookean's volumetric term makes that cost energy. Measured on the two-box fixture: AMIPS lets a body reach 0.83x its volume while separating, NeoHookean holds 0.95-0.98x. Ambient stays AMIPS either way."
-    },
-    {
-        "pointer": "/nh_youngs",
-        "type": "float",
-        "default": 0.0001,
-        "doc": "Young's modulus of the bodies when use_nh_body is on, in the same normalized currency as the AMIPS weights (divided by the material's rest volume in solver units). Measured on the two-box fixture (start gap 1.0, target 1.5): AMIPS lets a body shrink to 0.83 of its volume; NH at 1e-3..1e-6 holds it at 0.95-0.98. Above ~1e-2 the bodies become too stiff for the barrier to move and the separation falls short, so 1e-4 keeps a decade of margin."
-    },
-    {
-        "pointer": "/nh_poisson",
-        "type": "float",
-        "default": 0.4,
-        "doc": "Poisson ratio of the bodies when use_nh_body is on. Higher (towards 0.5) penalizes volume change harder; above ~0.48 conditioning suffers."
-    },
-    {
-        "pointer": "/protected_regions",
+        "pointer": "/frozen_regions",
         "type": "list",
         "default": [],
-        "doc": "Regions held at rest during the solve (hard pin via the augmented Lagrangian). An entry is either a wmtk Boolean cell expression (all components pinned) or {\"region\": expr, \"axes\": \"z\"} to pin only some components, leaving the region free to slide along the others."
+        "doc": "Regions held at rest during every solve: each node of each cell an entry holds on is pinned by a hard constraint, which PolyFEM keeps exactly by solving without those values (it is at rest at the start). An entry is either a tag expression tested on a cell's tags (all components held) or {\"region\": expr, \"axes\": \"z\"} to hold only some components, leaving the region free to slide along the others. An entry holding on no cell is refused."
     },
     {
-        "pointer": "/protected_regions/*",
+        "pointer": "/frozen_regions/*",
         "labels": "expression",
         "type": [
             "string",
@@ -261,15 +198,14 @@
         ]
     },
     {
-        "pointer": "/ambient_like_tags",
-        "type": "list",
-        "default": [],
-        "doc": "Tag names treated as ambient in the polyfem reduction (e.g. user primitives like box_0): cells whose tags are all ambient-like get the ambient AMIPS weight and volume normalization; cells also carrying a body tag stay body. Mirror of the wmtk remeshing key."
+        "pointer": "/frozen_regions/*/region",
+        "labels": "expression",
+        "type": "string",
+        "doc": "A tag expression tested on a cell's tags: the cells whose nodes are held."
     },
     {
-        "pointer": "/ambient_like_tags/*",
-        "labels": "existing",
+        "pointer": "/frozen_regions/*/axes",
         "type": "string",
-        "doc": "A tag name."
+        "doc": "The axes held, any subset of the mesh's (x, y and in 3D z), e.g. \"x\" or \"xz\"; without it, all of them."
     }
 ]

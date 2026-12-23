@@ -105,6 +105,34 @@ is its tracked faces, is refused; its surfaces go in as inputs instead. `eps_rel
 holds the faces to that rather than to the mesh received, as simwild does, so a chain stays
 within one eps of the first input.
 
+On the tagged route tetwild can also hold parts of the mesh exactly, to improve the tets around
+them and leave them as they are. [`freeze_tracked_faces`](../reference/tetwild.md#freeze_tracked_faces)
+freezes the tracked faces: their vertices keep their exact positions and none is removed, no edge
+between two of them is split or swapped, and the optimization makes no edge, face or tet among
+them that the input did not have, so the tets touch the frozen faces through the same vertices,
+edges and faces as before. [`freeze_boundary`](../reference/tetwild.md#freeze_boundary) does the
+same for the boundary faces, which the box rule would otherwise remesh in their planes. The
+output's vertex field `input_vertex` gives each vertex's row in the input (-1 for one a split
+added). [`carry_tet_fields`](../reference/tetwild.md#carry_tet_fields) names tet fields of the
+input -- region labels, say -- that a tet the optimization makes takes from the tets it replaces,
+returned under the same names in their own type; they may differ only across frozen faces. The
+rest of the mesh is optimized at [`length`](../reference/tetwild.md#length) or
+[`sizing_mesh`](../reference/tetwild.md#sizing_mesh), with no point insertion, so the energy next
+to the frozen faces is bounded by what their geometry allows. Two things to set with it:
+[`stop_energy`](../reference/tetwild.md#stop_energy) (default 100) stops the optimization as soon
+as every tet is below it, and a target no tet can reach -- below the energy of a tet with four
+frozen vertices, or near 3, a regular tet's -- keeps the stuck-element refinement lowering the
+sizing until `max_iterations`; for a fixed resolution, turn that refinement off with
+`stuck_refine_factor: 1` and `stuck_refine_force_split: false`.
+
+```python
+out, report = wm.tetwild(
+    {"input": ["m"], "filter": "none", "freeze_tracked_faces": True, "freeze_boundary": True,
+     "carry_tet_fields": ["region"], "sizing_mesh": "m", "max_iterations": 3, "stop_energy": 5,
+     "stuck_refine_factor": 1, "stuck_refine_force_split": False},
+    {"m": mesh})  # tets with a "region" field, the kept triangles tagged, a target_length per vertex
+```
+
 ### The envelope: `eps_rel`
 
 [`eps_rel`](../reference/tetwild.md#eps_rel) (default 0.001) is the distance the output's surface

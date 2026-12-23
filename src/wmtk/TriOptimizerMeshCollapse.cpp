@@ -25,6 +25,7 @@ TriOptimizerMesh::collapse_all_edges_impl(bool is_limit_length, int lock_ring, s
 {
     m_collapse_limit_length = is_limit_length;
     m_feature_rejects = 0;
+    m_off_curve_rejects = 0;
     collapse_pass_begin();
     igl::Timer timer;
     timer.start();
@@ -97,6 +98,11 @@ TriOptimizerMesh::collapse_all_edges_impl(bool is_limit_length, int lock_ring, s
             const size_t total_success =
                 wmtk::run_localized_to_convergence(mesh, executor, std::move(all_ops), max_passes);
             logger().info("collapse success: {}", total_success);
+            if (const size_t n = m_off_curve_rejects.load(); n > 0) {
+                logger().info(
+                    "preserve_topology: {} collapses refused to keep a curve vertex on its curve",
+                    n);
+            }
             if (const size_t n = m_feature_rejects.load(); n > 0) {
                 logger().info(
                     "[feature] {} collapses refused to keep a feature point (polyline endpoint, "
@@ -128,6 +134,8 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     cache.v2_id = v2_id;
 
     cache.edge_length = (VA[v1_id].m_posf - VA[v2_id].m_posf).norm();
+    cache.moves = cache.edge_length > 0 ||
+                  (m_params.zero_width_envelope && VA[v1_id].pos() != VA[v2_id].pos());
 
     // The coarsening pass stops at the target edge length unless told otherwise. Collapsing
     // an edge that is already at target only makes its neighbours longer, so this is where
@@ -178,7 +186,7 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     }
 
     // surface
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface) {
+    if (cache.moves && VA[v1_id].m_is_on_surface) {
         if (VA[v1_id].m_is_rounded && !VA[v2_id].m_is_on_surface) {
             return false; // do not collapse away from surface
         }
@@ -241,7 +249,7 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     //
     // The edge is not tracked, so it covers no input: its own (empty) attributes go to the
     // hook, which answers an untracked segment with the union.
-    if (cache.edge_length > 0 && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
+    if (cache.moves && VA[v1_id].m_is_on_surface && VA[v2_id].m_is_on_surface) {
         const size_t eid = loc.eid(*this);
         if (!m_edge_attribute.at(eid).m_is_surface_fs &&
             surface_segment_is_outside(v1_id, v2_id, m_edge_attribute.at(eid))) {
@@ -337,6 +345,22 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
     }
 
     if (m_params.preserve_topology) {
+        // A vertex of a tracked curve moves along a curve only: into a neighbour across a
+        // tracked edge, as 3D asks of its curves (see TetOptimizerMesh::collapse_leaves_curve()).
+        // Onto another curve, or across a shortcut of its own, the link condition below refuses
+        // it already; what this adds is a vertex not yet rounded collapsing into one off every
+        // curve (a rounded one never does, see above), which reroutes the curve through v2 and
+        // was allowed until 2026-12. Asked of the curve edges, not of m_is_on_surface alone: a
+        // vertex keeps that after its curve edges are gone.
+        if (VA[v1_id].m_is_on_surface && !m_edge_attribute.at(loc.eid(*this)).m_is_surface_fs) {
+            for (const Tuple& e : get_one_ring_edges_for_vertex(loc)) {
+                if (m_edge_attribute.at(e.eid(*this)).m_is_surface_fs) {
+                    m_off_curve_rejects.fetch_add(1, std::memory_order_relaxed);
+                    return false;
+                }
+            }
+        }
+
         const bool v1_surf = VA[v1_id].m_is_on_surface;
         const bool v2_surf = VA[v2_id].m_is_on_surface;
         const bool v1_bbox = !VA[v1_id].on_bbox_faces.empty();
@@ -378,7 +402,7 @@ bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
     }
 
     // surface
-    if (cache.edge_length > 0) {
+    if (cache.moves) {
         for (const auto& [vids, attr] : cache.surface_edges) {
             // surface envelope
             if (surface_segment_is_outside(vids[0], vids[1], attr)) {
@@ -585,12 +609,21 @@ size_t TriOptimizerMesh::coarsen_mesh()
         // writes the quality of its incident faces); with coarsen_local_smoothing_passes at 0
         // it is what the accept test READS, since a face incident to a distance-r vertex has
         // vertices at r+1. Either way the +1 is required.
+        m_debug_pass_name = "coarsen-collapse";
         const size_t accepted = collapse_all_edges_impl(
             false,
             m_params.coarsen_smooth_ring + 1,
             size_t(m_params.coarsen_max_inner_passes));
         m_coarsen_mode = false;
         total += accepted;
+
+        // What the collapses left stale, cleared as after every pass of the main loop
+        // (local_operations()), before the smoothing below reads it. As in 3D, where
+        // TetOptimizerMesh::coarsen_mesh() says why; until 2026-12-02 neither pass did.
+        if (accepted > 0) {
+            update_attributes();
+            apply_sizing_mesh(false);
+        }
 
         m_debug_pass_name = "coarsen-smooth";
         smooth_all_vertices(size_t(m_params.coarsen_global_smoothing_passes));

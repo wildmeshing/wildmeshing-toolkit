@@ -454,13 +454,16 @@ To give the hole to the enclosing region alone, follow with `tag_priority` or `r
 
 ### `tight_seal_topo`
 
-Closes the gaps between two regions. Each entry of
-[`tight_seal_tag_sets`](../reference/simwild.md#tight_seal_tag_sets) is a pair; a gap is a
-connected set of cells in neither, enclosed (it does not reach the mesh's boundary) and touching
-both. Each gap is split along the surface halfway between the two regions' boundaries: edges that
-cross it are split, and every cell joins the nearer region, keeping the regions it had. The
-halfway surface can pinch a region at a vertex equally far from both; the operation warns there
-and leaves it.
+Closes the gaps between two or more regions. Each entry of
+[`tight_seal_tag_sets`](../reference/simwild.md#tight_seal_tag_sets) is a set of two or more tag
+expressions (intersections of tags); a gap is a connected set of cells in none of them, enclosed
+(it does not reach the mesh's boundary) and touching every one. Another tag's cells are part of
+the gap, so a gap borders the set's regions alone. Each gap is split along the surfaces where two
+regions' boundaries are equally far: edges that cross them are split, and every cell joins the
+nearest region, keeping the regions it had. A cut can pinch a region at a vertex equally far from
+two; the operation warns there and leaves it. Gaps next to one region alone are
+`fill_holes_topo`'s. The regions of a set may not overlap: the operation stops if a cell is in two
+of them; run `resolve_overlaps` on them first.
 [`tight_seal_threshold`](../reference/simwild.md#tight_seal_threshold), when positive, seals only
 the gaps of smaller area (volume in 3D).
 

@@ -28,8 +28,8 @@ moving tetwild's (3D) and triwild's (2D) implementation into it.
 
 `TetOptimizerMesh::mesh_improvement` in
 [`TetOptimizerMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/TetOptimizerMesh.cpp),
-with logging and debug output left out; the 2D loop in `TriOptimizerMesh.cpp` is the same,
-without `optimization_iteration_done()`:
+with logging and debug output left out. The 2D loop in `TriOptimizerMesh.cpp` follows the same
+schedule without extrusion recovery.
 
 ```cpp
 compute_vertex_partition_morton();
@@ -55,11 +55,13 @@ for (int it = 0; it < max_its; ++it) {
             if (max_metric < optimization_stop_metric()) break;
         }
     }
-    optimization_iteration_done(it);
 
     // count the rounded vertices: cnt_round of cnt_verts
-    if (max_metric < optimization_stop_metric()) {
-        if (cnt_round == cnt_verts) break;
+    if (max_metric < optimization_stop_metric() && cnt_round == cnt_verts &&
+        sizing_mesh_allows_stop()) {
+        if (!m_params.force_extrusion_directions || it + 1 == max_its ||
+            m_extrusion_recovery_passes >= m_params.extrusion_max_refinement_passes ||
+            !refine_extrusion_failures()) break;
     }
 
     consolidate_mesh();
@@ -112,6 +114,23 @@ overrides both: its metric is each cell's quality relative to its region's targe
 is 1. With simwild's `stop_at_float`, `optimization_stop_at_float()` also ends the loop as soon as
 every vertex is rounded, and skips it when every vertex already is.
 
+**TetWild extrusion recovery.** Set `force_extrusion_directions` to true to enable the
+per-operation check and attempt recovery at ordinary convergence. A failed vertex is eligible
+if its link is one cycle or boundary path, its component is orientable and its incident faces
+have nonzero area. Each pass multiplies sizing in the union of the eligible vertices' tetrahedral
+one-rings by `stuck_refine_factor` (default 0.5), respecting the sizing floor, gradation
+and any tighter background field. Normal operations resume with the new sizing. Recovery stops
+at the floor, at `extrusion_max_refinement_passes` (default 5), or at the overall iteration limit.
+
+Check `extrusion_manifold_failures_inserted` and `extrusion_manifold_failures` to compare
+eligible failures before optimization and on the final output. `extrusion_recovery_passes`
+counts sizing reductions. The failures recovery does not address are counted apart:
+`extrusion_non_manifold_failures` (an edge with more than two tracked faces, or a pinched vertex,
+whose faces form more than one fan), `extrusion_non_orientable_failures` and
+`extrusion_degenerate_failures` (a face of zero area); with `extrusion_manifold_failures` the four
+add up to `extrusion_direction_failures`. `extrusion_recovery_success` means the final surface is
+nonempty and every vertex has a feasible direction; `throw_on_fail` makes any failure an error.
+
 **Consolidation.** After every iteration that does not stop, `consolidate_mesh()` compacts the
 storage: ids change, and every tuple held across it is invalid.
 
@@ -126,9 +145,18 @@ return (prev - cur) <= m_params.stuck_refine_stall_eps * (cur - optimization_sto
 around the worst cells. tetwild's ([`TetWildMesh.cpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/components/tetwild/wmtk/components/tetwild/TetWildMesh.cpp))
 picks the cells above a filter energy, marks the longest edge of each for a forced split in the
 next split pass (`stuck_refine_force_split`), multiplies the sizing scalar of their vertices
-(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to `stuck_refine_min_scalar`,
-and grades the result into its surroundings (`stuck_refine_gradation`). After a refinement, the
-next `stuck_refine_cooldown` iterations do not refine.
+(grown by `stuck_refine_rings` rings) by `stuck_refine_factor`, down to the floor
+`OptimizerParameters::stuck_refine_floor()`, and grades the result into its surroundings
+(`stuck_refine_gradation`). After a refinement, the next `stuck_refine_cooldown` iterations do
+not refine.
+
+The floor is `stuck_refine_min_scalar` when that is positive. tetwild, triwild and simwild
+default it to -1, which means `min(1e-3, l_min / l)`: the target length can come down to `l_min`
+(eps, or eps / 2 in simwild). A fixed 1e-3 stops the target length far above eps when eps is
+small. Then cells around vertices the run may not merge, closer together than eps, can never
+be refined, and the run stalls. topological_offset and prismatic_mesh keep 1e-3: they have
+floors of their own. `utils::warn_if_sizing_at_floor()` logs once per run when a refinement
+lowers no vertex of its region because all of them are at the floor.
 
 **A sizing mesh.** With a [sizing mesh](../tutorials/workflows/sizing-mesh.md) (the components'
 `sizing_mesh`, a `SizingMesh` in
@@ -215,7 +243,8 @@ Three details matter when changing a pass:
   non-adjacent vertices (`utils::greedy_vertex_coloring`), and each class runs in parallel. A
   smoothing hook may then write only its vertex and its own cells, and must read everything
   outside the vertex's star through const access; every smooth checks it and throws on the first
-  offence. In 3D, `check_surface_folds` turns colored smoothing off.
+  offence. In 3D, `check_surface_folds` and `check_extrusion_directions` turn colored smoothing
+  off.
 
 ## What an application overrides
 

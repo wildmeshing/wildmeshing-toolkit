@@ -144,6 +144,31 @@ public:
     std::vector<std::array<size_t, 3>> oriented_tracked_faces() const;
 
     /**
+     * @brief Turn the tracked faces whose orientation count is 0 to face as the faces around
+     * them do (SurfaceTagAttributes::direction()): once, after the insertion, before anything
+     * records the surface. Returns how many it turned.
+     *
+     * A count of 0 is where coincident sheets face opposite ways -- a solid resting on
+     * another, two offsets that touch -- and cancel. Until 2026-12 their direction was the
+     * ascending vertex order, so it flipped from one face of such a patch to the next, and
+     * again whenever an operation renamed a corner: the surface history recorded a patch
+     * folded on itself, and the fold checks (tracked_surface_before()) counted folds that
+     * were not there. The faces of count 0 joined across edges of two tracked faces are a
+     * patch; the patch is oriented consistently from its least face, then turned as a whole
+     * if more of the oriented faces at its edges disagree with it than agree. Where the two
+     * sheets around a patch each claim it -- the rim of a solid resting on another -- they
+     * cancel and the patch keeps its least face's ascending order. Every slot of a face is
+     * written (insertion's convention), and the operations carry the tie-break from there.
+     * Winding numbers do not see it.
+     */
+    size_t orient_tied_faces();
+    /// orient_tied_faces() ran: the tracked faces' corner order (orient_tracked_face(), the
+    /// tagged output) reads the tie-break where the count is 0. Elsewhere -- simwild, which
+    /// orients by its regions, and a mesh that never tracked orientation -- the ascending order,
+    /// as before 2026-12; the operations carry the tie-break regardless, unread.
+    bool m_orients_tied_faces = false;
+
+    /**
      * @brief Mesh edges where the oriented tracked surface has a boundary.
      *
      * The tracked surface is an integer 2-chain, and every operation preserves its boundary --
@@ -261,14 +286,13 @@ public:
      * for the link condition. Only the tube it is held to, and vertex_has_feature_edge(), read
      * the kind.
      *
-     * Within a kind the tag is a union: which curve an edge belongs to is not carried through
-     * the optimization, and the kind's edges are held by one tube around all its curves.
-     * Tracked faces are different: each carries its labels (SurfaceTagAttributes::labels())
-     * through every operation and is held to its own inputs' envelopes, because one envelope
-     * around every input let a solid's boundary ride a sheet crossing it -- measured, 12 faces up
-     * to 3.61 eps off the solid -- and an audit at the end can find that but not prevent it.
-     * Curves are expected to follow the faces once two of them close together can be measured
-     * drifting the same way.
+     * Within a kind each edge carries the inputs it lies on (m_feature_inputs, m_order2_inputs)
+     * through every operation, as a tracked face carries its labels
+     * (SurfaceTagAttributes::labels()), and is held to those inputs' tubes: one envelope around
+     * every input let a solid's boundary ride a sheet crossing it -- measured on the faces, 12
+     * faces up to 3.61 eps off the solid -- and an audit at the end can find that but not prevent
+     * it. The inputs are carried, not the curve: no edge records which connected curve it is
+     * part of.
      */
     struct FeatureEdgeAttributes
     {
@@ -373,6 +397,11 @@ public:
         const FeatureEdgeAttributes& tags,
         const Eigen::Vector3d& a,
         const Eigen::Vector3d& b) const;
+    /// The same for the mesh edge `vids` where it lies now, through vertices_outside(): at the
+    /// vertices' exact positions in a zero-width tube.
+    uint8_t tagged_edge_leaves_tube(
+        const FeatureEdgeAttributes& tags,
+        const std::array<size_t, 2>& vids) const;
     /// Build the per-input tubes of kind `k` (above), of half-width `eps`, around each input's
     /// edges among `eids` as they lie now; leaves them empty when the edges have one input.
     void init_tagged_edge_input_envelopes(
@@ -407,6 +436,24 @@ public:
     bool vertex_has_feature_edge(size_t vid) const;
     /// Does any edge incident to `vid` carry a tag, of any kind? Derived like the above.
     bool vertex_has_tagged_edge(size_t vid) const;
+
+    /**
+     * @brief Would collapsing v1 into v2, across edge `eid`, move a vertex of a curve off it?
+     * Asked under preserve_topology.
+     *
+     * The curves: the edges tagged in m_feature_edge_attribute (with m_track_feature_edges),
+     * and the order-2 edges of the tracked surface -- its boundary, and where three or more of
+     * its faces meet, which no tag need mark. A vertex on one moves along a curve only: into a
+     * neighbour across a curve edge. Into any other -- a vertex of the surface beside the curve,
+     * of another curve, or off the surface -- the curve would be rerouted through v2: the
+     * envelope and the tubes allow it (a tube only asks that the rerouted edges stay within eps
+     * of the curve), but the surface history then cannot say where the points of the curve
+     * went -- every sheet at the curve has its own idea -- and the map rode them along with v1.
+     * On a model of offset pyramids (eps 1e-3 relative), one of the three causes of the
+     * map's error before 2026-12 (docs/tracking.md). Feature points are held by their own rule
+     * (collapse_breaks_feature_point()).
+     */
+    bool collapse_leaves_curve(size_t v1, size_t v2, size_t eid) const;
     /**
      * @brief The tube a vertex on a tagged curve is pulled toward while smoothing: the feature
      * tube for a vertex with a `feature` edge, else the order-2 tube for one with an `order2`
@@ -440,11 +487,39 @@ public:
      * (1 face) and the non-manifold edges (3 and more); simwild keeps it, its non-manifold edges
      * being where the pieces it was given meet. tetwild holds its open boundaries only, and its
      * override says why.
+     *
+     * The count alone. Every application also holds an edge where one input ends, whatever the
+     * count: see holds_order2_edge_at(), which asks both.
      */
     virtual bool holds_order2_edge(const size_t n_faces) const
     {
         return n_faces == 1 || n_faces >= 3;
     }
+
+    /**
+     * @brief Does the application hold the edge `vids` as order-2, as it lies now?
+     *
+     * Its count rule (holds_order2_edge(), the application's), or the junction rule every
+     * application holds: some label is on exactly one of the tracked faces at the edge
+     * (some_label_on_one()), an input ending there. With 1 face that is the count rule's open
+     * boundary; with 2, where two surfaces meet, their labels differ -- a face-tagged patch
+     * lying in a region interface ends on an edge with two tracked faces, as every edge inside
+     * the interface has, and until 2026-12 its rim was free; with 3 or more, an input's rim lying
+     * on another's surface, which tetwild's count rule leaves free.
+     */
+    bool holds_order2_edge_at(const std::array<size_t, 2>& vids) const;
+
+    /**
+     * @brief Does the application anchor a vertex where sheets of tracked faces touch, with no
+     * tagged edge there: its tracked faces not edge-connected (TetMesh::compute_vertex_order()
+     * says order 3), as two solids touching at a point?
+     *
+     * The point twin of a non-manifold edge, and decided by the same choice: the default
+     * anchors it, as it holds those edges -- unanchored, the link condition keeps the touch but
+     * nothing keeps it in place. tetwild holds open boundaries only, and its override leaves
+     * these free too.
+     */
+    virtual bool holds_touching_sheets() const { return true; }
 
     /**
      * @brief The input's own curves, when the envelopes are built around the input
@@ -484,14 +559,16 @@ public:
         std::vector<Eigen::Vector2i> order2;
         std::vector<LabelIds> order2_inputs;
         /// Where the input's curves -- those segments and the feature curves -- end or three or
-        /// more meet, coincident vertices merged.
+        /// more meet, or one input's curve ends (anchor_feature_points()'s rules), coincident
+        /// vertices merged.
         std::vector<Eigen::Vector3d> points;
     };
     std::optional<InputCurves> m_input_curves;
     /**
      * @brief Set m_input_curves from the input surface `V`, `F`, each face with its input set
      * (`F_inputs`), and the feature curves (`features`, may be null): per input, the edges
-     * holds_order2_edge() holds by their count of that input's faces.
+     * holds_order2_edge() holds by their count of that input's faces, and those with one face of
+     * it, where it ends (holds_order2_edge_at()).
      */
     void set_input_curves(
         const std::vector<Eigen::Vector3d>& V,
@@ -500,19 +577,20 @@ public:
         const utils::FeatureInputs* features);
 
     /**
-     * @brief Tag the input's order-2 edges the application holds (holds_order2_edge()) with the
-     * order2 kind and build their tube, m_order2_edge_envelope, of half-width `eps`. Returns the
-     * number of edges tagged.
+     * @brief Tag the input's order-2 edges the application holds (holds_order2_edge_at()) with
+     * the order2 kind and build their tube, m_order2_edge_envelope, of half-width `eps`. Returns
+     * the number of edges tagged.
      *
-     * An order-2 edge has 1 tracked face (an open boundary) or 3 and more (a non-manifold
-     * edge): it is where a sheet ends. The one-sided surface envelope cannot see a sheet
-     * shortening there -- a rim sliding inward keeps every face on its sheet -- so these edges
-     * need a tube of their own, and they need it whether or not topology is preserved: keeping
-     * them in place is a geometric guarantee, separate from the topological one. Measured on
-     * simwild, whose smoothing had no boundary check: an open square inside a cube lost 3 of its
-     * 4 corners, its rim 7.4 tube radii off at the default eps and 14.8 at eps_rel 1e-3, the
-     * same 0.038 at every eps. Tagged, the edges get every check the feature kind has: the
-     * collapse guard, the smoothing containment, the swap refusal, the link condition's orders.
+     * An order-2 edge has 1 tracked face (an open boundary), 3 and more (a non-manifold edge),
+     * or faces where some input ends (holds_order2_edge_at()): it is where a sheet ends. The
+     * one-sided surface envelope cannot see a sheet shortening there -- a rim sliding inward keeps
+     * every face on its sheet -- so these edges need a tube of their own, and they need it whether
+     * or not topology is preserved: keeping them in place is a geometric guarantee, separate from
+     * the topological one. Measured on simwild, whose smoothing had no boundary check: an open
+     * square inside a cube lost 3 of its 4 corners, its rim 7.4 tube radii off at the default eps
+     * and 14.8 at eps_rel 1e-3, the same 0.038 at every eps. Tagged, the edges get every check the
+     * feature kind has: the collapse guard, the smoothing containment, the swap refusal, the link
+     * condition's orders.
      *
      * Call once after init, with the tracked faces final. Membership is decided here, from the
      * tracked-face counts, and then carried: an edge the operations make order-2 is not the
@@ -548,7 +626,7 @@ public:
         bool exact);
     /**
      * @brief After a collapse: drop the order2 kind from each edge of `cache` (v_old renamed to
-     * v_new) whose tracked-face count holds_order2_edge() no longer holds.
+     * v_new) that holds_order2_edge_at() no longer holds.
      *
      * The tag holds an edge while it is still order-2. Without preserve_topology a collapse may
      * close a slit, glue a sheet's rim onto another sheet or remove a lone triangle, and the
@@ -679,9 +757,12 @@ public:
     /**
      * @brief Anchor the 0-dimensional features, after the edge tags are final: every vertex
      * with 1 or 3+ tagged edges (where a tagged curve ends, or three or more meet -- the vertices
-     * the link condition counts as order 3), and every vertex of `input_point_vids`. Turns
-     * feature-point tracking on when there is something to anchor, so a run without any pays no
-     * per-operation cost. Returns the number of anchors made.
+     * the link condition counts as order 3), every vertex where one input curve ends (some
+     * label of a kind on exactly one of its tagged edges, some_label_on_one(): two input curves
+     * meeting end to end, until 2026-12 free), every vertex where sheets touch with no tagged
+     * edge if the application holds those (holds_touching_sheets()), and every vertex of
+     * `input_point_vids`. Turns feature-point tracking on when there is something to anchor, so
+     * a run without any pays no per-operation cost. Returns the number of anchors made.
      *
      * Each anchor's radius is the smallest of the radii of the kinds it is on: `order2_radius`
      * if it has an order2 edge, `feature_radius` if it has a feature edge or is an input point.
@@ -979,8 +1060,14 @@ protected:
 
 public:
     /// split_all_edges's gate: length^2 >= splitting_l2 * s^2, s the mean of the endpoints'
-    /// sizing scalars, or a force-split edge.
-    bool split_edge_is_due(const Tuple& e) const;
+    /// sizing scalars, or a force-split edge. An application whose split_edge_before() refuses
+    /// an edge whatever its length (tetwild's frozen edges) says it is not due here: the pass
+    /// sets a split aside while a longer due edge around it is queued, and would wait on an
+    /// edge refused every time.
+    virtual bool split_edge_is_due(const Tuple& e) const;
+    /// The vertices split_all_edges() made in its current pass are those from this id on: it
+    /// sets it to vert_capacity() as it starts, and a split appends its vertex.
+    size_t m_split_pass_first_vid = 0;
     /// The current split pass's ExecutePass::waits() and wait_defects().
     size_t m_split_order_waits = 0;
     size_t m_split_order_wait_defects = 0;
@@ -1151,8 +1238,9 @@ public:
 
     /// The faces with m_is_surface_fs, for a surface history (TetMesh::start_surface_history).
     bool is_tracked_face(size_t tid, int j) const override;
-    /// The input's orientation on the face (m_orientation), where insertion recorded one;
-    /// ascending vertex order where it did not.
+    /// The input's orientation on the face (SurfaceTagAttributes::direction()): the count's
+    /// sign, and where the count is 0 its tie-break (orient_tied_faces()); ascending vertex order
+    /// on a mesh that recorded none.
     using TetMesh::orient_tracked_face;
     std::array<size_t, 3> orient_tracked_face(
         const std::array<size_t, 3>& f,
@@ -1204,15 +1292,79 @@ public:
     std::optional<history::CurveHistory> finish_curve_history(
         const history::CurveHistory* input = nullptr);
 
-    /// m_params.check_surface_folds; see there.
-    bool checks_tracked_surface() const override { return m_params.check_surface_folds; }
+    /// m_params.check_surface_folds or m_params.check_extrusion_directions; see there.
+    bool checks_tracked_surface() const override
+    {
+        return m_params.check_surface_folds || m_params.check_extrusion_directions;
+    }
     void tracked_surface_before(const std::vector<size_t>& vs, bool all) override;
     bool tracked_surface_after(const std::vector<size_t>& vs, bool all) override;
     /// The operations check_surface_folds refused.
     std::atomic<size_t> m_surface_fold_refusals = 0;
+    /// The operations check_extrusion_directions refused.
+    std::atomic<size_t> m_extrusion_refusals = 0;
+
+    /**
+     * @brief The extrusion directions of the whole tracked surface (OptimizerParameters::
+     * check_extrusion_directions), from one pass over the tets and one solve per vertex.
+     *
+     * The surface is every tracked face once, oriented as orient_tracked_face() orients it -- as
+     * the tagged output's triangle block has it -- except where a component of faces joined at
+     * manifold edges is not oriented consistently: there the faces against the side with the
+     * larger area are turned (utils::orient_by_majority()). A vertex has no feasible direction
+     * (`feasible` 0) when it is on an edge with more than two tracked faces, where its faces form
+     * more than one fan (the surface touches itself there: pinched), in a component no
+     * orientation makes consistent, on a face of zero area, or when no unit d has d . n >=
+     * extrusion_direction_epsilon for the unit normal n of each of its faces.
+     */
+    struct ExtrusionDirections
+    {
+        /// The tracked faces, each once, oriented as above; vertex ids index m_vertex_attribute.
+        std::vector<std::array<size_t, 3>> faces;
+        /// The vertices of `faces`, ascending, and per vertex: the maximum-margin direction over
+        /// its faces of nonzero area (utils::max_margin_extrusion_direction(): for a vertex
+        /// without a feasible direction the best candidate, zero if it has no such face), its
+        /// margin, and whether it is feasible.
+        std::vector<size_t> vertices;
+        std::vector<Vector3d> directions;
+        std::vector<double> margins;
+        std::vector<uint8_t> feasible;
+        size_t n_failures = 0;
+        /// The failures, each in the first class that applies, so that the four add up to
+        /// n_failures: on an edge with more than two tracked faces or pinched; in a component no
+        /// orientation makes consistent; on a face of zero area; and the rest, a single fan of
+        /// valid faces whose normals alone admit no direction -- by mesh vertex id, the vertices
+        /// force_extrusion_directions refines around.
+        size_t n_non_manifold_failures = 0;
+        size_t n_non_orientable_failures = 0;
+        size_t n_degenerate_failures = 0;
+        std::vector<size_t> manifold_failures;
+        /// The vertices on an edge with more than two tracked faces, pinched, in a component no
+        /// orientation makes consistent, and on a face of zero area (a vertex may be several).
+        size_t n_non_manifold_vertices = 0;
+        size_t n_pinched_vertices = 0;
+        size_t n_non_orientable_vertices = 0;
+        size_t n_degenerate_vertices = 0;
+        /// Edges with more than two tracked faces; components no orientation makes consistent;
+        /// faces whose area vector is zero; faces turned to orient their component consistently;
+        /// faces whose orientation count is 0 -- coincident sheets facing opposite ways -- which
+        /// the tie-break orients (orient_tied_faces()).
+        size_t n_non_manifold_edges = 0;
+        size_t n_non_orientable_components = 0;
+        size_t n_degenerate_faces = 0;
+        size_t n_turned_faces = 0;
+        size_t n_zero_orientation_faces = 0;
+    };
+    ExtrusionDirections extrusion_directions() const;
+    int m_extrusion_recovery_passes = 0;
+    /// Returns true only if sizing was lowered for another optimization iteration.
+    bool refine_extrusion_failures();
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     std::shared_ptr<history::TrackedSurfaceRecorder> m_recorded_surface;
     /// What the tracked faces around an operation were before it, for check_surface_folds: their
     /// area vectors summed, how many do not face along that, and the folds in the stars of their
@@ -1225,6 +1377,24 @@ public:
         size_t star_folds = 0;
     };
     wmtk::threading::enumerable_thread_specific<SurfaceFolds> m_surface_folds_before;
+    /// For check_extrusion_directions: the vertices of the tracked faces around an operation
+    /// with no feasible extrusion direction before it, sorted.
+    wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_extrusion_infeasible_before;
+    /**
+     * @brief Whether vertex v has a feasible extrusion direction (check_extrusion_directions),
+     * from its star alone (faces_at_vertex()) as the fold checks read it: its tracked faces,
+     * oriented by orient_tracked_face(), meet two by two at each edge with opposite orientations,
+     * have a nonzero area, and admit a unit d with d . n >= extrusion_direction_epsilon. True
+     * for a vertex with no tracked face.
+     */
+    bool extrusion_feasible_at(size_t v) const;
+    /// Of `vs`, sorted, those extrusion_feasible_at() refuses.
+    std::vector<size_t> extrusion_infeasible_among(const std::vector<size_t>& vs) const;
+    /// The corners of `faces`, sorted, each once.
+    static std::vector<size_t> face_corners(const std::vector<std::array<size_t, 3>>& faces);
+    /// Whether every vertex of `vs` without a feasible extrusion direction is in `before`
+    /// (sorted): what check_extrusion_directions requires after an operation.
+    bool extrusion_kept(const std::vector<size_t>& vs, const std::vector<size_t>& before) const;
     /// The tracked faces, oriented, their area vectors summed; and, over their vertices, the
     /// faces of each one's tracked star not facing along that star's sum.
     Eigen::Vector3d tracked_area_normal(const std::vector<std::array<size_t, 3>>& faces) const;
@@ -1267,6 +1437,9 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    /// With zero_width_envelope, a vertex not rounded whose rounding would leave the input
+    /// (held_at_vertex() at its double position): kept exact on purpose.
+    bool vertex_kept_exact(const size_t vid) override;
     void rounded_outside_operations(const std::vector<size_t>& vids) override
     {
         history_record_moves(vids);
@@ -1339,6 +1512,23 @@ public:
         return m_envelope;
     }
 
+    /// A new envelope around the input (a surface envelope, a tube), of the width the parameters
+    /// ask: zero-width with zero_width_envelope (its eps then ignored), else exact as `exact`.
+    /// Every envelope the engine builds around the input comes from here, and an application's
+    /// should too.
+    std::shared_ptr<Envelope> make_input_envelope(bool exact) const;
+    /// Whether the mesh triangle, segment or vertex `vids`, where it lies now, is outside `env`:
+    /// at the vertices' exact positions when `env` is zero-width and one of them is not rounded
+    /// -- its double position is then not where it is, and width zero sees the difference --
+    /// at their doubles otherwise, as every envelope test asked before zero width.
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 3>& vids) const;
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids) const;
+    bool vertices_outside(const Envelope& env, size_t vid) const;
+    /// With zero_width_envelope: do the held objects at `vid` hold it where it is -- each tracked
+    /// face at it in its envelope, each tagged edge at it in its tubes, its anchor's ball? The
+    /// test rounding asks before it moves a vertex, and smoothing after it does.
+    bool held_at_vertex(size_t vid) const;
+
     /// Whether the tracked-surface triangle (a,b,c) with attributes `attr` (see
     /// surface_envelope_for_face()) is outside its containment envelope. False when it has none.
     /// Every surface containment check in the operations goes through here.
@@ -1350,8 +1540,7 @@ public:
     {
         const std::shared_ptr<Envelope> env = surface_envelope_for_face({{a, b, c}}, attr);
         if (!env) return false;
-        const auto& VA = m_vertex_attribute;
-        return env->is_outside({{VA[a].m_posf, VA[b].m_posf, VA[c].m_posf}});
+        return vertices_outside(*env, {{a, b, c}});
     }
 
     bool vertex_is_on_surface(const size_t vid) const override;
@@ -1362,6 +1551,13 @@ public:
         std::function<bool(const FaceAttributes&)> cond) const;
 
     void output_faces(std::string file, std::function<bool(const FaceAttributes&)> cond);
+
+    /// Reduce sizing once per vertex in the union of the seed neighborhoods,
+    /// then grade outward. Returns {number directly refined, region size}. Virtual for an
+    /// application that keeps some vertices' sizing (tetwild's frozen vertices).
+    virtual std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int n_rings);
 
     /// Grade the refined sizing region into its surroundings (monotone, only lowers).
     void gradation_smooth_sizing(double grade, const std::vector<size_t>& seeds);
@@ -1627,9 +1823,6 @@ protected:
      * gating the opening one alone is not enough.
      */
     virtual bool optimization_bare_coarsen_passes() const { return true; }
-    /// Called at the end of each iteration of mesh_improvement(), after its operation groups and
-    /// before the stop test (`it` from 0). No-op by default.
-    virtual void optimization_iteration_done(int /*it*/) {}
     virtual void write_optimization_debug_output(const std::string& path) = 0;
     virtual void optimization_sanity_checks_extra() {}
 
@@ -1705,15 +1898,20 @@ protected:
     /// default the rounding of `exact` -- if that inverts no child (is_inverted(): exact whenever
     /// a corner is un-rounded), else at `exact`, un-rounded, m_posf its rounding. A point of the
     /// split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that
-    /// was not inverted already; if `exact` does, this throws.
+    /// was not inverted already; if `exact` does, this throws. `held`: the point lies on a simplex
+    /// the input holds, and with zero_width_envelope its double is kept only if it IS `exact` --
+    /// any other double may be off the input, and an un-rounded vertex the rounding sweep can
+    /// round later, once its faces and edges are written and held_at_vertex() can tell.
     void place_split_vertex(
         size_t v_id,
         const Vector3r& exact,
         const std::vector<Tuple>& children,
-        const Vector3d* posf = nullptr);
+        const Vector3d* posf = nullptr,
+        bool held = false);
     /// place_split_vertex() at `fraction` of the way from vertex `from` to vertex `to` (the split
     /// edge's ends). split_edge_after() calls it when m_edge_split_at is set; a split that does
-    /// not go through split_edge_after() (topological_offset's march) calls it itself.
+    /// not go through split_edge_after() (topological_offset's march) calls it itself. Held, for
+    /// place_split_vertex(), when both ends are on the surface or a tagged curve.
     void place_split_vertex_at(
         size_t v_id,
         size_t from,
@@ -1842,6 +2040,7 @@ protected:
         quality, // collapse_quality_allowed() said no
         edge_leaves_envelope, // both ends on the surface, the edge on none and outside the envelope
         substructure_link, // preserve_topology, both ends on the surface or a tagged curve
+        off_curve, // preserve_topology: v1 on a curve, the edge not (collapse_leaves_curve())
         feature_leaves_tube, // an edge tagged `feature` the collapse moves would leave its tube
         order2_leaves_tube, // an edge tagged `order2` the collapse moves would leave its tube
         feature_point, // v1 stands for a feature point and v2 is outside its ball
@@ -1979,6 +2178,11 @@ protected:
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges).
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
+        /// check_extrusion_directions, on a surface edge: the ends and the third corners of its
+        /// tracked faces, the vertices whose stars the split changes, sorted; and those of them
+        /// with no feasible extrusion direction before it.
+        std::vector<size_t> extrusion_vertices;
+        std::vector<size_t> extrusion_infeasible;
     };
     wmtk::threading::enumerable_thread_specific<SplitInfoCache> split_cache;
 
@@ -1988,6 +2192,10 @@ protected:
         size_t v2_id = 0;
         double max_energy = 0.;
         double edge_length = 0.;
+        /// The collapse moves v1 onto a different point, so containment is asked. edge_length > 0
+        /// says so, except at width zero: two exact positions an ulp apart can share a double,
+        /// and width zero sees the move (collapse_edge_before()).
+        bool moves = false;
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// The tracked faces (v1,x,y) the collapse moves, as (v2,x,y), each with the attributes
         /// it will carry -- its own, or the merged ones of changed_faces where it becomes one

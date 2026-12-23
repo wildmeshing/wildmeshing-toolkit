@@ -150,10 +150,9 @@ void apply_operation(
         const std::vector<std::string> fill_names = json_params["tight_seal_geom_fill_selections"];
         const std::vector<std::vector<std::string>> fill_tag_names =
             json_params["tight_seal_geom_fill_tags"];
-        if (fill_names.size() < 2) {
+        if (fill_names.empty()) {
             log_and_throw_error(
-                "tight_seal_geom needs two or more tight_seal_geom_fill_selections. Got {}",
-                fill_names);
+                "tight_seal_geom needs one or more tight_seal_geom_fill_selections");
         }
         if (fill_tag_names.size() != fill_names.size()) {
             log_and_throw_error(
@@ -409,6 +408,11 @@ InputLists split_inputs(
     const std::vector<std::string> names = json_params["input_names"];
     if (std::find(names.begin(), names.end(), "ambient") != names.end()) {
         log_and_throw_error("input_names: ambient is the background's name, reserved: no input's");
+    }
+    if (!std::string(json_params["face_labels"]).empty() && !names.empty()) {
+        log_and_throw_error(
+            "input_names with face_labels: the tags are the surface's labels, named by "
+            "label_names");
     }
     const nlohmann::json& types = json_params["input_type"];
     const nlohmann::json& transforms = json_params["input_transform"];
@@ -831,9 +835,12 @@ void run_2D(
     // anchors are centred on them (TriOptimizerMesh::m_input_curve_points), as in 3D. With a
     // reference, its own.
     if (!params.envelope_around_simplified && input_data.simplified_before_insertion) {
-        mesh.set_input_curve_points(input_data.V_envelope, input_data.F_envelope);
+        mesh.set_input_curve_points(
+            input_data.V_envelope,
+            input_data.F_envelope,
+            input_data.F_envelope_labels);
     } else if (reference) {
-        mesh.set_input_curve_points(held->V, held->F);
+        mesh.set_input_curve_points(held->V, held->F, held->labels);
     }
     mesh.m_input_point_vids = input_data.input_point_vids;
     mesh.m_point_names = input_data.point_names; // as in 3D
@@ -1123,6 +1130,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     // A tagged mesh is the run's one input, as on tetwild's and triwild's tagged routes: the route
     // reads input[0] only, and until 2026-11 dropped any other input without a word.
     const auto only_input = [&](const char* route) {
+        if (!std::string(json_params["face_labels"]).empty()) {
+            log_and_throw_error(
+                "face_labels splits a surface input by its triangles' labels; {} is already "
+                "tagged",
+                route);
+        }
         if (input_paths.size() > 1) {
             log_and_throw_error(
                 "{} is simwild's only input: got {} inputs, and the route reads the first alone. "

@@ -126,9 +126,7 @@ std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::front_objectiv
 std::shared_ptr<polysolve::nonlinear::Problem> TopoOffsetTriMesh::front_energy(
     const size_t vid) const
 {
-    // The vertex's part of the energy's band term; see band_volume_energy_at(). 3D's
-    // EXPERIMENTAL_band_volume_rule "surface" puts the face term of the offset faces through vid
-    // here (SurfaceOffsetError3D); 2D refuses that rule (band_rule_exact()).
+    // The vertex's part of the energy's band term; see band_volume_energy_at(). As 3D.
     auto sum = std::make_shared<optimization::EnergySum>();
     if (const auto bv = band_volume_energy_at(vid)) sum->add_energy(bv);
     return sum;

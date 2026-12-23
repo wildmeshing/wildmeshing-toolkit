@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <limits>
 #include <string>
 #include <wmtk/utils/Logger.hpp>
@@ -73,6 +74,19 @@ struct OptimizerParameters
      * way. An input is an input file in tetwild and triwild, a label in simwild.
      */
     bool per_input_envelopes = true;
+    /**
+     * zero_width_envelope (default false): hold the input's tracked surfaces, curves and points
+     * exactly, at width zero, instead of within eps (Envelope::zero_width). A surface vertex
+     * moves or collapses only within the input surface, a curve vertex only along the input
+     * curve, an anchored point not at all, each decided by exact predicates. Where no double
+     * lies on the input -- a vertex a split or smoothing puts on a slanted plane -- the vertex
+     * keeps its exact position: rounding it is refused while it would leave the input, and such
+     * a vertex does not hold up the loop's "every vertex rounded" stop (vertex_kept_exact()).
+     * Needs smoothing_mode "projected": the penalty is in units of eps. Only the envelopes
+     * around the input: one an application builds around anything else (topological_offset's
+     * front) keeps its width.
+     */
+    bool zero_width_envelope = false;
     /// The eps the order-2 tubes and the curve anchors are built at, before their ratio: the
     /// surface envelope's, eps, around whichever geometry envelope_around_simplified names.
     double order2_eps() const { return epsr * diag_l; }
@@ -130,9 +144,34 @@ struct OptimizerParameters
     int stuck_refine_rings = 0;
     // Multiplicative reduction of m_sizing_scalar per refinement (0.5 => /2).
     double stuck_refine_factor = 0.5;
-    // Lower bound on m_sizing_scalar. Much smaller than the old l_min/l floor;
-    // still far above the position-rounding scale so it stays numerically safe.
+    // Lower bound on m_sizing_scalar; read it through stuck_refine_floor(). Positive: the floor
+    // as given (1e-3 here, kept by topological_offset and prismatic_mesh, which have their own
+    // refinement floors). Negative, the JSON default of tetwild, triwild and simwild: follow
+    // l_min, see stuck_refine_floor().
     double stuck_refine_min_scalar = 1e-3;
+
+    /**
+     * @brief The floor stuck-element refinement may lower m_sizing_scalar to.
+     *
+     * With stuck_refine_min_scalar negative: min(1e-3, l_min / l), so the target length can come
+     * down to l_min (eps in tetwild and triwild, eps / 2 in simwild) but the floor is never above
+     * 1e-3. At the default eps_rel 1e-3 and length_rel 0.05, l_min / l is 0.02 and the floor is
+     * 1e-3, the fixed floor this replaced. It only binds for eps_rel below 1e-3 * length_rel.
+     *
+     * Why it follows eps: where the inserted surface leaves vertices closer together than eps
+     * that the run may not merge (preserve_topology, coincident inputs), smoothing spreads them
+     * by at most eps, and the cells around them need edges near eps. A model of offset pyramids
+     * at eps = 1e-6 of a 4.3 m bounding box stalled for 30 minutes at max energy 3.8e16 with the
+     * fixed floor (a target length of 213 eps), and also with a floor ten times lower; with
+     * l_min / l it converged in 98 s. The floor was l_min / l before the fixed 1e-3, which was
+     * meant to be lower than it.
+     */
+    double stuck_refine_floor() const
+    {
+        if (stuck_refine_min_scalar > 0) return stuck_refine_min_scalar;
+        if (l_min > 0 && l > 0) return std::min(1e-3, l_min / l);
+        return 1e-3;
+    }
     // Gradation cap for the monotone sizing smoothing: neighboring sizings may
     // differ by at most this factor. The smoothing only ever *lowers* sizings
     // (spreads refinement outward), never raises the refined values, avoiding
@@ -223,6 +262,27 @@ struct OptimizerParameters
      * neighbours, which two vertices of one class may share.
      */
     bool check_surface_folds = false;
+    /**
+     * Refuse an operation that leaves a tracked surface vertex without a feasible extrusion
+     * direction it had (section 3.3 of "Bijective Projection in a Shell"): a unit d with d . n >=
+     * extrusion_direction_epsilon for the unit normal n of every tracked face around it, the faces
+     * oriented as orient_tracked_face does. A vertex also has none on an edge with more than two
+     * tracked faces, on an edge whose two faces are not oriented alike, where its faces form more
+     * than one fan (pinched), or with a face of zero area. Every collapse, swap and smoothing is
+     * checked as check_surface_folds checks them, on the surface vertices of the tracked faces it
+     * changes; a split of a surface edge is checked too, and its new vertex may lack a direction
+     * only where both ends of the edge do. A vertex without one (the insertion made it so) may stay
+     * so, so no failure is ever made, and the check changes nothing else. Turns colored smoothing
+     * off, for the reason check_surface_folds does. TetOptimizerMesh::extrusion_directions() checks
+     * the whole surface.
+     */
+    bool check_extrusion_directions = false;
+    /// TetWild only. At ordinary convergence refine around valid manifold stars
+    /// without a direction, within both the pass budget and max_iterations.
+    bool force_extrusion_directions = false;
+    int extrusion_max_refinement_passes = 5;
+    /// The smallest d . n check_extrusion_directions accepts, in (0, 1].
+    double extrusion_direction_epsilon = 1e-3;
     bool interleaved_smoothing = true;
     int interleaved_smoothing_passes = 1;
 

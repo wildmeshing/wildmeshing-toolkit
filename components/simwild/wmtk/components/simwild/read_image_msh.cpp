@@ -233,6 +233,24 @@ InputData read_mesh(
             "Surface inputs (input_type surface) need split_connected_components off");
     if (has_surface && !tag_from_winding_number)
         log_and_throw_error("Surface inputs (input_type surface) need tag_from_winding_number");
+    // One surface whose triangles carry their two labels: split into one input per label
+    // (EmbedSurface), each named by label_names. Tagged by the crossing walk: a triangle between
+    // two labels faces one of them inward, which the winding number would count against it.
+    const std::string face_labels = json_params["face_labels"];
+    const std::vector<std::string> label_names = json_params["label_names"];
+    if (!face_labels.empty()) {
+        if (input_paths.size() != 1 || has_surface || split_connected_components ||
+            tag_from_winding_number) {
+            log_and_throw_error(
+                "face_labels takes one surface input, without input_type surface or "
+                "split_connected_components, and with tag_from_winding_number false");
+        }
+        if (std::find(label_names.begin(), label_names.end(), "ambient") != label_names.end()) {
+            log_and_throw_error("label_names: ambient is the background's name, reserved");
+        }
+    } else if (!label_names.empty()) {
+        log_and_throw_error("label_names names the labels of face_labels, which is not set");
+    }
 
     const double remove_duplicate_eps = json_params["remove_duplicate_eps"];
     const double tol_rel = remove_duplicate_eps;
@@ -248,7 +266,8 @@ InputData read_mesh(
         tol_abs,
         split_connected_components,
         component_io,
-        record_history);
+        record_history,
+        face_labels);
     image_mesh.m_num_threads = NUM_THREADS;
     image_mesh.m_perform_sanity_checks = perform_sanity_checks;
 
@@ -350,8 +369,14 @@ InputData read_mesh(
         input_data.facet_sources = std::move(image_mesh.facet_sources());
     }
     const auto& T_tags = image_mesh.T_tags();
-    // An input's name, or tag_<i> without one.
+    // An input's name, or tag_<i> without one; with face_labels, label k's: label_names[k - 1],
+    // or label_<k> without one.
     auto name = [&](size_t i) {
+        if (!face_labels.empty()) {
+            const int64_t k = image_mesh.input_labels()[i];
+            return size_t(k) <= label_names.size() ? label_names[k - 1]
+                                                   : "label_" + std::to_string(k);
+        }
         return i < input_names.size() ? input_names[i] : "tag_" + std::to_string(i);
     };
     // Each input's label bit, as the mesh's faces will carry it: a surface input's face-tag
@@ -451,6 +476,11 @@ InputData read_curves(
     const io::ComponentIO* component_io,
     const utils::FeatureInputs* features)
 {
+    // The 3D reader alone splits an input by its labels, as it alone splits one by its
+    // connected components (split_connected_components).
+    if (!std::string(json_params["face_labels"]).empty()) {
+        log_and_throw_error("face_labels is 3D only: a 2D run's inputs are curves");
+    }
     // Which inputs enclose a region (triangle tags) and which stay curves (edge tags).
     const std::vector<std::string> input_type = json_params["input_type"];
     std::vector<bool> is_curve(input_paths.size(), false);

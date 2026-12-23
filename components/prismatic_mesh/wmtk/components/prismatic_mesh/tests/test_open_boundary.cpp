@@ -52,6 +52,57 @@ void parent(PrismaticMeshInput& data, size_t offset, size_t input)
 }
 } // namespace
 
+TEST_CASE(
+    "open boundary element removal can be disabled without deleting full mesh cells",
+    "[prismatic_open_boundary_toggle]")
+{
+    REQUIRE(OptimizationOptions{}.throw_open_boundary_elements);
+    auto direct = fixture({{0, 1, 2, 3}, {0, 3, 4, 5}});
+    OptimizationOptions keep;
+    keep.iterations = 0;
+    keep.keep_background_mesh = true;
+    keep.throw_open_boundary_elements = false;
+    prism_main(direct, .1, keep);
+    REQUIRE(direct.junction_protection);
+    REQUIRE(std::count(direct.offset_tet_tags.begin(), direct.offset_tet_tags.end(), 1) == 2);
+    auto source = fixture({{0, 1, 2, 3}, {0, 3, 4, 5}});
+    wmtk::MeshMap raw;
+    write_prismatic_mesh(source, "mesh.vtu", nullptr, true, &raw);
+    const wmtk::MeshMap meshes{{"construction", raw.at("mesh.vtu")}};
+    const auto expected = load_prismatic_data(meshes.at("construction"));
+    const nlohmann::json common = {
+        {"input", "construction"},
+        {"iterations", 0},
+        {"keep_background_mesh", true},
+        {"prism_dominant", true}};
+    const auto default_result = prismatic_mesh(common, meshes);
+    auto options = common;
+    options["throw_open_boundary_elements"] = true;
+    const auto enabled = prismatic_mesh(options, meshes);
+    options["throw_open_boundary_elements"] = false;
+    const auto disabled = prismatic_mesh(options, meshes);
+    REQUIRE(default_result.second["open_boundary"] == enabled.second["open_boundary"]);
+    REQUIRE(enabled.second["open_boundary"]["unmarked_tets"] == 1);
+    REQUIRE(
+        enabled.second["open_boundary"]["unmarked_construction_tet_ids"] ==
+        nlohmann::json::array({1}));
+    REQUIRE(disabled.second["open_boundary"]["throw_open_boundary_elements"] == false);
+    REQUIRE(disabled.second["open_boundary"]["unmarked_tets"] == 0);
+    for (const auto* result : {&enabled, &disabled}) {
+        const auto loaded = load_prismatic_data(result->first.at("mesh"));
+        REQUIRE(loaded.vertices == expected.vertices);
+        REQUIRE(loaded.tetrahedra.rows() == expected.tetrahedra.rows());
+        REQUIRE(loaded.source_vertex_ids == expected.source_vertex_ids);
+        REQUIRE(loaded.corr_input_vid == expected.corr_input_vid);
+        REQUIRE(std::count(loaded.input_cells.begin(), loaded.input_cells.end(), 1) == 0);
+        REQUIRE(
+            std::count(loaded.offset_tet_tags.begin(), loaded.offset_tet_tags.end(), 1) ==
+            (result == &enabled ? 1 : 2));
+    }
+    options["throw_open_boundary_elements"] = "false";
+    REQUIRE_THROWS(prismatic_mesh(options, meshes));
+}
+
 TEST_CASE("open boundary applies all six shell types and the matching tau22 exception")
 {
     Tet candidate{0, 1, 2, 4};

@@ -12,6 +12,7 @@
             "input_dir",
             "thicknessratio",
             "shell_target_thickness",
+            "throw_open_boundary_elements",
             "rod_mode",
             "rod_edge_based",
             "rod_position_iterations",
@@ -57,6 +58,12 @@
             "quality_improvement",
             "quality_improvement_options"
         ]
+    },
+    {
+        "pointer": "/throw_open_boundary_elements",
+        "type": "bool",
+        "default": true,
+        "doc": "Before shell construction, reclassify the open-boundary band elements selected by Section 4.2.6 as background. True retains the existing construction behavior; false keeps those elements in the shell band for ablation. This does not delete tetrahedra from the full mesh and is independent of quality_improvement_options.preserve_open_boundary."
     },
     {
         "pointer": "/rod_mode",

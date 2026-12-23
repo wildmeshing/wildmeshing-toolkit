@@ -69,9 +69,19 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
     const double filter_energy = std::min(std::max(max_energy / 100, m_params.stop_energy), 100.);
 
     // m_quality stores AMIPS^3, so the energy the "max energy" refers to is its cube root.
+    // Frozen (freeze()), a tet with a frozen edge -- two frozen vertices or more -- is no tet to
+    // refine around: the edge stays as it is, and the shorter the others, the flatter the tet.
+    // One of four frozen vertices is as the input made it, whatever the sizing.
+    const auto changeable = [this](size_t tid) {
+        if (!m_freezing) return true;
+        int n_frozen = 0;
+        for (const size_t v : oriented_tet_vids(tid))
+            if (is_frozen(v)) ++n_frozen;
+        return n_frozen < 2;
+    };
     const auto worst = utils::select_worst_cells(
         tet_capacity(),
-        [this](size_t tid) { return tuple_from_tet(tid).is_valid(*this); },
+        [&](size_t tid) { return tuple_from_tet(tid).is_valid(*this) && changeable(tid); },
         [this](size_t tid) { return std::cbrt(m_tet_attribute[tid].m_quality); },
         filter_energy,
         m_params.stuck_refine_num_worst);
@@ -101,22 +111,15 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
             seeds.push_back(v);
         }
     }
-    const auto one_ring = [this](size_t v) { return get_one_ring_vids_for_vertex_adj(v); };
-    const auto region = utils::grow_vertex_region(seeds, n_rings, one_ring);
-
-    const auto sizing = [this](size_t v) -> double& {
-        return m_vertex_attribute[v].m_sizing_scalar;
-    };
-
-    // Apply the multiplicative refinement, clamped at the floor.
-    const auto refined = utils::apply_sizing_refinement(
-        region,
-        m_params.stuck_refine_factor,
-        m_params.stuck_refine_min_scalar,
-        sizing);
-
-    // Grade the refined region into its surroundings (monotone, only lowers).
-    gradation_smooth_sizing(m_params.stuck_refine_gradation, refined);
+    const auto [refined, region_size] = refine_sizing_near_vertices(seeds, n_rings);
+    utils::warn_if_sizing_at_floor(
+        m_warned_sizing_floor,
+        region_size,
+        refined,
+        m_params.stuck_refine_floor(),
+        m_params.l,
+        m_params.eps,
+        worst.back().first);
 
     // m_quality stores AMIPS^3; report its cube root to match the "max energy".
     logger().info(
@@ -124,10 +127,10 @@ size_t TetWildMesh::refine_sizing_around_worst(double max_energy)
         "filter_energy {:.4}",
         worst.size(),
         worst.back().first,
-        refined.size(),
-        region.size(),
+        refined,
+        region_size,
         filter_energy);
-    return refined.size();
+    return refined;
 }
 
 void bfs_orient(const Eigen::MatrixXi& F, Eigen::MatrixXi& FF, Eigen::VectorXi& C)
@@ -735,6 +738,24 @@ void TetWildMesh::save_paraview(const std::string& path, const bool use_hdf5, Me
     if (m_has_input_winding_number) writer->add_cell_field("winding_number_input", wn_input);
     if (m_has_tracked_winding_number) writer->add_cell_field("winding_number_tracked", wn_tracked);
     writer->add_cell_field("t_energy", t_energy);
+    // The carried fields (carry_tet_fields()), in their type and with their labels.
+    size_t carried_col = 0;
+    for (const auto& [name, type] : m_carried_fields) {
+        MeshAttribute field = type;
+        std::visit(
+            [&](auto& m) {
+                using Scalar = typename std::decay_t<decltype(m)>::Scalar;
+                m.setZero(tet_capacity(), m.cols());
+                for (size_t i = 0; i < tets.size(); ++i) {
+                    const auto& values = m_carried.at(tets[i].tid(*this));
+                    for (Eigen::Index j = 0; j < m.cols(); ++j)
+                        m(Eigen::Index(i), j) = Scalar(values[carried_col + size_t(j)]);
+                }
+                carried_col += size_t(m.cols());
+            },
+            field.values);
+        writer->add_cell_field(name, field);
+    }
     for (size_t i = 0; i < wn_per_input.size(); ++i) {
         // Named after the input when the caller supplied input_names, as in triwild's MSH
         // groups; otherwise numbered.
@@ -748,6 +769,12 @@ void TetWildMesh::save_paraview(const std::string& path, const bool use_hdf5, Me
     writer->add_field("on_surface", v_is_on_surface);
     writer->add_field("on_open_boundary", v_is_on_open_boundary);
     writer->add_field("order", v_order);
+    if (m_freezing) {
+        // freeze(): each vertex's row in the input, -1 for one a split added.
+        DataMatrix<int64_t> input_vertex = DataMatrix<int64_t>::Constant(vert_capacity(), 1, -1);
+        for (const auto& v : vs) input_vertex(v.vid(*this), 0) = m_input_vertex.at(v.vid(*this));
+        writer->add_integer_field("input_vertex", input_vertex);
+    }
 
 
     writer->write_mesh_and_log(out_path, V, T, paraviewo::CellType::Tetrahedron);

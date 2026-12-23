@@ -72,12 +72,13 @@ Stages and defaults
      the same as the offset target. The BG remeshing radius and target edge
      length remain 0.025 across all three cases, as in the validated sweep.
      Existing rod position, joint and BG coupling stages remain enabled.
-     Thickness smoothing remains 0; the 20-iteration trial made negligible
-     movement. The proposed final radius-plus-AMIPS optimizer is unimplemented.
+     Thickness smoothing remains 0. Final rod/BG tet remeshing uses the configured
+     radius-plus-AMIPS objective and finite operation/time budgets; stage completion
+     does not guarantee that every tet meets the quality threshold.
 
-The specific rod-position nonfinite-initial-energy failure triggers one retry
-with sorted_marching=true. Its outputs go to radius_*_sorted, preserving the
-original failed attempt. Other failures are recorded and the batch continues.
+Failures are recorded with the failed stage log and the batch continues.
+The runner does not retry with sorted_marching: main no longer exposes that
+construction option. Inspect the saved offset and prism log for failed cases.
 
 Outputs per case
   input/rod_uniform.obj and report.json

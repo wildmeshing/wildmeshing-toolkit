@@ -1,4 +1,5 @@
-"""Tier 1 — expression grammar, region/filter selection plumbing, spec validation."""
+"""Tier 1 — expression grammar, polyfem_sim's region/filter selection plumbing, minimum
+separation's collision sides, spec validation."""
 import pytest
 
 from wildmeshing.polyfem_ops import minimum_separation as ms
@@ -68,21 +69,18 @@ def test_assign_ids_reserves_explicit_and_conflicts():
 
 
 def test_collision_pairs_dedup_and_pairs():
-    # Same side reused across pairs without ids: no user bookkeeping needed.
-    unique, pairs = ms._normalize_collision_pairs(
-        [[{"region": "A", "filter": "amb"}, {"region": "B", "filter": "amb"}],
-         [{"region": "A", "filter": "amb"}, {"region": "C", "filter": "amb"}]])
+    # The same side reused across pairs is one side, one id: no user bookkeeping needed.
+    sides, pairs = ms._normalize_collision_pairs(
+        [["A & ambient", "B & ambient"], [" A & ambient ", "C & ambient"]])
     assert pairs == [[1, 2], [1, 3]]
-    assert len(unique) == 3
-    # duplicate pairs collapse
-    _, pairs = ms._normalize_collision_pairs(
-        [[{"region": "A", "filter": "C"}, "B"],
-         [{"region": "A", "filter": "D"}, "B"]])
-    assert len(pairs) == 2
+    assert sides == ["A & ambient", "B & ambient", "C & ambient"]
+    # a side with itself; a pair given twice, in either order, once
+    sides, pairs = ms._normalize_collision_pairs([["A", "A"], ["A", "B"], ["B", "A"]])
+    assert sides == ["A", "B"] and pairs == [[1, 1], [1, 2]]
 
 
 def test_collision_pairs_shape_guard():
-    for bad in ["ab", {"region": "A"}, [["only-one"]]]:
+    for bad in ["ab", {"region": "A"}, ["only-one"], ["a", ""], ["a", {"region": "b"}]]:
         with pytest.raises(ValueError):
             ms._normalize_collision_pairs([bad])
 
@@ -90,14 +88,14 @@ def test_collision_pairs_shape_guard():
 def test_minimum_separation_spec():
     R = spec.load_spec("minimum_separation")
     p = spec.validate(R, {"input": "m.msh", "sep": 1e-3,
-                          "collision_pairs": [["a", {"region": "b",
-                                                     "filter": "amb", "id": 2}]]})
-    assert p["scale"] == 0.001 and p["use_laplacian"] is True
+                          "collision_pairs": [["a & ambient", "b & ambient"]]})
+    assert p["scale"] == 0.001
+    assert not {"use_laplacian", "use_graph_laplacian", "normalize_penalties"} & set(p)
     for bad in [
         {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a"]]},
         {"input": "m.msh", "sep": "big", "collision_pairs": [["a", "b"]]},
         {"input": "m.msh", "sep": 1e-3,
-         "collision_pairs": [["a", {"filter": "amb"}]]},          # no region
+         "collision_pairs": [["a", {"region": "b", "filter": "ambient"}]]},  # no filter
         {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a", "b"]],
          "useLaplacian": True},                                   # unknown key
     ]:
@@ -105,12 +103,33 @@ def test_minimum_separation_spec():
             spec.validate(R, bad)
 
 
+def test_both_name_their_newton_cap_max_nl_iterations():
+    # One name for the cap on the Newton iterations of a PolyFEM solve (until 2026-12-15:
+    # smoothing's max_iterations, separation's nl_max_iterations); separation's max_iterations
+    # caps its outer loop.
+    smoothing = spec.load_spec("laplacian_smoothing")
+    separation = spec.load_spec("minimum_separation")
+    required = {"input": "m.msh", "sep": 1e-3, "collision_pairs": [["a", "b"]]}
+    assert spec.validate(smoothing, {"input": "m.msh", "t": 1.0})["max_nl_iterations"] == 1000
+    p = spec.validate(separation, required)
+    assert (p["max_nl_iterations"], p["max_iterations"], p["throw_on_nonconvergence"]) == (
+        1000, 10, False)
+    for rules, old in ((smoothing, {"input": "m.msh", "t": 1.0, "max_iterations": 5}),
+                       (separation, dict(required, nl_max_iterations=5))):
+        with pytest.raises(ValueError, match="unknown parameter"):
+            spec.validate(rules, old)
+
+
 def test_laplacian_smoothing_spec():
     R = spec.load_spec("laplacian_smoothing")
-    p = spec.validate(R, {"input": "m.msh",
-                          "interfaces": ["tag_2",
-                                         {"region": "tag_0", "filter": "tag_1"}]})
-    assert p["smooth_positions"] is True
-    with pytest.raises(ValueError):   # id not allowed on smoothing interfaces
-        spec.validate(R, {"input": "m.msh",
-                          "interfaces": [{"region": "tag_0", "id": 1}]})
+    p = spec.validate(R, {"input": "m.msh", "selection": "tag_0 & tag_1", "t": 1.0})
+    assert spec.validate(R, {"input": "m.msh", "t": 1.0})["selection"] == ""  # every interface
+    assert p["smooth_dimension"] == "codimension_1"
+    assert p["free_selection"] == ""  # frees nothing
+    assert p["amips_weight"] == 1e-3 and p["use_rest_pose"] is False  # AMIPS: regular cell
+    assert p["smoothing_mode"] == "bilaplacian_c1"   # its two boundary rings pinned
+    assert not {"materials", "use_laplacian", "smooth_positions", "output", "save_vtu",
+                "continuation_steps", "boundary_enforce_C1"} & set(p)
+    assert p["throw_on_nonconvergence"] is False
+    with pytest.raises(ValueError):   # interfaces gave way to selection
+        spec.validate(R, {"input": "m.msh", "interfaces": ["tag_0"]})

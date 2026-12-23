@@ -66,6 +66,7 @@ OpenBoundaryStatistics handle_open_boundaries(PrismaticMeshInput& input)
                 candidates.insert(tid);
 
     OpenBoundaryStatistics stats{boundary_edges.size(), candidates.size(), 0};
+    nlohmann::json unmarked_ids = nlohmann::json::array();
     stats.junction_vertices = input.junction_protection->centers.size();
     for (size_t tid : candidates) {
         const auto tet = input.mesh->oriented_tet_vids(tid);
@@ -118,8 +119,17 @@ OpenBoundaryStatistics handle_open_boundaries(PrismaticMeshInput& input)
         if (unmark) {
             input.offset_tet_tags.at(tid) = -1;
             ++stats.unmarked_tets;
+            unmarked_ids.push_back(tid);
         }
     }
+    input.open_boundary_report = {
+        {"throw_open_boundary_elements", true},
+        {"open_boundary_edges", stats.open_boundary_edges},
+        {"candidate_tets", stats.candidate_tets},
+        {"unmarked_tets", stats.unmarked_tets},
+        {"junction_vertices", stats.junction_vertices},
+        {"protected_candidate_tets", stats.protected_candidate_tets},
+        {"unmarked_construction_tet_ids", std::move(unmarked_ids)}};
     logger().info(
         "Open boundary: {} input edges, {} candidate shell tetrahedra, {} unmarked as background; "
         "{} connection vertices protect {} candidate tetrahedra",

@@ -3,24 +3,21 @@
         "pointer": "/",
         "type": "object",
         "required": [
-            "input"
+            "input",
+            "t"
         ],
         "optional": [
-            "interfaces",
-            "output",
+            "selection",
+            "smooth_dimension",
+            "free_selection",
             "scale",
-            "use_fitting",
-            "use_laplacian",
-            "use_graph_laplacian",
-            "normalize_penalties",
-            "weight_fitting",
-            "weight_laplacian",
-            "max_iterations",
-            "smooth_positions",
-            "save_vtu",
-            "ambient_like_tags"
+            "amips_weight",
+            "use_rest_pose",
+            "smoothing_mode",
+            "max_nl_iterations",
+            "throw_on_nonconvergence"
         ],
-        "doc": "Fair material interfaces with one polyfem solve (AMIPS + fitting + Laplacian; no contact)."
+        "doc": "Smooth one surface (3D; a curve in 2D) with one PolyFEM solve of AMIPS (a barrier that keeps every cell from inverting) plus a low-pass filter of the surface: a fitting term that holds its vertices to where they are and a bilaplacian or a Laplacian term (smoothing_mode, t); no contact. Every other region boundary and tracked surface, the surface's own boundary and its non-manifold vertices are held where they are, in bilaplacian_c1 with their one-ring on the surface, and the mesh boundary too; everything else is free."
     },
     {
         "pointer": "/input",
@@ -28,43 +25,25 @@
         "doc": "Input multi-tag .msh path."
     },
     {
-        "pointer": "/output",
+        "pointer": "/selection",
         "type": "string",
-        "default": "out",
-        "doc": "Output path stem; the smoothed mesh is written to <output>.msh and working artifacts next to it."
-    },
-    {
-        "pointer": "/interfaces",
-        "type": "list",
-        "default": [],
-        "doc": "Interfaces to smooth; empty = every material interface."
-    },
-    {
-        "pointer": "/interfaces/*",
         "labels": "expression",
-        "type": [
-            "string",
-            "object"
-        ],
-        "required": [
-            "region"
-        ],
-        "optional": [
-            "filter"
-        ],
-        "doc": "One selection: the boundary of `region`, kept where the outside cell satisfies `filter` (a bare string is a region), e.g. \"tag_2\" for tag_2's whole boundary or {\"region\": \"tag_0\", \"filter\": \"tag_1\"} for one interface."
+        "default": "",
+        "doc": "What to smooth: a tag expression, evaluated on each simplex on a region boundary (the cells around it carry different tags) or on a tracked surface, curve or point (a tagged face, edge or point of the mesh), on its labels: the tags of the cells around it and its own. It holds on faces, edges and vertices; smooth_dimension says which of them are smoothed. E.g. \"left & right\" holds on the interface between left and right, \"left\" on the boundary of left, and \"a & b & c\" (3D) on the curves where a, b and c meet. Empty (the default): every interface, i.e. every face (2D: edge) between cells with different tags and every tagged face (2D: edge)."
     },
     {
-        "pointer": "/interfaces/*/region",
-        "labels": "expression",
+        "pointer": "/smooth_dimension",
         "type": "string",
-        "doc": "Boolean expression for the region whose boundary is smoothed."
+        "default": "codimension_1",
+        "options": ["codimension_1", "codimension_2"],
+        "doc": "Which part of the selection is smoothed, named by its codimension: the mesh's dimension minus the part's, so the same name works in 2D and 3D. codimension_1 (the default) smooths its surfaces, made of the facets it holds on (faces in a 3D mesh, edges in a 2D one, so curves in 2D): each vertex where they form a disk (2D: exactly two edges), off their boundary and the mesh boundary, is smoothed with the Laplacian over them; the edges and vertices it holds on off those facets (regions touching along an edge or at a vertex only, tracked curves and points) are ignored, with a warning. codimension_2 smooths its curves, and only in a 3D mesh (in 2D its simplices would be points: refused): the edges it holds on that lie on none of its faces, plus the boundary of its surfaces (the edges of its faces with exactly one of them); each vertex where they form a line (exactly two of those edges), off the mesh boundary, is smoothed with the 1D Laplacian along them (1/length weights, half the incident edges' lengths as mass); the vertices it holds on off them are ignored, with a warning. In both, every other vertex on a region boundary or tracked simplex is held where it is. The operation throws if nothing is left to smooth."
     },
     {
-        "pointer": "/interfaces/*/filter",
-        "labels": "expression",
+        "pointer": "/free_selection",
         "type": "string",
-        "doc": "Boolean expression the outside cell must satisfy (optional)."
+        "labels": "expression",
+        "default": "",
+        "doc": "Vertices to let move although the selection holds them fixed: a tag expression, tested on each vertex on a region boundary or tracked simplex, on its labels (the tags of the cells around it and of the tracked simplices it lies on). Each vertex the selection's rules hold fixed whose labels satisfy it is left free in the solve, with no fitting term (nor a bilaplacian row of its own); in bilaplacian_c1 its one-ring on the surface is pinned as the held vertices' is. It frees nothing else: a vertex already free stays so, and the mesh boundary stays fixed (the vertices it picks there are counted in a warning). Empty (the default): nothing is freed, unlike selection, where empty means every interface. A free_selection that frees no vertex is refused."
     },
     {
         "pointer": "/scale",
@@ -73,69 +52,39 @@
         "doc": "Mesh-to-solver unit scale."
     },
     {
-        "pointer": "/use_fitting",
-        "type": "bool",
-        "default": true,
-        "doc": "Anchor interface nodes near rest pose."
+        "pointer": "/t",
+        "type": "float",
+        "doc": "The filter's scale, a length squared in mesh units: it weighs the fitting term against the smoothing term, as smoothing_mode gives them. On a closed surface and without AMIPS, features much larger than sqrt(t) are kept and smaller ones attenuated (by half at wavelength 2 pi sqrt(t)), in either mode. Above 0."
     },
     {
-        "pointer": "/use_laplacian",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the Laplacian smoothness penalty."
+        "pointer": "/amips_weight",
+        "type": "float",
+        "default": 0.001,
+        "doc": "w_A: the AMIPS barrier (w_A / V) sum_T V_T AMIPS(J_T), V the mesh's volume, J_T measured as use_rest_pose says, against the surface terms (t), which are dimensionless. Small, so that the filter shapes the surface except where a cell would degenerate. Above 0."
     },
     {
-        "pointer": "/use_graph_laplacian",
+        "pointer": "/use_rest_pose",
         "type": "bool",
         "default": false,
-        "doc": "Combinatorial instead of geometric Laplacian."
+        "doc": "Measure AMIPS's J_T against the rest cell, the deformation gradient from the mesh as it is (true), or against the regular cell (false, the default), so that AMIPS pulls each cell toward the regular simplex. Either way each cell weighs its share of the volume, V_T / V."
     },
     {
-        "pointer": "/normalize_penalties",
-        "type": "bool",
-        "default": true,
-        "doc": "Normalize the penalty matrices."
+        "pointer": "/smoothing_mode",
+        "type": "string",
+        "default": "bilaplacian_c1",
+        "options": ["bilaplacian_c1", "laplacian_c0"],
+        "doc": "The smoothing term, and what is pinned at the surface's boundary. bilaplacian_c1 (the default): besides AMIPS the solve minimizes 1 / (|S| t) [1/2 (x - X)^T M (x - X) + (t^2 / 2) x^T C M^-1 C x], the fitting over the free vertices but the pinned one-ring, the bilaplacian's rows over every free vertex; the held vertices and their one-ring on the surface are pinned, so that the two outermost layers fix the position and the tangent there: a C1 condition, which the fourth-order bilaplacian needs (a proper C1 condition needs both rings fixed). laplacian_c0: 1 / (|S| t) [1/2 (x - X)^T M (x - X) + (t / 2) x^T (-C) x], the Laplacian term the Dirichlet energy, the fitting over every free vertex; only the held vertices are pinned (C0: the position), all the second-order Laplacian needs. C is the surface's cotangent Laplacian (1/length weights on a curve), M its lumped mass, both from X; |S| the trace of M, the surface's area or a curve's length. Without AMIPS, on a closed surface, a mode of -C phi = lambda M phi is scaled by 1 / (1 + t^2 lambda^2) in bilaplacian_c1 and by 1 / (1 + t lambda) in laplacian_c0: the same cutoff (half at lambda = 1 / t), a softer roll-off for the Laplacian, which also shrinks large features more."
     },
     {
-        "pointer": "/weight_fitting",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on fitting."
-    },
-    {
-        "pointer": "/weight_laplacian",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on the Laplacian."
-    },
-    {
-        "pointer": "/max_iterations",
+        "pointer": "/max_nl_iterations",
         "type": "int",
         "default": 1000,
-        "doc": "Polyfem nonlinear solver iteration cap."
+        "doc": "The cap on the Newton iterations of the PolyFEM solve; reaching it is no error unless throw_on_nonconvergence."
     },
     {
-        "pointer": "/smooth_positions",
-        "type": "bool",
-        "default": true,
-        "doc": "Smooth absolute positions (L*x=0) instead of displacements; positions mode is what actually moves the surface."
-    },
-    {
-        "pointer": "/save_vtu",
+        "pointer": "/throw_on_nonconvergence",
         "type": "bool",
         "default": false,
-        "doc": "Emit paraview output (slow)."
-    },
-    {
-        "pointer": "/ambient_like_tags",
-        "type": "list",
-        "default": [],
-        "doc": "Tag names treated as ambient in the polyfem reduction (cells whose tags are all ambient-like get the ambient AMIPS weight/volume normalization)."
-    },
-    {
-        "pointer": "/ambient_like_tags/*",
-        "labels": "existing",
-        "type": "string",
-        "doc": "A tag name."
+        "doc": "Throw if the PolyFEM solve stopped at max_nl_iterations without converging. Either way the report holds why it stopped (stop_reason) and after how many Newton iterations (iterations)."
     }
 ]

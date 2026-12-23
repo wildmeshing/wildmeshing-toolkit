@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace wmtk {
 
@@ -247,5 +248,25 @@ public:
 /// Per label, its orientation count (WMTK_PER_INPUT_ORIENTATION): sorted by label, no zero
 /// counts stored.
 using LabelCounts = detail::SmallSortedSet<detail::LabelCount, 2, detail::LabelCountKey>;
+
+/**
+ * @brief Whether some label is on exactly one of `sets`, the labels of the tracked simplices at
+ * one simplex: an input that ends there. The junction rule every application holds, whatever
+ * its count rule (TetOptimizerMesh::holds_order2_edge_at(), the anchors in 2D and 3D). With two
+ * simplices it says that their labels differ: where a face-tagged patch lying in an interface
+ * ends, its rim has two tracked faces, as everywhere inside the interface, and only the labels
+ * tell the rim apart.
+ */
+inline bool some_label_on_one(const std::vector<LabelIds>& sets)
+{
+    for (const LabelIds& s : sets) {
+        for (const LabelId l : s) {
+            size_t n = 0;
+            for (const LabelIds& t : sets) n += t.contains(l);
+            if (n == 1) return true;
+        }
+    }
+    return false;
+}
 
 } // namespace wmtk

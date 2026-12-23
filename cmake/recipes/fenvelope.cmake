@@ -75,9 +75,34 @@ CPMAddPackage(
     # FastEnvelope.h it turned on `#pragma STDC FENV_ACCESS ON` in every file here that includes
     # the envelope, which made the compiler use constrained floating-point operations there and
     # lose some vectorization. Every answer unchanged.
+    #
+    # And PR #15, which tests each point a query finds only against the boxes around it: a 2D
+    # segment query against the rectangles whose bounds meet the point's (found in the tree
+    # beyond 32 candidates), a 3D triangle query's TPI points against the cover prisms near
+    # them. Both tested every candidate, which made a query quadratic in the boxes it cuts --
+    # one segment along 4000 collinear input edges took 7 s, and triwild's input simplification
+    # ran for hours on a curve network drawn many times over. Every answer unchanged.
+    #
+    # And PR #16, which finds those 2D boxes in an index of the query's own candidates rather
+    # than in the envelope-wide tree. The tree returned every box around a point, the ones the
+    # query had already reached included -- hundreds of them on a curve drawn hundreds of times
+    # over, which made it twice as slow there as the scan. A box now leaves the index once
+    # reached. Every answer unchanged.
+    #
+    # And PR #17, which merges a 2D envelope's axis-aligned segments that lie on one line, with
+    # one eps, and whose rectangles overlap or touch, into the one rectangle around them -- the
+    # same region bit for bit, since every corner of an exactly axis-aligned rectangle is one
+    # rounding of a coordinate plus or minus the tolerance. A curve drawn hundreds of times over
+    # left hundreds of rectangles on every point of it. Every answer unchanged.
+    #
+    # And PR #18, which inlines `to_2d` -- out of line, the AABB triangle search paid a call and
+    # two integer divisions for both corners of every box it tested, 15% of an exact
+    # simplification of a dense surface -- and skips the prisms whose box misses an LPI point,
+    # bounded from the indirect predicates' interval lambdas, before testing the point exactly.
+    # Every answer unchanged.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG e57463a033d282f98a9503105b66beb842d5d986
+    GIT_TAG 268940caa3f2cf1162eadb011ab307f4322b66d8
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )

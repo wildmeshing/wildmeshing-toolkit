@@ -5,33 +5,31 @@ import numpy as np
 from wildmeshing.polyfem_ops.constraints import load_mesh
 
 
-def _split_surfaces(msh_path, sel_a, sel_b):
-    """Extract the two selected surfaces; returns (coords, faces_a, faces_b)
+def _split_surfaces(msh_path, side_a, side_b):
+    """Extract the two collision sides (tag expressions); returns (coords, faces_a, faces_b)
     with faces as (n,3) global-index triangle arrays (3D only)."""
     (_, coords, _, _, mesh_dim, faces, _, _, face_tags) = load_mesh(
-        str(msh_path),
-        selections=[dict(sel_a, id=1), dict(sel_b, id=2)])
+        str(msh_path), sides=[side_a, side_b])
     assert mesh_dim == 3, "use interface_edges helpers for 2D"
     F = np.asarray(faces, dtype=np.int64)
     ids = np.array([t[0] for t in face_tags])
     return coords, F[ids == 1], F[ids == 2]
 
 
-def min_separation_3d(msh_path, sel_a, sel_b) -> float:
-    """Minimum vertex-to-surface distance between the two selected surfaces
+def min_separation_3d(msh_path, side_a, side_b) -> float:
+    """Minimum vertex-to-surface distance between the two collision sides
     (checked in both directions). Exact for flat facing surfaces; a tight
     upper bound in general."""
     import igl
-    V, Fa, Fb = _split_surfaces(msh_path, sel_a, sel_b)
+    V, Fa, Fb = _split_surfaces(msh_path, side_a, side_b)
     da, _, _ = igl.point_mesh_squared_distance(V[np.unique(Fa)], V, Fb)
     db, _, _ = igl.point_mesh_squared_distance(V[np.unique(Fb)], V, Fa)
     return float(np.sqrt(min(da.min(), db.min())))
 
 
-def interface_polyline_2d(msh_path, selection):
-    """Return (coords (n,2), edges (m,2) global indices) of a 2D interface."""
-    (_, coords, edges, _, mesh_dim, _, _, _, _) = load_mesh(
-        str(msh_path), selections=[dict(selection, id=1)])
+def interface_polyline_2d(msh_path, side):
+    """Return (coords (n,2), edges (m,2) global indices) of a 2D interface, a collision side."""
+    (_, coords, edges, _, mesh_dim, _, _, _, _) = load_mesh(str(msh_path), sides=[side])
     assert mesh_dim == 2
     return coords, np.asarray(edges, dtype=np.int64)
 

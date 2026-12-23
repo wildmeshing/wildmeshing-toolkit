@@ -220,9 +220,10 @@ void require_tags_in_tube(FeatureScene& sc)
         REQUIRE(m.vertex_has_feature_edge(e[0]));
         REQUIRE(m.vertex_has_feature_edge(e[1]));
     }
+    // Three anchors: the chain's two ends and (1, 1, 1), where its two inputs meet.
     const auto [kept, total] = m.feature_retention();
-    REQUIRE(total == 2);
-    REQUIRE(kept == 2);
+    REQUIRE(total == 3);
+    REQUIRE(kept == 3);
 }
 
 /// Phase-1 invariant: the tagged set tiles every input segment exactly.
@@ -716,9 +717,10 @@ TEST_CASE(
             preserve_topology,
             {{1.5, 0.5, 0.5}, {1.53, 0.5, 0.5}});
         TetWildMesh& m = *sc.mesh;
-        REQUIRE(m.tracked_feature_points().size() == 4);
+        // The two points, the chain's two ends and (1, 1, 1), where its two inputs meet.
+        REQUIRE(m.tracked_feature_points().size() == 5);
         m.mesh_improvement(3);
-        CHECK(m.tracked_feature_points().size() == (preserve_topology ? 4 : 3));
+        CHECK(m.tracked_feature_points().size() == (preserve_topology ? 5 : 4));
     }
 }
 
@@ -739,9 +741,10 @@ TEST_CASE(
             preserve_topology,
             {{1.5, 1.03, 1.5}});
         TetWildMesh& m = *sc.mesh;
-        REQUIRE(m.tracked_feature_points().size() == 3);
+        // The point, the chain's two ends and (1, 1, 1), where its two inputs meet.
+        REQUIRE(m.tracked_feature_points().size() == 4);
         m.mesh_improvement(3);
-        CHECK(m.tracked_feature_points().size() == (preserve_topology ? 3 : 2));
+        CHECK(m.tracked_feature_points().size() == (preserve_topology ? 4 : 3));
     }
 }
 
@@ -785,7 +788,8 @@ TEST_CASE(
 {
     // The curve history of the whole optimization ends at the edges tagged `feature`, where the
     // mesh has them, every change recognised as an edit (none recorded as it is), and its feature
-    // points at the chain's two ends, which the mesh anchors. With and without preserve_topology.
+    // points at the chain's two ends and at (1, 1, 1), where its two inputs meet, which the mesh
+    // anchors. With and without preserve_topology.
     for (const bool preserve_topology : {false, true}) {
         CAPTURE(preserve_topology);
         FeatureScene sc = build_scene(
@@ -795,12 +799,12 @@ TEST_CASE(
             preserve_topology);
         TetWildMesh& m = *sc.mesh;
         m.record_curve_history("{}");
-        REQUIRE(m.tracked_feature_points().size() == 2);
+        REQUIRE(m.tracked_feature_points().size() == 3);
         m.mesh_improvement(3);
         m.consolidate_mesh();
         const auto h = m.finish_curve_history();
         REQUIRE(h);
-        CHECK(h->features.size() == 2);
+        CHECK(h->features.size() == 3);
         for (const auto& e : h->edits) CHECK(e.kind != history::EditKind::replace_faces);
         history::CurveReplay r(*h);
         r.apply_all(*h);
@@ -821,5 +825,115 @@ TEST_CASE(
         for (const auto& f : r.features()) points.push_back(size_t(h->output_vertex_ids[f[0]]));
         std::sort(points.begin(), points.end());
         CHECK(points == m.tracked_feature_points());
+    }
+}
+
+TEST_CASE(
+    "feature-curves-anchored-where-one-input-ends",
+    "[tetwild_operation][features][junctions]")
+{
+    // A chain of three segments: the first of curve input 0, the other two of input 1. Where
+    // input 0 meets input 1 each one's curve ends, so the vertex is anchored, with two tagged
+    // edges (TetOptimizerMesh::anchor_feature_points(), some_label_on_one()); until 2026-12 only
+    // ends and meetings of three or more were. Between input 1's two segments the curve goes on:
+    // free. The chain's ends are anchored either way.
+    FeatureScene sc = build_scene(
+        {{0.5, 0.5, 0.5}, {1.0, 1.0, 1.0}, {1.5, 1.0, 1.5}, {1.5, 1.5, 1.5}},
+        {{{0, 1}}, {{1, 2}}, {{2, 3}}},
+        {0, 1, 1});
+    const TetWildMesh& m = *sc.mesh;
+    const auto anchored_at = [&m](const Vector3d& p) {
+        for (const auto& v : m.get_vertices()) {
+            const size_t vid = v.vid(m);
+            if (m.m_vertex_attribute[vid].m_posf != p) continue;
+            return m.m_feature_point_attribute[vid].m_feature_point_id !=
+                   TetWildMesh::NO_FEATURE_POINT;
+        }
+        FAIL("no vertex at the curve's point");
+        return false;
+    };
+    CHECK(anchored_at(Vector3d(0.5, 0.5, 0.5)));
+    CHECK(anchored_at(Vector3d(1.5, 1.5, 1.5)));
+    CHECK(anchored_at(Vector3d(1.0, 1.0, 1.0)));
+    CHECK(!anchored_at(Vector3d(1.5, 1.0, 1.5)));
+}
+
+TEST_CASE(
+    "order2-tags-where-one-input-ends-against-another",
+    "[tetwild_operation][order2][junctions]")
+{
+    // Two squares bent along x = 0.5, z = 0.5: one in z = 0.5, one in x = 0.5. Each edge on the
+    // bend has two tracked faces, one of each square. Of two inputs, each one's rim is there: the
+    // edges are tagged order2 (TetOptimizerMesh::holds_order2_edge_at()), though tetwild's count
+    // rule holds 1 face only. Of one input, the bend is a crease inside its surface: untagged.
+    for (const bool two_inputs : {true, false}) {
+        CAPTURE(two_inputs);
+        Parameters params;
+        params.epsr = 1e-3;
+        const std::vector<Vector3d> v =
+            {{0, 0, 0.5}, {0.5, 0, 0.5}, {0.5, 1, 0.5}, {0, 1, 0.5}, {0.5, 0, 1}, {0.5, 1, 1}};
+        const std::vector<std::array<size_t, 3>> f = {
+            {{0, 1, 2}},
+            {{0, 2, 3}},
+            {{1, 4, 5}},
+            {{1, 5, 2}}};
+        const std::vector<int> face_input = {0, 0, two_inputs ? 1 : 0, two_inputs ? 1 : 0};
+        params.init(v, f);
+        std::vector<Eigen::Vector3i> F;
+        for (const auto& t : f) F.emplace_back(int(t[0]), int(t[1]), int(t[2]));
+        auto env = std::make_shared<Envelope>();
+        env->init(v, F, params.eps);
+
+        std::vector<Vector3r> v_rational;
+        std::vector<std::array<size_t, 3>> facets;
+        std::vector<bool> is_v_on_input;
+        std::vector<std::array<size_t, 4>> tets;
+        std::vector<bool> tet_face_on_input_surface;
+        std::vector<int8_t> tet_face_orientation;
+        std::vector<LabelIds> facet_input_set;
+        {
+            TetWildMesh mesh_insertion(params, env, 0);
+            mesh_insertion.insertion_by_volumeremesher(
+                v,
+                f,
+                v_rational,
+                facets,
+                is_v_on_input,
+                tets,
+                tet_face_on_input_surface,
+                &tet_face_orientation,
+                {},
+                {},
+                {},
+                nullptr,
+                &face_input,
+                &facet_input_set);
+        }
+        TetWildMesh mesh(params, env, 0);
+        mesh.init_from_Volumeremesher(
+            v_rational,
+            facets,
+            is_v_on_input,
+            tets,
+            tet_face_on_input_surface,
+            &tet_face_orientation,
+            nullptr,
+            &facet_input_set);
+
+        // The edges on the bend, and those of them tagged.
+        size_t n_bend = 0, n_bend_tagged = 0;
+        for (const auto& e : mesh.get_edges()) {
+            const size_t v0 = e.vid(mesh), v1 = e.switch_vertex(mesh).vid(mesh);
+            const Vector3d& p = mesh.m_vertex_attribute[v0].m_posf;
+            const Vector3d& q = mesh.m_vertex_attribute[v1].m_posf;
+            if (p[0] != 0.5 || p[2] != 0.5 || q[0] != 0.5 || q[2] != 0.5) continue;
+            ++n_bend;
+            n_bend_tagged +=
+                mesh.m_track_feature_edges && mesh.m_feature_edge_attribute[e.eid(mesh)].has(
+                                                  TetWildMesh::FeatureEdgeAttributes::order2);
+        }
+        CAPTURE(n_bend, n_bend_tagged);
+        REQUIRE(n_bend > 0);
+        CHECK(n_bend_tagged == (two_inputs ? n_bend : 0));
     }
 }

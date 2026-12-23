@@ -1,6 +1,7 @@
 #pragma once
 
 #include <wmtk/simplex/Simplex.hpp>
+#include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
 #include <array>
@@ -161,6 +162,44 @@ std::vector<size_t> apply_sizing_refinement(
         }
     }
     return refined;
+}
+
+/**
+ * @brief Warn, once, that a stuck refinement could not lower the sizing anywhere in its region.
+ *
+ * apply_sizing_refinement() lowers nothing exactly when every vertex of the region is already at
+ * `floor`: the run cannot refine around its worst cells any further, and is likely to end above
+ * its energy target, or to stall until max_iterations while each refinement's region grows.
+ *
+ * @param warned        set once the warning is logged; the caller keeps it for the run
+ * @param region        vertices around the worst cells
+ * @param refined       vertices whose sizing was lowered
+ * @param floor         the sizing scalar's floor
+ * @param l             the global target length
+ * @param eps           the envelope eps
+ * @param max_metric    the worst cell's energy (simwild: relative to its target), for the message
+ */
+inline void warn_if_sizing_at_floor(
+    bool& warned,
+    size_t region,
+    size_t refined,
+    double floor,
+    double l,
+    double eps,
+    double max_metric)
+{
+    if (warned || region == 0 || refined > 0) return;
+    warned = true;
+    logger().warn(
+        "stuck refinement: all {} vertices around the worst cells (the worst at {:.4g}) are at the "
+        "sizing floor {:.3g}, a target length of {:.3g} ({:.3g} eps), and cannot be refined "
+        "further. The run will likely end above its energy target; a smaller positive "
+        "stuck_refine_min_scalar allows shorter edges.",
+        region,
+        max_metric,
+        floor,
+        floor * l,
+        eps > 0 ? floor * l / eps : 0.);
 }
 
 /**

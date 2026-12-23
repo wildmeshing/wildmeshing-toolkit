@@ -356,6 +356,10 @@ public:
     /// Collapses refused because they would drop or displace a feature point, in the current
     /// collapse pass. Diagnostic; reported at the end of the pass when nonzero.
     std::atomic<size_t> m_feature_rejects = 0;
+    /// Collapses refused under preserve_topology because they would move a vertex of a tracked
+    /// curve off it (collapse_edge_before()), in the current collapse pass. Diagnostic, as
+    /// m_feature_rejects.
+    std::atomic<size_t> m_off_curve_rejects = 0;
 
     /**
      * @brief True while a pass of the shared operations runs.
@@ -412,6 +416,12 @@ public:
      * anchor_feature_points() anchors those this rule holds. The default holds both; simwild
      * keeps it, its junctions being where the regions it was given meet. triwild holds the
      * ends only, and its override says why.
+     *
+     * The count alone. Every application also anchors a vertex where one input's curve ends,
+     * whatever the count: some label on exactly one of its tracked segments
+     * (some_label_on_one()). With 2 segments, where their labels differ -- an edge tag lying in a
+     * region interface ends at a vertex with two tracked segments, as every vertex inside the
+     * interface has, and until 2026-12 was free there.
      */
     virtual bool holds_order2_vertex(const size_t n_segments) const
     {
@@ -420,9 +430,10 @@ public:
 
     /**
      * @brief Where the input's own curves end or three or more meet, as holds_order2_vertex()
-     * holds them: set when the envelopes are built around the input (envelope_reference "input")
-     * and the curves inserted are not the input -- a simplification ran, and without
-     * preserve_topology it merges junctions and curves passing within its envelope.
+     * holds them, or one input's curve ends (anchor_feature_points()): set when the envelopes are
+     * built around the input (envelope_reference "input") and the curves inserted are not the input
+     * -- a simplification ran, and without preserve_topology it merges junctions and curves passing
+     * within its envelope.
      *
      * The 2D twin of TetOptimizerMesh::InputCurves, which says why. Set, anchor_feature_points()
      * centres the ball of an order-2 vertex on the nearest of these when one lies in it, and at
@@ -431,8 +442,12 @@ public:
      * the input's. Set by the application before init, by set_input_curve_points().
      */
     std::optional<std::vector<Vector2d>> m_input_curve_points;
-    /// Set m_input_curve_points from the input curves `V`, `E`, coincident vertices merged.
-    void set_input_curve_points(const MatrixXd& V, const MatrixXi& E);
+    /// Set m_input_curve_points from the input curves `V`, `E`, coincident vertices merged, each
+    /// segment with its labels (`E_labels`, one per row of E; empty: none).
+    void set_input_curve_points(
+        const MatrixXd& V,
+        const MatrixXi& E,
+        const std::vector<LabelIds>& E_labels);
 
     /**
      * @brief Anchor vertex `vid` at its current position, in a ball of `radius`. A vertex
@@ -445,7 +460,8 @@ public:
 
     /**
      * @brief Anchor the 0-dimensional features, after the tracked curves are final: every
-     * order-2 vertex holds_order2_vertex() holds, in a ball of `order2_radius`, and every
+     * order-2 vertex holds_order2_vertex() holds and every vertex where one input's curve ends
+     * (some label on exactly one of its tracked segments), in a ball of `order2_radius`, and every
      * vertex of `input_point_vids`, in a ball of `feature_radius` (the smaller one for a vertex
      * that is both). Turns feature-point tracking on when there is something to anchor, so a
      * run without any pays no per-operation cost. At init only, as in 3D, whose
@@ -594,6 +610,9 @@ public:
 
     /// Shared TriWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
+    /// Whether a stuck refinement has already warned that its region sat at the sizing floor
+    /// (utils::warn_if_sizing_at_floor()): once per run.
+    bool m_warned_sizing_floor = false;
     void mesh_improvement(int max_its = 80);
     std::tuple<double, double> local_operations(
         const std::array<int, 4>& ops,
@@ -975,15 +994,20 @@ protected:
     /// default the rounding of `exact` -- if that inverts no child (is_inverted(): exact whenever
     /// a corner is un-rounded), else at `exact`, un-rounded, m_posf its rounding. A point of the
     /// split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that
-    /// was not inverted already; if `exact` does, this throws.
+    /// was not inverted already; if `exact` does, this throws. `held`: the point lies on a simplex
+    /// the input holds, and with zero_width_envelope its double is kept only if it IS `exact` --
+    /// any other double may be off the input, and an un-rounded vertex the rounding sweep can
+    /// round later, once its segments are written and held_at_vertex() can tell.
     void place_split_vertex(
         size_t v_id,
         const Vector2r& exact,
         const std::vector<Tuple>& children,
-        const Vector2d* posf = nullptr);
+        const Vector2d* posf = nullptr,
+        bool held = false);
     /// place_split_vertex() at `fraction` of the way from vertex `from` to vertex `to` (the split
     /// edge's ends). split_edge_after() calls it when m_edge_split_at is set; a split that does
-    /// not go through split_edge_after() (topological_offset's march) calls it itself.
+    /// not go through split_edge_after() (topological_offset's march) calls it itself. Held, for
+    /// place_split_vertex(), when both ends are on the surface.
     void place_split_vertex_at(
         size_t v_id,
         size_t from,
@@ -1005,6 +1029,9 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    /// With zero_width_envelope, a vertex not rounded whose rounding would leave the input
+    /// (held_at_vertex() at its double position): kept exact on purpose.
+    bool vertex_kept_exact(const size_t vid) override;
     void rounded_outside_operations(const std::vector<size_t>& vids) override
     {
         history_record_moves(vids);
@@ -1098,6 +1125,22 @@ public:
         return m_input_envelopes.containment(attr.labels());
     }
 
+    /// A new envelope around the input (a per-input segment envelope), of the width the
+    /// parameters ask: zero-width with zero_width_envelope (its eps then ignored), else exact as
+    /// `exact`. Every envelope the engine builds around the input comes from here, and an
+    /// application's should too. The 3D twin is TetOptimizerMesh's of the same name.
+    std::shared_ptr<Envelope> make_input_envelope(bool exact) const;
+    /// Whether the mesh segment or vertex `vids`, where it lies now, is outside `env`: at the
+    /// vertices' exact positions when `env` is zero-width and one of them is not rounded -- its
+    /// double position is then not where it is, and width zero sees the difference -- at their
+    /// doubles otherwise, as every envelope test asked before zero width.
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids) const;
+    bool vertices_outside(const Envelope& env, size_t vid) const;
+    /// With zero_width_envelope: do the held objects at `vid` hold it where it is -- each tracked
+    /// segment at it in its envelope, its anchor's ball? The test rounding asks before it moves
+    /// a vertex, and smoothing after it does.
+    bool held_at_vertex(size_t vid) const;
+
     /// Whether the tracked-surface segment (a,b) with attributes `attr` (see
     /// surface_envelope_for_edge()) is outside its containment envelope. False when it has none.
     /// Every surface containment check in the operations goes through here.
@@ -1106,8 +1149,7 @@ public:
     {
         const std::shared_ptr<Envelope> env = surface_envelope_for_edge({{a, b}}, attr);
         if (!env) return false;
-        const auto& VA = m_vertex_attribute;
-        return env->is_outside(std::array<Vector2d, 2>{{VA[a].m_posf, VA[b].m_posf}});
+        return vertices_outside(*env, std::array<size_t, 2>{{a, b}});
     }
 
     std::vector<std::array<size_t, 2>> get_edges_by_condition(
@@ -1140,6 +1182,10 @@ protected:
         size_t v2_id = 0;
         double max_energy = 0.;
         double edge_length = 0.;
+        /// The collapse moves v1 onto a different point, so containment is asked. edge_length > 0
+        /// says so, except at width zero: two exact positions an ulp apart can share a double,
+        /// and width zero sees the move (collapse_edge_before()).
+        bool moves = false;
         std::vector<std::pair<EdgeAttributes, std::array<size_t, 2>>> changed_edges;
         /// The tracked edges (v1,x) the collapse moves, as (v2,x), each with the attributes it
         /// will carry -- its own, or the merged ones of changed_edges where it becomes one edge

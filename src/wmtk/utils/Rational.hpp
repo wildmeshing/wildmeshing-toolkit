@@ -1,7 +1,9 @@
 #pragma once
 
 #include <gmp.h>
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace wmtk {
@@ -26,8 +28,17 @@ public:
         mpq_set_d(value, 0);
     }
 
+    // GMP raises SIGFPE on a NaN or an infinity (mpq_set_d), which kills the process; checked
+    // before mpq_init, so the throw leaks nothing.
+    static double finite(const double d)
+    {
+        if (!std::isfinite(d)) throw std::runtime_error("Rational: not a finite number");
+        return d;
+    }
+
     Rational(double d)
     {
+        finite(d);
         mpq_init(value);
         mpq_set_d(value, d);
         // canonicalize();
@@ -90,6 +101,7 @@ public:
 
     friend Rational operator/(const Rational& x, const Rational& y)
     {
+        if (mpq_sgn(y.value) == 0) throw std::runtime_error("Rational: division by zero");
         Rational r_out;
         mpq_div(r_out.value, x.value, y.value);
         return r_out;
@@ -104,7 +116,7 @@ public:
 
     Rational& operator=(const double x)
     {
-        mpq_set_d(value, x);
+        mpq_set_d(value, finite(x));
         //            canonicalize();
         return *this;
     }

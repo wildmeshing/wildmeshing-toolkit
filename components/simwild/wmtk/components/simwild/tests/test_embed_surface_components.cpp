@@ -5,9 +5,12 @@
 #include <simwild_spec.hpp>
 #include <wmtk/components/simwild/EmbedSurface.hpp>
 #include <wmtk/components/simwild/read_image_msh.hpp>
+#include <wmtk/components/simwild/simwild.hpp>
+#include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -144,4 +147,121 @@ TEST_CASE(
     REQUIRE(input_count(path, true) == 2);
 
     std::filesystem::remove(path);
+}
+
+namespace {
+
+/// Boxes A = [0,1]^3 and B = [1,2] x [0,1]^2 as ONE surface: A's five outer faces, B's five and
+/// the face between them, each triangle's `labels` the two labels on either side of it (A 1, B 2,
+/// 0 outside), as SurfaceNets writes them. The face between them is there once.
+MeshData two_boxes_one_surface()
+{
+    MatrixXd V(12, 3);
+    for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 3; ++i) V.row(i + 3 * (j + 2 * k)) << i, j, k;
+    const auto id = [](int i, int j, int k) { return i + 3 * (j + 2 * k); };
+    std::vector<std::array<int, 3>> F;
+    std::vector<std::array<int64_t, 2>> L;
+    const auto quad = [&](int a, int b, int c, int d, int64_t l0, int64_t l1) {
+        F.push_back({a, b, c});
+        F.push_back({a, c, d});
+        L.push_back({l0, l1});
+        L.push_back({l0, l1});
+    };
+    for (int x = 0; x < 3; ++x) {
+        const int64_t left = x == 0 ? 0 : x, right = x == 2 ? 0 : x + 1;
+        quad(id(x, 0, 0), id(x, 1, 0), id(x, 1, 1), id(x, 0, 1), left, right);
+    }
+    for (int x = 0; x < 2; ++x) {
+        const int64_t l = x + 1;
+        for (int j = 0; j < 2; ++j)
+            quad(id(x, j, 0), id(x + 1, j, 0), id(x + 1, j, 1), id(x, j, 1), l, 0);
+        for (int k = 0; k < 2; ++k)
+            quad(id(x, 0, k), id(x + 1, 0, k), id(x + 1, 1, k), id(x, 1, k), l, 0);
+    }
+    MatrixXi C(F.size(), 3);
+    DataMatrix<int64_t> labels(F.size(), 2);
+    for (size_t f = 0; f < F.size(); ++f) {
+        C.row(f) << F[f][0], F[f][1], F[f][2];
+        labels.row(f) << L[f][0], L[f][1];
+    }
+    MeshData m = io::geometry_data(V, C, CellType::Triangle);
+    m.cells.at(CellType::Triangle).attributes["labels"].values = labels;
+    return m;
+}
+
+/// Volume of the tets in region `label`, and the number of tets in more than one region.
+std::pair<double, size_t> region_volume(const MeshData& mesh, const std::string& label)
+{
+    const auto& block = mesh.cell(CellType::Tetrahedron);
+    const auto& tags = block.attributes.at("tags");
+    const auto it = std::find(tags.labels.begin(), tags.labels.end(), label);
+    REQUIRE(it != tags.labels.end());
+    const DataMatrix<int64_t> X = tags.integers();
+    double volume = 0;
+    size_t overlap = 0;
+    for (Eigen::Index t = 0; t < X.rows(); ++t) {
+        int64_t bodies = 0;
+        for (Eigen::Index c = 0; c < X.cols(); ++c)
+            if (tags.labels[c] != "ambient") bodies += X(t, c);
+        overlap += bodies > 1;
+        if (!X(t, it - tags.labels.begin())) continue;
+        Eigen::Matrix3d M;
+        for (int c = 0; c < 3; ++c)
+            M.col(c) =
+                mesh.V.row(block.connectivity(t, c + 1)) - mesh.V.row(block.connectivity(t, 0));
+        volume += std::abs(M.determinant()) / 6;
+    }
+    return {volume, overlap};
+}
+
+} // namespace
+
+TEST_CASE("simwild-face-labels-tag-one-surface", "[simwild][embed]")
+{
+    // One surface holding both boxes, split by its labels into one input per label: the face
+    // between them is in both, so the crossing walk moves from A to B across it.
+    const MeshMap meshes{{"boxes", two_boxes_one_surface()}};
+    const nlohmann::json j = {
+        {"input", {"boxes"}},
+        {"face_labels", "labels"},
+        {"label_names", {"A", "B"}},
+        {"tag_from_winding_number", false},
+        {"max_iterations", 0}};
+    const auto r = simwild(j, meshes);
+    const MeshData& mesh = r.first.at("mesh");
+    for (const std::string label : {"A", "B"}) {
+        CAPTURE(label);
+        const auto [volume, overlap] = region_volume(mesh, label);
+        CHECK(std::abs(volume - 1) < 1e-6);
+        CHECK(overlap == 0);
+    }
+
+    // The refusals: the winding number (a face between two labels faces one inward), names
+    // for the file (the labels are named instead), a triangle between one label and itself.
+    for (const auto& [key, value] : std::vector<std::pair<std::string, nlohmann::json>>{
+             {"tag_from_winding_number", true},
+             {"input_names", {"boxes"}}}) {
+        CAPTURE(key);
+        nlohmann::json bad = j;
+        bad[key] = value;
+        CHECK_THROWS(simwild(bad, meshes));
+    }
+    MeshMap same = meshes;
+    std::get<DataMatrix<int64_t>>(
+        same.at("boxes").cells.at(CellType::Triangle).attributes.at("labels").values)
+        .row(0)
+        .setZero();
+    CHECK_THROWS(simwild(j, same));
+
+    // A labelling the volume cannot have: one triangle of the face between the boxes says A
+    // and the background. B's surface is then open there, and the walk's routes disagree.
+    MeshMap open = meshes;
+    auto& L = std::get<DataMatrix<int64_t>>(
+        open.at("boxes").cells.at(CellType::Triangle).attributes.at("labels").values);
+    Eigen::Index between = 0;
+    while (!(L(between, 0) == 1 && L(between, 1) == 2)) ++between;
+    L(between, 1) = 0;
+    CHECK_THROWS(simwild(j, open));
 }
