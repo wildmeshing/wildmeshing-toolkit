@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -195,6 +196,33 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto within_k = [&](const int k, const size_t v) {
         return dist_k(k, P(v)) <= deltas[size_t(k)] + tols[size_t(k)];
     };
+    // Task A2 (12-23), U8, EXPERIMENTAL env WMTK_GROW_TOL_SCHEDULE (off by default; one band): 3D's
+    // switch of that name (TOpsGrow3d.cpp, Task I1), read the same way: multipliers m_1, m_2, ...
+    // (each raised to at least 1); round r reads m_r, every round after the last reads the last.
+    // Here max_tol = m_r tol, main.tex's second tolerance, read by the cut rules (WMTK_GROW_CUTS,
+    // cr_at()), by the rise side of the exit's in_band() and by IL1's (ii) and (iii); tau, the
+    // vertex tolerance (tols[k]: within_k(), the classes inside, on the level set, beyond), stays
+    // tol. Where 2D differs: 3D's tau is tol / 2 under its WMTK_GROW_CUT=sheet, so m = 1 gives
+    // max_tol = 2 tau there; 2D has no such halving, m = 1 gives max_tol = tau, and
+    // thm:cuts-finite needs max_tol > tau (WMTK_GROW_CUTS=rules asks every m above 1). Unset:
+    // max_tol = tol, today's single tolerance.
+    const std::vector<double> tsched = [] {
+        std::vector<double> r;
+        const char* e = std::getenv("WMTK_GROW_TOL_SCHEDULE");
+        if (e == nullptr) return r;
+        std::string x(e);
+        size_t i = 0;
+        while (i < x.size()) {
+            size_t j = x.find(',', i);
+            if (j == std::string::npos) j = x.size();
+            if (j > i) r.push_back(std::max(1.0, std::stod(x.substr(i, j - i))));
+            i = j + 1;
+        }
+        return r;
+    }();
+    if (!tsched.empty() && nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_TOL_SCHEDULE needs one band");
+    double max_tol = tols[0]; // set at each round's start under WMTK_GROW_TOL_SCHEDULE
 
     std::vector<CellTag> out_ids_k(nb);
     CellTag out_ids; // every band's
@@ -433,6 +461,40 @@ void TopoOffsetTriMesh::t_ops_grow()
         return std::vector<size_t>(ring.begin(), ring.end());
     };
 
+    // Task A2 (12-23): the switches of the cut rules and Rule F's list, which the splits below
+    // append to; the rules, the list and why are at cr_at(), before the take. WMTK_GROW_CUTS_FAIR
+    // needs WMTK_GROW_CUTS=rules (an error otherwise, as 3D's: alone it would change nothing).
+    const std::string cuts_mode = [] {
+        const char* e = std::getenv("WMTK_GROW_CUTS");
+        return e != nullptr ? std::string(e) : std::string();
+    }();
+    if (!cuts_mode.empty() && cuts_mode != "rules")
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS must be rules or unset, not {}",
+            cuts_mode);
+    const bool cuts_rules = !cuts_mode.empty();
+    const bool cuts_fair = [] {
+        const char* e = std::getenv("WMTK_GROW_CUTS_FAIR");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (cuts_fair && !cuts_rules)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR needs WMTK_GROW_CUTS=rules");
+    std::deque<std::array<size_t, 2>> cf_list; // Rule F: FIFO, edges by sorted vertex ids
+    std::set<std::array<size_t, 2>> cf_in; // the edges in cf_list
+    const auto cf_edges_at = [&](const size_t v) { // the edges of the triangles at v
+        std::set<std::array<size_t, 2>> es;
+        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+            const auto t = oriented_tri_vids(f);
+            for (size_t j = 0; j < 3; ++j) es.insert(ekey(t[j], t[(j + 1) % 3]));
+        }
+        return es;
+    };
+    const auto cf_append = [&](const size_t v) {
+        for (const auto& e : cf_edges_at(v))
+            if (cf_in.insert(e).second) cf_list.push_back(e);
+    };
+
     // The split of edge (s, x) at s + fraction (x - s), exact (the loop's split_at(), with the
     // trace's rational fraction rather than its double). Returns the new vertex.
     const auto split_from = [&](const size_t s, const size_t x, const Rational& fraction) {
@@ -447,6 +509,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", s, x);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        if (cuts_fair) cf_append(m_t_split.local().new_vertex); // Task A2, Rule F
         return m_t_split.local().new_vertex;
     };
 
@@ -497,6 +560,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             fband[fkey(fid_of(a, m, c))] = bc;
             fband[fkey(fid_of(m, b, c))] = bc;
         }
+        if (cuts_fair) cf_append(m); // Task A2, Rule F
     };
 
     // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
@@ -1243,7 +1307,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         // Per side, whole sets refused by Rule 2 (links) whose first refusing vertex lies in
         // I_{<k} (0 under WMTK_GROW_LINKS_ILOW, which tests no such vertex).
         std::array<size_t, 2> lk_low{};
-        size_t splits() const { return split_e + cuts + third + release_splits; }
+        size_t cr_cuts = 0; // Task A2: the cut rules' splits (WMTK_GROW_CUTS=rules, cr_at())
+        size_t splits() const { return split_e + cuts + third + release_splits + cr_cuts; }
         void add(const TakeStats& o)
         {
             n_claimed += o.n_claimed;
@@ -1275,6 +1340,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             lk_chk += o.lk_chk;
             for (size_t j = 0; j < 2; ++j) lk_low[j] += o.lk_low[j];
+            cr_cuts += o.cr_cuts;
         }
     };
     TakeStats run_st;
@@ -1766,6 +1832,499 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const auto& [f, b] : x.f) bad += inO_f(f) != b;
         return bad;
     };
+    // Task IL1 (12-23), EXPERIMENTAL env WMTK_GROW_LABEL=sideino2 (off by default; any other value
+    // is an error; one band only; needs WMTK_GROW_DISC=1 and WMTK_GROW_REMESH=1): the interior
+    // label, 3D's Task IL1 (TOpsGrow3d.cpp) one dimension down. Unset, the label a triangle should
+    // have is read from its three vertices alone, so a triangle whose three vertices are all on
+    // the level set (|f - delta| <= tol) is always wanted by the band, also where the triangle
+    // itself lies beyond the level set between its vertices (at a concave part of the level set).
+    // Set, such a triangle is labelled by where it lies (main.tex, the wanted set). It is wanted
+    // by the open region iff
+    //   (i)   its rise exceeds its dip: (its highest point) - delta > delta - (its lowest point),
+    //   (ii)  its lowest point is at least delta - max_tol,
+    //   (iii) every edge of it passes the exit's rise test at max_tol (max_distance() <= delta +
+    //         max_tol, the rise side of exit_front()'s in_band(); main.tex has no triangle clause
+    //         for d = 2);
+    // otherwise by the band. max_tol: WMTK_GROW_TOL_SCHEDULE's (Task A2), tol when unset, the
+    // vertex test's tol (tols[k]). (ii) is not in main.tex. With the highest point read on the
+    // edges (below) it is implied: (i) without (ii) puts that point above delta + max_tol, on an
+    // edge, which then fails (iii). It is kept to mirror 3D; il_clause counts the calls where it
+    // decides (must be 0; only rounding can make it decide). The lowest and highest point are read
+    // on the three edges: min_distance(), exact orient2d crossing; max_distance(), exact up to
+    // rounding unless it answers by its rule (a), then, as 3D's tet_fmax(), f at the bound's point
+    // and at 17 evenly spaced points of the edge, its ends among them, a certified lower bound.
+    // The lowest point of a triangle lies on an edge unless I meets its inside; the highest can
+    // lie inside (on the medial axis of I), and reading it low there can choose the band where
+    // main.tex chooses the open region (plan_A.txt, U2). Values are kept by the three positions;
+    // the memo is cleared when max_tol changes (WMTK_GROW_TOL_SCHEDULE), as 3D's. A condition
+    // on the vertices comes first on each side:
+    //   claim side: an open triangle on the level set is wanted by the band only if its three
+    //     vertices are already in O (so front vertices, the triangle being open at each), and
+    //     then iff the vertex test passes and the rule does not give it to the open region. Such
+    //     a claim fills between vertices of O; it brings no vertex into O.
+    //   give-up side, the mirror: a band triangle on the level set is wanted by the open region
+    //     only if its three vertices are already in W (il_inW_v(); so front vertices, the
+    //     triangle being in O at each), and then iff the vertex test passes or the rule gives it
+    //     to the open region.
+    // Every other triangle is labelled by its vertices, as with the switch unset. The cuts, the
+    // pre-condition and its gap cut, forbidden relative to s, Rules 1 and 2, the meeting set and
+    // the exit's tests are unchanged. The claim side is read at the take's candidate list, the
+    // give-up side at the step il_passes() (after each drain()). 2D's exit has no count of
+    // claimable triangles (3D's ef_star()), so nothing is read there. 2D's pieces are all defined
+    // above, so none is assigned late as 3D's il_*_f are. Log: one IL1 line per round.
+    const std::string il_mode = [] {
+        const char* e = std::getenv("WMTK_GROW_LABEL");
+        return e != nullptr ? std::string(e) : std::string();
+    }();
+    if (!il_mode.empty() && il_mode != "sideino2")
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL must be sideino2 or unset, not {}",
+            il_mode);
+    const bool il_on = !il_mode.empty();
+    // 2D differs from 3D here: 3D's give-up side waits for WMTK_GROW_STEP_EVERY and else is off;
+    // 2D's step is part of the switch, and it writes part of a star, which only WMTK_GROW_DISC's
+    // give-up writes (release_at()); WMTK_GROW_REMESH is checked where it is read.
+    if (il_on && (nb != 1 || !gd_disc))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs one band and WMTK_GROW_DISC=1");
+    using T3 = std::array<size_t, 3>;
+    // per round (log): evaluations where the rule kept an open triangle on the level set out of
+    // the band although the vertex test wanted it, and where it gave a band triangle on the level
+    // set to the open region although the vertex test did not; calls where (ii) decided; the
+    // give-up step's passes, vertices visited and triangles given up (after Rules 1 and 2)
+    size_t il_kept = 0, il_given = 0, il_clause = 0;
+    size_t il_step_passes = 0, il_step_visited = 0, il_step_given = 0;
+    const auto il_on3 = [&](const T3& t) {
+        for (const size_t v : t)
+            if (std::abs(dist(v) - deltas[0]) > tols[0]) return false;
+        return true;
+    };
+    struct IlVal
+    {
+        double fmin = 0., rise = 0.; // f, not f - delta
+        bool tip = false; // (iii) fails
+        bool want = false; // wanted by the open region
+        bool by_clause = false; // (i) and (iii) pass, (ii) fails
+    };
+    std::map<std::array<double, 6>, IlVal> il_memo;
+    const auto il_val = [&](const T3& t0) -> IlVal {
+        T3 t = t0;
+        std::sort(t.begin(), t.end());
+        std::array<double, 6> key{};
+        for (size_t i = 0; i < 3; ++i)
+            for (size_t c = 0; c < 2; ++c) key[2 * i + c] = P(t[i])[Eigen::Index(c)];
+        auto it = il_memo.find(key);
+        if (it == il_memo.end()) {
+            IlVal v;
+            v.fmin = std::numeric_limits<double>::infinity();
+            v.rise = -v.fmin;
+            for (size_t j = 0; j < 3; ++j) {
+                const std::array<Vector2d, 2> e{{P(t[j]), P(t[(j + 1) % 3])}};
+                v.fmin = std::min(v.fmin, bx->min_distance(e));
+                ExactBandIntegral2D::MaxInfo li;
+                const double mx = bx->max_distance(e, &li);
+                // Task A2: closed under WMTK_GROW_CUTS=rules, as X's test (cr_eval(); plan_A.txt
+                // U4), so a triangle the open region takes has no edge that X cuts
+                v.tip =
+                    v.tip || (cuts_rules ? mx >= deltas[0] + max_tol : mx > deltas[0] + max_tol);
+                double lo = mx;
+                if (li.rule_a) {
+                    lo = bx->distance(li.at);
+                    const int n = 16;
+                    for (int i = 0; i <= n; ++i)
+                        lo = std::max(
+                            lo,
+                            bx->distance((double(i) * e[0] + double(n - i) * e[1]) / double(n)));
+                }
+                v.rise = std::max(v.rise, lo);
+            }
+            if (v.rise - deltas[0] > deltas[0] - v.fmin && !v.tip) {
+                v.want = v.fmin >= deltas[0] - max_tol;
+                v.by_clause = !v.want;
+            }
+            it = il_memo.emplace(key, v).first;
+        }
+        il_clause += it->second.by_clause;
+        return it->second;
+    };
+    // W at v (3D's c1_inW_v()): a triangle not in O at v, or v on the boundary of the domain (an
+    // edge at v in one triangle; 3D's b1_on_box(), a face in one tet)
+    const auto il_inW_v = [&](const size_t v) {
+        for (const size_t f : get_one_ring_fids_for_vertex(v))
+            if (!inO_f(f)) return true;
+        for (const size_t y : link(v))
+            if (get_incident_fids_for_edge(v, y).size() == 1) return true;
+        return false;
+    };
+    // wanted by the band: an open triangle at a take vertex; `old` is the vertex test
+    const auto il_band_wants = [&](const T3& t, const bool old) {
+        if (!il_on || !il_on3(t)) return old;
+        bool r = false;
+        if (inO_v(t[0]) && inO_v(t[1]) && inO_v(t[2])) r = old && !il_val(t).want;
+        il_kept += old && !r;
+        return r;
+    };
+    // wanted by the open region: a band triangle; `old` is the vertex test (false for a triangle
+    // on the level set)
+    const auto il_open_wants = [&](const T3& t, const bool old) {
+        if (!il_on || !il_on3(t)) return old;
+        bool r = false;
+        if (il_inW_v(t[0]) && il_inW_v(t[1]) && il_inW_v(t[2])) r = old || il_val(t).want;
+        il_given += r && !old;
+        return r;
+    };
+    // a give-up candidate of the step il_passes() at a vertex not past the level set: 3D's
+    // c4_cand_at() there, whose `old` (a band tet with a vertex past the level set and no vertex
+    // inside it) has no 2D counterpart: 2D gives up only at a vertex past the level set
+    // (release_at() from the drain), so `old` is false here and only the rule above gives up
+    const auto il_cand_at = [&](const size_t fid) {
+        return m_face_extra[fid].label == 2 && il_open_wants(oriented_tri_vids(fid), false);
+    };
+    // Task A2 (12-23), EXPERIMENTAL env WMTK_GROW_CUTS=rules (off by default; any other value is an
+    // error; needs WMTK_GROW_REMESH=1, so one band, and WMTK_GROW_TOL_SCHEDULE with every
+    // multiplier above 1): main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in
+    // 2D, in place of the take's metric cut S2 and third-edge cut S3 and of the give-up's root cuts
+    // S4 (release_at()). With tau = tol (tols[0]), tau' = tau / 2 and max_tol (above):
+    //   R1  an edge with an inside end (f < delta - tau) and a beyond end (f > delta + tau) is cut
+    //       at a point r with |f(r) - delta| <= tau';
+    //   X   an edge with no beyond end that has a point with f >= delta + max_tol is cut at its
+    //       highest point;
+    //   D   an edge with no inside end that has a point with f <= delta - max_tol is cut at its
+    //       lowest point;
+    // X before D on one edge (plan_A.txt U14). The tests are closed: with > in place of >= a fair
+    // order need not end where the largest f on an edge is exactly delta + max_tol (main.tex, the
+    // note after thm:cuts-finite; meet4_bound3_scratch, B2). Whether a rule applies depends only on
+    // the edge's end positions and f, so the answer is kept by the positions (cr_memo, cleared when
+    // max_tol changes). The new vertex is on the level set, beyond or inside by its clause, from
+    // the margins tau - tau' > 0 and max_tol - tau > 0 (thm:cuts-finite's mu). tau' = tau / 2
+    // (U13): the theorem takes any 0 <= tau' < tau, and tau / 2 leaves the root tau / 2 inside the
+    // class "on the level set". The rules act on the edges of the triangles at s, in O or not,
+    // tracked or not (a tracked edge's halves keep its tags and labels, split_mid()), at every take
+    // and every give-up (release_at(): at a vertex past the level set, and IL1's step), until none
+    // applies there:
+    //   WMTK_GROW_CUTS_FAIR unset: passes over the edges of the triangles at s, each over the edges
+    //     as the pass starts, until a pass cuts nothing. Not shown fair (main.tex's note after
+    //     thm:cuts-finite: such steps need not occur infinitely often). Guard as 3D's: a cut in
+    //     each of 1000 passes throws.
+    //   WMTK_GROW_CUTS_FAIR=1, Rule F (U10): one FIFO list of edges across takes and rounds
+    //     (cf_list); every split of the loop appends the edges of the triangles at its new vertex
+    //     (split_mid(), split_from()); a take or give-up at s appends the edges of the triangles at
+    //     s and empties the list before it claims or gives up; drain_e() empties it at the end of
+    //     each pass over queue1 and the round goes on at its cuts. Fair (main.tex :560): an edge to
+    //     which a rule applies, in a triangle a split splits, is an edge of a triangle at the new
+    //     vertex, so it is appended, and popped after the finitely many entries before it; so each
+    //     drain is finite by thm:cuts-finite. Popping tests the edge again; the answer is the one
+    //     it had when appended (it depends only on vertices and f). R3's splits (the engine's)
+    //     append nothing; they are not part of a round (thm:loop-stops). Guard: a drain that makes
+    //     more cuts than max(1000, the vertex slots when it starts) throws (a drain that more than
+    //     doubles the mesh is taken for one that does not end).
+    // The searches read f at the double point u of the edge that split_mid() places, A + u (B - A)
+    // (EdgeSplitMode::TSplit, EdgeSplittingTri.cpp), so a found point is the split point; the new
+    // vertex is read again after the split (cls_bad, must be 0; only the exact fallback of
+    // place_split_vertex() can move it). eps = 1e-3 tau and 20000 reads, 3D's (TOpsGrow3d.cpp,
+    // e12_edge_max(), edge_min(), with tols0 there).
+    //   R1: 3D's e12_root(), the Illinois method with a bisection step where its point leaves the
+    //     bracket, from the inside end, stopped at the first |f - delta| <= tau'; 400 steps. 2D's
+    //     root trace (sphere_trace_on_edge()) stops within tol only, so it is not used. No such
+    //     point: no cut, counted in CUTS1.
+    //   X: the Lipschitz bound (f(a) + f(b) + |ab|) / 2 below delta + max_tol - eps settles it
+    //     (no cut); else max_distance() (ExactBandIntegral2D), never below the true max: below
+    //     delta + max_tol, X does not apply. Outside its rule (a) it is exact up to rounding, and
+    //     its point (MaxInfo::at), projected on the edge, is the split point if f there passes the
+    //     closed test; otherwise 3D's e12_edge_max(): branch and bound on the 1-Lipschitz bound,
+    //     the interval of largest bound halved; a value at or above delta + max_tol is a witness
+    //     (the highest found, to eps); every bound below it: X does not apply; else undecided
+    //     (U11: the highest value inside the search's window, or the cap), counted, no cut.
+    //   D: dip_lb() (below) above delta - max_tol + eps settles it (no cut); else min_distance()
+    //     (exact orient2d crossing, value only; U19: it gives no point): above delta - max_tol, D
+    //     does not apply; else 3D's edge_min(), branch and bound on dip_lb() (f is a distance, so
+    //     f^2 - t^2 is concave along the edge, and f is 1-Lipschitz), the interval of least bound
+    //     halved; its lowest point if at or below delta - max_tol, else undecided (U11), counted.
+    // Log: one CUTS1 line per round; every place this differs from main.tex is a counter there.
+    struct CrT
+    {
+        int clause = 0; // 0 none, 1 R1, 2 X, 3 D
+        double u = 0.; // the split point A + u (B - A), A the end with the smaller position
+        int und = 0; // bits: 1 R1's root search stopped above tau', 2 X undecided, 4 D undecided
+    };
+    struct CrSearch
+    {
+        bool found = false, proof = false; // proof: no point passes the test
+        double best = 0., u = 0.;
+    };
+    const double cr_tau = tols[0], cr_taup = 0.5 * tols[0], cr_eps = 1e-3 * tols[0];
+    const auto cr_q = [](const Vector2d& A, const Vector2d& B, const double u) -> Vector2d {
+        return A + u * (B - A);
+    };
+    // 3D's dip_lb(): a lower bound of a distance on a segment of length h with end values f0, f1
+    const auto cr_dip_lb = [](const double f0, const double f1, const double h) {
+        const double h2 = h * h;
+        const double u =
+            h2 > 0. ? std::min(1., std::max(0., (h2 + f0 * f0 - f1 * f1) / (2. * h2))) : 0.;
+        const double q = h2 * u * u + (f1 * f1 - f0 * f0 - h2) * u + f0 * f0;
+        return std::max(0.5 * (f0 + f1 - h), std::sqrt(std::max(0., q)));
+    };
+    const auto cr_edge_max = [&](const Vector2d& A,
+                                 const Vector2d& B,
+                                 const double fa,
+                                 const double fb,
+                                 const double thr) {
+        const double L = (B - A).norm();
+        CrSearch r;
+        r.best = std::max(fa, fb);
+        r.u = fa >= fb ? 0. : 1.;
+        struct Iv
+        {
+            double ub, u0, u1, f0, f1;
+            bool operator<(const Iv& o) const { return ub < o.ub; }
+        };
+        std::priority_queue<Iv> q;
+        q.push({0.5 * (fa + fb + L), 0., 1., fa, fb});
+        bool open = false; // an interval that could reach thr was dropped (eps or the cap)
+        size_t evals = 0;
+        while (!q.empty()) {
+            const Iv iv = q.top();
+            if (r.best >= thr ? iv.ub <= r.best + cr_eps : iv.ub < thr) break;
+            q.pop();
+            if ((iv.u1 - iv.u0) * L <= cr_eps || evals >= 20000) {
+                open = open || iv.ub >= thr;
+                continue;
+            }
+            const double um = 0.5 * (iv.u0 + iv.u1), fm = bx->distance(cr_q(A, B, um));
+            ++evals;
+            if (fm > r.best) r.best = fm, r.u = um;
+            q.push({0.5 * (iv.f0 + fm + (um - iv.u0) * L), iv.u0, um, iv.f0, fm});
+            q.push({0.5 * (fm + iv.f1 + (iv.u1 - um) * L), um, iv.u1, fm, iv.f1});
+        }
+        r.found = r.best >= thr;
+        r.proof = !r.found && !open;
+        return r;
+    };
+    const auto cr_edge_min = [&](const Vector2d& A,
+                                 const Vector2d& B,
+                                 const double fa,
+                                 const double fb,
+                                 const double thr) {
+        const double L = (B - A).norm();
+        CrSearch r;
+        r.best = std::min(fa, fb);
+        r.u = fa <= fb ? 0. : 1.;
+        struct Iv
+        {
+            double lb, u0, u1, f0, f1;
+            bool operator<(const Iv& o) const { return lb > o.lb; } // least bound on top
+        };
+        std::priority_queue<Iv> q;
+        q.push({cr_dip_lb(fa, fb, L), 0., 1., fa, fb});
+        bool open = false;
+        size_t evals = 0;
+        while (!q.empty()) {
+            const Iv iv = q.top();
+            if (r.best <= thr ? iv.lb >= r.best - cr_eps : iv.lb > thr) break;
+            q.pop();
+            if ((iv.u1 - iv.u0) * L <= cr_eps || evals >= 20000) {
+                open = open || iv.lb <= thr;
+                continue;
+            }
+            const double um = 0.5 * (iv.u0 + iv.u1), fm = bx->distance(cr_q(A, B, um));
+            ++evals;
+            if (fm < r.best) r.best = fm, r.u = um;
+            q.push({cr_dip_lb(iv.f0, fm, (um - iv.u0) * L), iv.u0, um, iv.f0, fm});
+            q.push({cr_dip_lb(fm, iv.f1, (iv.u1 - um) * L), um, iv.u1, fm, iv.f1});
+        }
+        r.found = r.best <= thr;
+        r.proof = !r.found && !open;
+        return r;
+    };
+    // The rules on the segment AB (positions only).
+    const auto cr_eval = [&](const Vector2d& A, const Vector2d& B) {
+        CrT r;
+        const double d = deltas[0], fa = bx->distance(A), fb = bx->distance(B);
+        const double L = (B - A).norm();
+        const bool ia = fa < d - cr_tau, ib = fb < d - cr_tau;
+        const bool ba = fa > d + cr_tau, bb = fb > d + cr_tau;
+        if ((ia && bb) || (ib && ba)) { // R1
+            double un = ia ? 0. : 1., up = 1. - un, gn = (ia ? fa : fb) - d,
+                   gp = (ia ? fb : fa) - d;
+            for (int it = 0, side = 0; it < 400; ++it) {
+                double u = (un * gp - up * gn) / (gp - gn);
+                const double lo = std::min(un, up), hi = std::max(un, up);
+                if (!(u > lo && u < hi)) u = 0.5 * (un + up);
+                if (!(u > lo && u < hi)) break;
+                const double g = bx->distance(cr_q(A, B, u)) - d;
+                if (std::abs(g) <= cr_taup) {
+                    r.clause = 1;
+                    r.u = u;
+                    return r;
+                }
+                if (g < 0.) {
+                    un = u, gn = g;
+                    if (side == -1) gp *= 0.5;
+                    side = -1;
+                } else {
+                    up = u, gp = g;
+                    if (side == 1) gn *= 0.5;
+                    side = 1;
+                }
+            }
+            r.und = 1;
+            return r;
+        }
+        if (!ba && !bb && 0.5 * (fa + fb + L) >= d + max_tol - cr_eps) { // X
+            const double thr = d + max_tol;
+            ExactBandIntegral2D::MaxInfo li;
+            if (bx->max_distance({{A, B}}, &li) >= thr) {
+                const Vector2d AB = B - A;
+                const double u = (li.at - A).dot(AB) / AB.squaredNorm();
+                if (!li.rule_a && u > 0. && u < 1. && bx->distance(cr_q(A, B, u)) >= thr) {
+                    r.clause = 2;
+                    r.u = u;
+                    return r;
+                }
+                const CrSearch s = cr_edge_max(A, B, fa, fb, thr);
+                if (s.found) {
+                    r.clause = 2;
+                    r.u = s.u;
+                    return r;
+                }
+                if (!s.proof) r.und |= 2;
+            }
+        }
+        if (!ia && !ib && cr_dip_lb(fa, fb, L) <= d - max_tol + cr_eps) { // D
+            const double thr = d - max_tol;
+            if (bx->min_distance({{A, B}}) <= thr) {
+                const CrSearch s = cr_edge_min(A, B, fa, fb, thr);
+                if (s.found) {
+                    r.clause = 3;
+                    r.u = s.u;
+                    return r;
+                }
+                if (!s.proof) r.und |= 4;
+            }
+        }
+        return r;
+    };
+    // Per round (log): calls at takes and give-ups, edge tests, Rule F's pops, cuts per clause, of
+    // them edges of tracked curves and of them the domain wall (an edge in one triangle), cuts on
+    // a pair of end positions cut in an earlier round, new vertices failing their clause's test,
+    // and the distinct edges (by positions) of each undecided kind (CrT::und).
+    struct CrRound
+    {
+        size_t calls = 0, tested = 0, pops = 0, tracked = 0, wall = 0, again = 0, cls_bad = 0;
+        std::array<size_t, 3> cut{};
+        std::array<std::set<std::array<double, 4>>, 3> und;
+    };
+    CrRound cr_r;
+    std::map<std::array<double, 4>, CrT> cr_memo;
+    std::map<std::array<double, 4>, int> cr_cut_round; // a cut's end positions: its last round
+    // The answer for edge (a, b), its ends in key order (from: A).
+    const auto cr_test =
+        [&](const size_t a, const size_t b, size_t& from, size_t& to, const bool count) {
+            const bool sw = P(b)[0] < P(a)[0] || (P(b)[0] == P(a)[0] && P(b)[1] < P(a)[1]);
+            from = sw ? b : a;
+            to = sw ? a : b;
+            const std::array<double, 4> key{{P(from)[0], P(from)[1], P(to)[0], P(to)[1]}};
+            auto it = cr_memo.find(key);
+            if (it == cr_memo.end()) it = cr_memo.emplace(key, cr_eval(P(from), P(to))).first;
+            cr_r.tested += count;
+            for (size_t j = 0; j < 3; ++j)
+                if (it->second.und & (1 << j)) cr_r.und[j].insert(key);
+            return std::make_pair(it->second, key);
+        };
+    // Cuts edge (a, b) if a rule applies; whether it did.
+    const auto cr_apply = [&](const size_t a, const size_t b) {
+        size_t from = 0, to = 0;
+        const auto tk = cr_test(a, b, from, to, true);
+        const CrT& t = tk.first;
+        if (t.clause == 0) return false;
+        ++cr_r.cut[size_t(t.clause - 1)];
+        if (feature_dim[size_t(feature_e(a, b))] == 1) {
+            ++cr_r.tracked;
+            cr_r.wall += get_incident_fids_for_edge(a, b).size() == 1;
+        }
+        const auto ins = cr_cut_round.emplace(tk.second, round);
+        cr_r.again += !ins.second && ins.first->second < round;
+        ins.first->second = round;
+        const size_t m = vert_capacity();
+        const Rational fr(t.u);
+        split_mid(from, to, &fr);
+        const double fm = dist(m);
+        cr_r.cls_bad +=
+            !(t.clause == 1   ? std::abs(fm - deltas[0]) <= cr_taup
+              : t.clause == 2 ? fm >= deltas[0] + max_tol
+                              : fm <= deltas[0] - max_tol);
+        return true;
+    };
+    // Rule F: empties the list; the cuts made.
+    const auto cr_drain = [&]() {
+        size_t n = 0;
+        const size_t cap = std::max<size_t>(1000, vert_capacity());
+        while (!cf_list.empty()) {
+            const std::array<size_t, 2> e = cf_list.front();
+            cf_list.pop_front();
+            cf_in.erase(e);
+            ++cr_r.pops;
+            if (!tuple_from_vertex(e[0]).is_valid(*this) ||
+                !tuple_from_vertex(e[1]).is_valid(*this) || !try_tuple_from_edge(e).has_value() ||
+                !cr_apply(e[0], e[1]))
+                continue;
+            if (++n > cap)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR: one drain of Rule F's list made "
+                    "more than {} cuts (the guard)",
+                    cap);
+        }
+        return n;
+    };
+    // The cut rules at s (the comment above); the cuts made.
+    const auto cr_at = [&](const size_t s) {
+        ++cr_r.calls;
+        if (cuts_fair) {
+            cf_append(s);
+            return cr_drain();
+        }
+        size_t n = 0;
+        for (int pass = 1;; ++pass) {
+            size_t made = 0;
+            for (const auto& e : cf_edges_at(s))
+                made += try_tuple_from_edge(e).has_value() && cr_apply(e[0], e[1]);
+            n += made;
+            if (made == 0) break;
+            if (pass >= 1000)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules: the step at {} made a cut in "
+                    "each of 1000 passes (a cycle)",
+                    s);
+        }
+        return n;
+    };
+    // The tracked curves (feature dimension 1, the domain wall included): per curve, components and
+    // V - E, which a split keeps (it adds one vertex and one edge to its curve); read at the start
+    // and in each CUTS1 line, which counts the curves where they differ (must be 0).
+    const auto cr_curves = [&]() {
+        std::map<int, std::vector<std::array<size_t, 2>>> by;
+        for (const auto& [a, b] : all_edges()) {
+            const int c = feature_e(a, b);
+            if (feature_dim[size_t(c)] == 1) by[c].push_back({{a, b}});
+        }
+        std::map<int, std::pair<size_t, int64_t>> r;
+        for (const auto& [c, es] : by) {
+            std::map<size_t, size_t> parent;
+            for (const auto& e : es)
+                for (const size_t v : e) parent.emplace(v, v);
+            const auto find = [&](size_t x) {
+                while (parent.at(x) != x) x = parent.at(x) = parent.at(parent.at(x));
+                return x;
+            };
+            size_t comp = parent.size();
+            for (const auto& e : es) {
+                const size_t x = find(e[0]), y = find(e[1]);
+                if (x != y) parent.at(x) = y, --comp;
+            }
+            r[c] = {comp, int64_t(parent.size()) - int64_t(es.size())};
+        }
+        return r;
+    };
     // The take at front vertex s of band k. It reads and changes only Cl St(s). mode: TAKE_ALL as
     // the rounds without WMTK_GROW_REMESH run it; TAKE_NO_SPLIT (WMTK_GROW_REMESH's R1, takes
     // without restoring): if a simplex of St(s) breaks (C) with diameter >= l_k, nothing happens
@@ -2206,7 +2765,22 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t cuts_here = 0; // log only (WMTK_GROW_TAKE_FRAMES)
         const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
         const auto fk = [&](const size_t v) { return dist_k(k, P(v)); };
-        if (within(s)) {
+        if (cuts_rules) { // Task A2: the cut rules at s in place of S2 and S3 (cr_at())
+            const size_t n = cr_at(s);
+            st.cr_cuts += n;
+            cuts_here += n;
+            // Each cut keeps (C), as S2's (PROOF_CHECK_C C6: a new simplex at s lies in an old one
+            // at s); a cut of Rule F's list of an edge off Cl St(s) does not change St(s).
+            const Breaking after = n > 0 && left.size() == 0 ? breaking() : Breaking();
+            if (after.size() > 0)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: the contract broke (C): the cut rules at {} left {} "
+                    "simplices breaking (C) with diameter >= l_k (the largest {:.4g} l_k), where "
+                    "(C) held up to l_k before the cuts",
+                    s,
+                    after.size(),
+                    after.diam / l);
+        } else if (within(s)) {
             // Step 6 S2, as 3D's: the edges (s, x) to an x inside or past the level set are traced.
             // PROVISIONAL (Q1): an x on the level set is not traced, the edge joins unsplit.
             // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
@@ -2387,7 +2961,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
                 if (inO_f(fid) || !Ds.f(fid)) continue;
                 const auto vs = oriented_tri_vids(fid);
-                if (!(within(vs[0]) && within(vs[1]) && within(vs[2]))) continue;
+                if (!il_band_wants(vs, within(vs[0]) && within(vs[1]) && within(vs[2])))
+                    continue; // Task IL1: the label of a triangle on the level set
                 std::vector<size_t> t{vs[0], vs[1], vs[2]};
                 std::sort(t.begin(), t.end());
                 tris.push_back(t);
@@ -2580,6 +3155,26 @@ void TopoOffsetTriMesh::t_ops_grow()
     const bool remesh = env_on("WMTK_GROW_REMESH");
     if (remesh && nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_REMESH takes one entry only");
+    if (il_on && !remesh) // Task IL1: its give-up step runs after the drain, which only this runs
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs WMTK_GROW_REMESH=1");
+    // Task A2 (the comment at cr_at()): the queues that take the stars the cuts change, and Rule
+    // F's drain at the end of a pass, are the claim-first order's, which only WMTK_GROW_REMESH
+    // runs; thm:cuts-finite needs max_tol > tau, which only the schedule gives in 2D.
+    if (cuts_rules && !remesh)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs WMTK_GROW_REMESH=1");
+    if (cuts_rules && (tsched.empty() || *std::min_element(tsched.begin(), tsched.end()) <= 1.))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs max_tol > tau: "
+            "WMTK_GROW_TOL_SCHEDULE with every multiplier above 1");
+    if (cuts_rules)
+        logger().info(
+            "\t[grow] CUTS switches: WMTK_GROW_CUTS rules, WMTK_GROW_CUTS_FAIR {}; tau {:.6g}, "
+            "tau' {:.6g}, max_tol tau x WMTK_GROW_TOL_SCHEDULE ({})",
+            cuts_fair ? 1 : 0,
+            cr_tau,
+            cr_taup,
+            fmt::join(tsched, ", "));
     // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
     // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
     // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
@@ -3683,10 +4278,11 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
             return near_forbidden(k, q);
         };
-        // "max": all of edge ab in the tolerance band (one entry: nb == 1 under WMTK_GROW_REMESH).
+        // "max": all of edge ab in the tolerance band (one entry: nb == 1 under WMTK_GROW_REMESH);
+        // its rise side at max_tol (Task A2, U8: WMTK_GROW_TOL_SCHEDULE; tol when unset).
         const auto in_band = [&](const size_t a, const size_t b) {
             return bx->min_distance({{P(a), P(b)}}) >= fdelta - ftol &&
-                   bx->max_distance({{P(a), P(b)}}) <= fdelta + ftol;
+                   bx->max_distance({{P(a), P(b)}}) <= fdelta + max_tol;
         };
         std::vector<std::array<size_t, 2>> fail_e;
         for (const auto& [a, b] : edges) {
@@ -3955,9 +4551,27 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     const LowState low0 = lk_ilow ? low_state() : LowState();
     size_t low_bad = 0;
+    const std::map<int, std::pair<size_t, int64_t>> cr_curves0 =
+        cuts_rules ? cr_curves() : std::map<int, std::pair<size_t, int64_t>>(); // Task A2
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         if (lk_ilow && !low_state().same_topology(low0)) ++low_bad;
+        if (!tsched.empty()) { // Task A2, U8: this round's max_tol
+            const double m = size_t(round) <= tsched.size() ? tsched[size_t(round) - 1]
+                                                            : tsched.back(); // as 3D's
+            if (m * tols[0] != max_tol) {
+                max_tol = m * tols[0];
+                il_memo.clear(); // IL1's (ii) and (iii) read max_tol, kept by positions
+                cr_memo.clear(); // and so do the cut rules
+            }
+            logger().info(
+                "\t[grow] round {} TOLSCHED (WMTK_GROW_TOL_SCHEDULE): multiplier {}, max_tol {} "
+                "(tau, the vertex tolerance, {})",
+                round,
+                m,
+                max_tol,
+                tols[0]);
+        }
         // WMTK_GROW_REMESH: the round's R3 counts; R1 claimed and cut nothing with queue2 empty.
         RemeshStats rs;
         bool r12_exit = false; // WMTK_GROW_REMESH: the exit check before R3 passed
@@ -4022,6 +4636,24 @@ void TopoOffsetTriMesh::t_ops_grow()
                 pre_ring.push_back(s);
                 pre_vcap = vert_capacity();
             };
+            // Task A2: a cut changes the stars of the vertices of its new vertex's closed star,
+            // which can lie off Cl St(s) (the far triangle of a link edge; under Rule F anywhere):
+            // the vertices of O among them, but skip, go to queue1 and leave queue2 (3D's
+            // after_take() does the same under WMTK_GROW_CUT=sheet), and none keeps its r1_known.
+            const auto cr_queue_new = [&](const size_t v0, const size_t skip) {
+                if (r1_known.size() < vert_capacity()) r1_known.resize(vert_capacity(), -1);
+                for (size_t v = v0; v < vert_capacity(); ++v) {
+                    if (!tuple_from_vertex(v).is_valid(*this)) continue;
+                    std::vector<size_t> w = link(v);
+                    w.push_back(v);
+                    for (const size_t y : w) {
+                        r1_known[y] = -1;
+                        if (y == skip || band_v(y) < 0) continue;
+                        queue2.erase(key(y));
+                        queue1.insert(key(y));
+                    }
+                }
+            };
             // After a take at s that changed the mesh (a claim or a split), every vertex of O in
             // Cl St(s) but s is queued in queue1 and leaves queue2: the claimed vertices and those
             // the pass made included. s itself: its take claimed every simplex of D(s) with its
@@ -4047,6 +4679,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.erase(key(v));
                     queue1.insert(key(v));
                 }
+                if (cuts_rules) cr_queue_new(pre_vcap, s);
             };
             // A take without restoring at s; false (nothing happens) if a simplex of St(s) breaks
             // (C) with diameter >= l_k.
@@ -4063,13 +4696,23 @@ void TopoOffsetTriMesh::t_ops_grow()
             // (TOpsGrow3d.cpp says the rule and the PROVISIONAL answers it takes). MEASURED 12-17
             // (S2 and S3 on, the 65 cases): only scene_d0.6_in changed, 1 release, rounds 2 as
             // before, worst AMIPS 6.82 -> 8.95, no front vertex past after R1 and R2.
-            const auto release_at = [&](const size_t s) {
+            const auto release_at = [&](const size_t s,
+                                        const bool il_p =
+                                            false) { // Task IL1: il_p, the step at a vertex not
+                                                     // past the level set (il_passes())
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
                 note_pre(s);
                 const int k = band_v(s);
                 const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
+                // Task A2: the cut rules at s before the give-up (cr_at()), in place of S4's root
+                // cuts, also at IL1's step: main.tex's offset step at s cuts by them before it
+                // claims or gives up. S4 cut an edge of O from s at a root found within tol, also
+                // to a y past the level set, which no rule asks.
+                if (cuts_rules) st.cr_cuts += cr_at(s);
                 for (const size_t y : link(s)) {
+                    if (cuts_rules) break; // Task A2: cr_at() above cuts in place of S4
+                    if (il_p) break; // Task IL1: no cut at a vertex that is not past the level set
                     if (!inO_e(s, y) || std::abs(dist_k(k, P(y)) - dk) <= tk) continue;
                     Rational fr;
                     if (root_from(k, s, y, fr)) {
@@ -4089,7 +4732,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                 std::vector<size_t> gd_rel;
                 if (gd_pure || gd_disc)
                     for (const size_t fid : get_one_ring_fids_for_vertex(s))
-                        if (inO_f(fid)) gd_rel.push_back(fid);
+                        if (inO_f(fid) && (!il_p || il_cand_at(fid)))
+                            gd_rel.push_back(fid); // Task IL1: candidates only
                 // Task LINKS2D: Rule 2 (links) and the meeting set on the give-up (the comment at
                 // lk_rule2); gd_rel becomes the triangles made, and the writes below apply exactly
                 // the tested state (lk_after mirrors them; WMTK_GROW_LINKS_CHECK compares).
@@ -4138,6 +4782,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                         return;
                     }
                 }
+                if (il_p) il_step_given += gd_rel.size(); // Task IL1
                 if (!gd_disc) {
                     for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
                         if (!inO_f(fid)) continue;
@@ -4217,7 +4862,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     }
                 }
                 if (lk_check) st.lk_chk += lk_verify(lk_x);
-                ++st.releases;
+                if (!il_p) ++st.releases; // Task IL1: the step's give-ups are counted apart
                 claimed_vs = link(s);
                 claimed_vs.push_back(s);
                 after_take(s, splits0);
@@ -4277,12 +4922,73 @@ void TopoOffsetTriMesh::t_ops_grow()
                     q2_pushed.insert(s);
                 }
             };
+            // Task IL1, the give-up side (comment at il_mode): 3D's step c4_passes() (Task C4) one
+            // dimension down, with il_cand_at()'s candidates only. 2D has no step at a vertex not
+            // past the level set (its give-up, release_at(), runs only at a vertex past it, from
+            // the drain), so 2D's step comes with the switch. Reached as 3D's: after each drain,
+            // passes over the band vertices on the level set (a candidate has its three vertices
+            // there) in vertex-id order; at each with a candidate in its star, release_at(p, true)
+            // gives the candidates up with no cut, Rules 1 and 2 and the meeting set as at every
+            // give-up; each pass that gave something up is followed by the drain; until a pass
+            // gives up nothing. A pass reads the vertices when it starts and checks each again
+            // when it comes to it. 3D's c4_front() is not asked: a candidate is a band triangle at
+            // p with p in W, so p is a front vertex. The claim side refuses what the step gives up
+            // while its vertices stand (both read il_val()), and the step makes no cut; guard: 100
+            // passes per call, an error line, as 3D's.
+            const auto il_passes = [&]() {
+                for (size_t passes = 1; !stopped; ++passes) {
+                    ++il_step_passes;
+                    const size_t g0 = il_step_given;
+                    std::vector<size_t> ps;
+                    for (const Tuple& tv : get_vertices()) {
+                        const size_t v = tv.vid(*this);
+                        if (band_v(v) >= 0 && std::abs(dist(v) - deltas[0]) <= tols[0])
+                            ps.push_back(v);
+                    }
+                    std::sort(ps.begin(), ps.end());
+                    for (const size_t p : ps) {
+                        if (stopped) break;
+                        if (band_v(p) < 0) continue;
+                        bool has = false;
+                        for (const size_t f : get_one_ring_fids_for_vertex(p))
+                            has = has || il_cand_at(f);
+                        if (!has) continue;
+                        ++il_step_visited;
+                        release_at(p, true);
+                    }
+                    if (il_step_given == g0) break;
+                    drain();
+                    if (passes >= 100) {
+                        logger().error(
+                            "\t[grow] round {} IL1: 100 passes of the give-up step in one call, "
+                            "stopped (the guard)",
+                            round);
+                        break;
+                    }
+                }
+            };
+            const auto drain_e = [&]() {
+                drain();
+                if (il_on) il_passes();
+                // Task A2, Rule F: the list emptied at the end of the pass (a take refused by (C)
+                // after its gap cut leaves its splits' edges in it); the vertices of O in the
+                // closed stars of the vertices its cuts made go to queue1 and the pass goes on.
+                while (cuts_fair && !stopped && !cf_list.empty()) {
+                    const size_t v0 = vert_capacity();
+                    st.cr_cuts += cr_drain();
+                    ++batches;
+                    stopped = !positively_oriented(round, batches);
+                    cr_queue_new(v0, size_t(-1));
+                    drain();
+                    if (il_on) il_passes();
+                }
+            };
             // R2 (below) re-checks a vertex of queue2 without restoring first (the take, if (C) now
             // holds), else restores (C) and takes (none if (C) still breaks after the pass). Every
             // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
             // takes 137 and 138 left vertices that could take without restoring while the
             // restoring takes went on).
-            drain();
+            drain_e();
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
             // R1, over the whole front. While a vertex of queue2 is restorable, R2 restores each
             // restorable vertex of queue2 once and R1 runs again over the whole front. Then the
@@ -4357,7 +5063,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (on_front(v)) queue1.insert(key(v));
                 }
                 const size_t c0 = st.n_claimed, k0 = st.cuts;
-                drain();
+                drain_e();
                 ++r1_passes;
                 per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
                 logger().info(
@@ -4424,6 +5130,80 @@ void TopoOffsetTriMesh::t_ops_grow()
                         st.lk_part[j][3],
                         st.lk_part[j][4],
                         j == 0 ? st.lk_chk : 0);
+            if (il_on) { // Task IL1, log only: this round's evaluations and give-up step
+                logger().info(
+                    "\t[grow] IL1 round {} (WMTK_GROW_LABEL={}): open triangles on the level set "
+                    "kept out of the band although the vertex test wanted them {}; band triangles "
+                    "on the level set given to the open region although the vertex test did not "
+                    "{}; calls where the clause min f >= delta - max_tol decided the label {} "
+                    "(must be 0); the give-up step: passes {}, vertices visited {}, triangles "
+                    "given up {}",
+                    round,
+                    il_mode,
+                    il_kept,
+                    il_given,
+                    il_clause,
+                    il_step_passes,
+                    il_step_visited,
+                    il_step_given);
+                il_kept = il_given = il_clause = 0;
+                il_step_passes = il_step_visited = il_step_given = 0;
+            }
+            if (cuts_rules) { // Task A2, log only: this round's cut rules (the comment at cr_at())
+                // Edges of the triangles at front vertices to which a rule applies now, at the end
+                // of Growth: main.tex leaves none at a vertex whose step ran last.
+                std::set<std::array<size_t, 2>> left;
+                for (const Tuple& tv : get_vertices()) {
+                    if (!on_front(tv.vid(*this))) continue;
+                    for (const auto& e : cf_edges_at(tv.vid(*this))) {
+                        size_t from = 0, to = 0;
+                        if (cr_test(e[0], e[1], from, to, false).first.clause != 0) left.insert(e);
+                    }
+                }
+                const auto cv = cr_curves();
+                size_t curves_bad = 0;
+                for (const auto& [c, x] : cr_curves0) {
+                    const auto it = cv.find(c);
+                    curves_bad += it == cv.end() || it->second != x;
+                }
+                for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
+                logger().info(
+                    "\t[grow] CUTS1 round {} (WMTK_GROW_CUTS=rules, WMTK_GROW_CUTS_FAIR {}): tau "
+                    "{:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran the rules {}, edge tests "
+                    "{}, Rule F pops {}; cuts R1 {}, X {}, D {}, of them of edges of tracked "
+                    "curves "
+                    "{} (of the domain wall {}); tracked curves whose components or V - E differ "
+                    "from the start's {} (must be 0); differences from main.tex, each must be 0: "
+                    "R1 edges left uncut, the root search stopped above tau' {}; X edges "
+                    "undecided, "
+                    "the highest value within the search's window at delta + max_tol {}; D edges "
+                    "undecided, the lowest value within its window at delta - max_tol {}; new "
+                    "vertices failing their clause's test {}; cuts on a pair of end positions cut "
+                    "in an earlier round (R3 undid the cut; main.tex's remeshing keeps cuts, 2D's "
+                    "R3 has no such rule) {}; edges of the triangles at front vertices to which a "
+                    "rule applies at the end of Growth {}",
+                    round,
+                    cuts_fair ? 1 : 0,
+                    cr_tau,
+                    cr_taup,
+                    max_tol,
+                    cr_r.calls,
+                    cr_r.tested,
+                    cr_r.pops,
+                    cr_r.cut[0],
+                    cr_r.cut[1],
+                    cr_r.cut[2],
+                    cr_r.tracked,
+                    cr_r.wall,
+                    curves_bad,
+                    cr_r.und[0].size(),
+                    cr_r.und[1].size(),
+                    cr_r.und[2].size(),
+                    cr_r.cls_bad,
+                    cr_r.again,
+                    left.size());
+                cr_r = CrRound();
+            }
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
