@@ -233,17 +233,43 @@ public:
         return true;
     }
     /// The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's,
-    /// or, where v_in is on the boundaries of several In entries that touch
-    /// (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is). As
-    /// in 3D.
+    /// or, where v_in is on the boundaries of several entries that touch
+    /// (m_shared_vertex_entries), the one whose selection's faces hold v_out; v_out in none of
+    /// them, the Out or Both entry with d_k(v_out) / target_k least. The first if none. As in 3D.
     size_t edge_entry(const size_t v_in, const size_t v_out) const
     {
         const auto it = m_shared_vertex_entries.find(v_in);
         if (it == m_shared_vertex_entries.end()) return offset_of(v_in);
         for (const size_t k : it->second) {
-            if (vertex_in_selection(k, v_out)) return k;
+            if (k < m_offset_has_faces.size() && m_offset_has_faces[k] &&
+                vertex_in_selection(k, v_out))
+                return k;
         }
-        return it->second.front();
+        size_t best = it->second.front();
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const size_t k : it->second) {
+            if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) continue;
+            const double s =
+                offset_distance(k, m_vertex_attribute[v_out].m_posf) / offset_target(k);
+            if (s < best_s) {
+                best_s = s;
+                best = k;
+            }
+        }
+        return best;
+    }
+    /// The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both
+    /// ends are shared, the first entry both are on. As in 3D.
+    size_t complex_edge_entry(const size_t u, const size_t v) const
+    {
+        const auto iu = m_shared_vertex_entries.find(u);
+        if (iu == m_shared_vertex_entries.end()) return offset_of(u);
+        const auto iv = m_shared_vertex_entries.find(v);
+        if (iv == m_shared_vertex_entries.end()) return offset_of(v);
+        for (const size_t k : iu->second) {
+            if (std::find(iv->second.begin(), iv->second.end(), k) != iv->second.end()) return k;
+        }
+        return offset_of(u);
     }
     /// Whether the edge from a complex vertex v_in (label != 0) to v_out (label 0) leads to the
     /// side of its entry's direction (edge_entry()): always but for In, where v_out must be inside
@@ -254,14 +280,16 @@ public:
         if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) return true;
         return vertex_in_selection(k, v_out);
     }
-    /// Per complex vertex on the boundaries of several entries (In entries that touch: their
+    /// Per complex vertex on the boundaries of several entries (entries that touch: their
     /// selections share it), those entries, ascending; VertexExtra2d::offset holds the first.
     /// label_input_complex(). As in 3D.
     std::map<size_t, std::vector<size_t>> m_shared_vertex_entries;
-    /// Per In entry, its complex (the selection's boundary) by vertex ids, as
-    /// label_input_complex() labels it: what init_input_complex_bvh() extracts for that entry
-    /// alone when entries touch, an edge they share once for each. Empty for other entries. 3D's
-    /// EntryComplex, one dimension down: the boundary of a 2D selection has no face.
+    /// Two entries touch and not both are In. As in 3D.
+    bool m_open_touch = false;
+    /// Per entry, its complex by vertex ids, as label_input_complex() labels it, but for the
+    /// closure of its own faces: what init_input_complex_bvh() extracts for that entry alone where
+    /// entries touch, an edge two entries share once for each. 3D's EntryComplex, one dimension
+    /// down.
     struct EntryComplex
     {
         std::set<std::array<size_t, 2>> edges;

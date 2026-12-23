@@ -230,7 +230,7 @@ labels -- bare geometry -- is held to as a whole, as before.
 The prismatic adapter accepts scalar `tag_0` and `offset_tag`, or the corresponding columns of
 `tags`. `vid` defaults to vertex row IDs; absent `labels` are derived from input-volume cells and
 correspondence. `corr_input_vid` names a source `vid`, with -1 for no correspondence. Enable `save_offset_correspondence` and disable offset
-optimization to obtain construction correspondence for the offset-to-prismatic workflow.
+optimization and label growth to obtain construction correspondence for the offset-to-prismatic workflow.
 
 C1's 36 DOF columns flatten its 12-by-3 face matrix in row order. UV vertices use `V`'s first two
 columns; UV faces correspond to surface face rows. Its unfinished tetrahedral mapping route is

@@ -1820,6 +1820,7 @@ TEST_CASE(
          {"offsets",
           nlohmann::json::array({{{"selection", "tag_0"}, {"output_tags", {"offset"}}}})},
          {"optimize_offset", false},
+         {"label_growth", false},
          {"save_offset_correspondence", true},
          {"check_manifoldness", false},
          {"num_threads", 1}},
