@@ -1,11 +1,13 @@
 # IPC Toolkit (https://github.com/ipc-sim/ipc-toolkit)
 # License: MIT
 #
-# Upstream, at polyfem's pin, so a build with both has one ipc. The esp work wmtk used to take
-# from the wildmeshing mirror of fsichetti/ipc-toolkit@upstream-merge (626e27e1) is upstream as
-# "Extremum Sum Potential (#259)", 7017fa9d. What wmtk uses from it is the `esp` subtree: the
-# Extremum-Sum Potential evaluated at arbitrary points (ArbitraryPointESP) and its analytic
-# gradient and Hessian, which the topological_offset component evaluates as its offset field.
+# Upstream main (253aecad) plus ipc-toolkit#333, which includes libigl's predicates by the headers
+# current libigl has. polyfem pins its own ipc, but its include(ipc_toolkit) finds this recipe, so
+# a build with both has one ipc. The esp work wmtk used to take from the wildmeshing mirror of
+# fsichetti/ipc-toolkit@upstream-merge (626e27e1) is upstream as "Extremum Sum Potential (#259)",
+# 7017fa9d. What wmtk uses from it is the `esp` subtree: the Extremum-Sum Potential evaluated at
+# arbitrary points (ArbitraryPointESP) and its analytic gradient and Hessian, which the
+# topological_offset component evaluates as its offset field.
 #
 # Only the topological_offset component links this. Core wmtk::toolkit does not, so nothing
 # here reaches tetwild, triwild or simwild.
@@ -37,7 +39,7 @@ include(CPM)
 CPMAddPackage(
     NAME ipc_toolkit
     GITHUB_REPOSITORY ipc-sim/ipc-toolkit
-    GIT_TAG dff05854d74617f1e21ccb2bb321c45d7b4c6802
+    GIT_TAG d06fc84bb4d4b5a200c5b2100c8ed6313cbf8790
     OPTIONS
     "IPC_TOOLKIT_BUILD_TESTS OFF"
     "IPC_TOOLKIT_BUILD_PYTHON OFF"
@@ -45,12 +47,13 @@ CPMAddPackage(
     "IPC_TOOLKIT_WITH_SIMD OFF"
 )
 
-# SIMD OFF, so that every binary has one Eigen configuration. ipc-toolkit's SIMD branch compiles
-# it for the host CPU (its FindSIMD settles on -march=native) and ends with
+# SIMD OFF. ipc-toolkit's SIMD branch compiles it for the host CPU (its FindSIMD settles on
+# -march=native) and turns Eigen's vectorization off: since ipc-toolkit#297 on Eigen3::Eigen, so in
+# the whole build, core wmtk included. Before that it ended with
 #
 #   target_compile_definitions(ipc_toolkit PUBLIC EIGEN_DONT_VECTORIZE=1)
 #
-# which reaches only what links ipc: the topological_offset component and, through it, wmtk_app,
+# which reached only what links ipc: the topological_offset component and, through it, wmtk_app,
 # the Python module, manifold_extraction and (WMTK_WITH_POLYFEM) polyfem. Core
 # wildmeshing_toolkit and the other components stay vectorized. The two halves then instantiate
 # the same Eigen templates with different arithmetic under the same names, the linker keeps one
@@ -67,7 +70,7 @@ CPMAddPackage(
 # tetwild_crown run on 10 threads), and all 55 match between the Python module and wmtk_app. The
 # cost is ipc's xsimd kernels (distances, barrier, tangent bases): ipc uses its scalar code for
 # them. The wildmeshing fork's esp (626e27e1) static_asserted that Eigen vectorization was off,
-# which kept SIMD on; upstream's (7017fa9d, here at dff05854) does not.
+# which kept SIMD on; upstream's (7017fa9d) does not.
 
 # ipc-toolkit links its hash-map backends PRIVATE, but leaks them through the PUBLIC header
 # ipc/utils/unordered_map_and_set.hpp, so any consumer including it fails to find
