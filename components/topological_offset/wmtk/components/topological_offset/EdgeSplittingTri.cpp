@@ -124,19 +124,19 @@ bool TopoOffsetTriMesh::t_ops_cannot_advance_kept(const std::vector<size_t>& fid
     // edges of s (its far ends' links, and whether their vertices are on S), so s is read again
     // when it lies within two edges of a vertex of fids.
     if (m_t_ops_cannot_advance.empty() || !m_t_ops_can_advance) return true;
-    std::set<size_t> near;
+    std::set<size_t> within_two_edges; // not `near`: <windows.h> defines it empty
     for (const size_t fid : fids) {
-        for (const size_t v : oriented_tri_vids(fid)) near.insert(v);
+        for (const size_t v : oriented_tri_vids(fid)) within_two_edges.insert(v);
     }
     for (int ring = 0; ring < 2; ++ring) {
-        const std::set<size_t> from = near;
+        const std::set<size_t> from = within_two_edges;
         for (const size_t v : from) {
             for (const size_t g : get_one_ring_fids_for_vertex(v)) {
-                for (const size_t u : oriented_tri_vids(g)) near.insert(u);
+                for (const size_t u : oriented_tri_vids(g)) within_two_edges.insert(u);
             }
         }
     }
-    for (const size_t v : near) {
+    for (const size_t v : within_two_edges) {
         if (v < m_t_ops_cannot_advance.size() && m_t_ops_cannot_advance[v] &&
             m_t_ops_can_advance(v)) {
             ++m_t_ops_cannot_advance_refused;

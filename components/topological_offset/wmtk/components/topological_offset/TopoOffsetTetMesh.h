@@ -734,7 +734,8 @@ public:
     /// written: the output takes only the face-tag bits (io::collect_input_set_tags()).
     void assign_face_labels();
     /// The held surfaces' curves and points, as tetwild and simwild hold theirs: the order-2 edges
-    /// (rims, non-manifold edges where labelled regions meet) tagged and held in tubes around
+    /// (rims, non-manifold edges where labelled regions meet, edges where one input's surface ends
+    /// against another's: the base's holds_order2_edge_at()) tagged and held in tubes around
     /// themselves, of half-width order2_envelope_ratio x envelope_size, one per label, and the
     /// curve ends and junctions anchored at that radius. After build_envelopes() and before the
     /// march, so the front, which the march makes, is never among them. Until 2026-11 the offset
@@ -3698,6 +3699,16 @@ public:
     /// refuses the try when it is positive, as its last refusal.
     bool m_ge_slide_pending = false;
     double m_ge_slide_dB = 0.;
+    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
+    /// of a vertex of role 3, read by smooth_front_to_forbidden().
+    std::function<Vector3d(size_t)> m_t_ops_grow_contact_target;
+    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
+    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
+    std::array<size_t, 5> m_grow_contact_why{};
+    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
+    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
+    /// m_grow_contact_why's reasons).
+    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
     /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
@@ -3741,6 +3752,13 @@ public:
     /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
     /// smoothing_position_is_allowed() is taken.
     bool smooth_front_on_level_set(const Tuple& t);
+    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target y
+    /// (m_t_ops_grow_contact_target): each candidate x + 2^-k (y - x), k <
+    /// project_line_search_steps, as smooth_front_on_level_set()'s tries; the first that inverts
+    /// no tet, leaves every tet of the ring at AMIPS at most max(stop_energy, the ring's worst
+    /// before), passes smoothing_position_is_allowed(), the front rule (m_t_ops_grow_front_ok) and
+    /// the grow check (m_t_ops_grow_check) is taken.
+    bool smooth_front_to_forbidden(const Tuple& t);
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
@@ -3867,8 +3885,9 @@ public:
         VectorXd s_err, s_over, s_signed, s_dist_ratio, s_sq, s_face, s_point;
     };
     /// The mesh's part of write_vtu(): every array of the four files. Does not change the mesh
-    /// (the band-region map it re-derives is put back).
-    VtuFrame gather_vtu_frame(const std::string& path);
+    /// (the band-region map it re-derives is put back). `result`: the per-cell energy fields,
+    /// which a result does not keep, are left NaN.
+    VtuFrame gather_vtu_frame(const std::string& path, bool result = false);
     /// The files' part: paraviewo encodes and writes `frame`, nothing else is read. A debug
     /// frame carries every field; a `result` only the tags, the data fields and two annotations.
     /// Logs each file once written (for a debug frame, on the writer thread); none into `output`.
@@ -3955,7 +3974,7 @@ private:
     /// swap_capture_surface_sides() instead.
     bool swap_capture_tag(const std::vector<size_t>& tids);
     /// The fold edges (fold_test(), as count_folds() applies it) among the edges of the front
-    /// faces of tets tids; with vid set, only the faces holding vid (smooth_after()'s role-4 test,
+    /// faces of tets tids; with vid set, only the faces holding vid (smooth_after()'s role-6 test,
     /// whose code this is). Reads the tets' labels as stored.
     size_t fold_count_on_faces(const std::vector<size_t>& tids, size_t vid);
     /// Task G (WMTK_GROW_NOFOLD_R3): told each move's vertex before the move (smooth_before()).

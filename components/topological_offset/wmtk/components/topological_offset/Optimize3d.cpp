@@ -41,7 +41,7 @@ void face_attribute_tracker(
 } // namespace wmtk
 
 namespace wmtk::components::topological_offset {
-// Task G2, log only: role-4 front steps refused by the fold guard (run total).
+// Task G2, log only: role-6 front steps refused by the fold guard (run total).
 std::atomic<size_t> g_be_fold_refused{0};
 
 /**
@@ -2273,27 +2273,30 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
         // The grow loop's smoothing pass: a front vertex on the level set slides on it. As 2D's.
         if (m_t_ops_grow_smooth_role) {
             if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
-            // Role 3 (env WMTK_GROW_BAND_ENERGY, 12-19 evening, scratch; TOpsGrow3d.cpp): the old
+            if (m_t_ops_grow_smooth_role(vid) == 3) return smooth_front_to_forbidden(t);
+            // Role 5 (env WMTK_GROW_BAND_ENERGY, 12-19 evening, scratch; TOpsGrow3d.cpp): the old
             // loop's front step, called under the loop's rules as the loop calls it below
             // (smooth_vertex_under_energy(), front): smoothing_extra_energy() gives the ring's
             // AMIPS term and the exact band term, smoothing_solver() the loop's stopping rule,
             // swept_accept() the decision. The grow loop's labels are the loop's (band = label 2,
             // cell_is_offset_band()), and its band integral is the one it reads (m_band_exact).
             // invariants() then asks the grow loop's (C) as for every R3 move.
-            // Role 4 (=after_nofold): role 3, refused when it raises the number of folds
+            // Role 6 (=after_nofold): role 5, refused when it raises the number of folds
             // (fold_test(), as count_folds() applies it) on the front edges of the front faces
             // at vid, the only edges whose two front faces the move can turn.
+            // Roles 5 and 6 were 3 and 4 until PR 1253's step 8, whose contact slide is role 3
+            // (above).
             const int grow_role = m_t_ops_grow_smooth_role(vid);
-            if (grow_role == 3 || grow_role == 4) {
+            if (grow_role == 5 || grow_role == 6) {
                 const auto local_folds = [&]() {
                     return fold_count_on_faces(get_one_ring_tids_for_vertex(vid), vid);
                 };
-                const size_t folds_before = grow_role == 4 ? local_folds() : 0;
+                const size_t folds_before = grow_role == 6 ? local_folds() : 0;
                 m_op_rules = OpRules::Loop;
                 smoothing_solver();
                 bool ok = smooth_vertex_under_energy(t, true);
                 m_op_rules = OpRules::TetWild;
-                if (ok && grow_role == 4 && local_folds() > folds_before) {
+                if (ok && grow_role == 6 && local_folds() > folds_before) {
                     ++g_be_fold_refused; // Task G2, log only
                     // counted as smooth_vertex_under_energy() counts its own refusal
                     --m_smooth_rejects.accepted;

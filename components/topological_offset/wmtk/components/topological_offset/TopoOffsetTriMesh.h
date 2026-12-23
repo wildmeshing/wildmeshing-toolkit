@@ -3459,6 +3459,24 @@ public:
     /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
     /// level set, read by smoothing_position_is_allowed().
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
+    /// The grow loop's R3d sets it: a role-1 move off the tracked curves whose full step the grow
+    /// check refuses tries x0 + 2^-k (y - x0), k < project_line_search_steps, each under the
+    /// engine's tests and the grow check (Optimize2d.cpp smooth_after()). The flag
+    /// m_t_ops_grow_checked says the check already passed on the mesh as it stands. As 3D's.
+    bool m_t_ops_grow_smooth_tries = false;
+    bool m_t_ops_grow_checked = false;
+    bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop2d.cpp)
+    size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
+    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
+    /// of a vertex of role 3, read by smooth_front_to_forbidden(). As 3D's.
+    std::function<Vector2d(size_t)> m_t_ops_grow_contact_target;
+    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
+    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
+    std::array<size_t, 5> m_grow_contact_why{};
+    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
+    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
+    /// m_grow_contact_why's reasons).
+    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
     /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
     /// front edge at vid further outside delta +- tol than it was at x, read by
@@ -3478,6 +3496,10 @@ public:
     /// worst AMIPS of the ring (smoothing_ring_energy()) and passes
     /// smoothing_position_is_allowed() is taken; none, and the vertex stays.
     bool smooth_front_on_level_set(const Tuple& t);
+    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target, as 3D's
+    /// smooth_front_to_forbidden(), the grow check asked on each try (m_t_ops_grow_checked), as
+    /// smooth_front_on_level_set() asks it under m_t_ops_grow_slide_tries.
+    bool smooth_front_to_forbidden(const Tuple& t);
     /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
     CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
@@ -3501,7 +3523,8 @@ public:
     /// (init_surfaces_and_boundaries(); the curve group among them), so what 3D tags and holds in
     /// tubes here -- its order-2 edges and feature curves, codimension 2 -- is in 2D a point,
     /// held by an anchor (the base's anchor_feature_points()): every vertex where the tracked
-    /// curves end (one tracked segment) or three or more meet, at order2_envelope_ratio x
+    /// curves end (one tracked segment), three or more meet, or one input's curve ends against
+    /// another's (some label on exactly one of its tracked segments), at order2_envelope_ratio x
     /// envelope_size, 3D's order-2 edges; every input point (a point block,
     /// VertexExtra2d::point_inputs), selected or not, with its label, at feature_envelope_ratio x
     /// envelope_size, 3D's feature curves and points; and the isolated points of a complex

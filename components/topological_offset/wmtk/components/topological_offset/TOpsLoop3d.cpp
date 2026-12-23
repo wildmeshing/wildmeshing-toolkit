@@ -1016,18 +1016,18 @@ void TopoOffsetTetMesh::t_ops_loop()
         }
         k.one_disk = !k.D.empty() && !k.L.empty() && is_disk(k.L);
         if (!k.one_disk) return k;
-        std::set<size_t> far;
+        std::set<size_t> far_ends; // not `far`: <windows.h> defines it empty
         std::set<std::array<size_t, 2>> LE;
         for (size_t i = 0; i < k.L.size(); ++i) {
             for (const size_t v : k.L[i]) {
-                if (!k.DV.count(v)) far.insert(v);
+                if (!k.DV.count(v)) far_ends.insert(v);
             }
             for (const auto& e : edges_of(k.L[i])) {
                 if (!k.DE.count(e)) LE.insert(e);
             }
             k.off[2] += front_opposite(k.L_tid[i], s);
         }
-        for (const size_t x : far) k.off[0] += onS(x);
+        for (const size_t x : far_ends) k.off[0] += onS(x);
         for (const auto& e : LE) {
             for (const size_t t : get_incident_tids_for_edge(e[0], e[1])) {
                 if (m_tet_attribute[t].label != 0) {
@@ -1112,17 +1112,17 @@ void TopoOffsetTetMesh::t_ops_loop()
         lo.one_disk = lo.loose == 0 && !lo.tri.empty() && is_disk(lo.tri);
         return lo;
     };
-    // The decision at s, read from the mesh alone, as 2D's TakePlan. k: s's link. far: the far
-    // ends, breadth first over L''s edges from dL', ties by id (4.: the order the far ends are
-    // judged in and their fans added in); at: a far end's place in far. Per far end: kind (0
-    // joins unsplit, its root at t >= 1; 1 split at t; 2 no root found) and why (kKept or what
+    // The decision at s, read from the mesh alone, as 2D's TakePlan. k: s's link. far_ends: the
+    // far ends, breadth first over L''s edges from dL', ties by id (4.: the order the far ends
+    // are judged in and their fans added in); at: a far end's place in far_ends. Per far end: kind
+    // (0 joins unsplit, its root at t >= 1; 1 split at t; 2 no root found) and why (kKept or what
     // refuses it). Per triangle of k.L: weld, taken. fan: the front fans' cells (their far
     // end, the cell's corners), in the order their far ends were accepted. sig: the edges of
     // sigma (s on T), sigma: the places of its far ends. s_why: why s takes nothing.
     struct TakePlan
     {
         SLink k;
-        std::vector<size_t> far;
+        std::vector<size_t> far_ends; // not `far`: <windows.h> defines it empty
         std::map<size_t, size_t> at;
         std::vector<int> kind, why;
         std::vector<double> t;
@@ -1186,10 +1186,10 @@ void TopoOffsetTetMesh::t_ops_loop()
         }
         std::sort(by_level.begin(), by_level.end());
         for (const auto& lv : by_level) {
-            p.at[lv.second] = p.far.size();
-            p.far.push_back(lv.second);
+            p.at[lv.second] = p.far_ends.size();
+            p.far_ends.push_back(lv.second);
         }
-        const size_t m = p.far.size();
+        const size_t m = p.far_ends.size();
         p.kind.assign(m, 0);
         p.why.assign(m, kKept);
         p.t.assign(m, 0.);
@@ -1200,7 +1200,7 @@ void TopoOffsetTetMesh::t_ops_loop()
         // splits (s, x) there, and where it leaves the edge x joins unsplit, x then inside. x
         // beyond with no point found is refused.
         for (size_t j = 0; j < m; ++j) {
-            const size_t x = p.far[j];
+            const size_t x = p.far_ends[j];
             if (on_level_set(x)) continue;
             const double t = trace_root(s, x);
             if (t > 0.) {
@@ -1264,7 +1264,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                 if (on_T({f[0], f[1], f[2]})) ok = false;
             }
             for (const size_t j : p.sigma) {
-                if (ok && p.kind[j] != 1 && !one_piece(lkT(p.far[j], true), true)) ok = false;
+                if (ok && p.kind[j] != 1 && !one_piece(lkT(p.far_ends[j], true), true)) ok = false;
             }
             if (!ok) {
                 p.s_why = kSigmaAtS;
@@ -1277,7 +1277,7 @@ void TopoOffsetTetMesh::t_ops_loop()
         // end on T to be split too, s off T.
         for (size_t j = 0; j < m; ++j) {
             if (p.kind[j] == 1 && m_offset_params.t_ops_gap_no_split && !s_on_T &&
-                on_T({p.far[j]})) {
+                on_T({p.far_ends[j]})) {
                 p.why[j] = kOnSigma;
             }
             // EXPERIMENTAL_t_ops_sigma_layer (12-10; a new refusal to be agreed): O stays in
@@ -1285,13 +1285,13 @@ void TopoOffsetTetMesh::t_ops_loop()
             if (m_offset_params.t_ops_sigma_layer && !s_on_T && p.why[j] == kKept &&
                 p.kind[j] != 2) {
                 const double fs = m_vertex_extra[s].m_sigma_f;
-                const double fx = m_vertex_extra[p.far[j]].m_sigma_f;
+                const double fx = m_vertex_extra[p.far_ends[j]].m_sigma_f;
                 const bool past =
                     p.kind[j] == 1 ? fs + p.t[j] * (fx - fs) > 0.5 : fx > 0.5 && fx < 1.;
                 if (past) p.why[j] = kPastLayer;
             }
             if (p.kind[j] != 0) continue;
-            if (frozen(p.far[j])) {
+            if (frozen(p.far_ends[j])) {
                 p.why[j] = kWall;
             }
             // A far end on T with s off T that would join is judged by Rule B at x in judge()
@@ -1406,7 +1406,7 @@ void TopoOffsetTetMesh::t_ops_loop()
         // or an inner vertex; s and the simplices with s left out, which the rule at s reads);
         // x on T where Rule B fails at x (below).
         const auto judge = [&](const size_t j) {
-            const size_t x = p.far[j];
+            const size_t x = p.far_ends[j];
             const LinkOn lo = link_on(x, in_Sp, s, split_fn);
             if (!lo.one_disk) {
                 p.why[j] = kXNotOneDisk;
@@ -1532,14 +1532,15 @@ void TopoOffsetTetMesh::t_ops_loop()
             acc.clear();
             p.fan.clear();
             for (size_t j = 0; j < m; ++j) {
-                if (refV.count(p.far[j])) p.why[j] = why0[j];
+                if (refV.count(p.far_ends[j])) p.why[j] = why0[j];
             }
             for (size_t j = 0; j < m; ++j) {
-                if (p.kind[j] == 1 && p.why[j] == kKept && refV.count(p.far[j]) && !w_ok(p.far[j]))
+                if (p.kind[j] == 1 && p.why[j] == kKept && refV.count(p.far_ends[j]) &&
+                    !w_ok(p.far_ends[j]))
                     p.why[j] = kWNotOneDisk;
             }
             for (size_t j = 0; j < m; ++j) {
-                if (p.kind[j] == 0 && p.why[j] == kKept && refV.count(p.far[j])) judge(j);
+                if (p.kind[j] == 0 && p.why[j] == kKept && refV.count(p.far_ends[j])) judge(j);
             }
             std::vector<char> made(n, 0);
             for (size_t i = 0; i < n; ++i) made[i] = in_ref[i] && all_kept(i);
@@ -2652,8 +2653,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                     if (p.taken[i]) TV.insert(L[i].begin(), L[i].end());
                 }
                 std::map<size_t, size_t> r; // a split far end -> its split point
-                for (size_t j = 0; j < p.far.size(); ++j) {
-                    const size_t y = p.far[j];
+                for (size_t j = 0; j < p.far_ends.size(); ++j) {
+                    const size_t y = p.far_ends[j];
                     if (p.kind[j] != 1 || !TV.count(y)) continue;
                     if (NUM_THREADS != 0) reserve_free_slots(cell_slot_bound(edge_from(s, y)), 1);
                     r[y] = split_at(s, y, p.t[j]);
@@ -2681,8 +2682,8 @@ void TopoOffsetTetMesh::t_ops_loop()
                     ++c.fan_cells;
                 }
                 std::vector<size_t> joined;
-                for (size_t j = 0; j < p.far.size(); ++j) {
-                    if (p.kind[j] == 0 && TV.count(p.far[j])) joined.push_back(p.far[j]);
+                for (size_t j = 0; j < p.far_ends.size(); ++j) {
+                    if (p.kind[j] == 0 && TV.count(p.far_ends[j])) joined.push_back(p.far_ends[j]);
                 }
                 untrack_covered(s);
                 for (const size_t x : joined) untrack_covered(x);
@@ -2784,7 +2785,7 @@ void TopoOffsetTetMesh::t_ops_loop()
                     std::string ends;
                     for (size_t j = 0; j < p.why.size(); ++j) {
                         if (p.why[j] == kKept) continue;
-                        ends += fmt::format(" {} ({})", p.far[j], take_why_name[p.why[j]]);
+                        ends += fmt::format(" {} ({})", p.far_ends[j], take_why_name[p.why[j]]);
                     }
                     logger().info(
                         "\t[t_ops] vertex take at s {} ({:.6g}, {:.6g}, {:.6g}), (d - delta) / "
@@ -3715,6 +3716,77 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
         for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);
         return true;
     }
+    va.m_posf = x;
+    va.set_pos_to_posf();
+    return false;
+}
+
+bool TopoOffsetTetMesh::smooth_front_to_forbidden(const Tuple& t)
+{
+    // See the declaration. The quality bound is the quality exit's (stop_energy), or the ring's
+    // worst where it is already above it: a layer l_k / 2 thick at the forbidden set is thin
+    // against the cells, so a rule of no worse quality would refuse every move.
+    const size_t vid = t.vid(*this);
+    const Vector3d y = m_t_ops_grow_contact_target(vid);
+    const std::vector<Tuple> ring = get_one_ring_tets_for_vertex(t);
+    VertexAttributes& va = m_vertex_attribute[vid];
+    const Vector3d x = va.m_posf;
+    double bound = m_params.stop_energy;
+    for (const Tuple& loc : ring) bound = std::max(bound, std::cbrt(get_quality(loc)));
+    // EXPERIMENTAL step 8, seventh try: a vertex on a tracked surface or curve takes the
+    // engine's held move (smooth_vertex_3d()'s projected step): each try projected onto its pull
+    // envelope (smoothing_energy_envelope()), its tracked edges kept in their tubes
+    // (feature_edges_at_vertex_inside()) and its tracked faces in their envelopes
+    // (smoothing_containment_envelope()); a refusal there counts as the position's.
+    const bool on_curve = m_track_feature_edges && vertex_has_tagged_edge(vid);
+    const bool on_surface = va.m_is_on_surface;
+    const std::shared_ptr<Envelope> pull =
+        on_surface || on_curve ? smoothing_energy_envelope(vid) : nullptr;
+    const auto contained = [&]() {
+        if (on_curve && !feature_edges_at_vertex_inside(vid)) return false;
+        if (!on_surface) return true;
+        const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid);
+        for (const simplex::Face& f : surf.faces()) {
+            const auto& fv = f.vertices();
+            const size_t fid = std::get<1>(tuple_from_face(fv));
+            const std::shared_ptr<Envelope> env =
+                smoothing_containment_envelope(vid, fv, m_face_attribute[fid]);
+            if (env && env->is_outside(
+                           std::array<Vector3d, 3>{
+                               {m_vertex_attribute[fv[0]].m_posf,
+                                m_vertex_attribute[fv[1]].m_posf,
+                                m_vertex_attribute[fv[2]].m_posf}}))
+                return false;
+        }
+        return true;
+    };
+    int mask = 0;
+    for (int k = 0; k < m_params.project_line_search_steps; ++k) {
+        Vector3d p = x + std::ldexp(1., -k) * (y - x);
+        if (pull) {
+            Vector3d q;
+            pull->nearest_point(p, q);
+            p = q;
+        }
+        va.m_posf = p;
+        va.set_pos_to_posf();
+        int why = -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i) why = is_inverted(ring[i]) ? 0 : -1;
+        for (size_t i = 0; why < 0 && i < ring.size(); ++i)
+            why = std::cbrt(get_quality(ring[i])) <= bound ? -1 : 1;
+        if (why < 0 && (!smoothing_position_is_allowed(vid, p) || !contained())) why = 2;
+        if (why < 0 && m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, p)) why = 3;
+        if (why < 0 && m_t_ops_grow_check && !m_t_ops_grow_check(ring)) why = 4;
+        if (why >= 0) {
+            if (k == 0) ++m_grow_contact_why[size_t(why)];
+            mask |= 1 << why;
+            continue;
+        }
+        if (m_t_ops_grow_check) m_t_ops_grow_checked = true;
+        for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);
+        return true;
+    }
+    if (m_t_ops_grow_contact_refused) m_t_ops_grow_contact_refused(vid, mask);
     va.m_posf = x;
     va.set_pos_to_posf();
     return false;
