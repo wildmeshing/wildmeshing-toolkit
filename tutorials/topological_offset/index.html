@@ -3779,8 +3779,9 @@ front onto the target and restoring the quality is the job of the
 <code>{"selection": ..., "output_tags": [...], "target_distance": ...}</code>; only <code>selection</code> is
 required. The runs on this page have one entry. Several entries are independent offsets, each
 with its own band, output tags and distance, built in one march; two selections may share no
-cell, and touch only if both grow inward, each band into its own selection. The other options
-are set once for the run.</p>
+cell, and may touch on their boundaries (a rod welded to a shell): no band enters another
+entry's cells, and where two bands meet each place takes the entry whose level set holds it
+most deeply. The other options are set once for the run.</p>
 <h3 id="which-side-selection-direction">Which side: <code>selection</code>, <code>direction</code><a class="headerlink" href="#which-side-selection-direction" title="Permanent link">&para;</a></h3>
 <p>An entry's <code>selection</code> names what to offset: a region, as in the first run, a sheet, a curve, or
 an expression of them (below). The band grows from its boundary, on the side the entry's
@@ -4014,7 +4015,8 @@ counted before and after the construction, and a change stops the run
   above 0 the optimization's result changes slightly from run to run (the tet counts above);
   0 runs sequentially.</li>
 <li><strong>For prismatic meshes</strong>, <a href="../../reference/topological_offset/#save_offset_correspondence"><code>save_offset_correspondence</code></a>
-  records which input vertex each marched vertex came from; it needs <code>optimize_offset</code> false.</li>
+  records which input vertex each marched vertex came from; it needs <code>optimize_offset</code> and
+  <code>label_growth</code> false.</li>
 </ul>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>

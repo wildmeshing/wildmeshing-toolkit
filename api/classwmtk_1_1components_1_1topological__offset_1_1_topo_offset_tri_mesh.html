@@ -236,6 +236,8 @@ Public Member Functions</h2></td></tr>
 <tr class="separator:a4068bf760a8d54b6e87336fd5807574b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a53d2326b780ef5679c1fd4c3a9078c90" id="r_a53d2326b780ef5679c1fd4c3a9078c90"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a53d2326b780ef5679c1fd4c3a9078c90">edge_entry</a> (const size_t v_in, const size_t v_out) const</td></tr>
 <tr class="separator:a53d2326b780ef5679c1fd4c3a9078c90"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abebc2ebac478be19eef57e5e0a1629ec" id="r_abebc2ebac478be19eef57e5e0a1629ec"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#abebc2ebac478be19eef57e5e0a1629ec">complex_edge_entry</a> (const size_t u, const size_t v) const</td></tr>
+<tr class="separator:abebc2ebac478be19eef57e5e0a1629ec"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1572d6d4ef0342c68ab83893f55e73d9" id="r_a1572d6d4ef0342c68ab83893f55e73d9"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a1572d6d4ef0342c68ab83893f55e73d9">on_offset_side</a> (const size_t v_in, const size_t v_out) const</td></tr>
 <tr class="separator:a1572d6d4ef0342c68ab83893f55e73d9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a456780980cfc225aeaab94089d43f80f" id="r_a456780980cfc225aeaab94089d43f80f"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a456780980cfc225aeaab94089d43f80f">band_face_entry</a> (size_t fid) const</td></tr>
@@ -1530,6 +1532,10 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>m_curve_E</b></td
 <tr class="separator:a3fd5678d50f92d4ce886911f8d1429e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaabd52bd1b8acd010767e3ae038ac82b" id="r_aaabd52bd1b8acd010767e3ae038ac82b"><td class="memItemLeft" align="right" valign="top">std::map&lt; size_t, std::vector&lt; size_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aaabd52bd1b8acd010767e3ae038ac82b">m_shared_vertex_entries</a></td></tr>
 <tr class="separator:aaabd52bd1b8acd010767e3ae038ac82b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af708ab076b1808e7c18b587d7229ad4d" id="r_af708ab076b1808e7c18b587d7229ad4d"><td class="memItemLeft" align="right" valign="top"><a id="af708ab076b1808e7c18b587d7229ad4d" name="af708ab076b1808e7c18b587d7229ad4d"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_open_touch</b> = false</td></tr>
+<tr class="memdesc:af708ab076b1808e7c18b587d7229ad4d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Two entries touch and not both are In. As in 3D. <br /></td></tr>
+<tr class="separator:af708ab076b1808e7c18b587d7229ad4d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac37c08d03f2f9239cd969b0f0a2e0c0d" id="r_ac37c08d03f2f9239cd969b0f0a2e0c0d"><td class="memItemLeft" align="right" valign="top"><a id="ac37c08d03f2f9239cd969b0f0a2e0c0d" name="ac37c08d03f2f9239cd969b0f0a2e0c0d"></a>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_entry_complex.html">EntryComplex</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_entry_complex</b></td></tr>
 <tr class="separator:ac37c08d03f2f9239cd969b0f0a2e0c0d"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -3305,6 +3311,43 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 
 </div>
 </div>
+<a id="abebc2ebac478be19eef57e5e0a1629ec" name="abebc2ebac478be19eef57e5e0a1629ec"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abebc2ebac478be19eef57e5e0a1629ec">&#9670;&#160;</a></span>complex_edge_entry()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTriMesh::complex_edge_entry </td>
+          <td>(</td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>u</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>v</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both ends are shared, the first entry both are on. As in 3D. </p>
+
+</div>
+</div>
 <a id="a05db3574fb4cc9faca744b216b5e30ef" name="a05db3574fb4cc9faca744b216b5e30ef"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a05db3574fb4cc9faca744b216b5e30ef">&#9670;&#160;</a></span>compute_distance_deviation()</h2>
 
@@ -3454,7 +3497,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's, or, where v_in is on the boundaries of several In entries that touch (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is). As in 3D. </p>
+<p>The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's, or, where v_in is on the boundaries of several entries that touch (m_shared_vertex_entries), the one whose selection's faces hold v_out; v_out in none of them, the Out or Both entry with d_k(v_out) / target_k least. The first if none. As in 3D. </p>
 
 </div>
 </div>
@@ -8299,7 +8342,7 @@ false) - amips_before) plus <a class="el" href="classwmtk_1_1components_1_1topol
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Per complex vertex on the boundaries of several entries (In entries that touch: their selections share it), those entries, ascending; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html#a710b43806e14b0bf10ed0b6a5db69682">VertexExtra2d::offset</a> holds the first. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a0c0888f13524e6cbc0b9f2a817ea4c0f">label_input_complex()</a>. As in 3D. </p>
+<p>Per complex vertex on the boundaries of several entries (entries that touch: their selections share it), those entries, ascending; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html#a710b43806e14b0bf10ed0b6a5db69682">VertexExtra2d::offset</a> holds the first. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a0c0888f13524e6cbc0b9f2a817ea4c0f">label_input_complex()</a>. As in 3D. </p>
 
 </div>
 </div>

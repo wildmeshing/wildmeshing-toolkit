@@ -306,6 +306,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_sheet_tag</b> (int
 <tr class="separator:a49e8f8d94eeb08f1c87888bab85288dd"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae7000e646cb4e370c0cd1b56203bb9ba" id="r_ae7000e646cb4e370c0cd1b56203bb9ba"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae7000e646cb4e370c0cd1b56203bb9ba">edge_entry</a> (const size_t v_in, const size_t v_out) const</td></tr>
 <tr class="separator:ae7000e646cb4e370c0cd1b56203bb9ba"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0b87cddf647b89e86d01e18cd5998ef0" id="r_a0b87cddf647b89e86d01e18cd5998ef0"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a0b87cddf647b89e86d01e18cd5998ef0">complex_edge_entry</a> (const size_t u, const size_t v) const</td></tr>
+<tr class="separator:a0b87cddf647b89e86d01e18cd5998ef0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1e25764dc8971c8669ee944307bfc056" id="r_a1e25764dc8971c8669ee944307bfc056"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a1e25764dc8971c8669ee944307bfc056">on_offset_side</a> (const size_t v_in, const size_t v_out) const</td></tr>
 <tr class="separator:a1e25764dc8971c8669ee944307bfc056"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a9bcaf4eee0ef1f53f137cb8041902850" id="r_a9bcaf4eee0ef1f53f137cb8041902850"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9bcaf4eee0ef1f53f137cb8041902850">band_cell_entry</a> (size_t tid) const</td></tr>
@@ -1948,6 +1950,8 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>m_sheet_F</b></td
 <tr class="separator:a115d3988f31d16ac3cc5b00e108cd4fb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac5c5b7d1d721793a848c35b38df187f1" id="r_ac5c5b7d1d721793a848c35b38df187f1"><td class="memItemLeft" align="right" valign="top">std::map&lt; size_t, std::vector&lt; size_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac5c5b7d1d721793a848c35b38df187f1">m_shared_vertex_entries</a></td></tr>
 <tr class="separator:ac5c5b7d1d721793a848c35b38df187f1"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa9f58e041c1b67f2dbf463b5285b3afe" id="r_aa9f58e041c1b67f2dbf463b5285b3afe"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa9f58e041c1b67f2dbf463b5285b3afe">m_open_touch</a> = false</td></tr>
+<tr class="separator:aa9f58e041c1b67f2dbf463b5285b3afe"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a51cf6668a47a648ee74254e596446928" id="r_a51cf6668a47a648ee74254e596446928"><td class="memItemLeft" align="right" valign="top"><a id="a51cf6668a47a648ee74254e596446928" name="a51cf6668a47a648ee74254e596446928"></a>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_entry_complex.html">EntryComplex</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_entry_complex</b></td></tr>
 <tr class="separator:a51cf6668a47a648ee74254e596446928"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -3396,7 +3400,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The entry of a band cell (label 2): its complex vertex's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>), or, at a vertex several In entries share, the one whose selection holds the cell &ndash; by its tags before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a> overwrites them; after it, by the output tags it wrote (m_band_tags_entry), else by the winding number of the selection as captured (m_offset_queries). 0 with one entry. </p>
+<p>The entry of a band cell (label 2): its complex vertex's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>), or, at a vertex several entries share, the In one whose selection holds the cell &ndash; by its tags before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a> overwrites them; after it, by the output tags it wrote (m_band_tags_entry), else by the winding number of the selection as captured (m_offset_queries) &ndash; and else the Out or Both one whose level set holds its centroid most deeply, (d - target) / target least. 0 with one entry. </p>
 
 </div>
 </div>
@@ -4566,6 +4570,43 @@ simplex has an empty input set" (a front face has no labels). </p>
 
 </div>
 </div>
+<a id="a0b87cddf647b89e86d01e18cd5998ef0" name="a0b87cddf647b89e86d01e18cd5998ef0"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0b87cddf647b89e86d01e18cd5998ef0">&#9670;&#160;</a></span>complex_edge_entry()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTetMesh::complex_edge_entry </td>
+          <td>(</td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>u</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>v</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both ends are shared (m_shared_vertex_entries), the first entry both are on. </p>
+
+</div>
+</div>
 <a id="ab107f83350d3b765f5431ab04134c60e" name="ab107f83350d3b765f5431ab04134c60e"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ab107f83350d3b765f5431ab04134c60e">&#9670;&#160;</a></span>compute_distance_deviation()</h2>
 
@@ -4683,7 +4724,7 @@ template&lt;typename F &gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's, or, where v_in is on the boundaries of several In entries that touch (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is). </p>
+<p>The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's, or, where v_in is on the boundaries of several entries that touch (m_shared_vertex_entries), the one whose selection's cells hold v_out (an In entry, or a Both entry's inward side: no band enters another entry's cells); v_out in none of them, in open space, the Out or Both entry whose level set reaches furthest along the edge &ndash; d_k(v_out) / target_k least, the rule band cells take (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a16a4e3819d56e907cc85089ea7c2f071" title="place_piece() of a cell: the nearest piece, at the cell&#39;s centroid, of the entry whose band it is....">cell_piece()</a>). The first if none. </p>
 
 </div>
 </div>
@@ -6238,7 +6279,7 @@ template&lt;typename F &gt; </div>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Label the input complex: the union of the complexes of Parameters::offsets, each entry's vertices carrying its index (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>). An entry's complex is its selection S (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac174dd4973aeb2a08762e7a5df6c26f0">label_offset()</a>) for Out, and S's boundary (boundary_of_labels()) for In and Both. Drops an In entry whose S has no cells, with a warning; then refuses two selections that share a cell, or share a vertex unless both are In (m_shared_vertex_entries, m_entry_complex). </p>
+<p>Label the input complex: the union of the complexes of Parameters::offsets, each entry's vertices carrying its index (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>). An entry's complex is its selection S (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac174dd4973aeb2a08762e7a5df6c26f0">label_offset()</a>) for Out, and S's boundary (boundary_of_labels()) for In and Both. Drops an In entry whose S has no cells, with a warning; then refuses two selections that share a cell, or a vertex inside an In or Both selection; entries that share a vertex touch (m_shared_vertex_entries, m_entry_complex, m_open_touch). </p>
 
 </div>
 </div>
@@ -10304,6 +10345,21 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 
 </div>
 </div>
+<a id="aa9f58e041c1b67f2dbf463b5285b3afe" name="aa9f58e041c1b67f2dbf463b5285b3afe"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aa9f58e041c1b67f2dbf463b5285b3afe">&#9670;&#160;</a></span>m_open_touch</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::TopoOffsetTetMesh::m_open_touch = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Two entries touch and not both are In: their bands can meet off the complex, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa2416f142df0310803ffce690e1211ca">assign_band_regions()</a> and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aa17952501f0356a5036297e4087e3f71" title="Several entries of Parameters::offsets, each piece its entry&#39;s target distance: the piece of the inpu...">place_piece()</a> read each place's entry by the level sets. </p>
+
+</div>
+</div>
 <a id="a7a3e891c750d723a96f24cc5e013c530" name="a7a3e891c750d723a96f24cc5e013c530"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a7a3e891c750d723a96f24cc5e013c530">&#9670;&#160;</a></span>m_overlay_tag_names</h2>
 
@@ -10540,7 +10596,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Per complex vertex on the boundaries of several entries (In entries that touch: their selections share it), those entries, ascending; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a> holds the first. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaed4f7af1b15e9fc3d7c0cfb9afaeb8c">label_input_complex()</a>. </p>
+<p>Per complex vertex on the boundaries of several entries (entries that touch: their selections share it), those entries, ascending; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a> holds the first. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaed4f7af1b15e9fc3d7c0cfb9afaeb8c">label_input_complex()</a>. </p>
 
 </div>
 </div>
