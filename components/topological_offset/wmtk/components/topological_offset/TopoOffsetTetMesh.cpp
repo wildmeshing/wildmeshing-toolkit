@@ -3849,7 +3849,20 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
                     // flip()), and drawn by the class it went missing from the front frame
                     // (MEASURED 2026-11-27, prism_out_0.01D: 57 such faces at growth's first
                     // frame, the front drawn with holes). As 2D's frames.
-                    const bool off = face_is_offset_surface_live(f);
+                    // EXPERIMENTAL_t_ops_grow: O is every simplex with label != 0 (I from the
+                    // construction, label 1; claimed, label 2), and the test above reads only
+                    // the claimed tets, so the frames before the first claim drew no front
+                    // (Uday 12-18: "can out_off also have the input or the initialization of
+                    // the offset shown, currently that frame is empty"). Growth's front is O's
+                    // boundary (on_front(), TOpsGrow3d.cpp): also drawn are a face between a tet
+                    // of O and a tet not of O, and a face of O on no tet of O. As 2D's frames.
+                    bool off = face_is_offset_surface_live(f);
+                    if (!off && m_offset_params.t_ops_grow) {
+                        const bool a = m_tet_attribute[tid].label != 0;
+                        const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
+                        const bool b = opp && m_tet_attribute[opp->tid(*this)].label != 0;
+                        off = (opp && a != b) || (!a && !b && m_face_extra[fid].label != 0);
+                    }
                     const bool surf = face_is_on_surface(fid);
                     if (!in && !off && !surf) continue;
                     const auto fv = get_face_vertices(f);

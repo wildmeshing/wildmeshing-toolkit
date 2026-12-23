@@ -3005,8 +3005,20 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
         std::vector<std::array<int, 2>> fe;
         std::vector<double> fe_term, fe_len;
         std::vector<char> fe_front;
+        // EXPERIMENTAL_t_ops_grow: O is every simplex with label != 0 (I from the construction,
+        // label 1; claimed, label 2), and edge_is_offset_surface_live() reads only the claimed
+        // triangles, so the frames before the first claim drew no front (Uday 12-18). Growth's
+        // front is O's boundary (on_front(), TOpsGrow2d.cpp): also drawn are an edge between a
+        // triangle of O and a triangle not of O, and an edge of O on no triangle of O. As 3D's.
+        const auto grow_front = [&](const Tuple& e) {
+            const bool a = m_face_extra[e.fid(*this)].label != 0;
+            const std::optional<Tuple> opp = e.switch_face(*this);
+            const bool b = opp && m_face_extra[opp->fid(*this)].label != 0;
+            return (opp && a != b) || (!a && !b && m_edge_extra[e.eid(*this)].label != 0);
+        };
         for (const Tuple& e : get_edges()) {
-            if (!edge_is_offset_surface_live(e)) continue;
+            if (!edge_is_offset_surface_live(e) && !(m_offset_params.t_ops_grow && grow_front(e)))
+                continue;
             const size_t va = e.vid(*this), vb = e.switch_vertex(*this).vid(*this);
             if (packed[va] < 0 || packed[vb] < 0) continue;
             fe.push_back({packed[va], packed[vb]});

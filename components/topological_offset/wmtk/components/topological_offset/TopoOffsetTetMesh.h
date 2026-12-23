@@ -3577,7 +3577,7 @@ public:
      * O), which every split carries to the pieces of the simplex it splits. As 2D's: takes at the
      * front vertices in the two-queue order, precondition (C) restored by the gap cut before
      * each take; permission and input per tracked feature; the termination length l_k from
-     * EXPERIMENTAL_t_ops_growth_termination_len; with WMTK_GROW_REMESH=1, a remesh of the whole
+     * EXPERIMENTAL_t_ops_growth_termination_len; when the exit check fails, a remesh of the whole
      * mesh between rounds (R3). 3D, one Out entry, after construct_offset() without the march.
      */
     void t_ops_grow();
@@ -3653,24 +3653,24 @@ public:
     /// Whether no marked vertex within two edges of a vertex of the cells tids (an operation's new
     /// cells) can advance; false, and counted, refuses the operation, which the engine rolls back.
     bool t_ops_cannot_advance_kept(const std::vector<size_t>& tids);
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): set around its remeshing
+    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): set around its remeshing
     /// operations, null elsewhere. invariants() asks it last, with the tets the operation made, on
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's
+    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
     /// collapse_edge_before() asks the first (O's faces at v1, the level set, O's order) after the
     /// base's rules, and the second (O's link condition) last, after the link condition with the
     /// features. False refuses; the loop counts its
     /// own refusals.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH (TOpsGrow3d.cpp): the grow loop's own
+    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the grow loop's own
     /// swap rules on the engine's swap, null elsewhere: asked first in swap_before_interior()
     /// (surface false) and in swap_before_surface() (true) with the ring's tets. False refuses;
     /// the loop counts its own refusals.
     std::function<bool(const std::vector<size_t>&, bool)> m_t_ops_grow_swap_hook;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its smoothing pass (R3d, TOpsGrow3d.cpp): set
+    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, TOpsGrow3d.cpp): set
     /// around the pass, null elsewhere. In place of the loop's cell-label sides (t_ops_side()),
     /// which do not see O's two-, one- and zero-dimensional parts: how vertex vid moves (0
     /// frozen, 1 the engine's move, 2 along the level set, smooth_front_on_level_set()), read by
@@ -3709,7 +3709,7 @@ public:
     /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
     /// m_grow_contact_why's reasons).
     std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
-    /// EXPERIMENTAL_t_ops_grow with WMTK_GROW_REMESH, its length collapses (R3b, TOpsGrow3d.cpp):
+    /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
     /// (sorted vertices) is in it, else 0; m_t_ops_grow_sub(1, {a, b, -}) the order of edge (a, b)
