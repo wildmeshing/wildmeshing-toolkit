@@ -3701,14 +3701,17 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Release: the mirror, with U (the link triangles of the open tets at s, plus the cone) and the
     // mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where the band touches
     // itself at the end was made by a change that fails this test.
-    const bool pure_on = [] {
-        const char* e = std::getenv("WMTK_GROW_PURE");
+    // One switch, env WMTK_GROW_RULES=1 (Uday 12-23): Rules 1 and 2 as the manuscript states them.
+    // It sets what were five switches, all together: Rule A above (purity, Rule 1), rule B (disc),
+    // Rule 2 (links, Task LK1 below, which replaces the disc test wherever it decides), Rule 2 at
+    // the lower-dimensional part of I (LINKS_ILOW) and the gap cut on simplices of every dimension
+    // (GAP_ALLDIM). Unset: every path as before, md5-identical.
+    const bool rules_on = [] {
+        const char* e = std::getenv("WMTK_GROW_RULES");
         return e != nullptr && std::string(e) == "1";
     }();
-    const bool disc_on = [] {
-        const char* e = std::getenv("WMTK_GROW_DISC");
-        return e != nullptr && std::string(e) == "1";
-    }();
+    const bool pure_on = rules_on;
+    const bool disc_on = rules_on;
     const size_t b1_omega = std::numeric_limits<size_t>::max(); // the cone's extra point
     struct B1Link
     {
@@ -3879,19 +3882,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // operations). WMTK_GROW_LINKS_CHECK=1 (diagnostic, changes no decision): after each write,
     // the labels of the changed simplices are compared with the tested state; mismatches counted
     // (expected 0).
-    const bool links_on = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_LINKS");
-        return e != nullptr && std::string(e) == "1";
-    }();
+    const bool links_on = rules_on; // WMTK_GROW_RULES=1 (the comment at rules_on)
     const bool links_check = links_on && [] {
         const char* e = std::getenv("WMTK_GROW_LINKS_CHECK");
         return e != nullptr && std::string(e) == "1";
     }();
     if (links_on) {
-        if (!pure_on) log_and_throw_error("WMTK_GROW_LINKS=1 needs WMTK_GROW_PURE=1 (Rule 1)");
         if (std::getenv("WMTK_GROW_DISC_GAP") != nullptr)
-            log_and_throw_error("WMTK_GROW_LINKS=1 is refused with WMTK_GROW_DISC_GAP");
-        if (g_env) log_and_throw_error("WMTK_GROW_LINKS=1 is refused with WMTK_GROW_LC_GUARD");
+            log_and_throw_error("WMTK_GROW_RULES=1 is refused with WMTK_GROW_DISC_GAP");
+        if (g_env) log_and_throw_error("WMTK_GROW_RULES=1 is refused with WMTK_GROW_LC_GUARD");
     }
     // Three switches read only under WMTK_GROW_LINKS=1, EXPERIMENTAL, off by default; unset, the
     // outputs are md5-identical to WMTK_GROW_LINKS=1 alone. WMTK_GROW_LINKS_ILOW=1: Rules 1 and 2
@@ -3902,15 +3901,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = links_on ? std::getenv(n) : nullptr;
         return e != nullptr && std::string(e) == "1";
     };
-    const bool lk_ilow = lk_env("WMTK_GROW_LINKS_ILOW");
-    const bool gap_alldim = lk_env("WMTK_GROW_GAP_ALLDIM");
+    const bool lk_ilow = rules_on;
+    const bool gap_alldim = rules_on;
     const bool gap_giveup = lk_env("WMTK_GROW_GAP_GIVEUP");
     if (links_on)
         logger().info(
-            "\t[grow] LINKS switches: WMTK_GROW_LINKS_ILOW {}, WMTK_GROW_GAP_ALLDIM {}, "
-            "WMTK_GROW_GAP_GIVEUP {}",
-            lk_ilow ? 1 : 0,
-            gap_alldim ? 1 : 0,
+            "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP {}",
             gap_giveup ? 1 : 0);
     // over the run, [0] claims, [1] give-ups: whole sets refused by Rule 2 whose refusing vertex
     // lies in I_{<k} (0 under WMTK_GROW_LINKS_ILOW, which tests no such vertex); whole sets refused
@@ -21703,7 +21699,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     if (c8_fix_on && !c4_on)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_STEP_FIX needs WMTK_GROW_STEP_EVERY=1 (and "
-            "WMTK_GROW_DISC=1)");
+            "WMTK_GROW_RULES=1)");
     // Task C14 (12-22), EXPERIMENTAL env WMTK_GROW_FRESH=1 (off by default; needs
     // WMTK_GROW_STEP_FIX=1): a refusal is a fact about the labels and the mesh when it was judged,
     // and may be reused only while nothing has changed since (the fixed point, rule_two_sided.txt

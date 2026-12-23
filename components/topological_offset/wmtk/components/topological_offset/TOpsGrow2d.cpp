@@ -1480,8 +1480,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv(name);
         return e != nullptr && std::string(e) == "1";
     };
-    const bool gd_pure = gd_env("WMTK_GROW_PURE");
-    const bool gd_disc = gd_env("WMTK_GROW_DISC");
+    // One switch, env WMTK_GROW_RULES=1 (Uday 12-23): Rules 1 and 2 as the manuscript states them,
+    // the mirror of 3D's rules_on. It sets what were five switches, all together: purity (Rule 1),
+    // the disc rule, Rule 2 (links, below, which replaces the disc test wherever it decides), Rule
+    // 2 at the lower-dimensional part of I (LINKS_ILOW) and the gap cut on simplices of every
+    // dimension (GAP_ALLDIM). Unset: every path as before, md5-identical.
+    const bool gd_rules = gd_env("WMTK_GROW_RULES");
+    const bool gd_pure = gd_rules;
+    const bool gd_disc = gd_rules;
     using GdE = std::array<size_t, 2>; // an edge of L, sorted
     const size_t gd_omega = std::numeric_limits<size_t>::max(); // the cone's extra point
     struct GdLink
@@ -1583,13 +1589,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // nothing. Why in sequence: the pieces of the block above are tested each against the state
     // before, and two parts that pass alone can together make Lk_O(s) two arcs (a claim of two
     // separated triangles at a point of I; T0, code_links/t0_2d).
-    const bool gd_links = gd_disc && gd_env("WMTK_GROW_LINKS");
+    const bool gd_links = gd_rules; // WMTK_GROW_RULES=1 (the comment at gd_rules)
     const bool lk_check = gd_links && gd_env("WMTK_GROW_LINKS_CHECK");
     const bool lk_parts = gd_links && gd_env("WMTK_GROW_DISC_PARTS");
-    if (gd_links && !gd_pure)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LINKS needs WMTK_GROW_PURE=1 (Rule 2 (links) and "
-            "Theorem 7 assume Rule 1 (purity))");
     // Rules 1 and 2 for any input I (main.tex, sec:onedim and thm:manifold), EXPERIMENTAL, OFF BY
     // DEFAULT, env WMTK_GROW_LINKS_ILOW=1, read only under WMTK_GROW_LINKS. O_k: the triangles of O
     // with their faces. I_{<k}: the edges of I in no triangle of I, with their vertices; a point of
@@ -1609,16 +1611,12 @@ void TopoOffsetTriMesh::t_ops_grow()
     // which the engine's rules collapse only along themselves and under their link condition, so no
     // edge of I_{<k} joins a triangle of I. low_state() reads its topology each round, which must
     // not change.
-    const bool lk_ilow = gd_links && gd_env("WMTK_GROW_LINKS_ILOW");
+    const bool lk_ilow = gd_rules;
     // The gap cut on simplices of every dimension (main.tex, sec:enforcement), EXPERIMENTAL, OFF BY
     // DEFAULT, env WMTK_GROW_GAP_ALLDIM=1, read only under WMTK_GROW_LINKS; what it adds is said at
     // breaking() in the take.
-    const bool gap_alldim = gd_links && gd_env("WMTK_GROW_GAP_ALLDIM");
-    if (gd_links)
-        logger().info(
-            "\t[grow] LINKS switches: WMTK_GROW_LINKS_ILOW {}, WMTK_GROW_GAP_ALLDIM {}",
-            lk_ilow ? 1 : 0,
-            gap_alldim ? 1 : 0);
+    const bool gap_alldim = gd_rules;
+    if (gd_links) logger().info("\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1)");
     const auto low_e = [&](const size_t a, const size_t b) {
         if (m_edge_extra[eid_of(a, b)].label != 1) return false;
         for (const size_t f : get_incident_fids_for_edge(a, b))
@@ -1934,7 +1932,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // give-up writes (release_at()); WMTK_GROW_REMESH is checked where it is read.
     if (il_on && (nb != 1 || !gd_disc))
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs one band and WMTK_GROW_DISC=1");
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs one band and WMTK_GROW_RULES=1");
     using T3 = std::array<size_t, 3>;
     // per round (log): evaluations where the rule kept an open triangle on the level set out of
     // the band although the vertex test wanted it, and where it gave a band triangle on the level
