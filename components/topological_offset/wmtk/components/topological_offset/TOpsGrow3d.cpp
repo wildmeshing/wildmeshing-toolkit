@@ -3644,6 +3644,36 @@ void TopoOffsetTetMesh::t_ops_grow()
             log_and_throw_error("WMTK_GROW_LINKS=1 is refused with WMTK_GROW_DISC_GAP");
         if (g_env) log_and_throw_error("WMTK_GROW_LINKS=1 is refused with WMTK_GROW_LC_GUARD");
     }
+    // Three switches read only under WMTK_GROW_LINKS=1, EXPERIMENTAL, off by default; unset, the
+    // outputs are md5-identical to WMTK_GROW_LINKS=1 alone. WMTK_GROW_LINKS_ILOW=1: Rules 1 and 2
+    // for any input I (the comment at lk_low_f() below). WMTK_GROW_GAP_ALLDIM=1: the gap cut on
+    // simplices of every dimension (the comment at breaking_raw() in the take).
+    // WMTK_GROW_GAP_GIVEUP=1: the gap cut at s before a give-up (the comment in release_at()).
+    const auto lk_env = [&](const char* n) {
+        const char* e = links_on ? std::getenv(n) : nullptr;
+        return e != nullptr && std::string(e) == "1";
+    };
+    const bool lk_ilow = lk_env("WMTK_GROW_LINKS_ILOW");
+    const bool gap_alldim = lk_env("WMTK_GROW_GAP_ALLDIM");
+    const bool gap_giveup = lk_env("WMTK_GROW_GAP_GIVEUP");
+    if (links_on)
+        logger().info(
+            "\t[grow] LINKS switches: WMTK_GROW_LINKS_ILOW {}, WMTK_GROW_GAP_ALLDIM {}, "
+            "WMTK_GROW_GAP_GIVEUP {}",
+            lk_ilow ? 1 : 0,
+            gap_alldim ? 1 : 0,
+            gap_giveup ? 1 : 0);
+    // over the run, [0] claims, [1] give-ups: whole sets refused by Rule 2 whose refusing vertex
+    // lies in I_{<k} (0 under WMTK_GROW_LINKS_ILOW, which tests no such vertex); whole sets refused
+    // by Rule 2 at an edge with both ends in I_{<k}
+    std::array<size_t, 2> lk_low_n{}, lk_edge_n{};
+    // over the run, WMTK_GROW_GAP_ALLDIM: breaking edges and faces at s in the gap cuts, and the
+    // edges split that no breaking tet's cut splits
+    size_t gap_lo_e = 0, gap_lo_f = 0, gap_lo_cuts = 0;
+    // over the run, the pre-condition at s before a give-up (counted where release_at() makes the
+    // cut under WMTK_GROW_GAP_GIVEUP): give-ups looked at; with a breaking simplex of size >= l_k;
+    // of them with one through s; of them where the gap cut splits an edge of O at s; cuts made
+    std::array<size_t, 5> gap_gu{};
     // per round, [0] claims, [1] give-ups, applied operations only (a whole set; a part is not
     // counted): refused by Rule 2 at s; by Rule 2 at another vertex of C only; by the meeting set;
     // of the Rule 2 refusals, those failing already in S; whole sets made; LINKS_CHECK mismatches
@@ -3689,6 +3719,50 @@ void TopoOffsetTetMesh::t_ops_grow()
         const auto it = ov.v.find(v);
         return it != ov.v.end() ? it->second : lk_cur_v(v);
     };
+    // I_{<k} (main.tex, sec:onedim; k = 3): the edges and triangles of I in no tet of I, with their
+    // faces; a point of I on no edge of I is not in it. WMTK_GROW_LINKS_ILOW=1, Rules 1 and 2 for
+    // any input I: Rule 1, every simplex of O is a face of a tet of O or a simplex of I, and a
+    // give-up never removes a simplex of I (label 1; lk_after_giveup()). Rule 2 (thm:manifold), in
+    // S and in L, at every vertex and edge tau of C: tau not in I_{<k}, Lk_{O_k}(tau), read from
+    // the tets of O alone, is a ball, a sphere, or empty; tau in I_{<k}, no test, because for
+    // k = d the condition there (the link embeds in the sphere) always holds. An edge is tested
+    // only when both its ends are in I_{<k}: at any other edge the test at an end decides.
+    // Failure that motivated it: the rule without it reads the edges and triangles of a curve or
+    // surface of I as part of Lk_O(v), so it refused every claim there, already in S. MEASURED
+    // (12-22, the 9-case subset): the 6 cases whose I is a curve or a surface claimed nothing in 30
+    // rounds. I_{<k} is not stored. It is read from label 1, which is set once from the input and
+    // which every operation keeps on the image of I: a split gives each new simplex the label of
+    // the open simplex it lies in; a claim and a give-up write no label 1 and change none; a swap
+    // keeps the labels of the old faces and edges it keeps, and a flip of two faces of I gives the
+    // new two label 1; a collapse gives merged simplices label 1 if either had it (closed_label()),
+    // and moves I only along itself. lk_low_state() checks its topology each round (log only).
+    const auto lk_low_f = [&](const F3& f) {
+        if (lk_cur_f(f) != 1) return false;
+        for (const size_t t : tids_at_face(f))
+            if (lk_cur_t(t) == 1) return false;
+        return true;
+    };
+    const auto lk_low_e = [&](const E2& e) {
+        if (lk_cur_e(e) != 1) return false;
+        const std::vector<size_t> ts = tids_at_edge(e[0], e[1]);
+        bool solid = false;
+        for (const size_t t : ts) solid = solid || lk_cur_t(t) == 1;
+        if (!solid) return true;
+        for (const size_t t : ts) // an edge of a tet of I that is also on a triangle of I_{<k}
+            for (const size_t x : sorted_tet(t))
+                if (x != e[0] && x != e[1] && lk_low_f(fkey(F3{{e[0], e[1], x}}))) return true;
+        return false;
+    };
+    const auto lk_low_v = [&](const size_t v) {
+        if (lk_cur_v(v) != 1) return false;
+        std::set<size_t> ys;
+        for (const size_t t : tids_at(v))
+            for (const size_t y : sorted_tet(t))
+                if (y != v) ys.insert(y);
+        for (const size_t y : ys)
+            if (lk_low_e(ekey(v, y))) return true;
+        return false;
+    };
     // Rule 2 (links) at v in the state ov: Lk_O(v), the simplices of the link of v that span with v
     // a simplex of O, is a 2-ball, a 2-sphere, or empty, and empty only if v is not in O or is a
     // point of I (label 1) in no tet of O. X = the link triangles of the tets of O at v; a labelled
@@ -3697,8 +3771,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     // vertices (joined through edges at that vertex), be connected through edges, and have V - E +
     // F = 1 or 2: X lies in Lk(v), a 2-sphere or a 2-disc, so it is a planar surface, and a
     // connected planar surface has V - E + F = 2 minus its number of boundary circles. Reads the
-    // star of v only.
-    const auto lk_links_ok = [&](const size_t v, const LkOver& ov) {
+    // star of v only. lk_shape(), on X alone (Lk_{O_k}(v)): 0 empty, 1 a 2-ball or a 2-sphere, 2
+    // neither. Under WMTK_GROW_LINKS_ILOW lk_links_ok() reads X alone and passes at I_{<k}.
+    const auto lk_shape = [&](const size_t v, const LkOver& ov) {
         const std::vector<size_t> ts = tids_at(v);
         std::vector<F3> X;
         std::set<E2> xe;
@@ -3713,22 +3788,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const E2& e : edges_of_face(f)) xe.insert(e);
             xv.insert(f.begin(), f.end());
         }
-        for (const size_t t : ts) {
-            std::array<size_t, 3> o{{0, 0, 0}};
-            size_t i = 0;
-            for (const size_t x : sorted_tet(t))
-                if (x != v && i < 3) o[i++] = x;
-            for (const size_t y : o)
-                if (lk_e(ekey(v, y), ov) != 0 && !xv.count(y)) return false;
-            for (size_t a = 0; a < 3; ++a)
-                for (size_t b = a + 1; b < 3; ++b)
-                    if (lk_f(fkey(F3{{v, o[a], o[b]}}), ov) != 0 && !xe.count(ekey(o[a], o[b])))
-                        return false;
-        }
-        if (X.empty()) {
-            const int l = lk_v(v, ov);
-            return l == 0 || l == 1;
-        }
+        if (X.empty()) return 0;
         std::vector<size_t> p(X.size());
         std::iota(p.begin(), p.end(), size_t(0));
         const std::function<size_t(size_t)> r = [&](const size_t i0) {
@@ -3753,7 +3813,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
             size_t n = 0;
             for (size_t a = 0; a < idx.size(); ++a) n += rq(a) == a;
-            if (n > 1) return false;
+            if (n > 1) return 2;
         }
         std::map<E2, size_t> first; // connected through edges
         for (size_t i0 = 0; i0 < X.size(); ++i0)
@@ -3763,9 +3823,76 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         size_t n = 0;
         for (size_t i0 = 0; i0 < X.size(); ++i0) n += r(i0) == i0;
-        if (n != 1) return false;
+        if (n != 1) return 2;
         const long chi = long(xv.size()) - long(xe.size()) + long(X.size());
-        return chi == 1 || chi == 2;
+        return chi == 1 || chi == 2 ? 1 : 2;
+    };
+    const auto lk_links_ok = [&](const size_t v, const LkOver& ov) {
+        if (lk_ilow) return lk_low_v(v) || lk_shape(v, ov) != 2;
+        const std::vector<size_t> ts = tids_at(v);
+        std::set<E2> xe;
+        std::set<size_t> xv;
+        for (const size_t t : ts) {
+            if (lk_t(t, ov) == 0) continue;
+            for (const size_t x : sorted_tet(t)) {
+                if (x == v) continue;
+                xv.insert(x);
+                for (const size_t y : sorted_tet(t))
+                    if (y != v && y > x) xe.insert(ekey(x, y));
+            }
+        }
+        for (const size_t t : ts) {
+            std::array<size_t, 3> o{{0, 0, 0}};
+            size_t i = 0;
+            for (const size_t x : sorted_tet(t))
+                if (x != v && i < 3) o[i++] = x;
+            for (const size_t y : o)
+                if (lk_e(ekey(v, y), ov) != 0 && !xv.count(y)) return false;
+            for (size_t a = 0; a < 3; ++a)
+                for (size_t b = a + 1; b < 3; ++b)
+                    if (lk_f(fkey(F3{{v, o[a], o[b]}}), ov) != 0 && !xe.count(ekey(o[a], o[b])))
+                        return false;
+        }
+        const int sh = lk_shape(v, ov);
+        if (sh == 0) {
+            const int l = lk_v(v, ov);
+            return l == 0 || l == 1;
+        }
+        return sh == 1;
+    };
+    // Rule 2 (links) at an edge e in the state ov (WMTK_GROW_LINKS_ILOW): Lk_{O_k}(e), the edges
+    // opposite e in the tets of O at e, is an arc, a circle, or empty. It lies in Lk(e), an arc or
+    // a circle, so it is one iff it is connected: the tets joined through the faces at e.
+    // Failure that motivated it: I = a tet (u,w,p,q) and a curve edge at u and one at w; the claim
+    // of (u,w,a,b), a and b not in O, passes at a and b, and O would touch itself along (u,w), an
+    // edge not in I_{<k} (gk_jprime.review.txt, A).
+    const auto lk_edge_ok = [&](const E2& e, const LkOver& ov) {
+        std::vector<E2> op;
+        for (const size_t t : tids_at_edge(e[0], e[1])) {
+            if (lk_t(t, ov) == 0) continue;
+            E2 o{{0, 0}};
+            size_t i = 0;
+            for (const size_t x : sorted_tet(t))
+                if (x != e[0] && x != e[1] && i < 2) o[i++] = x;
+            op.push_back(o);
+        }
+        if (op.empty()) return true;
+        std::vector<char> in(op.size(), 0);
+        std::vector<size_t> stack{0};
+        in[0] = 1;
+        size_t n = 1;
+        while (!stack.empty()) {
+            const E2 c = op[stack.back()];
+            stack.pop_back();
+            for (size_t j = 0; j < op.size(); ++j)
+                if (!in[j] && (op[j][0] == c[0] || op[j][0] == c[1] || op[j][1] == c[0] ||
+                               op[j][1] == c[1])) {
+                    in[j] = 1;
+                    ++n;
+                    stack.push_back(j);
+                }
+        }
+        return n == op.size();
     };
     // Rank over Z2 of a 0/1 matrix given as rows of bits.
     const auto lk_rank2 = [](std::vector<std::vector<uint64_t>> m) {
@@ -3875,11 +4002,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // One operation at s on the tets T from the state before (an overlay; empty = the labels):
     // why 0 made, 1 refused by Rule 2 at s, 2 by Rule 2 at another vertex of C only, 3 by the
     // meeting set; in_S: Rule 2 fails at the refusing vertex already in S (before the operation
-    // for a claim, after it for a give-up).
+    // for a claim, after it for a give-up). low: the refusing vertex is in I_{<k}; edge: Rule 2
+    // refused at an edge with both ends in I_{<k} (why 2, WMTK_GROW_LINKS_ILOW).
     struct LkRes
     {
         int why = 0;
-        bool in_S = false;
+        bool in_S = false, low = false, edge = false;
         std::array<long, 3> betti{{0, 0, 0}};
         LkOver after;
     };
@@ -3899,6 +4027,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         if (!test(s)) {
             r.why = 1;
+            r.low = lk_low_v(s);
             return r;
         }
         std::set<size_t> vs;
@@ -3907,8 +4036,25 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const size_t x : vs)
             if (x != s && !test(x)) {
                 r.why = 2;
+                r.low = lk_low_v(x);
                 return r;
             }
+        if (lk_ilow) { // the edges of C with both ends in I_{<k}, themselves not in it
+            std::set<size_t> lo;
+            for (const size_t x : vs)
+                if (lk_low_v(x)) lo.insert(x);
+            std::set<E2> es;
+            for (const size_t t : T)
+                for (const E2& e : edges_of_tet(sorted_tet(t)))
+                    if (lo.count(e[0]) && lo.count(e[1]) && !lk_low_e(e)) es.insert(e);
+            for (const E2& e : es) {
+                r.in_S = !lk_edge_ok(e, Sv);
+                if (!r.in_S && lk_edge_ok(e, Lv)) continue;
+                r.why = 2;
+                r.edge = true;
+                return r;
+            }
+        }
         r.in_S = false;
         if (!self) {
             r.betti = lk_betti(T, Sv);
@@ -3995,6 +4141,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         (w.why == 1 ? lk_r2s : (w.why == 2 ? lk_r2o : lk_meet))[size_t(side)]++;
         if (w.why != 3 && w.in_S) ++lk_inS[size_t(side)];
+        lk_low_n[size_t(side)] += w.low;
+        lk_edge_n[size_t(side)] += w.edge;
         if (lk_lines++ < 40)
             logger().info(
                 "\t[grow] LINKS {} at {} of {} tets refused by {}{}; Betti of the meeting set {} "
@@ -8502,7 +8650,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // cuts in 44 s; R1 pass 1 already made 2294 cuts and 772 restore candidates (arm A1: 1074, 0).
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
     // simplex of St(s) breaks (C) with size >= l_k, for WMTK_GROW_REMESH).
-    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
+    // TAKE_GAP (WMTK_GROW_GAP_GIVEUP): the gap cut at s alone, then the take ends.
+    enum TakeMode { TAKE_ALL, TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK, TAKE_GAP };
+    // Log only: when set, a TAKE_CHECK that finds a breaking simplex writes whether one is through
+    // s, and whether the gap cut would split an edge of O at s.
+    std::array<bool, 2>* gap_look = nullptr;
     // Task X4, diagnostic only: when set, each TAKE_CHECK appends (s, breaking tet, its size, l_k).
     std::vector<std::tuple<size_t, T4, double, double>>* x4_br = nullptr;
     const auto take =
@@ -8643,8 +8795,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         {
             std::vector<T4> tets;
             std::vector<double> sizes; // each tet's, for pass_why
+            std::vector<size_t> far; // WMTK_GROW_GAP_ALLDIM: the x of the breaking edges (s, x)
+            std::vector<E2> opp; // and the (x, y) of the breaking faces (s, x, y)
             double diam = 0; // the largest size among them
-            size_t size() const { return tets.size(); }
+            size_t size() const { return tets.size() + far.size() + opp.size(); }
         };
         const auto breaking_raw = [&]() {
             Breaking br;
@@ -8691,6 +8845,16 @@ void TopoOffsetTetMesh::t_ops_grow()
                     size_t(std::lower_bound(lk_f.begin(), lk_f.end(), f) - lk_f.begin());
                 return once(m_f[i], [&] { return forb_f(f); });
             };
+            // The inside ball's diameter: 6 V / A = |det(u, w, z)| / A, A the sum of the four
+            // face areas.
+            const auto ball = [&](const T4& vs) {
+                const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
+                               z = P(vs[3]) - P(vs[0]);
+                double area = 0;
+                for (const F3& f : faces_of(vs))
+                    area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
+                return area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
+            };
             for (const size_t tid : tids_at(s)) {
                 if (forb_t(tid)) continue;
                 const T4 vs = sorted_tet(tid);
@@ -8699,18 +8863,52 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const auto& [a, b] : edges_of_tet(vs)) forb_face = forb_face || d_e(a, b);
                 for (const F3& f : faces_of(vs)) forb_face = forb_face || d_f(f);
                 if (!forb_face) continue;
-                // The inside ball's diameter: 6 V / A = |det(u, w, z)| / A, A the sum of the four
-                // face areas.
-                const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
-                               z = P(vs[3]) - P(vs[0]);
-                double area = 0;
-                for (const F3& f : faces_of(vs))
-                    area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
-                const double d = area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
+                const double d = ball(vs);
                 if (d < l) continue;
                 br.tets.push_back(vs);
                 br.sizes.push_back(d);
                 br.diam = std::max(br.diam, d);
+            }
+            // WMTK_GROW_GAP_ALLDIM: B holds the allowed simplices of St(s) of every dimension with
+            // a forbidden face (main.tex, sec:enforcement), so also the edges (s, x) with x
+            // forbidden and the faces (s, x, y) with a forbidden vertex or edge. Their size: an
+            // edge or a face is smaller than l_k when every tet holding it is, allowed or not
+            // (sec:termination), so it is the largest inside ball among the tets at it. Failure
+            // that motivated it: the comment above has the cut of a face or an edge come from a
+            // tet at it, but when all tets at it are forbidden none is in B, and the simplex
+            // breaks the pre-condition for ever (2D: s = (0,0), x = (1,0), y = (0,1), the triangle
+            // and x forbidden, the edge (s, x) allowed: a curve through a forbidden region to a
+            // forbidden point). A gap cut halves the simplex and the tets at it at s, so its size
+            // falls below l_k.
+            if (gap_alldim && c1_side == 0) {
+                const auto size_at = [&](const size_t x, const size_t y) { // y == s: the edge
+                    double r = 0;
+                    for (const size_t tid : tids_at(s)) {
+                        const T4 vs = sorted_tet(tid);
+                        if (std::find(vs.begin(), vs.end(), x) == vs.end() ||
+                            std::find(vs.begin(), vs.end(), y) == vs.end())
+                            continue;
+                        r = std::max(r, ball(vs));
+                    }
+                    return r;
+                };
+                for (const size_t x : lk_v) {
+                    if (!d_v(x) || d_e(std::min(s, x), std::max(s, x))) continue;
+                    const double d = size_at(x, s);
+                    if (d < l) continue;
+                    br.far.push_back(x);
+                    br.diam = std::max(br.diam, d);
+                }
+                for (const auto& [x, y] : lk_e) {
+                    if (!(d_v(x) || d_v(y) || d_e(x, y) || d_e(std::min(s, x), std::max(s, x)) ||
+                          d_e(std::min(s, y), std::max(s, y))) ||
+                        d_f(fkey({{s, x, y}})))
+                        continue;
+                    const double d = size_at(x, y);
+                    if (d < l) continue;
+                    br.opp.push_back({{x, y}});
+                    br.diam = std::max(br.diam, d);
+                }
             }
             return br;
         };
@@ -8726,6 +8924,33 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (mode == TAKE_CHECK && x4_br)
                 for (size_t i = 0; i < br.tets.size(); ++i)
                     x4_br->push_back({s, br.tets[i], br.sizes[i], l});
+            if (mode == TAKE_CHECK && gap_look != nullptr) { // log only
+                std::set<size_t> cut(br.far.begin(), br.far.end()); // the (s, w) the cut splits
+                const auto look = [&](const std::vector<size_t>& vs) { // the simplex's link part
+                    bool through = false;
+                    for (const size_t x : vs) through = through || forb_e(s, x);
+                    for (size_t i = 0; i < vs.size(); ++i)
+                        for (size_t j = i + 1; j < vs.size() && vs.size() == 3; ++j)
+                            through = through || forb_f(fkey({{s, vs[i], vs[j]}}));
+                    (*gap_look)[0] = (*gap_look)[0] || through;
+                    if (through) cut.insert(vs.begin(), vs.end());
+                    for (const size_t x : vs)
+                        if (forb_v(x)) cut.insert(x);
+                    for (size_t i = 0; i < vs.size(); ++i)
+                        for (size_t j = i + 1; j < vs.size(); ++j)
+                            if (forb_e(vs[i], vs[j])) cut.insert({vs[i], vs[j]});
+                    if (vs.size() == 3 && forb_f({{vs[0], vs[1], vs[2]}}))
+                        cut.insert(vs.begin(), vs.end());
+                };
+                for (const T4& t : br.tets) {
+                    std::vector<size_t> vs;
+                    for (const size_t x : t)
+                        if (x != s) vs.push_back(x);
+                    look(vs);
+                }
+                for (const E2& e : br.opp) look({e[0], e[1]});
+                for (const size_t w : cut) (*gap_look)[1] = (*gap_look)[1] || inO_e(s, w);
+            }
             if (mode == TAKE_CHECK) return br.size() > 0;
             if (br.size() > 0 && mode == TAKE_NO_SPLIT) {
                 if (diag_in && f_band(k, s) < deltas[size_t(k)] - tols[size_t(k)])
@@ -8810,6 +9035,19 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (forb_v(a) || forb_v(b)) opp.insert(ekey(a, b));
                     }
                 }
+                // WMTK_GROW_GAP_ALLDIM: the breaking edges and faces at s, cut by the same rule,
+                // the edges at s first (thm:enforcement); none unless the switch is set.
+                const size_t ws_tets = ws.size(), opp_tets = opp.size();
+                ws.insert(br.far.begin(), br.far.end());
+                for (const auto& [x, y] : br.opp) {
+                    const bool all = forb_e(s, x) || forb_e(s, y) || forb_e(x, y);
+                    if (all || forb_v(x)) ws.insert(x);
+                    if (all || forb_v(y)) ws.insert(y);
+                    if (!forb_e(x, y) && (forb_v(x) || forb_v(y))) opp.insert(ekey(x, y));
+                }
+                gap_lo_e += br.far.size();
+                gap_lo_f += br.opp.size();
+                gap_lo_cuts += ws.size() - ws_tets + opp.size() - opp_tets;
                 for (const size_t w : ws) {
                     const double len = (P(w) - P(s)).norm();
                     const Rational from_s = c1_side == 1 && c1_gap_w && len > 0
@@ -8835,6 +9073,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 st.split_e += cuts_made;
             }
         }
+        if (mode == TAKE_GAP) return true;
         const Breaking left = breaking();
         if (c1_side == 1) { // Task C1: the give-up side ends here; release_at() applies rule B to
                             // the tets in D_W(s)
@@ -20454,8 +20693,60 @@ void TopoOffsetTetMesh::t_ops_grow()
             goes.empty() ? " none" : goes,
             stays.empty() ? " nowhere" : ":" + stays);
     };
+    // Log only: I_{<k} as the labels give it now. Its number of components, V - E + F and the
+    // number of vertices on no triangle of it with other than two of its edges (ends and junctions
+    // of its curves) are the input's for the whole run (the comment at lk_low_f()); lk_low_bad
+    // counts the rounds where they are not (must be 0). len: of its edges on no triangle of it;
+    // area: of its triangles.
+    struct LkLow
+    {
+        size_t v = 0, e = 0, f = 0, comp = 0, ends = 0;
+        double len = 0, area = 0;
+        bool same_topology(const LkLow& o) const
+        {
+            return comp == o.comp && ends == o.ends && v + f + o.e == o.v + o.f + e;
+        }
+    };
+    const auto lk_low_state = [&]() {
+        LkLow r;
+        std::map<size_t, std::vector<size_t>> adj;
+        std::set<size_t> on_f;
+        std::set<E2> e_f;
+        for (const F3& f : all_faces()) {
+            if (!lk_low_f(f)) continue;
+            ++r.f;
+            r.area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
+            on_f.insert(f.begin(), f.end());
+            for (const E2& e : edges_of_face(f)) e_f.insert(e);
+        }
+        for (const E2& e : all_edges()) {
+            if (!lk_low_e(e)) continue;
+            ++r.e;
+            if (!e_f.count(e)) r.len += (P(e[0]) - P(e[1])).norm();
+            adj[e[0]].push_back(e[1]);
+            adj[e[1]].push_back(e[0]);
+        }
+        r.v = adj.size();
+        std::set<size_t> seen;
+        for (const auto& [v, ys] : adj) {
+            r.ends += ys.size() != 2 && !on_f.count(v);
+            if (!seen.insert(v).second) continue;
+            ++r.comp;
+            std::vector<size_t> stack{v};
+            while (!stack.empty()) {
+                const size_t x = stack.back();
+                stack.pop_back();
+                for (const size_t y : adj[x])
+                    if (seen.insert(y).second) stack.push_back(y);
+            }
+        }
+        return r;
+    };
+    const LkLow lk_low0 = links_on ? lk_low_state() : LkLow();
+    size_t lk_low_bad = 0;
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
+        if (links_on && !lk_low_state().same_topology(lk_low0)) ++lk_low_bad;
         if (!tsched.empty()) {
             tsched_m = size_t(round) <= tsched.size() ? tsched[size_t(round) - 1]
                                                       : tsched.back(); // Task E1
@@ -21053,6 +21344,32 @@ void TopoOffsetTetMesh::t_ops_grow()
                     take(s, st, TAKE_ALL, c1_none, 1, &c1s);
                     c3_eval_only = false;
                 }
+                // The pre-condition at s holds before every operation at s, a give-up too
+                // (main.tex, sec:preconditions and sec:enforcement); permissions are relative to s
+                // and do not depend on the operation, so the gap cut is the claim's (TAKE_GAP).
+                // WMTK_GROW_GAP_GIVEUP=1 makes it; unset, the need for it is counted only. The cut
+                // can split an edge (s, w) of O: w is then a vertex of an edge or face of O off s
+                // that spans no simplex of O with s; the give-up below reads the tets of O at s
+                // after the cut. MEASURED (12-22, t100033, delta 8.04): of 209 give-ups looked at,
+                // 30 had a breaking simplex of size >= l_k, none of them through s, and in 25 the
+                // cut splits an edge of O at s; fold edges at the end 18 without the cut, 10 with
+                // it (5 rounds instead of 3).
+                if (links_on) {
+                    TakeStats gs;
+                    std::vector<size_t> gn;
+                    std::array<bool, 2> look{{false, false}};
+                    gap_look = &look;
+                    const bool br = take(s, gs, TAKE_CHECK, gn);
+                    gap_look = nullptr;
+                    ++gap_gu[0];
+                    gap_gu[1] += br;
+                    gap_gu[2] += br && look[0];
+                    gap_gu[3] += br && look[1];
+                    if (br && gap_giveup) {
+                        take(s, st, TAKE_GAP, gn);
+                        ++gap_gu[4];
+                    }
+                }
                 const size_t c1_cuts = st.passes - c1_p0, c1_splits = st.split_e - c1_e0;
                 // Task B1: the tets this release gives up: every tet of O at s, unless rule B cuts
                 // the set down.
@@ -21252,7 +21569,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     b1_rel.swap(fin);
                     if (b1_rel
                             .empty()) { // nothing given up: no label changes, as a refused release
-                        if (c1_gap_on && st.splits() != splits0)
+                        if ((c1_gap_on || gap_giveup) && st.splits() != splits0)
                             after_take(s, splits0); // Task C1: queue the cut's vertices
                         return;
                     }
@@ -23541,6 +23858,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                                      cs.breaking ==
                                          0); // Task C7 (G2): and the gap cut at s would cut nothing
                 }
+                if (gap_giveup && r.held) r.held = !breaks_c(s); // the give-up at s would cut
                 r.in_dw = relb.size() - fin.size();
                 for (const size_t t : tids_at(s)) {
                     if (m_tet_attribute[t].label != 2 || fin.count(t)) continue;
@@ -29212,6 +29530,105 @@ void TopoOffsetTetMesh::t_ops_grow()
             dinv);
     }
     if (cl_trace_on) cl_trace("end");
+    // Log only: where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) not
+    // empty and neither a 2-ball nor a 2-sphere; by Rule 2 only at vertices of I_{<k}. A forbidden
+    // simplex in the star of x: x, an edge, a face or a tet at x that a tag forbids to x's band.
+    // And whether each vertex of I_{<k} has its whole star in O.
+    if (links_on) {
+        const auto forb_in_star = [&](const size_t x) {
+            const int k = std::max(band_v(x), 0);
+            bool r = !allowed_vertex_k(k, x);
+            for (const size_t y : link(x)) r = r || !allowed_edge_k(k, x, y);
+            for (const F3& f : faces_at(x)) r = r || !allowed_face_k(k, f);
+            for (const size_t t : tids_at(x)) r = r || !allowed_tet_k(k, t);
+            return r;
+        };
+        size_t n_touch = 0, touch_low = 0, touch_forb = 0, n_low = 0, open = 0, open_forb = 0,
+               open_allowed = 0;
+        for (const Tuple& tv : get_vertices()) {
+            const size_t x = tv.vid(*this);
+            if (!inO_v(x)) continue;
+            const bool low = lk_low_v(x);
+            if (low) {
+                ++n_low;
+                bool whole = true, left = false; // left: an allowed tet at x not in O
+                for (const size_t t : tids_at(x)) {
+                    whole = whole && inO_t(t);
+                    left = left || (!inO_t(t) && allowed_tet_k(std::max(band_v(x), 0), t));
+                }
+                open += !whole;
+                open_forb += !whole && forb_in_star(x);
+                open_allowed += left;
+            }
+            if (lk_shape(x, LkOver{}) != 2) continue;
+            const bool forb = forb_in_star(x);
+            ++n_touch;
+            touch_low += low;
+            touch_forb += forb;
+            logger().info(
+                "\t[grow] LINKS touch: vertex {} at ({:.6g}, {:.6g}, {:.6g}), in I_{{<k}} {}, a "
+                "forbidden simplex in its star {}",
+                x,
+                P(x)[0],
+                P(x)[1],
+                P(x)[2],
+                low ? "yes" : "no",
+                forb ? "yes" : "no");
+        }
+        logger().info(
+            "\t[grow] LINKS end: O touches itself at {} vertices, in I_{{<k}} {}, with a forbidden "
+            "simplex in the star {}; vertices of I_{{<k}} {}, star not wholly in O {}, of them "
+            "with a forbidden simplex in the star {}, with an allowed tet at it not in O {}; fold "
+            "edges {}",
+            n_touch,
+            touch_low,
+            touch_forb,
+            n_low,
+            open,
+            open_forb,
+            open_allowed,
+            count_folds().folds);
+        const LkLow low1 = lk_low_state();
+        lk_low_bad += !low1.same_topology(lk_low0);
+        logger().info(
+            "\t[grow] LINKS end: I_{{<k}} at the start and the end: vertices {} {}, edges {} {}, "
+            "faces {} {}, components {} {}, ends and junctions {} {}, length {:.6g} {:.6g}, area "
+            "{:.6g} {:.6g}; times its topology was not the input's {} (must be 0)",
+            lk_low0.v,
+            low1.v,
+            lk_low0.e,
+            low1.e,
+            lk_low0.f,
+            low1.f,
+            lk_low0.comp,
+            low1.comp,
+            lk_low0.ends,
+            low1.ends,
+            lk_low0.len,
+            low1.len,
+            lk_low0.area,
+            low1.area,
+            lk_low_bad);
+        logger().info(
+            "\t[grow] LINKS run: whole sets refused by Rule 2 (links) at a vertex of I_{{<k}}: "
+            "claims {}, give-ups {}; at an edge with both ends in I_{{<k}}: claims {}, give-ups "
+            "{}; gap cut: breaking edges at s {}, breaking faces at s {}, edges split by no "
+            "breaking tet's cut {}; the pre-condition before a give-up: looked at {}, broken with "
+            "size >= l_k {}, of them by a simplex through s {}, where the gap cut splits an edge "
+            "of O at s {}, gap cuts made {}",
+            lk_low_n[0],
+            lk_low_n[1],
+            lk_edge_n[0],
+            lk_edge_n[1],
+            gap_lo_e,
+            gap_lo_f,
+            gap_lo_cuts,
+            gap_gu[0],
+            gap_gu[1],
+            gap_gu[2],
+            gap_gu[3],
+            gap_gu[4]);
+    }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
         "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
