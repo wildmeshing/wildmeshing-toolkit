@@ -115,6 +115,129 @@ struct SimplexHash
     }
     size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
 };
+// Change A2 (12-23, code_A/plan_A.txt section 3), the decisions of the cut rules (main.tex,
+// paragraph "Cut rules"; t_ops_grow(), comment at cu_on), free of the mesh so that they are
+// checked alone (code_A/a2_3d/t0). A vertex class: -1 inside (f < delta - tau), 0 on the level
+// set, 1 beyond (f > delta + tau).
+//
+// cu_seg_search(): the closed test on a segment [0, L], for g = f (the beyond side, thr = delta +
+// max_tol) or g = -f (the inside side, thr = max_tol - delta): whether some point has g >= thr.
+// ub(g0, g1, h) bounds g from above on an interval of length h with end values g0, g1. Branch and
+// bound on the interval of largest bound, g read at its midpoint. ans 1: a point read with g >=
+// thr, refined until no interval can hold more than best + eps (the extreme point to eps), t its
+// parameter; ans 0: every interval's bound is below thr, so no point reaches thr (certified); ans
+// 2: undecided, an interval of length eps or less, or the read cap, left with a bound at or above
+// thr and no point read at thr. Why closed: thm:cuts-finite needs f >= delta + max_tol, not >;
+// with > a fair order can fail to end when the largest f on an edge is exactly delta + max_tol
+// (main.tex, the note after the theorem). Why the undecided answer is kept apart: e12_edge_max()
+// stops within eps and answers "no" there, the open test near the tie (plan_A.txt U11); the
+// rules count it (CUTS1) and split nothing.
+struct CuSeg
+{
+    int ans = 0;
+    double t = 0., best = 0.;
+    size_t evals = 0;
+};
+template <class G, class UB>
+CuSeg cu_seg_search(
+    const G& g,
+    const UB& ub,
+    const double L,
+    const double g0,
+    const double g1,
+    const double thr,
+    const double eps,
+    const size_t cap)
+{
+    struct Iv
+    {
+        double ub, t0, t1, g0, g1;
+        bool operator<(const Iv& o) const { return ub < o.ub; }
+    };
+    CuSeg r;
+    r.best = std::max(g0, g1);
+    r.t = g0 >= g1 ? 0. : L;
+    std::priority_queue<Iv> q;
+    q.push({ub(g0, g1, L), 0., L, g0, g1});
+    bool open = false; // an interval left with a bound at or above thr
+    while (!q.empty()) {
+        const Iv iv = q.top();
+        if (r.best >= thr ? iv.ub <= r.best + eps : iv.ub < thr) break;
+        q.pop();
+        if (iv.t1 - iv.t0 <= eps) {
+            open = true;
+            continue;
+        }
+        if (r.evals >= cap) {
+            open = true;
+            break;
+        }
+        const double tm = 0.5 * (iv.t0 + iv.t1);
+        const double gm = g(tm);
+        ++r.evals;
+        if (gm > r.best) r.best = gm, r.t = tm;
+        q.push({ub(iv.g0, gm, tm - iv.t0), iv.t0, tm, iv.g0, gm});
+        q.push({ub(gm, iv.g1, iv.t1 - tm), tm, iv.t1, gm, iv.g1});
+    }
+    r.ans = r.best >= thr ? 1 : (open ? 2 : 0);
+    return r;
+}
+// cu_edge_clause(): the clause that applies to an edge with end classes ca, cb: 1 R1 (an inside
+// end and a beyond end), 2 X (no beyond end, a point with f >= delta + max_tol), 3 D (no inside
+// end, a point with f <= delta - max_tol), 0 none, -1 undecided. hi() and lo() are the two closed
+// tests (cu_seg_search()'s ans), read only where their clause can apply. X before D (Uday 12-23,
+// plan_A.txt U14): on an edge with both ends on the level set both can apply and the proof fixes
+// no order. An undecided X leaves the edge undecided (lo() is not read), so D is never chosen
+// where X may apply.
+template <class H, class L>
+int cu_edge_clause(const int ca, const int cb, const H& hi, const L& lo)
+{
+    if (ca * cb < 0) return 1;
+    if (ca != 1 && cb != 1) {
+        const int x = hi();
+        if (x == 1) return 2;
+        if (x == 2) return -1;
+    }
+    if (ca != -1 && cb != -1) {
+        const int d = lo();
+        if (d == 1) return 3;
+        if (d == 2) return -1;
+    }
+    return 0;
+}
+// cu_face_clause(): the clause that applies to a triangle with vertex classes c: 4 TF (no beyond
+// vertex, X applies to none of its edges, a point with f >= delta + max_tol), 5 DF (no inside
+// vertex, D applies to none of its edges, a point with f <= delta - max_tol), 0 none, -1
+// undecided. ex(i), ed(i): X, D on edge i (the edge's own closed test, cu_seg_search()'s ans);
+// hi(), lo(): the triangle's closed tests, read only where their clause can apply. TF before DF,
+// as X before D; an undecided TF leaves the triangle undecided.
+template <class EX, class ED, class H, class L>
+int cu_face_clause(
+    const std::array<int, 3>& c,
+    const EX& ex,
+    const ED& ed,
+    const H& hi,
+    const L& lo)
+{
+    const auto side = [&](const int bad, const auto& edge, const auto& tri) {
+        for (const int v : c)
+            if (v == bad) return 0;
+        bool open = false;
+        for (int i = 0; i < 3; ++i) {
+            const int a = edge(i);
+            if (a == 1) return 0; // the same clause applies to an edge: not to the triangle
+            open = open || a == 2;
+        }
+        return open ? 2 : tri();
+    };
+    const int x = side(1, ex, hi);
+    if (x == 1) return 4;
+    if (x == 2) return -1;
+    const int d = side(-1, ed, lo);
+    if (d == 1) return 5;
+    if (d == 2) return -1;
+    return 0;
+}
 } // namespace
 
 int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
@@ -1673,6 +1796,66 @@ void TopoOffsetTetMesh::t_ops_grow()
         const char* e = std::getenv("WMTK_GROW_SHEET_SCOPE");
         return e != nullptr && std::string(e) == "1";
     }();
+    // Change A2 (12-23; code_A/plan_A.txt section 3 and its DECISIONS), EXPERIMENTAL env
+    // WMTK_GROW_CUTS=rules (off by default; any other value is an error; needs WMTK_GROW_CUT=sheet,
+    // which gives the two values: tau = vtols = tol / 2, max_tol = tols = tol times TOL_SCHEDULE's
+    // multiplier, so max_tol >= 2 tau). The take's cut phase is the cut rules of main.tex
+    // (paragraph "Cut rules") in place of the sheet rules (R1, R2, R-dip, S and its sweep loop, M,
+    // D). Five clauses, each read from the simplex's vertices and f alone (memo by positions):
+    //   R1  an edge with an inside end and a beyond end: cut at a root r, |f(r) - delta| <= tau',
+    //       tau' = tau / 2 (U13); a root whose rounded point misses it is refused (counted);
+    //   X   an edge with no beyond end with a point f >= delta + max_tol: cut at its highest point;
+    //   D   an edge with no inside end with a point f <= delta - max_tol: cut at its lowest point;
+    //   TF  a triangle with no beyond vertex, X applying to none of its edges, with a point f >=
+    //       delta + max_tol: cut there;
+    //   DF  its mirror: cut at its lowest point.
+    // Closed tests; X before D and TF before DF (U14); edges before triangles. The take at s
+    // applies them to the edges, then the triangles, of every tet at s, in O or not, until none
+    // applies; a pass that splits is followed by another, as every pass of the take. A split that
+    // leaves (C) broken at s ends the take, s requeued (the next take's gap cut restores (C), as
+    // after rule D's d_broke). Tracked and bounding-box triangles are split too (U12): the
+    // theorem needs every triangle to which a clause applies split, and the face split keeps the
+    // tracked complex (split_face_after(): the pieces take the face's snapshot, its tags with
+    // their orientation; the new vertex the corners' common box faces; keep_order() the vertex
+    // order 1 inside a tracked face; the point exact on the face); cu_tc_state() checks it per
+    // round. Unscoped: no WMTK_GROW_SHEET_SCOPE (U16). Every place the code still differs from
+    // main.tex has a counter on the round's CUTS1 line. Why: the sheet rules are narrower than the
+    // statement (agents/fair_code.review.txt G1: the rise cut only with both ends in O, M only in
+    // tets with no beyond vertex, D only on edges with both ends on, tracked and box triangles
+    // never split, open tests), and thm:cuts-finite covers the statement only.
+    const bool cu_on = [] {
+        const char* e = std::getenv("WMTK_GROW_CUTS");
+        if (e == nullptr) return false;
+        if (std::string(e) != "rules")
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS={}: the value is rules",
+                e);
+        return true;
+    }();
+    // Change A2, Rule F (env WMTK_GROW_CUTS_FAIR=1, needs WMTK_GROW_CUTS=rules; U10): one FIFO
+    // list of edges and triangles (sorted vertex ids and a membership set) that lives across
+    // takes and rounds. Every split of the grow loop appends the edges, then the triangles, of the
+    // tets at its new vertex (post_split); a take at s appends those of the tets at s and empties
+    // the list before its claim; every give-up (release_at(), also the step at vertices that are
+    // not beyond) empties it first; when queue1 is empty the drain empties it once more, requeues
+    // the new vertices' one-rings, and the round goes on. A pop skips a simplex no longer in the
+    // mesh, tests it, and splits it if a clause applies. Why: the order is fair (main.tex, the
+    // definition before thm:cuts-finite): an edge or triangle E to which a clause applies, in a
+    // tet that a split splits, is a face of a tet at the split's new vertex, so it is appended
+    // then, behind finitely many items, and popped after finitely many more splits. Without the
+    // switch the rules act on St(s) at each take only (main.tex's words), which the note after
+    // thm:cuts-finite does not show fair.
+    const bool cu_fair = [] {
+        const char* e = std::getenv("WMTK_GROW_CUTS_FAIR");
+        return e != nullptr && std::string(e) == "1";
+    }();
+    if (cu_fair && !cu_on)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR needs WMTK_GROW_CUTS=rules");
+    if (cu_on && (!cut_sheet || nb != 1))
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs WMTK_GROW_CUT=sheet (its tau and "
+            "max_tol) and one band");
     const auto sc_t = [&](const int k, const size_t tid) {
         const int lab = m_tet_attribute[tid].label;
         if (lab == 2) return true;
@@ -2457,6 +2640,124 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::array<size_t, 6> third_bin{};
     const auto f_band = [&](const int k, const size_t v) {
         return nb == 1 ? dist(v) : dist_k(k, P(v));
+    };
+    // Task IL1 (12-23), EXPERIMENTAL env WMTK_GROW_LABEL=sideino2 (off by default; any other value
+    // is an error; one band only): the interior label. Unset, the label a tet should have is read
+    // from its four vertices alone, so a tet whose four vertices are all on the level set
+    // (|f - delta| <= tau) is always wanted by the band, also where the tet itself lies beyond the
+    // level set between its vertices (at a concave part of the level set). Set, such a tet is
+    // labelled by where it lies, by RULE F2 (agents/rule_F_tie.txt, "RULE F2" and "REVIEW 8"). It
+    // is wanted by the open region iff
+    //   (i)   its rise exceeds its dip: rise - delta > delta - (its lowest point),
+    //   (ii)  its lowest point is at least delta - max_tol,
+    //   (iii) every edge and face of it passes the exit's rise test at max_tol (ks_edge_tip(),
+    //         ks_face_tip());
+    // otherwise by the band. The lowest point is the final fold pass's tet_fmin() (dipq_min() on
+    // each face, exact); the rise is rule R's certified lower bound on the highest point,
+    // tet_fmax() (max_distance() on each face, exact unless it answers by rule (a), then f at the
+    // bound's point and at a 16-per-edge barycentric lattice, 153 points per face, the face's
+    // vertices among them): a fixed function of the four positions. The three are assigned below
+    // dipq_min(); values in tol, kept by the four positions and cleared when tol changes
+    // (tsched_flush()). A condition on the vertices comes first on each side:
+    //   claim side: an open tet on the level set is wanted by the band only if its four vertices
+    //     are already in O, and then iff the vertex test passes and RULE F2 does not give it to
+    //     the open region. Such a claim fills between vertices of O; it brings no vertex into O.
+    //   give-up side, the mirror: a band tet on the level set is wanted by the open region only if
+    //     its four vertices are already in W (c1_inW_v()), and then iff the vertex test passes or
+    //     RULE F2 gives it to the open region.
+    // Every other tet is labelled by its vertices, as with the switch unset. The edge splits, the
+    // pre-condition and its gap cut, forbidden relative to s, Rule 1, Rule 2 and the exit's tests
+    // are unchanged. The two predicates below are read at the take's candidate list (claim side),
+    // at the exit's candidate count (ef_star()) and at the step's give-up candidates
+    // (c4_cand_at()). release_at() at a vertex past the level set is unchanged: that vertex is not
+    // on the level set, so no tet at it is decided here. Log: one IL1 line per round, how often
+    // the rule decided against the vertex test.
+    const std::string il_mode = [] {
+        const char* e = std::getenv("WMTK_GROW_LABEL");
+        return e != nullptr ? std::string(e) : std::string();
+    }();
+    if (!il_mode.empty() && il_mode != "sideino2")
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL must be sideino2 or unset, not {}",
+            il_mode);
+    const bool il_on = !il_mode.empty();
+    if (il_on && nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs one band");
+    std::function<bool(size_t)> il_inW_v; // Task IL1: set to c1_inW_v where that is defined
+    // per round (log): evaluations where the rule kept an open tet on the level set out of the band
+    // although the vertex test wanted it, and where it gave a band tet on the level set to the open
+    // region although the vertex test did not
+    size_t il_kept = 0, il_given = 0;
+    // per round (log), counted at every il_val() call. il_val() is called only where its answer
+    // decides the label (il_band_wants() when the vertex test passes, il_open_wants() when it
+    // fails), so:
+    //   il_ii: calls where (ii) alone gives the tet to the band ((i) holds, (iii) passes, (ii)
+    //     fails), so the label differs from the one without (ii). main.tex's wanted set has no
+    //     clause (ii): its rule is (i) and our (iii). meet4_theory.txt (F2) measured (ii) implied,
+    //     229 of 229 calls with (i) true and (ii) false had (iii) failing. Must read 0; otherwise
+    //     the code and the manuscript differ.
+    //   il_lat, il_nolat: calls whose rise has max_distance()'s rule (a) answer on some face (a
+    //     lattice lower bound, so a near-tie in (i) can go either way), and on no face
+    size_t il_ii = 0, il_lat = 0, il_nolat = 0;
+    const auto il_on4 = [&](const T4& t) {
+        for (const size_t v : t)
+            if (std::abs(f_band(0, v) - deltas[0]) > vtols[0]) return false;
+        return true;
+    };
+    struct IlVal
+    {
+        double fmin = 0., rise = 0.;
+        std::string tips; // empty: (iii) passes; else the first edge or face that fails
+        bool want = false; // wanted by the open region
+        bool ii_decides = false; // (i) holds, (iii) passes, (ii) fails (il_ii)
+        bool lat = false; // some face's rise is max_distance()'s rule (a) answer (il_lat)
+    };
+    std::function<double(const T4&)> il_fmin_f;
+    std::function<double(const T4&, bool&)> il_rise_f; // sets its bool as IlVal::lat
+    std::function<std::string(const T4&)> il_tips_f;
+    std::map<std::array<double, 12>, IlVal> il_memo;
+    const auto il_val = [&](const T4& t0) -> IlVal {
+        T4 t = t0;
+        std::sort(t.begin(), t.end());
+        std::array<double, 12> key{};
+        for (size_t i = 0; i < 4; ++i)
+            for (size_t c = 0; c < 3; ++c) key[3 * i + c] = P(t[i])[Eigen::Index(c)];
+        auto it = il_memo.find(key);
+        if (it == il_memo.end()) {
+            IlVal v;
+            v.fmin = il_fmin_f(t);
+            v.rise = il_rise_f(t, v.lat);
+            if (v.rise > -v.fmin) {
+                // (iii) is read also where (ii) fails, only for il_ii; its searches keep their
+                // answers by positions, so the extra reads change no answer
+                v.tips = il_tips_f(t);
+                const bool ii = v.fmin >= -tols[0] / tols0[0];
+                v.want = ii && v.tips.empty();
+                v.ii_decides = !ii && v.tips.empty();
+            }
+            it = il_memo.emplace(key, v).first;
+        }
+        il_ii += it->second.ii_decides;
+        ++(it->second.lat ? il_lat : il_nolat);
+        return it->second;
+    };
+    // wanted by the band: an open tet at a take vertex; `old` is the vertex test
+    const auto il_band_wants = [&](const T4& t, const bool old) {
+        if (!il_on || !il_on4(t)) return old;
+        bool r = false;
+        if (inO_v(t[0]) && inO_v(t[1]) && inO_v(t[2]) && inO_v(t[3])) r = old && !il_val(t).want;
+        il_kept += old && !r;
+        return r;
+    };
+    // wanted by the open region: a band tet; `old` is the vertex test (false for a tet on the
+    // level set)
+    const auto il_open_wants = [&](const T4& t, const bool old) {
+        if (!il_on || !il_on4(t)) return old;
+        bool r = false;
+        if (il_inW_v(t[0]) && il_inW_v(t[1]) && il_inW_v(t[2]) && il_inW_v(t[3]))
+            r = old || il_val(t).want;
+        il_given += r && !old;
+        return r;
     };
     // The trace from a toward b finds an interior root (0 < fraction < 1, exact).
     const auto root_from = [&](const int k, const size_t a, const size_t b, Rational& fraction) {
@@ -4194,6 +4495,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (m_tet_attribute[t].label == 0) return true;
         return b1_on_box({v});
     };
+    il_inW_v = c1_inW_v; // Task IL1: the give-up side's condition on the vertices
     const auto c1_inW_e = [&](const size_t a, const size_t b) {
         for (const size_t t : tids_at_edge(a, b))
             if (m_tet_attribute[t].label == 0) return true;
@@ -8641,6 +8943,434 @@ void TopoOffsetTetMesh::t_ops_grow()
         m = {key, c};
         return c;
     };
+    // Change A2 (12-23, code_A/plan_A.txt section 3; the switches and the rules at cu_on): the cut
+    // rules' tests and splits, read by the take's cut phase, by KEEP (keep_breaks()), by Rule F's
+    // list and by the round's CUTS1 line. One band (cu_on's start check): delta = deltas[0], tau
+    // = vtols[0] (x5_c()'s class), max_tol = tols[0], the search window eps = 1e-3 tols0[0] as
+    // e12_edge_max()'s and edge_min()'s. Every test reads the simplex's vertices and f alone,
+    // nothing of the labels, so a test at a pop of Rule F's list is the test at its append
+    // (plan_A.txt section 3a).
+    // CUTS1's counters, per round. Those that must read 0 mark where the code differs from
+    // main.tex: nopoint (a clause applies, no point found passes its test: the rule says "cut at
+    // such a point", the code cannot), undec (U11), off (the new vertex, at the position the split
+    // gave it, misses the clause's bound), again (U18: KEEP lets a cut come back).
+    struct CuStats
+    {
+        std::array<size_t, 6> split{}, nopoint{}; // by clause: 1 R1, 2 X, 3 D, 4 TF, 5 DF
+        size_t undec_e = 0, undec_f = 0, off = 0, again = 0;
+        size_t tracked = 0, box = 0; // triangle splits of tracked, bounding-box triangles (U12)
+        size_t ended = 0; // takes ended by (C) broken after a split (plan_A.txt section 3g)
+        size_t rel = 0, rel_tau = 0; // give-ups; their root cuts with |f - delta| > tau'
+        size_t pops = 0, end_splits = 0; // Rule F: pops; splits at queue1's end
+        size_t keep = 0; // remeshing operations KEEP refused by the rules
+    } cus;
+    // Per round: a simplex counted once per counter (by its corners' positions, sorted).
+    std::set<std::pair<int, std::vector<double>>> cu_seen;
+    const auto cu_key = [&](std::vector<size_t> vs) {
+        std::vector<std::array<double, 3>> ps;
+        for (const size_t v : vs) ps.push_back({{P(v)[0], P(v)[1], P(v)[2]}});
+        std::sort(ps.begin(), ps.end());
+        std::vector<double> k;
+        for (const auto& p : ps) k.insert(k.end(), p.begin(), p.end());
+        return k;
+    };
+    const auto cu_once = [&](const int what, const std::vector<size_t>& vs) {
+        return cu_seen.emplace(what, cu_key(vs)).second;
+    };
+    // A bound read in doubles, moved outward by 1e-12 relative: the closed tests drop a piece only
+    // when its bound is strictly past the threshold, and rounding must not move a bound at the
+    // threshold past it.
+    const auto cu_up = [](const double x) { return x + 1e-12 * std::abs(x); };
+    const auto cu_dn = [](const double x) { return x - 1e-12 * std::abs(x); };
+    // The closed test of X (hi) or D (!hi) on edge e (sorted): cu_seg_search()'s ans and the
+    // extreme point's t from e[0]. Settled first, with no entry kept, by f's 1-Lipschitz bound
+    // (hi: (f_a + f_b + L) / 2; !hi: (f_a + f_b - L) / 2) and, hi, the two-line bound
+    // (two_line_bound(), which is max(f_a, f_b) when both ends have one nearest piece), !hi, Task
+    // H's bound (no_dip_4f()); the searched answers are kept by the ends' positions and the
+    // threshold. The search's bounds: hi, (g0 + g1 + h) / 2; !hi, dip_lb() (both as the present
+    // searches').
+    struct CuE
+    {
+        int ans = 0;
+        double t = 0.;
+    };
+    std::array<std::map<std::array<double, 7>, CuE>, 2> cu_e_memo;
+    const auto cu_edge_eval = [&](const E2& e, const bool hi) -> CuE {
+        const double dk = deltas[0], mt = tols[0], eps = 1e-3 * tols0[0];
+        const double thr = hi ? dk + mt : dk - mt;
+        const Vector3d A = P(e[0]), B = P(e[1]);
+        const double fa = dist(e[0]), fb = dist(e[1]), L = (B - A).norm();
+        if (hi ? cu_up((fa + fb + L) / 2.) < thr
+               : cu_dn((fa + fb - L) / 2.) > thr || no_dip_4f(std::min(fa, fb), L, 0.25, thr))
+            return {};
+        auto& memo = cu_e_memo[hi ? 0 : 1];
+        const std::array<double, 7> key{{A[0], A[1], A[2], B[0], B[1], B[2], thr}};
+        if (const auto it = memo.find(key); it != memo.end()) return it->second;
+        bool maybe = true;
+        if (hi) {
+            const auto na = bx->nearest_pieces(A, 1e-9), nbp = bx->nearest_pieces(B, 1e-9);
+            if (!na.empty() && !nbp.empty())
+                maybe = cu_up(two_line_bound(
+                            A,
+                            B,
+                            na[0].second,
+                            na[0].first,
+                            nbp[0].second,
+                            nbp[0].first)) >= thr;
+        }
+        CuE r;
+        if (maybe) {
+            const auto f_at = [&](const double t) {
+                return dist_k(0, Vector3d(A + (t / L) * (B - A)));
+            };
+            const CuSeg q = hi ? cu_seg_search(
+                                     f_at,
+                                     [&](const double g0, const double g1, const double h) {
+                                         return cu_up((g0 + g1 + h) / 2.);
+                                     },
+                                     L,
+                                     fa,
+                                     fb,
+                                     thr,
+                                     eps,
+                                     20000)
+                               : cu_seg_search(
+                                     [&](const double t) { return -f_at(t); },
+                                     [&](const double g0, const double g1, const double h) {
+                                         return -cu_dn(dip_lb(-g0, -g1, h));
+                                     },
+                                     L,
+                                     -fa,
+                                     -fb,
+                                     -thr,
+                                     eps,
+                                     20000);
+            r = {q.ans, q.t};
+        }
+        return memo.emplace(key, r).first->second;
+    };
+    // TF's closed test on triangle pf: 1 a point `at` with f >= thr, 0 none, 2 undecided. As
+    // cu_seg_search() on a triangle: max_distance() (cmax()) is exact unless rule (a) gives it
+    // and never below the true max (ExactBandIntegral.hpp, max_distance()), so a piece whose max
+    // is below thr is dropped; f read at a piece's max point (or a corner) at or above thr is the
+    // witness; a rule-(a) piece is quartered, the largest max first; an exact max at thr whose
+    // point reads below it, a piece of diameter 2 eps or less, or a piece past 256 reads of the
+    // max (a bound on one triangle's cost; the triangle is then counted undecided) is left open.
+    const auto cu_tri_hi = [&](const std::array<Vector3d, 3>& pf0, const double thr, Vector3d& at) {
+        const double eps = 1e-3 * tols0[0];
+        struct Pc
+        {
+            double ub;
+            std::array<Vector3d, 3> pf;
+            Vector3d at;
+            bool ra;
+            bool operator<(const Pc& o) const { return ub < o.ub; }
+        };
+        std::priority_queue<Pc> q;
+        size_t reads = 0;
+        const auto push = [&](const std::array<Vector3d, 3>& pf) {
+            ExactBandIntegral::MaxInfo info;
+            const double mx = cmax(pf, &info);
+            ++reads;
+            if (cu_up(mx) >= thr) q.push({cu_up(mx), pf, info.at, info.rule_a});
+        };
+        push(pf0);
+        bool open = false;
+        while (!q.empty()) {
+            const Pc c = q.top();
+            q.pop();
+            if (dist_k(0, c.at) >= thr) {
+                at = c.at;
+                return 1;
+            }
+            if (!c.ra) {
+                open = true;
+                continue;
+            }
+            for (const Vector3d& x : c.pf)
+                if (dist_k(0, x) >= thr) {
+                    at = x;
+                    return 1;
+                }
+            double diam = 0.;
+            for (size_t i = 0; i < 3; ++i)
+                diam = std::max(diam, (c.pf[i] - c.pf[(i + 1) % 3]).norm());
+            if (diam <= 2. * eps || reads + 4 > 256) {
+                open = true;
+                continue;
+            }
+            const Vector3d m01 = 0.5 * (c.pf[0] + c.pf[1]), m12 = 0.5 * (c.pf[1] + c.pf[2]),
+                           m20 = 0.5 * (c.pf[2] + c.pf[0]);
+            push({{c.pf[0], m01, m20}});
+            push({{m01, c.pf[1], m12}});
+            push({{m20, m12, c.pf[2]}});
+            push({{m01, m12, m20}});
+        }
+        return open ? 2 : 0;
+    };
+    // TF's (hi) and DF's (!hi) closed test on triangle f (sorted): ans 1, 0, 2 as cu_tri_hi(), and
+    // the point (has: TF's `at`, DF's weights w; DF can apply with no point, then has is false).
+    // Settled first, with no entry kept, by f's 1-Lipschitz bound (every point of a triangle is
+    // within its longest edge / sqrt(3) of a corner) and, !hi, Task H's bound; then, hi, one
+    // nearest piece at the three corners (f <= d_T, convex, so f <= the corners' max < thr: the
+    // corners are not beyond), else cu_tri_hi(); !hi, the envelope's distance from the triangle
+    // (dipq_min(), the exit's query: exact, a point of the triangle within thr of the input iff
+    // it is at most thr), then face_min()'s lowest point. Kept by the corners' positions and thr.
+    struct CuT
+    {
+        int ans = 0;
+        bool has = false;
+        Vector3d at = Vector3d::Zero();
+        std::array<double, 3> w{};
+    };
+    std::array<std::map<std::array<double, 10>, CuT>, 2> cu_t_memo;
+    std::function<double(const std::array<Vector3d, 3>&, double)> cu_dipq; // after dipq_min()
+    const auto cu_tri_eval = [&](const F3& f, const bool hi) -> CuT {
+        const double dk = deltas[0], mt = tols[0];
+        const double thr = hi ? dk + mt : dk - mt;
+        const std::array<Vector3d, 3> pf{{P(f[0]), P(f[1]), P(f[2])}};
+        double fmin = std::numeric_limits<double>::infinity(), fmax = 0., lm = 0.;
+        for (size_t i = 0; i < 3; ++i) {
+            fmin = std::min(fmin, dist(f[i]));
+            fmax = std::max(fmax, dist(f[i]));
+            lm = std::max(lm, (pf[i] - pf[(i + 1) % 3]).norm());
+        }
+        if (hi ? cu_up(fmax + lm / std::sqrt(3.)) < thr
+               : cu_dn(fmin - lm / std::sqrt(3.)) > thr || no_dip_4f(fmin, lm, 1. / 3., thr))
+            return {};
+        auto& memo = cu_t_memo[hi ? 0 : 1];
+        std::array<double, 10> key{};
+        for (size_t i = 0; i < 3; ++i)
+            for (int c = 0; c < 3; ++c) key[3 * i + size_t(c)] = pf[i][c];
+        key[9] = thr;
+        if (const auto it = memo.find(key); it != memo.end()) return it->second;
+        CuT r;
+        if (hi) {
+            const auto n0 = bx->nearest_pieces(pf[0], 1e-9), n1 = bx->nearest_pieces(pf[1], 1e-9),
+                       n2 = bx->nearest_pieces(pf[2], 1e-9);
+            const bool one = !n0.empty() && !n1.empty() && !n2.empty() &&
+                             n0[0].second == n1[0].second && n1[0].second == n2[0].second;
+            if (!(one && fmax < thr)) r.ans = cu_tri_hi(pf, thr, r.at);
+            r.has = r.ans == 1;
+        } else if (!(cu_dipq(pf, thr) > thr)) {
+            r.ans = 1;
+            const FMin m = face_min(0, pf, thr);
+            r.has = m.found && m.best <= thr;
+            r.w = m.w;
+        }
+        return memo.emplace(key, r).first->second;
+    };
+    // The clause that applies to edge e and triangle f (sorted), cu_edge_clause() and
+    // cu_face_clause() on the tests above; -1 undecided (counted once per round).
+    const auto cu_eclause = [&](const E2& e) {
+        const int c = cu_edge_clause(
+            x5_c(e[0]),
+            x5_c(e[1]),
+            [&] { return cu_edge_eval(e, true).ans; },
+            [&] { return cu_edge_eval(e, false).ans; });
+        if (c < 0 && cu_once(0, {e[0], e[1]})) ++cus.undec_e;
+        return c;
+    };
+    const auto cu_fclause = [&](const F3& f) {
+        const auto es = edges_of_face(f);
+        const int c = cu_face_clause(
+            {{x5_c(f[0]), x5_c(f[1]), x5_c(f[2])}},
+            [&](const int i) { return cu_edge_eval(es[size_t(i)], true).ans; },
+            [&](const int i) { return cu_edge_eval(es[size_t(i)], false).ans; },
+            [&] { return cu_tri_eval(f, true).ans; },
+            [&] { return cu_tri_eval(f, false).ans; });
+        if (c < 0 && cu_once(1, {f[0], f[1], f[2]})) ++cus.undec_f;
+        return c;
+    };
+    // Whether f at a split point passes clause c's bound: R1 |f - delta| <= tau' = tau / 2 (U13),
+    // X and TF f >= delta + max_tol, D and DF f <= delta - max_tol.
+    const auto cu_point_ok = [&](const int c, const double fx) {
+        const double dk = deltas[0], mt = tols[0];
+        if (c == 1) return std::abs(fx - dk) <= 0.5 * vtols[0];
+        return c == 2 || c == 4 ? fx >= dk + mt : fx <= dk - mt;
+    };
+    // The cuts. The point, checked at the position the split gives the new vertex: an edge at
+    // from + fr (to - from), the TSplit's double point (EdgeSplittingTet.cpp; R1 from the inside
+    // end at e12_root()'s root, X and D at the search's extreme point); a triangle at the exact
+    // point of weights w (TF's `at` in the triangle's plane, DF's face_min() weights; clamped to
+    // 1e-9 as face_split_w()), the vertex then placed there exactly, so it lies on the triangle
+    // and inverts no child. No point passes: nothing is split (counted). A tracked or box triangle
+    // is split as any (U12): split_face_after() gives the pieces the face's tags with their
+    // orientation and the new vertex the corners' common box faces, keep_order() its vertex
+    // order; cu_tc_state() checks the complexes per round.
+    std::map<std::vector<double>, int> cu_cut_round; // the run: each cut simplex, its last round
+    const auto cu_note = [&](const std::vector<size_t>& vs, const int c) {
+        const auto [it, fresh] = cu_cut_round.emplace(cu_key(vs), round);
+        if (!fresh && it->second < round) ++cus.again;
+        it->second = round;
+        ++cus.split[size_t(c)];
+    };
+    const auto cu_split_e = [&](const E2& e, const int c) {
+        size_t from = e[0], to = e[1];
+        double t;
+        if (c == 1) {
+            if (x5_c(e[0]) > 0) std::swap(from, to);
+            const double dk = deltas[0];
+            t = e12_root(0, P(from), P(to), dist(from) - dk, dist(to) - dk, dk);
+        } else
+            t = cu_edge_eval(e, c == 2).t;
+        const Rational fr = Rational(t) / Rational((P(to) - P(from)).norm());
+        if (!(fr > Rational(0.) && fr < Rational(1.)) ||
+            !cu_point_ok(c, dist_k(0, Vector3d(P(from) + fr.to_double() * (P(to) - P(from)))))) {
+            if (cu_once(10 + c, {e[0], e[1]})) ++cus.nopoint[size_t(c)];
+            return size_t(-1);
+        }
+        cu_note({e[0], e[1]}, c);
+        cut_kind = c == 1 ? 17 : (c == 2 ? 20 : 22);
+        const size_t m = vert_capacity();
+        split_mid(from, to, &fr);
+        if (!cu_point_ok(c, dist(m))) ++cus.off;
+        return m;
+    };
+    const auto cu_split_f = [&](const F3& f, const int c) {
+        const CuT r = cu_tri_eval(f, c == 4);
+        std::array<double, 3> w = r.w;
+        if (c == 4) { // `at` in the triangle's plane, by least squares
+            const Vector3d p0 = P(f[0]), u = P(f[1]) - p0, v = P(f[2]) - p0, d = r.at - p0;
+            const double uu = u.dot(u), uv = u.dot(v), vv = v.dot(v), du = d.dot(u), dv = d.dot(v),
+                         den = uu * vv - uv * uv;
+            const double b = (vv * du - uv * dv) / den, g = (uu * dv - uv * du) / den;
+            w = {{1. - b - g, b, g}};
+        }
+        bool ok = r.has;
+        for (double& x : w) {
+            ok = ok && std::isfinite(x);
+            x = std::max(x, 1e-9);
+        }
+        Vector3r q;
+        if (ok) {
+            const Rational W0(w[0]), W1(w[1]), W2(w[2]);
+            const Rational Ws = W0 + W1 + W2;
+            const auto& p0 = m_vertex_attribute[f[0]].pos();
+            const auto& p1 = m_vertex_attribute[f[1]].pos();
+            const auto& p2 = m_vertex_attribute[f[2]].pos();
+            for (int i = 0; i < 3; ++i) q[i] = (W0 * p0[i] + W1 * p1[i] + W2 * p2[i]) / Ws;
+            ok = cu_point_ok(c, dist_k(0, to_double(q)));
+        }
+        if (!ok) {
+            if (cu_once(10 + c, {f[0], f[1], f[2]})) ++cus.nopoint[size_t(c)];
+            return size_t(-1);
+        }
+        cu_note({f[0], f[1], f[2]}, c);
+        if (feature_dim[size_t(feature_f(f))] != 3) ++cus.tracked;
+        if (!wmtk::set_intersection(
+                 wmtk::set_intersection(
+                     m_vertex_attribute[f[0]].on_bbox_faces,
+                     m_vertex_attribute[f[1]].on_bbox_faces),
+                 m_vertex_attribute[f[2]].on_bbox_faces)
+                 .empty())
+            ++cus.box;
+        cut_kind = c == 4 ? 21 : 23;
+        const size_t m = vert_capacity();
+        split_face_c(f);
+        set_exact_vertex_position(m, q);
+        if (!cu_point_ok(c, dist(m))) ++cus.off;
+        return m;
+    };
+    // The rules on St(s) (without Rule F, main.tex's words): every edge of the tets at s, sorted,
+    // each split where a clause applies (an edge an earlier split of the sweep removed is
+    // skipped); if one was split, the sweep ends (the caller's next pass reads the edges again);
+    // else the triangles, the first split ending the sweep, so edges come before triangles.
+    // after(m) runs after each split; true ends the sweep (ended).
+    const auto cu_star =
+        [&](const size_t s, const std::function<bool(size_t)>& after, bool& ended) -> size_t {
+        std::vector<E2> es;
+        std::vector<F3> fs;
+        for (const size_t t : tids_at(s)) {
+            const T4 q = sorted_tet(t);
+            for (const E2& e : edges_of_tet(q)) es.push_back(e);
+            for (const F3& f : faces_of(q)) fs.push_back(f);
+        }
+        std::sort(es.begin(), es.end());
+        es.erase(std::unique(es.begin(), es.end()), es.end());
+        std::sort(fs.begin(), fs.end());
+        fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
+        size_t made = 0;
+        for (const E2& e : es) {
+            if (!edge_exists(e[0], e[1])) continue;
+            const int c = cu_eclause(e);
+            const size_t m = c > 0 ? cu_split_e(e, c) : size_t(-1);
+            if (m == size_t(-1)) continue;
+            ++made;
+            if (after(m)) {
+                ended = true;
+                return made;
+            }
+        }
+        if (made > 0) return made;
+        for (const F3& f : fs) {
+            const int c = cu_fclause(f);
+            const size_t m = c > 0 ? cu_split_f(f, c) : size_t(-1);
+            if (m == size_t(-1)) continue;
+            ended = after(m);
+            return 1;
+        }
+        return 0;
+    };
+    // Rule F (WMTK_GROW_CUTS_FAIR=1, comment at cu_fair): the list, an edge stored as (a, b, -1).
+    // cu_push() appends the edges, then the triangles, of tets tids that are not in it yet;
+    // cu_drain() pops until it is empty (after(m) true ends it, ended), skipping a simplex no
+    // longer in the mesh, and returns its splits.
+    std::deque<std::array<size_t, 3>> cu_q;
+    std::unordered_set<std::array<size_t, 3>, SimplexHash> cu_in;
+    const auto cu_push = [&](const std::vector<size_t>& tids) {
+        std::vector<std::array<size_t, 3>> es, fs;
+        for (const size_t t : tids) {
+            const T4 q = sorted_tet(t);
+            for (const E2& e : edges_of_tet(q)) es.push_back({{e[0], e[1], size_t(-1)}});
+            for (const F3& f : faces_of(q)) fs.push_back(f);
+        }
+        for (auto* xs : {&es, &fs}) {
+            std::sort(xs->begin(), xs->end());
+            xs->erase(std::unique(xs->begin(), xs->end()), xs->end());
+            for (const auto& x : *xs)
+                if (cu_in.insert(x).second) cu_q.push_back(x);
+        }
+    };
+    const auto cu_alive = [&](const size_t v) {
+        return v < vert_capacity() && tuple_from_vertex(v).is_valid(*this);
+    };
+    const auto cu_drain = [&](const std::function<bool(size_t)>& after, bool& ended) -> size_t {
+        size_t made = 0;
+        while (!cu_q.empty()) {
+            const std::array<size_t, 3> x = cu_q.front();
+            cu_q.pop_front();
+            cu_in.erase(x);
+            ++cus.pops;
+            size_t m = size_t(-1);
+            if (x[2] == size_t(-1)) {
+                const E2 e{{x[0], x[1]}};
+                if (!cu_alive(e[0]) || !cu_alive(e[1]) || !edge_exists(e[0], e[1])) continue;
+                const int c = cu_eclause(e);
+                if (c > 0) m = cu_split_e(e, c);
+            } else {
+                if (!cu_alive(x[0]) || !cu_alive(x[1]) || !cu_alive(x[2]) ||
+                    tids_at_face(x).empty())
+                    continue;
+                const int c = cu_fclause(x);
+                if (c > 0) m = cu_split_f(x, c);
+            }
+            if (m == size_t(-1)) continue;
+            ++made;
+            if (after(m)) {
+                ended = true;
+                return made;
+            }
+        }
+        return made;
+    };
+    if (cu_fair) { // every split of the grow loop appends the tets at its new vertex
+        const std::function<void(size_t)> prev = post_split;
+        post_split = [&, prev](const size_t m) {
+            if (prev) prev(m);
+            cu_push(tids_at(m));
+        };
+    }
     // Label L is applied after the takes (v3_release in the round, below), not inside the take.
     // MEASURED, two builds refused: (1) the label in the claim loop (runs/YH_t33): an uncertified
     // tet stays unclaimed while its faces enter O through its claimed neighbours, so every take at
@@ -9620,8 +10350,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const size_t tid : tids_at(s)) {
                     if (inO_t(tid) || !ds_t(tid)) continue;
                     const T4 t = sorted_tet(tid);
-                    if (!(claim_v(t[0]) && claim_v(t[1]) && claim_v(t[2]) && claim_v(t[3])))
-                        continue;
+                    if (!il_band_wants(
+                            t,
+                            claim_v(t[0]) && claim_v(t[1]) && claim_v(t[2]) && claim_v(t[3])))
+                        continue; // Task IL1: the label of a tet on the level set
                     if (lc_declines(k, t)) continue; // L' (off: never)
                     if ((g_on_k(k) || disc_on) && g_in_R(t))
                         continue; // Task G1 (G2), Task B1: refused by the commit this round
@@ -9630,13 +10362,45 @@ void TopoOffsetTetMesh::t_ops_grow()
                 std::sort(tets.begin(), tets.end());
                 cand.insert(cand.end(), faces.begin(), faces.end());
                 cand.insert(cand.end(), tets.begin(), tets.end());
+                // Change A2 (comment at cu_on), the take's cut phase: the rules on St(s)
+                // (cu_star()), or under Rule F the list with the tets at s appended (cu_drain());
+                // a pass that splits is followed by another, one that splits nothing claims. A
+                // split that changes Cl St(s) (its new vertex is in link(s)) and leaves (C)
+                // broken there ends the take (plan_A.txt section 3g), as the sheet rules' D split
+                // (d_broke); as theirs, (C) is not read when the gap cut left it broken.
+                if (cut_sheet && cu_on) {
+                    shx.pass_max = std::max(shx.pass_max, pass);
+                    if (pass > 1000)
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules: the take at {} made a "
+                            "cut in each of 1000 passes (a cycle)",
+                            s);
+                    const auto after = [&](const size_t m) {
+                        ++st.cuts;
+                        if (left.size() > 0) return false;
+                        const auto ring = get_one_ring_vids_for_vertex(m);
+                        if (std::find(ring.begin(), ring.end(), s) == ring.end()) return false;
+                        if (breaking().size() == 0) return false;
+                        ++cus.ended;
+                        return true;
+                    };
+                    bool ended = false;
+                    size_t made = 0;
+                    if (cu_fair) {
+                        cu_push(tids_at(s));
+                        made = cu_drain(after, ended);
+                    } else
+                        made = cu_star(s, after, ended);
+                    if (ended) return true;
+                    if (made > 0) continue;
+                }
                 // WMTK_GROW_CUT=sheet, one pass: R on every edge of the tets at s; then, over the
                 // tip edges of the candidates, S until a sweep cuts nothing, then M; after any cut
                 // the pieces and the classes are decided again. A pass that cuts nothing claims
                 // every candidate (rule L: the claim below, every corner in V, no refusal). Every
                 // split is an exact edge split, and (C) is checked after each, as after every cut
                 // of a take.
-                if (cut_sheet) {
+                if (cut_sheet && !cu_on) {
                     shx.pass_max = std::max(shx.pass_max, pass);
                     o2_dump = o2_on && pass > 996; // Task O-2, log only
                     if (pass > 1000 &&
@@ -13802,6 +14566,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         // so
         // a new tol makes them stale (review of agents/d_exit_test.txt); there is no face query memo
         dipq_edge_memo.clear();
+        // Task IL1: RULE F2's (ii) and (iii) are at max_tol and its answers kept by positions only
+        il_memo.clear();
     };
     const auto tsched_set = [&](const double m) {
         for (size_t k = 0; k < nb; ++k) tols[k] = m * tols0[k];
@@ -13918,11 +14684,47 @@ void TopoOffsetTetMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE needs WMTK_GROW_SHEET_DIPQ=1 "
             "(condition 2 reads the "
             "exit's dip test, exact only with the query)");
-    if (d_exit && !sheet_dface_edge)
+    // Change A2 (U15): under WMTK_GROW_CUTS=rules rule D is A2's D and DF, so D_EXIT keeps only the
+    // exit's dip test, which needs the query and not DFACE=edge.
+    if (d_exit && !sheet_dface_edge && !cu_on)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_D_EXIT needs WMTK_GROW_SHEET_DFACE=edge (the new "
             "D-face arm has no "
             "point of its own; it splits the longest edge at its midpoint)");
+    // Change A2: the switches that name another cut rule are refused under WMTK_GROW_CUTS=rules
+    // (each selects a cut form of the replaced block, or makes cuts of its own outside the rules:
+    // the sweep and the one-sweep gates, rule Q, the exit-driven cuts, the V3 / V4 cuts, the
+    // exit's front splits, the root searches, the cleave phase; L' gives up tets inside the
+    // replaced block; valid_cut() refuses cuts the rules make).
+    if (cu_on) {
+        const std::vector<std::pair<bool, const char*>> other{
+            {sheet_d, "WMTK_GROW_SHEET_D"},
+            {sheet_rdip, "WMTK_GROW_SHEET_RDIP"},
+            {sheet_dedge_mid, "WMTK_GROW_SHEET_DEDGE=mid"},
+            {sheet_dface_edge, "WMTK_GROW_SHEET_DFACE=edge"},
+            {sheet_s_inc, "WMTK_GROW_SHEET_S=incident"},
+            {sheet_cone, "WMTK_GROW_SHEET_CONE"},
+            {sheet_x, "WMTK_GROW_SHEET_X"},
+            {sheet_t2, "WMTK_GROW_SHEET_T2"},
+            {sheet_stage != 3, "WMTK_GROW_SHEET_STAGE"},
+            {sheet_r1rounds > 0, "WMTK_GROW_SHEET_R1ROUNDS"},
+            {sheet_onesweep, "WMTK_GROW_SHEET_ONESWEEP"},
+            {sheet_valid, "WMTK_GROW_SHEET_VALID"},
+            {sheet_scope, "WMTK_GROW_SHEET_SCOPE (U16: unscoped)"},
+            {sheet_lc, "WMTK_GROW_SHEET_LABEL"},
+            {sheet_v3, "WMTK_GROW_SHEET_V3"},
+            {sheet_v4, "WMTK_GROW_SHEET_V4"},
+            {exit_cuts, "WMTK_GROW_EXIT_CUTS"},
+            {fouron_mode != 0, "WMTK_GROW_FOURON"},
+            {!root_search_v.empty(), "WMTK_GROW_ROOT_SEARCH"},
+            {cleave, "WMTK_GROW_CLEAVE"},
+            {settle_level != 0, "settle_mark other than vertex"}};
+        for (const auto& [on, name] : other)
+            if (on)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules replaces the cut rule {} names",
+                    name);
+    }
     std::vector<const Envelope*> dipq_env;
     if (nb == 1) {
         dipq_env.push_back(envelope_for(-1).get());
@@ -13956,6 +14758,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (m < thr) ++dipq_yes;
             return m;
         };
+    cu_dipq = [&](const std::array<Vector3d, 3>& tri, const double thr) {
+        return dipq_min(tri, thr, false); // Change A2: DF's test (cu_tri_eval())
+    };
     const auto dipq_note = [&](const char* what,
                                const std::array<Vector3d, 3>& tri,
                                const double thr,
@@ -13986,6 +14791,48 @@ void TopoOffsetTetMesh::t_ops_grow()
             tri[2][1],
             tri[2][2],
             m_caller);
+    };
+    // Task IL1: RULE F2's pieces (see il_val()); the same code as the final fold pass's tet_fmin(),
+    // tet_fmax() and c10_other(q, true), copied here because those are defined inside the pass
+    il_fmin_f = [&](const T4& t) {
+        double m = std::numeric_limits<double>::infinity();
+        for (const F3& f : faces_of(t))
+            m = std::min(m, dipq_min({{P(f[0]), P(f[1]), P(f[2])}}, 2. * deltas[0], true));
+        return (m - deltas[0]) / tols0[0];
+    };
+    il_rise_f = [&](const T4& t, bool& lat) {
+        lat = false;
+        double m = -std::numeric_limits<double>::infinity();
+        for (const F3& f : faces_of(t)) {
+            ExactBandIntegral::MaxInfo li;
+            double mx = bx->max_distance({{P(f[0]), P(f[1]), P(f[2])}}, &li);
+            if (li.rule_a) {
+                lat = true;
+                mx = bx->distance(li.at);
+                const int n = 16;
+                for (int i = 0; i <= n; ++i)
+                    for (int j = 0; i + j <= n; ++j)
+                        mx = std::max(
+                            mx,
+                            bx->distance(
+                                (double(i) * P(f[0]) + double(j) * P(f[1]) +
+                                 double(n - i - j) * P(f[2])) /
+                                double(n)));
+            }
+            m = std::max(m, mx);
+        }
+        return (m - deltas[0]) / tols0[0];
+    };
+    il_tips_f = [&](const T4& q) -> std::string {
+        for (const E2& e0 : edges_of_tet(q)) {
+            const E2 e = ekey(e0[0], e0[1]);
+            if (ks_edge_tip(e))
+                return fmt::format("edge ({} {}) fails the exit's rise test", e[0], e[1]);
+        }
+        for (const F3& f : faces_of(q))
+            if (ks_face_tip(f))
+                return fmt::format("face ({} {} {}) fails the exit's rise test", f[0], f[1], f[2]);
+        return std::string();
     };
     // Task H: the caller of a KEEP dip test, for dipc (above)
     const auto ks_caller = [&]() -> size_t {
@@ -14561,6 +15408,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     const bool keep_r1 = sheet_keep && env1("WMTK_GROW_SHEET_KEEP_R1");
     if (env1("WMTK_GROW_SHEET_KEEP_R1") && !sheet_keep)
         log_and_throw_error("WMTK_GROW_SHEET_KEEP_R1=1 needs WMTK_GROW_SHEET_KEEP=1");
+    if (keep_r1 && cu_on) // Change A2 (U18): KEEP reads R1 among the five clauses, unscoped
+        log_and_throw_error("WMTK_GROW_SHEET_KEEP_R1=1: WMTK_GROW_CUTS=rules has KEEP read R1");
     // the step running R3's after-check, for the per-step counts (log only): 0 R3b, 1 the
     // quality step's collapses, 2 its swaps, 3 R3c, 4 R3d
     int r3_step = 0;
@@ -14665,6 +15514,28 @@ void TopoOffsetTetMesh::t_ops_grow()
     size_t g1_m0 = 0;
     std::function<void(int, size_t, size_t, const std::vector<size_t>&)> st_begin_fn;
     const auto keep_breaks = [&](const std::vector<size_t>& tids, const std::vector<T4>& made) {
+        // Change A2 (U18): KEEP reads the five clauses (closed tests, unscoped, R1 included, an
+        // undecided simplex refused too): refused if an edge, then a triangle, of a tet the
+        // operation makes is one a clause applies to, so remeshing makes no simplex the cut rules
+        // would cut (CUTS1's again counts the cuts that come back anyway).
+        if (cu_on) {
+            std::set<E2> se;
+            std::set<F3> sf;
+            int c = 0;
+            for (const T4& t4 : made)
+                for (const E2& e0 : edges_of_tet(t4)) {
+                    const E2 e = ekey(e0[0], e0[1]);
+                    if (c == 0 && se.insert(e).second) c = cu_eclause(e);
+                }
+            for (const T4& t4 : made)
+                for (const F3& f0 : faces_of(t4)) {
+                    const F3 f = fkey(f0);
+                    if (c == 0 && sf.insert(f).second) c = cu_fclause(f);
+                }
+            if (c == 0) return false;
+            kb_tip = c == 1 || c == 2 || c == 4;
+            return true;
+        }
         std::set<E2> s_te, s_de;
         std::set<F3> s_tf, s_df;
         for (size_t i = 0; i < made.size(); ++i) {
@@ -15115,6 +15986,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 if (bad) {
                     ++keep_refused[size_t(fd_phase)];
+                    if (cu_on) ++cus.keep; // Change A2, CUTS1
                     st_why = kb_tip ? "KEEP tip" : "KEEP dip";
                     if (fd_phase != 0) ++keep_step_refused[size_t(r3_step)]; // Task K, log only
                     if (forget) {
@@ -20580,7 +21452,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // a give-up candidate at p: at a beyond p every band tet (release_at()); else a band tet with a
     // beyond vertex and no inside vertex
     const auto c4_cand_at = [&](const size_t t, const size_t p) {
-        return c3_out_t(t) && (ks_cls(p) > 0 || !c4_inside(t));
+        const bool old = c3_out_t(t) && (ks_cls(p) > 0 || !c4_inside(t));
+        if (!il_on) return old;
+        return m_tet_attribute[t].label == 2 &&
+               il_open_wants(sorted_tet(t), old); // Task IL1: the label of a tet on the level set
     };
     const auto c3_step = [&](const size_t p, const size_t extra) {
         C3Step r;
@@ -20744,6 +21619,45 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const LkLow lk_low0 = links_on ? lk_low_state() : LkLow();
     size_t lk_low_bad = 0;
+    // Change A2 (U12), log only: the tracked complexes as the faces give them now, each tracked
+    // surface (by its feature) and each bounding-box face (by its id) with its number of
+    // components and V - E + F; CUTS1 counts those that differ from the start (must be 0). Why:
+    // under the rules tracked and box triangles are split, which keeps them (comment at
+    // cu_split_f()); this checks it as ILOW checks I_{<k}.
+    const auto cu_tc_state = [&]() {
+        std::map<std::string, std::vector<F3>> groups;
+        for (const F3& f : all_faces()) {
+            const int fd = feature_f(f);
+            if (feature_dim[size_t(fd)] == 2)
+                groups[fmt::format("surface {}", feature_names[size_t(fd)])].push_back(f);
+            for (const auto b : wmtk::set_intersection(
+                     wmtk::set_intersection(
+                         m_vertex_attribute[f[0]].on_bbox_faces,
+                         m_vertex_attribute[f[1]].on_bbox_faces),
+                     m_vertex_attribute[f[2]].on_bbox_faces))
+                groups[fmt::format("box {}", b)].push_back(f);
+        }
+        std::map<std::string, std::array<long, 2>> r; // components, V - E + F
+        for (const auto& [name, fs] : groups) {
+            std::map<size_t, size_t> up;
+            std::set<E2> es;
+            const auto root = [&](size_t v) {
+                while (up[v] != v) v = up[v] = up[up[v]];
+                return v;
+            };
+            for (const F3& f : fs) {
+                for (const size_t v : f) up.emplace(v, v);
+                for (const E2& e : edges_of_face(f)) es.insert(e);
+                up[root(f[1])] = root(f[0]);
+                up[root(f[2])] = root(f[0]);
+            }
+            long comp = 0;
+            for (const auto& [v, u] : up) comp += root(v) == v;
+            r[name] = {{comp, long(up.size()) - long(es.size()) + long(fs.size())}};
+        }
+        return r;
+    };
+    const auto cu_tc0 = cu_on ? cu_tc_state() : decltype(cu_tc_state()){};
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         if (links_on && !lk_low_state().same_topology(lk_low0)) ++lk_low_bad;
@@ -21204,6 +22118,23 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                 }
             };
+            // Change A2, Rule F: after a drain of the list outside a take, the vertices from vc0 on
+            // and their one-rings are decided again, as after_take() does for a take's splits
+            // under WMTK_GROW_CUT=sheet.
+            const auto cu_requeue = [&](const size_t vc0) {
+                if (r1_known.size() < vert_capacity()) r1_known.resize(vert_capacity(), -1);
+                for (size_t m = vc0; m < vert_capacity(); ++m) {
+                    if (!tuple_from_vertex(m).is_valid(*this)) continue;
+                    std::vector<size_t> w = get_one_ring_vids_for_vertex(m);
+                    w.push_back(m);
+                    for (const size_t v : w) {
+                        r1_known[v] = -1;
+                        if (band_v(v) < 0) continue;
+                        queue2.erase(key(v));
+                        queue1.insert(key(v));
+                    }
+                }
+            };
             const auto take_no_split = [&](const size_t s) {
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
@@ -21237,6 +22168,17 @@ void TopoOffsetTetMesh::t_ops_grow()
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
                 note_pre(s);
+                // Change A2: a give-up runs no cut phase on St(s) (counted, CUTS1); under Rule F
+                // it empties the list first.
+                if (cu_on) {
+                    ++cus.rel;
+                    if (cu_fair) {
+                        const size_t vc0 = vert_capacity();
+                        bool ended = false;
+                        st.cuts += cu_drain([](size_t) { return false; }, ended);
+                        cu_requeue(vc0);
+                    }
+                }
                 const int k = band_v(s);
                 const double dk = deltas[size_t(k)];
                 if (!c4p) // Task C4: no cut at a vertex that is not past the level set
@@ -21256,8 +22198,11 @@ void TopoOffsetTetMesh::t_ops_grow()
                                 e12_root(k, P(y), P(s), f_band(k, y) - dk, f_band(k, s) - dk, dk);
                             const Rational fr = Rational(t) / Rational(L);
                             cut_kind = 13;
+                            const size_t m13 = vert_capacity();
                             split_mid(y, s, &fr);
                             ++st.release_splits;
+                            if (cu_on && std::abs(f_band(k, m13) - dk) > 0.5 * vtols[size_t(k)])
+                                ++cus.rel_tau; // Change A2: R1's tau' (U13), counted only
                             continue;
                         }
                         Rational fr;
@@ -21848,7 +22793,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::set<size_t> dbg_popped; // SCRATCH, log only
             size_t dbg_claiming = 0, dbg_split_logs = 0;
             double dbg_fmin = 1e30, dbg_fmax = -1e30;
-            const auto drain = [&]() {
+            const auto drain_q1 = [&]() {
                 while (!queue1.empty() && !stopped) {
                     if (++q1_pops > 100 * vert_capacity()) {
                         logger().error(
@@ -22008,6 +22953,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     queue2.insert(key(s));
                     q2_pushed.insert(s);
+                }
+            };
+            // Change A2, Rule F: when queue1 is empty the list is emptied once more; if that split,
+            // the new vertices' one-rings are requeued and queue1 is drained again, until the list
+            // empties with no split. Without Rule F, drain_q1() alone.
+            const auto drain = [&]() {
+                drain_q1();
+                while (cu_fair && !stopped) {
+                    const size_t vc0 = vert_capacity();
+                    bool ended = false;
+                    const size_t n = cu_drain([](size_t) { return false; }, ended);
+                    cus.end_splits += n;
+                    st.cuts += n;
+                    if (n == 0) break;
+                    cu_requeue(vc0);
+                    drain_q1();
                 }
             };
             // Task C4 (comment at c4_on): after the drain, passes of the step at front vertices not
@@ -23779,7 +24740,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                     for (const size_t v : t) out += !cv(v);
                     if (r.empty() && (g_on_k(k) || disc_on) && g_in_R(t))
                         r = "refused by the label-change guard or rule B this round"; // Task G1, C1
-                    const bool c = r.empty() && out == 0 && !lc_declines(k, t);
+                    const bool c =
+                        r.empty() && il_band_wants(t, out == 0) &&
+                        !lc_declines(k, t); // Task IL1: the label of a tet on the level set
                     n += c;
                     if (why != nullptr)
                         tl += fmt::format(
@@ -24903,7 +25866,98 @@ void TopoOffsetTetMesh::t_ops_grow()
                     p1_r.fill(0);
                     p1_free(round, "Growth");
                 }
+                if (il_on) { // Task IL1, log only: this round's evaluations
+                    logger().info(
+                        "\t[grow] IL1 round {} (WMTK_GROW_LABEL={}): open tets on the level set "
+                        "kept out of the band although the vertex test wanted them {}; band tets "
+                        "on the level set given to the open region although the vertex test did "
+                        "not {}; RULE F2 calls where clause (ii), min f >= delta - max_tol, "
+                        "decided the label {} (must be 0); RULE F2 calls whose rise has a rule (a) "
+                        "answer of max_distance() on some face {}, on no face {}",
+                        round,
+                        il_mode,
+                        il_kept,
+                        il_given,
+                        il_ii,
+                        il_lat,
+                        il_nolat);
+                    il_kept = il_given = il_ii = il_lat = il_nolat = 0;
+                }
                 star_step(round, "after Growth", true);
+            }
+            if (cu_on) { // Change A2, log only: this round's cut rules (comment at CuStats)
+                const size_t ue = cus.undec_e, uf = cus.undec_f;
+                std::array<size_t, 4> cu_left{}; // after Growth: edges, triangles a clause applies
+                                                 // to; edges, triangles undecided
+                for (const E2& e : all_edges()) {
+                    const int c = cu_eclause(e);
+                    cu_left[c > 0 ? 0 : 2] += c != 0;
+                }
+                for (const F3& f : all_faces()) {
+                    const int c = cu_fclause(f);
+                    cu_left[c > 0 ? 1 : 3] += c != 0;
+                }
+                const auto tc = cu_tc_state();
+                size_t tc_bad = 0;
+                for (const auto& [name, v] : tc) {
+                    const auto it = cu_tc0.find(name);
+                    tc_bad += it == cu_tc0.end() || it->second != v;
+                }
+                for (const auto& [name, v] : cu_tc0) tc_bad += tc.count(name) == 0;
+                logger().info(
+                    "\t[grow] CUTS1 round {} (WMTK_GROW_CUTS=rules{}): splits R1 {}, X {}, D {}, "
+                    "TF {}, DF {}, of the triangle splits tracked {}, on the bounding box {}; a "
+                    "clause applies and no point passes its bound (must be 0): R1 (|f - delta| <= "
+                    "tau / 2) {}, X {}, D {}, TF {}, DF {}; undecided, the extreme value within "
+                    "the "
+                    "search window (U11, must be 0): edges {}, triangles {}; new vertices whose f "
+                    "misses their clause's bound (must be 0) {}; cuts of a simplex with the "
+                    "positions of one cut in an earlier round (U18, must be 0) {}; takes deferred "
+                    "(TAKE_DEFER, must be 0) {}; vertices left (DEPTH_DEFER, must be 0) {}; "
+                    "tracked complexes whose components or V - E + F changed since the start (must "
+                    "be 0) {} of {}; give-ups' root cuts with |f - delta| > tau / 2 (must be 0) "
+                    "{}; "
+                    "after Growth, simplices a clause applies to: edges {}, triangles {}, "
+                    "undecided edges {}, triangles {}; noted: give-ups (no cut phase on St(s)) {}, "
+                    "takes ended by (C) after a split {}, remeshing operations KEEP refused by the "
+                    "rules since the last CUTS1 line {} (KEEP {}); Rule F: list {}, pops {}, "
+                    "splits when queue1 was empty {}",
+                    round,
+                    cu_fair ? ", WMTK_GROW_CUTS_FAIR=1" : "",
+                    cus.split[1],
+                    cus.split[2],
+                    cus.split[3],
+                    cus.split[4],
+                    cus.split[5],
+                    cus.tracked,
+                    cus.box,
+                    cus.nopoint[1],
+                    cus.nopoint[2],
+                    cus.nopoint[3],
+                    cus.nopoint[4],
+                    cus.nopoint[5],
+                    ue,
+                    uf,
+                    cus.off,
+                    cus.again,
+                    x10_def.size(),
+                    x11_left.size(),
+                    tc_bad,
+                    std::max(tc.size(), cu_tc0.size()),
+                    cus.rel_tau,
+                    cu_left[0],
+                    cu_left[1],
+                    cu_left[2],
+                    cu_left[3],
+                    cus.rel,
+                    cus.ended,
+                    cus.keep,
+                    sheet_keep ? "on" : "off",
+                    cu_q.size(),
+                    cus.pops,
+                    cus.end_splits);
+                cus = CuStats{};
+                cu_seen.clear();
             }
             gp_step(round, "after Growth", true); // Task G', log only
             x12_moment(fmt::format("m1 round {}", round)); // Task L0, log only
