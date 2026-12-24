@@ -114,4 +114,69 @@ private:
     std::vector<Face> m_faces;
 };
 
+/// A cut: the rational point of the cut simplex and, on an edge (a, b), the fraction t from a,
+/// 0 < t < 1, point = a + t (b - a). On a triangle t is unused (0).
+struct Cut
+{
+    Rational t;
+    Vector3r point;
+};
+
+/**
+ * The cut rules on an edge (a, b), lem:exact-edge. f2a, f2b: f^2 at a and b (sq_dist). Each
+ * returns nothing when the rule does not apply to the edge, and otherwise the point where it cuts,
+ * a rational point of the open edge at which the rule's bound holds exactly. 2D edges are passed
+ * lifted.
+ *
+ * Root: "an edge with an inside end and a beyond end is cut at a point r with |f(r) - delta| <=
+ *   tau'". The point is found by halving the edge at rational points, keeping f < delta at one end
+ *   and f > delta at the other, until a midpoint has |f - delta| <= tau'; f is 1-Lipschitz, so
+ *   this ends once the part is shorter than 2 tau'.
+ * Rise: "a simplex with no beyond vertex and a point with f >= delta + max_tol is cut at such a
+ *   point." The largest value of f^2 on the edge is taken at an end, at a break point (where a
+ *   face's active state changes, a rational t) or where two pieces q_phi, q_phi' are equal (a root
+ *   a + b sqrt(D) of a polynomial of degree at most 2); each is tested by exact signs of numbers
+ *   a + b sqrt(D). The cut is at a rational such point with f >= c if there is one; otherwise at a
+ *   rational point near an irrational one with f >= c, which the proof of lem:exact-edge shows
+ *   exists, reached by halving an interval around that point.
+ * Dip: "a simplex with no inside vertex and a point with f <= delta - max_tol is cut at such a
+ *   point." min_e f^2 is rational and taken at a rational point (lem:exact-edge); the cut is there.
+ *
+ * Each checks its cut exactly before it returns and throws std::logic_error if the point fails
+ * (a rule that applies always cuts: lem:exact-edge).
+ */
+bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p);
+std::optional<Cut> root_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p);
+std::optional<Cut> rise_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p);
+std::optional<Cut> dip_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p);
+
+/// max_e f >= c on the edge (a, b), decided exactly (lem:exact-edge); c rational.
+bool edge_max_ge(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& c);
+
+/// min f^2 over a simplex rho with 2 or 3 rational vertices (an edge or a triangle), rational,
+/// and a rational point of rho where it is taken (lem:exact-edge, "The smallest value": the
+/// smallest distance from rho to a face of I_0, a convex quadratic minimized over a product of
+/// two simplices, solved on the face pair whose relative interior holds a minimizer).
+std::pair<Rational, Vector3r> simplex_min_sq(
+    const InputComplex& I,
+    const std::vector<Vector3r>& rho);
+
 } // namespace wmtk::components::topological_offset::grow_exact

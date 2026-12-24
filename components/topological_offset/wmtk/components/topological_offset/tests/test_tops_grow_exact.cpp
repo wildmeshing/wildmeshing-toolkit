@@ -73,3 +73,82 @@ TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
     CHECK(!f_order_less(b, 3, a, 5));
     CHECK(f_order_less(a, 3, a, 5)); // equal f^2: the index decides
 }
+
+// ---- root, rise and dip on an edge.
+
+TEST_CASE("grow-exact-root-on-edge", "[grow_exact]")
+{
+    const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    const auto p = params(Q(2), Q(1, 4), Q(1), Q(1, 8));
+    const Vector3r a = P3(Q(1), Q(0)), b = P3(Q(3), Q(0));
+    const auto cut = root_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
+    REQUIRE(cut);
+    CHECK(same(cut->point, P3(Q(2), Q(0))));
+    CHECK(cut->t == Q(1, 2));
+    // Both ends inside: the rule does not apply.
+    CHECK(!root_on_edge(I, a, P3(Q(3, 2), Q(0)), Q(1), Q(9, 4), p));
+}
+
+TEST_CASE("grow-exact-rise-on-edge", "[grow_exact]")
+{
+    // I = {(0,0), (4,0)}, the edge (0,1)-(4,1): max f = sqrt 5 at (2,1).
+    const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0)), P2(Q(4), Q(0))}, {{0}, {1}});
+    const Vector3r a = P3(Q(0), Q(1)), b = P3(Q(4), Q(1));
+    const auto p2 = params(Q(1), Q(1, 4), Q(1), Q(1, 8)); // bound 2
+    const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p2);
+    REQUIRE(cut);
+    CHECK(same(cut->point, P3(Q(2), Q(1))));
+    CHECK(edge_max_ge(I, a, b, Q(2)));
+    const auto p94 = params(Q(1), Q(1, 4), Q(5, 4), Q(1, 8)); // bound 9/4 > sqrt 5
+    CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p94));
+    CHECK(!edge_max_ge(I, a, b, Q(9, 4)));
+    // A beyond end: the rule does not apply.
+    const auto pb = params(Q(1, 2), Q(1, 4), Q(3, 2), Q(1, 8));
+    CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pb));
+}
+
+TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
+{
+    // I = the point (0,0) and the segment x = 4; the edge (0,1)-(4,3). The two pieces are equal at
+    // t* = (-9 + 4 sqrt 6) / 2, where f = 4 - 4 t* = 22 - 8 sqrt 6 (about 2.404).
+    const InputComplex I(
+        std::vector<Vector2r>{P2(Q(0), Q(0)), P2(Q(4), Q(-10)), P2(Q(4), Q(10))},
+        {{0}, {1, 2}});
+    const Vector3r a = P3(Q(0), Q(1)), b = P3(Q(4), Q(3));
+    CHECK(edge_max_ge(I, a, b, Q(12, 5)));
+    CHECK(!edge_max_ge(I, a, b, Q(5, 2)));
+    const auto p = params(Q(2), Q(1, 4), Q(2, 5), Q(1, 8)); // bound 12/5
+    const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
+    REQUIRE(cut);
+    CHECK(I.sq_dist(cut->point) >= Q(144, 25));
+    CHECK(cut->t > Q(0));
+    CHECK(cut->t < Q(1));
+}
+
+TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
+{
+    // I = {(0,0)}, the edge (-3,1)-(3,1): ends at f = sqrt 10, on the level set; min f = 1 at
+    // (0,1).
+    const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    const auto p = params(Q(3), Q(1, 2), Q(1), Q(1, 4));
+    const Vector3r a = P3(Q(-3), Q(1)), b = P3(Q(3), Q(1));
+    const auto cut = dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
+    REQUIRE(cut);
+    CHECK(same(cut->point, P3(Q(0), Q(1))));
+    CHECK(cut->t == Q(1, 2));
+    const auto m = simplex_min_sq(I, {a, b});
+    CHECK(m.first == Q(1));
+    // An inside end: the rule does not apply.
+    CHECK(!dip_on_edge(I, P3(Q(0), Q(1)), b, Q(1), Q(10), p));
+}
+
+TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
+{
+    // f^2 passed for the ends says inside and beyond, but f < delta on the whole edge: the root
+    // rule applies by the ends and finds no point; it throws rather than cut elsewhere.
+    const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    const auto p = params(Q(10), Q(1, 4), Q(1), Q(1, 8));
+    CHECK_THROWS_AS(
+        root_on_edge(I, P3(Q(1), Q(0)), P3(Q(2), Q(0)), Q(1), Q(400), p),
+        std::logic_error);
+}
