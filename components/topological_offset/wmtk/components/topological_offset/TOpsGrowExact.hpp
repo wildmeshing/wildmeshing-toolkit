@@ -151,14 +151,11 @@ struct Cut
  *   point." The largest value of f^2 on the edge is taken at an end, at a break point (where a
  *   face's active state changes, a rational t) or where two pieces q_phi, q_phi' are equal (a root
  *   a + b sqrt(D) of a polynomial of degree at most 2); each is tested by exact signs of numbers
- *   a + b sqrt(D) (edge_reaches()). This names t*: a rational such point with f >= c if there
- *   is one; otherwise a rational point near an irrational one with f >= c, which the proof of
+ *   a + b sqrt(D) (edge_reaches()). The cut is at a rational such point with f >= c if there is
+ *   one; otherwise at a rational point near an irrational one with f >= c, which the proof of
  *   lem:exact-edge shows exists, reached by halving an interval around that point.
  * Dip: "a simplex with no inside vertex and a point with f <= delta - max_tol is cut at such a
- *   point." min_e f^2 is rational and taken at a rational point t* (lem:exact-edge).
- * Rise and dip cut at any point where the bound holds; of these, the first dyadic t = j / 2^k
- *   found by halving the edge towards t*, the bound tested exactly at each midpoint, and t* if no
- *   midpoint with fewer bits than t* passes (TOpsGrowExact.cpp, short_on_edge()).
+ *   point." min_e f^2 is rational and taken at a rational point (lem:exact-edge); the cut is there.
  *
  * Each checks its cut exactly before it returns and throws std::logic_error if the point fails
  * (a rule that applies always cuts: lem:exact-edge).
@@ -234,9 +231,6 @@ std::pair<Rational, Vector3r> simplex_min_sq(
  * delta + max_tol at one of the finitely many points that lem:exact-triangle(a) names. ... If the
  * rule applies to T and to none of its edges, it cuts T at a rational point of the open triangle
  * with f >= delta + max_tol - tau', found from one of these points (lem:exact-triangle(b))."
- * The cut is at any point of the open triangle with f >= delta + max_tol - tau' (sec:offset): of
- * these, the first point with dyadic coordinates found by halving towards the point of
- * triangle_reaches(), the bound tested exactly (short_on_triangle()); that point if none passes.
  */
 std::optional<Vector3r> rise_on_triangle(
     const InputComplex& I,
@@ -253,9 +247,7 @@ std::optional<Vector3r> rise_on_triangle(
  * delta - max_tol is cut at such a point". "A simplex is cut only when the same rule applies to
  * none of its faces": the caller has tested the edges (dip_on_edge()) and calls this only when the
  * rule applies to none. min_T f^2 is rational and taken at a rational point (simplex_min_sq),
- * which is then in the open triangle. The cut is at any point of the open triangle with f <=
- * delta - max_tol: of these, the first point with dyadic coordinates found by halving towards the
- * minimizer, the bound tested exactly (short_on_triangle()); the minimizer if none passes.
+ * which is then in the open triangle: the cut is there.
  */
 std::optional<Vector3r> dip_on_triangle(
     const InputComplex& I,
