@@ -22372,42 +22372,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 ++batches;
                 stopped = !positively_oriented(round, batches);
+                // After an operation (or a gap cut and an operation) at s that changed the mesh or
+                // O: "insert in queue Q1 the front vertices in the closed stars of s, of the
+                // vertices of Lk(s) before the operation, and of the vertices that the operation
+                // made"; after a vertex of Q2, Lk(s) is read before the gap cut (main.tex,
+                // Implementation). pre_ring holds s and Lk(s) as note_pre() read them; the
+                // vertices made have indices from pre_vcap on. Q2 is left as it is. Nothing is
+                // inserted after an operation that changed nothing.
                 if (claimed_vs.empty() && st.splits() == splits0) return;
-                {
-                    std::vector<size_t> w = pre_ring;
-                    for (size_t v = pre_vcap; v < vert_capacity(); ++v) {
-                        if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
-                    }
-                    if (r1_known.size() < vert_capacity()) r1_known.resize(vert_capacity(), -1);
-                    for (const size_t x : w) {
-                        r1_known[x] = -1;
-                        for (const size_t y : get_one_ring_vids_for_vertex(x)) r1_known[y] = -1;
-                    }
-                }
-                for (const size_t v : link(s)) {
-                    if (band_v(v) < 0) continue;
-                    queue2.erase(key(v));
-                    queue1.insert(key(v));
-                }
-                // WMTK_GROW_CUT=sheet: its R and S split edges off Cl St(s) (link edges, and the
-                // edges of the tets around a tip edge), so a front vertex outside link(s) can have
-                // a new star. Every tet a split changed holds the split's new vertex, so the band
-                // vertices of the new vertices' one-rings are decided again as well.
-                if (cut_sheet) {
-                    for (size_t m = pre_vcap; m < vert_capacity(); ++m) {
-                        if (!tuple_from_vertex(m).is_valid(*this)) continue;
-                        // the new vertex itself too: an M vertex (outside) on an edge of O off s
-                        // is released only by a take at it (release_at())
-                        if (band_v(m) >= 0) {
-                            queue2.erase(key(m));
-                            queue1.insert(key(m));
-                        }
-                        for (const size_t v : get_one_ring_vids_for_vertex(m)) {
-                            if (band_v(v) < 0) continue;
-                            queue2.erase(key(v));
-                            queue1.insert(key(v));
-                        }
-                    }
+                std::vector<size_t> w = pre_ring;
+                w.push_back(s);
+                for (size_t v = pre_vcap; v < vert_capacity(); ++v)
+                    if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
+                for (const size_t x : w) {
+                    if (on_front(x)) queue1.insert(key(x));
+                    for (const size_t y : get_one_ring_vids_for_vertex(x))
+                        if (on_front(y)) queue1.insert(key(y));
                 }
             };
             // Change A2, Rule F: after a drain of the list outside a take, the vertices from vc0 on
@@ -23085,95 +23065,30 @@ void TopoOffsetTetMesh::t_ops_grow()
                 else
                     sd_rec.erase(p);
             };
+            // "For each s in Q1 ... check if the pre-condition is satisfied. If yes, perform the
+            // local growth operation and, if it changed the mesh or O, insert in queue Q1 [the
+            // three sets]. If not, insert the vertex s in queue Q2. Keep repeating until Q1 is
+            // empty" (main.tex, Implementation). Q1 is taken by the queue key, a vertex off the
+            // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
+            // vertex slots taken from Q1 in one round contradicts it and throws.
             size_t q1_pops = 0;
             const auto drain_q1 = [&]() {
                 while (!queue1.empty() && !stopped) {
-                    if (++q1_pops > 100 * vert_capacity()) {
-                        logger().error(
-                            "\t[grow] round {} (R1): queue1 popped {} times, more than 100 x the "
-                            "{} vertices: stopping the run (queue1 cycles)",
+                    if (++q1_pops > 100 * vert_capacity())
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: round {}: queue1 popped {} times, more than "
+                            "100 x the {} vertices (thm:round-ends says a round ends)",
                             round,
                             q1_pops,
                             vert_capacity());
-                        stopped = cycled = true;
-                        break;
-                    }
-                    // Output only (WMTK_GROW_DRAIN_FRAMES=1): a frame every 20000 pops of a long
-                    // drain.
-                    if (q1_pops % 20000 == 0 && frames && static_cast<const char*>(nullptr))
-                        frame(
-                            fmt::format("{}_drain_r{:03d}_{:07d}.vtu", out, round, q1_pops),
-                            false);
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (take_defer > 0 && x10_def_set.count(s))
-                        continue; // Task X10: deferred this round
                     // A beyond front vertex is taken as every other: the offset step at it cuts,
                     // then gives up (take()).
-                    if (depth_defer >= 0 &&
-                        long(x11_dep(s)) > depth_defer) { // Task X11: left for the next round
-                        if (x11_left_set.insert(s).second) {
-                            // not `near`: <windows.h> defines it empty
-                            double nearest = std::numeric_limits<double>::infinity();
-                            int near_r = 0;
-                            for (const auto& [r0, x] : x11_left_pos) {
-                                if (r0 == round) continue;
-                                const double d = (P(s) - Vector3d(x[0], x[1], x[2])).norm();
-                                if (d < nearest) {
-                                    nearest = d;
-                                    near_r = r0;
-                                }
-                            }
-                            nearest /= vtols[0];
-                            x11_left.push_back(s);
-                            x11_left_near.push_back(nearest);
-                            x11_left_pos.push_back({round, {{P(s)[0], P(s)[1], P(s)[2]}}});
-                            if (x11_left.size() <= 40)
-                                logger().info(
-                                    "\t[grow] X11 LEFT round {} vertex {} depth {} (f - delta "
-                                    "{:.4g} tol, at {:.17g} {:.17g} "
-                                    "{:.17g}); nearest position left in an earlier round {:.4g} "
-                                    "tau (round {})",
-                                    round,
-                                    s,
-                                    x11_dep(s),
-                                    (f_band(0, s) - deltas[0]) / tols0[0],
-                                    P(s)[0],
-                                    P(s)[1],
-                                    P(s)[2],
-                                    nearest,
-                                    near_r);
-                        }
-                        continue;
-                    }
-                    bool took;
-                    if (s < r1_known.size() && r1_known[s] >= 0) {
-                        // As take_no_split(s) with this outcome: nothing changes.
-                        ++r1_skipped;
-                        took = r1_known[s] == 1;
-                        claimed_vs.clear();
-                        if (took) {
-                            if (q2_pushed.count(s)) q2_no_restore.insert(s);
-                            ++batches;
-                            stopped = !positively_oriented(round, batches);
-                        }
-                    } else {
-                        const size_t sp0 = st.splits();
-                        took = take_no_split(s);
-                        if (claimed_vs.empty() && st.splits() == sp0) {
-                            if (r1_known.size() < vert_capacity())
-                                r1_known.resize(vert_capacity(), -1);
-                            r1_known[s] = took ? 1 : 0;
-                        }
-                    }
-                    if (took) {
+                    if (take_no_split(s)) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
-                        continue;
-                    }
-                    if (restored.count(s)) {
-                        ++cf_again;
                         continue;
                     }
                     queue2.insert(key(s));
@@ -23455,14 +23370,17 @@ void TopoOffsetTetMesh::t_ops_grow()
             // vertex takes), so R3 runs and the vertices the gap cut made wait a round: one halving
             // per round (wall 3
             // -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
+            // "When Q1 is empty, take, in any order, every vertex s of Q2 that is on the front and
+            // was not taken before in this round, and check each again. If it still breaks the
+            // pre-condition, enforce it (one gap cut). If the pre-condition now holds, perform the
+            // local growth operation at s. If the gap cut or the operation changed the mesh or O,
+            // insert in Q1 [the three sets] ... When every such vertex of Q2 has been taken once,
+            // return to the first item. The round ends when Q1 is empty and no vertex of Q2 can be
+            // taken" (main.tex, Implementation). restored: the vertices taken from Q2 this round,
+            // each recorded at its take. take(TAKE_RESTORED) checks again, makes the gap cut if
+            // the pre-condition still breaks, and the operation if it then holds.
             const auto restorable = [&](const size_t s) {
-                if (!on_front(s) || restored.count(s)) return false;
-                if (take_defer > 0 && x10_def_set.count(s))
-                    return false; // Task X10: deferred this round
-                if (depth_defer >= 0 && long(x11_dep(s)) > depth_defer)
-                    return false; // Task X11: left for the next round
-                const auto it = el_skip.find(s);
-                return it == el_skip.end() || it->second != star_sig(s);
+                return on_front(s) && !restored.count(s);
             };
             const auto any_restorable = [&]() {
                 for (const Key& q : queue2)
@@ -23725,7 +23643,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 while (!stopped && any_restorable()) {
                     // R2: each restorable vertex of queue2 once.
                     ++r2_passes;
-                    const size_t q2_size = queue2.size(), restored0 = n_restored, held0 = n_held,
+                    const size_t q2_size = queue2.size(), restored0 = n_restored,
                                  nothing0 = n_nothing, claimed0 = st.n_claimed,
                                  splits00 = st.splits();
                     const std::vector<Key> q2(queue2.begin(), queue2.end());
@@ -23734,51 +23652,33 @@ void TopoOffsetTetMesh::t_ops_grow()
                         const size_t s = std::get<3>(q);
                         if (!queue2.count(q) || !restorable(s)) continue;
                         queue2.erase(q);
-                        if (take_no_split(s)) {
-                            ++n_held;
-                            continue;
-                        }
+                        restored.insert(s);
+                        ++q2_takes;
+                        ++n_restored;
                         claimed_vs.clear();
                         const size_t splits0 = st.splits();
                         note_pre(s);
                         take(s, st, TAKE_RESTORED, claimed_vs);
                         ft_check(s, "restored take (R2)", pre_vcap);
-                        restored.insert(s);
-                        ++q2_takes;
-                        ++n_restored;
-                        const bool changed = !claimed_vs.empty() || st.splits() != splits0;
-                        if (changed)
-                            el_skip.erase(s);
-                        else
-                            el_skip[s] = star_sig(s);
-                        n_nothing += !changed;
+                        n_nothing += claimed_vs.empty() && st.splits() == splits0;
                         after_take(s, splits0);
                     }
                     logger().info(
-                        "\t[grow] round {} R2 pass {}: queue2 {}, "
-                        "restored {} (changed nothing {}), (C) held on re-check {}, splits {}, "
-                        "claims {}",
+                        "\t[grow] round {} R2 pass {}: queue2 {}, taken {} (changed nothing {}), "
+                        "splits {}, claims {}",
                         round,
                         r2_passes,
                         q2_size,
                         n_restored - restored0,
                         n_nothing - nothing0,
-                        n_held - held0,
                         st.splits() - splits00,
                         st.n_claimed - claimed0);
-                    // R1 again, over the whole front.
-                    queue1.clear();
-                    for (const Tuple& t : get_vertices()) {
-                        const size_t v = t.vid(*this);
-                        if (on_front(v)) queue1.insert(key(v));
-                    }
                     const size_t c0 = st.n_claimed, k0 = st.cuts;
                     drain_e();
                     ++r1_passes;
                     per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
                     logger().info(
-                        "\t[grow] round {} R1 pass {} over the whole "
-                        "front: claims {}, metric cuts {}; queue2 {}",
+                        "\t[grow] round {} R1 pass {}: claims {}, cuts {}; queue2 {}",
                         round,
                         r1_passes,
                         st.n_claimed - c0,
