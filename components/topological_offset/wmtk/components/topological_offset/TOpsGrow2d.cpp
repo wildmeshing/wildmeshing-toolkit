@@ -1919,7 +1919,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // for w = 256, which had joined O at take 3 of the same round and so waited for round 2; the
     // restoring pass at s left pieces no take could claim, and the slit grew from them. Claimed
     // first by w, (x, s, w) puts x in Cl St_O(s), and s claims (x, s, y) with no split.
-    // Remeshing between rounds (12-13). A round: R1 and R2; then the exit check; if it fails, R3:
+    // Remeshing between rounds (12-13). A round: R1 and R2; then the exit test's conditions on
+    // Growth's work; then R3, in every round; then the exit test's quality clause. R3 is the
     // remeshing of the whole mesh at the old loop's target length l s (TOpsLoop2d.cpp,
     // t_ops_loop()): length splits (R3a), length collapses (R3b), swaps (R3c) and one smoothing
     // pass (R3d), below. The round logs how many front vertices break (C) with a simplex not
@@ -2574,10 +2575,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     //  - every move refused if a triangle inverts, by the engine's quality veto, or by the
     //    after-check (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the
     //    tracked curves whose full step is refused tries shorter steps. As 3D's.
-    // Its moves are not changes for convergence (the exit check reads none of R3's changes).
-    // R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its stored
-    // order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall is the
-    // box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
+    // Its moves are not changes for convergence (of R3's changes the exit test reads only the
+    // quality). R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its
+    // stored order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall
+    // is the box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
     const auto feature_dim_v = [&](const size_t v) {
         return 2 - int(substructure_order_of_vertex(v));
     };
@@ -3009,7 +3010,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (!low_state().same_topology(low0)) ++low_bad;
         // The round's R3 counts.
         RemeshStats rs;
-        bool r12_exit = false; // the exit check before R3 passed
+        bool round_stop = false; // the exit test passed: G after Growth, quality after R3
         double t_r3 = 0;
         // The remeshing moved vertices: the cut tests kept for positions that are gone go.
         cr_memo.clear();
@@ -3281,25 +3282,34 @@ void TopoOffsetTriMesh::t_ops_grow()
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
             queue2.clear();
-            // The exit check, before R3: no triangle has AMIPS above stop_energy (by amips_q), and
-            // settle_mark's tests pass. The quality test (Uday 12-15 night: "We need this guarantee
-            // on the result that the amips < stop energy"; the only path since 12-17, before it env
-            // WMTK_GROW_QUALITY_EXIT=1): a run that cannot get every triangle under stop_energy
-            // ends at max_rounds, not converged. MEASURED (runs_12-15/elast64/qgap, without it): 7
-            // of 64 converged with a triangle above stop_energy, every quality split there refused
-            // by the remesh separation test, all 21 such triangles caps (an angle of 147 to 180
-            // degrees) outside O. At a check with triangles above stop_energy, the engine's stall
-            // refinement, as 3D's (step 10; TOpsGrow3d.cpp says why): if the worst AMIPS stalled
-            // since the last such check (optimization_stalled()) and the cooldown is over,
-            // refine_sizing_around_worst() (Optimize2d.cpp, which ranks the triangles by their
-            // stored quality, refreshed first) lowers the sizing scalars at the worst triangles'
-            // vertices (stuck_refine_* parameters) and queues each one's longest edge for this
-            // round's R3a (split_all_edges()). MEASURED (the 65 cases, step 10): with the quality
-            // step it refines nowhere (outputs byte-identical); without the quality step and
-            // without step 10's other rules, dd_d, which without both reaches the cap (one
+            // The exit test, read where each part is certified (Uday 12-24): its conditions on
+            // Growth's work, settle_mark's tests on the front (G: every front vertex within tau of
+            // delta or exempt, no tested point past max_tol, no gap cut due), on the state after
+            // the Growth phase; its quality clause (no triangle has AMIPS above stop_energy, by
+            // amips_q) on the mesh after R3, which runs in every round. The loop stops after the
+            // first round with both. Why: Growth cuts to make its claims, and R3 does not change
+            // the front (the comment at the collapse hook), so what G certifies holds after R3;
+            // the quality is the result's. MEASURED (remesh_minimal, 18 runs, the front fixed in
+            // R3): 14 converge, against 11 with the whole test read before R3 and 13 with it read
+            // again after R3; none lost. The quality test (Uday 12-15 night: "We need this
+            // guarantee on the result that the amips < stop energy"; the only path since 12-17,
+            // before it env WMTK_GROW_QUALITY_EXIT=1): a run that cannot get every triangle under
+            // stop_energy ends at max_rounds, not converged. MEASURED (runs_12-15/elast64/qgap,
+            // without it): 7 of 64 converged with a triangle above stop_energy, every quality split
+            // there refused by the remesh separation test, all 21 such triangles caps (an angle of
+            // 147 to 180 degrees) outside O. With triangles above stop_energy after Growth, the
+            // engine's stall refinement, as 3D's (step 10; TOpsGrow3d.cpp says why): if the worst
+            // AMIPS stalled since the last such check (optimization_stalled()) and the cooldown is
+            // over, refine_sizing_around_worst() (Optimize2d.cpp, which ranks the triangles by
+            // their stored quality, refreshed first) lowers the sizing scalars at the worst
+            // triangles' vertices (stuck_refine_* parameters) and queues each one's longest edge
+            // for this round's R3a (split_all_edges()). MEASURED (the 65 cases, step 10): with the
+            // quality step it refines nowhere (outputs byte-identical); without the quality step
+            // and without step 10's other rules, dd_d, which without both reaches the cap (one
             // triangle at AMIPS 161.4 from round 2 on, which no R3 operation changes), refines at
             // round 3 (3 vertices, 1 edge) and exits at round 4 (worst AMIPS 79.5).
             if (!stopped) {
+                bool g_ok = false; // G: the conditions on Growth's work passed
                 size_t n_bad = 0;
                 double worst = 0;
                 for (const size_t fid : all_fids()) {
@@ -3307,7 +3317,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
                 }
-                r12_exit = n_bad == 0;
                 std::string sr_what = "not read";
                 if (n_bad > 0) {
                     sr_what = "cooldown";
@@ -3332,7 +3341,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front();
-                    r12_exit = r12_exit && x.e_fail == 0 && x.v_fail == 0;
+                    g_ok = x.e_fail == 0 && x.v_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
                         "failing "
@@ -3355,20 +3364,52 @@ void TopoOffsetTriMesh::t_ops_grow()
                         x.dom_exempt,
                         x.dom_full);
                 }
-                logger().info(
-                    "\t[grow] round {} exit check before R3: triangles above stop_energy {} {} "
-                    "(worst {:.4g}); stall refinement: {}; exit {}",
-                    round,
-                    m_params.stop_energy,
-                    n_bad,
-                    worst,
-                    sr_what,
-                    r12_exit ? "yes" : "no");
-            }
-            if (!stopped && !r12_exit) {
+                // Log only: the front vertices' positions, to count at the stop the ones R3's
+                // splits of front edges made (the front is otherwise unchanged by R3).
+                std::set<std::array<double, 2>> front_pos;
+                if (g_ok)
+                    for (const Tuple& t : get_vertices())
+                        if (on_front(t.vid(*this)))
+                            front_pos.insert({{P(t.vid(*this)).x(), P(t.vid(*this)).y()}});
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
+                size_t q_bad = 0;
+                double q_worst = 0;
+                for (const size_t fid : all_fids()) {
+                    const double q = amips_q(oriented_tri_vids(fid));
+                    q_worst = std::max(q_worst, q);
+                    q_bad += q > m_params.stop_energy;
+                }
+                round_stop = g_ok && q_bad == 0;
+                logger().info(
+                    "\t[grow] round {} exit test: front conditions after Growth {}; triangles "
+                    "above stop_energy {} after Growth {} (worst {:.4g}), after R3 {} (worst "
+                    "{:.4g}); stall refinement: {}; exit {}",
+                    round,
+                    g_ok ? "pass" : "fail",
+                    m_params.stop_energy,
+                    n_bad,
+                    worst,
+                    q_bad,
+                    q_worst,
+                    sr_what,
+                    round_stop ? "yes" : "no");
+                if (round_stop) {
+                    size_t made = 0, made_beyond = 0;
+                    for (const Tuple& t : get_vertices()) {
+                        const size_t v = t.vid(*this);
+                        if (!on_front(v) || front_pos.count({{P(v).x(), P(v).y()}})) continue;
+                        ++made;
+                        made_beyond += beyond(v);
+                    }
+                    logger().info(
+                        "\t[grow] round {} at the stop: front vertices made by R3's splits of "
+                        "front edges {}, of them beyond delta + tau {}",
+                        round,
+                        made,
+                        made_beyond);
+                }
             }
         }
         run_st.add(st);
@@ -3513,8 +3554,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         band_frame(round);
         if (stopped) break;
-        // Stop when the exit check before R3 passed.
-        if (r12_exit) {
+        // Stop when the exit test passed (G after Growth, quality after R3).
+        if (round_stop) {
             converged = true;
             break;
         }

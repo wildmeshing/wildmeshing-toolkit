@@ -3727,10 +3727,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     //  - every move refused if a tet inverts, by the engine's quality veto, or by the after-check
     //    (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the tracked
     //    surfaces and curves whose full step is refused tries shorter steps.
-    // Its moves are not changes for convergence (the exit check reads none of R3's changes).
-    // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
-    // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
-    // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
+    // Its moves are not changes for convergence (of R3's changes the exit test reads only the
+    // quality). R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its
+    // stored order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box
+    // rule's planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
     const auto feature_dim_v = [&](const size_t v) {
         return 3 - int(substructure_order_of_vertex(v));
     };
@@ -4252,7 +4252,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         n3_in_growth = true;
         // The round's R3 counts.
         RemeshStats rs;
-        bool r12_exit = false; // the exit check before R3 passed
+        bool round_stop = false; // the exit test passed: G after Growth, quality after R3
         double t_r3 = 0;
         // SCRATCH 12-19 night, measurement only: the growth and exit-check times.
         double tl_grow = 0, tl_exit = 0;
@@ -4362,23 +4362,24 @@ void TopoOffsetTetMesh::t_ops_grow()
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
             // R1, over the whole front. While a vertex of queue2 is restorable (on the front),
             // R2 takes each restorable vertex of queue2 once and R1
-            // runs again over the whole front. Then the exit check: every tet has AMIPS <=
-            // stop_energy, and settle_mark's tests pass; if it passes, the run
-            // ends without R3, else R3 runs and the next round checks again. The check does not
+            // runs again over the whole front. Then the exit test, read where each part is
+            // certified (Uday 12-24): its conditions on Growth's work, settle_mark's tests on the
+            // front (G: every front vertex within tau of delta or exempt, no tested point past
+            // max_tol, no gap cut due), on the state after the Growth phase; its quality clause
+            // (every tet has AMIPS <= stop_energy) on the mesh after R3, which runs in every
+            // round. The loop stops after the first round with both. The test does not
             // ask that the round's growth was quiet (claimed, cut and released nothing; Uday
             // 12-17): after the drain no front vertex can claim or cut, so a quiet round says only
             // that the last R3 gave growth nothing to do. MEASURED (side by side, quiet growth
             // asked and not): SUBSET9 9 of 9 converge, rounds 26 -> 22, wall 124 -> 105 s; the
             // 65 2D cases 65 of 65, rounds 151 -> 75, wall 32 -> 19 s, 56 of them ending in round
             // 1 with no R3; worst AMIPS up in 3 of 9 (point 19.1 -> 88.0) and 47 of 65, all
-            // within stop_energy (largest 88.6 and 94.7). Why the check before R3 (Uday 12-17): R3
-            // in a run's last round changes nothing growth reads, and it cost 331 s of the 3D
-            // suite's +576 s from checkpoint 1 to 2 (runs p -> u, phase sums). MEASURED after the
-            // move (side by side, the 9 cases of SUBSET9 and the 65 2D cases): wall 139 -> 118 s
-            // and 31.5 -> 28.5 s, R3 in the last round 25.2 -> 0 s and 3.3 -> 0 s; all still
-            // converge, rounds +1 in r2_sphere_convex_a_in only; the exit mesh misses the last R3's
-            // polish, worst AMIPS up in 7 of 9 (r10_prism 18.1 -> 30.4) and 21 of 65
-            // (dd_regions_in 46.8 -> 76.9), all still within stop_energy. Why R2 and R1 alternate
+            // within stop_energy (largest 88.6 and 94.7). Why the quality after R3: Growth cuts to
+            // make its claims, and R3 does not change the front (the comment at the collapse
+            // hook), so what G certifies holds after R3; the quality is the result's. MEASURED
+            // (remesh_minimal, 18 runs, the front fixed in R3): 14 converge, against 11 with the
+            // whole test read before R3 (and R3 skipped in the last round, as from 12-17) and 13
+            // with it read again after R3; none lost. Why R2 and R1 alternate
             // until nothing is restorable, whether or not the last R1 claimed: MEASURED (r1a, R2
             // only after an R1 that claimed nothing), the R1 after R2 usually claims (the restored
             // vertex takes), so R3 runs and the vertices the gap cut made wait a round: one halving
@@ -4495,17 +4496,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
             queue2.clear();
-            const auto exit_check = [&](const char* when) {
+            // The exit test's part after the Growth phase: G, and the quality there (log only,
+            // and the stall refinement's input).
+            bool g_ok = false; // G: the conditions on Growth's work passed
+            size_t n_bad = 0;
+            double worst = 0;
+            std::string sr_what = "not read";
+            const auto exit_check = [&]() {
                 if (stopped) return;
-                size_t n_bad = 0;
-                double worst = 0;
                 for (const size_t tid : all_tids()) {
                     const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
                 }
-                r12_exit = n_bad == 0;
-                std::string sr_what = "not read";
                 if (n_bad > 0) {
                     sr_what = "cooldown";
                     if (sr_cooldown > 0) {
@@ -4529,7 +4532,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front();
-                    r12_exit = r12_exit && x.e_fail == 0 && x.f_fail == 0 && x.v_fail == 0;
+                    g_ok = x.e_fail == 0 && x.f_fail == 0 && x.v_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
                         "failing "
@@ -4556,18 +4559,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         x.dom_exempt,
                         x.dom_full);
                 }
-                logger().info(
-                    "\t[grow] round {} exit check {} R3: tets above stop_energy {} {} (worst "
-                    "{:.4g}); stall refinement: {}; exit {}",
-                    round,
-                    when,
-                    m_params.stop_energy,
-                    n_bad,
-                    worst,
-                    sr_what,
-                    r12_exit ? "yes" : "no");
             };
-            // c6x: growth, R3, then the exit check (main's order); else the check before R3.
             tl_grow = elapsed() - t_round;
             n3_in_growth = false; // Task N-3: the positions Growth left its vertices at
             std::unordered_map<size_t, Vector3d> n3_pos;
@@ -4626,13 +4618,58 @@ void TopoOffsetTetMesh::t_ops_grow()
                     count_folds(nullptr, true).folds);
                 cus = CuStats{};
             }
-            exit_check("before");
+            exit_check();
             tl_exit = elapsed() - t_round - tl_grow;
             if (frames) write_debug_frame(fmt::format("r{}G_growth", round));
-            if (!stopped && !r12_exit) {
+            if (!stopped) {
+                // Log only: the front vertices' positions, to count at the stop the ones R3's
+                // splits of front edges made (the front is otherwise unchanged by R3).
+                std::set<std::array<double, 3>> front_pos;
+                if (g_ok)
+                    for (const Tuple& t : get_vertices())
+                        if (on_front(t.vid(*this)))
+                            front_pos.insert(
+                                {{P(t.vid(*this)).x(), P(t.vid(*this)).y(), P(t.vid(*this)).z()}});
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
+                size_t q_bad = 0;
+                double q_worst = 0;
+                for (const size_t tid : all_tids()) {
+                    const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
+                    q_worst = std::max(q_worst, q);
+                    q_bad += q > m_params.stop_energy;
+                }
+                round_stop = g_ok && q_bad == 0;
+                logger().info(
+                    "\t[grow] round {} exit test: front conditions after Growth {}; tets above "
+                    "stop_energy {} after Growth {} (worst {:.4g}), after R3 {} (worst {:.4g}); "
+                    "stall refinement: {}; exit {}",
+                    round,
+                    g_ok ? "pass" : "fail",
+                    m_params.stop_energy,
+                    n_bad,
+                    worst,
+                    q_bad,
+                    q_worst,
+                    sr_what,
+                    round_stop ? "yes" : "no");
+                if (round_stop) {
+                    size_t made = 0, made_beyond = 0;
+                    for (const Tuple& t : get_vertices()) {
+                        const size_t v = t.vid(*this);
+                        if (!on_front(v) || front_pos.count({{P(v).x(), P(v).y(), P(v).z()}}))
+                            continue;
+                        ++made;
+                        made_beyond += beyond(v);
+                    }
+                    logger().info(
+                        "\t[grow] round {} at the stop: front vertices made by R3's splits of "
+                        "front edges {}, of them beyond delta + tau {}",
+                        round,
+                        made,
+                        made_beyond);
+                }
                 { // Task N-3, log only
                     std::unordered_set<size_t> live;
                     for (const Tuple& t : get_vertices()) live.insert(t.vid(*this));
@@ -4832,8 +4869,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             count_folds(nullptr, true).folds);
         if (frames) write_debug_frame(fmt::format("r{}S_end", round));
         if (stopped) break;
-        // Stop when the exit check before R3 passed.
-        if (r12_exit && round > 0) { // Task P; Task M: not with a vertex left
+        // Stop when the exit test passed (G after Growth, quality after R3).
+        if (round_stop) {
             converged = true;
             break;
         }
