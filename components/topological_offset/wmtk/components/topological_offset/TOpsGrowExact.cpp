@@ -27,11 +27,6 @@ int sgn(const Rational& r)
     return s > 0 ? 1 : (s < 0 ? -1 : 0);
 }
 
-Rational R(long n, long d = 1)
-{
-    return Rational(double(n)) / Rational(double(d));
-}
-
 Rational dot(const Vector3r& a, const Vector3r& b)
 {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1755,55 +1750,6 @@ int size_sign(const std::array<Vector3r, 4>& t, const Rational& l)
         r.push_back(-l);
     }
     return sign_sum_sqrt(Rational(6) * volume(t), r, q);
-}
-
-// ============================================================================================
-// The rule on Psi (sec:termination).
-// ============================================================================================
-
-namespace {
-
-/// The alternating series of atan(x), 0 < x < 1, cut after n terms.
-Rational atan_partial(const Rational& x, int n)
-{
-    Rational s(0), p = x;
-    const Rational x2 = x * x;
-    for (int i = 0; i < n; ++i) {
-        const Rational t = p / Rational(double(2 * i + 1));
-        s = (i % 2 == 0) ? s + t : s - t;
-        p = p * x2;
-    }
-    return s;
-}
-
-} // namespace
-
-std::pair<Rational, Rational> pi_bounds(int n)
-{
-    if (n < 1) n = 1;
-    const int ne = 2 * n, no = 2 * n + 1; // an even count of terms is below atan, odd above
-    const Rational x5 = R(1, 5), x239 = R(1, 239);
-    const Rational lo5 = atan_partial(x5, ne), hi5 = atan_partial(x5, no);
-    const Rational lo239 = atan_partial(x239, ne), hi239 = atan_partial(x239, no);
-    return {Rational(16) * lo5 - Rational(4) * hi239, Rational(16) * hi5 - Rational(4) * lo239};
-}
-
-int psi_change_sign(int d, const Rational& dV, int64_t dn_, const Rational& l)
-{
-    if (d < 1 || d > 3) throw std::invalid_argument("grow_exact: psi_change_sign d");
-    if (dn_ == 0) return sgn(dV);
-    const Rational h = l / Rational(2), n = Rational(double(dn_));
-    if (d == 1) return sgn(Rational(2) * dV - n * Rational(2) * h);
-    // 2 dV - K pi, K = dn (l/2)^d omega_d / pi.
-    const Rational K = d == 2 ? n * h * h : n * Rational(4) * h * h * h / Rational(3);
-    const Rational v2 = Rational(2) * dV;
-    for (int m = 4; m < (1 << 20); m *= 2) {
-        auto [lo, hi] = pi_bounds(m);
-        const Rational a = v2 - K * (sgn(K) > 0 ? hi : lo), b = v2 - K * (sgn(K) > 0 ? lo : hi);
-        if (sgn(a) > 0) return 1;
-        if (sgn(b) < 0) return -1;
-    }
-    throw std::logic_error("grow_exact: the sign of the change of Psi not decided");
 }
 
 } // namespace wmtk::components::topological_offset::grow_exact
