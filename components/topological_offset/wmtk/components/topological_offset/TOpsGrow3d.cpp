@@ -4789,14 +4789,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             tl_exit = elapsed() - t_round - tl_grow;
             if (frames) write_debug_frame(fmt::format("r{}G_growth", round));
             if (!stopped) {
-                // Log only: the front vertices' positions, to count at the stop the ones R3's
-                // splits of front edges made (the front is otherwise unchanged by R3).
-                std::set<std::array<double, 3>> front_pos;
-                if (g_ok)
-                    for (const Tuple& t : get_vertices())
-                        if (on_front(t.vid(*this)))
-                            front_pos.insert(
-                                {{P(t.vid(*this)).x(), P(t.vid(*this)).y(), P(t.vid(*this)).z()}});
+                // Log only: the front vertices R3's splits of front edges made, counted at the stop
+                // as the front vertices with an index >= r3_first. In R3 only splits make
+                // vertices, a split's vertex takes an index larger than that of every other vertex
+                // of the mesh (main.tex, Implementation; the engine renumbers only in
+                // consolidate_mesh(), which R3 does not call), and a front vertex is made only by a
+                // split of a front edge. MEASURED: comparing positions instead also counted the
+                // front vertices R3's smoothing moves (since 1fefe54e81): 493 against 12 over the
+                // stops of the 9 3D cases.
+                const size_t r3_first = vert_capacity();
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
@@ -4825,8 +4826,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     size_t made = 0, made_beyond = 0;
                     for (const Tuple& t : get_vertices()) {
                         const size_t v = t.vid(*this);
-                        if (!on_front(v) || front_pos.count({{P(v).x(), P(v).y(), P(v).z()}}))
-                            continue;
+                        if (v < r3_first || !on_front(v)) continue;
                         ++made;
                         made_beyond += beyond(v);
                     }
