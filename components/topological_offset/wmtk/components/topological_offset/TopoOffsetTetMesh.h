@@ -2010,13 +2010,17 @@ public:
     }
     /// The edges of the offset surface with exactly two offset faces, sorted by fold_test(): the
     /// folds, and the ridge edges with the largest field angle among their faces. `fold_faces`,
-    /// when given, receives the two faces of every fold as sorted vertex triples.
+    /// when given, receives the two faces of every fold as sorted vertex triples. An offset face
+    /// on the domain boundary is read only with `domain_boundary` (the growth loop, whose front
+    /// goes on along it).
     struct FoldCount
     {
         size_t folds = 0, ridge_edges = 0;
         double ridge_max_angle = 0.;
     };
-    FoldCount count_folds(std::vector<std::array<size_t, 3>>* fold_faces = nullptr) const;
+    FoldCount count_folds(
+        std::vector<std::array<size_t, 3>>* fold_faces = nullptr,
+        bool domain_boundary = false) const;
     /// Whether edge (a, b) lies on the band's outer surface: some incident face does.
     bool edge_is_offset_surface_live(size_t a, size_t b) const;
     /// Every live offset-surface face as a sorted vertex triple.

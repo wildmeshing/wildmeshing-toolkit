@@ -472,13 +472,16 @@ void TopoOffsetTetMesh::t_ops_grow()
     // I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
     // Growth changes the mesh: the simplices of label 1, at their exact positions.
     //
-    // The run is refused where O could meet the boundary of the domain: "|Omega| is a d-manifold
-    // with boundary, and its boundary is far enough from I that O never meets it. So every simplex
-    // of O is interior to Omega" (main.tex, sec:input). Far enough is f > delta + tau at every
-    // point of the boundary, decided exactly on each of its triangles: then no claim reaches it
-    // (the vertices of a claimed simplex have f <= delta + tau), no split does (a vertex that a
-    // split puts in O lies in a simplex of O), and no collapse or smoothing move does (the rule on
-    // f). As 2D's.
+    // The outside of the domain is forbidden: O may lie on the boundary of the domain, dOmega (the
+    // faces in exactly one tet, with their edges and vertices), and may not cross it, by the same
+    // rules as at any forbidden simplex. The mesh has no tet outside, so the places that read one
+    // say so themselves:
+    //  - a vertex, an edge or a face of O on dOmega is on the front whatever the tets at it are
+    //    (on_front(), exit_front(), count_folds());
+    //  - the link of a vertex of dOmega, a disc of the mesh, is closed to a sphere by triangles
+    //    outside, never in O (lk_shape()).
+    // Every other rule reads the mesh alone: a simplex outside breaks no pre-condition, as it is
+    // forbidden and a face of no allowed simplex, and it has no f, no size and no energy. As 2D's.
     const grow_exact::InputComplex I0 = [&]() {
         std::vector<Vector3r> V;
         std::vector<int64_t> at(vert_capacity(), -1);
@@ -504,25 +507,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (m_vertex_extra[t.vid(*this)].label == 1) add(std::array<size_t, 1>{{t.vid(*this)}});
         return grow_exact::InputComplex(std::move(V), S);
     }();
-    for (const Tuple& t : get_faces()) {
-        if (t.switch_tetrahedron(*this)) continue;
-        const auto f = get_face_vids(t);
-        if (!grow_exact::simplex_beyond(
-                I0,
-                {m_vertex_attribute[f[0]].pos(),
-                 m_vertex_attribute[f[1]].pos(),
-                 m_vertex_attribute[f[2]].pos()},
-                Rational(delta) + Rational(tol)))
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: the boundary of the domain is within target_distance + "
-                "EXPERIMENTAL_t_ops_grow_tau ({}) of the input complex, at the boundary face ({}, "
-                "{}, {}); the offset could reach it. Reduce target_distance, or pad the background "
-                "mesh.",
-                delta + tol,
-                f[0],
-                f[1],
-                f[2]);
-    }
     // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
     // tolerance. As 2D's.
     const double l_term = m_offset_params.t_ops_growth_termination_len;
@@ -1738,14 +1722,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // and A2's record 5: a link face left in O by a release counts in Cl St_O of its vertices, so S
     // full can fail at a later take and a whole star can make the band touch itself (K3). Rule B,
     // (the disc condition, REVIEW 4 C* and REVIEW 5 E2, E3). L is the link of
-    // s, a sphere, as "every simplex of O is interior to Omega" (main.tex, sec:input; the setup's
-    // refusal above): a vertex on the boundary of the domain throws (lk_shape()). The disc test of
-    // a set X of triangles of L: X = L passes; else X must be non-empty, connected through shared
-    // edges, one fan at each of its vertices, and the rest of L connected through shared edges
-    // (REVIEW 4, point 4). Take: D u P must pass (D the link triangles of the solid tets at s, P
-    // those of the tets to be claimed). Release: the mirror, with U (the link triangles of the open
-    // tets at s) and the mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where
-    // the band touches itself at the end was made by a change that fails this test. Rule 1
+    // s, a sphere, closed outside the domain at a vertex of dOmega (the comment at I0). The disc
+    // test of a set X of triangles of L: X = L passes; else X must be non-empty, connected through
+    // shared edges, one fan at each of its vertices, and the rest of L connected through shared
+    // edges (REVIEW 4, point 4). Take: D u P must pass (D the link triangles of the solid tets at
+    // s, P those of the tets to be claimed). Release: the mirror, with U (the link triangles of the
+    // open tets at s) and the mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place
+    // where the band touches itself at the end was made by a change that fails this test. Rule 1
     // and the manifold rule as the manuscript states them (Uday 12-23): Rule A above (purity, Rule
     // 1), rule B (disc), the manifold rule (links, Task LK1 below, which replaces the disc test
     // wherever it decides), the manifold rule at the lower-dimensional part of I and the gap cut on
@@ -1854,14 +1837,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     // a labelled edge (v, y) or face (v, a, b) whose link simplex is not a face of a triangle of X
     // makes Lk_O(v) not pure, so neither a ball nor a sphere. Else X must have one fan at each of
     // its vertices (joined through edges at that vertex), be connected through edges, and have V -
-    // E + F = 1 or 2: X lies in Lk(v), a 2-sphere (v is interior to Omega; else it throws), and a
-    // connected planar surface has V - E + F = 2 minus its number of boundary circles. Reads the
-    // star of v only. lk_shape(), on X alone (Lk_{O_k}(v)): 0 empty, 1 a 2-ball or a 2-sphere, 2
-    // neither. lk_links_ok() reads X alone and passes at I_{<k}.
+    // E + F = 1 or 2: X lies in Lk(v), a 2-sphere (at a vertex of dOmega a disc and triangles
+    // outside the domain, forbidden and so not in X), and a connected planar surface has V - E + F
+    // = 2 minus its number of boundary circles. Reads the star of v only. lk_shape(), on X alone
+    // (Lk_{O_k}(v)): 0 empty, 1 a 2-ball or a 2-sphere, 2 neither. lk_links_ok() reads X alone and
+    // passes at I_{<k}.
     const auto lk_shape = [&](const size_t v, const LkOver& ov) {
         const std::vector<size_t> ts = tids_at(v);
         std::vector<F3> X;
-        std::map<E2, size_t> le; // the edges of Lk(v), with their triangles in it
         std::set<E2> xe;
         std::set<size_t> xv;
         for (const size_t t : ts) {
@@ -1869,18 +1852,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             size_t i = 0;
             for (const size_t x : sorted_tet(t))
                 if (x != v && i < 3) f[i++] = x;
-            for (const E2& e : edges_of_face(f)) ++le[e];
             if (lk_t(t, ov) == 0) continue;
             X.push_back(f);
             for (const E2& e : edges_of_face(f)) xe.insert(e);
             xv.insert(f.begin(), f.end());
         }
-        for (const auto& [e, n] : le)
-            if (n == 1)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: vertex {} of the offset or of a claim lies on the "
-                    "boundary of the domain",
-                    v);
         if (X.empty()) return 0;
         std::vector<size_t> p(X.size());
         std::iota(p.begin(), p.end(), size_t(0));
@@ -2136,6 +2112,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = tv.vid(*this);
             if (m_vertex_extra[v].label != 1) continue;
             ++nv1;
+            // The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are
+            // stated for a vertex off dOmega only: the run stops where I_{<k} has a vertex on
+            // dOmega.
+            if (vertex_is_on_domain_boundary(v) && lk_low_v(v))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or "
+                    "a triangle of the input complex that is in none of its tetrahedra, lies on "
+                    "the boundary of the domain; the outside of the domain is forbidden, and the "
+                    "rules are not stated there",
+                    v,
+                    P(v)[0],
+                    P(v)[1],
+                    P(v)[2]);
             if (!any1(tids_at(v))) {
                 bool low = false;
                 for (const size_t y : get_one_ring_vids_for_vertex(v))
@@ -2832,9 +2821,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // simplex of O has its band written with it (assign_bands(), and each R3 operation's hook for
     // the tets it makes), so when every tet at v is in O with a band, so is every face and edge
     // at v. MEASURED (macOS sample, n44 wall, round 1 R3b): the reading of every face and edge at
-    // v was 8% of the pass, nearly all of it at vertices inside O.
+    // v was 8% of the pass, nearly all of it at vertices inside O. A vertex of O on dOmega is one
+    // whatever its star, as the outside of the domain is forbidden (the comment at I0). The
+    // engine's box planes tell dOmega: the domain is a box (require_box_boundary()).
     const auto on_front = [&](const size_t v) {
         if (band_v(v) < 0) return false;
+        if (vertex_is_on_domain_boundary(v)) return true;
         for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
             if (band_t(tid) < 0) return true;
         }
@@ -4163,6 +4155,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t edges = 0, faces = 0, verts = 0; // front simplices tested
         size_t e_fail = 0, f_fail = 0, v_fail = 0; // failing
         size_t v_beyond = 0; // log only: the front vertices that are beyond
+        // The front vertices on dOmega; of them, failing; exempt, that is, inside and not failing;
+        // of the exempt, those with every tet at them in O. A pass says nothing of f at the exempt
+        // ones, so their number is reported.
+        size_t dom = 0, dom_fail = 0, dom_exempt = 0, dom_full = 0;
     };
     // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
     // within the vertex tolerance of the target level set, unless it lies inside the level set,
@@ -4174,8 +4170,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     // vertex at the end of the round". A gap cut is due at v when a breaking simplex of St(v) is
     // not smaller than l (breaks_c()). So a front vertex fails when it is beyond or a gap cut is
     // due at it; a tested midpoint or centroid fails when f > delta + max_tol there. settle_mark
-    // "edge" tests the midpoints of the front edges, "face" the centroids of the front faces. No
-    // excuse, no split, no change of the sizing.
+    // "edge" tests the midpoints of the front edges, "face" the centroids of the front faces, those
+    // of the edges and faces of O on dOmega among them (the comment at I0). No excuse, no split, no
+    // change of the sizing.
     const auto exit_front = [&]() {
         ExitFront x;
         // f > delta + max_tol at the mean of the vertices of a front edge or face, exact.
@@ -4194,12 +4191,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             return false;
         };
         for (const E2& e : (settle_level == 1 ? all_edges() : std::vector<E2>{})) {
-            if (band_e(e[0], e[1]) < 0 || !front_at(tids_at_edge(e[0], e[1]))) continue;
+            if (band_e(e[0], e[1]) < 0) continue;
+            const std::vector<F3> fs = faces_at_edge(e[0], e[1]);
+            if (!front_at(tids_at_edge(e[0], e[1])) && std::none_of(fs.begin(), fs.end(), wall_f))
+                continue;
             ++x.edges;
             x.e_fail += past_max_tol({e[0], e[1]});
         }
         for (const F3& f : (settle_level == 2 ? all_faces() : std::vector<F3>{})) {
-            if (band_f(f) < 0 || !front_at(tids_at_face(f))) continue;
+            if (band_f(f) < 0 || !(front_at(tids_at_face(f)) || wall_f(f))) continue;
             ++x.faces;
             x.f_fail += past_max_tol({f[0], f[1], f[2]});
         }
@@ -4208,8 +4208,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (!on_front(v)) continue;
             ++x.verts;
             const bool out = beyond(v);
+            const bool fails = out || breaks_c(v);
             x.v_beyond += out;
-            x.v_fail += out || breaks_c(v);
+            x.v_fail += fails;
+            if (!vertex_is_on_domain_boundary(v)) continue;
+            ++x.dom;
+            x.dom_fail += fails;
+            if (fails || vf(v).side != grow_exact::Side::Inside) continue;
+            ++x.dom_exempt;
+            x.dom_full += !front_at(tids_at(v));
         }
         return x;
     };
@@ -4595,6 +4602,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                         x.v_fail,
                         x.v_beyond,
                         elapsed() - t0);
+                    logger().info(
+                        "\t[grow] round {} exit check, front vertices on the boundary of the "
+                        "domain {}: failing {}, exempt (inside, no gap cut due) {}, of them with "
+                        "every tet at them in O {}",
+                        round,
+                        x.dom,
+                        x.dom_fail,
+                        x.dom_exempt,
+                        x.dom_full);
                 }
                 logger().info(
                     "\t[grow] round {} exit check {} R3: tets above stop_energy {} {} (worst "
@@ -4663,7 +4679,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     std::max(tc.size(), cu_tc0.size()),
                     left_e.size(),
                     left_f.size(),
-                    count_folds().folds);
+                    count_folds(nullptr, true).folds);
                 cus = CuStats{};
             }
             exit_check("before");
@@ -4872,7 +4888,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "\t[grow] round {} sheet: at the round's end folds {}, R3d slides refused at tau "
             "0",
             round,
-            count_folds().folds);
+            count_folds(nullptr, true).folds);
         if (frames) write_debug_frame(fmt::format("r{}S_end", round));
         if (stopped) break;
         // Stop when the exit check before R3 passed.
@@ -4956,7 +4972,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             open,
             open_forb,
             open_allowed,
-            count_folds().folds);
+            count_folds(nullptr, true).folds);
         const LkLow low1 = lk_low_state();
         lk_low_bad += !low1.same_topology(lk_low0);
         logger().info(

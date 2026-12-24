@@ -4737,8 +4737,7 @@ bool TopoOffsetTetMesh::offset_face_normal_out_of_band(const Tuple& f, Vector3d&
 {
     // See the declaration. Ported unchanged from the fold work (wmtk-pinned-split, 2026-10-24).
     const auto o = f.switch_tetrahedron(*this);
-    if (!o) return false;
-    const size_t t0 = f.tid(*this), t1 = o->tid(*this);
+    const size_t t0 = f.tid(*this), t1 = o ? o->tid(*this) : t0;
     const size_t tb = cell_is_offset_band(t0) ? t0 : cell_is_offset_band(t1) ? t1 : size_t(-1);
     if (tb == size_t(-1)) return false;
     const std::array<size_t, 3> fv = get_face_vids(f);
@@ -4755,7 +4754,8 @@ bool TopoOffsetTetMesh::offset_face_normal_out_of_band(const Tuple& f, Vector3d&
 }
 
 TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
-    std::vector<std::array<size_t, 3>>* fold_faces) const
+    std::vector<std::array<size_t, 3>>* fold_faces,
+    const bool domain_boundary) const
 {
     // Each live offset face once, its normal out of the band; then the edges with exactly two,
     // sorted by fold_test(). The normals and the field angles are the ones the fold work's count
@@ -4764,6 +4764,7 @@ TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
         by_edge;
     for (const Tuple& f : get_faces()) {
         if (!face_is_offset_surface_live(f)) continue;
+        if (!domain_boundary && !f.switch_tetrahedron(*this)) continue;
         Vector3d n;
         if (!offset_face_normal_out_of_band(f, n)) continue;
         const std::array<size_t, 3> fv = get_face_vids(f);

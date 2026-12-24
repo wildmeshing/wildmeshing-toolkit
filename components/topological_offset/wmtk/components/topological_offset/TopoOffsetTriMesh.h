@@ -2280,13 +2280,15 @@ public:
     /// folds, and the ridge vertices with the largest field angle among their edges.
     /// `fold_vertices`, when given, receives every fold's vertex. 3D's count_folds(), whose
     /// folds are edges with two offset faces; as there, an offset edge on the domain boundary is
-    /// left out (3D's offset_face_normal_out_of_band() reads a face's two cells).
+    /// read only with `domain_boundary` (the growth loop, whose front goes on along it).
     struct FoldCount
     {
         size_t folds = 0, ridge_vertices = 0;
         double ridge_max_angle = 0.;
     };
-    FoldCount count_folds(std::vector<size_t>* fold_vertices = nullptr) const;
+    FoldCount count_folds(
+        std::vector<size_t>* fold_vertices = nullptr,
+        bool domain_boundary = false) const;
     /// The band face carrying offset edge (a, b); -1 for none. 3D's front_face_band_cell().
     int64_t front_edge_band_face(size_t a, size_t b) const;
     /// Offset edge (a, b)'s unit normal in `n`, turned out of its band face (away from the face's

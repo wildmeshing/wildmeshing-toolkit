@@ -1158,12 +1158,6 @@ std::pair<Rational, Vector3r> simplex_min_sq(
     return *m;
 }
 
-bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c)
-{
-    const auto m = min_sq_over(I, I.faces_within(rho, bracket(c).second), rho);
-    return !m || m->first > c * c;
-}
-
 // ============================================================================================
 // The cut rules on a triangle (d = 3), lem:exact-triangle.
 // ============================================================================================

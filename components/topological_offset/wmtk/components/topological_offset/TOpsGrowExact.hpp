@@ -225,10 +225,6 @@ std::pair<Rational, Vector3r> simplex_min_sq(
     const InputComplex& I,
     const std::vector<Vector3r>& rho);
 
-/// f > c at every point of a simplex rho with 2 or 3 rational vertices, decided exactly; c >= 0
-/// rational. The faces of I_0 farther than c from rho (faces_within) are left out.
-bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c);
-
 /**
  * The rise rule on a triangle T = (a, b, c), d = 3 (Implementation; lem:exact-triangle): nothing if
  * the rule does not apply to T, else the point where it cuts. "The rise rule tests the edges of a

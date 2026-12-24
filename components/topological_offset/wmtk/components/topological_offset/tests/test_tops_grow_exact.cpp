@@ -96,7 +96,6 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
     CHECK_FALSE(rise_on_triangle(I, u, v, w, Q(0), Q(0), Q(0), p).has_value());
     CHECK(rise_on_triangle(faces, u, v, w, Q(1, 4), Q(1, 12), Q(1, 12), p).has_value());
     CHECK(simplex_min_sq(I, {u, v, w}).first == Q(0));
-    CHECK_FALSE(simplex_beyond(I, {u, v, w}, Q(0)));
 }
 
 TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
@@ -247,28 +246,6 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
     CHECK(dips > 0);
     CHECK(rise_settled > 0);
     CHECK(dip_settled > 0);
-}
-
-TEST_CASE("grow-exact-simplex-beyond", "[grow_exact]")
-{
-    // I = the origin; the smallest f on the edge x = 3, -1 <= y <= 1 is 3, inside the edge, and on
-    // the triangle z = 2 through (-3,-3), (3,-3), (0,3) it is 2, inside the triangle. The test is
-    // open: f = c somewhere is not beyond c.
-    const InputComplex I(std::vector<Vector3r>{P3(Q(0), Q(0))}, {{0}});
-    const std::vector<Vector3r> e{P3(Q(3), Q(-1)), P3(Q(3), Q(1))};
-    CHECK(simplex_beyond(I, e, Q(5, 2)));
-    CHECK(!simplex_beyond(I, e, Q(3)));
-    CHECK(!simplex_beyond(I, e, Q(31, 10)));
-    const std::vector<Vector3r> t{
-        P3(Q(-3), Q(-3), Q(2)),
-        P3(Q(3), Q(-3), Q(2)),
-        P3(Q(0), Q(3), Q(2))};
-    CHECK(simplex_beyond(I, t, Q(1)));
-    CHECK(simplex_beyond(I, t, Q(199, 100)));
-    CHECK(!simplex_beyond(I, t, Q(2)));
-    // A triangle of I_0 that the edge crosses, no vertex of one near the other: f = 0 there.
-    const InputComplex T(t, {{0, 1, 2}});
-    CHECK(!simplex_beyond(T, {P3(Q(0), Q(0), Q(-5)), P3(Q(0), Q(0), Q(5))}, Q(1, 100)));
 }
 
 TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")

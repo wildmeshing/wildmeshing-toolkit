@@ -4485,13 +4485,15 @@ double TopoOffsetTriMesh::front_edge_field_angle_in(
 }
 
 TopoOffsetTriMesh::FoldCount TopoOffsetTriMesh::count_folds(
-    std::vector<size_t>* fold_vertices) const
+    std::vector<size_t>* fold_vertices,
+    const bool domain_boundary) const
 {
     // Each live offset edge once, its normal out of the band; then the vertices with exactly two,
     // sorted by fold_test(). As 3D's count_folds(), one dimension down.
     std::map<size_t, std::vector<std::pair<std::array<size_t, 2>, Vector2d>>> by_vertex;
     for (const Tuple& e : get_edges()) {
-        if (!edge_is_offset_surface_live(e) || !e.switch_face(*this)) continue;
+        if (!edge_is_offset_surface_live(e)) continue;
+        if (!domain_boundary && !e.switch_face(*this)) continue;
         const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
         Vector2d n;
         if (!front_edge_out_normal(a, b, n)) continue;

@@ -187,12 +187,16 @@ void TopoOffsetTriMesh::t_ops_grow()
     // I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
     // Growth changes the mesh: the simplices of label 1, at their exact positions.
     //
-    // The run is refused where O could meet the boundary of the domain: "|Omega| is a d-manifold
-    // with boundary, and its boundary is far enough from I that O never meets it. So every simplex
-    // of O is interior to Omega" (main.tex, sec:input). Far enough is f > delta + tau at every
-    // point of the boundary, decided exactly on each of its edges: then no claim reaches it (the
-    // vertices of a claimed simplex have f <= delta + tau), no split does (a vertex that a split
-    // puts in O lies in a simplex of O), and no collapse or smoothing move does (the rule on f).
+    // The outside of the domain is forbidden: O may lie on the boundary of the domain, dOmega (the
+    // edges in exactly one triangle, with their vertices), and may not cross it, by the same rules
+    // as at any forbidden simplex. The mesh has no triangle outside, so the places that read one
+    // say so themselves:
+    //  - a vertex or an edge of O on dOmega is on the front whatever the triangles at it are
+    //    (on_front(), exit_front(), count_folds());
+    //  - the link of a vertex of dOmega, an arc of the mesh, is closed to a circle by two edges
+    //    outside (gd_circle()).
+    // Every other rule reads the mesh alone: a simplex outside breaks no pre-condition, as it is
+    // forbidden and a face of no allowed simplex, and it has no f, no size and no energy. As 3D's.
     const grow_exact::InputComplex I0 = [&]() {
         std::vector<Vector2r> V;
         std::vector<int64_t> at(vert_capacity(), -1);
@@ -216,23 +220,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (m_vertex_extra[t.vid(*this)].label == 1) add(std::array<size_t, 1>{{t.vid(*this)}});
         return grow_exact::InputComplex(V, S);
     }();
-    for (const Tuple& t : get_edges()) {
-        if (t.switch_face(*this)) continue;
-        const size_t a = t.vid(*this), b = t.switch_vertex(*this).vid(*this);
-        if (!grow_exact::simplex_beyond(
-                I0,
-                {grow_exact::lift(m_vertex_attribute[a].pos()),
-                 grow_exact::lift(m_vertex_attribute[b].pos())},
-                Rational(delta) + Rational(tol)))
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: the boundary of the domain is within target_distance + "
-                "EXPERIMENTAL_t_ops_grow_tau ({}) of the input complex, at the boundary edge ({}, "
-                "{}); the offset could reach it. Reduce target_distance, or pad the background "
-                "mesh.",
-                delta + tol,
-                a,
-                b);
-    }
     // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
     // tolerance (Uday 12-13; before, l_k was the tolerance: at sphere_trace_target_rel_tol 0.1
     // every front vertex facing allowed space ended in [0.90, 1.10] delta, 64/64 page cases).
@@ -1181,20 +1168,18 @@ void TopoOffsetTriMesh::t_ops_grow()
     //
     // The manifold rule (ball): a local growth operation at s is made only if, after it,
     // Lk_O(s) is one arc or the whole link. L, the link of s: one edge per triangle at s, the edge
-    // opposite s. L is a circle, as "every simplex of O is interior to Omega" (main.tex, sec:input;
-    // the setup's refusal above): a vertex on the boundary of the domain throws. Lk_O(s): the link
-    // edges of the triangles at s with label != 0 (as 3D's, which reads the tets with label != 0).
-    // The arc test of a set X of edges of L: X = L passes; else X must be non-empty, connected
-    // through shared vertices, and so must the rest of L. On a circle that is exactly "X is one
-    // arc". 3D's test also asks one fan at each vertex of X; in 2D a vertex of L has at most two
-    // edges of L, so that test is always passed and is left out. Take: D u P must pass (D: Lk_O(s);
-    // P: the link edges of the triangles to claim). Give-up: the mirror, with U (the link edges of
-    // the triangles with label 0 at s) in place of D.
+    // opposite s, a circle, closed outside the domain at a vertex of dOmega (gd_circle()). Lk_O(s):
+    // the link edges of the triangles at s with label != 0 (as 3D's, which reads the tets with
+    // label != 0). The arc test of a set X of edges of L: X = L passes; else X must be non-empty,
+    // connected through shared vertices, and so must the rest of L. On a circle that is exactly "X
+    // is one arc". 3D's test also asks one fan at each vertex of X; in 2D a vertex of L has at most
+    // two edges of L, so that test is always passed and is left out. Take: D u P must pass (D:
+    // Lk_O(s); P: the link edges of the triangles to claim). Give-up: the mirror, with U (the link
+    // edges of the triangles with label 0 at s) in place of D.
     using GdE = std::array<size_t, 2>; // an edge of L, sorted
     using GdLink = std::map<size_t, GdE>; // per triangle at s (by face id), its link edge
     const auto gd_link = [&](const size_t s) {
         GdLink r;
-        std::map<size_t, size_t> vc;
         for (const size_t fid : get_one_ring_fids_for_vertex(s)) {
             GdE e{{0, 0}};
             size_t i = 0;
@@ -1202,16 +1187,25 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (u != s && i < 2) e[i++] = u;
             std::sort(e.begin(), e.end());
             r[fid] = e;
-            ++vc[e[0]];
-            ++vc[e[1]];
         }
-        for (const auto& [v, n] : vc)
-            if (n == 1)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: vertex {} of the offset or of a claim lies on the "
-                    "boundary of the domain",
-                    s);
         return r;
+    };
+    // All of L: the link edges, and at s on dOmega two edges outside the domain, forbidden, that
+    // join the ends of the arc (the vertices in one link edge) to one more vertex. Why: on the arc
+    // alone, the test below refuses an X in its middle, whose complement is two pieces there and
+    // one piece on the circle.
+    const auto gd_circle = [](const GdLink& lk) {
+        const size_t outside = size_t(-1); // no vertex of the mesh
+        std::set<GdE> A;
+        std::map<size_t, size_t> n;
+        for (const auto& [f, e] : lk) {
+            A.insert(e);
+            ++n[e[0]];
+            ++n[e[1]];
+        }
+        for (const auto& [v, k] : n)
+            if (k == 1) A.insert(GdE{{v, outside}});
+        return A;
     };
     // T connected through shared vertices
     const auto gd_conn = [&](const std::vector<GdE>& T) {
@@ -1299,12 +1293,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Lk_{O_k}(v) in state o: 0 empty, 1 an arc or the circle, 2 neither.
     const auto lk_shape = [&](const LkState& o, const size_t v) {
         const GdLink lk = gd_link(v);
-        std::set<GdE> A, X;
-        for (const auto& [f, e] : lk) {
-            A.insert(e);
+        std::set<GdE> X;
+        for (const auto& [f, e] : lk)
             if (ov_f(o, f)) X.insert(e);
-        }
-        return X.empty() ? 0 : gd_arc(X, A) ? 1 : 2;
+        return X.empty() ? 0 : gd_arc(X, gd_circle(lk)) ? 1 : 2;
     };
     // The manifold rule (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every
     // vertex of I_{<k} passes.
@@ -1907,9 +1899,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
         return true;
     };
-    // A front vertex: a vertex of O whose star holds a simplex in no band.
+    // A front vertex: a vertex of O whose star holds a simplex in no band. A vertex of O on dOmega
+    // is one whatever its star, as the outside of the domain is forbidden (the comment at I0). The
+    // engine's box sides tell dOmega: the domain is a box (require_box_boundary()).
     const auto on_front = [&](const size_t v) {
         if (band_v(v) < 0) return false;
+        if (vertex_is_on_domain_boundary(v)) return true;
         for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
             if (band_f(fid) < 0) return true;
         }
@@ -2868,6 +2863,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t edges = 0, verts = 0; // front simplices tested
         size_t e_fail = 0, v_fail = 0; // failing
         size_t v_beyond = 0; // log only: the front vertices that are beyond
+        // The front vertices on dOmega; of them, failing; exempt, that is, inside and not failing;
+        // of the exempt, those with every triangle at them in O. A pass says nothing of f at the
+        // exempt ones, so their number is reported.
+        size_t dom = 0, dom_fail = 0, dom_exempt = 0, dom_full = 0;
     };
     // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
     // within the vertex tolerance of the target level set, unless it lies inside the level set,
@@ -2880,13 +2879,15 @@ void TopoOffsetTriMesh::t_ops_grow()
     // not smaller than l (breaks_c()). So a front vertex fails when it is beyond or a gap cut is
     // due at it; a tested midpoint fails when f > delta + max_tol there. settle_mark "edge" tests
     // the midpoints of the front edges, "face" the centroids of the front faces (for d = 2 the
-    // front has no faces). No excuse, no split, no change of the sizing.
+    // front has no faces), those of the edges of O on dOmega among them (the comment at I0). No
+    // excuse, no split, no change of the sizing.
     const auto exit_front = [&]() {
         ExitFront x;
         for (const auto& [a, b] : (settle_level == 1 ? all_edges() : decltype(all_edges()){})) {
             if (band_e(a, b) < 0) continue;
-            bool front = false;
-            for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
+            const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
+            bool front = fs.size() == 1; // on dOmega
+            for (const size_t f : fs) front = front || band_f(f) < 0;
             if (!front) continue;
             ++x.edges;
             const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
@@ -2898,8 +2899,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (!on_front(v)) continue;
             ++x.verts;
             const bool out = beyond(v);
+            const bool fails = out || breaks_c(v);
             x.v_beyond += out;
-            x.v_fail += out || breaks_c(v);
+            x.v_fail += fails;
+            if (!vertex_is_on_domain_boundary(v)) continue;
+            ++x.dom;
+            x.dom_fail += fails;
+            if (fails || vf(v).side != grow_exact::Side::Inside) continue;
+            ++x.dom_exempt;
+            bool full = true;
+            for (const size_t f : get_one_ring_fids_for_vertex(v)) full = full && band_f(f) >= 0;
+            x.dom_full += full;
         }
         return x;
     };
@@ -3057,6 +3067,19 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return r;
     };
+    // The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are stated for a
+    // vertex off dOmega only: the run stops where I_{<k} has a vertex on dOmega.
+    for (const Tuple& t : get_vertices()) {
+        const size_t v = t.vid(*this);
+        if (vertex_is_on_domain_boundary(v) && low_v(v))
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}), of an edge of the input "
+                "complex that is in none of its triangles, lies on the boundary of the domain; the "
+                "outside of the domain is forbidden, and the rules are not stated there",
+                v,
+                P(v).x(),
+                P(v).y());
+    }
     const LowState low0 = low_state();
     size_t low_bad = 0;
     const std::map<int, std::pair<size_t, int64_t>> cr_curves0 = cr_curves(); // Task A2
@@ -3371,6 +3394,15 @@ void TopoOffsetTriMesh::t_ops_grow()
                         x.v_fail,
                         x.v_beyond,
                         elapsed() - t0);
+                    logger().info(
+                        "\t[grow] round {} exit check, front vertices on the boundary of the "
+                        "domain {}: failing {}, exempt (inside, no gap cut due) {}, of them with "
+                        "every triangle at them in O {}",
+                        round,
+                        x.dom,
+                        x.dom_fail,
+                        x.dom_exempt,
+                        x.dom_full);
                 }
                 logger().info(
                     "\t[grow] round {} exit check before R3: triangles above stop_energy {} {} "
@@ -3552,15 +3584,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         run_st.gd_drop_e,
         run_st.gd_drop_v);
     // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
-    // triangle. The front: the edges of O with a triangle not in O at them. It is a 1-manifold
-    // when every vertex has 0 or 2 front edges. The manifold rule (ball) at the end: vertices of O
-    // with a triangle of O whose Lk_O fails the arc test.
+    // triangle. The front: the edges of O with a triangle not in O at them or on dOmega, as the
+    // outside of the domain is forbidden. It is a 1-manifold when every vertex has 0 or 2 front
+    // edges. The manifold rule (ball) at the end: vertices of O with a triangle of O whose Lk_O
+    // fails the arc test.
     size_t imp_e = 0, imp_v = 0, nm_v = 0, arc_bad = 0;
     std::map<size_t, size_t> fdeg;
     for (const auto& [a, b] : all_edges()) {
         if (!inO_e(a, b)) continue;
-        bool by2 = false, off = false;
-        for (const size_t f : get_incident_fids_for_edge(a, b)) {
+        const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
+        bool by2 = false, off = fs.size() == 1;
+        for (const size_t f : fs) {
             by2 = by2 || m_face_extra[f].label == 2;
             off = off || !inO_f(f);
         }
@@ -3583,12 +3617,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         const size_t d = fdeg.count(v) ? fdeg[v] : 0;
         nm_v += d != 0 && d != 2;
         if (!anyO) continue;
-        std::set<GdE> A, D;
-        for (const auto& [f, e] : lk) {
-            A.insert(e);
+        std::set<GdE> D;
+        for (const auto& [f, e] : lk)
             if (inO_f(f)) D.insert(e);
-        }
-        if (!gd_arc(D, A)) ++arc_bad;
+        if (!gd_arc(D, gd_circle(lk))) ++arc_bad;
     }
     logger().info(
         "\t[grow] GD2D end: label-2 edges a face of no label-2 triangle {}, label-2 vertices "
@@ -3681,7 +3713,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             open_forb,
             open_allowed,
             open_size / l_term,
-            count_folds().folds);
+            count_folds(nullptr, true).folds);
         const LowState low1 = low_state();
         low_bad += !low1.same_topology(low0);
         logger().info(
