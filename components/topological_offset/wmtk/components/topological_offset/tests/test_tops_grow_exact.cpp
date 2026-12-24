@@ -3,6 +3,8 @@
 
 #include <wmtk/components/topological_offset/TOpsGrowExact.hpp>
 
+#include <gmp.h>
+
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -139,7 +141,11 @@ TEST_CASE("grow-exact-rise-on-edge", "[grow_exact]")
     const auto p2 = params(Q(1), Q(1, 4), Q(1), Q(1, 8)); // bound 2
     const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p2);
     REQUIRE(cut);
-    CHECK(same(cut->point, P3(Q(2), Q(1))));
+    // The rule cuts at any point of the open edge with f >= 2.
+    CHECK(f_ge(I.sq_dist(cut->point), Q(2)));
+    CHECK(cut->t > Q(0));
+    CHECK(cut->t < Q(1));
+    CHECK(same(cut->point, P3(Q(4) * cut->t, Q(1))));
     CHECK(edge_reaches(I, a, b, Q(2)).has_value());
     const auto p94 = params(Q(1), Q(1, 4), Q(5, 4), Q(1, 8)); // bound 9/4 > sqrt 5
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p94));
@@ -165,6 +171,9 @@ TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
     CHECK(I.sq_dist(cut->point) >= Q(144, 25));
     CHECK(cut->t > Q(0));
     CHECK(cut->t < Q(1));
+    // f > 12/5 about t*, so a dyadic t is found there, shorter than the point near t*.
+    CHECK(mpz_popcount(mpq_denref(cut->t.value)) == 1);
+    CHECK(mpz_sizeinbase(mpq_denref(cut->t.value), 2) < 30);
 }
 
 TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
@@ -176,8 +185,11 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
     const Vector3r a = P3(Q(-3), Q(1)), b = P3(Q(3), Q(1));
     const auto cut = dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
     REQUIRE(cut);
-    CHECK(same(cut->point, P3(Q(0), Q(1))));
-    CHECK(cut->t == Q(1, 2));
+    // The rule cuts at any point of the open edge with f <= 2.
+    CHECK(f_le(I.sq_dist(cut->point), Q(2)));
+    CHECK(cut->t > Q(0));
+    CHECK(cut->t < Q(1));
+    CHECK(same(cut->point, P3(Q(-3) + Q(6) * cut->t, Q(1))));
     const auto m = simplex_min_sq(I, {a, b});
     CHECK(m.first == Q(1));
     // An inside end: the rule does not apply.
@@ -367,7 +379,12 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
     const auto p = params(Q(2), Q(1, 2), Q(4, 5), Q(1, 4)); // bound 6/5: T only
     const auto r = dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
     REQUIRE(r);
-    CHECK(same(*r, P3(Q(1), Q(1))));
+    // The rule cuts at any point of the open triangle with f <= 6/5.
+    CHECK(f_le(I.sq_dist(*r), Q(6, 5)));
+    CHECK((*r)[2] == Q(0));
+    CHECK((*r)[0] > Q(0));
+    CHECK((*r)[1] > Q(0));
+    CHECK((*r)[0] + (*r)[1] < Q(3));
     const auto pe = params(Q(2), Q(1, 2), Q(1, 2), Q(1, 4)); // bound 3/2 >= sqrt 2: an edge
     CHECK(dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pe).has_value());
 }

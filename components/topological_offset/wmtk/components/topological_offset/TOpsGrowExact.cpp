@@ -992,6 +992,92 @@ std::optional<Cut> root_on_edge(
     throw std::logic_error("grow_exact: root rule found no point with |f - delta| <= tau'");
 }
 
+namespace {
+
+/// The number of bits of a rational: those of its numerator and of its denominator.
+size_t bits(const Rational& r)
+{
+    return mpz_sizeinbase(mpq_numref(r.value), 2) + mpz_sizeinbase(mpq_denref(r.value), 2);
+}
+
+/// f >= c at x (c > 0), and f <= c at x (c >= 0), decided exactly; the certified bounds of f at x
+/// are read first, f^2 if they do not decide.
+bool f_ge_at(const InputComplex& I, const Vector3r& x, const Rational& c)
+{
+    const auto cb = bracket(c);
+    if (I.lower_bound(x) >= cb.second) return true;
+    if (I.upper_bound(x) < cb.first) return false;
+    return f_ge(I.sq_dist(x), c);
+}
+bool f_le_at(const InputComplex& I, const Vector3r& x, const Rational& c)
+{
+    const auto cb = bracket(c);
+    if (I.upper_bound(x) <= cb.first) return true;
+    if (I.lower_bound(x) > cb.second) return false;
+    return f_le(I.sq_dist(x), c);
+}
+
+/// The rise and the dip rule cut "at such a point" (sec:offset): any point of the open simplex at
+/// which the rule's bound holds. Of these, a point with short coordinates is taken: the exact point
+/// x* that decided the rule (an end of an active interval, a rational point near a root, a
+/// minimizer) has about twice the bits of the simplex's vertices, and a rise cut there followed by
+/// a root cut on the new edge, repeated between two fixed vertices in one Growth phase, about
+/// triples the bits of the coordinates at each rise cut (scene_d0.3_in, round 1: 107 bits became
+/// 7.5 million in 18 cuts, 124 s; scene_d0.2_in did not finish). As root_on_edge() does, the edge
+/// is halved at dyadic t = j / 2^k, keeping t* in the half that is kept, and the first midpoint at
+/// which holds() is true (exact) is the cut. The search ends when a midpoint would have as many
+/// bits as t* (2k + 1 >= bits(t*)): no shorter point is left to find, and t* is the cut. If the
+/// bound holds on an open set about t* (max f > c for the rise rule, min f < c for the dip rule),
+/// a midpoint in it is found once 2^-k is smaller than that set; if it holds at t* alone it is not.
+template <class Holds>
+Rational
+short_on_edge(const Vector3r& a, const Vector3r& b, const Rational& t_star, const Holds& holds)
+{
+    Rational lo(0), hi(1);
+    const size_t n = bits(t_star);
+    for (size_t k = 1; 2 * k + 1 < n; ++k) {
+        const Rational m = (lo + hi) / Rational(2);
+        if (holds(edge_cut(a, b, m).point)) return m;
+        (m < t_star ? lo : hi) = m;
+    }
+    return t_star;
+}
+
+/// The same on a triangle (a, b, c), on the coordinates (x, y) of the point a + x (b - a) +
+/// y (c - a), whose barycentric coordinates are (1 - x - y, x, y): the square [0, 1]^2 is halved in
+/// both coordinates, keeping the quarter that holds the coordinates of P (a point of the open
+/// triangle at which the bound holds), and the first midpoint in the open triangle at which holds()
+/// is true is the cut. The search ends when a midpoint would have as many bits in a coordinate as
+/// the larger coordinate of P; P is the cut then.
+template <class Holds>
+Vector3r short_on_triangle(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Vector3r& P,
+    const Holds& holds)
+{
+    const Vector3r u = sub(b, a), v = sub(c, a), w = sub(P, a);
+    const Rational uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), det = uu * vv - uv * uv;
+    const Rational xs = (vv * dot(w, u) - uv * dot(w, v)) / det,
+                   ys = (uu * dot(w, v) - uv * dot(w, u)) / det;
+    Rational x0(0), x1(1), y0(0), y1(1);
+    const Rational one(1);
+    const size_t n = std::max(bits(xs), bits(ys));
+    for (size_t k = 1; 2 * k + 1 < n; ++k) {
+        const Rational xm = (x0 + x1) / Rational(2), ym = (y0 + y1) / Rational(2);
+        if (xm + ym < one) {
+            const Vector3r pt = affine(a, u, v, xm, ym);
+            if (holds(pt)) return pt;
+        }
+        (xm < xs ? x0 : x1) = xm;
+        (ym < ys ? y0 : y1) = ym;
+    }
+    return P;
+}
+
+} // namespace
+
 std::optional<Rational>
 edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound)
 {
@@ -1030,7 +1116,10 @@ std::optional<Cut> rise_on_edge(
     // A point with f >= c is in the open edge, as the ends are not beyond and max_tol > tau.
     if (!(sgn(*t) > 0 && *t < Rational(1)))
         throw std::logic_error("grow_exact: rise point at an end of the edge");
-    return edge_cut(a, b, *t);
+    const Rational c = p.delta + p.max_tol;
+    return edge_cut(a, b, short_on_edge(a, b, *t, [&](const Vector3r& x) {
+                        return f_ge_at(I, x, c);
+                    }));
 }
 
 std::optional<Cut> dip_on_edge(
@@ -1055,7 +1144,9 @@ std::optional<Cut> dip_on_edge(
     const Rational t = (pt[k] - a[k]) / u[k];
     if (!(sgn(t) > 0 && t < Rational(1)))
         throw std::logic_error("grow_exact: dip point at an end of the edge");
-    return Cut{t, pt};
+    return edge_cut(a, b, short_on_edge(a, b, t, [&](const Vector3r& x) {
+                        return f_le_at(I, x, c);
+                    }));
 }
 
 std::pair<Rational, Vector3r> simplex_min_sq(
@@ -1592,7 +1683,10 @@ std::optional<Vector3r> rise_on_triangle(
     // the longest edge.
     if (up(sqrt_ub(top) + sqrt_ub(longest_sq(a, b, c) / Rational(3))) < bracket(bound).first)
         return std::nullopt;
-    return triangle_reaches(I, a, b, c, bound, p.tau_p);
+    const auto P = triangle_reaches(I, a, b, c, bound, p.tau_p);
+    if (!P) return std::nullopt;
+    const Rational lower = bound - p.tau_p;
+    return short_on_triangle(a, b, c, *P, [&](const Vector3r& x) { return f_ge_at(I, x, lower); });
 }
 
 std::optional<Vector3r> dip_on_triangle(
@@ -1622,7 +1716,9 @@ std::optional<Vector3r> dip_on_triangle(
                    y = (uu * dot(w, v) - uv * dot(w, u)) / det;
     if (!(sgn(x) > 0 && sgn(y) > 0 && x + y < Rational(1)))
         throw std::logic_error("grow_exact: dip point on the boundary of the triangle");
-    return m->second;
+    return short_on_triangle(a, b, c, m->second, [&](const Vector3r& pt) {
+        return f_le_at(I, pt, bound);
+    });
 }
 
 // ============================================================================================
