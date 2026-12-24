@@ -935,11 +935,17 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
     // 3D reads the split edge's own label (close_labels()), which has neither case.
     // An In entry's complex, its selection's boundary, is an edge of no input face; on the mesh
     // boundary it is no tracked region edge either (c.on_in_complex).
+    // The grow loop (EXPERIMENTAL_t_ops_grow) carries the edge labels, so it reads the split
+    // edge's own, as 3D does: "a piece of a split is in I exactly when the open simplex it lies in
+    // is" (main.tex, Implementation).
     bool on_input_face = c.on_in_complex;
     for (const auto& kv : c.face_label) on_input_face = on_input_face || kv.second == 1;
     m_vertex_extra[v_id].m_is_on_input =
-        m_vertex_extra[c.v1_id].m_is_on_input && m_vertex_extra[c.v2_id].m_is_on_input &&
-        (on_input_face || (e.m_is_surface_fs && e.m_surface_class != OFFSET_SURFACE_CLASS));
+        m_offset_params.t_ops_grow
+            ? c.split_edge_label == 1
+            : m_vertex_extra[c.v1_id].m_is_on_input && m_vertex_extra[c.v2_id].m_is_on_input &&
+                  (on_input_face ||
+                   (e.m_is_surface_fs && e.m_surface_class != OFFSET_SURFACE_CLASS));
     // ... but m_is_on_region is the split edge's own class, not an endpoint AND: a bare AND
     // over-claims on a chord whose two ends happen to share a region, which is what the mask gate
     // exists to prevent. 3D reads is_edge_on_region() for the same reason.
@@ -991,9 +997,8 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
     }
     // The construction label, from the flags and face labels just set (carried_vertex_label()).
     // The grow loop (EXPERIMENTAL_t_ops_grow): the split edge's, the marching split's rule and
-    // 3D's (close_labels()): carried_vertex_label() reads m_is_on_input, which the grow loop does
-    // not keep, and gives 0 at a midpoint of a one-dimensional part of O (an edge of O in no
-    // triangle of O).
+    // 3D's (close_labels()): carried_vertex_label() gives 0 at a midpoint of a one-dimensional
+    // part of O (an edge of O in no triangle of O).
     m_vertex_extra[v_id].label =
         m_offset_params.t_ops_grow ? c.split_edge_label : carried_vertex_label(v_id);
     // Several entries: a complex vertex the split has just made carries no entry yet, and

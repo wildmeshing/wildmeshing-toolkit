@@ -3831,7 +3831,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_o_link = 0, c_join = 0,
                c_flat = 0;
         // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
-        // tracked surface, of stored order other than 0 or on the box; in O's substructure. The
+        // tracked surface, of stored order other than 0 or on the box, or on one, between two
+        // tracked triangles of unlike tags; in O's substructure. The
         // quality step's swaps also count the engine's refusals (its rules, its AMIPS rule, an
         // inverted tet, the new simplex already there).
         size_t s_tracked = 0, s_o = 0;
@@ -4365,6 +4366,25 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (!surface && !edge_free(common[0], common[1])) {
                 ++swap_hook_rs->s_tracked;
                 return false;
+            }
+            // "for d = 3 a swap may instead replace two triangles of a tracked surface, both in I
+            // or both not, by the other two triangles on their four vertices, which are in I
+            // exactly when the replaced ones are"; "Membership in every tracked complex follows
+            // these rules for I, with that complex in place of I" (main.tex, Implementation). The
+            // engine gives both new triangles the union of the replaced ones' tags, so the two must
+            // carry the same: the face tags here; I's own label, and the tag sets of the tets on
+            // the two sides, in swap_before_surface().
+            if (surface) {
+                std::vector<CellTag> own; // of the tracked triangles at the edge, the two replaced
+                for (const F3& f : faces_at_edge(common[0], common[1])) {
+                    const size_t fid = fid_of(f);
+                    if (m_face_attribute[fid].m_is_surface_fs)
+                        own.push_back(face_own_tags_held(fid));
+                }
+                if (own.size() != 2 || own[0] != own[1]) {
+                    ++swap_hook_rs->s_tracked;
+                    return false;
+                }
             }
             if (o_order_e(common[0], common[1]) != 0) {
                 ++swap_hook_rs->s_o;
