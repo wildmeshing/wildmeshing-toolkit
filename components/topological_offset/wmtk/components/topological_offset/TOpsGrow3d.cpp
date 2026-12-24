@@ -14067,15 +14067,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     // s, R3a splits up to 12457 in a round); the split vertices moved onto the level set
     // (r10_sphere_convex_a_in 9 -> 11 rounds, worst AMIPS 27.9 -> 64.9).
     const std::string& mark = m_offset_params.settle_mark;
-    const int settle_level = mark == "vertex" ? 0
-                             : mark == "edge" ? 1
-                             : mark == "face" ? 2
-                             : mark == "max"  ? 3
-                                              : -1;
+    // The tested points of the exit test's max_tol clause: the front vertices, and optionally
+    // the midpoints of the front edges or the centroids of the front faces (main.tex,
+    // Implementation): "vertex", "edge" or "face".
+    const int settle_level = mark == "vertex" ? 0 : mark == "edge" ? 1 : mark == "face" ? 2 : -1;
     if (settle_level < 0)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
-            "in the growth loop, not \"{}\"; a growth config must set it (the default, "
+            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\" or \"face\" in the "
+            "growth loop, not \"{}\"; a growth config must set it (the default, "
             "\"vertex_edge\", is the offset loop's)",
             mark);
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
@@ -19805,254 +19804,57 @@ void TopoOffsetTetMesh::t_ops_grow()
         std::vector<Vector3d> pts; // log only: the failing midpoints and centroids
         double dev = 0; // log only: their largest |f - delta| / tol
     };
+    // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
+    // within the vertex tolerance of the target level set, unless it lies inside the level set,
+    // no gap cut is due at it ..., and the local growth operation at it changes nothing (at the
+    // end of a round this follows from the previous condition, lem:queue, and need not be
+    // tested); no tested point of the front (the front vertices, and optionally the midpoints of
+    // the front edges or the centroids of the front faces) has f > delta + max_tol; and the round
+    // deferred no local growth operation to a later round, that is, no gap cut is due at a front
+    // vertex at the end of the round". A gap cut is due at v when a breaking simplex of St(v) is
+    // not smaller than l (breaks_c()). So a front vertex fails when it is beyond or a gap cut is
+    // due at it; a tested midpoint or centroid fails when f > delta + max_tol there. settle_mark
+    // "edge" tests the midpoints of the front edges, "face" the centroids of the front faces. No
+    // excuse, no split, no change of the sizing. tols[0] is max_tol and vtols[0] is tau.
     const auto exit_front = [&](const bool split) {
         ExitFront x;
-        if (!split) contact_to.clear();
-        const std::vector<F3> faces = all_faces();
-        const std::vector<E2> edges = all_edges();
-        const std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh =
-            forbidden_trees(faces, edges, x.forb);
-        // Whether v lies on the level set of band k (Uday 12-17: only the edges and faces whose
-        // vertices all do are tested).
-        const auto on_level = [&](const int k, const size_t v) {
-            return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <=
-                   tols0[size_t(k)]; // Task E3: a vertex test
-        };
-        const auto near_forbidden = [&](const int k, const Vector3d& q) {
-            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
-        };
-        const auto passes = [&](const int k, const Vector3d& q) {
-            if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
-            return near_forbidden(k, q);
-        };
+        contact_to.clear();
+        if (split) return x;
         const auto front_at = [&](const std::vector<size_t>& ts) {
-            for (const size_t t : ts) {
+            for (const size_t t : ts)
                 if (band_t(t) < 0) return true;
-            }
             return false;
-        };
-        const auto len = [&](const size_t a, const size_t b) { return (P(a) - P(b)).norm(); };
-        // Log only: a tet of ts holds a simplex forbidden to band k (as the take's (C) reads them).
-        const auto star_forbidden = [&](const std::vector<size_t>& ts, const int k) {
-            for (const size_t t : ts) {
-                if (!allowed_tet_k(k, t)) return true;
-                const T4 q = sorted_tet(t);
-                for (const F3& f : faces_of(q)) {
-                    if (!allowed_face_k(k, f)) return true;
-                }
-                for (const E2& e : edges_of_tet(q)) {
-                    if (!allowed_edge_k(k, e[0], e[1])) return true;
-                }
-                for (const size_t u : q) {
-                    if (!allowed_vertex_k(k, u)) return true;
-                }
-            }
-            return false;
-        };
-        // Edge (a, b) of band k: 0 passes, 1 fails, 2 fails and is exempt.
-        const auto edge_test = [&](const int k, const size_t a, const size_t b) {
-            if (!(on_level(k, a) && on_level(k, b))) return 0;
-            if (passes(k, 0.5 * (P(a) + P(b)))) return 0;
-            return len(a, b) < l_term ? 2 : 1;
         };
         std::vector<E2> fail_e;
-        for (const E2& e : edges) {
-            if (settle_level < 1) break;
-            const int k = band_e(e[0], e[1]);
-            if (k < 0 || !front_at(tids_at_edge(e[0], e[1]))) continue;
+        for (const E2& e : (settle_level == 1 ? all_edges() : std::vector<E2>{})) {
+            if (band_e(e[0], e[1]) < 0 || !front_at(tids_at_edge(e[0], e[1]))) continue;
             ++x.edges;
-            const int r = edge_test(k, e[0], e[1]);
-            if (r == 1) {
-                fail_e.push_back(e);
-                x.e_past +=
-                    dist_k(k, 0.5 * (P(e[0]) + P(e[1]))) > deltas[size_t(k)] + tols[size_t(k)];
-                x.e_star += star_forbidden(tids_at_edge(e[0], e[1]), k);
-            }
-            x.e_small += r == 2;
+            if (dist_k(0, 0.5 * (P(e[0]) + P(e[1]))) > deltas[0] + tols[0]) fail_e.push_back(e);
         }
-        // "face": the centroid; "max": all of the face (in_band(), one entry: nb == 1 in the
-        // growth loop), exempt where the centroid lies within l_k of the forbidden set.
         std::vector<F3> fail_f;
-        for (const F3& f : faces) {
-            if (settle_level < 2) break;
-            const int k = band_f(f);
-            if (k < 0 || !front_at(tids_at_face(f))) continue;
+        for (const F3& f : (settle_level == 2 ? all_faces() : std::vector<F3>{})) {
+            if (band_f(f) < 0 || !front_at(tids_at_face(f))) continue;
             ++x.faces;
-            if (!(on_level(k, f[0]) && on_level(k, f[1]) && on_level(k, f[2]))) continue;
-            const Vector3d c = (P(f[0]) + P(f[1]) + P(f[2])) / 3.;
-            if (settle_level == 2 ? passes(k, c)
-                                  : in_band(P(f[0]), P(f[1]), P(f[2])) || near_forbidden(k, c))
-                continue;
-            if (std::max({len(f[0], f[1]), len(f[0], f[2]), len(f[1], f[2])}) < l_term)
-                ++x.f_small;
-            else {
+            if (dist_k(0, (P(f[0]) + P(f[1]) + P(f[2])) / 3.) > deltas[0] + tols[0])
                 fail_f.push_back(f);
-                x.f_star += star_forbidden(tids_at_face(f), k);
-            }
         }
-        // EXPERIMENTAL step 8, third try (Uday's 12-16 test at the vertices, at every level), as
-        // 2D's: a front vertex v of band k fails iff f_k(v) < delta_k - tol_k (inside the level
-        // set), v lies farther than l_k from the forbidden set (none: farther), and some edge at
-        // v is at least l_k long (below that v is exempt, the size floor). A vertex past the level
-        // set is counted only. A failing vertex holds the exit; after R3 the sizing is halved at
-        // it and at the vertices of its tets in no band (below).
         std::vector<size_t> fail_v;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const int k = band_v(v);
-            if (std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols0[size_t(k)] ||
-                near_forbidden(k, P(v)))
-                continue; // Task E3: passes() at a vertex, the config's tol
-            if (dist_k(k, P(v)) > deltas[size_t(k)] + tols0[size_t(k)]) { // Task E3
-                ++x.v_past;
-                continue;
-            }
-            // The size floor reads the edges at v that the halving below shortens: those of v's
-            // tets in no band (PROVISIONAL, 12-17, as 2D's, which says why).
-            bool all_short = true; // not `small`: <windows.h> defines it as char
-            for (const size_t tid : tids_at(v)) {
-                if (band_t(tid) >= 0) continue;
-                for (const size_t u : oriented_tet_vids(tid))
-                    all_short = all_short && (u == v || len(u, v) < l_term);
-            }
-            if (all_short) {
-                ++x.v_small;
-                continue;
-            }
-            // EXPERIMENTAL step 8, fourth try: only a front vertex with a forbidden simplex in
-            // Cl St(v) is tested (PROVISIONAL, "forbidden" as the tree reads it, allowed_*_k());
-            // one without is where O meets itself (the self clause), which ends as before.
-            if (!star_forbidden(tids_at(v), k) || !fbvh[size_t(k)]) {
-                ++x.v_self;
-                continue;
-            }
-            fail_v.push_back(v);
-            ++x.v_star;
-            const Vector3d q = fbvh[size_t(k)]->nearest_point(P(v));
-            const double d = (P(v) - q).norm() / l_term;
-            ++x.v_bin[d < 2 ? 1 : d < 4 ? 2 : d < 8 ? 3 : d < 16 ? 4 : 5];
-            if (!split) contact_to[v] = q + (P(v) - q) * (0.5 / d);
-            x.v_new_r3 += cap_r3s <= v && v < cap_r3e;
-            x.v_new_after += cap_r3e > 0 && v >= cap_r3e;
-            if (const auto it = slid_end.find(v); it != slid_end.end()) {
-                ++x.v_again;
-                x.v_again_t += it->second.second;
-                x.v_again_near += it->second.first <= l_term;
-            } else {
-                // Log only: a failing vertex the last contact slide did not move, by what made
-                // it (0 R3a's split, 1 another split in R3, 2 a split after R3, 3 older), and an
-                // R3a vertex by its split edge's ends (0 one within l_k of the forbidden set and
-                // one within tol of the level set, 1 both near the forbidden set, 2 both on the
-                // level set, 3 otherwise), each end read where this check runs.
-                const auto pit = r3a_parent.find(v);
-                const int op = pit != r3a_parent.end()       ? 0
-                               : cap_r3s <= v && v < cap_r3e ? 1
-                               : cap_r3e > 0 && v >= cap_r3e ? 2
-                                                             : 3;
-                ++x.tr_op[size_t(op)];
-                std::string par;
-                if (op == 0) {
-                    const auto near_f = [&](const size_t u) {
-                        return std::sqrt(fbvh[size_t(k)]->squared_dist(P(u))) <= l_term;
-                    };
-                    const size_t a = pit->second[0], b = pit->second[1];
-                    const bool fa = near_f(a), fb = near_f(b), la = on_level(k, a),
-                               lb = on_level(k, b);
-                    const int c = (fa && lb) || (fb && la) ? 0 : fa && fb ? 1 : la && lb ? 2 : 3;
-                    ++x.tr_par[size_t(c)];
-                    for (const size_t u : {a, b}) {
-                        par += fmt::format(
-                            " v{} dF/l_k {:.2f} (f-delta)/tol {:.2f};",
-                            u,
-                            std::sqrt(fbvh[size_t(k)]->squared_dist(P(u))) / l_term,
-                            (dist_k(k, P(u)) - deltas[size_t(k)]) / tols[size_t(k)]);
-                    }
-                }
-                if (x.tr_shown++ < 12) {
-                    logger().info(
-                        "\t[grow] round {} {} trace: failing v{} made by {}, (f-delta)/tol {:.2f}, "
-                        "dF/l_k {:.2f};{}",
-                        round,
-                        split ? "after R3" : "exit check",
-                        v,
-                        op == 0   ? "R3a's split"
-                        : op == 1 ? "another split in R3"
-                        : op == 2 ? "a split after R3"
-                                  : "older",
-                        (dist_k(k, P(v)) - deltas[size_t(k)]) / tols[size_t(k)],
-                        d,
-                        par);
-                }
-            }
+            const bool beyond = dist_k(0, P(v)) > deltas[0] + vtols[0];
+            x.v_past += beyond;
+            if (beyond || breaks_c(v)) fail_v.push_back(v);
         }
         x.e_fail = fail_e.size();
+        x.e_past = fail_e.size();
+        x.f_fail = fail_f.size();
         x.v_fail = fail_v.size();
-        logger().info(
-            "\t[grow] round {} {} trace: failing vertices the last contact slide did not move, "
-            "made "
-            "by R3a's split {}, another split in R3 {}, a split after R3 {}, older {}; R3a's by "
-            "their split edge: near the forbidden set to the level set {}, both near the "
-            "forbidden set {}, both on the level set {}, otherwise {}",
-            round,
-            split ? "after R3" : "exit check",
-            x.tr_op[0],
-            x.tr_op[1],
-            x.tr_op[2],
-            x.tr_op[3],
-            x.tr_par[0],
-            x.tr_par[1],
-            x.tr_par[2],
-            x.tr_par[3]);
         for (const E2& e : fail_e) x.pts.push_back(0.5 * (P(e[0]) + P(e[1])));
         for (const F3& f : fail_f) x.pts.push_back((P(f[0]) + P(f[1]) + P(f[2])) / 3.);
         for (const Vector3d& q : x.pts)
             x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
-        x.f_fail = fail_f.size();
-        // The failing edges first; then the failing faces with no failing edge (a split edge's
-        // faces are gone; their pieces are tested at the next check), each followed by its new
-        // edges (m, c) that fail.
-        if (!split) return x;
-        std::set<size_t> vs;
-        for (const E2& e : fail_e) vs.insert(e.begin(), e.end());
-        for (const F3& f : fail_f) vs.insert(f.begin(), f.end());
-        for (const size_t v : fail_v) {
-            // EXPERIMENTAL step 8, fifth try: the halving is the fallback, only for a failing
-            // vertex in contact_halve (above).
-            if (!contact_halve.count(v)) {
-                ++x.v_kept;
-                continue;
-            }
-            vs.insert(v);
-            for (const size_t tid : tids_at(v)) {
-                if (band_t(tid) >= 0) continue;
-                for (const size_t u : oriented_tet_vids(tid)) vs.insert(u);
-            }
-        }
-        for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
-        x.halved = vs.size();
-        std::set<E2> split_e(fail_e.begin(), fail_e.end());
-        for (const E2& e : fail_e) {
-            cut_kind = 12;
-            split_mid(e[0], e[1]);
-            ++x.e_split;
-        }
-        for (const F3& f : fail_f) {
-            bool gone = false;
-            for (const E2& e : edges_of_face(f)) gone = gone || split_e.count(e) > 0;
-            if (gone) continue;
-            const int k = band_f(f);
-            split_face_c(f);
-            ++x.f_split;
-            const size_t m = vert_capacity() - 1;
-            for (const size_t c : f) {
-                if (edge_test(k, m, c) != 1) continue;
-                cut_kind = 12;
-                split_mid(m, c);
-                ++x.n_split;
-            }
-        }
         return x;
     };
     {
@@ -25302,7 +25104,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front(false);
-                    exit_split_after = x.e_fail + x.f_fail + x.v_fail > 0;
+                    exit_split_after = false; // no split, no halving after R3 (B2, B3)
                     r12_exit = r12_exit && x.e_fail == 0 && x.f_fail == 0 && x.v_fail == 0;
                     g_ex_other = g_ex_other || x.e_fail != 0 || x.f_fail != 0 ||
                                  x.v_fail != 0; // Task G1b, log only

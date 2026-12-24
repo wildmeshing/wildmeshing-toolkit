@@ -3257,15 +3257,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     // splits after R3 with the sizing halved, the failures holding the exit) and what measured it
     // as 3D's.
     const std::string& mark = m_offset_params.settle_mark;
-    const int settle_level = mark == "vertex" ? 0
-                             : mark == "edge" ? 1
-                             : mark == "face" ? 2
-                             : mark == "max"  ? 3
-                                              : -1;
+    // The tested points of the exit test's max_tol clause: the front vertices, and optionally
+    // the midpoints of the front edges or the centroids of the front faces (main.tex,
+    // Implementation): "vertex", "edge" or "face".
+    const int settle_level = mark == "vertex" ? 0 : mark == "edge" ? 1 : mark == "face" ? 2 : -1;
     if (settle_level < 0)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\", \"face\" or \"max\" "
-            "in the growth loop, not \"{}\"; a growth config must set it (the default, "
+            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\" or \"face\" in the "
+            "growth loop, not \"{}\"; a growth config must set it (the default, "
             "\"vertex_edge\", is the offset loop's)",
             mark);
     // R3 runs on the engine's passes under the engine's rules for the tracked features (the
@@ -4630,141 +4629,46 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<Vector2d> pts; // log only: the failing midpoints and centroids
         double dev = 0; // log only: their largest |f - delta| / tol
     };
+    // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
+    // within the vertex tolerance of the target level set, unless it lies inside the level set,
+    // no gap cut is due at it ..., and the local growth operation at it changes nothing (at the
+    // end of a round this follows from the previous condition, lem:queue, and need not be
+    // tested); no tested point of the front (the front vertices, and optionally the midpoints of
+    // the front edges or the centroids of the front faces) has f > delta + max_tol; and the round
+    // deferred no local growth operation to a later round, that is, no gap cut is due at a front
+    // vertex at the end of the round". A gap cut is due at v when a breaking simplex of St(v) is
+    // not smaller than l (breaks_c()). So a front vertex fails when it is beyond or a gap cut is
+    // due at it; a tested midpoint fails when f > delta + max_tol there. settle_mark "edge" tests
+    // the midpoints of the front edges, "face" the centroids of the front faces (for d = 2 the
+    // front has no faces). No excuse, no split, no change of the sizing.
     const auto exit_front = [&](const bool split) {
         ExitFront x;
-        if (!split) contact_to.clear();
-        const auto edges = all_edges();
-        const std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh =
-            forbidden_trees(edges, x.forb);
-        // Whether v lies on the level set of band k (Uday 12-17: only the edges whose ends both
-        // do are tested).
-        const auto on_level = [&](const int k, const size_t v) {
-            return std::abs(dist_k(k, P(v)) - deltas[size_t(k)]) <= tols[size_t(k)];
-        };
-        const auto near_forbidden = [&](const int k, const Vector2d& q) {
-            return fbvh[size_t(k)] && fbvh[size_t(k)]->squared_dist(q) <= l_term * l_term;
-        };
-        const auto passes = [&](const int k, const Vector2d& q) {
-            if (std::abs(dist_k(k, q) - deltas[size_t(k)]) <= tols[size_t(k)]) return true;
-            return near_forbidden(k, q);
-        };
-        // "max": all of edge ab in the tolerance band (one entry: nb == 1 in the growth loop);
-        // its rise side at max_tol (EXPERIMENTAL_t_ops_grow_max_tol).
-        const auto in_band = [&](const size_t a, const size_t b) {
-            return bx->min_distance({{P(a), P(b)}}) >= fdelta - ftol &&
-                   bx->max_distance({{P(a), P(b)}}) <= fdelta + max_tol;
-        };
+        contact_to.clear();
+        if (split) return x;
         std::vector<std::array<size_t, 2>> fail_e;
-        for (const auto& [a, b] : edges) {
-            if (settle_level < 1) break;
-            const int k = band_e(a, b);
-            if (k < 0) continue;
+        for (const auto& [a, b] : (settle_level == 1 ? all_edges() : decltype(all_edges()){})) {
+            if (band_e(a, b) < 0) continue;
             bool front = false;
             for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
             if (!front) continue;
             ++x.edges;
-            if (!(on_level(k, a) && on_level(k, b))) continue;
-            const Vector2d m = 0.5 * (P(a) + P(b));
-            if (settle_level < 3 ? passes(k, m) : in_band(a, b) || near_forbidden(k, m)) continue;
-            if ((P(a) - P(b)).norm() < l_term)
-                ++x.e_small;
-            else {
-                fail_e.push_back({{a, b}});
-                x.e_past += dist_k(k, 0.5 * (P(a) + P(b))) > deltas[size_t(k)] + tols[size_t(k)];
-            }
+            if (dist_k(0, 0.5 * (P(a) + P(b))) > deltas[0] + max_tol) fail_e.push_back({{a, b}});
         }
-        // EXPERIMENTAL step 8, third try (Uday's 12-16 test at the vertices, at every level): a
-        // front vertex v of band k fails iff f_k(v) < delta_k - tol_k (inside the level set), v
-        // lies farther than l_k from the forbidden set (none: farther), and some edge at v is at
-        // least l_k long (below that v is exempt, the size floor, as the edges' e_small). A vertex
-        // past the level set is counted only. A failing vertex holds the exit; after R3 the
-        // sizing is halved at it and at the vertices of its triangles in no band (below).
-        // A simplex of Cl St(v) forbidden to band k (allowed_*_k() false).
-        const auto star_forbidden = [&](const size_t v, const int k) {
-            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                if (!allowed_face_k(k, fid)) return true;
-                const auto vs = oriented_tri_vids(fid);
-                for (size_t i = 0; i < 3; ++i) {
-                    if (!allowed_vertex_k(k, vs[i]) || !allowed_edge_k(k, vs[i], vs[(i + 1) % 3]))
-                        return true;
-                }
-            }
-            return false;
-        };
         std::vector<size_t> fail_v;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const int k = band_v(v);
-            if (passes(k, P(v))) continue;
-            if (dist_k(k, P(v)) > deltas[size_t(k)] + tols[size_t(k)]) {
-                ++x.v_past;
-                continue;
-            }
-            // The size floor reads the edges at v that the halving below shortens: those of
-            // v's triangles in no band, and v's edges in no band (PROVISIONAL, 12-17: with every
-            // edge at v, an edge into O, whose far end is never halved, kept v failing; MEASURED,
-            // two_points 19 rounds, the gap refined far below l_k).
-            bool all_short = true; // not `small`: <windows.h> defines it as char
-            for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                if (band_f(fid) >= 0) continue;
-                for (const size_t u : oriented_tri_vids(fid))
-                    all_short = all_short && (u == v || (P(u) - P(v)).norm() < l_term);
-            }
-            for (const size_t u : link(v))
-                all_short = all_short && (band_e(v, u) >= 0 || (P(u) - P(v)).norm() < l_term);
-            if (all_short) {
-                ++x.v_small;
-                continue;
-            }
-            // EXPERIMENTAL step 8, fourth try, as 3D's: only a front vertex with a forbidden
-            // simplex in Cl St(v) is tested; the closest point q of the forbidden set gives its
-            // target.
-            if (!star_forbidden(v, k) || !fbvh[size_t(k)]) {
-                ++x.v_self;
-                continue;
-            }
-            fail_v.push_back(v);
-            const Vector2d q = fbvh[size_t(k)]->nearest_point(P(v)).head<2>();
-            const double d = (P(v) - q).norm() / l_term;
-            ++x.v_bin[d < 2 ? 1 : d < 4 ? 2 : d < 8 ? 3 : d < 16 ? 4 : 5];
-            if (!split) contact_to[v] = q + (P(v) - q) * (0.5 / d);
-            x.v_new_r3 += cap_r3s <= v && v < cap_r3e;
-            x.v_new_after += cap_r3e > 0 && v >= cap_r3e;
-            if (const auto it = slid_end.find(v); it != slid_end.end()) {
-                ++x.v_again;
-                x.v_again_t += it->second.second;
-                x.v_again_near += it->second.first <= l_term;
-            }
+            const bool beyond = dist_k(0, P(v)) > deltas[0] + tols[0];
+            x.v_past += beyond;
+            if (beyond || breaks_c(v)) fail_v.push_back(v);
         }
         x.e_fail = fail_e.size();
+        x.e_past = fail_e.size();
         x.v_fail = fail_v.size();
         for (const auto& [a, b] : fail_e) x.pts.push_back(0.5 * (P(a) + P(b)));
         for (const Vector2d& q : x.pts)
             x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
-        if (split) {
-            std::set<size_t> vs;
-            for (const auto& [a, b] : fail_e) vs.insert({a, b});
-            for (const size_t v : fail_v) {
-                // EXPERIMENTAL step 8, fifth try: the halving is the fallback, as 3D's.
-                if (!contact_halve.count(v)) {
-                    ++x.v_kept;
-                    continue;
-                }
-                vs.insert(v);
-                for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-                    if (band_f(fid) >= 0) continue;
-                    for (const size_t u : oriented_tri_vids(fid)) vs.insert(u);
-                }
-                for (const size_t u : link(v)) {
-                    if (band_e(v, u) < 0) vs.insert(u);
-                }
-            }
-            for (const size_t v : vs) m_vertex_attribute[v].m_sizing_scalar *= 0.5;
-            x.halved = vs.size();
-            for (const auto& [a, b] : fail_e) split_mid(a, b);
-        }
         return x;
     };
     // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made.
@@ -5627,7 +5531,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front(false);
-                    exit_split_after = x.e_fail > 0 || x.v_fail > 0;
+                    exit_split_after = false; // no split, no halving after R3 (B2, B3)
                     r12_exit = r12_exit && x.e_fail == 0 && x.v_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front edges (settle_mark \"{}\"): edges "
