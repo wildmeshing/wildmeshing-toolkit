@@ -996,23 +996,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t releases = 0;
         // Task GD2D, log only: Rule 1 (purity), the take's
         // candidates dropped (edges of tracked curves, vertices that joined only with them) and
-        // the edges and vertices give-ups removed; Rule 2 (ball), per side (take, give-up): steps
-        // tested, steps whose whole set failed, pieces accepted, pieces refused, and the give-ups
-        // that gave nothing up.
+        // the edges and vertices give-ups removed.
         size_t gd_drop_e = 0, gd_drop_v = 0;
         // Task LINKS2D, log only: per side, [0] claims, [1] give-ups. lk_op:
-        // operations tested; made whole; whole set refused by Rule 2 (links) at s; by Rule 2 at
-        // another vertex of C only; by the meeting set only; of the Rule 2 refusals, those where a
-        // link held a point in no edge of the link (an edge of O in no triangle of O); made in
-        // parts (at least one part made); under WMTK_GROW_DISC_PARTS, refused whole sets that are
-        // one part (nothing to try; counted so that an arm with no part tested shows why). lk_part:
-        // parts tested; made; refused by Rule 2 at s; at another vertex only; by the meeting set
-        // only.
-        std::array<std::array<size_t, 8>, 2> lk_op{};
-        std::array<std::array<size_t, 5>, 2> lk_part{};
-        // Per side, whole sets refused by Rule 2 (links) whose first refusing vertex lies in I_{<k}
-        // (0: no such vertex is tested).
-        std::array<size_t, 2> lk_low{};
+        // operations tested; made; refused by Rule 2 (links) at s; by Rule 2 at another vertex of
+        // C only; by the meeting set only.
+        std::array<std::array<size_t, 5>, 2> lk_op{};
         size_t cr_cuts = 0; // Task A2: the cut rules' splits (cr_at())
         size_t splits() const { return split_e + cuts + cr_cuts; }
         void add(const TakeStats& o)
@@ -1031,10 +1020,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             gd_drop_e += o.gd_drop_e;
             gd_drop_v += o.gd_drop_v;
             for (size_t j = 0; j < 2; ++j) {
-                for (size_t i = 0; i < 8; ++i) lk_op[j][i] += o.lk_op[j][i];
-                for (size_t i = 0; i < 5; ++i) lk_part[j][i] += o.lk_part[j][i];
+                for (size_t i = 0; i < 5; ++i) lk_op[j][i] += o.lk_op[j][i];
             }
-            for (size_t j = 0; j < 2; ++j) lk_low[j] += o.lk_low[j];
             cr_cuts += o.cr_cuts;
         }
     };
@@ -1072,14 +1059,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the rest of L. On a circle that is exactly "X is one arc". 3D's test also asks one fan at
     // each vertex of X; in 2D a vertex of L has at most two edges of L, so that test is always
     // passed and is left out. Take: D u P must pass (D: Lk_O(s); P: the link edges of the triangles
-    // to claim); else P is split into pieces (two triangles in one piece when they share an edge at
-    // s, i.e. their link edges share a vertex, directly or through others), and each piece Q is
-    // claimed iff D u Q passes. Give-up: the mirror, with U (the link edges of the triangles with
-    // label 0 at s, plus the cone) in place of D.
-    const auto gd_env = [](const char* name) {
-        const char* e = std::getenv(name);
-        return e != nullptr && std::string(e) == "1";
-    };
+    // to claim). Give-up: the mirror, with U (the link edges of the triangles with label 0 at s,
+    // plus the cone) in place of D.
     using GdE = std::array<size_t, 2>; // an edge of L, sorted
     const size_t gd_omega = std::numeric_limits<size_t>::max(); // the cone's extra point
     struct GdLink
@@ -1132,25 +1113,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (!X.count(e)) cv.push_back(e);
         return gd_conn(xv) && gd_conn(cv);
     };
-    // the pieces of a set of triangles at s, by their link edges joined through a vertex
-    const auto gd_pieces = [&](const std::vector<size_t>& fs, const GdLink& lk) {
-        std::vector<size_t> p(fs.size());
-        std::iota(p.begin(), p.end(), size_t(0));
-        const std::function<size_t(size_t)> r = [&](const size_t i) {
-            return p[i] == i ? i : (p[i] = r(p[i]));
-        };
-        std::map<size_t, size_t> first;
-        for (size_t i = 0; i < fs.size(); ++i)
-            for (const size_t v : lk.edge.at(fs[i])) {
-                const auto [it, ins] = first.insert({v, i});
-                if (!ins) p[r(i)] = r(it->second);
-            }
-        std::map<size_t, std::vector<size_t>> g;
-        for (size_t i = 0; i < fs.size(); ++i) g[r(i)].push_back(fs[i]);
-        std::vector<std::vector<size_t>> out;
-        for (auto& [k0, v] : g) out.push_back(v);
-        return out;
-    };
     // Task LINKS2D (12-22): the manuscript's Rule 2 (links) and meeting set
     // (main.tex, sec:onedim and thm:meeting) on every local growth operation, claim or give-up.
     // S and L are O before and after the operation, S the smaller (claim: S before; give-up: S
@@ -1172,13 +1134,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // reads the two states only; the state after is an overlay of the changed labels on the
     // current ones (LkState), and what is written is exactly that state. Lk_O(v) for v != s
     // reads Cl St(v), one ring outside Cl St(s), and writes nothing there.
-    // Partial operations (manuscript, option), env WMTK_GROW_DISC_PARTS=1: when the whole set is
-    // refused, its parts (gd_pieces) are made in sequence, each tested against the state with the
-    // earlier accepted parts. Unset, a refused set makes nothing. Why in sequence: the pieces of
-    // the block above are tested each against the state before, and two parts that pass alone can
-    // together make Lk_O(s) two arcs (a claim of two
-    // separated triangles at a point of I; T0, code_links/t0_2d).
-    const bool lk_parts = gd_env("WMTK_GROW_DISC_PARTS");
+    // "The topological offset does not use the option of partial operations (Implementation): each
+    // claim and each give-up of the offset step is made in full or not at all" (main.tex,
+    // sec:offset): a refused set changes nothing.
     logger().info("\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1)");
     const auto low_e = [&](const size_t a, const size_t b) {
         if (m_edge_extra[eid_of(a, b)].label != 1) return false;
@@ -1221,13 +1179,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         A.insert(lk.cone.begin(), lk.cone.end());
         return X.empty() ? 0 : gd_arc(X, A) ? 1 : 2;
     };
-    // Rule 2 (links) at v in state o: 0 passes; 1 Lk_O(v) is not an arc or the circle; 2 Lk_O(v)
-    // holds a point in no edge of it; 3 Lk_O(v) is empty, v in O and not a point of I.
-    // Only 0 and 1, and 0 at every vertex of I_{<k}.
+    // Rule 2 (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every vertex of
+    // I_{<k} passes.
     const auto lk_rule2 = [&](const LkState& o, const size_t v) {
-        return !low_v(v) && lk_shape(o, v) == 2 ? 1 : 0;
-        // X empty and no point: v is in O only as a vertex, a point of I iff its label is 1 (an
-        // edge of I at it would be a point of Lk_O(v), above)
+        return low_v(v) || lk_shape(o, v) != 2;
     };
     // The meeting set C n S of the changed triangles T, S as an overlay: no triangle of T is in S,
     // so C n S is a graph; contractible iff non-empty, connected and V - E = 1.
@@ -1252,111 +1207,77 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const size_t v : vs) n += r(v) == v;
         return n == 1;
     };
-    // The state after the operation at s that changes the triangles T, from the state o0. Claim:
+    // The state after the operation at s that changes the triangles T. Claim:
     // T and their faces not in O (the take's claim(); under Rule 1 nothing else is claimed).
     // Give-up: T; each edge (s, y) and s when no triangle of O is left on them (release_at()'s
     // writes); Rule 1 (purity): each link edge of T with label 2 and no triangle of O left, each
     // link vertex of T with label 2 and no triangle or edge of O left. Label 1 (I) never leaves
     // (release_at() throws on it).
-    const auto lk_after =
-        [&](const LkState& o0, const size_t s, const std::vector<size_t>& T, const bool claim) {
-            LkState o = o0;
-            if (claim) {
-                for (const size_t f : T) {
-                    o.f_on.insert(f);
-                    const auto t = oriented_tri_vids(f);
-                    for (size_t i = 0; i < 3; ++i) {
-                        if (!ov_v(o, t[i])) o.v_on.insert(t[i]);
-                        if (!ov_e(o, t[i], t[(i + 1) % 3]))
-                            o.e_on.insert(lk_ekey(t[i], t[(i + 1) % 3]));
-                    }
+    const auto lk_after = [&](const size_t s, const std::vector<size_t>& T, const bool claim) {
+        LkState o;
+        if (claim) {
+            for (const size_t f : T) {
+                o.f_on.insert(f);
+                const auto t = oriented_tri_vids(f);
+                for (size_t i = 0; i < 3; ++i) {
+                    if (!ov_v(o, t[i])) o.v_on.insert(t[i]);
+                    if (!ov_e(o, t[i], t[(i + 1) % 3]))
+                        o.e_on.insert(lk_ekey(t[i], t[(i + 1) % 3]));
                 }
-                return o;
-            }
-            for (const size_t f : T) {
-                o.f_on.erase(f);
-                if (inO_f(f)) o.f_off.insert(f);
-            }
-            const auto off_e = [&](const size_t a, const size_t b) {
-                o.e_on.erase(lk_ekey(a, b));
-                if (inO_e(a, b) && m_edge_extra[eid_of(a, b)].label != 1)
-                    o.e_off.insert(lk_ekey(a, b));
-            };
-            const auto off_v = [&](const size_t v) {
-                o.v_on.erase(v);
-                if (inO_v(v) && m_vertex_extra[v].label != 1) o.v_off.insert(v);
-            };
-            bool s_left = true;
-            for (const size_t f : get_one_ring_fids_for_vertex(s)) s_left = s_left && !ov_f(o, f);
-            for (const size_t y : link(s)) {
-                if (!ov_e(o, s, y)) continue;
-                bool kept = false;
-                for (const size_t f : get_incident_fids_for_edge(s, y)) kept = kept || ov_f(o, f);
-                if (!kept) off_e(s, y);
-            }
-            if (s_left) off_v(s);
-            std::set<GdE> le;
-            std::set<size_t> lv;
-            for (const size_t f : T) {
-                GdE e{{0, 0}};
-                size_t i = 0;
-                for (const size_t u : oriented_tri_vids(f))
-                    if (u != s && i < 2) e[i++] = u;
-                std::sort(e.begin(), e.end());
-                le.insert(e);
-                lv.insert(e.begin(), e.end());
-            }
-            for (const GdE& e : le) {
-                if (m_edge_extra[eid_of(e[0], e[1])].label != 2 || !ov_e(o, e[0], e[1])) continue;
-                bool kept = false;
-                for (const size_t f : get_incident_fids_for_edge(e[0], e[1]))
-                    kept = kept || ov_f(o, f);
-                if (!kept) off_e(e[0], e[1]);
-            }
-            for (const size_t v : lv) {
-                if (m_vertex_extra[v].label != 2 || !ov_v(o, v)) continue;
-                bool kept = false;
-                for (const size_t f : get_one_ring_fids_for_vertex(v)) kept = kept || ov_f(o, f);
-                for (const size_t y : link(v)) kept = kept || ov_e(o, v, y);
-                if (!kept) off_v(v);
             }
             return o;
+        }
+        for (const size_t f : T) {
+            o.f_on.erase(f);
+            if (inO_f(f)) o.f_off.insert(f);
+        }
+        const auto off_e = [&](const size_t a, const size_t b) {
+            o.e_on.erase(lk_ekey(a, b));
+            if (inO_e(a, b) && m_edge_extra[eid_of(a, b)].label != 1) o.e_off.insert(lk_ekey(a, b));
         };
-    // One operation at s changing T from the state o: 0 made (o becomes the state after), 1
-    // refused by Rule 2 (links) at s, 2 by Rule 2 at another vertex of C only, 3 by the meeting
-    // set only (tested only when O may not touch itself). pt: a refusing link held a point; low:
-    // the refusing vertex lies in I_{<k}.
-    const auto lk_decide = [&](const size_t s,
-                               const std::vector<size_t>& T,
-                               const bool claim,
-                               const bool self,
-                               LkState& o,
-                               bool& pt,
-                               bool& low) {
-        const LkState after = lk_after(o, s, T, claim);
-        const LkState& S = claim ? o : after;
-        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
-        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
-        // The state before is not read; the meeting set is taken in S, the smaller state.
-        const auto r2 = [&](const size_t v) {
-            const int b = lk_rule2(after, v);
-            pt = pt || b == 2;
-            if (b != 0) low = low_v(v);
-            return b != 0;
+        const auto off_v = [&](const size_t v) {
+            o.v_on.erase(v);
+            if (inO_v(v) && m_vertex_extra[v].label != 1) o.v_off.insert(v);
         };
-        if (r2(s)) return 1;
-        std::set<size_t> vs;
-        for (const size_t f : T)
+        bool s_left = true;
+        for (const size_t f : get_one_ring_fids_for_vertex(s)) s_left = s_left && !ov_f(o, f);
+        for (const size_t y : link(s)) {
+            if (!ov_e(o, s, y)) continue;
+            bool kept = false;
+            for (const size_t f : get_incident_fids_for_edge(s, y)) kept = kept || ov_f(o, f);
+            if (!kept) off_e(s, y);
+        }
+        if (s_left) off_v(s);
+        std::set<GdE> le;
+        std::set<size_t> lv;
+        for (const size_t f : T) {
+            GdE e{{0, 0}};
+            size_t i = 0;
             for (const size_t u : oriented_tri_vids(f))
-                if (u != s) vs.insert(u);
-        for (const size_t v : vs)
-            if (r2(v)) return 2;
-        if (!self && !lk_meet(T, S)) return 3;
-        o = after;
-        return 0;
+                if (u != s && i < 2) e[i++] = u;
+            std::sort(e.begin(), e.end());
+            le.insert(e);
+            lv.insert(e.begin(), e.end());
+        }
+        for (const GdE& e : le) {
+            if (m_edge_extra[eid_of(e[0], e[1])].label != 2 || !ov_e(o, e[0], e[1])) continue;
+            bool kept = false;
+            for (const size_t f : get_incident_fids_for_edge(e[0], e[1])) kept = kept || ov_f(o, f);
+            if (!kept) off_e(e[0], e[1]);
+        }
+        for (const size_t v : lv) {
+            if (m_vertex_extra[v].label != 2 || !ov_v(o, v)) continue;
+            bool kept = false;
+            for (const size_t f : get_one_ring_fids_for_vertex(v)) kept = kept || ov_f(o, f);
+            for (const size_t y : link(v)) kept = kept || ov_e(o, v, y);
+            if (!kept) off_v(v);
+        }
+        return o;
     };
-    // The operation at s on the triangles T, whole or in parts (lk_parts); returns the triangles
-    // made and the state after; counts into side j of st (0 claim, 1 give-up).
+    // The operation at s that claims or gives up the triangles T, in full or not at all: true if it
+    // is made, with o the state after it (o is empty before: the labels as they are). Counts into
+    // side j of st (0 claim, 1 give-up): refused by Rule 2 (links) at s, by Rule 2 at another
+    // vertex of C only, by the meeting set only (tested only when O may not touch itself).
     const auto lk_operation = [&](const size_t s,
                                   const std::vector<size_t>& T,
                                   const bool claim,
@@ -1365,36 +1286,26 @@ void TopoOffsetTriMesh::t_ops_grow()
                                   LkState& o) {
         const size_t j = claim ? 0 : 1;
         auto& c = st.lk_op[j];
-        auto& cp = st.lk_part[j];
         ++c[0];
-        bool pt = false, low = false;
-        const int w = lk_decide(s, T, claim, self, o, pt, low);
-        if (w == 0) {
-            ++c[1];
-            return T;
-        }
-        ++c[size_t(w) + 1];
-        c[5] += pt;
-        st.lk_low[j] += low;
-        std::vector<size_t> made;
-        if (!lk_parts) return made;
-        const auto parts = gd_pieces(T, gd_link(s));
-        if (parts.size() < 2) { // the one part is the whole set, refused above
-            ++c[7];
-            return made;
-        }
-        for (const auto& g : parts) {
-            ++cp[0];
-            bool ptg = false, lowg = false;
-            const int wg = lk_decide(s, g, claim, self, o, ptg, lowg);
-            if (wg == 0) {
-                ++cp[1];
-                made.insert(made.end(), g.begin(), g.end());
-            } else
-                ++cp[size_t(wg) + 1];
-        }
-        c[6] += !made.empty();
-        return made;
+        const LkState after = lk_after(s, T, claim);
+        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
+        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
+        // The state before is not read; the meeting set is taken in the smaller state.
+        const auto refused = [&]() -> size_t {
+            if (!lk_rule2(after, s)) return 2;
+            std::set<size_t> vs;
+            for (const size_t f : T)
+                for (const size_t u : oriented_tri_vids(f))
+                    if (u != s) vs.insert(u);
+            for (const size_t v : vs)
+                if (!lk_rule2(after, v)) return 3;
+            return !self && !lk_meet(T, claim ? LkState() : after) ? 4 : 0;
+        };
+        const size_t w = refused();
+        ++c[w == 0 ? 1 : w];
+        if (w != 0) return false;
+        o = after;
+        return true;
     };
     // Task A2 (12-23), one band, max_tol > tau (checked at setup): main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in 2D. With tau = tol (tols[0]), tau' = tau / 2 and max_tol (above):
     //   R1  an edge with an inside end (f < delta - tau) and a beyond end (f > delta + tau) is cut
@@ -2114,8 +2025,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 return true;
             }
             LkState gv_o;
-            const std::vector<size_t> made = lk_operation(s, gv, false, self, st, gv_o);
-            if (made.empty()) {
+            if (!lk_operation(s, gv, false, self, st, gv_o)) {
                 ++st.n_nothing;
                 return true;
             }
@@ -3174,10 +3084,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (TriMesh::get_order_of_vertex()).
     { // Task LINKS2D, log only: I against the premise of sec:onedim
         // Edges of I in no triangle of I; vertices of I in an edge of I but in no triangle of I;
-        // vertices of O at the start where Rule 2 (links) fails (as lk_rule2 reads them, by its
-        // codes 1, 2, 3). The rule decides on these as written (no special case).
-        size_t i_e = 0, i_v = 0;
-        std::array<size_t, 4> r2{};
+        // vertices of O at the start where Rule 2 (links) fails. The rule decides on these as
+        // written (no special case).
+        size_t i_e = 0, i_v = 0, r2_bad = 0;
         for (const auto& [a, b] : all_edges()) {
             if (m_edge_extra[eid_of(a, b)].label != 1) continue;
             bool in_t = false;
@@ -3194,20 +3103,15 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (const size_t y : link(v)) in_e = in_e || m_edge_extra[eid_of(v, y)].label == 1;
                 i_v += in_e && !in_t;
             }
-            if (inO_v(v)) ++r2[size_t(lk_rule2(LkState(), v))];
+            r2_bad += inO_v(v) && !lk_rule2(LkState(), v);
         }
         logger().info(
             "\t[grow] LINKS setup: edges of I in no triangle of I {}, vertices of I in an edge of "
-            "I "
-            "and in no triangle of I {}; vertices of O at the start where Rule 2 (links) fails: "
-            "not an arc or the circle {}, a point in no edge of the link {}, empty and not a point "
-            "of I {} (pass {})",
+            "I and in no triangle of I {}; vertices of O at the start where Rule 2 (links) fails "
+            "{}",
             i_e,
             i_v,
-            r2[1],
-            r2[2],
-            r2[3],
-            r2[0]);
+            r2_bad);
     }
     // I_{<k} as the labels give it now: edges, vertices, components, the vertices on other than two
     // of its edges (ends and junctions), length. Components, V - E and the ends and junctions are
@@ -3450,33 +3354,17 @@ void TopoOffsetTriMesh::t_ops_grow()
                 round,
                 st.gd_drop_e,
                 st.gd_drop_v);
-            logger().info(
-                "\t[grow] GD2D round {}: Rule 2 (ball): takes tested 0, whole set refused 0, "
-                "pieces accepted 0, pieces refused 0; give-ups tested 0, whole set refused "
-                "0, pieces accepted 0, pieces refused 0, give-ups that gave nothing up 0",
-                round);
             for (size_t j = 0; j < 2; ++j)
                 logger().info(
-                    "\t[grow] LINKS round {} {}: tested {}, made whole {}, refused: by Rule 2 "
-                    "(links) at s {}, at another vertex only {}, by the meeting set only {} "
-                    "(Rule 2 refusals with a point in a link {}), made in parts {}, refused "
-                    "and one part {}; parts tested {}, made {}, refused at s {}, at another "
-                    "vertex {}, by the meeting set {}; CHECK disagreements 0",
+                    "\t[grow] LINKS round {} {}: tested {}, made {}, refused: by Rule 2 (links) at "
+                    "s {}, at another vertex only {}, by the meeting set only {}",
                     round,
                     j == 0 ? "claims" : "give-ups",
                     st.lk_op[j][0],
                     st.lk_op[j][1],
                     st.lk_op[j][2],
                     st.lk_op[j][3],
-                    st.lk_op[j][4],
-                    st.lk_op[j][5],
-                    st.lk_op[j][6],
-                    st.lk_op[j][7],
-                    st.lk_part[j][0],
-                    st.lk_part[j][1],
-                    st.lk_part[j][2],
-                    st.lk_part[j][3],
-                    st.lk_part[j][4]);
+                    st.lk_op[j][4]);
             // Task A2, log only: this round's cut rules (the comment at cr_at())
             // Edges of the triangles at front vertices to which a rule applies now, at the end
             // of Growth: main.tex leaves none at a vertex whose step ran last.
@@ -3864,9 +3752,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Task GD2D, log only: the run's sums and the end state
     logger().info(
         "\t[grow] GD2D run: Rule 1 (purity): take candidates dropped, edges {}, vertices {}; "
-        "removed by give-ups, edges 0, vertices 0. Rule 2 (ball): takes tested 0, whole "
-        "set refused 0, pieces accepted 0, pieces refused 0; give-ups tested 0, whole set "
-        "refused 0, pieces accepted 0, pieces refused 0, gave nothing up 0",
+        "removed by give-ups, edges 0, vertices 0",
         run_st.gd_drop_e,
         run_st.gd_drop_v);
     // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
@@ -3926,42 +3812,21 @@ void TopoOffsetTriMesh::t_ops_grow()
     { // Task LINKS2D, log only: the run's sums and Rule 2 (links) at the end
         for (size_t j = 0; j < 2; ++j)
             logger().info(
-                "\t[grow] LINKS run {}: tested {}, made whole {}, refused: by Rule 2 (links) at s "
-                "{}, at another vertex only {}, by the meeting set only {} (Rule 2 refusals with "
-                "a point in a link {}), made in parts {}, refused and one part {}; parts tested "
-                "{}, "
-                "made {}, refused at s {}, at another vertex {}, by the meeting set {}",
+                "\t[grow] LINKS run {}: tested {}, made {}, refused: by Rule 2 (links) at s {}, "
+                "at another vertex only {}, by the meeting set only {}",
                 j == 0 ? "claims" : "give-ups",
                 run_st.lk_op[j][0],
                 run_st.lk_op[j][1],
                 run_st.lk_op[j][2],
                 run_st.lk_op[j][3],
-                run_st.lk_op[j][4],
-                run_st.lk_op[j][5],
-                run_st.lk_op[j][6],
-                run_st.lk_op[j][7],
-                run_st.lk_part[j][0],
-                run_st.lk_part[j][1],
-                run_st.lk_part[j][2],
-                run_st.lk_part[j][3],
-                run_st.lk_part[j][4]);
-        std::array<size_t, 4> r2{};
+                run_st.lk_op[j][4]);
+        size_t r2_bad = 0;
         for (const Tuple& tv : get_vertices())
-            if (inO_v(tv.vid(*this))) ++r2[size_t(lk_rule2(LkState(), tv.vid(*this)))];
+            r2_bad += inO_v(tv.vid(*this)) && !lk_rule2(LkState(), tv.vid(*this));
+        logger().info("\t[grow] LINKS end: vertices of O where Rule 2 (links) fails: {}", r2_bad);
         logger().info(
-            "\t[grow] LINKS end: CHECK disagreements 0; vertices of O where Rule 2 (links) fails: "
-            "not an arc or the circle {}, a point in no edge of the link {}, empty and not a point "
-            "of I {} (pass {})",
-            r2[1],
-            r2[2],
-            r2[3],
-            r2[0]);
-        logger().info(
-            "\t[grow] LINKS run: whole sets refused by Rule 2 (links) at a vertex of I_{{<k}}: "
-            "claims {}, give-ups {}; gap cut: breaking edges at s {}, of them split by no breaking "
+            "\t[grow] LINKS run: gap cut: breaking edges at s {}, of them split by no breaking "
             "triangle's cut {}",
-            run_st.lk_low[0],
-            run_st.lk_low[1],
             gap_edges,
             gap_edges_alone);
         // Where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) non-empty

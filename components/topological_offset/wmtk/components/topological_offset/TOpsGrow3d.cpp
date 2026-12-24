@@ -1745,80 +1745,30 @@ void TopoOffsetTetMesh::t_ops_grow()
     // are not solid). The disc test of a set X of triangles of L: X = L passes; else X must be
     // non-empty, connected through shared edges, one fan at each of its vertices, and the rest of L
     // connected through shared edges (REVIEW 4, point 4). Take: D u P must pass (D the link
-    // triangles of the solid tets at s, P those of the tets to be claimed); else each piece Q of P
-    // (pieces joined through a vertex) is claimed iff D u Q passes, the others are left out.
-    // Release: the mirror, with U (the link triangles of the open tets at s, plus the cone) and the
-    // mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where the band touches
+    // triangles of the solid tets at s, P those of the tets to be claimed). Release: the mirror,
+    // with U (the link triangles of the open tets at s, plus the cone) and the mirrored forbidden
+    // rule. MEASURED (Task A2, 26 runs): every place where the band touches
     // itself at the end was made by a change that fails this test.
     // Rules 1 and 2 as the manuscript states them (Uday 12-23): Rule A above (purity, Rule 1), rule
     // B (disc), Rule 2 (links, Task LK1 below, which replaces the disc test wherever it decides),
     // Rule 2 at the lower-dimensional part of I and the gap cut on simplices of every dimension.
-    struct B1Link
-    {
-        std::map<size_t, F3> tri; // per tet at s, its link triangle (sorted)
-    };
-    const auto b1_link = [&](const size_t s) {
-        B1Link r;
-        for (const size_t t : tids_at(s)) {
-            F3 f{{0, 0, 0}};
-            size_t i = 0;
-            for (const size_t v : sorted_tet(t))
-                if (v != s && i < 3) f[i++] = v;
-            r.tri[t] = f;
-        }
-        return r;
-    };
-    // the pieces of a set of tets at s, by their link triangles joined through a vertex
-    const auto b1_pieces = [&](const std::vector<size_t>& ts, const B1Link& lk) {
-        std::vector<size_t> p(ts.size());
-        std::iota(p.begin(), p.end(), size_t(0));
-        const std::function<size_t(size_t)> r = [&](const size_t i) {
-            return p[i] == i ? i : (p[i] = r(p[i]));
-        };
-        std::map<size_t, size_t> first;
-        for (size_t i = 0; i < ts.size(); ++i)
-            for (const size_t v : lk.tri.at(ts[i])) {
-                const auto [it, ins] = first.insert({v, i});
-                if (!ins) p[r(i)] = r(it->second);
-            }
-        std::map<size_t, std::vector<size_t>> g;
-        for (size_t i = 0; i < ts.size(); ++i) g[r(i)].push_back(ts[i]);
-        std::vector<std::vector<size_t>> out;
-        for (auto& [k0, v] : g) out.push_back(v);
-        return out;
-    };
-    // Task PO1 (12-22), the manuscript's "Partial operations (option)", env WMTK_GROW_DISC_PARTS=1
-    // (off by default). Unset: when the tets an operation would change at s fail Rule 2 together,
-    // the operation is not made and no part is tried (the claim at the take's commit, the give-up
-    // in lk_giveup()). =1: the set is split into the pieces of b1_pieces() and each piece that
-    // passes Rule 2 alone is made (the behaviour before PO1). Why an option: the result of the
-    // parts depends on the order in which they are made, and the manuscript states the rule without
-    // it. A refused set is recorded as before (g_R for the claim, the tets left at s for the
-    // give-up).
-    const bool po_parts_on = [] {
-        const char* e = std::getenv("WMTK_GROW_DISC_PARTS");
-        return e != nullptr && std::string(e) == "1";
-    }();
-    // per round, [0] claims at the take's commit, [1] give-ups at the release: whole sets refused
-    // by Rule 2; of them made in parts (at least one part made, WMTK_GROW_DISC_PARTS=1); of them
-    // not made (no part made, or the switch unset)
-    std::array<size_t, 2> po_parts{}, po_none{};
+    // "The topological offset does not use the option of partial operations (Implementation): each
+    // claim and each give-up of the offset step is made in full or not at all" (main.tex,
+    // sec:offset): a refused set changes nothing. As 2D's.
     // Task LK1 (12-22): claims and give-ups decided by main.tex's Rule 1 (purity), Rule 2 (links)
     // and the meeting set (the comment at LkOver below), for any input I (the comment at lk_low_f()
     // below); the gap cut on simplices of every dimension (the comment at breaking_raw() in the
     // take).
     logger().info(
         "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP 0");
-    // over the run, [0] claims, [1] give-ups: whole sets refused by Rule 2 whose refusing vertex
-    // lies in I_{<k} (0: no such vertex is tested); whole sets refused
-    // by Rule 2 at an edge with both ends in I_{<k}
-    std::array<size_t, 2> lk_low_n{}, lk_edge_n{};
+    // over the run, [0] claims, [1] give-ups: operations refused by Rule 2 at an edge with both
+    // ends in I_{<k}
+    std::array<size_t, 2> lk_edge_n{};
     // over the run: breaking edges and faces at s in the gap cuts, and the
     // edges split that no breaking tet's cut splits
     size_t gap_lo_e = 0, gap_lo_f = 0, gap_lo_cuts = 0;
-    // per round, [0] claims, [1] give-ups, applied operations only (a whole set; a part is not
-    // counted): refused by Rule 2 at s; by Rule 2 at another vertex of C only; by the meeting set;
-    // whole sets made
+    // per round, [0] claims, [1] give-ups: refused by Rule 2 at s; by Rule 2 at another vertex of C
+    // only; by the meeting set only
     std::array<size_t, 2> lk_r2s{}, lk_r2o{}, lk_meet{};
     size_t lk_lines = 0; // refusal lines printed this round (first 40)
     const auto lk_cur_t = [&](const size_t t) { return m_tet_attribute[t].label; };
@@ -2075,7 +2025,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // L for a claim of the tets T: T and their faces with label 0 get label 2 (claim() adds the
     // faces not in O, and the commit writes label 2).
-    const auto lk_after_claim = [&](const std::vector<size_t>& T, LkOver ov) {
+    const auto lk_after_claim = [&](const std::vector<size_t>& T) {
+        LkOver ov;
         for (const size_t t : T) {
             const T4 q = sorted_tet(t);
             ov.t[t] = 2;
@@ -2092,7 +2043,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // and vertex of T with label 2 that lies in no tet of O gets label 0; label 1 (I, points of I
     // included) is never changed. Reads the tets at the faces, edges and vertices of T, one ring
     // outside the closed star of s, as the PURE removal at the release does.
-    const auto lk_after_giveup = [&](const std::vector<size_t>& T, LkOver ov) {
+    const auto lk_after_giveup = [&](const std::vector<size_t>& T) {
+        LkOver ov;
         for (const size_t t : T) ov.t[t] = 0;
         const auto none = [&](const std::vector<size_t>& ts) {
             for (const size_t u : ts)
@@ -2110,95 +2062,57 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return ov;
     };
-    // One operation at s on the tets T from the state before (an overlay; empty = the labels):
-    // why 0 made, 1 refused by Rule 2 at s, 2 by Rule 2 at another vertex of C only, 3 by the
-    // meeting set. low: the refusing vertex
-    // is in I_{<k}; edge: Rule 2 refused at an edge with both ends in I_{<k} (why 2).
+    // The operation at s that claims or gives up the tets T, in full or not at all: why 0 made
+    // (after: the state after it), 1 refused by Rule 2 at s, 2 by Rule 2 at another vertex of C
+    // only, 3 by the meeting set. edge: Rule 2 refused at an edge with both ends in I_{<k} (why 2).
     struct LkRes
     {
         int why = 0;
-        bool low = false, edge = false;
+        bool edge = false;
         std::array<long, 3> betti{{0, 0, 0}};
         LkOver after;
     };
-    const auto lk_decide = [&](const size_t s,
-                               const std::vector<size_t>& T,
-                               const bool is_claim,
-                               const bool self,
-                               const LkOver& before) {
-        LkRes r;
-        r.after = is_claim ? lk_after_claim(T, before) : lk_after_giveup(T, before);
-        // S, the smaller of the states before and after; the meeting set is taken in it.
-        const LkOver& Sv = is_claim ? before : r.after;
-        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
-        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
-        // The state before is not read.
-        const LkOver& Av = r.after;
-        const auto test = [&](const size_t v) { return lk_links_ok(v, Av); };
-        if (!test(s)) {
-            r.why = 1;
-            r.low = lk_low_v(s);
-            return r;
-        }
-        std::set<size_t> vs;
-        for (const size_t t : T)
-            for (const size_t x : sorted_tet(t)) vs.insert(x);
-        for (const size_t x : vs)
-            if (x != s && !test(x)) {
-                r.why = 2;
-                r.low = lk_low_v(x);
+    const auto lk_decide =
+        [&](const size_t s, const std::vector<size_t>& T, const bool is_claim, const bool self) {
+            LkRes r;
+            r.after = is_claim ? lk_after_claim(T) : lk_after_giveup(T);
+            // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
+            // after the operation, so it is the same for claims and give-ups" (main.tex,
+            // sec:onedim). The state before is not read; the meeting set is taken in the smaller
+            // state.
+            const LkOver& Av = r.after;
+            if (!lk_links_ok(s, Av)) {
+                r.why = 1;
                 return r;
             }
-        // the edges of C with both ends in I_{<k}, themselves not in it
-        std::set<size_t> lo;
-        for (const size_t x : vs)
-            if (lk_low_v(x)) lo.insert(x);
-        std::set<E2> es;
-        for (const size_t t : T)
-            for (const E2& e : edges_of_tet(sorted_tet(t)))
-                if (lo.count(e[0]) && lo.count(e[1]) && !lk_low_e(e)) es.insert(e);
-        for (const E2& e : es) {
-            if (lk_edge_ok(e, Av)) continue;
-            r.why = 2;
-            r.edge = true;
-            return r;
-        }
-        if (!self) {
-            r.betti = lk_betti(T, Sv);
-            if (!(r.betti[0] == 1 && r.betti[1] == 0 && r.betti[2] == 0)) r.why = 3;
-        }
-        return r;
-    };
-    // The local growth operation at s on the tets T: the whole set if it can be made; else, under
-    // WMTK_GROW_DISC_PARTS=1 (pieces != nullptr), main.tex's partial operations: each piece in
-    // turn, tested against the state with the earlier pieces made, made if it passes.
-    struct LkRun
-    {
-        std::set<size_t> made;
-        LkOver after;
-        LkRes whole;
-    };
-    const auto lk_run = [&](const size_t s,
-                            const std::vector<size_t>& T,
-                            const bool is_claim,
-                            const bool self,
-                            const std::vector<std::vector<size_t>>* pieces) {
-        LkRun out;
-        out.whole = lk_decide(s, T, is_claim, self, LkOver{});
-        if (out.whole.why == 0) {
-            out.made.insert(T.begin(), T.end());
-            out.after = out.whole.after;
-            return out;
-        }
-        if (pieces != nullptr)
-            for (const auto& g : *pieces) {
-                LkRes p = lk_decide(s, g, is_claim, self, out.after);
-                if (p.why != 0) continue;
-                out.made.insert(g.begin(), g.end());
-                out.after = std::move(p.after);
+            std::set<size_t> vs;
+            for (const size_t t : T)
+                for (const size_t x : sorted_tet(t)) vs.insert(x);
+            for (const size_t x : vs)
+                if (x != s && !lk_links_ok(x, Av)) {
+                    r.why = 2;
+                    return r;
+                }
+            // the edges of C with both ends in I_{<k}, themselves not in it
+            std::set<size_t> lo;
+            for (const size_t x : vs)
+                if (lk_low_v(x)) lo.insert(x);
+            std::set<E2> es;
+            for (const size_t t : T)
+                for (const E2& e : edges_of_tet(sorted_tet(t)))
+                    if (lo.count(e[0]) && lo.count(e[1]) && !lk_low_e(e)) es.insert(e);
+            for (const E2& e : es) {
+                if (lk_edge_ok(e, Av)) continue;
+                r.why = 2;
+                r.edge = true;
+                return r;
             }
-        return out;
-    };
+            if (!self) {
+                r.betti = lk_betti(T, is_claim ? LkOver{} : Av);
+                if (!(r.betti[0] == 1 && r.betti[1] == 0 && r.betti[2] == 0)) r.why = 3;
+            }
+            return r;
+        };
     // Task LK1, log only: the inputs outside main.tex section 4.1's premise (I = tets with their
     // faces, and points), counted on the labels at the start of Growth (O = I here): faces and
     // edges of label 1 in no tet of label 1; vertices of label 1 in no tet of label 1 (points of I,
@@ -2239,20 +2153,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             nv_pt,
             nv_bad);
     }
-    // Task LK1, log only: count an applied operation's whole-set decision (side 0 claim, 1 give-up)
-    const auto lk_note = [&](const int side, const size_t s, const LkRun& r, const size_t n) {
-        const LkRes& w = r.whole;
-        if (w.why == 0) {
-            return;
-        }
+    // Task LK1, log only: count an operation's refusal (side 0 claim, 1 give-up)
+    const auto lk_note = [&](const int side, const size_t s, const LkRes& w, const size_t n) {
+        if (w.why == 0) return;
         (w.why == 1 ? lk_r2s : (w.why == 2 ? lk_r2o : lk_meet))[size_t(side)]++;
-        lk_low_n[size_t(side)] += w.low;
         lk_edge_n[size_t(side)] += w.edge;
         if (lk_lines++ < 40)
             logger().info(
-                "\t[grow] LINKS {} at {} of {} tets refused by {}; Betti of the meeting set {} "
-                "{} "
-                "{}; made in parts {} tets",
+                "\t[grow] LINKS {} at {} of {} tets refused by {}; Betti of the meeting set {} {} "
+                "{}",
                 side == 0 ? "claim" : "give-up",
                 s,
                 n,
@@ -2260,28 +2169,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                            : (w.why == 2 ? "Rule 2 (links) at another vertex" : "the meeting set"),
                 w.betti[0],
                 w.betti[1],
-                w.betti[2],
-                r.made.size());
+                w.betti[2]);
     };
-    // Task LK1: the give-up at s. relb: the band tets at s that may be given up, read from the
-    // labels (label 2; a tet of I is never given up); no take() on W, whose clause "W outside its
-    // closed star at s is forbidden" is the front clause removed from main.tex. Rule 1, Rule 2
-    // (links) and the meeting set decide (lk_run()).
-    const auto lk_giveup = [&](const size_t s, const std::vector<size_t>& relb) {
-        LkRun r;
-        if (relb.empty()) return r;
-        const int k = band_v(s);
-        const bool self = k >= 0 && self_touch[size_t(k)] != 0;
-        std::vector<std::vector<size_t>> pcs;
-        if (po_parts_on) pcs = b1_pieces(relb, b1_link(s));
-        r = lk_run(s, relb, false, self, po_parts_on ? &pcs : nullptr);
-        lk_note(1, s, r, relb.size());
-        if (r.whole.why != 0) {
-            ++(r.made.empty() ? po_none[1] : po_parts[1]);
-        }
-        return r;
-    };
-    size_t b1_take_lines = 0; // the cut-down lines printed this run (first 40)
     // Task RC1, measure only: the label-2 faces, edges and vertices that no tet of O has as a face,
     // after Growth and after each remeshing operation of R3 (close_labels() after an operation only
     // raises labels from the tets, so an operation can leave such a simplex). The first three
@@ -3561,67 +3450,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                 break;
             }
         }
-        LkOver lk_claim_ov; // Task LK1: the tested state after the claim (LINKS_CHECK reads it)
-        // Task B1, rule B at the take's commit
+        // Rule 2 (links) at every vertex of C after the claim, and the meeting set unless the band
+        // may touch itself (lk_decide()): the claim is made in full or not at all.
         std::vector<size_t> Pt;
         for (const auto& t : C)
             if (t.size() == 4) Pt.push_back(tid_of({{t[0], t[1], t[2], t[3]}}));
         if (!Pt.empty()) {
-            const double bg = f_band(k, s) - deltas[size_t(k)];
-            const B1Link lk = b1_link(s);
-            std::set<F3> D;
-            for (const auto& [t, f] : lk.tri) {
-                if (m_tet_attribute[t].label != 0) D.insert(f);
-            }
-            // Task LK1: Rule 2 (links) at every vertex of C in S and L, and the meeting set unless
-            // the band may touch itself; the parts (WMTK_GROW_DISC_PARTS=1) are made in sequence
-            // (lk_run()).
-            LkRun lkr;
-            const std::vector<std::vector<size_t>> lk_pcs =
-                po_parts_on ? b1_pieces(Pt, lk) : std::vector<std::vector<size_t>>{};
-            lkr = lk_run(s, Pt, true, self, po_parts_on ? &lk_pcs : nullptr);
-            lk_note(0, s, lkr, Pt.size());
-            lk_claim_ov = lkr.after;
-            if (lkr.whole.why != 0) {
-                std::set<size_t> acc, rej;
-                // Task PO1: the pieces only under WMTK_GROW_DISC_PARTS=1; unset, every tet of
-                // the set is refused
-                const std::vector<std::vector<size_t>> pcs =
-                    po_parts_on ? b1_pieces(Pt, lk) : std::vector<std::vector<size_t>>{Pt};
-                for (const size_t t : Pt) (lkr.made.count(t) ? acc : rej).insert(t);
-                ++(acc.empty() ? po_none[0] : po_parts[0]);
-                // Task RC1, Rule 1 (purity): C keeps only the accepted tets and their faces.
-                std::set<std::vector<size_t>> top, C2;
-                for (const auto& t : C) {
-                    if (t.size() == 4 && acc.count(tid_of({{t[0], t[1], t[2], t[3]}})))
-                        top.insert(t);
-                }
-                for (const auto& t : C)
-                    for (const auto& q : top) {
-                        bool sub = true;
-                        for (const size_t x : t)
-                            sub = sub && std::find(q.begin(), q.end(), x) != q.end();
-                        if (sub) {
-                            C2.insert(t);
-                            break;
-                        }
-                    }
-                C.swap(C2);
-                if (b1_take_lines++ < 40)
-                    logger().info(
-                        "\t[grow] DISC round {} take at {} (f(s) - delta {:.4g} tol) cut down: "
-                        "tets to claim {} in {} "
-                        "pieces, solid at s {} of {}; claimed {}, left unclaimed {}",
-                        round,
-                        s,
-                        bg / tols0[size_t(k)],
-                        Pt.size(),
-                        pcs.size(),
-                        D.size(),
-                        lk.tri.size(),
-                        acc.size(),
-                        rej.size());
-            }
+            const LkRes r = lk_decide(s, Pt, true, self);
+            lk_note(0, s, r, Pt.size());
+            if (r.why != 0) C.clear();
         }
         // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
         // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
@@ -3633,8 +3470,12 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::vector<size_t> gv;
             for (const size_t tid : tids_at(s))
                 if (inO_t(tid) && m_tet_attribute[tid].label != 1 && ds_t(tid)) gv.push_back(tid);
-            const LkRun gr = lk_giveup(s, gv);
-            if (gr.made.empty()) {
+            LkRes gr;
+            if (!gv.empty()) {
+                gr = lk_decide(s, gv, false, self);
+                lk_note(1, s, gr, gv.size());
+            }
+            if (gv.empty() || gr.why != 0) {
                 ++st.n_nothing;
                 return true;
             }
@@ -5989,14 +5830,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             low1.area,
             lk_low_bad);
         logger().info(
-            "\t[grow] LINKS run: whole sets refused by Rule 2 (links) at a vertex of I_{{<k}}: "
-            "claims {}, give-ups {}; at an edge with both ends in I_{{<k}}: claims {}, give-ups "
-            "{}; gap cut: breaking edges at s {}, breaking faces at s {}, edges split by no "
-            "breaking tet's cut {}; the pre-condition before a give-up: looked at 0, broken with "
-            "size >= l_k 0, of them by a simplex through s 0, where the gap cut splits an edge "
-            "of O at s 0, gap cuts made 0",
-            lk_low_n[0],
-            lk_low_n[1],
+            "\t[grow] LINKS run: refused by Rule 2 (links) at an edge with both ends in I_{{<k}}: "
+            "claims {}, give-ups {}; gap cut: breaking edges at s {}, breaking faces at s {}, "
+            "edges split by no breaking tet's cut {}",
             lk_edge_n[0],
             lk_edge_n[1],
             gap_lo_e,
