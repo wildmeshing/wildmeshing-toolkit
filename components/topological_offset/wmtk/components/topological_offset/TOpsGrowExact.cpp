@@ -566,10 +566,70 @@ rational_near(const std::vector<EdgePiece>& P, const Surd& s, const Rational& c2
 
 } // namespace
 
+namespace {
+/// An upper bound of the square root of r >= 0.
+double sqrt_ub(const Rational& r)
+{
+    return up(std::sqrt(up(r.to_double())));
+}
+
+/// True only if f < c on the part [t0, t1] of the edge, by certified bounds: f <= (f(t0) + f(t1) +
+/// h) / 2 there, h the part's length (f is 1-Lipschitz); a part that this does not settle is halved,
+/// at most `depth` times. False decides nothing. fa, fb, L: upper bounds of f at t0 and t1 and of
+/// the part's length; c2lo: a lower bound of 2 c.
+bool below_on_part(
+    const std::vector<EdgePiece>& P,
+    const Rational& t0,
+    const Rational& t1,
+    const double fa,
+    const double fb,
+    const double L,
+    const double c2lo,
+    const int depth)
+{
+    if (up(up(fa + fb) + L) < c2lo) return true;
+    if (depth == 0 || !(up(2 * std::max(fa, fb)) < c2lo)) return false;
+    const Rational m = (t0 + t1) / Rational(2);
+    const double fm = sqrt_ub(f2_pieces(P, m)), h = up(L / 2);
+    return below_on_part(P, t0, m, fa, fm, h, c2lo, depth - 1) &&
+           below_on_part(P, m, t1, fm, fb, h, c2lo, depth - 1);
+}
+} // namespace
+
 bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p)
 {
     const Side sa = side(f2a, p), sb = side(f2b, p);
     return (sa == Side::Inside && sb == Side::Beyond) || (sa == Side::Beyond && sb == Side::Inside);
+}
+
+bool rise_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    const Vector3r u = sub(b, a);
+    const double s = up(up(sqrt_ub(f2a) + sqrt_ub(f2b)) + sqrt_ub(dot(u, u)));
+    return s < dn((Rational(2) * (p.delta + p.max_tol)).to_double());
+}
+
+bool dip_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    const Rational c = p.delta - p.max_tol;
+    if (sgn(c) < 0) return true;
+    const Rational c2 = c * c;
+    if (f2a <= c2 || f2b <= c2) return false;
+    const Vector3r u = sub(b, a);
+    const Rational L2 = dot(u, u), d = L2 + f2a - f2b;
+    // The bound is smallest at t = d / (2 L^2), or at an end if that t is not in (0, 1).
+    if (sgn(d) <= 0 || d >= Rational(2) * L2) return true;
+    return Rational(4) * L2 * (f2a - c2) > d * d;
 }
 
 std::optional<Cut> root_on_edge(
@@ -621,13 +681,30 @@ std::optional<Cut> rise_on_edge(
     const CutParams& p)
 {
     if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond) return std::nullopt;
+    if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     const Rational c = p.delta + p.max_tol;
     const auto P = edge_pieces(I, I.faces_near({a, b}), a, b);
+    const Rational c2 = c * c;
+    const Rational zero(0), one(1);
+    // A face active on the whole edge has f <= its distance there, whose square is convex along the
+    // edge: below c^2 at both ends, f < c on the edge.
+    for (const auto& q : P)
+        if (q.lo == zero && q.hi == one && q.at(zero) < c2 && q.at(one) < c2) return std::nullopt;
+    // Most edges that reach this line end here; the points below cost far more.
+    const Vector3r u = sub(b, a);
+    if (below_on_part(
+            P,
+            zero,
+            one,
+            sqrt_ub(f2a),
+            sqrt_ub(f2b),
+            sqrt_ub(dot(u, u)),
+            dn((Rational(2) * c).to_double()),
+            8))
+        return std::nullopt;
     std::vector<Rational> rat;
     std::vector<Surd> irr;
     edge_candidates(P, rat, irr);
-    const Rational c2 = c * c;
-    const Rational zero(0), one(1);
     // A point with f >= c that is not beyond the ends lies in the open edge, as the ends are not
     // beyond and max_tol > tau.
     for (const auto& t : rat) {
@@ -653,8 +730,8 @@ std::optional<Cut> dip_on_edge(
     const CutParams& p)
 {
     if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside) return std::nullopt;
+    if (dip_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     const Rational c = p.delta - p.max_tol;
-    if (sgn(c) < 0) return std::nullopt;
     auto [m2, pt] = simplex_min_sq(I, {a, b});
     if (!f_le(m2, c)) return std::nullopt;
     // pt = a + t (b - a): t from the coordinate where b - a is largest in magnitude.

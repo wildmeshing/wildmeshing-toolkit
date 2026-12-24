@@ -185,6 +185,59 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
     CHECK(!dip_on_edge(I, P3(Q(0), Q(1)), b, Q(1), Q(10), p));
 }
 
+TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
+{
+    // On the edges between the points of a grid, around a point, a segment and a triangle: an edge
+    // that a bound settles fails the exact test, and the rules agree with the largest and the
+    // smallest value of f on the edge.
+    const InputComplex I(
+        std::vector<Vector3r>{
+            P3(Q(0), Q(0)),
+            P3(Q(4), Q(-3)),
+            P3(Q(4), Q(3), Q(1)),
+            P3(Q(-5), Q(4)),
+            P3(Q(-3), Q(5)),
+            P3(Q(-4), Q(4), Q(2))},
+        {{0}, {1, 2}, {3, 4, 5}});
+    std::vector<Vector3r> g;
+    for (int x = -4; x <= 5; x += 3)
+        for (int y = -4; y <= 5; y += 3)
+            for (int z = 0; z <= 2; z += 2) g.push_back(P3(Q(x), Q(2 * y + 1, 2), Q(z)));
+    size_t rises = 0, dips = 0, rise_settled = 0, dip_settled = 0;
+    for (const Rational& max_tol : {Q(5, 8), Q(3, 4), Q(1)}) {
+        const auto p = params(Q(2), Q(1, 2), max_tol, Q(1, 16));
+        for (size_t i = 0; i < g.size(); ++i) {
+            for (size_t j = i + 1; j < g.size(); ++j) {
+                const Rational fa = I.sq_dist(g[i]), fb = I.sq_dist(g[j]);
+                const bool high = edge_max_ge(I, g[i], g[j], p.delta + p.max_tol);
+                const bool low = f_le(simplex_min_sq(I, {g[i], g[j]}).first, p.delta - p.max_tol);
+                if (rise_ruled_out(g[i], g[j], fa, fb, p)) {
+                    ++rise_settled;
+                    CHECK(!high);
+                }
+                if (dip_ruled_out(g[i], g[j], fa, fb, p)) {
+                    ++dip_settled;
+                    CHECK(!low);
+                }
+                const bool beyond = side(fa, p) == Side::Beyond || side(fb, p) == Side::Beyond;
+                const bool inside = side(fa, p) == Side::Inside || side(fb, p) == Side::Inside;
+                const auto r = rise_on_edge(I, g[i], g[j], fa, fb, p);
+                const auto d = dip_on_edge(I, g[i], g[j], fa, fb, p);
+                CHECK(r.has_value() == (!beyond && high));
+                CHECK(d.has_value() == (!inside && low));
+                if (r) CHECK(f_ge(I.sq_dist(r->point), p.delta + p.max_tol));
+                if (d) CHECK(f_le(I.sq_dist(d->point), p.delta - p.max_tol));
+                rises += r.has_value();
+                dips += d.has_value();
+            }
+        }
+    }
+    CHECK(rises > 0);
+    CHECK(dips > 0);
+    CHECK(rise_settled > 0);
+    CHECK(dip_settled > 0);
+}
+
 TEST_CASE("grow-exact-simplex-beyond", "[grow_exact]")
 {
     // I = the origin; the smallest f on the edge x = 3, -1 <= y <= 1 is 3, inside the edge, and on

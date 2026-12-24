@@ -155,6 +155,27 @@ struct Cut
  * (a rule that applies always cuts: lem:exact-edge).
  */
 bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p);
+/// True only if the rise (dip) rule does not apply to the edge, by a bound that reads f at the ends
+/// alone; false decides nothing. rise_on_edge() and dip_on_edge() ask it first; a caller that keeps
+/// their answers asks it too and keeps none for an edge it settles. With L = |b - a|:
+///   rise: f is 1-Lipschitz, so f <= (f(a) + f(b) + L) / 2 on the edge; in doubles, each rounded
+///     outward;
+///   dip: f^2 - |x|^2 is the smallest over the points y of |I_0| of |x - y|^2 - |x|^2, affine in x,
+///     so it is concave, and at a + t (b - a)
+///       f^2 >= (1 - t) f(a)^2 + t f(b)^2 - t (1 - t) L^2,
+///     whose smallest value over [0, 1] is rational: exact.
+bool rise_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p);
+bool dip_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p);
 std::optional<Cut> root_on_edge(
     const InputComplex& I,
     const Vector3r& a,

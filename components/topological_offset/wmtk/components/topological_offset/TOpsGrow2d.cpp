@@ -14,7 +14,6 @@
 #include <limits>
 #include <map>
 #include <numeric>
-#include <queue>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -593,6 +592,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (c != a && c != b) beyond.push_back({c, band_f(f)});
             }
         }
+        Vector2r exact;
+        if (from_a != nullptr) {
+            const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
+            for (int i = 0; i < 2; ++i) exact[i] = pa[i] + *from_a * (pb[i] - pa[i]);
+        }
         const Tuple t = edge_tuple(a, b);
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
@@ -612,6 +616,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
+        // At the exact point of the edge, un-rounded if its double is another point: the cut rules'
+        // bounds hold there, and each piece lies in the open simplex it is a piece of.
+        if (from_a != nullptr) set_exact_vertex_position(m, exact);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1389,261 +1396,85 @@ void TopoOffsetTriMesh::t_ops_grow()
         o = after;
         return true;
     };
-    // Task A2 (12-23), one band, max_tol > tau (checked at setup): main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in 2D. With tau = tol (tols[0]), tau' = tau / 2 and max_tol (above):
-    //   R1  an edge with an inside end (f < delta - tau) and a beyond end (f > delta + tau) is cut
-    //       at a point r with |f(r) - delta| <= tau';
-    //   X   an edge with no beyond end that has a point with f >= delta + max_tol is cut at its
-    //       highest point;
-    //   D   an edge with no inside end that has a point with f <= delta - max_tol is cut at its
-    //       lowest point;
-    // X before D on one edge (plan_A.txt U14). The tests are closed: with > in place of >= a fair
-    // order need not end where the largest f on an edge is exactly delta + max_tol (main.tex, the
-    // note after thm:cuts-finite; meet4_bound3_scratch, B2). Whether a rule applies depends only on
-    // the edge's end positions and f, so the answer is kept by the positions (cr_memo, cleared when
-    // max_tol changes). The new vertex is on the level set, beyond or inside by its clause, from
-    // the margins tau - tau' > 0 and max_tol - tau > 0 (thm:cuts-finite's mu). tau' = tau / 2
-    // (U13): the theorem takes any 0 <= tau' < tau, and tau / 2 leaves the root tau / 2 inside the
-    // class "on the level set". The rules act on the edges of the triangles at s, in O or not,
-    // tracked or not (a tracked edge's halves keep its tags and labels, split_mid()), at every
-    // step, until none applies there: passes over the edges of the triangles at s, each over the
-    // edges as the pass starts, until a pass cuts nothing. Guard as 3D's: a cut in each of 1000
-    // passes throws. The searches read f at the double point u of the edge that split_mid() places,
-    // A + u (B - A) (EdgeSplitMode::TSplit, EdgeSplittingTri.cpp), so a found point is the split
-    // point; the new vertex is read again after the split (cls_bad, must be 0; only the exact
-    // fallback of place_split_vertex() can move it). eps = 1e-3 tau and 20000 reads, 3D's
-    // (TOpsGrow3d.cpp, e12_edge_max(), edge_min(), with tols0 there).
-    //   R1: 3D's e12_root(), the Illinois method with a bisection step where its point leaves the
-    //     bracket, from the inside end, stopped at the first |f - delta| <= tau'; 400 steps. 2D's
-    //     root trace (sphere_trace_on_edge()) stops within tol only, so it is not used. No such
-    //     point: no cut, counted in CUTS1.
-    //   X: the Lipschitz bound (f(a) + f(b) + |ab|) / 2 below delta + max_tol - eps settles it
-    //     (no cut); else max_distance() (ExactBandIntegral2D), never below the true max: below
-    //     delta + max_tol, X does not apply. Outside its rule (a) it is exact up to rounding, and
-    //     its point (MaxInfo::at), projected on the edge, is the split point if f there passes the
-    //     closed test; otherwise 3D's e12_edge_max(): branch and bound on the 1-Lipschitz bound,
-    //     the interval of largest bound halved; a value at or above delta + max_tol is a witness
-    //     (the highest found, to eps); every bound below it: X does not apply; else undecided
-    //     (U11: the highest value inside the search's window, or the cap), counted, no cut.
-    //   D: dip_lb() (below) above delta - max_tol + eps settles it (no cut); else min_distance()
-    //     (exact orient2d crossing, value only; U19: it gives no point): above delta - max_tol, D
-    //     does not apply; else 3D's edge_min(), branch and bound on dip_lb() (f is a distance, so
-    //     f^2 - t^2 is concave along the edge, and f is 1-Lipschitz), the interval of least bound
-    //     halved; its lowest point if at or below delta - max_tol, else undecided (U11), counted.
-    // Log: one CUTS1 line per round; every place this differs from main.tex is a counter there.
+    // The cut rules (main.tex, sec:offset, "Cut rules"; for d = 2 on edges alone), one band:
+    //   1 root: "an edge with an inside end and a beyond end is cut at a point r with
+    //     |f(r) - delta| <= tau'";
+    //   2 rise: "a simplex with no beyond vertex and a point with f >= delta + max_tol is cut at
+    //     such a point";
+    //   3 dip: "a simplex with no inside vertex and a point with f <= delta - max_tol is cut at
+    //     such a point".
+    // Where the rise and the dip rule both apply "either may cut it": the rise rule does. "The
+    // tests of the cut rules are decided exactly, with no tolerance ... and when a rule applies it
+    // cuts at a rational point (lem:exact-edge)" (Implementation): the tests read the exact
+    // positions and f^2, the new vertex is at the exact point (split_mid()), and a rule that
+    // applies and finds no point throws (TOpsGrowExact.hpp). The tests are closed: with > in place
+    // of >= a fair order need not end where the largest f on an edge is exactly delta + max_tol
+    // (thm:cuts-finite). The rules act on the edges of the triangles at s, in O or not, tracked or
+    // not: a tracked edge's halves keep its tags and labels (split_mid()).
+    // cr_test(): the rule that applies to edge e, 0 if none, and the rise's or the dip's cut. The
+    // answer depends on the exact positions of the ends alone, so it is kept with them, except
+    // where a bound of f from the ends settles it (rise_ruled_out(), dip_ruled_out()).
     struct CrT
     {
-        int clause = 0; // 0 none, 1 R1, 2 X, 3 D
-        double u = 0.; // the split point A + u (B - A), A the end with the smaller position
-        int und = 0; // bits: 1 R1's root search stopped above tau', 2 X undecided, 4 D undecided
+        int rule = 0;
+        grow_exact::Cut cut; // t from the edge's first end
     };
-    struct CrSearch
+    struct CrKept
     {
-        bool found = false, proof = false; // proof: no point passes the test
-        double best = 0., u = 0.;
+        bool read = false;
+        std::array<Vector2r, 2> p;
+        CrT t;
     };
-    const double cr_tau = tols[0], cr_taup = m_offset_params.t_ops_grow_tau_prime,
-                 cr_eps = 1e-3 * tols[0];
-    const auto cr_q = [](const Vector2d& A, const Vector2d& B, const double u) -> Vector2d {
-        return A + u * (B - A);
-    };
-    // 3D's dip_lb(): a lower bound of a distance on a segment of length h with end values f0, f1
-    const auto cr_dip_lb = [](const double f0, const double f1, const double h) {
-        const double h2 = h * h;
-        const double u =
-            h2 > 0. ? std::min(1., std::max(0., (h2 + f0 * f0 - f1 * f1) / (2. * h2))) : 0.;
-        const double q = h2 * u * u + (f1 * f1 - f0 * f0 - h2) * u + f0 * f0;
-        return std::max(0.5 * (f0 + f1 - h), std::sqrt(std::max(0., q)));
-    };
-    const auto cr_edge_max = [&](const Vector2d& A,
-                                 const Vector2d& B,
-                                 const double fa,
-                                 const double fb,
-                                 const double thr) {
-        const double L = (B - A).norm();
-        CrSearch r;
-        r.best = std::max(fa, fb);
-        r.u = fa >= fb ? 0. : 1.;
-        struct Iv
-        {
-            double ub, u0, u1, f0, f1;
-            bool operator<(const Iv& o) const { return ub < o.ub; }
-        };
-        std::priority_queue<Iv> q;
-        q.push({0.5 * (fa + fb + L), 0., 1., fa, fb});
-        bool open = false; // an interval that could reach thr was dropped (eps or the cap)
-        size_t evals = 0;
-        while (!q.empty()) {
-            const Iv iv = q.top();
-            if (r.best >= thr ? iv.ub <= r.best + cr_eps : iv.ub < thr) break;
-            q.pop();
-            if ((iv.u1 - iv.u0) * L <= cr_eps || evals >= 20000) {
-                open = open || iv.ub >= thr;
-                continue;
-            }
-            const double um = 0.5 * (iv.u0 + iv.u1), fm = bx->distance(cr_q(A, B, um));
-            ++evals;
-            if (fm > r.best) r.best = fm, r.u = um;
-            q.push({0.5 * (iv.f0 + fm + (um - iv.u0) * L), iv.u0, um, iv.f0, fm});
-            q.push({0.5 * (fm + iv.f1 + (iv.u1 - um) * L), um, iv.u1, fm, iv.f1});
-        }
-        r.found = r.best >= thr;
-        r.proof = !r.found && !open;
-        return r;
-    };
-    const auto cr_edge_min = [&](const Vector2d& A,
-                                 const Vector2d& B,
-                                 const double fa,
-                                 const double fb,
-                                 const double thr) {
-        const double L = (B - A).norm();
-        CrSearch r;
-        r.best = std::min(fa, fb);
-        r.u = fa <= fb ? 0. : 1.;
-        struct Iv
-        {
-            double lb, u0, u1, f0, f1;
-            bool operator<(const Iv& o) const { return lb > o.lb; } // least bound on top
-        };
-        std::priority_queue<Iv> q;
-        q.push({cr_dip_lb(fa, fb, L), 0., 1., fa, fb});
-        bool open = false;
-        size_t evals = 0;
-        while (!q.empty()) {
-            const Iv iv = q.top();
-            if (r.best <= thr ? iv.lb >= r.best - cr_eps : iv.lb > thr) break;
-            q.pop();
-            if ((iv.u1 - iv.u0) * L <= cr_eps || evals >= 20000) {
-                open = open || iv.lb <= thr;
-                continue;
-            }
-            const double um = 0.5 * (iv.u0 + iv.u1), fm = bx->distance(cr_q(A, B, um));
-            ++evals;
-            if (fm < r.best) r.best = fm, r.u = um;
-            q.push({cr_dip_lb(iv.f0, fm, (um - iv.u0) * L), iv.u0, um, iv.f0, fm});
-            q.push({cr_dip_lb(fm, iv.f1, (iv.u1 - um) * L), um, iv.u1, fm, iv.f1});
-        }
-        r.found = r.best <= thr;
-        r.proof = !r.found && !open;
-        return r;
-    };
-    // The rules on the segment AB (positions only).
-    const auto cr_eval = [&](const Vector2d& A, const Vector2d& B) {
+    std::map<std::array<size_t, 2>, CrKept> cr_memo;
+    const auto cr_test = [&](const std::array<size_t, 2>& e) -> CrT {
+        const Rational f2a = f2(e[0]), f2b = f2(e[1]);
         CrT r;
-        const double d = deltas[0], fa = bx->distance(A), fb = bx->distance(B);
-        const double L = (B - A).norm();
-        const bool ia = fa < d - cr_tau, ib = fb < d - cr_tau;
-        const bool ba = fa > d + cr_tau, bb = fb > d + cr_tau;
-        if ((ia && bb) || (ib && ba)) { // R1
-            double un = ia ? 0. : 1., up = 1. - un, gn = (ia ? fa : fb) - d,
-                   gp = (ia ? fb : fa) - d;
-            for (int it = 0, side = 0; it < 400; ++it) {
-                double u = (un * gp - up * gn) / (gp - gn);
-                const double lo = std::min(un, up), hi = std::max(un, up);
-                if (!(u > lo && u < hi)) u = 0.5 * (un + up);
-                if (!(u > lo && u < hi)) break;
-                const double g = bx->distance(cr_q(A, B, u)) - d;
-                if (std::abs(g) <= cr_taup) {
-                    r.clause = 1;
-                    r.u = u;
-                    return r;
-                }
-                if (g < 0.) {
-                    un = u, gn = g;
-                    if (side == -1) gp *= 0.5;
-                    side = -1;
-                } else {
-                    up = u, gp = g;
-                    if (side == 1) gn *= 0.5;
-                    side = 1;
-                }
-            }
-            r.und = 1;
+        if (grow_exact::root_applies(f2a, f2b, cp)) {
+            r.rule = 1;
             return r;
         }
-        if (!ba && !bb && 0.5 * (fa + fb + L) >= d + max_tol - cr_eps) { // X
-            const double thr = d + max_tol;
-            ExactBandIntegral2D::MaxInfo li;
-            if (bx->max_distance({{A, B}}, &li) >= thr) {
-                const Vector2d AB = B - A;
-                const double u = (li.at - A).dot(AB) / AB.squaredNorm();
-                if (!li.rule_a && u > 0. && u < 1. && bx->distance(cr_q(A, B, u)) >= thr) {
-                    r.clause = 2;
-                    r.u = u;
-                    return r;
-                }
-                const CrSearch s = cr_edge_max(A, B, fa, fb, thr);
-                if (s.found) {
-                    r.clause = 2;
-                    r.u = s.u;
-                    return r;
-                }
-                if (!s.proof) r.und |= 2;
-            }
+        const std::array<Vector2r, 2> p{
+            {m_vertex_attribute[e[0]].pos(), m_vertex_attribute[e[1]].pos()}};
+        const Vector3r a = grow_exact::lift(p[0]), b = grow_exact::lift(p[1]);
+        if (grow_exact::rise_ruled_out(a, b, f2a, f2b, cp) &&
+            grow_exact::dip_ruled_out(a, b, f2a, f2b, cp))
+            return r;
+        CrKept& kept = cr_memo[e];
+        if (kept.read && kept.p[0] == p[0] && kept.p[1] == p[1]) return kept.t;
+        if (const auto x = grow_exact::rise_on_edge(I0, a, b, f2a, f2b, cp)) {
+            r = {2, *x};
+        } else if (const auto y = grow_exact::dip_on_edge(I0, a, b, f2a, f2b, cp)) {
+            r = {3, *y};
         }
-        if (!ia && !ib && cr_dip_lb(fa, fb, L) <= d - max_tol + cr_eps) { // D
-            const double thr = d - max_tol;
-            if (bx->min_distance({{A, B}}) <= thr) {
-                const CrSearch s = cr_edge_min(A, B, fa, fb, thr);
-                if (s.found) {
-                    r.clause = 3;
-                    r.u = s.u;
-                    return r;
-                }
-                if (!s.proof) r.und |= 4;
-            }
-        }
+        kept = {true, p, r};
         return r;
     };
-    // Per round (log): calls at takes and give-ups, edge tests, cuts per clause, of
-    // them edges of tracked curves and of them the domain wall (an edge in one triangle), cuts on
-    // a pair of end positions cut in an earlier round, new vertices failing their clause's test,
-    // and the distinct edges (by positions) of each undecided kind (CrT::und).
+    // Per round (log): steps that ran the rules, cuts per rule, of them edges of tracked curves and
+    // of them the domain wall (an edge in one triangle).
     struct CrRound
     {
-        size_t calls = 0, tested = 0, tracked = 0, wall = 0, again = 0, cls_bad = 0;
+        size_t calls = 0, tracked = 0, wall = 0;
         std::array<size_t, 3> cut{};
-        std::array<std::set<std::array<double, 4>>, 3> und;
     };
     CrRound cr_r;
-    std::map<std::array<double, 4>, CrT> cr_memo;
-    std::map<std::array<double, 4>, int> cr_cut_round; // a cut's end positions: its last round
-    // The answer for edge (a, b), its ends in key order (from: A).
-    const auto cr_test =
-        [&](const size_t a, const size_t b, size_t& from, size_t& to, const bool count) {
-            const bool sw = P(b)[0] < P(a)[0] || (P(b)[0] == P(a)[0] && P(b)[1] < P(a)[1]);
-            from = sw ? b : a;
-            to = sw ? a : b;
-            const std::array<double, 4> key{{P(from)[0], P(from)[1], P(to)[0], P(to)[1]}};
-            auto it = cr_memo.find(key);
-            if (it == cr_memo.end()) it = cr_memo.emplace(key, cr_eval(P(from), P(to))).first;
-            cr_r.tested += count;
-            for (size_t j = 0; j < 3; ++j)
-                if (it->second.und & (1 << j)) cr_r.und[j].insert(key);
-            return std::make_pair(it->second, key);
-        };
-    // Cuts edge (a, b) if a rule applies; whether it did.
-    const auto cr_apply = [&](const size_t a, const size_t b) {
-        size_t from = 0, to = 0;
-        const auto tk = cr_test(a, b, from, to, true);
-        const CrT& t = tk.first;
-        if (t.clause == 0) return false;
-        ++cr_r.cut[size_t(t.clause - 1)];
-        if (feature_dim[size_t(feature_e(a, b))] == 1) {
+    // Cuts edge e, to which a rule applies.
+    const auto cr_apply = [&](const std::array<size_t, 2>& e) {
+        const CrT t = cr_test(e);
+        if (t.rule == 0)
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: the cut of edge ({}, {}), to which no rule applies",
+                e[0],
+                e[1]);
+        ++cr_r.cut[size_t(t.rule - 1)];
+        if (feature_dim[size_t(feature_e(e[0], e[1]))] == 1) {
             ++cr_r.tracked;
-            cr_r.wall += get_incident_fids_for_edge(a, b).size() == 1;
+            cr_r.wall += get_incident_fids_for_edge(e[0], e[1]).size() == 1;
         }
-        const auto ins = cr_cut_round.emplace(tk.second, round);
-        cr_r.again += !ins.second && ins.first->second < round;
-        ins.first->second = round;
-        const size_t m = vert_capacity();
-        const Rational fr(t.u);
-        split_mid(from, to, &fr);
-        const double fm = dist(m);
-        cr_r.cls_bad +=
-            !(t.clause == 1   ? std::abs(fm - deltas[0]) <= cr_taup
-              : t.clause == 2 ? fm >= deltas[0] + max_tol
-                              : fm <= deltas[0] - max_tol);
-        return true;
+        const Vector3r a = grow_exact::lift(m_vertex_attribute[e[0]].pos()),
+                       b = grow_exact::lift(m_vertex_attribute[e[1]].pos());
+        const Rational from_a =
+            t.rule > 1 ? t.cut.t : grow_exact::root_on_edge(I0, a, b, f2(e[0]), f2(e[1]), cp)->t;
+        split_mid(e[0], e[1], &from_a);
     };
     // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
     // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
@@ -1663,8 +1494,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (const auto& e : cf_edges_at(v)) faces.insert(e);
             std::vector<std::array<size_t, 2>> listed;
             for (const auto& e : faces) {
-                size_t from = 0, to = 0;
-                if (cr_test(e[0], e[1], from, to, false).first.clause != 0) listed.push_back(e);
+                if (cr_test(e).rule != 0) listed.push_back(e);
             }
             if (listed.empty()) break;
             size_t made = 0;
@@ -1672,10 +1502,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!tuple_from_vertex(e[0]).is_valid(*this) ||
                     !tuple_from_vertex(e[1]).is_valid(*this) || !try_tuple_from_edge(e).has_value())
                     continue;
-                const size_t m = vert_capacity();
-                if (!cr_apply(e[0], e[1])) continue;
+                at.push_back(vert_capacity()); // the vertex that the split makes
+                cr_apply(e);
                 ++made;
-                at.push_back(m);
             }
             n += made;
             if (made == 0) // a listed edge is cut unless a cut before it in the pass split it
@@ -2191,8 +2020,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     logger().info(
         "\t[grow] CUTS switches: WMTK_GROW_CUTS rules, WMTK_GROW_CUTS_FAIR 0; tau {:.6g}, "
         "tau' {:.6g}, max_tol {:.6g}",
-        cr_tau,
-        cr_taup,
+        tol,
+        m_offset_params.t_ops_grow_tau_prime,
         max_tol);
     // settle_mark: the tested points of the exit test's max_tol clause, "the front vertices, and
     // optionally the midpoints of the front edges or the centroids of the front faces" (main.tex,
@@ -3409,8 +3238,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const Tuple& tv : get_vertices()) {
                 if (!on_front(tv.vid(*this))) continue;
                 for (const auto& e : cf_edges_at(tv.vid(*this))) {
-                    size_t from = 0, to = 0;
-                    if (cr_test(e[0], e[1], from, to, false).first.clause != 0) left.insert(e);
+                    if (cr_test(e).rule != 0) left.insert(e);
                 }
             }
             const auto cv = cr_curves();
@@ -3421,37 +3249,22 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
             logger().info(
-                "\t[grow] CUTS1 round {} (WMTK_GROW_CUTS=rules, WMTK_GROW_CUTS_FAIR 0): tau "
-                "{:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran the rules {}, edge tests "
-                "{}, Rule F pops 0; cuts R1 {}, X {}, D {}, of them of edges of tracked "
-                "curves "
-                "{} (of the domain wall {}); tracked curves whose components or V - E differ "
-                "from the start's {} (must be 0); differences from main.tex, each must be 0: "
-                "R1 edges left uncut, the root search stopped above tau' {}; X edges "
-                "undecided, "
-                "the highest value within the search's window at delta + max_tol {}; D edges "
-                "undecided, the lowest value within its window at delta - max_tol {}; new "
-                "vertices failing their clause's test {}; cuts on a pair of end positions cut "
-                "in an earlier round (R3 undid the cut; main.tex's remeshing keeps cuts, 2D's "
-                "R3 has no such rule) {}; edges of the triangles at front vertices to which a "
-                "rule applies at the end of Growth {}",
+                "\t[grow] CUTS1 round {}: tau {:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran "
+                "the cut rules {}; cuts root {}, rise {}, dip {}, of them of edges of tracked "
+                "curves {} (of the domain wall {}); tracked curves whose components or V - E "
+                "differ from the start's {} (must be 0); edges of the triangles at front vertices "
+                "to which a rule applies at the end of Growth {}",
                 round,
-                cr_tau,
-                cr_taup,
+                tol,
+                m_offset_params.t_ops_grow_tau_prime,
                 max_tol,
                 cr_r.calls,
-                cr_r.tested,
                 cr_r.cut[0],
                 cr_r.cut[1],
                 cr_r.cut[2],
                 cr_r.tracked,
                 cr_r.wall,
                 curves_bad,
-                cr_r.und[0].size(),
-                cr_r.und[1].size(),
-                cr_r.und[2].size(),
-                cr_r.cls_bad,
-                cr_r.again,
                 left.size());
             cr_r = CrRound();
             logger().info(
