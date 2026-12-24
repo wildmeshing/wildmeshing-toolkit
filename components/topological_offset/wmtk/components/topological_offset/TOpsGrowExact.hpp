@@ -179,4 +179,76 @@ std::pair<Rational, Vector3r> simplex_min_sq(
     const InputComplex& I,
     const std::vector<Vector3r>& rho);
 
+/// The result of a cut rule on a triangle T (d = 3).
+enum class TriangleRule {
+    NotApplies, ///< the rule applies to neither T nor any edge of T
+    AppliesToAnEdge, ///< the rule applies to an edge of T; "T is not cut"
+    CutsTriangle ///< the rule applies to T and to none of its edges; T is cut at the point
+};
+struct TriangleCut
+{
+    TriangleRule rule = TriangleRule::NotApplies;
+    std::optional<Vector3r> point;
+};
+
+/**
+ * The rise rule on a triangle T = (a, b, c), d = 3 (Implementation; lem:exact-triangle). "The
+ * rise rule tests the edges of a triangle T with no beyond vertex first. If f >= delta + max_tol
+ * at a point of an edge, the rule applies to this edge, and T is not cut. Otherwise the rule
+ * applies to T exactly when f >= delta + max_tol at one of the finitely many points that
+ * lem:exact-triangle(a) names. ... If the rule applies to T and to none of its edges, it cuts T at
+ * a rational point of the open triangle with f >= delta + max_tol - tau', found from one of these
+ * points (lem:exact-triangle(b))."
+ */
+TriangleCut rise_on_triangle(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& f2a,
+    const Rational& f2b,
+    const Rational& f2c,
+    const CutParams& p);
+
+/**
+ * The dip rule on a triangle T (d = 3): "a simplex with no inside vertex and a point with f <=
+ * delta - max_tol is cut at such a point", tested on the edges first as the rise rule ("A simplex
+ * is cut only when the same rule applies to none of its faces"). min_T f^2 is rational and taken
+ * at a rational point (simplex_min_sq); when the rule applies to no edge, that point is in the
+ * open triangle and the cut is there.
+ */
+TriangleCut dip_on_triangle(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& f2a,
+    const Rational& f2b,
+    const Rational& f2c,
+    const CutParams& p);
+
+/**
+ * lem:exact-triangle (a) and (b), for a triangle (a, b, c) with f < bound on its edges (the
+ * caller has tested them), bound > 0. Returns nothing when f < bound on all of the triangle, and
+ * otherwise a rational point of the open triangle with f >= bound - tau_p, checked exactly.
+ *
+ * (a): the points are the common points of two curves C_rho = {q_rho = bound^2} on the plane of
+ * T, for the faces rho of I_0 with q_rho not constant and smaller than bound^2 somewhere on the
+ * plane, when the two curves have finitely many common points. In rational coordinates (X, Y) =
+ * (x - k y, y), k the first of 0, 1, -1, 2, ... for which both have degree 2 in Y and no two real
+ * common points have the same X, these are the real roots X of the resultant in Y (degree at most
+ * 4), with Y a rational function of X. Every test at such a point (in T; for each face, its
+ * nearest point in the face; the squared distance against bound^2) is the sign of a polynomial
+ * with rational coefficients at a real root, decided by the gcd with the squarefree resultant
+ * (zero) or by halving the root's isolating interval until the polynomial has no root in it
+ * (Sturm). (b): rational points that tend to the point of (a), by halving its isolating interval.
+ */
+std::optional<Vector3r> triangle_reaches(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& bound,
+    const Rational& tau_p);
+
 } // namespace wmtk::components::topological_offset::grow_exact

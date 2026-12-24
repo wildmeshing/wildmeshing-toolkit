@@ -710,4 +710,502 @@ std::pair<Rational, Vector3r> simplex_min_sq(
     return {best, best_p};
 }
 
+// ============================================================================================
+// The cut rules on a triangle (d = 3), lem:exact-triangle.
+// ============================================================================================
+
+namespace {
+
+// ---- polynomials in one variable with rational coefficients; P[i] is the coefficient of x^i.
+using Poly = std::vector<Rational>;
+
+void trim(Poly& p)
+{
+    while (!p.empty() && sgn(p.back()) == 0) p.pop_back();
+}
+int deg(const Poly& p)
+{
+    return int(p.size()) - 1;
+}
+Poly padd(const Poly& a, const Poly& b)
+{
+    Poly r(std::max(a.size(), b.size()));
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (i < a.size()) r[i] = r[i] + a[i];
+        if (i < b.size()) r[i] = r[i] + b[i];
+    }
+    trim(r);
+    return r;
+}
+Poly pscale(const Poly& a, const Rational& s)
+{
+    Poly r(a.size());
+    for (size_t i = 0; i < a.size(); ++i) r[i] = a[i] * s;
+    trim(r);
+    return r;
+}
+Poly psub(const Poly& a, const Poly& b)
+{
+    return padd(a, pscale(b, Rational(-1)));
+}
+Poly pmul(const Poly& a, const Poly& b)
+{
+    if (a.empty() || b.empty()) return {};
+    Poly r(a.size() + b.size() - 1);
+    for (size_t i = 0; i < a.size(); ++i)
+        for (size_t j = 0; j < b.size(); ++j) r[i + j] = r[i + j] + a[i] * b[j];
+    trim(r);
+    return r;
+}
+Rational peval(const Poly& p, const Rational& x)
+{
+    Rational r(0);
+    for (int i = deg(p); i >= 0; --i) r = r * x + p[i];
+    return r;
+}
+Poly pderiv(const Poly& p)
+{
+    Poly r;
+    for (int i = 1; i <= deg(p); ++i) r.push_back(p[i] * Rational(double(i)));
+    trim(r);
+    return r;
+}
+/// a = q b + r, b != 0.
+std::pair<Poly, Poly> pdivmod(Poly a, const Poly& b)
+{
+    trim(a);
+    Poly q(std::max(0, deg(a) - deg(b) + 1));
+    while (deg(a) >= deg(b)) {
+        const int s = deg(a) - deg(b);
+        const Rational f = a.back() / b.back();
+        q[s] = f;
+        for (int i = 0; i <= deg(b); ++i) a[i + s] = a[i + s] - f * b[i];
+        a.pop_back();
+        trim(a);
+    }
+    trim(q);
+    return {q, a};
+}
+/// The monic gcd; zero if both are zero.
+Poly pgcd(Poly a, Poly b)
+{
+    trim(a);
+    trim(b);
+    while (!b.empty()) {
+        Poly r = pdivmod(a, b).second;
+        a = b;
+        b = r;
+    }
+    if (!a.empty()) a = pscale(a, Rational(1) / a.back());
+    return a;
+}
+Poly squarefree(const Poly& p)
+{
+    if (deg(p) <= 0) return p;
+    return pdivmod(p, pgcd(p, pderiv(p))).first;
+}
+std::vector<Poly> sturm(const Poly& p)
+{
+    std::vector<Poly> s{p, pderiv(p)};
+    while (!s.back().empty()) {
+        Poly r = pdivmod(s[s.size() - 2], s.back()).second;
+        if (r.empty()) break;
+        s.push_back(pscale(r, Rational(-1)));
+    }
+    return s;
+}
+int sign_changes(const std::vector<Poly>& s, const Rational& x)
+{
+    int n = 0, last = 0;
+    for (const auto& p : s) {
+        const int v = sgn(peval(p, x));
+        if (v == 0) continue;
+        if (last != 0 && v != last) ++n;
+        last = v;
+    }
+    return n;
+}
+/// The number of distinct real roots in (l, r] (Sturm).
+int count_roots(const std::vector<Poly>& s, const Rational& l, const Rational& r)
+{
+    return sign_changes(s, l) - sign_changes(s, r);
+}
+
+/// A real root of a squarefree polynomial S: the rational value, or the only root of S in the
+/// open interval (lo, hi), S(lo) and S(hi) not zero.
+struct RealRoot
+{
+    Poly S;
+    std::vector<Poly> st;
+    bool exact = false;
+    Rational value, lo, hi;
+    void refine()
+    {
+        if (exact) return;
+        const Rational m = (lo + hi) / Rational(2);
+        const int sm = sgn(peval(S, m));
+        if (sm == 0) {
+            exact = true;
+            value = m;
+        } else if (sm == sgn(peval(S, lo)))
+            lo = m;
+        else
+            hi = m;
+    }
+};
+
+std::vector<RealRoot> real_roots(const Poly& S)
+{
+    std::vector<RealRoot> out;
+    if (deg(S) <= 0) return out;
+    const auto st = sturm(S);
+    // Cauchy's bound: every root is smaller than B in magnitude, so S(-B), S(B) != 0.
+    Rational B(0);
+    for (int i = 0; i < deg(S); ++i) B = std::max(B, abs(S[i] / S.back()));
+    B = B + Rational(1);
+    std::vector<std::pair<Rational, Rational>> work{{-B, B}};
+    while (!work.empty()) {
+        auto [l, r] = work.back();
+        work.pop_back();
+        const int n = count_roots(st, l, r);
+        if (n == 0) continue;
+        if (n == 1) {
+            RealRoot x;
+            x.S = S;
+            x.st = st;
+            x.lo = l;
+            x.hi = r;
+            out.push_back(x);
+            continue;
+        }
+        Rational m = (l + r) / Rational(2);
+        while (sgn(peval(S, m)) == 0) m = (l + m) / Rational(2);
+        work.push_back({m, r});
+        work.push_back({l, m});
+    }
+    return out;
+}
+
+/// The sign of P at the root x (lem:exact-triangle, "Deciding": zero exactly when x is a root of
+/// gcd(P, S); otherwise by halving the interval until P has no root in it).
+int sign_at(const Poly& P0, RealRoot& x)
+{
+    Poly P = P0;
+    trim(P);
+    if (P.empty()) return 0;
+    if (x.exact) return sgn(peval(P, x.value));
+    const Poly g = pgcd(P, x.S);
+    if (deg(g) >= 1 && sgn(peval(g, x.lo)) != sgn(peval(g, x.hi))) return 0;
+    if (deg(P) == 0) return sgn(P[0]);
+    const auto sp = sturm(squarefree(P));
+    for (int it = 0; it < 4000; ++it) {
+        if (x.exact) return sgn(peval(P, x.value));
+        if (sgn(peval(P, x.lo)) != 0 && sgn(peval(P, x.hi)) != 0 &&
+            count_roots(sp, x.lo, x.hi) == 0)
+            return sgn(peval(P, x.lo));
+        x.refine();
+    }
+    throw std::logic_error("grow_exact: sign at a real root not decided");
+}
+
+// ---- polynomials of degree at most 2 in the coordinates (x, y) of the plane of T.
+struct Lin
+{
+    Rational c0, cx, cy;
+};
+struct Quad
+{
+    std::array<Rational, 6> c; ///< 1, x, y, x^2, xy, y^2
+};
+Quad lin_mul(const Lin& a, const Lin& b)
+{
+    Quad q;
+    q.c[0] = a.c0 * b.c0;
+    q.c[1] = a.c0 * b.cx + a.cx * b.c0;
+    q.c[2] = a.c0 * b.cy + a.cy * b.c0;
+    q.c[3] = a.cx * b.cx;
+    q.c[4] = a.cx * b.cy + a.cy * b.cx;
+    q.c[5] = a.cy * b.cy;
+    return q;
+}
+Quad quad_axpy(const Quad& q, const Rational& s, const Quad& r) // q + s r
+{
+    Quad o;
+    for (int i = 0; i < 6; ++i) o.c[i] = q.c[i] + s * r.c[i];
+    return o;
+}
+Quad lin_as_quad(const Lin& l)
+{
+    Quad q;
+    q.c[0] = l.c0;
+    q.c[1] = l.cx;
+    q.c[2] = l.cy;
+    return q;
+}
+
+/// A face of I_0 on the plane P(x, y) = a + x u + y v: its barycentric coordinates (linear) and
+/// q (quadratic).
+struct PlaneFace
+{
+    std::vector<Lin> lam;
+    Quad q;
+};
+PlaneFace
+face_on_plane(const InputComplex::Face& F, const Vector3r& a, const Vector3r& u, const Vector3r& v)
+{
+    const Vector3r d0 = sub(a, F.o);
+    PlaneFace out;
+    // |d0 + x u + y v|^2
+    out.q.c[0] = dot(d0, d0);
+    out.q.c[1] = Rational(2) * dot(d0, u);
+    out.q.c[2] = Rational(2) * dot(d0, v);
+    out.q.c[3] = dot(u, u);
+    out.q.c[4] = Rational(2) * dot(u, v);
+    out.q.c[5] = dot(v, v);
+    if (F.n == 1) return out;
+    const int m = F.n - 1;
+    std::array<Lin, 2> g;
+    for (int i = 0; i < m; ++i) g[i] = {dot(F.e[i], d0), dot(F.e[i], u), dot(F.e[i], v)};
+    Lin s0{Rational(1), Rational(0), Rational(0)};
+    for (int i = 0; i < m; ++i) {
+        Lin li{Rational(0), Rational(0), Rational(0)};
+        for (int j = 0; j < m; ++j) {
+            li.c0 = li.c0 + F.Ginv[i][j] * g[j].c0;
+            li.cx = li.cx + F.Ginv[i][j] * g[j].cx;
+            li.cy = li.cy + F.Ginv[i][j] * g[j].cy;
+        }
+        out.q = quad_axpy(out.q, Rational(-1), lin_mul(li, g[i]));
+        s0.c0 = s0.c0 - li.c0;
+        s0.cx = s0.cx - li.cx;
+        s0.cy = s0.cy - li.cy;
+        out.lam.push_back(li);
+    }
+    out.lam.push_back(s0);
+    return out;
+}
+
+/// A quadratic in (x, y) in the coordinates X = x - k y, Y = y, as a polynomial in Y with
+/// coefficients in X: [Y^0, Y^1, Y^2].
+std::array<Poly, 3> in_XY(const Quad& q, const Rational& k)
+{
+    // x = X + k Y
+    std::array<Poly, 3> r;
+    r[0] = Poly{q.c[0], q.c[1], q.c[3]};
+    r[1] = Poly{q.c[1] * k + q.c[2], Rational(2) * k * q.c[3] + q.c[4]};
+    r[2] = Poly{q.c[3] * k * k + q.c[4] * k + q.c[5]};
+    for (auto& p : r) trim(p);
+    return r;
+}
+
+/// The smallest value of a convex quadratic q >= 0 on the plane; nothing if q is constant.
+std::optional<Rational> plane_min(const Quad& q)
+{
+    const auto& c = q.c;
+    if (sgn(c[1]) == 0 && sgn(c[2]) == 0 && sgn(c[3]) == 0 && sgn(c[4]) == 0 && sgn(c[5]) == 0)
+        return std::nullopt;
+    // grad = 0: [2 c3, c4; c4, 2 c5] (x, y) = -(c1, c2)
+    auto val = [&](const Rational& x, const Rational& y) {
+        return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y + c[5] * y * y;
+    };
+    if (auto z = solve({{Rational(2) * c[3], c[4]}, {c[4], Rational(2) * c[5]}}, {-c[1], -c[2]}))
+        return val((*z)[0], (*z)[1]);
+    // Rank 1 (a pair of parallel lines): the system is consistent, as q is bounded below.
+    Rational x(0), y(0);
+    if (sgn(c[3]) != 0)
+        x = -c[1] / (Rational(2) * c[3]);
+    else if (sgn(c[5]) != 0)
+        y = -c[2] / (Rational(2) * c[5]);
+    else
+        throw std::logic_error("grow_exact: a quadratic bounded below with no square term");
+    if (Rational(2) * c[3] * x + c[4] * y != -c[1] || c[4] * x + Rational(2) * c[5] * y != -c[2])
+        throw std::logic_error("grow_exact: a convex quadratic with no minimum");
+    return val(x, y);
+}
+
+/// A common point of two curves: X a real root, Y = N(X) / M(X), M(X) != 0.
+struct CommonPoint
+{
+    RealRoot X;
+    Poly N, M;
+    /// The sign of a quadratic in (x, y) at the point: G = F0 M^2 + F1 N M + F2 N^2.
+    int sign(const Quad& F, const Rational& k)
+    {
+        auto f = in_XY(F, k);
+        Poly G = padd(padd(pmul(f[0], pmul(M, M)), pmul(f[1], pmul(N, M))), pmul(f[2], pmul(N, N)));
+        return sign_at(G, X);
+    }
+};
+
+/// The common points of {p1 = 0} and {p2 = 0} (in (X, Y) coordinates, both of degree 2 in Y), or
+/// nothing if k does not separate them (two real common points with the same X).
+std::optional<std::vector<CommonPoint>> common_points(
+    const std::array<Poly, 3>& p1,
+    const std::array<Poly, 3>& p2)
+{
+    const Rational A1 = p1[2][0], A2 = p2[2][0];
+    const Poly &b1 = p1[1], &c1 = p1[0], &b2 = p2[1], &c2 = p2[0];
+    // Res_Y = (A1 c2 - A2 c1)^2 - (A1 b2 - A2 b1)(b1 c2 - b2 c1)
+    const Poly u = psub(pscale(c2, A1), pscale(c1, A2));
+    const Poly w = psub(pscale(b2, A1), pscale(b1, A2));
+    const Poly z = psub(pmul(b1, c2), pmul(b2, c1));
+    const Poly res = psub(pmul(u, u), pmul(w, z));
+    std::vector<CommonPoint> out;
+    if (res.empty()) return out; // a common factor: infinitely many common points
+    // Eliminating Y^2: A2 p1 - A1 p2 = L1 Y + L0.
+    const Poly L1 = psub(pscale(b1, A2), pscale(b2, A1));
+    const Poly L0 = psub(pscale(c1, A2), pscale(c2, A1));
+    for (auto& X : real_roots(squarefree(res))) {
+        CommonPoint P;
+        P.X = X;
+        if (sign_at(L1, P.X) != 0) {
+            P.N = pscale(L0, Rational(-1));
+            P.M = L1;
+        } else {
+            // p1, p2 proportional at X: both Y-roots are common; k must make them one.
+            const Poly disc = psub(pmul(b1, b1), pscale(c1, Rational(4) * A1));
+            if (sign_at(disc, P.X) != 0) return std::nullopt;
+            P.N = pscale(b1, Rational(-1));
+            P.M = Poly{Rational(2) * A1};
+        }
+        out.push_back(P);
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<Vector3r> triangle_reaches(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& bound,
+    const Rational& tau_p)
+{
+    const auto faces = I.faces_near({a, b, c});
+    const Vector3r u = sub(b, a), v = sub(c, a);
+    const Rational c2 = bound * bound;
+    std::vector<PlaneFace> pf;
+    for (const int fi : faces) pf.push_back(face_on_plane(I.faces()[fi], a, u, v));
+    // The curves C_rho: q_rho not constant and smaller than bound^2 somewhere on the plane.
+    std::vector<int> Rset;
+    for (int i = 0; i < int(pf.size()); ++i) {
+        auto m = plane_min(pf[i].q);
+        if (m && *m < c2) Rset.push_back(i);
+    }
+    Quad cq;
+    cq.c[0] = c2;
+    const Lin tx{Rational(0), Rational(1), Rational(0)}, ty{Rational(0), Rational(0), Rational(1)},
+        tz{Rational(1), Rational(-1), Rational(-1)};
+    for (size_t ii = 0; ii < Rset.size(); ++ii) {
+        for (size_t jj = ii + 1; jj < Rset.size(); ++jj) {
+            const Quad q1 = quad_axpy(pf[Rset[ii]].q, Rational(-1), cq);
+            const Quad q2 = quad_axpy(pf[Rset[jj]].q, Rational(-1), cq);
+            std::optional<std::vector<CommonPoint>> pts;
+            Rational k(0);
+            for (int ki = 0; ki < 64 && !pts; ++ki) {
+                k = Rational(double(ki % 2 ? (ki + 1) / 2 : -(ki / 2)));
+                const auto p1 = in_XY(q1, k), p2 = in_XY(q2, k);
+                if (p1[2].empty() || p2[2].empty()) continue;
+                pts = common_points(p1, p2);
+            }
+            if (!pts)
+                throw std::logic_error("grow_exact: no coordinates separate the common points");
+            for (auto& P : *pts) {
+                // In T.
+                if (P.sign(lin_as_quad(tx), k) < 0 || P.sign(lin_as_quad(ty), k) < 0 ||
+                    P.sign(lin_as_quad(tz), k) < 0)
+                    continue;
+                // f >= bound: every face active at P has q >= bound^2.
+                bool ge = true;
+                for (const auto& F : pf) {
+                    bool active = true;
+                    for (const auto& l : F.lam)
+                        if (P.sign(lin_as_quad(l), k) < 0) {
+                            active = false;
+                            break;
+                        }
+                    if (active && P.sign(quad_axpy(F.q, Rational(-1), cq), k) < 0) {
+                        ge = false;
+                        break;
+                    }
+                }
+                if (!ge) continue;
+                // (b): rational points that tend to P, until one is in the open triangle with
+                // f >= bound - tau_p.
+                const Rational lim = bound - tau_p;
+                for (int it = 0; it < 4000; ++it) {
+                    const Rational X = P.X.exact ? P.X.value : (P.X.lo + P.X.hi) / Rational(2);
+                    const Rational Mx = peval(P.M, X);
+                    if (sgn(Mx) != 0) {
+                        const Rational Y = peval(P.N, X) / Mx, x = X + k * Y;
+                        if (sgn(x) > 0 && sgn(Y) > 0 && x + Y < Rational(1)) {
+                            const Vector3r pt = affine(a, u, v, x, Y);
+                            if (f_ge(f2_over(I, faces, pt), lim)) return pt;
+                        }
+                    }
+                    if (P.X.exact)
+                        throw std::logic_error("grow_exact: the rational point of (a) fails (b)");
+                    P.X.refine();
+                }
+                throw std::logic_error("grow_exact: no rational point for lem:exact-triangle(b)");
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+TriangleCut rise_on_triangle(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& f2a,
+    const Rational& f2b,
+    const Rational& f2c,
+    const CutParams& p)
+{
+    if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond ||
+        side(f2c, p) == Side::Beyond)
+        return {};
+    const Rational bound = p.delta + p.max_tol;
+    if (edge_max_ge(I, a, b, bound) || edge_max_ge(I, b, c, bound) || edge_max_ge(I, c, a, bound))
+        return {TriangleRule::AppliesToAnEdge, std::nullopt};
+    auto pt = triangle_reaches(I, a, b, c, bound, p.tau_p);
+    if (!pt) return {};
+    return {TriangleRule::CutsTriangle, pt};
+}
+
+TriangleCut dip_on_triangle(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Vector3r& c,
+    const Rational& f2a,
+    const Rational& f2b,
+    const Rational& f2c,
+    const CutParams& p)
+{
+    if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside ||
+        side(f2c, p) == Side::Inside)
+        return {};
+    const Rational bound = p.delta - p.max_tol;
+    if (sgn(bound) < 0) return {};
+    const std::array<std::array<Vector3r, 2>, 3> edges{{{{a, b}}, {{b, c}}, {{c, a}}}};
+    for (const auto& e : edges)
+        if (f_le(simplex_min_sq(I, {e[0], e[1]}).first, bound))
+            return {TriangleRule::AppliesToAnEdge, std::nullopt};
+    auto [m2, pt] = simplex_min_sq(I, {a, b, c});
+    if (!f_le(m2, bound)) return {};
+    // pt in the open triangle: its barycentric coordinates in the plane of T are positive. As the
+    // rule applies to no edge, the minimum is not taken on the boundary.
+    const Vector3r u = sub(b, a), v = sub(c, a), w = sub(pt, a);
+    const Rational uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), det = uu * vv - uv * uv;
+    const Rational x = (vv * dot(w, u) - uv * dot(w, v)) / det,
+                   y = (uu * dot(w, v) - uv * dot(w, u)) / det;
+    if (!(sgn(x) > 0 && sgn(y) > 0 && x + y < Rational(1)))
+        throw std::logic_error("grow_exact: dip point on the boundary of the triangle");
+    return {TriangleRule::CutsTriangle, pt};
+}
+
 } // namespace wmtk::components::topological_offset::grow_exact

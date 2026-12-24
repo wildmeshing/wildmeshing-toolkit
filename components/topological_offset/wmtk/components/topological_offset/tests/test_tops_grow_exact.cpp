@@ -152,3 +152,114 @@ TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
         root_on_edge(I, P3(Q(1), Q(0)), P3(Q(2), Q(0)), Q(1), Q(400), p),
         std::logic_error);
 }
+
+// ---- the rise rule on a triangle (d = 3).
+
+TEST_CASE("grow-exact-rise-on-triangle-circumcenter", "[grow_exact]")
+{
+    // I = the points (0,0,0), (4,0,0), (2,4,0), T the same triangle: the edge maximum is sqrt 5,
+    // and f = 5/2 at the circumcenter (2, 3/2, 0).
+    const std::vector<Vector3r> V{P3(Q(0), Q(0)), P3(Q(4), Q(0)), P3(Q(2), Q(4))};
+    const InputComplex I(V, {{0}, {1}, {2}});
+    CHECK(I.sq_dist(P3(Q(2), Q(3, 2))) == Q(25, 4));
+    for (const auto& [bound, applies] : std::vector<std::pair<Rational, bool>>{
+             {Q(12, 5), true},
+             {Q(5, 2), true},
+             {Q(51, 20), false}}) {
+        const auto p = params(Q(2), Q(1, 4), bound - Q(2), Q(1, 20));
+        const auto r = rise_on_triangle(I, V[0], V[1], V[2], Q(0), Q(0), Q(0), p);
+        if (!applies) {
+            CHECK(r.rule == TriangleRule::NotApplies);
+            continue;
+        }
+        REQUIRE(r.rule == TriangleRule::CutsTriangle);
+        REQUIRE(r.point);
+        CHECK(f_ge(I.sq_dist(*r.point), bound - p.tau_p));
+        CHECK((*r.point)[2] == Q(0));
+    }
+    // A bound the edges reach: the rule applies to an edge, T is not cut.
+    const auto pe = params(Q(2), Q(1, 4), Q(1, 5), Q(1, 20)); // bound 11/5 < sqrt 5
+    CHECK(
+        rise_on_triangle(I, V[0], V[1], V[2], Q(0), Q(0), Q(0), pe).rule ==
+        TriangleRule::AppliesToAnEdge);
+}
+
+TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
+{
+    // lem:exact-triangle(c): f >= 1 on T only at an irrational point P, where f = 1.
+    const std::vector<Vector3r> V{
+        P3(Q(0), Q(1), Q(0)),
+        P3(Q(1), Q(1), Q(1)),
+        P3(Q(7, 5), Q(1, 2), Q(0)),
+        P3(Q(17, 5), Q(3, 2), Q(-2)),
+        P3(Q(59, 45), Q(88, 45), Q(8, 9))};
+    const InputComplex I(V, {{0, 1}, {2, 3}, {4}});
+    const Vector3r u = P3(Q(1), Q(3, 2)), v = P3(Q(3, 2), Q(3, 2)), w = P3(Q(5, 4), Q(2));
+    const auto p = params(Q(9, 10), Q(1, 20), Q(1, 10), Q(1, 40));
+    const auto r = rise_on_triangle(I, u, v, w, I.sq_dist(u), I.sq_dist(v), I.sq_dist(w), p);
+    REQUIRE(r.rule == TriangleRule::CutsTriangle);
+    REQUIRE(r.point);
+    CHECK(f_ge(I.sq_dist(*r.point), Q(1) - p.tau_p));
+    CHECK(!f_ge(I.sq_dist(*r.point), Q(1))); // T has no rational point with f >= 1
+    CHECK(!triangle_reaches(I, u, v, w, Q(1001, 1000), Q(1, 1000)));
+}
+
+TEST_CASE("grow-exact-rise-on-triangle-strip", "[grow_exact]")
+{
+    // A segment of I parallel to the plane of T (its curve is a pair of parallel lines) and three
+    // points. Sampled on a fine grid: f < 1.54 on the edges, max f about 1.681 inside.
+    const std::vector<Vector3r> V{
+        P3(Q(-10), Q(0), Q(1)),
+        P3(Q(10), Q(0), Q(1)),
+        P3(Q(0), Q(3)),
+        P3(Q(-2), Q(3, 2)),
+        P3(Q(2), Q(3, 2))};
+    const InputComplex I(V, {{0, 1}, {2}, {3}, {4}});
+    const Vector3r a = P3(Q(-1), Q(1)), b = P3(Q(1), Q(1)), c = P3(Q(0), Q(2));
+    const auto pt = triangle_reaches(I, a, b, c, Q(8, 5), Q(1, 100));
+    REQUIRE(pt);
+    CHECK(f_ge(I.sq_dist(*pt), Q(8, 5) - Q(1, 100)));
+    CHECK(!triangle_reaches(I, a, b, c, Q(17, 10), Q(1, 100)));
+}
+
+TEST_CASE("grow-exact-rise-on-triangle-four-points", "[grow_exact]")
+{
+    // Two lines through the origin with directions (1,0,1) and (0,1,1): on z = 0 their curves are
+    // the ellipses x^2/2 + y^2 = c^2 and x^2 + y^2/2 = c^2, which meet in 4 points, two by two on
+    // one line x = const; T's legs are along x and y, so two common points have the same first
+    // coordinate and the coordinates must be sheared. A point caps the region. Sampled: f < 1.036
+    // on the edges, max f about 1.0501 inside.
+    const std::vector<Vector3r> V{
+        P3(Q(-5), Q(0), Q(-5)),
+        P3(Q(5), Q(0), Q(5)),
+        P3(Q(0), Q(-5), Q(-5)),
+        P3(Q(0), Q(5), Q(5)),
+        P3(Q(8, 5), Q(8, 5))};
+    const InputComplex I(V, {{0, 1}, {2, 3}, {4}});
+    const Vector3r a = P3(Q(68, 100), Q(68, 100)), b = P3(Q(108, 100), Q(68, 100)),
+                   c = P3(Q(68, 100), Q(108, 100));
+    const auto pt = triangle_reaches(I, a, b, c, Q(26, 25), Q(1, 100));
+    REQUIRE(pt);
+    CHECK(f_ge(I.sq_dist(*pt), Q(26, 25) - Q(1, 100)));
+    CHECK(!triangle_reaches(I, a, b, c, Q(53, 50), Q(1, 100)));
+}
+
+TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
+{
+    // I = the point (1,1,1); T = (0,0,0), (3,0,0), (0,3,0): min f = 1 at (1,1,0).
+    const InputComplex I(std::vector<Vector3r>{P3(Q(1), Q(1), Q(1))}, {{0}});
+    const Vector3r a = P3(Q(0), Q(0)), b = P3(Q(3), Q(0)), c = P3(Q(0), Q(3));
+    const auto m = simplex_min_sq(I, {a, b, c});
+    CHECK(m.first == Q(1));
+    CHECK(same(m.second, P3(Q(1), Q(1))));
+    // Vertices: f^2 = 3, 6, 6; with delta = 2, tau = 1/2 they are not inside; the edges' smallest
+    // f is sqrt 2 (at (1,0,0) and (0,1,0)) and sqrt(3/2) on the edge x + y = 3.
+    const auto p = params(Q(2), Q(1, 2), Q(4, 5), Q(1, 4)); // bound 6/5: T only
+    const auto r = dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
+    REQUIRE(r.rule == TriangleRule::CutsTriangle);
+    CHECK(same(*r.point, P3(Q(1), Q(1))));
+    const auto pe = params(Q(2), Q(1, 2), Q(1, 2), Q(1, 4)); // bound 3/2 >= sqrt 2: an edge
+    CHECK(
+        dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), pe).rule ==
+        TriangleRule::AppliesToAnEdge);
+}
