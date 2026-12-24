@@ -1043,6 +1043,20 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (m_face_attribute[fid_abc].m_surface_class != m_face_attribute[fid_abd].m_surface_class) {
         return swap_reject(SwapReject::app_class_mismatch);
     }
+    // "The other two triangles on their four vertices, which are in I exactly when the replaced
+    // ones are", and so for every tracked complex (main.tex, Implementation). In a 3-2 the two,
+    // (a,c,d) and (b,c,d), are faces of the cell (a,b,c,d) it removes. One on the domain wall has
+    // no cell beyond it, so it would leave the region of the removed cell, which the replaced
+    // triangles are in, and the engine would write the surface's marks over the wall's
+    // (m_is_bbox_fs), which is no tracked face. Refused.
+    if (tids.size() == 3) {
+        for (const size_t x : {a, b}) {
+            const size_t fid = std::get<1>(tuple_from_face(std::array<size_t, 3>{{x, c, d}}));
+            if (m_face_attribute[fid].m_is_bbox_fs >= 0) {
+                return swap_reject(SwapReject::app_mask_mismatch);
+            }
+        }
+    }
     // A flip across a junction would detach the new diagonal from one of the boundaries the old
     // faces lay on: a region-class flip is refused unless both faces separate the same two tag
     // sets (the wall counting as its own side), read live off the incident cells. The engine's

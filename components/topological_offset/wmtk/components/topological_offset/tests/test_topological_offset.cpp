@@ -2835,6 +2835,244 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
     }
 }
 
+TEST_CASE("surface-flip-membership", "[offset][3d]")
+{
+    // "For d = 3 a swap may instead replace two triangles of a tracked surface, both in I or both
+    // not, by the other two triangles on their four vertices, which are in I exactly when the
+    // replaced ones are, and a tetrahedron that it makes is then in I exactly when the tetrahedra
+    // that it removes on the same side of the surface are, or, if the two triangles that take the
+    // place of the replaced ones are faces of a tetrahedron that it removes, exactly when the other
+    // tetrahedra that it removes are; any other simplex that it makes is in I exactly when it is a
+    // face of one that is. Membership in every tracked complex follows these rules" (main.tex,
+    // Implementation). The engine's whole swap runs, 3-2, 4-4 and 5-6, on an edge (a,b) between two
+    // regions: the tracked triangles (a,b,c) and (a,b,d) are replaced by (a,c,d) and (b,c,d). The
+    // two sides carry the tags {a} and {b} and every pair of different labels, and once no label
+    // but the replaced triangles' own 1 (I is the sheet between the regions). The removed
+    // tetrahedron (a,b,c,d) of the 3-2 is the one with the two new triangles as faces.
+    const size_t a = 0, b = 1, c = 2, d = 3;
+    struct Fixture
+    {
+        std::string name;
+        std::vector<Vector3d> V;
+        std::vector<std::array<int, 4>> T; // the ring first
+        std::vector<int> side; // of each cell, 0 or 1
+        std::map<size_t, int> side_of; // of the ring's vertices but c and d, for the new cells
+        size_t n_ring, n_new;
+    };
+    const double q3 = std::sqrt(3.), q6 = std::sqrt(6.);
+    std::vector<Fixture> fixtures;
+    {
+        // Two regular tets on (c,d,e), with apexes a and b, are what the 3-2 makes; a, c and d lie
+        // in the plane x = 0, and a cell of (a,b,c,d)'s side is beyond (a,c,d) and (b,c,d).
+        const Vector3d vc(0., 0., 0.), vd(0., 1., 0.), va(0., 0.5, q3 / 2.),
+            ve(q6 / 3., 0.5, q3 / 6.);
+        const Vector3d vb = 2. / 3. * (vc + vd + ve) - va;
+        const Vector3d p(-q6 / 3., 0.5, q3 / 6.), q = 2. / 3. * (vb + vc + vd) - va;
+        fixtures.push_back(
+            {"3-2",
+             {va, vb, vc, vd, ve, q, p},
+             {{{0, 1, 2, 3}}, {{0, 1, 3, 4}}, {{0, 1, 4, 2}}, {{1, 2, 3, 5}}, {{0, 2, 3, 6}}},
+             {0, 1, 1, 0, 0},
+             {{4, 1}},
+             3,
+             2});
+    }
+    fixtures.push_back(
+        {"4-4",
+         {{0., 0., 1.3},
+          {0., 0., -1.3},
+          {0.8, 0., 0.},
+          {-0.8, 0., 0.},
+          {0., 1., 0.},
+          {0., -1., 0.}},
+         {{{0, 1, 2, 4}}, {{0, 1, 4, 3}}, {{0, 1, 3, 5}}, {{0, 1, 5, 2}}},
+         {0, 0, 1, 1},
+         {{4, 0}, {5, 1}},
+         4,
+         4});
+    {
+        // the ring c, 4 | d, 5, 6
+        std::vector<Vector3d> V = {{0., 0., 2.}, {0., 0., -2.}, {}, {}, {}, {}, {}};
+        const std::array<size_t, 5> ring{{2, 4, 3, 5, 6}};
+        for (int i = 0; i < 5; ++i) {
+            const double t = 2. * M_PI * i / 5.;
+            V[ring[size_t(i)]] = Vector3d(std::cos(t), std::sin(t), 0.);
+        }
+        fixtures.push_back(
+            {"5-6",
+             V,
+             {{{0, 1, 2, 4}}, {{0, 1, 4, 3}}, {{0, 1, 3, 5}}, {{0, 1, 5, 6}}, {{0, 1, 6, 2}}},
+             {0, 0, 1, 1, 1},
+             {{4, 0}, {5, 1}, {6, 1}},
+             5,
+             6});
+    }
+    // The cells' tags {a} and {b} by side; labels, one per cell; sheet: the triangles between the
+    // sides carry label 1 of their own. x_min: the box's plane x = x_min.
+    const auto make = [&](Parameters& param,
+                          const Fixture& fx,
+                          const std::vector<int>& labels,
+                          const bool sheet,
+                          const double x_min) {
+        param.envelope_size = 10.; // the envelopes are not what is tested
+        param.box_min = Vector3d(x_min, -10., -10.);
+        param.box_max = Vector3d(10., 10., 10.);
+        Eigen::MatrixXd V(fx.V.size(), 3);
+        for (size_t i = 0; i < fx.V.size(); ++i) V.row(int(i)) = fx.V[i].transpose();
+        Eigen::MatrixXi T(fx.T.size(), 4);
+        MatrixSi Tags(int(fx.T.size()), 2);
+        for (size_t i = 0; i < fx.T.size(); ++i) {
+            const auto t = positive(V, fx.T[i]);
+            for (int j = 0; j < 4; ++j) T(int(i), j) = t[size_t(j)];
+            Tags.coeffRef(int(i), fx.side[i]) = 1;
+        }
+        auto mesh = std::make_unique<TopoOffsetTetMesh>(param, 0);
+        MatrixXd V_env_dummy;
+        MatrixXi F_env_dummy;
+        mesh->init_from_image(V, T, Tags, V_env_dummy, F_env_dummy, {"a", "b"});
+        mesh->m_op_rules = TopoOffsetTetMesh::OpRules::TetWild; // as Growth's remeshing swaps
+        std::vector<size_t> tids;
+        for (size_t i = 0; i < fx.T.size(); ++i) {
+            mesh->m_tet_attribute[i].label = labels[i];
+            mesh->m_tet_attribute[i].m_quality = mesh->get_quality(mesh->tuple_from_tet(i));
+            tids.push_back(i);
+        }
+        for (const size_t x : {c, d}) {
+            const auto [f, fid] = mesh->tuple_from_face(std::array<size_t, 3>{{a, b, x}});
+            (void)f;
+            REQUIRE(mesh->m_face_attribute[fid].m_is_surface_fs);
+            if (sheet) mesh->m_face_extra[fid].label = 1;
+        }
+        mesh->close_labels(tids);
+        return mesh;
+    };
+    const auto flip = [&](TopoOffsetTetMesh& m, const Fixture& fx, auto& made) {
+        const auto e = m.tuple_from_edge({{a, b}});
+        return fx.n_ring == 3   ? m.swap_edge(e, made)
+               : fx.n_ring == 4 ? m.swap_edge_44(e, made)
+                                : m.swap_edge_56(e, made);
+    };
+    const auto fid_of = [](const TopoOffsetTetMesh& m, const size_t x, const size_t y, size_t z) {
+        return std::get<1>(m.tuple_from_face(std::array<size_t, 3>{{x, y, z}}));
+    };
+
+    const std::vector<std::array<int, 3>> cases = {
+        {{1, 0, 0}},
+        {{0, 1, 0}},
+        {{2, 0, 0}},
+        {{0, 2, 0}},
+        {{1, 2, 0}},
+        {{2, 1, 0}},
+        {{2, 2, 0}},
+        {{0, 0, 1}}}; // labels of the two sides; sheet
+    for (const Fixture& fx : fixtures) {
+        for (const auto& [l0, l1, sheet] : cases) {
+            INFO(fx.name << ", labels " << l0 << " / " << l1 << ", sheet " << sheet);
+            const std::array<int, 2> lab{{l0, l1}};
+            std::vector<int> labels;
+            for (const int s : fx.side) labels.push_back(lab[size_t(s)]);
+            Parameters param;
+            auto m = make(param, fx, labels, sheet, -10.);
+            const std::array<CellTag, 2> tag{
+                {m->m_tet_attribute[0].tag, m->m_tet_attribute[2].tag}};
+            REQUIRE(tag[0] != tag[1]);
+            const size_t old_f = fid_of(*m, a, b, c);
+            const bool old_in_i = m->m_face_extra[old_f].label == 1;
+            REQUIRE((m->m_face_extra[fid_of(*m, a, b, d)].label == 1) == old_in_i);
+            const auto old_labels = m->m_face_attribute[old_f].labels();
+            std::set<std::array<size_t, 3>> old_faces;
+            for (const auto& f : m->get_faces()) {
+                auto vs = m->get_face_vids(f);
+                std::sort(vs.begin(), vs.end());
+                old_faces.insert(vs);
+            }
+
+            std::vector<TopoOffsetTetMesh::Tuple> made;
+            REQUIRE(flip(*m, fx, made));
+            // the cells it made: every cell but the outer ones
+            std::vector<size_t> cells;
+            for (const auto& t : m->get_tets()) {
+                const auto vs = m->oriented_tet_vids(t);
+                const auto s = std::find_if(vs.begin(), vs.end(), [&](const size_t v) {
+                    return fx.side_of.count(v) != 0;
+                });
+                if (s != vs.end()) cells.push_back(t.tid(*m));
+            }
+            REQUIRE(cells.size() == fx.n_new);
+            for (const size_t t : cells) {
+                int side = -1;
+                for (const size_t v : m->oriented_tet_vids(t)) {
+                    const auto it = fx.side_of.find(v);
+                    if (it == fx.side_of.end()) continue;
+                    CHECK((side == -1 || side == it->second));
+                    side = it->second;
+                }
+                const auto& x = m->m_tet_attribute[t];
+                CHECK(x.label == lab[size_t(side)]);
+                CHECK(x.tag == tag[size_t(side)]);
+                // a triangle it makes other than the two is a face of its cells alone
+                for (int j = 0; j < 4; ++j) {
+                    const auto f = m->tuple_from_face(t, j);
+                    auto vs = m->get_face_vids(f);
+                    std::sort(vs.begin(), vs.end());
+                    if (vs[1] == c && vs[2] == d) continue; // (a,c,d), (b,c,d)
+                    if (old_faces.count(vs)) continue;
+                    CHECK(!m->m_face_attribute[f.fid(*m)].m_is_surface_fs);
+                    CHECK(m->m_face_extra[f.fid(*m)].label == lab[size_t(side)]);
+                }
+            }
+            for (const size_t x : {a, b}) {
+                const size_t fid = fid_of(*m, x, c, d);
+                CHECK(m->m_face_attribute[fid].m_is_surface_fs);
+                CHECK(m->m_face_attribute[fid].labels() == old_labels);
+                CHECK((m->m_face_extra[fid].label == 1) == old_in_i);
+                // in the regions of the two sides, as the replaced triangles were
+                const auto f = std::get<0>(m->tuple_from_face(std::array<size_t, 3>{{x, c, d}}));
+                const auto o = f.switch_tetrahedron(*m);
+                REQUIRE(o);
+                CHECK(
+                    std::set<CellTag>{
+                        m->m_tet_attribute[f.tid(*m)].tag,
+                        m->m_tet_attribute[o->tid(*m)].tag} == std::set<CellTag>{tag[0], tag[1]});
+            }
+            CHECK(
+                (m->m_edge_attribute[m->tuple_from_edge({{c, d}}).eid(*m)].label == 1) == old_in_i);
+        }
+        // A side whose cells are not all in O or all not: refused, nothing changes.
+        {
+            INFO(fx.name << ", one side in O and not in O");
+            std::vector<int> labels(fx.T.size(), 0);
+            labels[2] = 2; // of two or three cells of the second side
+            Parameters param;
+            auto m = make(param, fx, labels, false, -10.);
+            std::vector<TopoOffsetTetMesh::Tuple> made;
+            CHECK(!flip(*m, fx, made));
+            REQUIRE(m->get_tets().size() == fx.T.size());
+            for (size_t t = 0; t < fx.T.size(); ++t)
+                CHECK(m->m_tet_attribute[t].label == labels[t]);
+        }
+    }
+    // The 3-2 with (a,c,d) on the domain boundary, no cell beyond it: the triangle would leave the
+    // region {a}, which the replaced triangles are in, and carry the surface's marks in place of
+    // the wall's. Refused.
+    {
+        Fixture fx = fixtures[0];
+        fx.V.pop_back();
+        fx.T.pop_back();
+        fx.side.pop_back();
+        Parameters param;
+        auto m = make(param, fx, {0, 0, 0, 0}, false, 0.);
+        const size_t wall = fid_of(*m, a, c, d);
+        REQUIRE(m->m_face_attribute[wall].m_is_bbox_fs == 0);
+        REQUIRE(!m->m_face_attribute[wall].m_is_surface_fs);
+        std::vector<TopoOffsetTetMesh::Tuple> made;
+        CHECK(!flip(*m, fx, made));
+        const auto& x = m->m_face_attribute[fid_of(*m, a, c, d)];
+        CHECK(x.m_is_bbox_fs == 0);
+        CHECK(!x.m_is_surface_fs);
+    }
+}
+
 TEST_CASE("swap-face-gate-on-energy", "[offset][3d]")
 {
     // The face swap's gate (TopoOffsetTetMesh::swap_face_before()) compares the sum of the energy
