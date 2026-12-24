@@ -2127,19 +2127,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         cr_tau,
         cr_taup,
         max_tol);
-    // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
-    // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
-    // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
-    // forbidden set. "edge": also every front edge's midpoint. "face": as "edge". "max": every
-    // point of every front edge in the tolerance band, exactly (min_distance() and
-    // max_distance(); exempt, as under "edge", an edge whose midpoint lies within l_k of the
-    // forbidden set). The rest (only edges whose ends lie on the level set, the l_k floor, the
-    // splits after R3 with the sizing halved, the failures holding the exit) and what measured it
-    // as 3D's.
+    // settle_mark: the tested points of the exit test's max_tol clause, "the front vertices, and
+    // optionally the midpoints of the front edges or the centroids of the front faces" (main.tex,
+    // Implementation): "vertex", "edge" or "face". For d = 2 the front has no faces. As 3D's.
+    // The spec's default, "vertex_edge", is the offset loop's, so a growth config must set the key.
     const std::string& mark = m_offset_params.settle_mark;
-    // The tested points of the exit test's max_tol clause: the front vertices, and optionally
-    // the midpoints of the front edges or the centroids of the front faces (main.tex,
-    // Implementation): "vertex", "edge" or "face".
     const int settle_level = mark == "vertex" ? 0 : mark == "edge" ? 1 : mark == "face" ? 2 : -1;
     if (settle_level < 0)
         log_and_throw_error(
@@ -2941,18 +2933,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++rs.env_untested[feature_e(a, b)];
         }
     };
-    // settle_mark above "vertex" (see the level's parse): the exit check's test of the front
-    // edges, and the splits of those that fail. As 3D's exit_front(), with edges only.
     struct ExitFront
     {
         size_t edges = 0, verts = 0; // front simplices tested
-        size_t e_fail = 0, v_fail = 0; // failing (edges: not exempt)
-        // Log only: the failing vertices past the level set, and by distance to the forbidden set
-        // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
-        // simplices.
-        size_t v_past = 0, e_past = 0; // e_past: failing edges, midpoint past
-        std::vector<Vector2d> pts; // log only: the failing midpoints and centroids
-        double dev = 0; // log only: their largest |f - delta| / tol
+        size_t e_fail = 0, v_fail = 0; // failing
+        size_t v_beyond = 0; // log only: the front vertices that are beyond
     };
     // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
     // within the vertex tolerance of the target level set, unless it lies inside the level set,
@@ -2966,38 +2951,26 @@ void TopoOffsetTriMesh::t_ops_grow()
     // due at it; a tested midpoint fails when f > delta + max_tol there. settle_mark "edge" tests
     // the midpoints of the front edges, "face" the centroids of the front faces (for d = 2 the
     // front has no faces). No excuse, no split, no change of the sizing.
-    const auto exit_front = [&](const bool split) {
+    const auto exit_front = [&]() {
         ExitFront x;
-        if (split) return x;
-        std::vector<std::array<size_t, 2>> fail_e;
         for (const auto& [a, b] : (settle_level == 1 ? all_edges() : decltype(all_edges()){})) {
             if (band_e(a, b) < 0) continue;
             bool front = false;
             for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
             if (!front) continue;
             ++x.edges;
-            if (dist_k(0, 0.5 * (P(a) + P(b))) > deltas[0] + max_tol) fail_e.push_back({{a, b}});
+            x.e_fail += dist_k(0, 0.5 * (P(a) + P(b))) > deltas[0] + max_tol;
         }
-        std::vector<size_t> fail_v;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
             const bool beyond = dist_k(0, P(v)) > deltas[0] + tols[0];
-            x.v_past += beyond;
-            if (beyond || breaks_c(v)) fail_v.push_back(v);
+            x.v_beyond += beyond;
+            x.v_fail += beyond || breaks_c(v);
         }
-        x.e_fail = fail_e.size();
-        x.e_past = fail_e.size();
-        x.v_fail = fail_v.size();
-        for (const auto& [a, b] : fail_e) x.pts.push_back(0.5 * (P(a) + P(b)));
-        for (const Vector2d& q : x.pts)
-            x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
         return x;
     };
-    // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made.
-    std::vector<size_t> xw;
-    std::vector<Vector2d> xf_prev; // log only: the last after-R3 failing points
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
         const double t0 = elapsed();
@@ -3430,7 +3403,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
             queue2.clear();
-            bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             // The exit check, before R3: no triangle has AMIPS above stop_energy (by amips_q), and
             // settle_mark's tests pass. The quality test (Uday 12-15 night: "We need this guarantee
             // on the result that the amips < stop energy"; the only path since 12-17, before it env
@@ -3479,54 +3451,22 @@ void TopoOffsetTriMesh::t_ops_grow()
                     }
                     sr_prev = worst;
                 }
-                if (settle_level > 0 && !xw.empty()) { // log only
-                    size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
-                    for (const size_t v : xw) {
-                        if (!tuple_from_vertex(v).is_valid(*this)) continue;
-                        ++alive;
-                        front += on_front(v);
-                        const double d = dist_k(0, P(v)) - deltas[0];
-                        (d < -tols[0] ? below : d > tols[0] ? past : on) += 1;
-                    }
-                    logger().info(
-                        "\t[grow] round {} check: of the {} vertices the last after-R3 splits "
-                        "made, after R1 alive {}, on the front {}, below the level set {}, on it "
-                        "{}, past it {}",
-                        round,
-                        xw.size(),
-                        alive,
-                        front,
-                        below,
-                        on,
-                        past);
-                }
                 {
                     const double t0 = elapsed();
-                    const ExitFront x = exit_front(false);
-                    exit_split_after = false; // no split, no halving after R3 (B2, B3)
+                    const ExitFront x = exit_front();
                     r12_exit = r12_exit && x.e_fail == 0 && x.v_fail == 0;
                     logger().info(
-                        "\t[grow] round {} exit check, front edges (settle_mark \"{}\"): edges "
-                        "{} failing {} (shorter than l_k 0), vertices {} failing {} (every edge "
-                        "shorter than l_k 0, skipped: no forbidden simplex in Cl St(v) 0; "
-                        "moved by the last contact slide 0, of them to the target 0, within "
-                        "l_k where that R3d ended 0; made by the last R3 0, after it 0); "
-                        "splits: "
-                        "edges 0, sizing halved at 0; {:.3f} s; failing vertices past the level "
-                        "set {}, "
-                        "by distance "
-                        "to the "
-                        "forbidden set / l_k (none, [1, 2), [2, 4), [4, 8), [8, 16), >= 16) {}; "
-                        "forbidden simplices 0",
+                        "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
+                        "failing "
+                        "{}, vertices {} failing {}, of them beyond {}; {:.3f} s",
                         round,
                         mark,
                         x.edges,
                         x.e_fail,
                         x.verts,
                         x.v_fail,
-                        elapsed() - t0,
-                        x.v_past,
-                        fmt::format("0 0 0 0 0 0"));
+                        x.v_beyond,
+                        elapsed() - t0);
                 }
                 logger().info(
                     "\t[grow] round {} exit check before R3: triangles above stop_energy {} {} "
@@ -3542,56 +3482,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const double t0 = elapsed();
                 remesh_r3(rs);
                 t_r3 = elapsed() - t0;
-                if (settle_level > 0 && !xw.empty()) {
-                    size_t gone = 0;
-                    for (const size_t v : xw) gone += !tuple_from_vertex(v).is_valid(*this);
-                    logger().info(
-                        "\t[grow] round {} R3: of the {} vertices the last after-R3 splits made, "
-                        "R3 removed {}",
-                        round,
-                        xw.size(),
-                        gone);
-                    xw.clear();
-                }
-                if (exit_split_after) {
-                    const size_t cap0 = vert_capacity();
-                    const ExitFront y = exit_front(true);
-                    size_t again = 0; // log only: failing where a failing point was last round
-                    for (const Vector2d& q : y.pts) {
-                        for (const Vector2d& p : xf_prev) {
-                            if ((p - q).norm() < 0.1 * l_term) {
-                                ++again;
-                                break;
-                            }
-                        }
-                    }
-                    logger().info(
-                        "\t[grow] round {} after R3: failing points {}, of them within l_k / 10 of "
-                        "one failing after the last round's R3 {}; largest |f - delta| / tol "
-                        "{:.3g}",
-                        round,
-                        y.pts.size(),
-                        again,
-                        y.dev);
-                    xf_prev = y.pts;
-                    for (size_t v = cap0; v < vert_capacity(); ++v) xw.push_back(v);
-                    logger().info(
-                        "\t[grow] round {} after R3, front edges (settle_mark \"{}\"): "
-                        "failing edges {} (midpoint past the level set {}), failing vertices {} "
-                        "(every edge shorter than l_k 0, skipped 0, moved by this R3's contact "
-                        "slide 0 "
-                        "(to the target 0, within l_k where R3d ended 0; made by this R3 0), "
-                        "not in the fallback's "
-                        "set, "
-                        "not "
-                        "halved 0); after-R3 splits: edges {}, sizing halved at 0",
-                        round,
-                        mark,
-                        y.e_fail,
-                        y.e_past,
-                        y.v_fail,
-                        y.e_fail);
-                }
             }
         }
         run_st.add(st);

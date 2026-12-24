@@ -409,9 +409,10 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 area(f) / (2 delta), i.e. the mean over f of (d - delta)^2 cos(theta) exceeds
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
-    /// The growth loop (t_ops_grow) reads "vertex", "edge", "face" and "max" instead, each adding
-    /// to the one before (TopoOffsetTetMesh::t_ops_grow() and 2D's, where it is parsed); "edge" and
-    /// "face" are its values only, and a growth config must set the key.
+    /// The growth loop (t_ops_grow) reads "vertex", "edge" and "face" instead, the tested points of
+    /// its exit test: the front vertices, and optionally the midpoints of the front edges or the
+    /// centroids of the front faces (TopoOffsetTetMesh::t_ops_grow() and 2D's); "edge" and "face"
+    /// are its values only, and a growth config must set the key.
     std::string settle_mark = "vertex_edge";
     /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
     /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.

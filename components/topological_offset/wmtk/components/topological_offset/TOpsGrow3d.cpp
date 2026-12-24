@@ -3573,52 +3573,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     if (!envelope_for(-1))
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop needs the input's envelope");
-    // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, four levels, each
-    // adding to the one before. "vertex": every front vertex on the level set (|f_k - delta_k| <=
-    // tol_k) or within l_k of the forbidden set (the simplices whose tags forbid them to the
-    // band). "edge": also every front edge's midpoint. "face": also every front face's centroid.
-    // "max": every point of every front face in the tolerance band, exactly (in_band() below;
-    // exempt, as under "face", a face whose centroid lies within l_k of the forbidden set). A
-    // front edge or face: a simplex of O in a band with a tet in no band at it (on_front() one
-    // dimension up). Above "vertex" the test runs at every round's check, on the edges and faces
-    // whose vertices all lie on the level set; an edge shorter than l_k and a face whose longest
-    // edge is are exempt (Uday 12-17). A failure holds the exit; after R3, on the mesh R3 leaves,
-    // the sizing scalar is halved at the failing edges' and faces' vertices and each failing edge
-    // is split at its midpoint, each failing face at its centroid and then each new edge that
-    // fails. The distance to the forbidden set is exact (Uday: "exact over sampled"), by a
-    // spatial tree over the current mesh's forbidden simplices, built at each check. Why: a front
-    // whose vertices all pass can still leave its edges and faces off the level set (a chord
-    // across a curved level set, a face spanning a notch of A). The growth loop reads only these
-    // four values; the spec's default, "vertex_edge", is the offset loop's, so a growth config
-    // must set the key.
-    // MEASURED (wall and two_segments, max_rounds 30), each part of the rule: testing edges and
-    // faces with a vertex off the level set, neither converges: at quiet checks 689-2597 front
-    // vertices fail the same test, and the splits grow each round (wall: 3478 -> 7796 in rounds 4
-    // to 12). These are fronts stopped by contact off the level set: wall's 1-16 l_k from the
-    // forbidden surface (663 of 689 with a forbidden simplex in a tet at them); two_segments' at
-    // the band's contact with itself, with no tag-forbidden set. Splitting at the check, before
-    // R3, neither converges either: R3b collapses each split vertex before R1 reads it (wall,
-    // round 20: 12 splits, 12 R3b length collapses; the mesh the same in rounds 12-30). Splitting
-    // after R3 without halving the sizing: of the 9 cases of SUBSET9, r10_sphere_convex_a_in
-    // reaches the cap (2 -> 30 rounds: 1-3 face splits every other round from round 5 on), and of
-    // the 65 2D cases scene_d0.2_in (2 -> 100 rounds): the next R3's collapses removed 416 of the
-    // 461 split vertices on r10_sphere_convex_a_in, 1493 of 1610 in double_sphere_through's round
-    // 2. With the halving, every level converges on SUBSET9 and on the 65 2D cases (12-17; rounds,
-    // wall in s, worst AMIPS; "vertex": 26, 118, 83.7 and 151, 31, 94.7): "edge" 47, 233, 95.4
-    // and 298, 63, 94.1; "face" 55, 277, 69.4 (2D: as "edge"); "max" 77, 402, 98.7 and 366, 79,
-    // 94.1. The most rounds: double_sphere_through 4 -> 7, 10, 11 ("edge", "face", "max"),
-    // two_segments 4 -> 6, 8, 15, scene_d0.2_in 2 -> 27, 35 ("edge", "max"). Dropped (12-17),
-    // against the halving: the sizing halved alone, with R3a's length splits doing the splitting,
-    // as the offset loop's stall refinement does (wall reaches the cap, 27 vertices halved in every
-    // round from round 7 on); a failing face split at its longest edge's midpoint
-    // (double_sphere_through reaches the cap, 1-3 face splits in every round from round 14 on); the
-    // sizing lowered to L sqrt(tol / err) (rounds fewer, wall up: double_sphere_through 79 -> 158
-    // s, R3a splits up to 12457 in a round); the split vertices moved onto the level set
-    // (r10_sphere_convex_a_in 9 -> 11 rounds, worst AMIPS 27.9 -> 64.9).
+    // settle_mark: the tested points of the exit test's max_tol clause, "the front vertices, and
+    // optionally the midpoints of the front edges or the centroids of the front faces" (main.tex,
+    // Implementation): "vertex", "edge" or "face". As 2D's.
+    // The spec's default, "vertex_edge", is the offset loop's, so a growth config must set the key.
     const std::string& mark = m_offset_params.settle_mark;
-    // The tested points of the exit test's max_tol clause: the front vertices, and optionally
-    // the midpoints of the front edges or the centroids of the front faces (main.tex,
-    // Implementation): "vertex", "edge" or "face".
     const int settle_level = mark == "vertex" ? 0 : mark == "edge" ? 1 : mark == "face" ? 2 : -1;
     if (settle_level < 0)
         log_and_throw_error(
@@ -3862,11 +3821,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // The engine hands the (C) check every tet of St(b), and those of St(b) the collapse did not
     // make keep their closed stars, so their entries stay (memo_forget(r3_new), the (C) check).
     std::vector<T4> r3_images;
-    // Log only (settle_mark above "vertex"): the vertices the last after-R3 splits made, and
-    // how many of them R3's collapses removed since.
-    std::unordered_set<size_t> xw;
-    std::vector<Vector3d> xf_prev; // log only: the last after-R3 failing points
-    size_t xw_n = 0, xw_gone = 0;
     const auto memo_forget = [&](const std::vector<T4>& ts) {
         for (const T4& t : ts) {
             memo_t.erase(t);
@@ -3893,10 +3847,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         const double g = f_band(0, v) - deltas[0];
         return g < -vtols[0] ? -1 : (g > vtols[0] ? 1 : 0);
     };
-    if (settle_level != 0)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules replaces the cut rule settle_mark other "
-            "than vertex names");
     std::vector<const Envelope*> dipq_env;
     if (nb == 1) {
         dipq_env.push_back(envelope_for(-1).get());
@@ -4008,7 +3958,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (hook_pending) {
                 hook_pending = false;
                 kept_drop(*hook_kept, r3_removed, hook_a, hook_b);
-                if (xw.erase(hook_a) > 0) ++xw_gone; // log only
             }
             if (flip_pending) {
                 flip_pending = false;
@@ -4789,20 +4738,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             qmax,
             open);
     };
-    // settle_mark above "vertex" (see the level's parse): the exit check's test of the front
-    // edges and faces, and the splits of those that fail. The front vertices get the vertices'
-    // test, counted only (a vertex is not split).
     struct ExitFront
     {
         size_t edges = 0, faces = 0, verts = 0; // front simplices tested
-        size_t e_fail = 0, f_fail = 0, v_fail = 0; // failing (edges and faces: not exempt)
-        // Log only: failing vertices made by the last R3 (its splits), and made after it.
-        // Log only: the failing vertices past the level set, and by distance to the forbidden set
-        // in l_k: no forbidden set, [1, 2), [2, 4), [4, 8), [8, 16), >= 16; the forbidden
-        // simplices.
-        size_t v_past = 0, e_past = 0; // e_past: failing edges, midpoint past
-        std::vector<Vector3d> pts; // log only: the failing midpoints and centroids
-        double dev = 0; // log only: their largest |f - delta| / tol
+        size_t e_fail = 0, f_fail = 0, v_fail = 0; // failing
+        size_t v_beyond = 0; // log only: the front vertices that are beyond
     };
     // The exit test's clauses on the front (main.tex, Implementation): "every front vertex lies
     // within the vertex tolerance of the target level set, unless it lies inside the level set,
@@ -4816,44 +4756,31 @@ void TopoOffsetTetMesh::t_ops_grow()
     // due at it; a tested midpoint or centroid fails when f > delta + max_tol there. settle_mark
     // "edge" tests the midpoints of the front edges, "face" the centroids of the front faces. No
     // excuse, no split, no change of the sizing. tols[0] is max_tol and vtols[0] is tau.
-    const auto exit_front = [&](const bool split) {
+    const auto exit_front = [&]() {
         ExitFront x;
-        if (split) return x;
         const auto front_at = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts)
                 if (band_t(t) < 0) return true;
             return false;
         };
-        std::vector<E2> fail_e;
         for (const E2& e : (settle_level == 1 ? all_edges() : std::vector<E2>{})) {
             if (band_e(e[0], e[1]) < 0 || !front_at(tids_at_edge(e[0], e[1]))) continue;
             ++x.edges;
-            if (dist_k(0, 0.5 * (P(e[0]) + P(e[1]))) > deltas[0] + tols[0]) fail_e.push_back(e);
+            x.e_fail += dist_k(0, 0.5 * (P(e[0]) + P(e[1]))) > deltas[0] + tols[0];
         }
-        std::vector<F3> fail_f;
         for (const F3& f : (settle_level == 2 ? all_faces() : std::vector<F3>{})) {
             if (band_f(f) < 0 || !front_at(tids_at_face(f))) continue;
             ++x.faces;
-            if (dist_k(0, (P(f[0]) + P(f[1]) + P(f[2])) / 3.) > deltas[0] + tols[0])
-                fail_f.push_back(f);
+            x.f_fail += dist_k(0, (P(f[0]) + P(f[1]) + P(f[2])) / 3.) > deltas[0] + tols[0];
         }
-        std::vector<size_t> fail_v;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
             const bool beyond = dist_k(0, P(v)) > deltas[0] + vtols[0];
-            x.v_past += beyond;
-            if (beyond || breaks_c(v)) fail_v.push_back(v);
+            x.v_beyond += beyond;
+            x.v_fail += beyond || breaks_c(v);
         }
-        x.e_fail = fail_e.size();
-        x.e_past = fail_e.size();
-        x.f_fail = fail_f.size();
-        x.v_fail = fail_v.size();
-        for (const E2& e : fail_e) x.pts.push_back(0.5 * (P(e[0]) + P(e[1])));
-        for (const F3& f : fail_f) x.pts.push_back((P(f[0]) + P(f[1]) + P(f[2])) / 3.);
-        for (const Vector3d& q : x.pts)
-            x.dev = std::max(x.dev, std::abs(dist_k(0, q) - deltas[0]) / tols[0]);
         return x;
     };
     {
@@ -5211,7 +5138,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
             queue2.clear();
-            bool exit_split_after = false; // settle_mark above "vertex": failed at the check
             const auto exit_check = [&](const char* when) {
                 if (stopped) return;
                 size_t n_bad = 0;
@@ -5243,48 +5169,16 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     sr_prev = worst;
                 }
-                if (settle_level > 0 && !xw.empty()) { // log only
-                    size_t alive = 0, front = 0, below = 0, on = 0, past = 0;
-                    for (const size_t v : xw) {
-                        if (!tuple_from_vertex(v).is_valid(*this)) continue;
-                        ++alive;
-                        front += on_front(v);
-                        const double d = dist_k(0, P(v)) - deltas[0];
-                        (d < -tols[0] ? below : d > tols[0] ? past : on) += 1;
-                    }
-                    logger().info(
-                        "\t[grow] round {} check: of the {} vertices the last after-R3 splits "
-                        "made, after R1 alive {}, on the front {}, below the level set {}, on it "
-                        "{}, past it {}",
-                        round,
-                        xw.size(),
-                        alive,
-                        front,
-                        below,
-                        on,
-                        past);
-                }
                 {
                     const double t0 = elapsed();
-                    const ExitFront x = exit_front(false);
-                    exit_split_after = false; // no split, no halving after R3 (B2, B3)
+                    const ExitFront x = exit_front();
                     r12_exit = r12_exit && x.e_fail == 0 && x.f_fail == 0 && x.v_fail == 0;
                     logger().info(
-                        "\t[grow] round {} exit check, front edges and faces "
-                        "(settle_mark \"{}\"): edges {} failing {} (shorter than l_k 0), faces "
-                        "{} failing {} (longest edge shorter than l_k 0), vertices {} failing {} "
-                        "(every edge shorter than l_k 0, skipped: no forbidden simplex in Cl "
-                        "St(v) 0; moved by the last contact slide 0, of them to the target 0, "
-                        "within l_k where that R3d ended 0; made by the last R3 0, after it 0); "
-                        "splits: edges 0, faces 0, their new edges 0, sizing halved at 0; "
-                        "{:.3f} s; "
+                        "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
                         "failing "
-                        "vertices past "
-                        "the level set {}, by distance to the forbidden set / l_k (none, [1, 2), "
-                        "[2, 4), [4, 8), [8, 16), >= 16) 0 0 0 0 0 0; forbidden simplices 0; "
-                        "failing with "
-                        "a "
-                        "forbidden simplex in a tet at them: vertices 0, edges 0, faces 0",
+                        "{}, faces {} failing {}, vertices {} failing {}, of them beyond {}; "
+                        "{:.3f} "
+                        "s",
                         round,
                         mark,
                         x.edges,
@@ -5293,8 +5187,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                         x.f_fail,
                         x.verts,
                         x.v_fail,
-                        elapsed() - t0,
-                        x.v_past);
+                        x.v_beyond,
+                        elapsed() - t0);
                 }
                 logger().info(
                     "\t[grow] round {} exit check {} R3: tets above stop_energy {} {} (worst "
@@ -5494,57 +5388,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         same,
                         moved,
                         n3_pos.size() - same - moved);
-                }
-                if (settle_level > 0 && xw_n > 0) {
-                    logger().info(
-                        "\t[grow] round {} R3: of the {} vertices the last after-R3 splits made, "
-                        "R3's collapses removed {}",
-                        round,
-                        xw_n,
-                        xw_gone);
-                    xw.clear();
-                    xw_n = xw_gone = 0;
-                }
-                if (exit_split_after) {
-                    const size_t cap0 = vert_capacity();
-                    const ExitFront y = exit_front(true);
-                    size_t again = 0; // log only: failing where a failing point was last round
-                    for (const Vector3d& q : y.pts) {
-                        for (const Vector3d& p : xf_prev) {
-                            if ((p - q).norm() < 0.1 * l_term) {
-                                ++again;
-                                break;
-                            }
-                        }
-                    }
-                    logger().info(
-                        "\t[grow] round {} after R3: failing points {}, of them within l_k / 10 of "
-                        "one failing after the last round's R3 {}; largest |f - delta| / tol "
-                        "{:.3g}",
-                        round,
-                        y.pts.size(),
-                        again,
-                        y.dev);
-                    xf_prev = y.pts;
-                    for (size_t v = cap0; v < vert_capacity(); ++v) xw.insert(v);
-                    xw_n = xw.size();
-                    logger().info(
-                        "\t[grow] round {} after R3, front edges and faces (settle_mark \"{}\"): "
-                        "failing edges {} (midpoint past the level set {}), faces {}, vertices {} "
-                        "(every edge shorter than l_k 0, skipped 0, moved by this R3's contact "
-                        "slide 0 "
-                        "(to the target 0, within l_k where R3d ended 0; made by this R3 0), "
-                        "not in the fallback's "
-                        "set, "
-                        "not "
-                        "halved 0); after-R3 splits: edges 0, faces 0, their new edges 0, "
-                        "sizing halved at 0",
-                        round,
-                        mark,
-                        y.e_fail,
-                        y.e_past,
-                        y.f_fail,
-                        y.v_fail);
                 }
             }
         }
