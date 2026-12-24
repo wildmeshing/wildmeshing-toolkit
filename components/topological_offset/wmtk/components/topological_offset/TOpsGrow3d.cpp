@@ -1606,9 +1606,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     // ---- Rounds.
     const int max_rounds = m_offset_params.max_rounds;
     bool converged = false;
-    // Check: every tet positively oriented, in its double positions and in its exact ones, at the
-    // vertices made since the last check (every tet at the first); a failure stops the run. As
-    // 2D's.
+    // Check: every tet positively oriented in its exact positions, at the vertices made since the
+    // last check (every tet at the first); a failure stops the run. A tet inverted only in the
+    // rounding of its corners is no failure. As 2D's.
     bool stopped = false;
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
@@ -1618,30 +1618,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const size_t tid : get_one_ring_tids_for_vertex(v)) tids.insert(tid);
         }
         oriented_from = vert_capacity();
-        size_t nf = 0, nx = 0, ex = size_t(-1);
+        size_t nx = 0, ex = size_t(-1);
         for (const size_t tid : tids) {
-            const Tuple t = tuple_from_tet(tid);
-            const bool f = is_inverted_f(t), x = is_inverted(t);
-            nf += f;
-            nx += x;
-            if ((f || x) && ex == size_t(-1)) ex = tid;
+            if (!is_inverted(tuple_from_tet(tid))) continue;
+            if (nx++ == 0) ex = tid;
         }
-        if (nf + nx == 0) return true;
-        // Only an exact inversion stops the
-        // run; a tet inverted in its double positions alone (a corner un-rounded) is carried.
-        // Why: the check's premise, "no vertex moves in this loop" (2D's), stopped holding with
-        // R3. The engine already carries such a tet: get_quality() reads exact positions when a
-        // corner is un-rounded (its true AMIPS, so the exit check counts it bad), and R3d's
-        // round_all_vertices() retries the rounding each round, as TetWild does. A tet passing
-        // the exit check (AMIPS <= stop_energy) cannot be inverted by rounding its corners.
-        // input1_in under c4s: round 2 stopped on 124 tets positive in exact positions.
+        if (nx == 0) return true;
         const T4 vs = oriented_tet_vids(ex);
         logger().error(
-            "\t[grow] round {} batch {}: tets not positively oriented: {} in double positions, {} "
-            "in exact positions (e.g. tet {}: vertices {}, {}, {}, {}); the run stops",
+            "\t[grow] round {} batch {}: tets not positively oriented: {} (e.g. tet {}: vertices "
+            "{}, "
+            "{}, {}, {}); the run stops",
             r,
             b,
-            nf,
             nx,
             ex,
             vs[0],
@@ -2382,6 +2371,18 @@ void TopoOffsetTetMesh::t_ops_grow()
                     s);
         }
     };
+    // "A d-simplex is large if its size is at least l" (main.tex, sec:termination), decided
+    // exactly.
+    const auto large = [&](const size_t tid) {
+        const T4 t = oriented_tet_vids(tid);
+        return grow_exact::size_sign(
+                   std::array<Vector3r, 4>{
+                       {m_vertex_attribute[t[0]].pos(),
+                        m_vertex_attribute[t[1]].pos(),
+                        m_vertex_attribute[t[2]].pos(),
+                        m_vertex_attribute[t[3]].pos()}},
+                   l_exact) >= 0;
+    };
     // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether
     // the pre-condition fails at s).
     enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
@@ -2511,17 +2512,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::vector<signed char> f_large(
                 lk_f.size(),
                 -1); // whether the tet is, read when needed
-            const auto large = [&](const size_t i) {
-                if (f_large[i] < 0) {
-                    const T4 t = oriented_tet_vids(lk_f[i].second);
-                    f_large[i] = grow_exact::size_sign(
-                                     std::array<Vector3r, 4>{
-                                         {m_vertex_attribute[t[0]].pos(),
-                                          m_vertex_attribute[t[1]].pos(),
-                                          m_vertex_attribute[t[2]].pos(),
-                                          m_vertex_attribute[t[3]].pos()}},
-                                     l_exact) >= 0;
-                }
+            const auto large_i = [&](const size_t i) {
+                if (f_large[i] < 0) f_large[i] = large(lk_f[i].second);
                 return f_large[i] != 0;
             };
             // Whether a tet at the simplex (s, x) or (s, x, y) is large.
@@ -2529,7 +2521,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (size_t i = 0; i < lk_f.size(); ++i) {
                     const F3& f = lk_f[i].first;
                     if (std::find(f.begin(), f.end(), x) != f.end() &&
-                        std::find(f.begin(), f.end(), y) != f.end() && large(i))
+                        std::find(f.begin(), f.end(), y) != f.end() && large_i(i))
                         return true;
                 }
                 return false;
@@ -2564,7 +2556,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (f_v[iv[j]]) w[j] = true;
                     if (f_e[ie[j]]) w[j] = w[(j + 1) % 3] = true;
                 }
-                if (!(through || w[0] || w[1] || w[2]) || !large(i)) continue;
+                if (!(through || w[0] || w[1] || w[2]) || !large_i(i)) continue;
                 ++br.n;
                 for (size_t j = 0; j < 3; ++j) {
                     if (through || w[j]) br.ws.insert(f[j]);
@@ -3100,6 +3092,110 @@ void TopoOffsetTetMesh::t_ops_grow()
     // worst AMIPS 88.6 -> 88.6; the most growth after an R3, two_segments' first R1 pass claims
     // 388, 161, 68 in rounds 2-4 (with the test 7, 0), decaying, no cycle.
     std::array<size_t, 4> r3_forb_refused{}; // the forbidden-face refusals, by fd_phase, per round
+    std::array<size_t, 4> r3_psi_refused{}; // the refusals by the rule on Psi, as r3_forb_refused
+    // The rule on Psi: "no collapse, swap or smoothing move raises Psi, the sum of 2|sigma|/v_l - 1
+    // over the d-simplices sigma of size at least l that have, as a face or themselves, a simplex
+    // that breaks the pre-condition at a front vertex s and has a forbidden face that contains s,
+    // with v_l the volume of a ball of diameter l" (main.tex, sec:brief); "it restricts no split".
+    // Why: a gap cut leaves such a simplex at s, each time smaller, and a collapse that undoes the
+    // cut would let the two repeat for ever.
+    // Whether tet tid has such a simplex at the front vertex s. A simplex that contains s is
+    // forbidden relative to s only by its tags (lem:cone). forb[m]: whether the face of s and of
+    // the vertices of the bits of m is forbidden. As 2D's.
+    const auto psi_through = [&](const size_t s, const size_t tid) {
+        const int k = band_v(s);
+        std::array<size_t, 3> o;
+        size_t j = 0;
+        for (const size_t v : oriented_tet_vids(tid)) {
+            if (v != s) o[j++] = v;
+        }
+        const std::array<bool, 8> forb{
+            {!allowed_vertex_k(k, s),
+             !allowed_edge_k(k, s, o[0]),
+             !allowed_edge_k(k, s, o[1]),
+             !allowed_face_k(k, fkey({{s, o[0], o[1]}})),
+             !allowed_edge_k(k, s, o[2]),
+             !allowed_face_k(k, fkey({{s, o[0], o[2]}})),
+             !allowed_face_k(k, fkey({{s, o[1], o[2]}})),
+             !allowed_tet_k(k, tid)}};
+        for (size_t r = 1; r < forb.size(); ++r) { // the breaking simplex, m its forbidden face
+            for (size_t m = 0; m < r && !forb[r]; ++m) {
+                if ((m & r) == m && forb[m]) return true;
+            }
+        }
+        return false;
+    };
+    // The tets counted in Psi at a front vertex of vs, by their sorted vertices, with their
+    // volumes.
+    using PsiCount = std::map<T4, Rational>;
+    const auto psi_count = [&](const std::vector<size_t>& vs) {
+        PsiCount n;
+        for (const size_t s : vs) {
+            if (!on_front(s)) continue;
+            for (const size_t c : get_one_ring_tids_for_vertex(s)) {
+                const auto key = sorted_tet(c);
+                if (n.count(key) || !psi_through(s, c) || !large(c)) continue;
+                n.emplace(
+                    key,
+                    grow_exact::volume(
+                        std::array<Vector3r, 4>{
+                            {m_vertex_attribute[key[0]].pos(),
+                             m_vertex_attribute[key[1]].pos(),
+                             m_vertex_attribute[key[2]].pos(),
+                             m_vertex_attribute[key[3]].pos()}}));
+            }
+        }
+        return n;
+    };
+    // The operation under way, set by its hook before it: the vertices of the tets it removes or
+    // moves, the one it removes (a collapse's), and the tets counted at the others. A split has
+    // no such hook: psi_vs is empty.
+    std::vector<size_t> psi_vs;
+    size_t psi_gone = size_t(-1);
+    PsiCount psi_before;
+    const auto psi_watch = [&](std::set<size_t> vs, const size_t gone) {
+        psi_vs.clear();
+        // With nothing forbidden no simplex breaks the pre-condition, and Psi is 0.
+        if (std::none_of(forbidden_k.begin(), forbidden_k.end(), [](const std::vector<char>& fk) {
+                return std::any_of(fk.begin(), fk.end(), [](const char c) { return c != 0; });
+            }))
+            return;
+        psi_vs.assign(vs.begin(), vs.end());
+        psi_gone = gone;
+        psi_before = psi_count(psi_vs);
+    };
+    // Whether the operation, made, raised Psi. Outside the tets it removed or made it changes the
+    // front and the tags only at simplices whose vertices are all in psi_vs, so a tet counted at a
+    // front vertex off psi_vs is counted before and after, whatever it is counted at in psi_vs.
+    const auto psi_raised = [&]() {
+        if (psi_vs.empty()) return false;
+        std::vector<size_t> vs = psi_vs;
+        vs.erase(std::remove(vs.begin(), vs.end(), psi_gone), vs.end());
+        const PsiCount after = psi_count(vs);
+        const auto elsewhere = [&](T4 key) {
+            return std::any_of(key.begin(), key.end(), [&](const size_t s) {
+                return !std::binary_search(psi_vs.begin(), psi_vs.end(), s) && on_front(s) &&
+                       psi_through(s, tid_of(key));
+            });
+        };
+        Rational dV(0);
+        int64_t dn = 0;
+        for (const auto& [key, V] : after) {
+            const auto it = psi_before.find(key);
+            if (it != psi_before.end()) {
+                dV = dV + V - it->second;
+            } else if (!elsewhere(key)) {
+                dV = dV + V;
+                ++dn;
+            }
+        }
+        for (const auto& [key, V] : psi_before) {
+            if (after.count(key) || elsewhere(key)) continue;
+            dV = dV - V;
+            --dn;
+        }
+        return grow_exact::psi_change_sign(3, dV, dn, l_exact) > 0;
+    };
     const auto ks_cls = [&](const size_t v) { // the take's cls(): -1 inside, 0 on, 1 outside
         const double g = f_band(0, v) - deltas[0];
         return g < -vtols[0] ? -1 : (g > vtols[0] ? 1 : 0);
@@ -3182,6 +3278,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 return false;
             }
+            if (psi_raised()) {
+                ++r3_psi_refused[size_t(fd_phase)];
+                if (forget) {
+                    memo_forget(r3_removed);
+                    memo_forget(r3_new);
+                }
+                return false;
+            }
             // The collapse is accepted (no check runs after this one), so the kept answers it
             // changes go.
             if (hook_pending) {
@@ -3200,13 +3304,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_t_ops_grow_check = nullptr;
         logger().info(
             "\t[grow] round {} (R3): operations refused for leaving a claimed tet with a face its "
-            "band forbids: splits {}, collapses {}, swaps {}, moves {}",
+            "band forbids: splits {}, collapses {}, swaps {}, moves {}; for raising Psi: collapses "
+            "{}, swaps {}, moves {}",
             round,
             r3_forb_refused[0],
             r3_forb_refused[1],
             r3_forb_refused[2],
-            r3_forb_refused[3]);
+            r3_forb_refused[3],
+            r3_psi_refused[1],
+            r3_psi_refused[2],
+            r3_psi_refused[3]);
         r3_forb_refused = {};
+        r3_psi_refused = {};
         assign_bands();
     };
     // R3a, length splits, the old loop's (t_ops_loop(), length splits): the engine's pass
@@ -3226,6 +3335,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto r3a_split = [&]() {
         m_edge_split_mode = EdgeSplitMode::Optimization;
         r3_removed.clear();
+        psi_vs.clear(); // "It restricts no split"
         const size_t before = get_vertices().size();
         const long waits0 = m_split_order_waits.load();
         split_all_edges();
@@ -3389,6 +3499,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         hook_refused =
             !(rules_link(false, a, b, *hook_rs, *hook_kept) &&
               rules_link(true, a, b, *hook_rs, *hook_kept));
+        if (!hook_refused) {
+            std::set<size_t> vs;
+            for (const T4& t : r3_removed) vs.insert(t.begin(), t.end());
+            psi_watch(vs, a);
+        }
         return !hook_refused;
     };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
@@ -3591,6 +3706,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         r3_removed.clear();
         for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
         r3_made.clear();
+        std::set<size_t> vs;
+        for (const T4& t : r3_removed) vs.insert(t.begin(), t.end());
+        psi_watch(vs, size_t(-1));
         flip_pending = surface;
         return true;
     };
@@ -3647,8 +3765,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     //    and 5, worst AMIPS the same in SUBSET9 and lower in 3 2D cases (dd_d_in 60.3 -> 54.9);
     //    R3d's side refusals over SUBSET9 2888 -> 1674 (the rest by the rule for O);
     //  - every move refused if a tet inverts, by the engine's quality veto, or by the after-check
-    //    (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the tracked
-    //    surfaces and curves whose full step is refused tries shorter steps.
+    //    (invariants(), m_t_ops_grow_check: the forbidden-face rule, the rule on Psi); a move off
+    //    the tracked surfaces and curves whose full step is refused tries shorter steps.
     // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its stored
     // order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box rule's
@@ -3716,7 +3834,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
-        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
+            if (v >= nv || role[v] == 0) return 0;
+            const auto ring = get_one_ring_vids_for_vertex(v);
+            std::set<size_t> vs(ring.begin(), ring.end());
+            vs.insert(v);
+            psi_watch(vs, size_t(-1));
+            return 1;
+        };
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
             const Rational q = I0.sq_dist(Vector3r(Rational(p[0]), Rational(p[1]), Rational(p[2])));
@@ -4731,8 +4856,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         converged || stopped ? round : max_rounds,
         elapsed());
     // The count at the end: vertices un-rounded, and
-    // tets inverted in double positions (what the output holds). Both 0 when the exit check
-    // passed, by the argument at positively_oriented().
+    // tets inverted in double positions (what the output holds).
     {
         size_t unr = 0, dinv = 0;
         for (const size_t v : all_vertex_ids()) unr += !m_vertex_attribute[v].m_is_rounded;

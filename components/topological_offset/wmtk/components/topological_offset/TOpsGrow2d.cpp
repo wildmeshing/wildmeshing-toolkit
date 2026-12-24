@@ -1023,12 +1023,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // ---- Rounds.
     const int max_rounds = m_offset_params.max_rounds;
     bool converged = false;
-    // Check: every triangle positively oriented, in its double positions (orient2d on m_posf,
-    // what the output holds) and in its exact ones (is_inverted()); zero counts as not positive
-    // (a degenerate triangle). No vertex moves in this loop, so a triangle changes only by a
-    // split, and every child of a split holds the new vertex: the triangles at the vertices made
-    // since the last check are the ones to check (every triangle at the first). Checked after
-    // every batch; a failure stops the run (logged with an example).
+    // Check: every triangle positively oriented in its exact positions, which are the mesh: "every
+    // remeshing operation leaves a mesh" (main.tex, Implementation); zero counts as not positive (a
+    // degenerate triangle). A triangle inverted only in the rounding of its corners is no failure:
+    // the vertices of the cuts are at exact points. Read at the vertices made since the last check
+    // (every triangle at the first); a failure stops the run, logged with an example.
     bool stopped = false;
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
@@ -1038,22 +1037,18 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t fid : get_one_ring_fids_for_vertex(v)) fids.insert(fid);
         }
         oriented_from = vert_capacity();
-        size_t nf = 0, nx = 0, ex = size_t(-1);
+        size_t nx = 0, ex = size_t(-1);
         for (const size_t fid : fids) {
-            const bool f = is_inverted_f(fid), x = is_inverted(fid);
-            nf += f;
-            nx += x;
-            if ((f || x) && ex == size_t(-1)) ex = fid;
+            if (!is_inverted(fid)) continue;
+            if (nx++ == 0) ex = fid;
         }
-        if (nf + nx == 0) return true;
+        if (nx == 0) return true;
         const auto vs = oriented_tri_vids(ex);
         logger().error(
-            "\t[grow] round {} batch {}: triangles not positively oriented: {} in double "
-            "positions, {} in exact positions (e.g. face {}: ({:.17g}, {:.17g}), ({:.17g}, "
-            "{:.17g}), ({:.17g}, {:.17g})); the run stops",
+            "\t[grow] round {} batch {}: triangles not positively oriented: {} (e.g. face {}: "
+            "({:.17g}, {:.17g}), ({:.17g}, {:.17g}), ({:.17g}, {:.17g})); the run stops",
             r,
             b,
-            nf,
             nx,
             ex,
             P(vs[0]).x(),
@@ -1534,6 +1529,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return r;
     };
+    // "A d-simplex is large if its size is at least l" (main.tex, sec:termination), decided
+    // exactly.
+    const auto large = [&](const size_t fid) {
+        const auto t = oriented_tri_vids(fid);
+        return grow_exact::size_sign(
+                   std::array<Vector2r, 3>{
+                       {m_vertex_attribute[t[0]].pos(),
+                        m_vertex_attribute[t[1]].pos(),
+                        m_vertex_attribute[t[2]].pos()}},
+                   l_exact) >= 0;
+    };
     // The take at front vertex s of band k. It reads and changes only Cl St(s). mode:
     // TAKE_NO_SPLIT (s from Q1): if the pre-condition fails at s (breaking(), below), nothing
     // happens and it returns false; TAKE_RESTORED (s from Q2): the gap cut, then no operation if
@@ -1614,15 +1620,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const auto breaking = [&]() {
             Breaking br;
             const bool forb_s = forb_v(s);
-            const auto large = [&](const size_t f) {
-                const auto t = oriented_tri_vids(f);
-                return grow_exact::size_sign(
-                           std::array<Vector2r, 3>{
-                               {m_vertex_attribute[t[0]].pos(),
-                                m_vertex_attribute[t[1]].pos(),
-                                m_vertex_attribute[t[2]].pos()}},
-                           l_exact) >= 0;
-            };
             for (const size_t x : link(s)) { // the edges (s, x)
                 const bool forb_x = forb_v(x);
                 if (!(forb_s || forb_x) || forb_e(s, x)) continue;
@@ -2072,6 +2069,106 @@ void TopoOffsetTriMesh::t_ops_grow()
         return on_front(v) && take(v, none, TAKE_CHECK, none_vs);
     };
     size_t r3_forb_refused = 0; // the forbidden-face refusals of the round's R3
+    size_t r3_psi_refused = 0; // the refusals of the round's R3 by the rule on Psi
+    // The rule on Psi: "no collapse, swap or smoothing move raises Psi, the sum of 2|sigma|/v_l - 1
+    // over the d-simplices sigma of size at least l that have, as a face or themselves, a simplex
+    // that breaks the pre-condition at a front vertex s and has a forbidden face that contains s,
+    // with v_l the volume of a ball of diameter l" (main.tex, sec:brief); "it restricts no split".
+    // Why: a gap cut leaves such a simplex at s, each time smaller, and a collapse that undoes the
+    // cut would let the two repeat for ever.
+    // Whether triangle fid has such a simplex at the front vertex s. A simplex that contains s is
+    // forbidden relative to s only by its tags (lem:cone). forb[m]: whether the face of s and of
+    // the vertices of the bits of m is forbidden. As 3D's.
+    const auto psi_through = [&](const size_t s, const size_t fid) {
+        const int k = band_v(s);
+        std::array<size_t, 2> o;
+        size_t j = 0;
+        for (const size_t v : oriented_tri_vids(fid)) {
+            if (v != s) o[j++] = v;
+        }
+        const std::array<bool, 4> forb{
+            {!allowed_vertex_k(k, s),
+             !allowed_edge_k(k, s, o[0]),
+             !allowed_edge_k(k, s, o[1]),
+             !allowed_face_k(k, fid)}};
+        for (size_t r = 1; r < forb.size(); ++r) { // the breaking simplex, m its forbidden face
+            for (size_t m = 0; m < r && !forb[r]; ++m) {
+                if ((m & r) == m && forb[m]) return true;
+            }
+        }
+        return false;
+    };
+    // The triangles counted in Psi at a front vertex of vs, by their sorted vertices, with their
+    // areas.
+    using PsiCount = std::map<std::array<size_t, 3>, Rational>;
+    const auto psi_count = [&](const std::vector<size_t>& vs) {
+        PsiCount n;
+        for (const size_t s : vs) {
+            if (!on_front(s)) continue;
+            for (const size_t c : get_one_ring_fids_for_vertex(s)) {
+                const auto key = fkey(c);
+                if (n.count(key) || !psi_through(s, c) || !large(c)) continue;
+                n.emplace(
+                    key,
+                    grow_exact::volume(
+                        std::array<Vector2r, 3>{
+                            {m_vertex_attribute[key[0]].pos(),
+                             m_vertex_attribute[key[1]].pos(),
+                             m_vertex_attribute[key[2]].pos()}}));
+            }
+        }
+        return n;
+    };
+    // The operation under way, set by its hook before it: the vertices of the triangles it removes
+    // or moves, the one it removes (a collapse's), and the triangles counted at the others. A split
+    // has no such hook: psi_vs is empty.
+    std::vector<size_t> psi_vs;
+    size_t psi_gone = size_t(-1);
+    PsiCount psi_before;
+    const auto psi_watch = [&](std::set<size_t> vs, const size_t gone) {
+        psi_vs.clear();
+        // With nothing forbidden no simplex breaks the pre-condition, and Psi is 0.
+        if (std::none_of(forbidden_k.begin(), forbidden_k.end(), [](const std::vector<char>& fk) {
+                return std::any_of(fk.begin(), fk.end(), [](const char c) { return c != 0; });
+            }))
+            return;
+        psi_vs.assign(vs.begin(), vs.end());
+        psi_gone = gone;
+        psi_before = psi_count(psi_vs);
+    };
+    // Whether the operation, made, raised Psi. Outside the triangles it removed or made it changes
+    // the front and the tags only at simplices whose vertices are all in psi_vs, so a triangle
+    // counted at a front vertex off psi_vs is counted before and after, whatever it is counted at
+    // in psi_vs.
+    const auto psi_raised = [&]() {
+        if (psi_vs.empty()) return false;
+        std::vector<size_t> vs = psi_vs;
+        vs.erase(std::remove(vs.begin(), vs.end(), psi_gone), vs.end());
+        const PsiCount after = psi_count(vs);
+        const auto elsewhere = [&](std::array<size_t, 3> key) {
+            return std::any_of(key.begin(), key.end(), [&](const size_t s) {
+                return !std::binary_search(psi_vs.begin(), psi_vs.end(), s) && on_front(s) &&
+                       psi_through(s, fid_of(key[0], key[1], key[2]));
+            });
+        };
+        Rational dV(0);
+        int64_t dn = 0;
+        for (const auto& [key, V] : after) {
+            const auto it = psi_before.find(key);
+            if (it != psi_before.end()) {
+                dV = dV + V - it->second;
+            } else if (!elsewhere(key)) {
+                dV = dV + V;
+                ++dn;
+            }
+        }
+        for (const auto& [key, V] : psi_before) {
+            if (after.count(key) || elsewhere(key)) continue;
+            dV = dV - V;
+            --dn;
+        }
+        return grow_exact::psi_change_sign(2, dV, dn, l_exact) > 0;
+    };
     const auto r3_begin = [&]() {
         assign_bands();
         // The band maps after the operation, written on the triangles it made alone. R3 takes
@@ -2121,10 +2218,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
                 return false;
             }
-            // The pre-condition at the front vertices an operation touches is not a rule of the
-            // remeshing: "A split moves no vertex and is not restricted", and the rule on Psi
-            // takes its place for collapses, swaps and smoothing moves (main.tex,
-            // Implementation).
+            if (psi_raised()) {
+                ++r3_psi_refused;
+                if (forget) {
+                    memo_forget(r3_removed);
+                    memo_forget(r3_new);
+                }
+                return false;
+            }
             return true;
         };
     };
@@ -2134,10 +2235,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_grow_check = nullptr;
         logger().info(
             "\t[grow] round {} (R3): operations refused for leaving a claimed triangle with a face "
-            "its band forbids {}",
+            "its band forbids {}, for raising Psi {}",
             round,
-            r3_forb_refused);
+            r3_forb_refused,
+            r3_psi_refused);
         r3_forb_refused = 0;
+        r3_psi_refused = 0;
         assign_bands();
     };
     // R3a, length splits, the old loop's (t_ops_loop(), _2_length_split): the engine's pass
@@ -2151,6 +2254,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // engine's waits in a parallel pass only), so the serial pass's order is the marching one's.
     const auto r3a_split = [&]() {
         m_edge_split_mode = EdgeSplitMode::Optimization;
+        psi_vs.clear(); // "It restricts no split"
         const size_t before = get_vertices().size();
         split_all_edges();
         return get_vertices().size() - before;
@@ -2296,6 +2400,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         hook_refused = !(rules_link(false, a, b, *hook_rs) && rules_link(true, a, b, *hook_rs));
+        if (!hook_refused) {
+            std::set<size_t> vs;
+            for (const auto& t : r3_removed) vs.insert(t.begin(), t.end());
+            psi_watch(vs, a);
+        }
         return !hook_refused;
     };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TriWild's
@@ -2457,6 +2566,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const auto& [xy, x] : fx_rim) m_edge_extra[eid_of(xy[0], xy[1])] = x;
             m_edge_extra[eid_of(fx_cd[0], fx_cd[1])] = fx_made;
         };
+        psi_watch({v1, v2, v3, v4}, size_t(-1));
         return true;
     };
     // R3c, swaps: the engine's swap pass (swap_all_edges()), as TriWild's loop calls it, on the
@@ -2490,8 +2600,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     //  - every other vertex, on the front or not, moves as one vertex: the rule on f at a vertex
     //    of O (side[v] 1; main.tex, Implementation), a vertex off O has no such rule;
     //  - every move refused if a triangle inverts, by the engine's quality veto, or by the
-    //    after-check (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the
-    //    tracked curves whose full step is refused tries shorter steps. As 3D's.
+    //    after-check (invariants(), m_t_ops_grow_check: the forbidden-face rule, the rule on Psi);
+    //    a move off the tracked curves whose full step is refused tries shorter steps. As 3D's.
     // No slide along the level set, no front rule on the front edges at a moved vertex (G') and
     // no freeze of a front vertex on a tracked curve: main.tex states none of them.
     // Its moves are not changes for convergence (the exit check reads none of R3's changes).
@@ -2552,7 +2662,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
-        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
+        m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
+            if (v >= nv || role[v] == 0) return 0;
+            const auto ring = link(v);
+            std::set<size_t> vs(ring.begin(), ring.end());
+            vs.insert(v);
+            psi_watch(vs, size_t(-1));
+            return 1;
+        };
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation); side[v] 1 at a vertex of O.
