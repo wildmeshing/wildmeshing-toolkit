@@ -567,7 +567,7 @@ void TopoOffsetTriMesh::t_ops_grow()
 
     // Framework, restoring (C)'s splits, with the operations of the shared simplicial_embedding()
     // (split_face, split_edge at EdgeSplitMode::Midpoint): a triangle at its centroid, an edge at
-    // its midpoint, at the exact point (the hooks place it), never refused. The split hooks carry
+    // its midpoint, never refused; the hooks place the vertex (split_mid()). The split hooks carry
     // labels and tags (see the top), so each new simplex takes the membership in O and the
     // permission of the old open simplex it lies in: the new vertex is in no band unless that
     // simplex is, and the pieces of a simplex of O stay in O. Here each such piece also takes that
@@ -576,8 +576,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (v >= vband.size()) vband.resize(vert_capacity(), -1);
         vband[v] = b;
     };
-    // The split of edge (a, b) at a + from_a (b - a), exact: the gap cut's midpoints and the cut
-    // rules' points.
+    // The split of edge (a, b) at a + from_a (b - a): the gap cut's midpoints and the cut rules'
+    // points. The hook places the new vertex as the engine's split does (place_split_vertex_at()):
+    // at the double position of that point, or, if a triangle is inverted or flat there, at the
+    // exact point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
     const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
@@ -586,9 +588,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (c != a && c != b) beyond.push_back({c, band_f(f)});
             }
         }
-        const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
-        Vector2r exact;
-        for (int i = 0; i < 2; ++i) exact[i] = pa[i] + from_a * (pb[i] - pa[i]);
         const Tuple t = edge_tuple(a, b);
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
@@ -604,9 +603,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
-        // At the exact point of the edge, un-rounded if its double is another point: the cut rules'
-        // bounds hold there, and each piece lies in the open simplex it is a piece of.
-        set_exact_vertex_position(m, exact);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -1067,8 +1063,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Check: every triangle positively oriented in its exact positions, which are the mesh: "every
     // remeshing operation leaves a mesh" (main.tex, Implementation); zero counts as not positive (a
     // degenerate triangle). A triangle inverted only in the rounding of its corners is no failure:
-    // the vertices of the cuts are at exact points. Read at the vertices made since the last check
-    // (every triangle at the first); a failure stops the run, logged with an example.
+    // a new vertex whose rounding inverts one keeps its exact point. Read at the vertices made
+    // since the last check (every triangle at the first); a failure stops the run, logged with an
+    // example.
     bool stopped = false;
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
@@ -1438,7 +1435,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Where the rise and the dip rule both apply "either may cut it": the rise rule does. "The
     // tests of the cut rules are decided exactly, with no tolerance ... and when a rule applies it
     // cuts at a rational point (lem:exact-edge)" (Implementation): the tests read the exact
-    // positions and f^2, the new vertex is at the exact point (split_mid()), and a rule that
+    // positions and f^2, the new vertex is at that point, rounded (split_mid()), and a rule that
     // applies and finds no point throws (TOpsGrowExact.hpp). The tests are closed: with > in place
     // of >= a fair order need not end where the largest f on an edge is exactly delta + max_tol
     // (thm:cuts-finite). The rules act on the edges of the triangles at s, in O or not, tracked or

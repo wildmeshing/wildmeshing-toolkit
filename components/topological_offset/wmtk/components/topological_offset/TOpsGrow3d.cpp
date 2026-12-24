@@ -933,9 +933,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
 
     // Framework, restoring (C)'s splits: a tet at its centroid (split_tet), a face at its
-    // centroid (split_face), an edge at its midpoint (split_edge at EdgeSplitMode::Midpoint), at
-    // the exact point, never refused. Each new simplex takes the membership in O, the permission
-    // and here the band of the old open simplex it lies in. As 2D's, with tets.
+    // centroid (split_face), an edge at its midpoint (split_edge at EdgeSplitMode::Midpoint),
+    // never refused; the hooks place the vertex (split_mid()). Each new simplex takes the
+    // membership in O, the permission and here the band of the old open simplex it lies in. As
+    // 2D's, with tets.
     const auto set_vband = [&](const size_t v, const int b) {
         if (v >= vband.size()) vband.resize(vert_capacity(), -1);
         vband[v] = b;
@@ -994,8 +995,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
     };
-    // The split of edge (a, b) at a + from_a (b - a), exact: the gap cut's midpoints and the cut
-    // rules' points.
+    // The split of edge (a, b) at a + from_a (b - a): the gap cut's midpoints and the cut rules'
+    // points. The hook places the new vertex as the engine's split does (place_split_vertex_at()):
+    // at the double position of that point, or, if a tet is inverted or flat there, at the exact
+    // point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
     const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond_f; // each face at (a, b): its third vertex, band
@@ -1012,9 +1015,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             beyond_t.push_back({ekey(cd[0], cd[1]), band_t(t)});
         }
-        const Vector3r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
-        Vector3r exact;
-        for (int i = 0; i < 3; ++i) exact[i] = pa[i] + from_a * (pb[i] - pa[i]);
         const Tuple t = tuple_from_edge({{a, b}});
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
@@ -1030,9 +1030,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
-        // At the exact point of the edge, un-rounded if its double is another point: the cut rules'
-        // bounds hold there, and each piece lies in the open simplex it is a piece of.
-        set_exact_vertex_position(m, exact);
         keep_order(m);
         cut_note(m);
         if (be >= 0) {
@@ -2256,12 +2253,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Where the rise and the dip rule both apply "either may cut it": the rise rule does. "The
     // tests of the cut rules are decided exactly, with no tolerance ... and when a rule applies it
     // cuts at a rational point (lem:exact-edge)" (Implementation): the tests read
-    // the exact positions and f^2, the new vertex is at the exact point, and a rule that applies
-    // and finds no point throws (TOpsGrowExact.hpp). The rise rule cuts a triangle at a point with
-    // f >= delta + max_tol - tau', the others at a point where their bound holds. The tests are
-    // closed: with > in place of >= a fair order need not end where the largest f on an edge is
-    // exactly delta + max_tol (thm:cuts-finite). Every test reads the simplex's vertices and f
-    // alone, nothing of the labels.
+    // the exact positions and f^2, the new vertex is at that point, rounded (split_mid()), and a
+    // rule that applies and finds no point throws (TOpsGrowExact.hpp). The rise rule cuts a
+    // triangle at a point with f >= delta + max_tol - tau', the others at a point where their bound
+    // holds. The tests are closed: with > in place of >= a fair order need not end where the
+    // largest f on an edge is exactly delta + max_tol (thm:cuts-finite). Every test reads the
+    // simplex's vertices and f alone, nothing of the labels.
     // The counts of a round, for CUTS1.
     struct CuStats
     {
@@ -2330,11 +2327,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (x) k.point = *x;
         return k;
     };
-    // The cuts by rule c, at the exact point: of an edge (split_mid()), of a triangle at a point of
-    // the open triangle, so it inverts no child. A tracked or box simplex is split as any:
-    // split_face_after() gives the pieces the face's tags with their orientation and the new vertex
-    // the corners' common box faces, keep_order() its vertex order; cu_tc_state() checks the
-    // complexes per round.
+    // The cuts by rule c: of an edge (split_mid()), of a triangle at a point of the open triangle,
+    // which inverts no child, rounded as split_mid()'s (place_split_vertex()). A tracked or box
+    // simplex is split as any: split_face_after() gives the pieces the face's tags with their
+    // orientation and the new vertex the corners' common box faces, keep_order() its vertex order;
+    // cu_tc_state() checks the complexes per round.
     const auto cu_split_e = [&](const E2& e, const int c) {
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
         const Rational from_a = c > 1 ? cu_edge(e, c == 2)->t
@@ -2357,7 +2354,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++cus.box;
         const size_t m = vert_capacity();
         split_face_c(f);
-        set_exact_vertex_position(m, q);
+        place_split_vertex(m, q, get_one_ring_tets_for_vertex(tuple_from_vertex(m)));
         return m;
     };
     // The cut of the offset growth operation at s; the cuts made. main.tex, sec:offset, Cut: "It

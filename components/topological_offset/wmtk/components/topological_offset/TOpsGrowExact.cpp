@@ -1023,12 +1023,14 @@ bool f_le_at(const InputComplex& I, const Vector3r& x, const Rational& c)
 /// minimizer) has about twice the bits of the simplex's vertices, and a rise cut there followed by
 /// a root cut on the new edge, repeated between two fixed vertices in one Growth phase, about
 /// triples the bits of the coordinates at each rise cut (scene_d0.3_in, round 1: 107 bits became
-/// 7.5 million in 18 cuts, 124 s; scene_d0.2_in did not finish). As root_on_edge() does, the edge
-/// is halved at dyadic t = j / 2^k, keeping t* in the half that is kept, and the first midpoint at
-/// which holds() is true (exact) is the cut. The search ends when a midpoint would have as many
-/// bits as t* (2k + 1 >= bits(t*)): no shorter point is left to find, and t* is the cut. If the
-/// bound holds on an open set about t* (max f > c for the rise rule, min f < c for the dip rule),
-/// a midpoint in it is found once 2^-k is smaller than that set; if it holds at t* alone it is not.
+/// 7.5 million in 18 cuts, 124 s; scene_d0.2_in did not finish). That was with exact new vertices;
+/// rounded ones (split_mid()) keep their bits only where the rounding is refused. As root_on_edge()
+/// does, the edge is halved at dyadic t = j / 2^k, keeping t* in the half that is kept, and the
+/// first midpoint at which holds() is true (exact) is the cut. The search ends when a midpoint
+/// would have as many bits as t* (2k + 1 >= bits(t*)): no shorter point is left to find, and t* is
+/// the cut. If the bound holds on an open set about t* (max f > c for the rise rule, min f < c for
+/// the dip rule), a midpoint in it is found once 2^-k is smaller than that set; if it holds at t*
+/// alone it is not.
 template <class Holds>
 Rational
 short_on_edge(const Vector3r& a, const Vector3r& b, const Rational& t_star, const Holds& holds)
