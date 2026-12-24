@@ -2068,7 +2068,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // O's boundary held (R3b): a vertex of O's boundary or one-dimensional part with other
         // than two of their edges; with two not exactly collinear and not both on O's boundary; on
         // O's boundary with the new front edge off the tolerance band.
-        size_t c_o_branch = 0;
+        size_t c_o_branch = 0, c_band = 0;
         // Tracked curve edges, the wall left out, after R3: all of them, and those the held
         // collapse's after-check does not test (no stored tracking, an end off the stored surface,
         // or no tube), per curve.
@@ -2347,6 +2347,30 @@ void TopoOffsetTriMesh::t_ops_grow()
         return false;
     };
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // EXPERIMENTAL_t_ops_grow_collapse_front_band, off by default: PR 1253's rule, kept for
+        // comparison, with its test and its arithmetic (doubles). For each front edge (a, c) at a
+        // whose line does not hold b, the new front edge (b, c) lies in delta - tau <= f <= delta +
+        // tau at every point (min_distance(), max_distance()); with a or c off the level set, where
+        // O stopped before the forbidden set, only in f <= delta + tau, as no such edge lies in the
+        // band. A front edge is an edge in one triangle of O. As 3D's.
+        if (m_offset_params.t_ops_grow_collapse_front_band && inO_v(a)) {
+            const auto on = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= ftol; };
+            for (const size_t c : link(a)) {
+                if (c == b) continue;
+                size_t n_o = 0;
+                for (const size_t f : get_incident_fids_for_edge(a, c)) n_o += inO_f(f);
+                if (n_o != 1) continue;
+                if (is_inverted(std::array<size_t, 3>{{c, a, b}}) &&
+                    is_inverted(std::array<size_t, 3>{{b, a, c}}))
+                    continue;
+                const std::array<Vector2d, 2> g{{P(b), P(c)}};
+                if (bx->max_distance(g) > fdelta + ftol ||
+                    (on(a) && on(c) && bx->min_distance(g) < fdelta - ftol)) {
+                    ++rs.c_band;
+                    return false;
+                }
+            }
+        }
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
@@ -3478,7 +3502,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "(over the pass, per try): vertex of O on no edge of O {}, vertex of O's "
                 "boundary or one-dimensional part off them {}, vertex of them with other than two "
                 "of their edges {}, vertex of them where they are not straight 0, vertex of O's "
-                "boundary whose new front edge leaves the tolerance band 0, link condition of "
+                "boundary whose new front edge leaves the tolerance band {}, link condition of "
                 "O {}, the same rules read for I {}, b newly on the front off the level set {}, "
                 "Rule V 0, a new triangle flat "
                 "{}, a front vertex newly breaking (C) 0; R3c swaps {}, refused: O's boundary or "
@@ -3496,6 +3520,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.c_o_alone,
                 rs.c_off_o,
                 rs.c_o_branch,
+                rs.c_band,
                 rs.c_o_link,
                 rs.c_i,
                 rs.c_join,

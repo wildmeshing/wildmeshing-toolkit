@@ -187,6 +187,9 @@ struct Parameters : public wmtk::OptimizerParameters
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = 0;
     double t_ops_grow_tau_prime = 0;
+    /// EXPERIMENTAL_t_ops_grow_collapse_front_band (with t_ops_grow; see the spec): PR 1253's rule
+    /// on the new front faces of a collapse. Off by default, for comparison only.
+    bool t_ops_grow_collapse_front_band = false;
     /// The keys below belong to the earlier 12-12 rules, which no loop runs now; the 2D and 3D
     /// loops refuse them.
     /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
@@ -566,6 +569,7 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
         t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
+        t_ops_grow_collapse_front_band = json_params["EXPERIMENTAL_t_ops_grow_collapse_front_band"];
         if (t_ops_grow && !t_ops_no_march) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }

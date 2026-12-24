@@ -32,6 +32,7 @@
       "EXPERIMENTAL_t_ops_grow_tau",
       "EXPERIMENTAL_t_ops_grow_max_tol",
       "EXPERIMENTAL_t_ops_grow_tau_prime",
+      "EXPERIMENTAL_t_ops_grow_collapse_front_band",
       "EXPERIMENTAL_t_ops_grow_claim_joinable",
       "EXPERIMENTAL_t_ops_grow_ids_descending",
       "EXPERIMENTAL_t_ops_grow_subcomplex",
@@ -296,6 +297,12 @@
     "type": "float",
     "default": 0,
     "doc": "With EXPERIMENTAL_t_ops_grow: tau', the constant of the cut rules, 0 < tau' < min(tau, max_tol - tau), an absolute length fixed for the run (main.tex, sec:offset, the root rule: |f(r) - delta| <= tau'; the rise rule on a triangle: f >= delta + max_tol - tau'). Read as the rational number the JSON value stores; the setup check is at EXPERIMENTAL_t_ops_grow_tau."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_collapse_front_band",
+    "type": "bool",
+    "default": false,
+    "doc": "With EXPERIMENTAL_t_ops_grow, 2D and 3D: refuse a collapse in the remeshing if a new front face (2D: front edge) it makes has a point with f outside delta +- tau; where the old face has a vertex off the level set, only f > delta + tau refuses. This is PR 1253's rule, kept for comparison and decided in doubles as there; no rule of main.tex needs it."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_claim_joinable",

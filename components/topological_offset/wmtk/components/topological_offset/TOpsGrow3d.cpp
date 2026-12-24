@@ -2875,14 +2875,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const double fdelta = deltas[0]; // the one entry's
     const double fvtol = vtols[0]; // the vertex tolerance (tau)
-    // Whether triangle pqr lies in the trace's tolerance band, delta - tol <= f <= delta + tol on
-    // all of it: its least f by min_triangle_distance() on the input's envelope (the settle
-    // test's), its greatest by the band integral's max_distance(). 2D's min_distance() and
-    // max_distance() over an edge, one dimension up.
-    // Exact tests, at the exact positions: whether x lies in the plane of face f (orient3d 0:
-    // is_inverted() both ways round, a flat tet being inverted), and whether c, a, b lie on one
-    // line (the cross product of the exact differences 0). 2D's collinear test (is_inverted() of
-    // a triangle both ways round) for the faces and the edges of 3D.
     // The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
     // envelope check, below). R3's substructure for O and for I ("the substructure of I, defined
     // as that of O with I in place of O", main.tex, Implementation): the faces of the complex in at
@@ -3058,8 +3050,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         // rules read for I (c_i), the level set (b newly on the front off the level set; Rule V), a
         // new tet flat; and, for the quality step's collapses, the engine's refusals (c_engine).
         // The engine counts its own (m_collapse_reject).
-        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_o_link = 0, c_i = 0,
-               c_join = 0, c_flat = 0;
+        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
+               c_i = 0, c_join = 0, c_flat = 0;
         // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
         // tracked surface, of stored order other than 0 or on the box, or on one, between two
         // tracked triangles of unlike tags; in O's substructure; in I's (s_i). The
@@ -3395,6 +3387,36 @@ void TopoOffsetTetMesh::t_ops_grow()
     // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each
     // returns false and counts the rule that refused. As 2D's.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        // EXPERIMENTAL_t_ops_grow_collapse_front_band, off by default: PR 1253's rule, kept for
+        // comparison, with its test and its arithmetic (doubles). For each front face at a whose
+        // plane does not hold b, the new front face, with b for a, lies in delta - tau <= f and
+        // f <= delta + tau at every point (min_triangle_distance(), max_distance()); with a vertex
+        // of the face off the level set, where O stopped before the forbidden set, only in f <=
+        // delta + tau, as no such face lies in the band. A front face is a face in one tet of O. As
+        // 2D's.
+        if (m_offset_params.t_ops_grow_collapse_front_band && inO_v(a)) {
+            const Envelope& env = *envelope_for(-1);
+            const auto on = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= fvtol; };
+            for (const F3& f : faces_at(a)) {
+                if (std::find(f.begin(), f.end(), b) != f.end()) continue;
+                size_t n_o = 0;
+                for (const size_t t : tids_at_face(f)) n_o += m_tet_attribute[t].label != 0;
+                if (n_o != 1) continue;
+                if (is_inverted(T4{{f[0], f[1], f[2], b}}) &&
+                    is_inverted(T4{{f[1], f[0], f[2], b}}))
+                    continue;
+                std::array<Vector3d, 3> g;
+                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
+                bool off = bx->max_distance(g) > fdelta + fvtol;
+                if (!off && on(f[0]) && on(f[1]) && on(f[2]))
+                    off = min_triangle_distance(env, m_input_complex_pad, g[0], g[1], g[2]) <
+                          fdelta - fvtol;
+                if (off) {
+                    ++rs.c_band;
+                    return false;
+                }
+            }
+        }
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
@@ -4798,7 +4820,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "still shorter than 4/5 l s {}, refused by the loop's rules (over the pass, per "
                 "try): vertex of O on no edge of O {}, vertex of O's substructure off it {}, at a "
                 "point of it {}, where it would not be kept {}, a new front face off the tolerance "
-                "band 0, link condition of O {}, the same rules read for I {}, b newly on the "
+                "band {}, link condition of O {}, the same rules read for I {}, b newly on the "
                 "front off the level set {}, Rule "
                 "V 0, a new tet flat {}, a front vertex newly breaking (C) 0; R3c swaps of edges "
                 "{}, of faces {}, refused: the removed edge off a tracked surface of stored order "
@@ -4819,6 +4841,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.c_off_o,
                 rs.c_o_branch,
                 rs.c_o_bend,
+                rs.c_band,
                 rs.c_o_link,
                 rs.c_i,
                 rs.c_join,
