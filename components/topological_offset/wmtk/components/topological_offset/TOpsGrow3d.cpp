@@ -10145,7 +10145,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         // own only where its tracked feature has its dimension, a tet (always in a region), a face
         // of a surface, an edge of a curve; every other simplex joins only as a face of a claimed
         // one, and a vertex is never claimed alone.
-        if (within(s)) {
+        // The offset step "at a vertex s where the pre-condition holds" cuts first, also at a
+        // beyond s; it claims only "if s is not beyond" (main.tex, sec:offset): cand is empty at a
+        // beyond s, and the give-up below follows the cuts.
+        {
             // WMTK_GROW_ROOT_SEARCH, R2: each edge's search, by its sorted ends (positions do not
             // change in a take, and a split's vertex has a new id, so an entry stays true).
             struct EdgeVerdict
@@ -10314,12 +10317,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                 std::sort(tets.begin(), tets.end());
                 cand.insert(cand.end(), faces.begin(), faces.end());
                 cand.insert(cand.end(), tets.begin(), tets.end());
+                if (!within(s)) cand.clear(); // Claim: "If s is not beyond, it claims"
                 // Change A2 (comment at cu_on), the take's cut phase: the rules on St(s)
                 // (cu_star()), or under Rule F the list with the tets at s appended (cu_drain());
-                // a pass that splits is followed by another, one that splits nothing claims. A
-                // split that changes Cl St(s) (its new vertex is in link(s)) and leaves (C)
-                // broken there ends the take (plan_A.txt section 3g), as the sheet rules' D split
-                // (d_broke); as theirs, (C) is not read when the gap cut left it broken.
+                // a pass that splits is followed by another, one that splits nothing claims or
+                // gives up. A split "keeps the permission relative to every vertex that existed
+                // before it" (main.tex, thm:split-permissions), so a cut keeps the pre-condition
+                // at s where it held before the cuts: a cut that leaves it broken throws, as 2D's.
                 if (cut_sheet && cu_on) {
                     shx.pass_max = std::max(shx.pass_max, pass);
                     if (pass > 1000)
@@ -10332,8 +10336,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (left.size() > 0) return false;
                         const auto ring = get_one_ring_vids_for_vertex(m);
                         if (std::find(ring.begin(), ring.end(), s) == ring.end()) return false;
-                        if (breaking().size() == 0) return false;
-                        ++cus.ended;
+                        const Breaking br_after = breaking();
+                        if (br_after.size() == 0) return false;
+                        log_and_throw_error(
+                            "EXPERIMENTAL_t_ops_grow: the cut rules at {} left {} simplices "
+                            "breaking (C) with size >= l_k (the largest {:.4g} l_k), where (C) "
+                            "held up to l_k before the cuts",
+                            s,
+                            br_after.size(),
+                            br_after.diam / l);
                         return true;
                     };
                     bool ended = false;
@@ -13601,6 +13612,42 @@ void TopoOffsetTetMesh::t_ops_grow()
                             rej.size());
                 }
             }
+        }
+        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
+        // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
+        // Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s and
+        // are not in I". Made in full or not at all; the writes are exactly the tested state
+        // (lk_after_giveup()): the tets, and the simplices of O on them that no tet of O contains
+        // after it, leave O.
+        if (!within(s)) {
+            std::vector<size_t> gv;
+            for (const size_t tid : tids_at(s))
+                if (inO_t(tid) && m_tet_attribute[tid].label != 1 && ds_t(tid)) gv.push_back(tid);
+            const LkRun gr = lk_giveup(s, gv, true);
+            if (gr.made.empty()) {
+                ++st.n_nothing;
+                return true;
+            }
+            for (const auto& [tid, l] : gr.after.t) {
+                m_tet_attribute[tid].label = l;
+                if (l == 0) tband.erase(sorted_tet(tid));
+            }
+            for (const auto& [f, l] : gr.after.f) {
+                m_face_extra[fid_of(f)].label = l;
+                if (l == 0) fband.erase(f);
+            }
+            for (const auto& [e, l] : gr.after.e) {
+                m_edge_attribute[eid_of(e[0], e[1])].label = l;
+                if (l == 0) eband.erase(e);
+            }
+            for (const auto& [v, l] : gr.after.v) {
+                m_vertex_extra[v].label = l;
+                if (l == 0) set_vband(v, -1);
+            }
+            ++st.releases;
+            claimed_vs = link(s);
+            claimed_vs.push_back(s);
+            return true;
         }
         for (const auto& t : C) {
             if (!in_D(t)) ++st.outside_D;
@@ -22391,10 +22438,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
-            // The release, removed by fa1aedda6f, is kept only for the line's give-up under
-            // WMTK_GROW_STEP_EVERY=1 (with WMTK_GROW_DISC=1): the drain below, c4_passes(),
-            // c8_fix() and Task C7's pass call it. Without the switch R1 skips a past front
-            // vertex.
+            // The release, removed by fa1aedda6f, is kept only for c4_passes(), c8_fix() and Task
+            // C7's pass under WMTK_GROW_STEP_EVERY=1 (unreachable). The give-up at a beyond front
+            // vertex is the offset step's, in take().
             // Step 6 S4 (STEP6_PLAN.md section 3): the release at a front vertex s past the level
             // set, the inverse of a claim. Each edge (s, y) of O with y off
             // the level set (PROVISIONAL (Q1)) is traced from s and split at an interior root (the
@@ -23063,14 +23109,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (!on_front(s)) continue;
                     if (take_defer > 0 && x10_def_set.count(s))
                         continue; // Task X10: deferred this round
-                    if (!within_k(band_v(s), s)) { // R1: past the level set
-                        if (c4_on) { // the line's give-up (the comment at release_at())
-                            if ((g_on_k(band_v(s)) || disc_on) && g_rel_refused.count(s))
-                                continue; // Task G1 (G3), B1: refused this round
-                            release_at(s);
-                        }
-                        continue;
-                    }
+                    // A beyond front vertex is taken as every other: the offset step at it cuts,
+                    // then gives up (take()).
                     if (depth_defer >= 0 &&
                         long(x11_dep(s)) > depth_defer) { // Task X11: left for the next round
                         if (x11_left_set.insert(s).second) {

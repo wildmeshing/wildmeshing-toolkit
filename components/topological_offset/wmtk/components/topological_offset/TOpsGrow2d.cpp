@@ -3115,6 +3115,43 @@ void TopoOffsetTriMesh::t_ops_grow()
                 }
             }
         }
+        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
+        // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
+        // Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s and
+        // are not in I". Made in full or not at all; the writes are exactly the tested state
+        // (lk_after()): the triangles, and the simplices of O at s and on Lk(s) that no triangle
+        // of O contains after it, leave O.
+        if (!within(s)) {
+            std::vector<size_t> gv;
+            for (const size_t fid : get_one_ring_fids_for_vertex(s))
+                if (inO_f(fid) && m_face_extra[fid].label != 1 && Ds.f(fid)) gv.push_back(fid);
+            if (gv.empty()) {
+                ++st.n_nothing;
+                return true;
+            }
+            LkState gv_o;
+            const std::vector<size_t> made = lk_operation(s, gv, false, self, st, gv_o);
+            if (made.empty()) {
+                ++st.n_nothing;
+                return true;
+            }
+            for (const size_t f : gv_o.f_off) {
+                m_face_extra[f].label = 0;
+                fband.erase(fkey(f));
+            }
+            for (const GdE& e : gv_o.e_off) {
+                m_edge_extra[eid_of(e[0], e[1])].label = 0;
+                eband.erase(ekey(e[0], e[1]));
+            }
+            for (const size_t v : gv_o.v_off) {
+                m_vertex_extra[v].label = 0;
+                set_vband(v, -1);
+            }
+            ++st.releases;
+            claimed_vs = link(s);
+            claimed_vs.push_back(s);
+            return true;
+        }
         for (const auto& t : C) {
             const bool inD = t.size() == 1   ? Ds.v(t[0])
                              : t.size() == 2 ? ds_e(t[0], t[1])
@@ -5041,9 +5078,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 after_take(s, splits0);
                 return true;
             };
-            // The release, removed by fa1aedda6f, is kept only for the line's give-up under
-            // WMTK_GROW_LABEL=sideino2: the drain below and il_passes() call it. Without the
-            // switch R1 skips a past front vertex.
+            // The release, removed by fa1aedda6f, is kept only for il_passes() under
+            // WMTK_GROW_LABEL=sideino2 (unreachable). The give-up at a beyond front vertex is the
+            // offset step's, in take().
             // Step 6 S4: the release at a front vertex s past the level set, as 3D's
             // (TOpsGrow3d.cpp says the rule and the PROVISIONAL answers it takes). MEASURED 12-17
             // (S2 and S3 on, the 65 cases): only scene_d0.6_in changed, 1 release, rounds 2 as
@@ -5237,10 +5274,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = std::get<3>(*queue1.begin());
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (!within_k(band_v(s), s)) { // R1: past the level set
-                        if (il_on) release_at(s); // the line's give-up (comment at release_at())
-                        continue;
-                    }
+                    // A beyond front vertex is taken as every other: the offset step at it cuts,
+                    // then gives up (take()).
                     bool took;
                     if (s < r1_known.size() && r1_known[s] >= 0) {
                         // As take_no_split(s) with this outcome: nothing changes.
