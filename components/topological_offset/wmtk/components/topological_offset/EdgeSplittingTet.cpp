@@ -17,7 +17,6 @@ namespace wmtk::components::topological_offset {
 
 bool TopoOffsetTetMesh::split_edge_before(const Tuple& t)
 {
-    if (m_g2_split_hook) m_g2_split_hook(t.vid(*this), switch_vertex(t).vid(*this)); // Task G'
     // A correspondence carried from an earlier offset is the edge from its offset vertex to the
     // input vertex it names; cutting that edge loses it, whichever step cuts (the simplicial
     // embedding, the march). From 2026-11-05 to 2026-11-20 the march cut no edge of a protected
@@ -148,7 +147,6 @@ bool TopoOffsetTetMesh::split_edge_is_due(const Tuple& e) const
 void TopoOffsetTetMesh::op_event(const OpKind k, const OpEvent e) const
 {
     TetOptimizerMesh::op_event(k, e);
-    if (m_t1_op_hook) m_t1_op_hook(k, e); // Task T1, log only
     if (k != OpKind::split) return;
     // Counted here because `committed` is the one place a split is known to have survived both
     // hooks and invariants(); the flag is cleared at `attempt`, so a marching split never counts.
@@ -417,7 +415,6 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
 
     // vertex attribute
     m_vertex_extra[v_id] = cache.new_v_extra;
-    if (m_x5_split_hook) m_vertex_extra[v_id].m_x5 = m_x5_split_hook(v1_id, v2_id, v_id); // Task X5
     if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.local().new_vertex = v_id;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
@@ -687,8 +684,6 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
             &posf);
     }
     m_vertex_extra[v_id].label = cache.splitf_label;
-    m_vertex_extra[v_id].m_x5 =
-        m_x5_split_hook ? m_x5_split_hook(size_t(-1), size_t(-1), v_id) : -1; // Task X5
     // The sizing field at the centroid, as marching_split_edge_after() carries it along an edge.
     m_vertex_attribute[v_id].m_sizing_scalar =
         (m_vertex_attribute[v1_id].m_sizing_scalar + m_vertex_attribute[v2_id].m_sizing_scalar +
@@ -872,8 +867,6 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
             &posf);
     }
     m_vertex_extra[v_id].label = tet_label;
-    m_vertex_extra[v_id].m_x5 =
-        m_x5_split_hook ? m_x5_split_hook(size_t(-1), size_t(-1), v_id) : -1; // Task X5
     // The sizing field at the centroid, as marching_split_edge_after() carries it along an edge.
     m_vertex_attribute[v_id].m_sizing_scalar =
         (m_vertex_attribute[cache.v_ids[0]].m_sizing_scalar +
@@ -1159,7 +1152,6 @@ bool TopoOffsetTetMesh::split_after_cells(
     ve.m_born_epoch = m_op_epoch;
     // m_corr_input_vid -1 (the march did not make it), no front solve yet: the defaults.
     m_vertex_extra[v_id] = ve;
-    if (m_x5_split_hook) m_vertex_extra[v_id].m_x5 = m_x5_split_hook(v1_id, v2_id, v_id); // Task X5
 
     const auto& cache = m_opt_split_cache.local();
     for (const size_t v_end : {v1_id, v2_id}) {

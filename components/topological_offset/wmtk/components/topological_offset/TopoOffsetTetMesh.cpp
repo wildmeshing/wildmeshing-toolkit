@@ -3975,8 +3975,6 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
             fr.front_change[int(vid)] = ve.m_front_change;
     }
 
-    const double delta = m_offset_params.target_distance;
-    const double front_conv = std::max(m_offset_params.front_conv, 1e-300);
     // The band term's input: m_input_complex_envelope, once init_offset_potential() has built the
     // field (and refused an input the band term cannot take). The construction frames come
     // before it.

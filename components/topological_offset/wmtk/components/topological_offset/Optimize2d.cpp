@@ -103,7 +103,6 @@ public:
         if (!map(u0, x0) || !map(u1, x1)) return false;
         return m_inner->is_step_valid(x0, x1);
     }
-    const Segment& segment(const int s) const { return m_segs[size_t(s)]; }
 
 private:
     std::shared_ptr<polysolve::nonlinear::Problem> m_inner;
@@ -1065,7 +1064,7 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
     // front vertex on a region boundary is not moved: the level set and the boundary leave it no
     // line to slide on.
     // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles.
-    m_t_ops_grow_checked = false; // m_t_ops_grow_smooth_tries' flag
+    m_t_ops_grow_checked = false; // smooth_after()'s flag
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
     if (m_t_ops) {
         if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
@@ -1302,19 +1301,17 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
     if (triwild_rules()) {
-        // The grow loop's smoothing pass: a front vertex on the level set slides on it.
+        // The grow loop's smoothing pass.
         if (m_t_ops_grow_smooth_role) {
-            if (m_t_ops_grow_smooth_role(vid) == 2) return smooth_front_on_level_set(t);
-            if (m_t_ops_grow_smooth_role(vid) == 3) return smooth_front_to_forbidden(t);
-            // m_t_ops_grow_smooth_tries (the grow loop's R3d sets it): a move whose full step the
-            // grow check refuses tries x0 + 2^-k (y - x0), each under the engine's tests (the
-            // position rules, no inverted triangle, the ring's worst no higher than before) and
-            // the grow check. A vertex on a tracked curve keeps the engine's projected step,
-            // whose tries stay on its curve (these would leave it between the start and the
-            // projected point). As 3D's (Optimize3d.cpp smooth_after(), which says what measured
-            // it there: moves the engine accepted and (C) refused at the tets above stop_energy).
+            // A move whose full step the grow check refuses tries x0 + 2^-k (y - x0), each under
+            // the engine's tests (the position rules, no inverted triangle, the ring's worst no
+            // higher than before) and the grow check. A vertex on a tracked curve keeps the
+            // engine's projected step, whose tries stay on its curve (these would leave it between
+            // the start and the projected point). As 3D's (Optimize3d.cpp smooth_after(), which
+            // says what measured it there: moves the engine accepted and (C) refused at the tets
+            // above stop_energy).
             const auto& VA = m_vertex_attribute;
-            if (!m_t_ops_grow_smooth_tries || !m_t_ops_grow_check || VA[vid].m_is_on_surface)
+            if (!m_t_ops_grow_check || VA[vid].m_is_on_surface)
                 return TriOptimizerMesh::smooth_after(t);
             const Vector2d x0 = VA[vid].m_posf;
             const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);

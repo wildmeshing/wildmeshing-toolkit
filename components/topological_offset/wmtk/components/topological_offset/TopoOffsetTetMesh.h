@@ -124,17 +124,6 @@ public:
     /// (TopoOffsetTetMesh::m_smooth_group; -1 = none yet). The debug frames' front_last_change.
     double m_front_change = 0.;
     int m_front_change_group = -1;
-
-    /// SCRATCH 12-19, WMTK_GROW_CUT=slide: a slide left the vertex at distance delta from two or
-    /// more input triangles of independent gradients (on a crease line of the level set), at
-    /// m_crease_at. Read only while the vertex is still there (a slot a face or tet split reuses
-    /// keeps the field), so the mark cannot outlive the vertex.
-    bool m_on_crease = false;
-    std::array<double, 3> m_crease_at{{0., 0., 0.}};
-
-    /// Task X5 (12-20 night), log only: the index of this vertex's provenance record in the
-    /// growth loop's table (WMTK_GROW_X5=1); -1 without the switch. Every split writes it.
-    int m_x5 = -1;
 };
 
 
@@ -2296,17 +2285,6 @@ public:
         return off;
     }
     void op_event(OpKind k, OpEvent e) const override;
-    // Task T1, log only: told every operation event, and each collapse's edge (removed vertex,
-    // kept vertex) at the top of collapse_edge_before(). Unset outside round 1's R3b.
-    mutable std::function<void(OpKind, OpEvent)> m_t1_op_hook;
-    mutable std::function<void(size_t, size_t)> m_t1_edge_hook;
-    // Task X2, log only: told each swap's old cells (swap_before_interior()) and each move's vertex
-    // (smooth_before()).
-    mutable std::function<void(const std::vector<size_t>&)> m_x2_swap_hook;
-    // Task X5, log only: told every split's new vertex (and the split edge's ends, or -1 for a
-    // face or tet split); returns the vertex's provenance record.
-    mutable std::function<int(size_t, size_t, size_t)> m_x5_split_hook;
-    mutable std::function<void(size_t)> m_x2_smooth_hook;
     /// The shared split pass's gate: TetOptimizerMesh::split_all_edges's is_weight_up_to_date
     /// without its staleness test.
     bool split_edge_is_due(const Tuple& e) const;
@@ -3673,42 +3651,24 @@ public:
     /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, TOpsGrow3d.cpp): set
     /// around the pass, null elsewhere. In place of the loop's cell-label sides (t_ops_side()),
     /// which do not see O's two-, one- and zero-dimensional parts: how vertex vid moves (0
-    /// frozen, 1 the engine's move, 2 along the level set, smooth_front_on_level_set()), read by
-    /// smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
+    /// frozen, 1 the engine's move), read by smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
     /// level set, read by smoothing_position_is_allowed(). As 2D's.
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
-    /// 12-16 night (the grow loop's R3d sets it, the only path since 12-17, before it env
-    /// WMTK_GROW_SMOOTH_TRIES=1): a role-1 move whose full step the grow check refuses tries
+    /// The grow loop's R3d (12-16 night): a role-1 move whose full step the grow check refuses tries
     /// x0 + 2^-k (y - x0), k < project_line_search_steps, each under the engine's tests and the
     /// grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag m_t_ops_grow_checked
     /// says the check already passed on the mesh as it stands.
-    bool m_t_ops_grow_smooth_tries = false;
     /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
     /// surface_envelope_for_face()), the live offset surface included.
     bool m_t_ops_grow_hold_tracked = false;
     bool m_t_ops_grow_checked = false;
-    bool m_t_ops_grow_slide_tries = false; // the grow loop's R3d sets it (TOpsLoop3d.cpp)
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
-    /// The same pass: whether moving sliding vertex vid from x to level-set position p takes no
-    /// front face at vid further outside delta +- tol than it was at x, read by
-    /// smooth_front_on_level_set(). As 2D's, with front faces for front edges.
-    std::function<bool(size_t, const Vector3d&, const Vector3d&)> m_t_ops_grow_front_ok;
     /// Task E2 (12-21), WMTK_GROW_ENERGY=all (TOpsGrow3d.cpp): R3d's level-set slide hands the
     /// band term's change of its try (band_swept_change()) to the grow loop's after-check, which
     /// refuses the try when it is positive, as its last refusal.
     bool m_ge_slide_pending = false;
     double m_ge_slide_dB = 0.;
-    /// EXPERIMENTAL step 8, fourth try (the grow loop's R3d sets it, null elsewhere): the target
-    /// of a vertex of role 3, read by smooth_front_to_forbidden().
-    std::function<Vector3d(size_t)> m_t_ops_grow_contact_target;
-    /// Log only: why the first try (the target itself) was refused: a cell inverted, the quality
-    /// bound, smoothing_position_is_allowed(), the front rule, the grow check.
-    std::array<size_t, 5> m_grow_contact_why{};
-    /// EXPERIMENTAL step 8, fifth try (the grow loop's R3d sets it, null elsewhere): called for a
-    /// vertex whose every try was refused, with the reasons over its tries (bit i for the i-th of
-    /// m_grow_contact_why's reasons).
-    std::function<void(size_t, int)> m_t_ops_grow_contact_refused;
     /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
@@ -3752,13 +3712,6 @@ public:
     /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
     /// smoothing_position_is_allowed() is taken.
     bool smooth_front_on_level_set(const Tuple& t);
-    /// EXPERIMENTAL step 8, fourth try: a failing front vertex's move toward its target y
-    /// (m_t_ops_grow_contact_target): each candidate x + 2^-k (y - x), k <
-    /// project_line_search_steps, as smooth_front_on_level_set()'s tries; the first that inverts
-    /// no tet, leaves every tet of the ring at AMIPS at most max(stop_energy, the ring's worst
-    /// before), passes smoothing_position_is_allowed(), the front rule (m_t_ops_grow_front_ok) and
-    /// the grow check (m_t_ops_grow_check) is taken.
-    bool smooth_front_to_forbidden(const Tuple& t);
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
@@ -3973,18 +3926,6 @@ private:
     /// what made every offset-surface flip impossible until 2026-09-17. The surface path uses
     /// swap_capture_surface_sides() instead.
     bool swap_capture_tag(const std::vector<size_t>& tids);
-    /// The fold edges (fold_test(), as count_folds() applies it) among the edges of the front
-    /// faces of tets tids; with vid set, only the faces holding vid (smooth_after()'s role-6 test,
-    /// whose code this is). Reads the tets' labels as stored.
-    size_t fold_count_on_faces(const std::vector<size_t>& tids, size_t vid);
-    /// Task G (WMTK_GROW_NOFOLD_R3): told each move's vertex before the move (smooth_before()).
-    mutable std::function<void(size_t)> m_g2_move_hook;
-    // Task G' (WMTK_GROW_NOFOLD_R3=2, WMTK_GROW_STUCK): called first in split_edge_before() with
-    // the edge.
-    mutable std::function<void(size_t, size_t)> m_g2_split_hook;
-    // Task G': main's fold predicate on one edge (fold_count_on_faces()'s per-edge test,
-    // unchanged).
-    bool fold_edge_test(const std::array<size_t, 2>& e);
     /// The tag swap_after_cells writes onto the tets an INTERIOR swap created, chosen in `before`.
     wmtk::threading::enumerable_thread_specific<CellTag> m_swap_tag;
     /// The construction label shared by every cell of an interior swap's ring, captured alongside.

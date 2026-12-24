@@ -712,7 +712,6 @@ void TopoOffsetTriMesh::label_input_complex()
             }
             std::set<std::string> met;
             TrackedFeatures tf;
-            size_t n = 0;
             for (const Tuple& f : faces) {
                 const size_t fid = f.fid(*this);
                 if (!want.count(tf.names[size_t(tracked_feature_f(tf, fid))])) continue;
@@ -722,7 +721,6 @@ void TopoOffsetTriMesh::label_input_complex()
                 m_edge_extra[f.switch_edge(*this).eid(*this)].label = 1;
                 m_edge_extra[f.switch_vertex(*this).switch_edge(*this).eid(*this)].label = 1;
                 for (const size_t v : oriented_tri_vids(fid)) m_vertex_extra[v].label = 1;
-                ++n;
             }
             for (const Tuple& e : edges) {
                 const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
@@ -731,14 +729,12 @@ void TopoOffsetTriMesh::label_input_complex()
                 m_edge_extra[e.eid(*this)].label = 1;
                 m_vertex_extra[a].label = 1;
                 m_vertex_extra[b].label = 1;
-                ++n;
             }
             for (const Tuple& v : verts) {
                 const size_t vid = v.vid(*this);
                 if (!want.count(tf.names[size_t(tracked_feature_v(tf, vid))])) continue;
                 met.insert(tf.names[size_t(tracked_feature_v(tf, vid))]);
                 m_vertex_extra[vid].label = 1;
-                ++n;
             }
             for (const std::string& w : want) {
                 if (!met.count(w)) {
