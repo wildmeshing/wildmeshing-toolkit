@@ -3522,21 +3522,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             } while (std::next_permutation(order.begin(), order.end()));
             return first;
         };
-    // G2's refused set R (per round): the tets a take's commit refused, each with its vertices'
-    // positions; a tet in R is not a candidate of the take nor of ef_star(). An entry is dropped
-    // when a vertex of the tet moved; a split tet is gone (its sorted vertices no longer form a
-    // tet), so its entry is never read again.
+    // The tets a take's commit refused in the round, each with its vertices' positions (logs
+    // only). A refused tet stays a candidate of every later claim: the claim takes "all
+    // d-simplices of GD(s) at s that are not in O and whose vertices all have f <= delta + tau"
+    // (main.tex, sec:offset).
     std::map<T4, std::array<Vector3d, 4>> g_R;
-    const auto g_in_R = [&](const T4& q) {
-        const auto it = g_R.find(q);
-        if (it == g_R.end()) return false;
-        for (size_t i = 0; i < 4; ++i)
-            if (!(P(q[i]) == it->second[i])) {
-                g_R.erase(it);
-                return false;
-            }
-        return true;
-    };
     std::set<size_t>
         g_rel_refused; // G3: the vertices whose release was refused this round (read by drain)
     std::vector<int> c14_lab; // Task C14: the tet labels at the end of the round's last fixed-point
@@ -4239,9 +4229,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // One operation at s on the tets T from the state before (an overlay; empty = the labels):
     // why 0 made, 1 refused by Rule 2 at s, 2 by Rule 2 at another vertex of C only, 3 by the
-    // meeting set; in_S: Rule 2 fails at the refusing vertex already in S (before the operation
-    // for a claim, after it for a give-up). low: the refusing vertex is in I_{<k}; edge: Rule 2
-    // refused at an edge with both ends in I_{<k} (why 2, WMTK_GROW_LINKS_ILOW).
+    // meeting set; in_S: always false (Rule 2 reads the state after only). low: the refusing vertex
+    // is in I_{<k}; edge: Rule 2 refused at an edge with both ends in I_{<k} (why 2,
+    // WMTK_GROW_LINKS_ILOW).
     struct LkRes
     {
         int why = 0;
@@ -4256,13 +4246,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                                const LkOver& before) {
         LkRes r;
         r.after = is_claim ? lk_after_claim(T, before) : lk_after_giveup(T, before);
+        // S, the smaller of the states before and after; the meeting set is taken in it.
         const LkOver& Sv = is_claim ? before : r.after;
-        const LkOver& Lv = is_claim ? r.after : before;
-        const auto test = [&](const size_t v) {
-            const bool okS = lk_links_ok(v, Sv);
-            r.in_S = !okS;
-            return okS && lk_links_ok(v, Lv);
-        };
+        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
+        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
+        // The state before is not read.
+        const LkOver& Av = r.after;
+        const auto test = [&](const size_t v) { return lk_links_ok(v, Av); };
         if (!test(s)) {
             r.why = 1;
             r.low = lk_low_v(s);
@@ -4286,8 +4276,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const E2& e : edges_of_tet(sorted_tet(t)))
                     if (lo.count(e[0]) && lo.count(e[1]) && !lk_low_e(e)) es.insert(e);
             for (const E2& e : es) {
-                r.in_S = !lk_edge_ok(e, Sv);
-                if (!r.in_S && lk_edge_ok(e, Lv)) continue;
+                if (lk_edge_ok(e, Av)) continue;
                 r.why = 2;
                 r.edge = true;
                 return r;
@@ -10317,8 +10306,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                             claim_v(t[0]) && claim_v(t[1]) && claim_v(t[2]) && claim_v(t[3])))
                         continue; // Task IL1: the label of a tet on the level set
                     if (lc_declines(k, t)) continue; // L' (off: never)
-                    if ((g_on_k(k) || disc_on) && g_in_R(t))
-                        continue; // Task G1 (G2), Task B1: refused by the commit this round
+                    // Claim: "all d-simplices of GD(s) at s that are not in O and whose vertices
+                    // all have f <= delta + tau" (main.tex, sec:offset); a tet refused earlier in
+                    // the round is not left out.
                     tets.push_back({t[0], t[1], t[2], t[3]});
                 }
                 std::sort(tets.begin(), tets.end());
@@ -24927,8 +24917,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     size_t out = 0;
                     for (const size_t v : t) out += !cv(v);
-                    if (r.empty() && (g_on_k(k) || disc_on) && g_in_R(t))
-                        r = "refused by the label-change guard or rule B this round"; // Task G1, C1
                     const bool c =
                         r.empty() && il_band_wants(t, out == 0) &&
                         !lc_declines(k, t); // Task IL1: the label of a tet on the level set
@@ -25234,8 +25222,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                             std::set<E2> es;
                             std::set<F3> fs;
                             for (const auto& [q, pos] :
-                                 g_R) { // read only: an entry whose vertices moved is skipped, as
-                                        // g_in_R would drop it
+                                 g_R) { // read only: an entry whose vertices moved is skipped
                                 bool same = true;
                                 for (size_t i = 0; i < 4; ++i) same = same && P(q[i]) == pos[i];
                                 if (!same) continue;
@@ -28219,8 +28206,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const size_t v : t)
                 if (!cv(v)) return fmt::format("vertex {} fails the claim's vertex test", v);
             if (lc_declines(k, t)) return "declined by L'";
-            if ((g_on_k(k) || disc_on) && g_in_R(t))
-                return "refused by the label-change guard or rule B this round"; // Task G1, C1
             return std::string();
         };
         const auto fr_why_unclaimed = [&](const size_t tid) {
@@ -28283,7 +28268,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     c < 0 ? "inside" : (c > 0 ? "outside" : "on"),
                     (f_band(0, v) - deltas[0]) / lt);
             };
-            const auto in_R = [&](const size_t tid) { // g_in_R() without its erase
+            const auto in_R = [&](const size_t tid) { // an entry whose vertices moved is skipped
                 const T4 q = sorted_tet(tid);
                 const auto it = g_R.find(q);
                 if (it == g_R.end()) return false;

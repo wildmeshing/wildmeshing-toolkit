@@ -1765,9 +1765,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                                bool& low) {
         const LkState after = lk_after(o, s, T, claim);
         const LkState& S = claim ? o : after;
-        const LkState& L = claim ? after : o;
+        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
+        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
+        // The state before is not read; the meeting set is taken in S, the smaller state.
         const auto r2 = [&](const size_t v) {
-            const int a = lk_rule2(S, v), b = a != 0 ? a : lk_rule2(L, v);
+            const int b = lk_rule2(after, v);
             pt = pt || b == 2;
             if (b != 0) low = low_v(v);
             return b != 0;
