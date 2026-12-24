@@ -479,6 +479,23 @@ TEST_CASE("grow-exact-size", "[grow_exact]")
     CHECK(volume(T) == Q(1, 6));
     CHECK(size_sign(T, Q(4226, 10000)) > 0);
     CHECK(size_sign(T, Q(4227, 10000)) < 0);
+    // Off the origin, where the coordinates are no doubles and the edges are short next to them:
+    // the same signs, also next to equality.
+    const Rational o = Q(1000001, 3), tiny = Q(1, 1000000000000000);
+    const std::array<Vector2r, 3> to{P2(o, o), P2(o + Q(4), o), P2(o, o + Q(3))};
+    CHECK(size_sign(to, Q(2)) == 0);
+    CHECK(size_sign(to, Q(2) + tiny * tiny) < 0);
+    CHECK(size_sign(to, Q(2) - tiny * tiny) > 0);
+    // The tetrahedron (0, 2 e1, 2 e2, e3): volume 2/3, facets 2, 1, 1 and sqrt 6; the size is
+    // 4 / (4 + sqrt 6), about 0.62020410.
+    const std::array<Vector3r, 4> To{
+        P3(o, o, o),
+        P3(o + Q(2), o, o),
+        P3(o, o + Q(2), o),
+        P3(o, o, o + Q(1))};
+    CHECK(volume(To) == Q(2, 3));
+    CHECK(size_sign(To, Q(62020410, 100000000)) > 0);
+    CHECK(size_sign(To, Q(62020411, 100000000)) < 0);
     // sign_sum_sqrt with nested roots: sqrt 2 + sqrt 3 - sqrt 10 < 0 < sqrt 2 + sqrt 3 - sqrt 9.
     CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(10)}) < 0);
     CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(9)}) > 0);

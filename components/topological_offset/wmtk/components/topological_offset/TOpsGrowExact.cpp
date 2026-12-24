@@ -1697,8 +1697,47 @@ Rational volume(const std::array<Vector3r, 4>& t)
     return abs(dot(sub(t[1], t[0]), cross(sub(t[2], t[0]), sub(t[3], t[0])))) / Rational(6);
 }
 
+namespace {
+
+/// The sign of 2 d |sigma| - l S in doubles, for a d-simplex with the N = d + 1 vertices p, where it
+/// is certain; else 0, no answer. All coordinates, truncated to doubles, are at most M in magnitude,
+/// and u = 2^-53. A coordinate of an edge is off by at most 6 u M and is at most D, which includes
+/// that error. So a coordinate of the product of two edges is off by at most 36 u M D, the
+/// determinant by at most 72 u M D (d = 2, twice the product) or 200 u M D^2 (d = 3), S by at most
+/// 70 u M (d = 2) or 200 u M D (d = 3), and l by 2 u l; all are below 1024 u M D^(d-2) (D + l).
+template <size_t N>
+int size_sign_certain(const std::array<Vector3d, N>& p, const Rational& l_)
+{
+    const double M = coord_max(p.data(), int(N)), l = l_.to_double();
+    std::array<Vector3d, N - 1> e;
+    double D = 0;
+    for (size_t i = 0; i + 1 < N; ++i) {
+        e[i] = p[i + 1] - p[0];
+        D = std::max(D, e[i].cwiseAbs().maxCoeff());
+    }
+    D = 2 * D + 0x1p-49 * M; // an edge off p[0] is a difference of two of e
+    double value, err = 0x1p-43 * M * (D + l);
+    if constexpr (N == 3) {
+        value =
+            2 * e[0].cross(e[1]).norm() - l * (e[0].norm() + e[1].norm() + (e[1] - e[0]).norm());
+    } else {
+        const Vector3d n01 = e[0].cross(e[1]), n12 = e[1].cross(e[2]), n20 = e[2].cross(e[0]);
+        value = std::abs(n01.dot(e[2])) -
+                l * 0.5 * (n01.norm() + n12.norm() + n20.norm() + (n01 + n12 + n20).norm());
+        err *= D;
+    }
+    err += std::numeric_limits<double>::min();
+    // Not finite: no answer.
+    return value > err ? 1 : value < -err ? -1 : 0;
+}
+
+} // namespace
+
 int size_sign(const std::array<Vector2r, 3>& t, const Rational& l)
 {
+    if (const int c =
+            size_sign_certain<3>({{to_d(lift(t[0])), to_d(lift(t[1])), to_d(lift(t[2]))}}, l))
+        return c;
     // 2 d |sigma| - l (sum of the edge lengths), d = 2.
     std::vector<Rational> r, q;
     for (int i = 0; i < 3; ++i) {
@@ -1711,6 +1750,8 @@ int size_sign(const std::array<Vector2r, 3>& t, const Rational& l)
 
 int size_sign(const std::array<Vector3r, 4>& t, const Rational& l)
 {
+    if (const int c = size_sign_certain<4>({{to_d(t[0]), to_d(t[1]), to_d(t[2]), to_d(t[3])}}, l))
+        return c;
     // 2 d |sigma| - l (sum of the facet areas), d = 3; area^2 = |cross|^2 / 4.
     std::vector<Rational> r, q;
     for (int i = 0; i < 4; ++i) {

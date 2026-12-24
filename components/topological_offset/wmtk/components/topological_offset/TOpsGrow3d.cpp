@@ -529,6 +529,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     if (!(l_term > 0.))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
+    const Rational l_exact(l_term); // the guard l of the pre-condition
     // The stall refinement's state and its log counts (the exit check, below).
     double sr_prev = 0.;
     int sr_cooldown = 0;
@@ -1009,8 +1010,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
         }
     };
-    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
-    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
+    // The split of edge (a, b) at a + from_a (b - a), exact: the gap cut's midpoints and the cut
+    // rules' points.
+    const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond_f; // each face at (a, b): its third vertex, band
         for (const F3& f : faces_at_edge(a, b)) {
@@ -1026,33 +1028,27 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             beyond_t.push_back({ekey(cd[0], cd[1]), band_t(t)});
         }
+        const Vector3r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
         Vector3r exact;
-        if (from_a != nullptr) {
-            const Vector3r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
-            for (int i = 0; i < 3; ++i) exact[i] = pa[i] + *from_a * (pb[i] - pa[i]);
-        }
+        for (int i = 0; i < 3; ++i) exact[i] = pa[i] + from_a * (pb[i] - pa[i]);
         const Tuple t = tuple_from_edge({{a, b}});
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
         // another throws.
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        if (from_a != nullptr) {
-            m_edge_split_mode = EdgeSplitMode::TSplit;
-            m_t_split.local().from = a;
-            m_t_split.local().fraction = *from_a;
-            m_t_split.local().new_vertex = size_t(-1);
-        }
+        m_edge_split_mode = EdgeSplitMode::TSplit;
+        m_t_split.local().from = a;
+        m_t_split.local().fraction = from_a;
+        m_t_split.local().new_vertex = size_t(-1);
         std::vector<Tuple> made;
-        if (!split_edge(t, made) || vert_capacity() != m + 1 ||
-            (from_a != nullptr && m_t_split.local().new_vertex != m)) {
+        if (!split_edge(t, made) || vert_capacity() != m + 1 || m_t_split.local().new_vertex != m) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         // At the exact point of the edge, un-rounded if its double is another point: the cut rules'
         // bounds hold there, and each piece lies in the open simplex it is a piece of.
-        if (from_a != nullptr) set_exact_vertex_position(m, exact);
+        set_exact_vertex_position(m, exact);
         keep_order(m);
         cut_note(m);
         if (be >= 0) {
@@ -1662,7 +1658,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         size_t n_claimed = 0, n_nothing = 0, simplices = 0;
         size_t passes = 0, split_e = 0;
         size_t left = 0;
-        double left_diam = 0;
         size_t cuts = 0, outside_D = 0;
         size_t no_take = 0;
         // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
@@ -1676,7 +1671,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             passes += o.passes;
             split_e += o.split_e;
             left += o.left;
-            left_diam = std::max(left_diam, o.left_diam);
             cuts += o.cuts;
             outside_D += o.outside_D;
             no_take += o.no_take;
@@ -1685,18 +1679,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     TakeStats run_st;
     size_t left_last = 0;
-    // EXPERIMENTAL 12-14 (log only, Uday 12-14): why restoring (C) splits. A tet breaks (C)
-    // when it has a forbidden face; the face is forbidden by the config (allowed_*_k() false), or
-    // only by the band's no-self-contact rule (in O, not in Cl St_O(s)). And the tets' sizes, in
-    // l_k: [1, 2), [2, 4), [4, 8), [8, 16), >= 16. MEASURED (contact runs without remeshing,
-    // r2_sphere_convex c_in and c): 93k-137k splits restoring (C), 0 in the runs with nothing
-    // forbidden or a region forbidden; O's edges within 0.25 delta of a forbidden simplex have a
-    // median length of 2.7-3.7 l_k, those beyond 0.5 delta 15-25 l_k.
-    struct PassWhy
-    {
-        size_t by_config = 0, self_only = 0, at_s = 0;
-        std::array<size_t, 5> by_size{};
-    } pass_why;
     // Step 6, the root rule (STEP6_PLAN.md; 2D's the same). A vertex is inside if f_k < delta_k -
     // tol_k, on the level set if |f_k - delta_k| <= tol_k, past if f_k > delta_k + tol_k. The take
     // says the metric cut's rule (S2) and the third-edge splits (S3); R1 skips a past front
@@ -1732,15 +1714,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // refused set changes nothing. As 2D's. Task LK1 (12-22): claims and give-ups decided by
     // main.tex's Rule 1 (purity), Rule 2 (links) and the meeting set (the comment at LkOver below),
     // for any input I (the comment at lk_low_f() below); the gap cut on simplices of every
-    // dimension (the comment at breaking_raw() in the take).
+    // dimension (the comment at Breaking in the take).
     logger().info(
         "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP 0");
     // over the run, [0] claims, [1] give-ups: operations refused by Rule 2 at an edge with both
     // ends in I_{<k}
     std::array<size_t, 2> lk_edge_n{};
-    // over the run: breaking edges and faces at s in the gap cuts, and the
-    // edges split that no breaking tet's cut splits
-    size_t gap_lo_e = 0, gap_lo_f = 0, gap_lo_cuts = 0;
     // per round, [0] claims, [1] give-ups: refused by Rule 2 at s; by Rule 2 at another vertex of C
     // only; by the meeting set only
     std::array<size_t, 2> lk_r2s{}, lk_r2o{}, lk_meet{};
@@ -2330,7 +2309,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                                       : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp)->t;
         ++cus.split[size_t(c)];
         const size_t m = vert_capacity();
-        split_mid(e[0], e[1], &from_a);
+        split_mid(e[0], e[1], from_a);
         return m;
     };
     const auto cu_split_f = [&](const F3& f, const int c) {
@@ -2403,8 +2382,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     s);
         }
     };
-    // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether a
-    // simplex of St(s) breaks (C) with size >= l_k).
+    // The take at front vertex s of band k; modes as 2D's (TAKE_CHECK: nothing happens; whether
+    // the pre-condition fails at s).
     enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     const auto take = [&](const size_t s,
                           TakeStats& st,
@@ -2450,38 +2429,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         const auto forb_t = [&](const size_t tid) {
             return !allowed_tet_k(k, tid) || (!self && inO_t(tid) && !has_s_t(tid));
         };
-        // 12-15 night, exact: inside breaking() (no mesh change there) the link of s is
-        // built once per call (its vertices, edges and faces, sorted), for breaking()'s answers
-        // once per simplex of Cl St(s) (below).
-        bool lk_built = false;
-        std::vector<size_t> lk_v;
-        std::vector<E2> lk_e;
-        std::vector<F3> lk_f;
-        const auto lk_build = [&]() {
-            if (lk_built) return;
-            lk_built = true;
-            lk_v.clear();
-            lk_e.clear();
-            lk_f.clear();
-            for (const size_t t : tids_at(s)) {
-                const T4 vs = sorted_tet(t);
-                F3 f;
-                size_t j = 0;
-                for (const size_t v : vs) {
-                    if (v != s) f[j++] = v;
-                }
-                lk_f.push_back(f);
-                lk_e.push_back(E2{{f[0], f[1]}});
-                lk_e.push_back(E2{{f[0], f[2]}});
-                lk_e.push_back(E2{{f[1], f[2]}});
-                lk_v.insert(lk_v.end(), f.begin(), f.end());
-            }
-            std::sort(lk_v.begin(), lk_v.end());
-            lk_v.erase(std::unique(lk_v.begin(), lk_v.end()), lk_v.end());
-            std::sort(lk_e.begin(), lk_e.end());
-            lk_e.erase(std::unique(lk_e.begin(), lk_e.end()), lk_e.end());
-            std::sort(lk_f.begin(), lk_f.end());
-        };
         // D(s): the largest subcomplex of allowed simplices.
         const auto ds_e = [&](const size_t a, const size_t b) {
             return !forb_e(a, b) && !forb_v(a) && !forb_v(b);
@@ -2500,264 +2447,154 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             return true;
         };
-        // Framework, precondition (C) whenever the contract is called (PRECONDITION_C.md), as
-        // 2D's: the simplices that break it are the allowed simplices of St(s) with a forbidden
-        // face: an edge (s, x), a face (s, x, y), a tet (s, x, y, z). s itself is not read as a
-        // forbidden face (2D says why). "Smaller": the size is read on tets only, the diameter of
-        // the largest ball inside the tet, 6 volume / surface area; a face or an edge of St(s) is
-        // smaller than l_k when every tet holding it is (PROVISIONAL, the 3D form of 2D's inside
-        // disk, 4 area / perimeter, read on triangles only, with an edge smaller when every
-        // triangle holding it is; 2D says why the size is an inside ball and not the longest edge:
-        // a tet long along a forbidden face or edge while its height goes to 0 keeps a long edge,
-        // and a tet whose ball has diameter >= l_k has volume >= pi l_k^3 / 6, so passes are
-        // bounded as 2D argues for areas, by the same argument, not checked). A face or an edge
-        // carries no volume; a tet at it with a large inside ball holds its forbidden face too, so
-        // it breaks (C) itself and its pass splits the face or edge; so no face or edge gets a
-        // pass on its own (2D: the edges' own lengths kept the passes going, MEASURED there).
-        // Returns the breaking tets with size >= l_k.
-        const double l = l_term;
+        // The pre-condition at s, as 2D's: "every allowed simplex of St(s) of dimension at most g
+        // has all its faces allowed"; "with the guard l > 0, the pre-condition holds at s when
+        // every breaking simplex of St(s) of dimension at most g is smaller than l"; "the size of a
+        // d-simplex is the diameter of its inscribed ball; a lower-dimensional simplex is smaller
+        // than l when every d-simplex that contains it is" (main.tex, sec:brief). A breaking
+        // simplex is "through s if a forbidden face of it contains s" (sec:enforcement); that face
+        // is s itself "at a front vertex s that its tags forbid". This one reading serves the
+        // operation, the gap cut and the exit test.
         struct Breaking
         {
-            std::vector<T4> tets;
-            std::vector<double> sizes; // each tet's, for pass_why
-            // The x of the breaking edges (s, x), their far ends;
-            // not `far`: <windows.h> defines it empty
-            std::vector<size_t> far_ends;
-            std::vector<E2> opp; // and the (x, y) of the breaking faces (s, x, y)
-            double diam = 0; // the largest size among them
-            size_t size() const { return tets.size() + far_ends.size() + opp.size(); }
+            size_t n = 0; // the breaking simplices of St(s) not smaller than l
+            // "The gap cut splits edges, each once, at its midpoint: for a simplex of B through s,
+            // every edge (s, w); for any other simplex of B, the edges (s, w) with w a vertex of a
+            // forbidden face of it; and every edge of a simplex of B that does not contain s, is
+            // not forbidden, and has a forbidden end" (sec:enforcement): the w, and the edges off
+            // s.
+            std::set<size_t> ws;
+            std::set<E2> opp;
         };
-        const auto breaking_raw = [&]() {
+        const auto breaking = [&]() {
             Breaking br;
-            // 12-16 night, exact: forb_v, forb_e and forb_f answered once per simplex of
-            // Cl St(s) in this call (nothing changes the mesh here), each kept by its place in the
-            // link of s: a vertex other than s is in lk_v, an edge with s by its other end in lk_v,
-            // one without s in lk_e, a face with s by its other two in lk_e, one without s in lk_f.
-            // Each tet's tests run in the same order and stop at the same first true, so every
-            // answer is the one read before. Why: each link edge is in two tets, each edge (s, v)
-            // in about five, and a tet of St(s) without a forbidden face read all 13 each time.
-            // MEASURED (macOS sample, n37 wall, round 1 R3b): breaking() 33% of the pass, forb_v
-            // alone 20%.
-            lk_build();
-            std::vector<char> m_v(lk_v.size(), -1), m_sv(lk_v.size(), -1);
-            std::vector<char> m_e(lk_e.size(), -1), m_se(lk_e.size(), -1), m_f(lk_f.size(), -1);
+            // Whether a simplex of Cl St(s) is forbidden is answered once per call, kept by its
+            // place in the link of s: a link vertex v and the edge (s, v) in lk_v, a link edge and
+            // the face it spans with s in lk_e, a link face and the tet it spans with s in lk_f.
+            // Why: each link edge is in two tets, each edge (s, v) in about five.
+            std::vector<size_t> lk_v;
+            std::vector<E2> lk_e;
+            std::vector<std::pair<F3, size_t>> lk_f; // with the tet
+            for (const size_t t : tids_at(s)) {
+                F3 f;
+                size_t j = 0;
+                for (const size_t v : sorted_tet(t)) {
+                    if (v != s) f[j++] = v;
+                }
+                lk_f.push_back({f, t});
+                lk_e.push_back(E2{{f[0], f[1]}});
+                lk_e.push_back(E2{{f[0], f[2]}});
+                lk_e.push_back(E2{{f[1], f[2]}});
+                lk_v.insert(lk_v.end(), f.begin(), f.end());
+            }
+            std::sort(lk_v.begin(), lk_v.end());
+            lk_v.erase(std::unique(lk_v.begin(), lk_v.end()), lk_v.end());
+            std::sort(lk_e.begin(), lk_e.end());
+            lk_e.erase(std::unique(lk_e.begin(), lk_e.end()), lk_e.end());
             const auto at_v = [&](const size_t v) {
                 return size_t(std::lower_bound(lk_v.begin(), lk_v.end(), v) - lk_v.begin());
             };
             const auto at_e = [&](const E2& e) {
                 return size_t(std::lower_bound(lk_e.begin(), lk_e.end(), e) - lk_e.begin());
             };
-            const auto once = [](char& c, const auto& read) {
-                if (c < 0) c = read() ? 1 : 0;
-                return c != 0;
-            };
-            const auto d_v = [&](const size_t v) {
-                return once(m_v[at_v(v)], [&] { return forb_v(v); });
-            };
-            const auto d_e = [&](const size_t a, const size_t b) { // a < b
-                if (a == s || b == s)
-                    return once(m_sv[at_v(a == s ? b : a)], [&] { return forb_e(a, b); });
-                return once(m_e[at_e(E2{{a, b}})], [&] { return forb_e(a, b); });
-            };
-            const auto d_f = [&](const F3& f) { // sorted
-                if (has_s(f)) {
-                    E2 o;
-                    size_t j = 0;
-                    for (const size_t v : f) {
-                        if (v != s) o[j++] = v;
-                    }
-                    return once(m_se[at_e(o)], [&] { return forb_f(f); });
-                }
-                const size_t i =
-                    size_t(std::lower_bound(lk_f.begin(), lk_f.end(), f) - lk_f.begin());
-                return once(m_f[i], [&] { return forb_f(f); });
-            };
-            // The inside ball's diameter: 6 V / A = |det(u, w, z)| / A, A the sum of the four
-            // face areas.
-            const auto ball = [&](const T4& vs) {
-                const Vector3d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]),
-                               z = P(vs[3]) - P(vs[0]);
-                double area = 0;
-                for (const F3& f : faces_of(vs))
-                    area += 0.5 * (P(f[1]) - P(f[0])).cross(P(f[2]) - P(f[0])).norm();
-                return area > 0 ? std::abs(u.dot(w.cross(z))) / area : 0.0;
-            };
-            for (const size_t tid : tids_at(s)) {
-                if (forb_t(tid)) continue;
-                const T4 vs = sorted_tet(tid);
-                bool forb_face = false;
-                for (const size_t v : vs) forb_face = forb_face || (v != s && d_v(v));
-                for (const auto& [a, b] : edges_of_tet(vs)) forb_face = forb_face || d_e(a, b);
-                for (const F3& f : faces_of(vs)) forb_face = forb_face || d_f(f);
-                if (!forb_face) continue;
-                const double d = ball(vs);
-                if (d < l) continue;
-                br.tets.push_back(vs);
-                br.sizes.push_back(d);
-                br.diam = std::max(br.diam, d);
+            const bool forb_s = forb_v(s);
+            std::vector<char> f_v(lk_v.size()), f_sv(lk_v.size());
+            for (size_t i = 0; i < lk_v.size(); ++i) {
+                f_v[i] = forb_v(lk_v[i]);
+                f_sv[i] = forb_e(s, lk_v[i]);
             }
-            // B holds the allowed simplices of St(s) of every dimension with
-            // a forbidden face (main.tex, sec:enforcement), so also the edges (s, x) with x
-            // forbidden and the faces (s, x, y) with a forbidden vertex or edge. Their size: an
-            // edge or a face is smaller than l_k when every tet holding it is, allowed or not
-            // (sec:termination), so it is the largest inside ball among the tets at it. Failure
-            // that motivated it: the comment above has the cut of a face or an edge come from a
-            // tet at it, but when all tets at it are forbidden none is in B, and the simplex
-            // breaks the pre-condition for ever (2D: s = (0,0), x = (1,0), y = (0,1), the triangle
-            // and x forbidden, the edge (s, x) allowed: a curve through a forbidden region to a
-            // forbidden point). A gap cut halves the simplex and the tets at it at s, so its size
-            // falls below l_k.
-            const auto size_at = [&](const size_t x, const size_t y) { // y == s: the edge
-                double r = 0;
-                for (const size_t tid : tids_at(s)) {
-                    const T4 vs = sorted_tet(tid);
-                    if (std::find(vs.begin(), vs.end(), x) == vs.end() ||
-                        std::find(vs.begin(), vs.end(), y) == vs.end())
-                        continue;
-                    r = std::max(r, ball(vs));
-                }
-                return r;
-            };
-            for (const size_t x : lk_v) {
-                if (!d_v(x) || d_e(std::min(s, x), std::max(s, x))) continue;
-                const double d = size_at(x, s);
-                if (d < l) continue;
-                br.far_ends.push_back(x);
-                br.diam = std::max(br.diam, d);
+            std::vector<char> f_e(lk_e.size()), f_se(lk_e.size());
+            for (size_t i = 0; i < lk_e.size(); ++i) {
+                f_e[i] = forb_e(lk_e[i][0], lk_e[i][1]);
+                f_se[i] = forb_f(fkey({{s, lk_e[i][0], lk_e[i][1]}}));
             }
-            for (const auto& [x, y] : lk_e) {
-                if (!(d_v(x) || d_v(y) || d_e(x, y) || d_e(std::min(s, x), std::max(s, x)) ||
-                      d_e(std::min(s, y), std::max(s, y))) ||
-                    d_f(fkey({{s, x, y}})))
-                    continue;
-                const double d = size_at(x, y);
-                if (d < l) continue;
-                br.opp.push_back({{x, y}});
-                br.diam = std::max(br.diam, d);
+            std::vector<signed char> f_large(
+                lk_f.size(),
+                -1); // whether the tet is, read when needed
+            const auto large = [&](const size_t i) {
+                if (f_large[i] < 0) {
+                    const T4 t = oriented_tet_vids(lk_f[i].second);
+                    f_large[i] = grow_exact::size_sign(
+                                     std::array<Vector3r, 4>{
+                                         {m_vertex_attribute[t[0]].pos(),
+                                          m_vertex_attribute[t[1]].pos(),
+                                          m_vertex_attribute[t[2]].pos(),
+                                          m_vertex_attribute[t[3]].pos()}},
+                                     l_exact) >= 0;
+                }
+                return f_large[i] != 0;
+            };
+            // Whether a tet at the simplex (s, x) or (s, x, y) is large.
+            const auto large_at = [&](const size_t x, const size_t y) {
+                for (size_t i = 0; i < lk_f.size(); ++i) {
+                    const F3& f = lk_f[i].first;
+                    if (std::find(f.begin(), f.end(), x) != f.end() &&
+                        std::find(f.begin(), f.end(), y) != f.end() && large(i))
+                        return true;
+                }
+                return false;
+            };
+            for (size_t i = 0; i < lk_v.size(); ++i) { // the edges (s, x)
+                if (!(forb_s || f_v[i]) || f_sv[i] || !large_at(lk_v[i], lk_v[i])) continue;
+                ++br.n;
+                br.ws.insert(lk_v[i]);
+            }
+            for (size_t i = 0; i < lk_e.size(); ++i) { // the faces (s, x, y)
+                if (f_se[i]) continue;
+                const auto [x, y] = lk_e[i];
+                const size_t ix = at_v(x), iy = at_v(y);
+                const bool through = forb_s || f_sv[ix] || f_sv[iy];
+                if (!(through || f_v[ix] || f_v[iy] || f_e[i]) || !large_at(x, y)) continue;
+                ++br.n;
+                if (through || f_v[ix] || f_e[i]) br.ws.insert(x);
+                if (through || f_v[iy] || f_e[i]) br.ws.insert(y);
+                if (!f_e[i] && (f_v[ix] || f_v[iy])) br.opp.insert(lk_e[i]);
+            }
+            for (size_t i = 0; i < lk_f.size(); ++i) { // the tets (s, x, y, z)
+                const auto& [f, t] = lk_f[i];
+                if (forb_t(t)) continue;
+                const bool forb_xyz = forb_f(f);
+                bool through = forb_s;
+                std::array<bool, 3> w{{forb_xyz, forb_xyz, forb_xyz}};
+                std::array<size_t, 3> iv, ie; // ie[j]: the edge (f[j], f[(j + 1) % 3])
+                for (size_t j = 0; j < 3; ++j) {
+                    iv[j] = at_v(f[j]);
+                    ie[j] = at_e(ekey(f[j], f[(j + 1) % 3]));
+                    through = through || f_sv[iv[j]] || f_se[ie[j]];
+                    if (f_v[iv[j]]) w[j] = true;
+                    if (f_e[ie[j]]) w[j] = w[(j + 1) % 3] = true;
+                }
+                if (!(through || w[0] || w[1] || w[2]) || !large(i)) continue;
+                ++br.n;
+                for (size_t j = 0; j < 3; ++j) {
+                    if (through || w[j]) br.ws.insert(f[j]);
+                    if (!f_e[ie[j]] && (f_v[iv[j]] || f_v[iv[(j + 1) % 3]]))
+                        br.opp.insert(lk_e[ie[j]]);
+                }
             }
             return br;
         };
-        const auto breaking = [&]() {
-            lk_built = false;
-            return breaking_raw();
-        };
-        // Framework, restoring (C), as 2D's: if a tet breaks (C) with size >= l_k, those tets get
-        // ONE gap cut (below). Not repeated. A split of a link edge splits every tet around it,
-        // which is why a batch's closed stars are disjoint.
+        // "Where it fails, one gap cut, made each time s is taken from Q2"; "the edges at s are
+        // split first" (main.tex, sec:brief). A split of a link edge splits every tet around it,
+        // which is why a batch's closed stars are disjoint. Why the midpoint: 2D says it.
         {
             const Breaking br = breaking();
-            if (mode == TAKE_CHECK) return br.size() > 0;
-            if (br.size() > 0 && mode == TAKE_NO_SPLIT) {
-                return false;
-            }
-            if (br.size() > 0) {
-                std::vector<bool> at_s(br.tets.size(), false);
-                for (size_t i = 0; i < br.tets.size(); ++i) {
-                    const T4& vs = br.tets[i];
-                    bool cfg = false;
-                    for (const size_t v : vs) cfg = cfg || (v != s && !allowed_vertex_k(k, v));
-                    for (const auto& [a, b] : edges_of_tet(vs))
-                        cfg = cfg || !allowed_edge_k(k, a, b);
-                    for (const F3& f : faces_of(vs)) cfg = cfg || !allowed_face_k(k, f);
-                    ++(cfg ? pass_why.by_config : pass_why.self_only);
-                    for (const auto& [a, b] : edges_of_tet(vs))
-                        at_s[i] = at_s[i] || ((a == s || b == s) && forb_e(a, b));
-                    for (const F3& f : faces_of(vs)) at_s[i] = at_s[i] || (has_s(f) && forb_f(f));
-                    pass_why.at_s += at_s[i];
-                    const double r = br.sizes[i] / l;
-                    ++pass_why.by_size[r < 2 ? 0 : r < 4 ? 1 : r < 8 ? 2 : r < 16 ? 3 : 4];
-                }
-                // The gap cut (12-14; the only path since 12-17, before it env WMTK_GROW_GAP_CUT=1;
-                // Uday 12-15: "edit the gap-cut step to just bisect, instead of use l explicitly"):
-                // edges of the breaking tets split once each, at their midpoints, collected before
-                // the cuts:
-                //  - of a breaking tet with a forbidden edge or face at s, every edge (s, w);
-                //  - of one without, (s, w) only for w a vertex of a forbidden simplex of the tet.
-                //    Its pieces at s then hold no forbidden simplex, as with every edge cut (each
-                //    forbidden simplex off s has all its vertices cut away from s). Why not every
-                //    edge: the cut of every edge also bisects the edges from s to its fellow front
-                //    vertices, refining the front itself at each halving. MEASURED (n60, r2_c):
-                //    round 1's gap cut 63,434 edge splits, the contact surface refined to about
-                //    l_k;
-                //  - every edge not at s, not forbidden, with a forbidden end (Uday: "Gap cut also
-                //    bisects x-y"). Why: without it the cuts at s halve only toward the forbidden
-                //    vertex x and never cut (x, y) (2D, MEASURED there).
-                // A tet with a forbidden edge or face at s keeps it in every piece at s, so no
-                // piece of it at s is ever in D(s); each take halves its piece at s. Each edge is
-                // cut at a point of its own, so the tets sharing it agree. Why the gap cut and not
-                // the derived pass (the path before 12-17: each breaking tet split at its centroid,
-                // then every face of them at its centroid, then every edge of them at its midpoint,
-                // each face and edge once): MEASURED (r2_sphere_convex c_in, no remeshing), the
-                // derived pass split 11234 tets, 79% of them in their last halving (1-2 l_k), each
-                // halving 4-5 times as many as the one before: it refines the whole contact to l_k,
-                // where only the distance to it matters. Why the midpoint and not the cut at
-                // min(l_k / 2, |s w| / 2) from w (from s at a tet with a forbidden simplex at s),
-                // the first form: MEASURED (the 28 cases, runs3d_grow_12-14, s9all_off and
-                // s9all_on), all converge, but with remeshing the worst AMIPS of the last remesh
-                // rises from 35-95 to 5117-19350 in every case that restores (C): the cut at
-                // l_k / 2 from w leaves pieces next to w as thin as l_k / 2 and as wide as the tet
-                // (TOpsGrow2d.cpp traces the same in 2D).
-                std::set<size_t> ws;
-                for (size_t i = 0; i < br.tets.size(); ++i) {
-                    const T4& t4 = br.tets[i];
-                    // The vertices of the tet's forbidden simplices off s.
-                    std::set<size_t> wf;
-                    if (!at_s[i]) {
-                        for (const size_t w : t4)
-                            if (w != s && forb_v(w)) wf.insert(w);
-                        for (const auto& [a, b] : edges_of_tet(t4))
-                            if (a != s && b != s && forb_e(a, b)) wf.insert({a, b});
-                        for (const F3& f : faces_of(t4))
-                            if (!has_s(f) && forb_f(f)) wf.insert(f.begin(), f.end());
-                    }
-                    for (const size_t w : t4) {
-                        if (w == s) continue;
-                        if (!at_s[i] && !wf.empty() && !wf.count(w)) continue;
-                        ws.insert(w);
-                    }
-                }
-                size_t cuts_made = 0;
-                // The edges of the breaking tets not at s, not forbidden, with a forbidden end.
-                std::set<E2> opp;
-                for (const T4& t4 : br.tets) {
-                    for (const auto& [a, b] : edges_of_tet(t4)) {
-                        if (a == s || b == s || forb_e(a, b)) continue;
-                        if (forb_v(a) || forb_v(b)) opp.insert(ekey(a, b));
-                    }
-                }
-                // The breaking edges and faces at s, cut by the same rule, the edges at s first
-                // (thm:enforcement).
-                const size_t ws_tets = ws.size(), opp_tets = opp.size();
-                ws.insert(br.far_ends.begin(), br.far_ends.end());
-                for (const auto& [x, y] : br.opp) {
-                    const bool all = forb_e(s, x) || forb_e(s, y) || forb_e(x, y);
-                    if (all || forb_v(x)) ws.insert(x);
-                    if (all || forb_v(y)) ws.insert(y);
-                    if (!forb_e(x, y) && (forb_v(x) || forb_v(y))) opp.insert(ekey(x, y));
-                }
-                gap_lo_e += br.far_ends.size();
-                gap_lo_f += br.opp.size();
-                gap_lo_cuts += ws.size() - ws_tets + opp.size() - opp_tets;
-                for (const size_t w : ws) {
-                    const Rational from_s = Rational(0.5); // Task C1: =w, the give-up side
-                    split_mid(s, w, &from_s);
-                    ++cuts_made;
-                }
-                for (const auto& [a, b] : opp) {
-                    const auto ring = get_one_ring_vids_for_vertex(a);
-                    if (std::find(ring.begin(), ring.end(), b) == ring.end()) continue;
-                    split_mid(a, b);
-                    ++cuts_made;
-                    ++gap_opp_cuts;
-                }
+            if (mode == TAKE_CHECK) return br.n > 0;
+            if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
+            if (br.n > 0) {
+                const Rational half(0.5);
+                for (const size_t w : br.ws) split_mid(s, w, half);
+                for (const auto& [a, b] : br.opp) split_mid(a, b, half);
                 ++st.passes;
-                st.split_e += cuts_made;
+                st.split_e += br.ws.size() + br.opp.size();
+                gap_opp_cuts += br.opp.size();
             }
         }
-        const Breaking left = breaking();
-        st.left += left.size();
-        st.left_diam = std::max(st.left_diam, left.diam / l);
-        if (mode == TAKE_RESTORED && left.size() > 0) {
+        // "One gap cut if the pre-condition still fails, then the operation if it holds" (main.tex,
+        // sec:brief).
+        const size_t left = breaking().n;
+        st.left += left;
+        if (mode == TAKE_RESTORED && left > 0) {
             ++st.no_take;
             return true;
         }
@@ -2834,18 +2671,17 @@ void TopoOffsetTetMesh::t_ops_grow()
                             s);
                     const auto after = [&](const size_t m) {
                         ++st.cuts;
-                        if (left.size() > 0) return false;
+                        if (left > 0) return false;
                         const auto ring = get_one_ring_vids_for_vertex(m);
                         if (std::find(ring.begin(), ring.end(), s) == ring.end()) return false;
-                        const Breaking br_after = breaking();
-                        if (br_after.size() == 0) return false;
+                        const size_t n = breaking().n;
+                        if (n == 0) return false;
                         log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: the cut rules at {} left {} simplices "
-                            "breaking (C) with size >= l_k (the largest {:.4g} l_k), where (C) "
-                            "held up to l_k before the cuts",
+                            "EXPERIMENTAL_t_ops_grow: the cut rules at {} left {} breaking "
+                            "simplices "
+                            "not smaller than l, where the pre-condition held before the cuts",
                             s,
-                            br_after.size(),
-                            br_after.diam / l);
+                            n);
                     };
                     bool ended = false;
                     size_t made = 0;
@@ -3192,7 +3028,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // quality step's swaps also count the engine's refusals (its rules, its AMIPS rule, an
         // inverted tet, the new simplex already there).
         size_t s_tracked = 0, s_o = 0, s_i = 0;
-        size_t c_after = 0; // front vertices breaking (C) with size >= l_k after R3
+        size_t c_after = 0; // front vertices where the pre-condition fails after R3
         // Tracked curve edges and tracked surface faces, the wall left out, after R3: all of
         // them, and those the held collapse does not test (a curve edge with no engine tags, so
         // no tube; a surface face without the stored tracking or an envelope), per feature.
@@ -4001,7 +3837,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 worst);
         }
     };
-    // Front vertices breaking (C) with size >= l_k (the take's own test, TAKE_CHECK).
+    // Front vertices where the pre-condition fails (the take's own test, TAKE_CHECK).
     const auto front_breaking_C = [&]() {
         size_t n = 0;
         for (const Tuple& t : get_vertices()) n += breaks_c(t.vid(*this)) ? 1 : 0;
@@ -4708,9 +4544,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         forbidden_max = std::max(forbidden_max, forbidden_now);
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
-            "{} nothing to take; restoring (C): {} gap cuts, splits of edges {}; "
-            "simplices breaking (C) with size >= l_k left when the take runs {} "
-            "(summed over the takes; the largest size {:.4g} l_k); metric cuts {}; claimed "
+            "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
+            "than l left when the take runs {} (summed over the takes); metric cuts {}; claimed "
             "simplices outside D(s) {} (must be 0); claimed tets with a face their band forbids "
             "{} (must be 0); "
             "topology (components, Euler characteristic; b1, b2) {}; {}; tets not positively "
@@ -4724,7 +4559,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             st.passes,
             st.split_e,
             st.left,
-            st.left_diam,
             st.cuts,
             st.outside_D,
             forbidden_now,
@@ -4989,20 +4823,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             lk_low_bad);
         logger().info(
             "\t[grow] LINKS run: refused by Rule 2 (links) at an edge with both ends in I_{{<k}}: "
-            "claims {}, give-ups {}; gap cut: breaking edges at s {}, breaking faces at s {}, "
-            "edges split by no breaking tet's cut {}",
+            "claims {}, give-ups {}",
             lk_edge_n[0],
-            lk_edge_n[1],
-            gap_lo_e,
-            gap_lo_f,
-            gap_lo_cuts);
+            lk_edge_n[1]);
     }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
-        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
-        "gap cuts, splits of edges {}; simplices breaking (C) with "
-        "size >= l_k left when the take runs: in the last round {}, the largest size over the "
-        "run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); claimed "
+        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; {} gap cuts, splits "
+        "of edges {}; breaking simplices not smaller than l left when the take runs, in the last "
+        "round {}; metric cuts {}; claimed simplices outside D(s) {} (must be 0); claimed "
         "tets with a face their band forbids at the start {}, the most after a round {} (must be "
         "0); shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
         converged ? "converged"
@@ -5013,7 +4842,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         run_st.passes,
         run_st.split_e,
         left_last,
-        run_st.left_diam,
         run_st.cuts,
         run_st.outside_D,
         forbidden_start,
@@ -5022,23 +4850,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         short_at_o,
         elapsed());
     logger().info(
-        "\t[grow] restoring (C) over the run (the gap cut; log only): breaking tets "
-        "restored {}, with a face the config forbids {}, with a face only the band's "
-        "no-self-contact rule forbids {}, with a forbidden edge or face at s {}; by size [1, 2) "
-        "l_k {}, [2, 4) {}, [4, 8) {}, [8, 16) {}, >= 16 l_k {}; gap cut: edges off s with a "
-        "forbidden end bisected {}; R3d's tries: moves taken at a shorter try {}, refused at "
-        "every try {}; R3d: front vertices off the level set given a move, summed over the R3d "
-        "passes 0, their tries refused by the front rule 0; R3b: faces off the level set "
-        "passed 0",
-        pass_why.by_config + pass_why.self_only,
-        pass_why.by_config,
-        pass_why.self_only,
-        pass_why.at_s,
-        pass_why.by_size[0],
-        pass_why.by_size[1],
-        pass_why.by_size[2],
-        pass_why.by_size[3],
-        pass_why.by_size[4],
+        "\t[grow] gap cuts over the run: edges off s with a forbidden end split {}; R3d's tries: "
+        "moves "
+        "taken at a shorter try {}, refused at every try {}; R3d: front vertices off the level set "
+        "given a move, summed over the R3d passes 0, their tries refused by the front rule 0; R3b: "
+        "faces off the level set passed 0",
         gap_opp_cuts,
         m_grow_smooth_tries_taken,
         m_grow_smooth_tries_none);

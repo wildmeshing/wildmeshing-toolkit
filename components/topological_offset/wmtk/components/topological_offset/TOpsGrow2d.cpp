@@ -240,6 +240,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     if (!(l_term > 0.))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
+    const Rational l_exact(l_term); // the guard l of the pre-condition
     // The stall refinement's state (the exit check, below). As 3D's.
     double sr_prev = 0.;
     int sr_cooldown = 0;
@@ -588,8 +589,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (v >= vband.size()) vband.resize(vert_capacity(), -1);
         vband[v] = b;
     };
-    // At the midpoint, or with `from_a` at a + *from_a (b - a), exact (the gap cut, below).
-    const auto split_mid = [&](const size_t a, const size_t b, const Rational* from_a = nullptr) {
+    // The split of edge (a, b) at a + from_a (b - a), exact: the gap cut's midpoints and the cut
+    // rules' points.
+    const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
         const int be = band_e(a, b);
         std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
         for (const size_t f : get_incident_fids_for_edge(a, b)) {
@@ -597,33 +599,27 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (c != a && c != b) beyond.push_back({c, band_f(f)});
             }
         }
+        const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
         Vector2r exact;
-        if (from_a != nullptr) {
-            const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
-            for (int i = 0; i < 2; ++i) exact[i] = pa[i] + *from_a * (pb[i] - pa[i]);
-        }
+        for (int i = 0; i < 2; ++i) exact[i] = pa[i] + from_a * (pb[i] - pa[i]);
         const Tuple t = edge_tuple(a, b);
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
         // another throws.
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        if (from_a != nullptr) {
-            m_edge_split_mode = EdgeSplitMode::TSplit;
-            m_t_split.local().from = a;
-            m_t_split.local().fraction = *from_a;
-            m_t_split.local().new_vertex = size_t(-1);
-        }
+        m_edge_split_mode = EdgeSplitMode::TSplit;
+        m_t_split.local().from = a;
+        m_t_split.local().fraction = from_a;
+        m_t_split.local().new_vertex = size_t(-1);
         std::vector<Tuple> made;
-        if (!split_edge(t, made) || vert_capacity() != m + 1 ||
-            (from_a != nullptr && m_t_split.local().new_vertex != m)) {
+        if (!split_edge(t, made) || vert_capacity() != m + 1 || m_t_split.local().new_vertex != m) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         // At the exact point of the edge, un-rounded if its double is another point: the cut rules'
         // bounds hold there, and each piece lies in the open simplex it is a piece of.
-        if (from_a != nullptr) set_exact_vertex_position(m, exact);
+        set_exact_vertex_position(m, exact);
         if (be >= 0) {
             set_vband(m, be);
             eband[ekey(a, m)] = be;
@@ -913,10 +909,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         f << "  </Collection>\n</VTKFile>\n";
     };
 
-    // The step's JSON for the take at s of band k, with its classes relative to s: forb
-    // (vertex), ecls / fcls (0 D(s), 1 D'(s), 2 the rest, 3 outside D(s) with every vertex
-    // allowed, 4 breaks (C): an allowed simplex of St(s) with a forbidden face other than s).
-
     // ---- Setup: O = I (labels 1 from label_input_complex(), as the construction left them).
     for (const Tuple& t : get_vertices()) {
         int& l = m_vertex_extra[t.vid(*this)].label;
@@ -1080,14 +1072,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t n_claimed = 0, n_nothing = 0, simplices = 0;
         // Restoring (C): gap cuts, and their splits of edges (at the midpoint).
         size_t passes = 0, split_e = 0;
-        // Simplices breaking (C) with diameter >= l_k left when the take runs (after the pass),
-        // summed over the takes, and the largest diameter among them in units of l_k.
+        // Breaking simplices not smaller than l left when the operation runs (after the gap cut),
+        // summed over the takes.
         size_t left = 0;
-        double left_diam = 0;
         // Metric cuts, claimed simplices outside D(s) (must be 0).
         size_t cuts = 0, outside_D = 0;
-        // Takes not run because a simplex still broke (C) with diameter >= l_k after the
-        // restoring pass.
+        // Operations not run because the pre-condition still failed after the gap cut.
         size_t no_take = 0;
         // Step 6 S4: releases, their edges split at a root, their edges leaving whole (no root).
         size_t releases = 0;
@@ -1109,7 +1099,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             passes += o.passes;
             split_e += o.split_e;
             left += o.left;
-            left_diam = std::max(left_diam, o.left_diam);
             cuts += o.cuts;
             outside_D += o.outside_D;
             no_take += o.no_take;
@@ -1123,13 +1112,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
     };
     TakeStats run_st;
-    size_t left_last = 0; // simplices breaking (C) with diameter >= l_k in the last round
-    // Log only: the breaking triangles the gap cut (the take, below) restored, of them those with
-    // a forbidden edge at s, and the edges off s it bisected.
-    size_t gap_tris = 0, gap_at_s = 0, gap_opp_cuts = 0;
-    // The breaking edges at s in the gap cuts, and of them those no breaking
-    // triangle's cut splits.
-    size_t gap_edges = 0, gap_edges_alone = 0;
+    size_t left_last = 0; // the last round's TakeStats::left
+    size_t gap_opp_cuts = 0; // log only: the edges off s that the gap cuts split
     // Step 6, the root rule (STEP6_PLAN.md), as 3D's (TOpsGrow3d.cpp says each rule): the metric
     // cut's rule (S2) and the third-edge splits (S3) in the take; R1 skips a past front vertex
     // (the release, S4, removed 12-18 as in 3D); per
@@ -1478,7 +1462,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                                                  b.f2,
                                                  cp)
                                                  ->t;
-        split_mid(e[0], e[1], &from_a);
+        split_mid(e[0], e[1], from_a);
     };
     // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
     // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
@@ -1551,11 +1535,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         return r;
     };
     // The take at front vertex s of band k. It reads and changes only Cl St(s). mode:
-    // TAKE_NO_SPLIT (R1, takes without restoring): if a simplex of St(s) breaks (C) with diameter
-    // >= l_k, nothing happens and it returns false; TAKE_RESTORED (R2, after them): restoring
-    // (C), then no take if a simplex still breaks (C) with diameter >= l_k. claimed_vs gets the
-    // vertices of the claimed simplices. TAKE_CHECK (the log, below): nothing happens; it
-    // returns whether a simplex of St(s) breaks (C) with diameter >= l_k.
+    // TAKE_NO_SPLIT (s from Q1): if the pre-condition fails at s (breaking(), below), nothing
+    // happens and it returns false; TAKE_RESTORED (s from Q2): the gap cut, then no operation if
+    // the pre-condition still fails. claimed_vs gets the vertices of the claimed simplices.
+    // TAKE_CHECK (the exit test and the log): nothing happens; it returns whether the pre-condition
+    // fails at s.
     enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK };
     const auto take = [&](const size_t s,
                           TakeStats& st,
@@ -1606,227 +1590,104 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const auto vs = oriented_tri_vids(f);
                 return !forb_f(f) && ds_e(vs[0], vs[1]) && ds_e(vs[1], vs[2]) && ds_e(vs[0], vs[2]);
             }};
-        // Framework, precondition (C) whenever the contract is called (PRECONDITION_C.md): every
-        // allowed simplex of St(s) is in D(s), except simplices smaller than l_k. Necessary and
-        // sufficient for every contract to reach all allowed space of St(s) up to l_k; safety and
-        // topology need no precondition. By Lemma 0 the simplices that break it are the allowed
-        // simplices of St(s) with a forbidden face: an allowed edge (s, x) with x forbidden, and
-        // an allowed triangle (s, x, y) with x, y, (s, x), (s, y) or (x, y) forbidden. s itself is
-        // not read as a forbidden face: a band vertex is forbidden only where O holds a forbidden
-        // simplex (an input inside a touch region's interior, which DESIGN.md does not cover), and
-        // there no subdivision puts a simplex at s in D(s). "Smaller": the size, the diameter of
-        // the largest disk inside a triangle, below l_k (see breaking()). Returns the breaking
-        // triangles with size >= l_k.
-        const double l = l_term;
-        const auto len = [&](const size_t a, const size_t b) { return (P(a) - P(b)).norm(); };
+        // "The pre-condition at s: every allowed simplex of St(s) of dimension at most g has all
+        // its faces allowed"; "with the guard l > 0, the pre-condition holds at s when every
+        // breaking simplex of St(s) of dimension at most g is smaller than l"; "the size of a
+        // d-simplex is the diameter of its inscribed ball; a lower-dimensional simplex is smaller
+        // than l when every d-simplex that contains it is" (main.tex, sec:brief). A breaking
+        // simplex is "through s if a forbidden face of it contains s" (sec:enforcement); that face
+        // is s itself "at a front vertex s that its tags forbid". This one reading serves the
+        // operation, the gap cut and the exit test. Why the size is not the length of the longest
+        // edge: a triangle long along a forbidden segment keeps a long edge while its height goes
+        // to 0, and the gap cuts never end.
         struct Breaking
         {
-            std::vector<std::array<size_t, 3>> tris;
-            // The x of the breaking edges (s, x), their far ends;
-            // not `far`: <windows.h> defines it empty
-            std::vector<size_t> far_ends;
-            double diam = 0; // the largest size among them
-            size_t size() const { return tris.size() + far_ends.size(); }
+            size_t n = 0; // the breaking simplices of St(s) not smaller than l
+            // "The gap cut splits edges, each once, at its midpoint: for a simplex of B through s,
+            // every edge (s, w); for any other simplex of B, the edges (s, w) with w a vertex of a
+            // forbidden face of it; and every edge of a simplex of B that does not contain s, is
+            // not forbidden, and has a forbidden end" (sec:enforcement): the w, and the edges off
+            // s.
+            std::set<size_t> ws;
+            std::set<std::array<size_t, 2>> opp;
         };
         const auto breaking = [&]() {
             Breaking br;
-            // Size is read on triangles only, and an edge (s, x) is smaller than l_k when every
-            // triangle that holds it is. An edge carries no area; a triangle at it with a large
-            // inside disk holds the forbidden x too, so it breaks (C) itself and its pass splits
-            // (s, x). Why: with the edge's own length as its size, the edges from a band vertex
-            // just above a forbidden segment to the segment's ends stay longer than l_k while the
-            // vertex's height halves each pass (MEASURED 12-13, runs_12-13/claim_first3 first
-            // try: 7 of 14 configs stopped in round 1 on a flat triangle; in gap2d_squares_none
-            // 175 of 208 passes split edges only). So no edge gets a pass on its own.
-            for (const size_t f : get_one_ring_fids_for_vertex(s)) {
-                if (forb_f(f)) continue;
-                const auto vs = oriented_tri_vids(f);
-                bool forb_face = false;
-                double perim = 0;
-                for (int j = 0; j < 3; ++j) {
-                    forb_face = forb_face || (vs[j] != s && forb_v(vs[j])) ||
-                                forb_e(vs[j], vs[(j + 1) % 3]);
-                    perim += len(vs[j], vs[(j + 1) % 3]);
-                }
-                // The size (Uday 12-13: "we can try"; the only measure since 12-13): "smaller than
-                // l_k" read as the diameter of the largest disk inside the triangle,
-                // 4 area / perimeter, instead of its longest edge. Why: the longest edge stays
-                // >= l_k on a triangle that is long along a
-                // forbidden segment while its height goes to 0, so the diameter guard never stops
-                // the band's approach (TERMINATION_CHECK_12-13 T1a, termination_cycle_dstates.png:
-                // the gap shrinks by 4 every two rounds, forever). A triangle whose largest disk
-                // has diameter >= l_k has area >= pi l_k^2 / 16, and every split (centroid,
-                // midpoint, the triangle beyond a split edge, a metric cut) at least halves the
-                // area of each piece, so a passed triangle has a bounded number of splits in its
-                // ancestry: finitely many passes (argument, not yet checked). MEASURED 12-13
-                // (runs_12-13/page_inball against page_tol, WMTK_GROW_CLAIM_FIRST=1, the 64 cases,
-                // no remeshing, the longest edge -> the inside disk): 64/64 converge both; O's
-                // topology (components, Euler characteristic) the same in all 64; the same rounds
-                // but dd_regions 5 -> 2, scene_d0.6_in 3 -> 2; the smallest gap from O to a
-                // forbidden simplex 1.6e-5 delta -> >= 3.8e-2 delta (worst before: scene_d1.2
-                // 1.6e-5, dd_c_in 4.8e-5, region 1.1e-4); vertices 96362 -> 77784; total time
-                // 40.4 s -> 14.8 s; the front facing allowed space at most 1.0428 delta -> 1.0097.
-                const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
-                const double d =
-                    perim > 0 ? 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim : 0.0;
-                if (!forb_face || d < l) continue;
-                br.tris.push_back({{vs[0], vs[1], vs[2]}});
-                br.diam = std::max(br.diam, d);
+            const bool forb_s = forb_v(s);
+            const auto large = [&](const size_t f) {
+                const auto t = oriented_tri_vids(f);
+                return grow_exact::size_sign(
+                           std::array<Vector2r, 3>{
+                               {m_vertex_attribute[t[0]].pos(),
+                                m_vertex_attribute[t[1]].pos(),
+                                m_vertex_attribute[t[2]].pos()}},
+                           l_exact) >= 0;
+            };
+            for (const size_t x : link(s)) { // the edges (s, x)
+                const bool forb_x = forb_v(x);
+                if (!(forb_s || forb_x) || forb_e(s, x)) continue;
+                const auto fs = get_incident_fids_for_edge(s, x);
+                if (std::none_of(fs.begin(), fs.end(), large)) continue;
+                ++br.n;
+                br.ws.insert(x);
             }
-            // B holds the allowed simplices of St(s) of every dimension with
-            // a forbidden face, so also the allowed edges (s, x) with x forbidden. Its only
-            // forbidden face is x, off s, so the gap cut splits it at its midpoint. Size: an edge
-            // is smaller than l_k when every triangle that holds it is, allowed or not (main.tex,
-            // sec:termination). Failure that motivated it: the comment above has the edge's cut
-            // come from a triangle at it, but when all of them are forbidden none is in B, and the
-            // edge breaks (C) for ever (the triangle s = (0,0), x = (1,0), y = (0,1), it and x
-            // forbidden, all else allowed: a curve through a forbidden region to a forbidden
-            // point). Each cut halves (s, x), so the triangles that hold it at s fall below l_k.
-            for (const size_t x : link(s)) {
-                if (forb_e(s, x) || !forb_v(x)) continue;
-                double size = 0;
-                for (const size_t f : get_incident_fids_for_edge(s, x)) {
-                    const auto vs = oriented_tri_vids(f);
-                    const double perim = len(vs[0], vs[1]) + len(vs[1], vs[2]) + len(vs[2], vs[0]);
-                    const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
-                    if (perim > 0)
-                        size =
-                            std::max(size, 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim);
+            for (const size_t f : get_one_ring_fids_for_vertex(s)) { // the triangles (s, x, y)
+                if (forb_f(f)) continue;
+                std::array<size_t, 2> xy;
+                size_t j = 0;
+                for (const size_t v : oriented_tri_vids(f)) {
+                    if (v != s) xy[j++] = v;
                 }
-                if (size < l) continue;
-                br.far_ends.push_back(x);
-                br.diam = std::max(br.diam, size);
+                const auto [x, y] = xy;
+                const bool through = forb_s || forb_e(s, x) || forb_e(s, y);
+                const bool forb_x = forb_v(x), forb_y = forb_v(y), forb_xy = forb_e(x, y);
+                if (!(through || forb_x || forb_y || forb_xy) || !large(f)) continue;
+                ++br.n;
+                if (through || forb_x || forb_xy) br.ws.insert(x);
+                if (through || forb_y || forb_xy) br.ws.insert(y);
+                if (!forb_xy && (forb_x || forb_y)) br.opp.insert(ekey(x, y));
             }
             return br;
         };
-        // Framework, restoring (C) (DESIGN.md, decisions; one pass per take and l_k as a guard:
-        // Uday 12-13): if a triangle breaks (C) with size >= l_k (breaking()), those triangles get
-        // ONE gap cut (below). Not repeated: s stays on the front while breaking simplices remain,
-        // and later takes refine again. A split of a link edge also splits the triangle beyond it,
-        // which is why a batch's closed stars are disjoint.
-        // The derived pass, the path before 12-17 (each breaking triangle split at its centroid,
-        // then every edge of them at its midpoint, each edge once), made (C) exact in one pass
-        // unless a forbidden face goes through s (PROOF_CHECK_C C8a; only at an end of a touch
-        // curve), where each pass halves the diameter at s (C8b). MEASURED 12-13 (runs_12-13/C,
-        // FINDINGS.md, the derived pass): one pass always left no simplex breaking (C) with
-        // diameter >= l_k. With self contact = no contact the passes cascade where O meets
-        // itself: in the scene at delta 1.0, 95 of the 98 passes of rounds 1-3 came from the self
-        // clause alone, and the claimed simplices grew from 802 (12-12) to 63742 in 30 rounds.
+        // "Where it fails, one gap cut, made each time s is taken from Q2"; "the edges at s are
+        // split first" (main.tex, sec:brief). A split of a link edge also splits the triangle
+        // beyond
+        // it, which is why a batch's closed stars are disjoint. Why the midpoint: a cut at min(l / 2,
+        // |s w| / 2) from w leaves thin pieces next to w, which the remeshing leaves. MEASURED
+        // (runs_12-13/gap2d_64_lk0.02): 25 triangles above AMIPS 100 with that cut, 0 without.
         {
             const Breaking br = breaking();
-            if (mode == TAKE_CHECK) {
-                return br.size() > 0;
-            }
-            if (br.size() > 0 && mode == TAKE_NO_SPLIT) {
-                return false;
-            }
-            if (br.size() > 0) {
-                // The gap cut (3D's, and PRECONDITION_C.md, G1 and G2; 12-14, the only path since
-                // 12-17, before it env WMTK_GROW_GAP_CUT=1): edges (s, w) of the breaking triangles
-                // split at their midpoints, each edge once. Which w: for a triangle with a
-                // forbidden edge at s, its two vertices but s; for any other, the vertices of its
-                // forbidden simplices off s. Then every edge of a breaking triangle that is not at
-                // s, not forbidden and has a forbidden end is split at its midpoint too. A breaking
-                // triangle whose forbidden faces lie off s has all their vertices cut away from s,
-                // so its pieces at s have no forbidden face and break (C) no more. A breaking
-                // triangle with a forbidden edge at s keeps it in every piece at s, wherever its
-                // edges are cut; the cut halves that piece, and later takes at s halve it again
-                // until its inside disk is below l_k. Each edge is cut at a point of its own, so
-                // the triangles sharing it agree.
-                // Why the midpoint: the first form cut each edge at min(l_k / 2, |s w| / 2)
-                // from w (from s at a forbidden edge at s), which leaves the piece (m, w, x)
-                // next to w of a triangle (s, w, x)
-                // with AMIPS of order |w x| / (l_k sin(angle at w)), and remeshing leaves it.
-                // MEASURED (runs_12-13/gap2d_64_lk0.02, the 64 at l_k 0.02 delta with
-                // remeshing, that form): all 64 converge, but the worst AMIPS rose from 19-40
-                // to 145-2367 in the double-disk cases, 25 triangles above AMIPS 100 (0 with
-                // the derived pass). 3D: AMIPS 5117-19350.
-                // Why only toward the forbidden simplices (Uday 12-16, 3D's rule): the cut of
-                // every edge also bisects the edges from s to its fellow front vertices,
-                // refining the front itself at each halving. MEASURED (3D, mac-mini 12-16):
-                // r2_c gap-cut splits 63,434 -> 29,397, 292 s -> 205 s; r10_d_in 44,845 ->
-                // 20,792, 249 s -> 121 s.
-                // Why the edges off s (Uday 12-15: "Gap cut also bisects x-y"): with the cuts
-                // at s alone a breaking triangle (s, x, y) with x forbidden never has (x, y)
-                // cut, so its piece (m, x, y) never changes while each take halves (m, x)
-                // again. MEASURED (12-15, runs_12-15/fdt/gap, with the then F-distance test):
-                // dd_c and dd_c_in stopped in round 2 with two vertices at one double
-                // position.
-                std::set<size_t> ws;
-                for (const auto& t3 : br.tris) {
-                    bool at_s = false;
-                    for (const size_t w : t3) at_s = at_s || (w != s && forb_e(s, w));
-                    ++gap_tris;
-                    gap_at_s += at_s;
-                    // The vertices of the triangle's forbidden simplices off s.
-                    std::set<size_t> wf;
-                    if (!at_s) {
-                        for (const size_t w : t3) {
-                            if (w != s && forb_v(w)) wf.insert(w);
-                        }
-                        for (int j = 0; j < 3; ++j) {
-                            const size_t a = t3[j], b = t3[(j + 1) % 3];
-                            if (a != s && b != s && forb_e(a, b)) wf.insert({a, b});
-                        }
-                    }
-                    for (const size_t w : t3) {
-                        if (w == s) continue;
-                        if (!at_s && !wf.empty() && !wf.count(w)) continue;
-                        ws.insert(w);
-                    }
-                }
-                const size_t ws_tris = ws.size();
-                ws.insert(br.far_ends.begin(), br.far_ends.end());
-                gap_edges += br.far_ends.size();
-                gap_edges_alone += ws.size() - ws_tris;
-                size_t cuts_made = 0;
-                std::set<std::array<size_t, 2>> opp; // the edges off s with a forbidden end
-                for (const auto& t3 : br.tris) {
-                    for (int j = 0; j < 3; ++j) {
-                        const size_t a = t3[j], b = t3[(j + 1) % 3];
-                        if (a == s || b == s || forb_e(a, b)) continue;
-                        if (forb_v(a) || forb_v(b)) opp.insert(ekey(a, b));
-                    }
-                }
+            if (mode == TAKE_CHECK) return br.n > 0;
+            if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
+            if (br.n > 0) {
                 const Rational half(0.5);
-                for (const size_t w : ws) {
-                    split_mid(s, w, &half);
-                    ++cuts_made;
-                }
-                for (const auto& [a, b] : opp) {
-                    if (!try_tuple_from_edge({{a, b}}).has_value()) continue;
-                    split_mid(a, b);
-                    ++cuts_made;
-                    ++gap_opp_cuts;
-                }
+                for (const size_t w : br.ws) split_mid(s, w, half);
+                for (const auto& [a, b] : br.opp) split_mid(a, b, half);
                 ++st.passes;
-                st.split_e += cuts_made;
+                st.split_e += br.ws.size() + br.opp.size();
+                gap_opp_cuts += br.opp.size();
             }
         }
-        const Breaking left = breaking();
-        st.left += left.size();
-        st.left_diam = std::max(st.left_diam, left.diam / l);
-        // Claim-first (Uday 12-13): a take never runs where (C) does not hold up to l_k. After the
-        // one pass that happens only where a forbidden face goes through s (PROOF_CHECK_C C8);
-        // s stays on the front, and a later round refines again.
-        if (mode == TAKE_RESTORED && left.size() > 0) {
+        // "One gap cut if the pre-condition still fails, then the operation if it holds" (main.tex,
+        // sec:brief).
+        const size_t left = breaking().n;
+        st.left += left;
+        if (mode == TAKE_RESTORED && left > 0) {
             ++st.no_take;
             return true;
         }
         // Task A2: the cut rules at s (cr_at())
         const size_t n = cr_at(s);
         st.cr_cuts += n;
-        // Each cut keeps (C), as S2's (PROOF_CHECK_C C6: a new simplex at s lies in an old one
-        // at s); a cut of Rule F's list of an edge off Cl St(s) does not change St(s).
-        const Breaking after = n > 0 && left.size() == 0 ? breaking() : Breaking();
-        if (after.size() > 0)
+        // "Every new simplex takes the permission of the open simplex it lies in"
+        // (sec:enforcement), so a cut leaves the pre-condition as it was at s.
+        const size_t after = n > 0 && left == 0 ? breaking().n : 0;
+        if (after > 0)
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: the contract broke (C): the cut rules at {} left {} "
-                "simplices breaking (C) with diameter >= l_k (the largest {:.4g} l_k), where "
-                "(C) held up to l_k before the cuts",
+                "EXPERIMENTAL_t_ops_grow: the cut rules at {} left {} breaking simplices not "
+                "smaller than l, where the pre-condition held before the cuts",
                 s,
-                after.size(),
-                after.diam / l);
+                after);
         // The claim: every simplex of St(s) in D(s) (framework) and in no band, with every vertex
         // at f_k <= delta_k (contract), with its faces not in O; no join test. Without self-touch
         // every such claim meets O only in Cl St_O(s) and satisfies the cone condition, so O's
@@ -2155,7 +2016,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // or one-dimensional part; of I's (s_i); two triangles of different tracked features; of
         // different labels; a new triangle flat.
         size_t s_o = 0, s_i = 0, s_feature = 0, s_label = 0, s_flat = 0;
-        size_t c_after = 0; // front vertices breaking (C) with diameter >= l_k after R3
+        size_t c_after = 0; // front vertices where the pre-condition fails after R3
         // O's boundary held (R3b): a vertex of O's boundary or one-dimensional part with other
         // than two of their edges; with two not exactly collinear and not both on O's boundary; on
         // O's boundary with the new front edge off the tolerance band.
@@ -2813,7 +2674,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 worst);
         }
     };
-    // Front vertices breaking (C) with diameter >= l_k (the take's own test, TAKE_CHECK).
+    // Front vertices where the pre-condition fails (the take's own test, TAKE_CHECK).
     const auto front_breaking_C = [&]() {
         size_t n = 0;
         TakeStats none;
@@ -3373,9 +3234,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         forbidden_max = std::max(forbidden_max, forbidden_now);
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
-            "{} nothing to take; restoring (C): {} gap cuts, splits of edges {}; simplices "
-            "breaking (C) with diameter >= l_k left when the take runs {} "
-            "(summed over the takes; the largest diameter {:.4g} l_k); metric cuts {}; claimed "
+            "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
+            "than l left when the take runs {} (summed over the takes); metric cuts {}; claimed "
             "simplices outside D(s) {} (must be 0); claimed triangles with a face their band "
             "forbids {} (must be 0); "
             "topology (components, Euler characteristic) {}; {}; triangles not positively "
@@ -3389,7 +3249,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             st.passes,
             st.split_e,
             st.left,
-            st.left_diam,
             st.cuts,
             st.outside_D,
             forbidden_now,
@@ -3594,11 +3453,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const Tuple& tv : get_vertices())
             r2_bad += inO_v(tv.vid(*this)) && !lk_rule2(LkState(), tv.vid(*this));
         logger().info("\t[grow] LINKS end: vertices of O where Rule 2 (links) fails: {}", r2_bad);
-        logger().info(
-            "\t[grow] LINKS run: gap cut: breaking edges at s {}, of them split by no breaking "
-            "triangle's cut {}",
-            gap_edges,
-            gap_edges_alone);
         // Where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) non-empty
         // and neither an arc nor the circle. A forbidden simplex in St(x): x, an edge or a triangle
         // at x that a tagged object forbids to x's band. And the vertices of I_{<k} whose closed
@@ -3688,10 +3542,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
-        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; restoring (C): {} "
-        "gap cuts, splits of edges {}; simplices breaking (C) with "
-        "diameter >= l_k left when the take runs: in the last round {}, the largest diameter "
-        "over the run {:.4g} l_k; metric cuts {}; claimed simplices outside D(s) {} (must be 0); "
+        "\t[grow] run summary: {} after {} rounds; claimed simplices {}; {} gap cuts, splits "
+        "of edges {}; breaking simplices not smaller than l left when the take runs, in the last "
+        "round {}; metric cuts {}; claimed simplices outside D(s) {} (must be 0); "
         "claimed triangles with a face their band forbids at the start {}, the most after a "
         "round {} (must be 0); "
         "shortest edge of O {:.4g} l_k, with an end in O {:.4g} l_k; total {:.3f} s",
@@ -3703,7 +3556,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         run_st.passes,
         run_st.split_e,
         left_last,
-        run_st.left_diam,
         run_st.cuts,
         run_st.outside_D,
         forbidden_start,
@@ -3712,13 +3564,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         short_at_o,
         elapsed());
     logger().info(
-        "\t[grow] restoring (C) over the run (the gap cut): breaking triangles restored {}, with a "
-        "forbidden edge at s {}; edges off s with a forbidden end bisected {}; R3d's tries: moves "
+        "\t[grow] gap cuts over the run: edges off s with a forbidden end split {}; R3d's tries: "
+        "moves "
         "taken at a shorter try {}, refused at every try {}; R3d: front vertices off the level "
         "set given a move, summed over the R3d passes 0, their tries refused by the front rule "
         "0; R3b: front edges off the level set passed 0",
-        gap_tris,
-        gap_at_s,
         gap_opp_cuts,
         m_grow_smooth_tries_taken,
         m_grow_smooth_tries_none);

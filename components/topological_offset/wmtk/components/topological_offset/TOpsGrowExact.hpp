@@ -296,7 +296,9 @@ std::optional<Vector3r> triangle_reaches(
  * The size of a d-simplex against the guard l (sec:termination): "Its size is 2d|sigma|/S, with S
  * the sum of the (d-1)-volumes of its facets, each the square root of a rational number; so
  * whether sigma is large, or smaller than l, is the exact sign of 2d|sigma| - l S". Returns that
- * sign: >= 0 large ("size at least l"), < 0 smaller than l.
+ * sign: >= 0 large ("size at least l"), < 0 smaller than l. The sign is read in doubles first, with
+ * the rounding of every operation bounded, and the exact form decides where that does not settle
+ * it.
  */
 int size_sign(const std::array<Vector2r, 3>& tri, const Rational& l);
 int size_sign(const std::array<Vector3r, 4>& tet, const Rational& l);
