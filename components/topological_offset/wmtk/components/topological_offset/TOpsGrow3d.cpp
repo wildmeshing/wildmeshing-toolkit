@@ -14389,16 +14389,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         // tracked points R3d gave a move.
         size_t d_rounded = 0, ur_left = 0, d_ball = 0;
     };
-    // (C) kept by every R3 operation, as 2D's: a front vertex whose star a split, a collapse, a
-    // swap or a move changes may break (C) with size >= l_k after it only if it did before (a
-    // vertex the operation makes did not). Read by the take's own test (TAKE_CHECK) on the mesh
-    // as the operation left it, in the engine's after-check (m_t_ops_grow_check, from
-    // invariants()), which rolls a refusal back. brk_c holds each vertex's state as R3 has left
-    // it so far; an operation changes the closed stars of the vertices of the tets it made alone
-    // (the labels included, which 3D's operation hooks carry and close before invariants() runs:
-    // collapse_after_vertex(), swap_after_cells(), split_after_cells(); 2D writes them in the
-    // check, r3_fixup), so only those are read again; the end of R3 checks every vertex against
-    // it. The band maps after the operation are written on those tets, as 2D's.
+    // The engine's after-check of every R3 operation (m_t_ops_grow_check, from invariants(),
+    // which rolls a refusal back): the band maps of the tets the operation made, and the rule "No
+    // remeshing operation leaves a d-simplex of O that is not in I and that its tags forbid or
+    // that has a face its tags forbid" (main.tex, Implementation). The pre-condition at the front
+    // vertices is not read (A18). As 2D's.
     // The feature memo (feature_t() and the others, above) holds only while nothing but splits
     // changes the mesh. A collapse or a swap changes the closed stars of the simplices of the tets
     // it removes and of the tets it makes, and nothing else: their entries go (memo_forget())
@@ -15751,11 +15746,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
     const auto r3_begin = [&]() {
         assign_bands();
-        brk_c.assign(vert_capacity(), 0);
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            brk_c[v] = breaks_c(v) ? 1 : 0;
-        }
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
             r3_made.clear();
             st_reached = true; // Task G', log only
@@ -15833,34 +15823,11 @@ void TopoOffsetTetMesh::t_ops_grow()
                     return false;
                 }
             }
+            // The pre-condition at the front vertices an operation touches is not a rule of the
+            // remeshing: "A split moves no vertex and is not restricted", and the rule on Psi
+            // takes its place for collapses, swaps and smoothing moves (main.tex,
+            // Implementation). As 2D's.
             std::vector<std::pair<size_t, char>> now;
-            for (const size_t v : vs) {
-                // Exact: an R3d move (fd_phase 3) changes one vertex's position and nothing else
-                // (no tet, tag or label), and whether a tet breaks (C) at v reads its simplices'
-                // permissions, which read no position, and its own four positions. So where brk_c
-                // says v broke (C) nowhere before the move, every tet of St(v) the move did not
-                // touch still passes, and (C) at v is read on the tets handed here (St(u), u the
-                // moved vertex) alone; where it says v broke, all of St(v), for brk_c. Why:
-                // MEASURED (log only, par_2026-12-18 runs/L3b: wall, two_segments,
-                // r2_sphere_convex_c, checkpoint 10): R3d's readings went through 22-26 tets of
-                // which 6.3-6.6 were handed here; in every reading at a vertex with brk_c 0, a
-                // breaking tet was one of those. Side by side (checkpoint 11 candidate): SUBSET9
-                // and the 2D 65 md5-identical; CPU time wall 47.1 -> 45.5 s, two_segments 28.1 ->
-                // 26.5 s, r2_sphere_convex_c 3.0% less.
-                check_in = fd_phase == 3 && (v >= brk_c.size() || !brk_c[v]) ? &r3_made : nullptr;
-                const char b = breaks_c(v) ? 1 : 0;
-                check_in = nullptr;
-                if (b && (v >= brk_c.size() || !brk_c[v]) && !x4_skip_c) {
-                    ++*r3_c_refused;
-                    st_why = "(C)";
-                    if (forget) {
-                        memo_forget(r3_removed);
-                        memo_forget(r3_new);
-                    }
-                    return false;
-                }
-                now.push_back({v, b});
-            }
             // Task F: WMTK_GROW_R3D=far, a move (fd_phase 3) only of a vertex settled at the start
             // of R3d and after the move (ks_settled(), above).
             if (r3d_mode == 2 && fd_phase == 3 && !r3_made.empty()) {
@@ -16098,8 +16065,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             return true;
         };
     };
-    // The end of R3: the hook off; the band maps from the labels; brk_c against a fresh reading at
-    // every vertex. As 2D's.
+    // The end of R3: the hook off; the band maps from the labels. As 2D's.
     const auto r3_end = [&](RemeshStats& rs) {
         m_t_ops_grow_check = nullptr;
         if (ge_all) { // Task E2, log only
@@ -16148,10 +16114,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         r3_nocell_refused = {};
         r3_forb_refused = {};
         assign_bands();
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            rs.c_stale += (breaks_c(v) ? 1 : 0) != (v < brk_c.size() ? brk_c[v] : 0);
-        }
+        (void)rs;
     };
     // R3a, length splits, the old loop's (t_ops_loop(), length splits): the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s
@@ -16216,116 +16179,102 @@ void TopoOffsetTetMesh::t_ops_grow()
     // |v - q|, q its closest point of the forbidden set; and the vertices R3d's contact slide
     // moved, which the after-R3 check does not halve at (exit_front(true)).
     std::map<size_t, Vector3d> contact_to;
-    // The loop's rules for a collapse a -> b on O and the level set (2a, 3, 2 below), which the
-    // collapse hooks ask inside the engine's collapse. Each returns false and counts the rule that
-    // refused.
+    // The loop's rules for a collapse a -> b on O (o_rules_sub(), o_rules_link()) and the rule on
+    // f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each returns
+    // false and counts the rule that refused. As 2D's.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        // 2a. O's faces at a, held (from 2, below): each either keeps its plane with a renamed b,
-        // or is a face of O's boundary whose new face lies in the band. A vertex on no face of O's
-        // substructure (off O, on no edge of O, or of order 0 in it) has no such face, so the test
-        // runs on every a as 2 ran it on a of order 1 or more.
-        if (inO_v(a)) {
-            for (const F3& f : faces_at(a)) {
-                if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
-                if (coplanar(f, b)) continue;
-                if (o_tets_at(f) != 1) {
-                    ++rs.c_o_bend;
-                    return false;
-                }
-                std::array<Vector3d, 3> g;
-                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
-                // A face of O's boundary with a vertex off the level set (where O stops before
-                // the forbidden set) needs its new face only inside f <= delta + tol, R3d's side
-                // rule for a vertex of O (12-16 night; the only path since 12-17, before it env
-                // WMTK_GROW_COLLAPSE_CONTACT=1). Why: no such face lies in the band, so the band
-                // froze every collapse there. MEASURED (q1m two_segments, the midpoint gap cut,
-                // without it): front vertices 3284 -> 12281 in round 3, and no collapse can thin
-                // them: no face off the level set lies in the band.
-                // Not at a failing vertex a of the round's exit check (contact_to), as 2D's
-                // (TOpsGrow2d.cpp, o_rules_sub(), which says why). MEASURED (the 29 cases):
-                // failing vertices R3b removed before R3d 35814 of 80808 -> 788 of 82797; rounds
-                // 180 -> 185; tets with AMIPS above 90 8 -> 9.
-                const bool contact_f =
-                    !contact_to.count(a) &&
-                    (!on_level_set(f[0]) || !on_level_set(f[1]) || !on_level_set(f[2]));
-                if (contact_f ? tri_hi(g[0], g[1], g[2]) > fdelta + ftol
-                              : !in_band(g[0], g[1], g[2])) {
-                    ++rs.c_band;
-                    return false;
-                }
-                if (contact_f) ++collapse_contact_n;
-            }
-        }
-        // 3. The level set, the old loop's two rules read on O's labels, as 2D's: a collapse that
-        // puts b on the front needs b on the level set; with b off it, no front vertex nearer the
-        // level set than b (on it, or less far off it) leaves the front for b (Rule V): a, or a
-        // vertex c of Lk(a, b) whose star loses its last simplex off O.
-        std::set<size_t> opp; // the vertices of Lk(a, b)
-        for (const size_t t : tids_at_edge(a, b)) {
-            for (const size_t u : oriented_tet_vids(t)) {
-                if (u != a && u != b) opp.insert(u);
-            }
-        }
-        const bool b_front_after = (inO_v(a) || inO_v(b)) && off_o_after(a, b, b);
-        if (b_front_after && !front_lbl(b) && !on_level_set(b)) {
+        // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
+        // only if it was already a vertex of O with f > delta + tau before the operation, and the
+        // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
+        // moves no vertex, and the only vertex whose membership in O it can change is b, which
+        // is in O after it exactly when a or b was before. fvtol is tau.
+        if (inO_v(a) && !inO_v(b) && dist(b) > fdelta + fvtol) {
             ++rs.c_join;
             return false;
-        }
-        if (!on_level_set(b)) {
-            const double gap_b = std::abs(dist(b) - fdelta);
-            const auto nearer = [&](const size_t v) {
-                return on_level_set(v) || std::abs(dist(v) - fdelta) < gap_b;
-            };
-            bool sinks = front_lbl(a) && nearer(a);
-            for (const size_t c : opp) {
-                sinks = sinks || (front_lbl(c) && nearer(c) && !(inO_v(c) && off_o_after(a, b, c)));
-            }
-            if (sinks) {
-                ++rs.c_rule_v;
-                return false;
-            }
         }
         return true;
     };
     const auto o_rules_sub = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-        // 2. O, as 2D's: a vertex of O on no edge of O has nothing to collapse along; a vertex of
-        // O's substructure collapses only along it (on a surface of it along an edge of its faces,
-        // on a curve of it along that curve), and not at a point of it (order 3: 2D's "other than
-        // two of their edges"); the link condition with O's substructure. Held (2D: removed only
-        // where they are exactly collinear, or, on O's boundary, if the new front edge stays in
-        // the tolerance band): a curve of it only where its two edges at a are exactly collinear;
-        // each face of it at a either keeps its plane with a renamed b (exactly), or is a face of
-        // O's boundary (in one tet of O) whose new face (b, x, y) lies in the band delta +- tol on
-        // all of it. With the features' rules these keep O, and I, complexes of the same topology.
-        if (inO_v(a)) {
-            bool on_edge = false;
-            for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
-            if (!on_edge) {
-                ++rs.c_o_alone;
+        // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
+        // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
+        // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
+        // none, or two that lie in the same number of triangles of the substructure; and the
+        // triangles of the substructure at a are connected through their edges at a". The
+        // substructure of O: its faces in at most one tet of O (o_face()) and its simplices in no
+        // tet of O, with their faces; an edge of O in no tet of O lies in a face of the
+        // substructure or in no face of O (o_edge1()). Its curve edges: its edges in a number of
+        // its triangles other than two. Every curve edge at a is counted, those of O's
+        // one-dimensional part and those on its faces alike. The substructure link condition is
+        // o_rules_link().
+        (void)kept;
+        if (!inO_v(a)) return true;
+        bool on_edge = false;
+        for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
+        if (!on_edge) {
+            ++rs.c_o_alone;
+            return false;
+        }
+        const auto sub_tris = [&](const size_t x, const size_t y) {
+            size_t n = 0;
+            for (const F3& f : faces_at_edge(x, y)) n += o_face(f);
+            return n;
+        };
+        const auto in_sub_e = [&](const size_t x, const size_t y) {
+            return inO_e(x, y) && (o_edge1(x, y) || sub_tris(x, y) > 0);
+        };
+        std::vector<std::pair<size_t, size_t>> curve; // (y, its number of substructure triangles)
+        bool a_in_sub = false;
+        for (const size_t y : link(a)) {
+            if (!in_sub_e(a, y)) continue;
+            a_in_sub = true;
+            const size_t n = sub_tris(a, y);
+            if (n != 2) curve.push_back({y, n});
+        }
+        if (!a_in_sub) return true;
+        if (!in_sub_e(a, b)) {
+            ++rs.c_off_o;
+            return false;
+        }
+        if (!curve.empty()) {
+            bool ab_curve = false;
+            for (const auto& [y, n] : curve) ab_curve = ab_curve || y == b;
+            if (!ab_curve) {
+                ++rs.c_off_o;
                 return false;
             }
-            sub_install(o_sub, kept.o); // o_order_v() reads the engine's order from O's faces
-            const size_t oa = m_t_ops_grow_sub(0, {{a, size_t(-1), size_t(-1)}});
-            sub_clear();
-            if (oa == 3) {
+            if (curve.size() != 2 || curve[0].second != curve[1].second) {
                 ++rs.c_o_branch;
                 return false;
             }
-            if (oa >= 1) {
-                if (o_order_e(a, b) < oa) {
-                    ++rs.c_off_o;
-                    return false;
+        }
+        // The triangles of the substructure at a, connected through their edges at a.
+        std::vector<F3> ts;
+        for (const F3& f : faces_at(a))
+            if (o_face(f)) ts.push_back(f);
+        if (ts.size() > 1) {
+            const auto other = [&](const F3& f, const size_t y) {
+                return std::find(f.begin(), f.end(), y) != f.end();
+            };
+            std::vector<char> seen(ts.size(), 0);
+            std::vector<size_t> stack{0};
+            seen[0] = 1;
+            size_t reached = 1;
+            while (!stack.empty()) {
+                const F3 f = ts[stack.back()];
+                stack.pop_back();
+                for (size_t j = 0; j < ts.size(); ++j) {
+                    if (seen[j]) continue;
+                    bool shared = false; // an edge (a, y) of both
+                    for (const size_t y : f) shared = shared || (y != a && other(ts[j], y));
+                    if (!shared) continue;
+                    seen[j] = 1;
+                    ++reached;
+                    stack.push_back(j);
                 }
-                if (oa == 2) {
-                    size_t c = a; // the other end of a's other edge of order 2
-                    for (const size_t y : link(a)) {
-                        if (y != b && o_order_e(a, y) == 2) c = y;
-                    }
-                    if (c == a || !collinear(c, a, b)) {
-                        ++rs.c_o_bend;
-                        return false;
-                    }
-                }
+            }
+            if (reached != ts.size()) {
+                ++rs.c_o_bend;
+                return false;
             }
         }
         return true;
@@ -17420,13 +17369,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             return out;
         };
-        const auto front_in_band = [&](const size_t v, const Vector3d& q) {
-            for (const E2& uw : front_faces(v)) {
-                if (!in_band(q, P(uw[0]), P(uw[1]))) return false;
-            }
-            return true;
-        };
-        std::vector<char> pre_out(nv, 0);
+        std::vector<char> pre_out(nv, 0); // log only (no vertex slides on the level set)
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             was[v] = P(v);
@@ -17435,51 +17378,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0 && !(anchored_v(v) && !on_front(v))) {
+            } else if (fd == 0 && !anchored_v(v)) {
                 ++rs.d_point;
-            } else if (on_front(v)) {
-                if (contact_to.count(v)) {
-                    // EXPERIMENTAL step 8, fourth try: a failing front vertex moves toward its
-                    // target (smooth_front_to_forbidden()), under the side rule as below; since
-                    // the seventh, one on a tracked curve or surface too, by the held move.
-                    role[v] = 3;
-                    side[v] = 1;
-                } else if (fd <= 2) {
-                    ++rs.d_front_feature;
-                } else if (!on_level_set(v)) {
-                    // A front vertex more than tol off the level set (a front stopped by contact
-                    // or by l_k) moves as a vertex of O does: the side rule (f may not rise above
-                    // max(delta + tol, f where it started)), no inverted tet, the engine's quality
-                    // veto, and (C) for every front vertex whose star the move changes (12-16
-                    // night; the only path since 12-17, before it env WMTK_GROW_SMOOTH_CONTACT=1,
-                    // without which such a vertex was frozen). Why: Uday 12-15, "Give remeshing
-                    // freedom ... envelopes and the tolerance band are the only holds". A move
-                    // changes no simplex and no label, so the tets at the vertex keep their
-                    // forbidden faces, and (C) keeps them small: no take can claim them after it.
-                    // MEASURED (n25): the tets above stop_energy that no collapse or swap removes
-                    // have 3-4 vertices on such a front.
-                    // EXPERIMENTAL step 8, eighth try: such a move answers to the front rule too
-                    // (m_t_ops_grow_front_ok, the two zones, as roles 2 and 3; in the side hook
-                    // below), since the rule bounds any move of a front face. MEASURED (s8v7t,
-                    // max_rounds 30, wall and r2_sphere_convex_c): without it the failing front
-                    // vertices level off at 9-21 and 71-124 and never reach 0; 221 of 348 and 247
-                    // of 360 traced ones lie within 1.10 l_k of F, not moved by a split: a vertex
-                    // the contact slide brought within l_k is moved back past l_k by this move in
-                    // the next R3d (wall's v8118: 1.33, 1.08, 1.02, 1.01, ... l_k, every second
-                    // round). As 2D's, since step 10 moves these vertices in 2D too.
-                    role[v] = 1;
-                    side[v] = 1;
-                    low_side[v] = 1; // Task G3
-                    front1[v] = 1;
-                    ++smooth_contact_n;
-                } else {
-                    role[v] = 2;
-                    if (!front_in_band(v, P(v))) {
-                        pre_out[v] = 1;
-                        ++rs.d_band_pre;
-                    }
-                }
             } else {
+                // A smoothing move answers to the rules on smoothing moves of main.tex,
+                // Implementation (the rule on f below, the forbidden-face rule and the inversion
+                // test in the after-check, the engine's envelopes and anchors); a front vertex
+                // moves as every other vertex, on a tracked curve or surface by the engine's held
+                // move. No slide along the level set, no front rule on the front faces at a moved
+                // vertex (G') and no freeze of a front vertex on a tracked curve or surface:
+                // main.tex states none of them. As 2D's.
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
                 rs.d_ball += fd == 0; // an anchored tracked point
